@@ -1,0 +1,82 @@
+# trs80-gui
+
+The desktop front-end for the TRS-80 Model I emulator: a monitor, a control panel and a
+debugger.
+
+This crate holds no emulation. It reads the lock-free `MachineView` that the machine
+thread publishes each slice, and posts input back through a `Session` handle — the same
+handle an agent holds, which is what lets a person type into the window while an agent is
+working. It renders through `trs80_core::render_ram`, so the window, the agent and the
+tests cannot disagree about what is on screen.
+
+## Using it
+
+```sh
+trs80 gui --preset ei-48k
+trs80 gui --tape game.cas --audio
+trs80 mcp --gui                  # a person and an agent, one machine
+```
+
+From Rust it is one call, which blocks until the window closes:
+
+```rust
+trs80_gui::run(session, roms).unwrap();
+```
+
+## What is in it
+
+| key | |
+|---|---|
+| **F1**–**F4** | quarter speed, authentic 1.774 MHz, four times, unthrottled |
+| **F5** | the RESET button — a warm start, not a power cycle |
+| **F9** | the debugger window |
+| **F10** | the settings side panel |
+| **Esc** | BREAK |
+| **Home** | CLEAR |
+| **Backspace** / **Tab** | left arrow / right arrow |
+
+The function keys are consumed by the emulator and never reach the machine. Everything
+else does, in one of two modes: *symbolic* (the default) takes what your keyboard layout
+actually produced, so a `"` is a `"` wherever it lives; *positional* maps host keys to
+matrix positions one for one, which is what a game expecting a 1979 keyboard wants. A
+press and release inside one frame is detected as a tap and re-scheduled through the
+machine's input queue, or the ROM's debounce would swallow it.
+
+| panel | |
+|---|---|
+| the screen | integer-scaled, squeezed to `PIXEL_ASPECT = 0.52` — the real board's dots are twice as tall as they are wide — with optional scanline gaps and green phosphor |
+| status bar | measured MHz, speed, emulated seconds, `PC`, the RAM and Expansion Interface configuration, and a marker while an agent is running |
+| settings (**F10**) | machine configuration and restart, speed, both cassette decks with record and eject, the speaker checkbox, display options, keyboard mode, RESET and power cycle |
+| debugger (**F9**) | step and run, the registers with the nearest ROM symbol, disassembly at an address, and a memory dump — all from `trs80-agent`, so it shows exactly what an agent would be told |
+
+## How it is checked
+
+```sh
+cargo test -p trs80-gui --release
+```
+
+Two inline tests, both on the key map, because that is the part with a right answer: that
+Esc stops a running program, Home clears, Backspace is the left arrow and F1 is not
+forwarded at all; and that every key in the machine's 8x8 matrix has a host equivalent in
+positional mode. The rest of a window is not usefully unit-testable, and the emulation it
+would be testing is not in this crate.
+
+## Features
+
+`audio` — on by default; pulls in `trs80-audio` and lets the speaker checkbox open a real
+device. Without it the checkbox reports that this binary was built without audio support,
+and nothing else changes: the capture behind the tape recorder and
+`trs80_state what:["audio"]` runs either way. The feature exists so the window can be
+built on a machine with no audio development headers.
+
+## Where it sits
+
+Depends on `trs80-core`, `trs80-host`, `trs80-agent`, optionally `trs80-audio`, and
+`eframe`/`egui` pinned to `=0.32.3` — 0.35 removed the docked panel containers and
+reshaped the `App` trait, which the control panel and the status bar are built on. Used
+by `trs80-cli`, behind its own optional `gui` feature.
+
+Not a workspace default member. On Linux a build needs X11/Wayland and GL development
+packages; macOS and Windows need none.
+
+Part of [TRS-80 Model I](../../README.md).

@@ -1,0 +1,10 @@
+[package]
+name = "trs80-tape"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "TRS-80 cassette codecs: pulse timelines, CAS/CPT/WAV containers, and tape file framing"
+
+[dependencies]

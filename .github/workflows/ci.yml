@@ -1,0 +1,150 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  # A CI runner has far fewer cores than a workstation. The contention harness is
+  # meant to oversubscribe, not to take the whole job's time budget.
+  WORKERS: "8"
+  ROUNDS: "6"
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "macOS arm64", os: macos-14 }
+          - { name: "macOS x86_64", os: macos-13 }
+          - { name: "Linux x86_64", os: ubuntu-22.04 }
+          - { name: "Windows x86_64", os: windows-2022 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.os }}
+
+      # Only Linux needs anything: cpal links ALSA through pkg-config, and eframe wants
+      # X11/Wayland/GL. macOS and Windows use pure-Rust bindings to their own APIs.
+      - name: System packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev \
+            libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev
+
+      # The conformance vectors. Roughly 1.5 GB of JSON, sparse-cloned and cached on
+      # the upstream commit so a warm run costs a restore rather than a clone.
+      #
+      # Without this step single_step_vectors prints SKIPPED and *passes*, which is
+      # how the README could claim 1,604,000 vectors all pass while CI had never run
+      # one. Z80_STRICT below makes a missing fixture a failure rather than a shrug,
+      # so this cannot quietly go back to being decorative.
+      - name: SingleStepTests commit
+        id: sst
+        shell: bash
+        run: echo "sha=$(git ls-remote https://github.com/SingleStepTests/z80.git HEAD | cut -f1)" >> "$GITHUB_OUTPUT"
+      - name: Cache the conformance vectors
+        id: sst-cache
+        uses: actions/cache@v4
+        with:
+          path: tests/fixtures/z80-single-step
+          key: sst-${{ steps.sst.outputs.sha }}
+      - name: Fetch the conformance vectors
+        if: steps.sst-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse \
+            https://github.com/SingleStepTests/z80.git tests/fixtures/z80-single-step
+          cd tests/fixtures/z80-single-step && git sparse-checkout set v1
+
+      - run: cargo build --workspace --release --locked
+      - run: cargo test --workspace --release --locked --no-fail-fast
+        env:
+          Z80_STRICT: "1"
+
+  headless:
+    name: "Headless (no system packages at all)"
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: headless
+
+      # Deliberately no apt-get step. This job is the portability claim: if anything
+      # reachable without the `gui` and `audio` features starts pulling cpal or eframe
+      # back in, the build fails here rather than on someone's server.
+      - run: cargo build --release --locked --no-default-features
+      - run: cargo test --release --locked --no-default-features --no-fail-fast
+
+      - name: Nothing links a platform library
+        run: |
+          if ldd target/release/trs80 | grep -qE 'libasound|libX11|libGL|libwayland'; then
+            echo "the headless binary links a platform library:"
+            ldd target/release/trs80
+            exit 1
+          fi
+          ldd target/release/trs80
+
+      - name: It still runs
+        run: |
+          target/release/trs80 run --type 'PRINT 2+2\n' --no-screen
+          target/release/trs80 run --type 'PRINT 2+2\n' | grep -q ' 4' \
+            || { echo "the machine did not answer"; exit 1; }
+
+  lint:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: lint
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev \
+            libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev
+      # embedded-roms is optional, and until now nothing ever built without it: every
+      # consumer takes trs80-core with default features, so the cfg was load-bearing
+      # for no one and free to rot. The library alone, which is the part the feature
+      # is actually for.
+      - run: cargo check -p trs80-core --locked --no-default-features
+      - run: cargo clippy --workspace --all-targets --release --locked -- -D warnings
+      # And with the platform crates out of the picture, where the cfgs differ.
+      - run: cargo clippy --all-targets --release --locked --no-default-features -- -D warnings
+
+  msrv:
+    name: "MSRV (1.85)"
+    runs-on: ubuntu-22.04
+    # rust-toolchain.toml says `channel = "stable"`, and a toolchain file outranks the
+    # default that dtolnay/rust-toolchain sets with `rustup default`. Without this the
+    # job installed 1.85 and then built with whatever stable was that day, making it a
+    # second copy of the headless job rather than an MSRV check.
+    env:
+      RUSTUP_TOOLCHAIN: "1.85"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.85
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: msrv
+      - name: The toolchain is the one this job is named after
+        run: rustc --version | grep -q "1\\.85" || { rustc --version; exit 1; }
+      # The headless set, so the MSRV of the emulator is tested without being held
+      # hostage to what eframe and cpal happen to require.
+      - run: cargo build --release --locked --no-default-features

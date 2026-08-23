@@ -1,0 +1,176 @@
+# Driving a TRS-80 Model I
+
+A 1.774 MHz Z80 with 64x16 characters of screen and Level II BASIC in ROM.
+Emulated time is under your control and runs far faster than real time, so
+waiting costs nothing.
+
+## Work this way
+
+- **Never poll.** `trs80_run` with `until_text` or `until:"idle"` returns the
+  moment the machine is ready. Reading the screen in a loop costs a hundred
+  times more.
+- **Read regions, not screens.** `region:"cursor"` gives a 20x5 box around the
+  cursor; `region:[col,row,w,h]` gives exactly what you ask for.
+- **Read deltas.** Pass `since:<v>` (the `v=` from any header) and you get back
+  only the rows that changed, or `=` if nothing did.
+- **Read the header.** Every response starts with
+  `ok t=<emulated ms> v=<screen version> cur=<col>,<row> <state>`, which is
+  usually all the state you need.
+
+## Booting
+
+```json
+{"tool":"trs80_run","reset":"hard","until_text":"MEM SIZE"}
+{"tool":"trs80_key","text":"\n","until_text":"READY"}
+```
+
+`MEMORY SIZE?` with an empty answer gives BASIC all of RAM.
+
+## Checking code you wrote
+
+Code goes straight into memory; nothing is typed. Assemble, run, look.
+
+```json
+{"tool":"trs80_file","op":"load","kind":"asm","source":" ORG 7D00h\nSTART: LD HL,3C00h\n LD (HL),41h\n RET\n END START\n"}
+{"tool":"trs80_run","call":"0x7D00"}
+```
+
+The first replies `assembled 6 bytes into 1 segment(s) entry=7D00` and lists the labels
+(`START=7D00`); with no `ORG` in the source, `name` sets the origin. The second replies
+`called 7D00, returned after 30 cycles` and the registers as they stood at the `RET`
+(`AF=… BC=… HL=3C00 …`); it warns `unbalanced stack` if `SP` came back wrong, then
+restores every register, so the same call can be made again after an edit — the only
+lasting change is what the routine itself wrote (the `41h`, an `A`, is still at `3C00`).
+Pass arguments as `a`, `bc`, `de`, `hl`, `ix`, `iy`, `sp`; hex needs a `0x`.
+
+```json
+{"tool":"trs80_run","start":"0x7D00","until_text":"SCORE"}
+```
+
+`{"start":"0x7D00"}` instead of `{"call":"0x7D00"}` jumps there and **leaves the program
+running** — for a game loop or anything that never returns. The header then reads
+`started=7D00`; reaching the time limit is not a timeout, since a program still running is
+the point. A few things to know:
+
+- The header's `idle` afterwards means no run is in flight, not that the program stopped.
+- `until:"idle"` never matches code that does not scan the keyboard. Watch a started
+  program with `until_text`, `ms`, or `until:"change"`; type to it with `settle:"none"`.
+- A breakpoint reached while the program free-runs holds the machine there until you
+  `step` or `unbreak` it.
+- To get out: `reset:"soft"` warm-starts BASIC with memory intact, or load a checkpoint.
+
+Then look:
+
+```json
+{"tool":"trs80_state","what":["cpu"]}
+{"tool":"trs80_mem","addr":"0x7D00","len":6,"as":"disasm"}
+{"tool":"trs80_debug","op":"break","addr":"0x7D03"}
+```
+
+`trs80_state what:["cpu"]` names the routine the program counter is inside, your own
+labels included. `trs80_mem as:"disasm"` reads your code back with labels on the branch
+targets. `trs80_debug` does `break`/`unbreak`, `step` (with `count`, disassembling as it
+goes), `over`, `trace` and `watch`; a breakpoint hit inside a `call` abandons the call and
+restores the machine, so use `start` when you mean to stop and step through.
+
+BASIC is tokenised and written into memory, not typed — a thousand characters cost nothing
+instead of a minute. The machine must be at `READY`, because `NEW` is typed first
+(`"type":true` types the program instead, which works anywhere):
+
+```json
+{"tool":"trs80_file","op":"load","kind":"bas","source":"10 FOR I=1 TO 3\n20 PRINT I*I;\n30 NEXT\n"}
+{"tool":"trs80_key","text":"RUN\n","until_text":"READY"}
+{"tool":"trs80_file","op":"save","kind":"bas"}
+```
+
+`injected 3 line(s), 33 bytes at 42E9`, then the run's output (` 1  4  9`), then — with no
+path — the program as BASIC holds it, which is what `LIST` would show without the screen:
+the cheapest "did the machine keep what I sent?" check there is.
+
+What it sounded like: `{"tool":"trs80_state","what":["audio"],"ms":2000}` answers a few
+lines of segmented tones, or `audio silent`; an agent cannot hear a waveform. Tapes:
+`trs80_file op:"load" kind:"tape" path:…` puts one in a deck to `CLOAD` (raise
+`timeout_ms` — a tape plays at 500 baud), and `op:"record"` then `op:"save" kind:"tape"`
+writes what the ROM recorded.
+
+## The screen
+
+64 columns x 16 rows at `3C00`-`3FFF`, one byte per cell.
+
+**Video RAM is seven bits wide.** `D6` is not stored; the video board
+regenerates it as `NOR(D5, D7)`. Both the display and a CPU read see the
+regenerated bit, so `POKE 15360,65` reads back as 65 and shows `A` — but
+`POKE 15360,97` (lowercase `a`) stores 33 and shows `!`, because a stock
+machine has no lowercase. `POKE`ing `C0`-`FF` lands in `80`-`BF` and shows
+block graphics, not spaces.
+
+Character codes:
+
+| range | meaning |
+|---|---|
+| `20`-`5F` | space, punctuation, digits, `@`, `A`-`Z`, then `↑ ↓ ← → _` |
+| `00`-`1F` | the same glyphs as `40`-`5F`; this is what `PRINT` actually stores |
+| `60`-`7F` | lowercase, only on a machine with the lowercase modification |
+| `80`-`BF` | block graphics: bit 0 top-left, 1 top-right, 2 mid-left, 3 mid-right, 4 bottom-left, 5 bottom-right |
+| `C0`-`FF` | the same blocks again — the video board does not decode D6. Only reachable on a machine with the lowercase modification; a stock one clears D6 on the way in |
+
+Block graphics give a 128x48 pixel grid, which is what `SET`, `RESET` and
+`POINT` address:
+
+```
+address = 3C00h + (y / 3) * 64 + (x / 2)
+bit     = 1 << (2 * (y mod 3) + (x mod 2))
+```
+
+`trs80_screen` modes:
+
+- `text` (default) — decoded characters, trailing blanks stripped.
+- `blocks` — the 128x48 graphics layer as ASCII art. Cells holding text read
+  as blank, exactly as `POINT` sees them.
+- `pixels` — the true 384x192 raster, as a PNG. Cheapest way to see real
+  pixels; a small region is a handful of tokens.
+- `raw` — base64 of the region's stored bytes, for exact bit work.
+
+## The keyboard
+
+An 8x8 matrix the ROM scans in software, with no hardware debounce. Keys are
+held and released for you at timings that satisfy the ROM's ~65 ms blind
+window, so `trs80_key` with `text` just works — including repeated letters,
+which is where naive emulation drops characters.
+
+Send `\n` for ENTER, `\t` for the right arrow, `\b` for the left. Keys with no
+character go in `keys`: `BREAK` (stops a running program), `CLEAR`, `UP`,
+`DOWN`, `LEFT`, `RIGHT`, `SHIFT`.
+
+Lowercase in `text` is folded to uppercase unless the machine has the
+lowercase modification, which is what you want — BASIC keywords must be
+uppercase.
+
+## Memory
+
+| range | contents |
+|---|---|
+| `0000`-`2FFF` | Level II ROM |
+| `3000`-`37DF` | unmapped, reads `FF` |
+| `37E0`-`37EF` | Expansion Interface latches |
+| `3800`-`3BFF` | keyboard matrix, read-only |
+| `3C00`-`3FFF` | video RAM |
+| `4000`-… | RAM |
+
+Useful variables: `4020` cursor pointer, `40A4` start of the BASIC program,
+`40B1` top of memory, `40F9` variables. `trs80_state` with `what:["basic"]`
+prints them.
+
+`trs80_mem` formats: `hex` (default), `rle` (collapses runs — use it for large
+reads of mostly-empty RAM), `b64`, `u16`, `text`, `disasm`.
+
+## Getting unstuck
+
+- A program that will not stop: `{"tool":"trs80_key","keys":["BREAK"]}` (BASIC; for
+  started machine code use `{"tool":"trs80_run","reset":"soft"}`, memory intact).
+- Somewhere unknown: `{"tool":"trs80_state","what":["cpu","basic"]}` — the CPU
+  line names the ROM routine the program counter is inside.
+- About to try something risky: save a checkpoint first
+  (`{"tool":"trs80_file","op":"save","name":"before"}`), then
+  `{"tool":"trs80_file","op":"load","name":"before"}` to undo it. Restoring
+  takes about a millisecond; rebooting takes several seconds of emulated time.

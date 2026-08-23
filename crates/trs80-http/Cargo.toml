@@ -1,0 +1,13 @@
+[package]
+name = "trs80-http"
+description = "Tool calls over HTTP and a live browser view of a TRS-80 Model I"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+trs80-agent = { workspace = true }
+trs80-core = { workspace = true }
+trs80-host = { workspace = true }
+serde_json = { workspace = true }

@@ -1,0 +1,187 @@
+//! The `.CPT` container — "cassette pulse train", from Tim Mann's xtrs.
+//!
+//! Where `.CAS` stores decoded bits, this stores the DAC codes and their timing to
+//! the microsecond, so it can represent anything the machine can emit — including a
+//! game using the cassette port as a speaker, which `.CAS` cannot express at all.
+//!
+//! # Encoding
+//!
+//! No header, no magic. Each record is two bytes little-endian:
+//!
+//! ```text
+//! code = value | (delta_microseconds << 2)      // 2-bit value, 14-bit delta
+//! ```
+//!
+//! `delta` is the time to wait *before* changing the output to `value`. When it will
+//! not fit in 14 bits, the record is `FFFF` followed by one byte of value and four
+//! bytes of delta, little-endian.
+
+use crate::pulse::{Geometry, Pulses};
+use crate::CPU_HZ;
+use alloc::vec::Vec;
+
+/// The escape marker for a delta too large for the packed form.
+const ESCAPE: u16 = 0xFFFF;
+/// Largest delta the packed form can hold.
+const MAX_PACKED: u32 = 0x3FFF;
+
+/// A DAC change: wait `delta_us`, then output `value`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Step {
+    pub delta_us: u32,
+    pub value: u8,
+}
+
+/// Parse a `.CPT` file into its steps.
+pub fn parse(bytes: &[u8]) -> Vec<Step> {
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i + 2 <= bytes.len() {
+        let code = u16::from_le_bytes([bytes[i], bytes[i + 1]]);
+        i += 2;
+        if code == ESCAPE {
+            if i + 5 > bytes.len() {
+                break;
+            }
+            let value = bytes[i] & 3;
+            let delta_us = u32::from_le_bytes([
+                bytes[i + 1],
+                bytes[i + 2],
+                bytes[i + 3],
+                bytes[i + 4],
+            ]);
+            i += 5;
+            out.push(Step { delta_us, value });
+        } else {
+            out.push(Step {
+                delta_us: (code >> 2) as u32,
+                value: (code & 3) as u8,
+            });
+        }
+    }
+    out
+}
+
+/// Serialise steps back to `.CPT` bytes.
+pub fn write(steps: &[Step]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(steps.len() * 2);
+    for s in steps {
+        let v = (s.value & 3) as u16;
+        if s.delta_us <= MAX_PACKED {
+            out.extend_from_slice(&((s.delta_us as u16) << 2 | v).to_le_bytes());
+        } else {
+            out.extend_from_slice(&ESCAPE.to_le_bytes());
+            out.push(s.value & 3);
+            out.extend_from_slice(&s.delta_us.to_le_bytes());
+        }
+    }
+    out
+}
+
+/// Turn a `.CPT` file into a playable tape.
+///
+/// The DAC codes are rendered back into the same pulse-instant convention every other
+/// source uses — the `1 -> 2` transition, the large negative-going edge that
+/// dominates on tape — so there is one detector rather than one per container.
+pub fn cpt_to_pulses(bytes: &[u8], lead_in: u64) -> Pulses {
+    let mut instants = Vec::new();
+    let mut t_us: u64 = 0;
+    let mut prev = 0u8;
+    for s in parse(bytes) {
+        t_us += s.delta_us as u64;
+        if prev == 1 && s.value == 2 {
+            instants.push(lead_in + t_us * CPU_HZ / 1_000_000);
+        }
+        prev = s.value;
+    }
+    Pulses::new(instants)
+}
+
+/// Render a tape as `.CPT`, reconstructing the ROM's `1 -> 2 -> 0` pulse shape around
+/// each instant.
+pub fn pulses_to_cpt(p: &Pulses, g: Geometry) -> Vec<u8> {
+    // Half the excursion sits either side of the recorded instant: level 1 is entered
+    // `half` before it, level 2 at it, rest `half` after.
+    let half_us = (g.pulse_width / 2) * 1_000_000 / CPU_HZ;
+    let mut steps = Vec::with_capacity(p.len() * 3);
+    let mut cursor_us: u64 = 0;
+    for &instant in &p.instants {
+        let at_us = instant * 1_000_000 / CPU_HZ;
+        let start = at_us.saturating_sub(half_us);
+        steps.push(Step {
+            delta_us: start.saturating_sub(cursor_us) as u32,
+            value: 1,
+        });
+        steps.push(Step {
+            delta_us: half_us as u32,
+            value: 2,
+        });
+        steps.push(Step {
+            delta_us: half_us as u32,
+            value: 0,
+        });
+        cursor_us = start + 2 * half_us;
+    }
+    write(&steps)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pulse::encode_bytes;
+    use alloc::vec;
+
+    #[test]
+    fn the_packed_record_is_value_plus_delta_shifted_two() {
+        let bytes = write(&[Step {
+            delta_us: 1000,
+            value: 2,
+        }]);
+        assert_eq!(bytes, vec![0xA2, 0x0F]); // (1000 << 2) | 2 = 0x0FA2, little-endian
+        assert_eq!(parse(&bytes)[0].delta_us, 1000);
+        assert_eq!(parse(&bytes)[0].value, 2);
+    }
+
+    #[test]
+    fn a_long_gap_uses_the_escape_form() {
+        // A motor stop leaves a gap of seconds, far past the 16383 us the packed
+        // form can hold.
+        let steps = [
+            Step {
+                delta_us: 1_000_000,
+                value: 1,
+            },
+            Step {
+                delta_us: 12,
+                value: 0,
+            },
+        ];
+        let bytes = write(&steps);
+        assert_eq!(&bytes[..2], &[0xFF, 0xFF], "escape marker");
+        assert_eq!(bytes.len(), 2 + 5 + 2);
+        assert_eq!(parse(&bytes), steps);
+    }
+
+    #[test]
+    fn a_tape_round_trips_through_cpt() {
+        let g = Geometry::BAUD_500;
+        let original = encode_bytes(&[0x00, 0xA5, 0xD3, 0x5A, 0xFF], &g, 50_000);
+        let cpt = pulses_to_cpt(&original, g);
+        let back = cpt_to_pulses(&cpt, 0);
+        assert_eq!(back.len(), original.len());
+        // Microsecond quantisation costs at most a T-state or two per pulse, far
+        // inside the ROM's tolerance; what matters is that the intervals survive.
+        for (a, b) in original.instants.iter().zip(&back.instants) {
+            assert!(a.abs_diff(*b) < 4, "{a} vs {b}");
+        }
+        // And the bits it carries must come back identical.
+        let (bits, _) = crate::pulse::decode(&back, g);
+        assert_eq!(bits.to_bytes(), [0x00, 0xA5, 0xD3, 0x5A, 0xFF]);
+    }
+
+    #[test]
+    fn a_truncated_file_is_not_a_panic() {
+        assert!(parse(&[0xFF]).is_empty());
+        assert!(parse(&[0xFF, 0xFF, 0x01]).is_empty());
+    }
+}

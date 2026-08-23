@@ -1,0 +1,16 @@
+[package]
+name = "trs80-host"
+description = "Runs a TRS-80 Model I on its own thread, paced against wall-clock time"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+trs80-core = { workspace = true }
+trs80-tape = { workspace = true }
+crossbeam-channel = { workspace = true }
+arc-swap = { workspace = true }
+spin_sleep = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }

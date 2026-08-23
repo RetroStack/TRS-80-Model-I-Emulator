@@ -1,0 +1,872 @@
+//! The tape, assembler, BASIC and audio surfaces, end to end through the dispatcher.
+
+use trs80_agent::{Agent, FileReq, KeyReq, MemReq, Request, RunReq, StateReq};
+use trs80_core::{MachineConfig, Roms};
+use trs80_host::{Session, Speed};
+
+fn agent() -> Agent {
+    let s = Session::spawn(
+        MachineConfig::base_16k(),
+        Roms::embedded(),
+        Speed::Unthrottled,
+    )
+    .unwrap();
+    Agent::new(s, &Roms::embedded()).unwrap()
+}
+
+fn call(a: &mut Agent, r: Request) -> String {
+    let resp = a.dispatch(r).unwrap_or_else(|e| panic!("{e}"));
+    resp.to_text()
+}
+
+/// Boot to the BASIC prompt.
+fn booted() -> Agent {
+    let mut a = agent();
+    call(
+        &mut a,
+        Request::Trs80Run(Box::new(RunReq {
+            reset: Some("hard".into()),
+            until_text: Some("MEM SIZE".into()),
+            echo: Some("none".into()),
+            ..Default::default()
+        })),
+    );
+    call(
+        &mut a,
+        Request::Trs80Key(KeyReq {
+            text: Some("\n".into()),
+            until_text: Some("READY".into()),
+            echo: Some("none".into()),
+            ..Default::default()
+        }),
+    );
+    a
+}
+
+fn tmp(name: &str) -> std::path::PathBuf {
+    let mut p = std::env::temp_dir();
+    // Distinguished by pid, or two concurrent runs collide — a CI matrix testing the
+    // default and headless configurations in one container is enough to do it, and the
+    // failure would look like a decoder bug rather than a test-harness one.
+    p.push(format!("trs80-test-{}-{name}", std::process::id()));
+    p
+}
+
+/// A BASIC program written straight into memory rather than typed. The whole point
+/// is that it costs no emulated time per character.
+#[test]
+fn a_basic_program_is_injected_and_runs() {
+    let mut a = booted();
+    let out = call(
+        &mut a,
+        Request::Trs80File(FileReq {
+            op: "load".into(),
+            kind: Some("bas".into()),
+            source: Some("10 FOR I=1 TO 3\n20 PRINT I*I;\n30 NEXT I\n".into()),
+            name: None,
+            path: None,
+            deck: None,
+            len: None,
+            r#type: false,
+        }),
+    );
+    assert!(out.contains("injected 3 line(s)"), "{out}");
+
+    let run = call(
+        &mut a,
+        Request::Trs80Key(KeyReq {
+            text: Some("RUN\n".into()),
+            until_text: Some("READY".into()),
+            ..Default::default()
+        }),
+    );
+    assert!(run.contains('1') && run.contains('4') && run.contains('9'), "{run}");
+
+    // And reading it back gives the source again.
+    let listed = call(
+        &mut a,
+        Request::Trs80File(FileReq {
+            op: "save".into(),
+            kind: Some("bas".into()),
+            name: None,
+            path: None,
+            source: None,
+            deck: None,
+            len: None,
+            r#type: false,
+        }),
+    );
+    assert!(listed.contains("10 FOR I=1 TO 3"), "{listed}");
+    assert!(listed.contains("20 PRINT I*I;"), "{listed}");
+    a.session.shutdown();
+}
+
+fn load_asm(a: &mut Agent, src: &str) -> String {
+    call(
+        a,
+        Request::Trs80File(FileReq {
+            op: "load".into(),
+            kind: Some("asm".into()),
+            source: Some(src.into()),
+            ..Default::default()
+        }),
+    )
+}
+
+fn call_at(a: &mut Agent, r: RunReq) -> String {
+    call(a, Request::Trs80Run(Box::new(r)))
+}
+
+/// Prove the machine is still usable: BASIC answers, which it only can if every
+/// register and the program counter went back where they were.
+fn basic_still_works(a: &mut Agent) {
+    call(
+        a,
+        Request::Trs80Key(KeyReq {
+            text: Some("PRINT 6*7\n".into()),
+            ..Default::default()
+        }),
+    );
+    let screen = call(a, Request::Trs80Screen(Default::default()));
+    assert!(screen.contains("42"), "BASIC should still work: {screen}");
+}
+
+/// The loop this whole surface exists for: assemble a routine, call it, read the
+/// registers. No BASIC underneath, nothing typed.
+#[test]
+fn a_routine_is_called_directly_and_reports_its_registers() {
+    let mut a = booted();
+    load_asm(
+        &mut a,
+        " ORG 7D00h\nGO: LD HL,1234h\n LD B,7\n RET\n END GO\n",
+    );
+    let out = call_at(
+        &mut a,
+        RunReq {
+            call: Some("0x7D00".into()),
+            ..Default::default()
+        },
+    );
+    assert!(out.contains("returned after"), "{out}");
+    assert!(out.contains("HL=1234"), "{out}");
+    assert!(out.contains("BC=07"), "{out}");
+    assert!(!out.contains("unbalanced"), "{out}");
+
+    // The call is only useful if it can be made twice, which means the machine has
+    // to come back exactly as it was.
+    basic_still_works(&mut a);
+    a.session.shutdown();
+}
+
+/// Arguments in registers, so a routine can be exercised over a range of inputs
+/// without reassembling it.
+#[test]
+fn a_call_passes_registers_in() {
+    let mut a = booted();
+    load_asm(&mut a, " ORG 7D00h\nGO: ADD HL,BC\n RET\n END GO\n");
+    let out = call_at(
+        &mut a,
+        RunReq {
+            call: Some("0x7D00".into()),
+            hl: Some("0x1000".into()),
+            bc: Some("0x0234".into()),
+            ..Default::default()
+        },
+    );
+    assert!(out.contains("HL=1234"), "{out}");
+    a.session.shutdown();
+}
+
+/// The commonest bug in hand-written Z80: it returns, to the wrong place. Left
+/// undetected the symptom surfaces somewhere else entirely.
+#[test]
+fn an_unbalanced_stack_is_reported() {
+    let mut a = booted();
+    load_asm(
+        &mut a,
+        " ORG 7D00h\nGO: POP DE\n LD HL,0\n PUSH HL\n PUSH HL\n PUSH DE\n RET\n END GO\n",
+    );
+    let out = call_at(
+        &mut a,
+        RunReq {
+            call: Some("0x7D00".into()),
+            ..Default::default()
+        },
+    );
+    assert!(out.contains("returned after"), "{out}");
+    assert!(out.contains("unbalanced stack"), "{out}");
+    a.session.shutdown();
+}
+
+/// A routine that never returns has to read differently from one that returned the
+/// wrong answer, and must not take the machine down with it.
+#[test]
+fn a_routine_that_never_returns_is_reported_and_the_machine_survives() {
+    let mut a = booted();
+    load_asm(&mut a, " ORG 7D00h\nGO: JR GO\n END GO\n");
+    let out = call_at(
+        &mut a,
+        RunReq {
+            call: Some("0x7D00".into()),
+            timeout_ms: Some(50.0),
+            ..Default::default()
+        },
+    );
+    assert!(out.contains("did NOT return"), "{out}");
+    assert!(out.contains("PC=7D00"), "{out}");
+
+    basic_still_works(&mut a);
+    a.session.shutdown();
+}
+
+/// Labels from the last assembly show up in a disassembly of the same code, and what
+/// comes back out assembles to the bytes that went in.
+///
+/// Without the labels the one region you have names for is the only region that shows
+/// bare addresses; without the `ORG` and the branch labels the text disassembles
+/// perfectly and assembles to something else, since every relative jump would be read
+/// as an absolute address.
+#[test]
+fn assembled_labels_annotate_the_disassembly_and_survive_a_round_trip() {
+    let mut a = booted();
+    let src = " ORG 7D00h\nFILL: LD HL,3C00h\n LD B,64\nNEXT: LD (HL),A\n INC HL\n \
+               DJNZ NEXT\n RET\n END FILL\n";
+    let out = load_asm(&mut a, src);
+    assert!(out.contains("FILL=7D00"), "names, not just a count: {out}");
+    assert!(out.contains("NEXT=7D05"), "{out}");
+
+    let dis = call(
+        &mut a,
+        Request::Trs80Mem(trs80_agent::MemReq {
+            addr: "0x7D00".into(),
+            len: Some(10),
+            format: Some("disasm".into()),
+            ..Default::default()
+        }),
+    );
+    assert!(dis.contains("; NEXT"), "the branch should name the label: {dis}");
+    assert!(dis.contains("(FILL)"), "and the header the entry: {dis}");
+
+    let text = call(
+        &mut a,
+        Request::Trs80File(FileReq {
+            op: "save".into(),
+            kind: Some("asm".into()),
+            name: Some("0x7D00".into()),
+            len: Some(10),
+            ..Default::default()
+        }),
+    );
+    assert!(text.contains("ORG 7D00h"), "{text}");
+    assert!(text.contains("NEXT:"), "{text}");
+    assert!(text.contains("DJNZ NEXT"), "{text}");
+
+    // The assertion that matters: it goes back in and produces the same bytes.
+    let want = trs80_asm::assemble(src, trs80_asm::Options::default())
+        .unwrap()
+        .image
+        .segments[0]
+        .bytes
+        .clone();
+    let body = text.split_once('\n').map(|(_, b)| b).unwrap_or(&text);
+    let again = trs80_asm::assemble(body, trs80_asm::Options::default())
+        .unwrap_or_else(|e| panic!("the saved source did not assemble: {e:?}\n{body}"));
+    assert_eq!(
+        again.image.segments[0].bytes, want,
+        "round trip changed the bytes:\n{body}"
+    );
+    a.session.shutdown();
+}
+
+/// A breakpoint inside a called routine is a deliberate stop, not a failure.
+///
+/// Reporting it as "did not return within 10000ms" would send the reader hunting a
+/// hang in something that stopped after seven cycles.
+#[test]
+fn a_breakpoint_inside_a_call_reports_as_a_breakpoint() {
+    let mut a = booted();
+    // 7D00 LD B,5 / 7D02 ADD A,B / 7D03 DJNZ 7D02 / 7D05 RET  — sums 1..5 into A.
+    load_asm(
+        &mut a,
+        " ORG 7D00h\nGO: LD B,5\nSUM: ADD A,B\n DJNZ SUM\n RET\n END GO\n",
+    );
+    call(
+        &mut a,
+        Request::Trs80Debug(trs80_agent::DebugReq {
+            op: "break".into(),
+            addr: Some("0x7D02".into()),
+            ..Default::default()
+        }),
+    );
+    let out = call_at(
+        &mut a,
+        RunReq {
+            call: Some("0x7D00".into()),
+            a: Some("0".into()),
+            ..Default::default()
+        },
+    );
+    assert!(out.contains("stopped at breakpoint 7D02"), "{out}");
+    assert!(!out.contains("did NOT return"), "{out}");
+    assert!(out.contains("BC=05"), "B should hold the loop count: {out}");
+
+    // Clear it and the same call runs to completion: 1+2+3+4+5 = 0Fh.
+    call(
+        &mut a,
+        Request::Trs80Debug(trs80_agent::DebugReq {
+            op: "unbreak".into(),
+            addr: Some("0x7D02".into()),
+            ..Default::default()
+        }),
+    );
+    let out = call_at(
+        &mut a,
+        RunReq {
+            call: Some("0x7D00".into()),
+            a: Some("0".into()),
+            ..Default::default()
+        },
+    );
+    assert!(out.contains("returned after"), "{out}");
+    assert!(out.contains("AF=0F"), "A should be 15: {out}");
+    a.session.shutdown();
+}
+
+/// Assembler out to a tape, and the ROM's own SYSTEM loader back in.
+///
+/// This closes the last loop in the chain: the tape framing in `trs80-tape` had only
+/// ever been checked against itself and against captured `CSAVE` output, never against
+/// `02CEh` reading a tape this project *wrote*. A wrong record length, a wrong checksum
+/// seed or a missing leader would all pass the codec's own round-trip and fail here.
+#[test]
+fn a_system_tape_this_project_wrote_loads_through_the_rom() {
+    let src = " ORG 7D00h\nGO: LD HL,3C00h\n LD B,64\nFILL: LD (HL),A\n INC HL\n \
+               DJNZ FILL\n RET\n END GO\n";
+    let asm = trs80_asm::assemble(src, trs80_asm::Options::default()).unwrap();
+    let segs: Vec<(u16, Vec<u8>)> = asm
+        .image
+        .segments
+        .iter()
+        .map(|s| (s.org, s.bytes.clone()))
+        .collect();
+    let want = segs[0].1.clone();
+    let tape = trs80_tape::file::system_tape(b"DEMO", &segs, asm.image.entry.unwrap());
+
+    let path = tmp("system.cas");
+    std::fs::write(&path, &tape).unwrap();
+
+    let mut a = booted();
+    call(
+        &mut a,
+        Request::Trs80File(FileReq {
+            op: "load".into(),
+            kind: Some("cas".into()),
+            path: Some(path.clone()),
+            ..Default::default()
+        }),
+    );
+    // SYSTEM, then the six-character name; the second `*?` means it loaded, and a bad
+    // checksum would have printed `C` on the way.
+    call(
+        &mut a,
+        Request::Trs80Key(KeyReq {
+            text: Some("SYSTEM\n".into()),
+            until_text: Some("*?".into()),
+            ..Default::default()
+        }),
+    );
+    call(
+        &mut a,
+        Request::Trs80Key(KeyReq {
+            text: Some("DEMO\n".into()),
+            until_text: Some("*?".into()),
+            timeout_ms: Some(30_000.0),
+            ..Default::default()
+        }),
+    );
+
+    let mem = call(
+        &mut a,
+        Request::Trs80Mem(trs80_agent::MemReq {
+            addr: "0x7D00".into(),
+            len: Some(want.len() as u16),
+            ..Default::default()
+        }),
+    );
+    let hex: String = want.iter().map(|b| format!("{b:02X} ")).collect();
+    assert!(
+        mem.contains(hex.trim()),
+        "the ROM should have loaded exactly what the assembler produced.\nwant {}\ngot {mem}",
+        hex.trim()
+    );
+
+    // And it runs.
+    let out = call_at(
+        &mut a,
+        RunReq {
+            call: Some("0x7D00".into()),
+            a: Some("0x2A".into()),
+            ..Default::default()
+        },
+    );
+    assert!(out.contains("returned after"), "{out}");
+    assert!(out.contains("HL=3C40"), "it should have filled one row: {out}");
+
+    let _ = std::fs::remove_file(&path);
+    a.session.shutdown();
+}
+
+/// Assembly source in, machine code in memory, and BASIC calls it.
+#[test]
+fn assembly_source_is_assembled_into_memory_and_executes() {
+    let mut a = booted();
+    let out = call(
+        &mut a,
+        Request::Trs80File(FileReq {
+            op: "load".into(),
+            kind: Some("asm".into()),
+            source: Some(
+                "        ORG 7D00h\n\
+                 START:  LD HL,3E00h\n\
+                         LD (HL),'A'\n\
+                         RET\n\
+                         END START\n"
+                    .into(),
+            ),
+            name: None,
+            path: None,
+            deck: None,
+            len: None,
+            r#type: false,
+        }),
+    );
+    assert!(out.contains("assembled 6 bytes"), "{out}");
+    assert!(out.contains("entry=7D00"), "{out}");
+
+    // Call it the way a Level II machine does: POKE the USR vector, not DEFUSR,
+    // which is Disk BASIC only.
+    call(
+        &mut a,
+        Request::Trs80Key(KeyReq {
+            text: Some("POKE 16526,0:POKE 16527,125:X=USR(0)\n".into()),
+            ..Default::default()
+        }),
+    );
+    let screen = call(
+        &mut a,
+        Request::Trs80Screen(trs80_agent::ScreenReq {
+            region: Some(trs80_agent::RegionSpec::Cells([0, 8, 4, 1])),
+            ..Default::default()
+        }),
+    );
+    assert!(screen.contains('A'), "the routine should have run: {screen}");
+
+    // And the inverse: disassemble it back out.
+    let src = call(
+        &mut a,
+        Request::Trs80File(FileReq {
+            op: "save".into(),
+            kind: Some("asm".into()),
+            name: Some("0x7D00".into()),
+            len: Some(6),
+            path: None,
+            source: None,
+            deck: None,
+            r#type: false,
+        }),
+    );
+    assert!(src.contains("LD   HL,3E00h"), "{src}");
+    a.session.shutdown();
+}
+
+/// A tape written by the machine, read back by the machine.
+#[test]
+fn a_program_round_trips_through_a_cassette_file() {
+    let path = tmp("roundtrip.cas");
+    let _ = std::fs::remove_file(&path);
+    let mut a = booted();
+
+    call(
+        &mut a,
+        Request::Trs80File(FileReq {
+            op: "load".into(),
+            kind: Some("bas".into()),
+            source: Some("10 PRINT\"TAPE\"\n".into()),
+            name: None,
+            path: None,
+            deck: None,
+            len: None,
+            r#type: false,
+        }),
+    );
+
+    // Arm the recorder, then let the ROM write the tape.
+    call(
+        &mut a,
+        Request::Trs80File(FileReq {
+            op: "record".into(),
+            kind: None,
+            name: None,
+            path: None,
+            source: None,
+            deck: Some(0),
+            len: None,
+            r#type: false,
+        }),
+    );
+    call(
+        &mut a,
+        Request::Trs80Key(KeyReq {
+            text: Some("CSAVE\"T\"\n".into()),
+            timeout_ms: Some(60_000.0),
+            echo: Some("none".into()),
+            ..Default::default()
+        }),
+    );
+    let saved = call(
+        &mut a,
+        Request::Trs80File(FileReq {
+            op: "save".into(),
+            kind: Some("cas".into()),
+            path: Some(path.clone()),
+            name: None,
+            source: None,
+            deck: None,
+            len: None,
+            r#type: false,
+        }),
+    );
+    assert!(saved.contains("wrote"), "{saved}");
+    assert!(std::fs::metadata(&path).unwrap().len() > 200, "tape too short");
+
+    // Wipe the program, put the tape back in, and load it.
+    call(
+        &mut a,
+        Request::Trs80Key(KeyReq {
+            text: Some("NEW\n".into()),
+            echo: Some("none".into()),
+            ..Default::default()
+        }),
+    );
+    call(
+        &mut a,
+        Request::Trs80File(FileReq {
+            op: "load".into(),
+            kind: Some("cas".into()),
+            path: Some(path.clone()),
+            deck: Some(0),
+            name: None,
+            source: None,
+            len: None,
+            r#type: false,
+        }),
+    );
+    call(
+        &mut a,
+        Request::Trs80Key(KeyReq {
+            text: Some("CLOAD\"T\"\n".into()),
+            timeout_ms: Some(60_000.0),
+            echo: Some("none".into()),
+            ..Default::default()
+        }),
+    );
+
+    let listed = call(
+        &mut a,
+        Request::Trs80File(FileReq {
+            op: "save".into(),
+            kind: Some("bas".into()),
+            name: None,
+            path: None,
+            source: None,
+            deck: None,
+            len: None,
+            r#type: false,
+        }),
+    );
+    assert!(listed.contains("10 PRINT\"TAPE\""), "loaded back: {listed}");
+
+    let status = call(
+        &mut a,
+        Request::Trs80State(StateReq {
+            what: Some(vec!["tape".into()]),
+            ms: None,
+        }),
+    );
+    // The deck reports the file name it was given, whatever `tmp` made it.
+    let name = path.file_name().unwrap().to_str().unwrap();
+    assert!(status.contains(&format!("deck1 {name}")), "{status}");
+    let _ = std::fs::remove_file(&path);
+    a.session.shutdown();
+}
+
+/// The Model I has no sound chip; games toggle the cassette DAC. An agent has to be
+/// able to ask what that sounded like without being handed a waveform.
+#[test]
+fn an_agent_can_ask_what_the_machine_sounded_like() {
+    let mut a = booted();
+
+    // A tone loop, exactly as a period game would write it.
+    call(
+        &mut a,
+        Request::Trs80File(FileReq {
+            op: "load".into(),
+            kind: Some("asm".into()),
+            source: Some(
+                "        ORG 7D00h\n\
+                 TONE:   LD B,80h\n\
+                 CYCLE:  LD A,2\n\
+                         OUT (0FFh),A\n\
+                         LD C,50h\n\
+                 .W1:    DEC C\n\
+                         JR NZ,.W1\n\
+                         XOR A\n\
+                         OUT (0FFh),A\n\
+                         LD C,50h\n\
+                 .W2:    DEC C\n\
+                         JR NZ,.W2\n\
+                         DJNZ CYCLE\n\
+                         RET\n\
+                         END TONE\n"
+                    .into(),
+            ),
+            name: None,
+            path: None,
+            deck: None,
+            len: None,
+            r#type: false,
+        }),
+    );
+    call(
+        &mut a,
+        Request::Trs80Key(KeyReq {
+            text: Some("POKE 16526,0:POKE 16527,125:X=USR(0)\n".into()),
+            echo: Some("none".into()),
+            ..Default::default()
+        }),
+    );
+
+    let heard = call(
+        &mut a,
+        Request::Trs80State(StateReq {
+            what: Some(vec!["audio".into()]),
+            ms: Some(60_000.0),
+        }),
+    );
+    assert!(heard.contains("segment"), "expected a tone, got: {heard}");
+    assert!(heard.contains("tone"), "{heard}");
+    // The loop is roughly 1.2 kHz; assert it reported something in the audible
+    // range rather than a specific figure, which the delay constants pin loosely.
+    let hz: u32 = heard
+        .lines()
+        .find_map(|l| l.trim().strip_suffix("Hz")?.rsplit(' ').next()?.parse().ok())
+        .unwrap_or_else(|| panic!("no frequency in:\n{heard}"));
+    assert!(
+        (200..8000).contains(&hz),
+        "{hz} Hz is not a plausible tone:\n{heard}"
+    );
+    a.session.shutdown();
+}
+
+/// Silence describes itself, and cheaply.
+#[test]
+fn a_quiet_machine_reports_silence() {
+    let mut a = booted();
+    let heard = call(
+        &mut a,
+        Request::Trs80State(StateReq {
+            what: Some(vec!["audio".into()]),
+            ms: Some(1_000.0),
+        }),
+    );
+    assert!(heard.contains("silent"), "{heard}");
+    assert!(heard.len() < 100, "a silence report should be tiny: {heard}");
+    a.session.shutdown();
+}
+
+/// The `PC=XXXX` in a `cpu` state line.
+fn pc_of(cpu: &str) -> u16 {
+    let hex = cpu
+        .split("PC=")
+        .nth(1)
+        .and_then(|s| s.get(..4))
+        .unwrap_or_else(|| panic!("no PC in {cpu}"));
+    u16::from_str_radix(hex, 16).unwrap()
+}
+
+fn cpu_state(a: &mut Agent) -> String {
+    call(
+        a,
+        Request::Trs80State(StateReq {
+            what: Some(vec!["cpu".into()]),
+            ms: None,
+        }),
+    )
+}
+
+fn peek(a: &mut Agent, addr: &str, len: u16, format: &str) -> String {
+    call(
+        a,
+        Request::Trs80Mem(MemReq {
+            addr: addr.into(),
+            len: Some(len),
+            format: Some(format.into()),
+            ..Default::default()
+        }),
+    )
+}
+
+/// `call` restores every register, so a program that never returns is stopped dead
+/// by the very mechanism that makes `call` safe. `start` is the other half: set the
+/// program counter and leave it there.
+#[test]
+fn a_program_is_started_and_left_running() {
+    let mut a = booted();
+    load_asm(
+        &mut a,
+        " ORG 7D00h\nGO: LD HL,3C00h\n LD A,41h\nLOOP: LD (HL),A\n INC A\n JR LOOP\n END GO\n",
+    );
+    let out = call_at(
+        &mut a,
+        RunReq {
+            start: Some("0x7D00".into()),
+            ms: Some(20.0),
+            ..Default::default()
+        },
+    );
+    assert!(out.contains("started=7D00"), "{out}");
+    assert!(!out.contains("timeout"), "a program still running is not a timeout: {out}");
+
+    // The program counter is inside the program, and the label overlay names it.
+    let cpu = cpu_state(&mut a);
+    assert!((0x7D00..=0x7D0F).contains(&pc_of(&cpu)), "{cpu}");
+    assert!(cpu.contains("LOOP"), "{cpu}");
+
+    // And it is still running between calls: the byte it hammers keeps changing.
+    let before = peek(&mut a, "0x3C00", 1, "hex");
+    call_at(
+        &mut a,
+        RunReq {
+            ms: Some(5.0),
+            echo: Some("none".into()),
+            ..Default::default()
+        },
+    );
+    let after = peek(&mut a, "0x3C00", 1, "hex");
+    assert_ne!(before, after, "the started program should still be running");
+
+    // The RESET button gets BASIC back, with the program in memory untouched.
+    call_at(
+        &mut a,
+        RunReq {
+            reset: Some("soft".into()),
+            until: Some("idle".into()),
+            echo: Some("none".into()),
+            ..Default::default()
+        },
+    );
+    basic_still_works(&mut a);
+    a.session.shutdown();
+}
+
+/// A started program gets the stack it was given, which matters the moment it pushes.
+#[test]
+fn start_honours_sp() {
+    let mut a = booted();
+    load_asm(&mut a, " ORG 7D00h\nGO: LD (7E00h),SP\nHERE: JR HERE\n END GO\n");
+    let out = call_at(
+        &mut a,
+        RunReq {
+            start: Some("0x7D00".into()),
+            sp: Some("0x7F00".into()),
+            ms: Some(1.0),
+            ..Default::default()
+        },
+    );
+    assert!(out.contains("started=7D00"), "{out}");
+    let mem = peek(&mut a, "0x7E00", 2, "u16");
+    assert!(mem.contains("7F00"), "{mem}");
+    a.session.shutdown();
+}
+
+/// `start` owns the program counter, so it cannot share a request with the other
+/// things that do — and it refuses rather than guessing which one wins.
+#[test]
+fn start_is_refused_alongside_call_reset_pause_or_registers() {
+    let mut a = booted();
+    let start = || Some(String::from("0x7D00"));
+    for (req, why) in [
+        (
+            RunReq {
+                start: start(),
+                call: start(),
+                ..Default::default()
+            },
+            "call",
+        ),
+        (
+            RunReq {
+                start: start(),
+                reset: Some("hard".into()),
+                ..Default::default()
+            },
+            "reset",
+        ),
+        (
+            RunReq {
+                start: start(),
+                pause: Some(true),
+                ..Default::default()
+            },
+            "pause",
+        ),
+        (
+            RunReq {
+                start: start(),
+                hl: Some("0x1234".into()),
+                ..Default::default()
+            },
+            "registers",
+        ),
+    ] {
+        let e = a.dispatch(Request::Trs80Run(Box::new(req))).unwrap_err();
+        assert!(format!("{e}").contains("start"), "{why}: {e}");
+    }
+    // None of them touched the machine.
+    basic_still_works(&mut a);
+    a.session.shutdown();
+}
+
+/// A halted CPU never fetches, so a bare change of program counter would leave it
+/// halted for good. `start` wakes it.
+#[test]
+fn start_wakes_a_halted_cpu() {
+    let mut a = booted();
+    load_asm(&mut a, " ORG 7D00h\nGO: HALT\n END GO\n");
+    let out = call_at(
+        &mut a,
+        RunReq {
+            start: Some("0x7D00".into()),
+            until: Some("halt".into()),
+            ..Default::default()
+        },
+    );
+    assert!(out.contains("started=7D00") && out.contains("halted"), "{out}");
+
+    load_asm(
+        &mut a,
+        " ORG 7D10h\nGO: LD HL,3C00h\nLOOP: LD (HL),41h\n JR LOOP\n END GO\n",
+    );
+    let out = call_at(
+        &mut a,
+        RunReq {
+            start: Some("0x7D10".into()),
+            ms: Some(5.0),
+            ..Default::default()
+        },
+    );
+    assert!(out.contains("started=7D10") && !out.contains("halted"), "{out}");
+    let cpu = cpu_state(&mut a);
+    assert!((0x7D10..=0x7D1F).contains(&pc_of(&cpu)), "{cpu}");
+    a.session.shutdown();
+}

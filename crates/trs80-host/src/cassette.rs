@@ -1,0 +1,450 @@
+//! Host-side tape decks: files, recording, and the capture buffer.
+//!
+//! The core knows only about pulse instants. Everything to do with *files* — which
+//! container a path is, reading it, writing one back — lives here, along with the
+//! rolling capture of the machine's own output that both the recorder and the audio
+//! summary read from.
+
+use std::path::{Path, PathBuf};
+use trs80_core::cassette::CasEvent;
+use trs80_core::{Machine, TapeImage};
+use trs80_tape::{cas, cpt, wav, Geometry, Pulses};
+
+/// Silence before the first pulse of an inserted tape. A real deck takes a moment to
+/// reach speed, and a tape starting exactly on its first pulse is an arrangement no
+/// real machine ever sees.
+const LEAD_IN: u64 = 200_000;
+/// Blank after the last pulse, so a deck left running does not immediately run off
+/// the end of the tape.
+const LEAD_OUT: u64 = 2_000_000;
+
+/// About twenty emulated seconds of the busiest plausible output. The capture is a
+/// rolling window: audio summaries want the recent past, and a recording that
+/// overruns is refused rather than silently truncated.
+const CAPTURE_MAX: usize = 1 << 21;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Format {
+    Cas,
+    Cpt,
+    Wav,
+}
+
+impl Format {
+    /// Guess from a path's extension, defaulting to `.CAS` — by far the most common.
+    pub fn of_path(path: &Path) -> Format {
+        match path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("cpt") => Format::Cpt,
+            Some("wav") => Format::Wav,
+            _ => Format::Cas,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum TapeError {
+    Io(std::io::Error),
+    Wav(wav::WavError),
+    /// The capture buffer overflowed, so the recording has a hole in it. Committing
+    /// it anyway would produce a file that is silently short — the worst outcome this
+    /// subsystem has, and far worse than refusing.
+    Incomplete { dropped: u64 },
+    Empty,
+}
+
+impl std::fmt::Display for TapeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TapeError::Io(e) => write!(f, "{e}"),
+            TapeError::Wav(e) => write!(f, "{e}"),
+            TapeError::Incomplete { dropped } => write!(
+                f,
+                "recording is incomplete: {dropped} transitions were dropped, \
+                 so the tape would be silently truncated"
+            ),
+            TapeError::Empty => write!(f, "nothing was recorded"),
+        }
+    }
+}
+
+impl std::error::Error for TapeError {}
+
+impl From<std::io::Error> for TapeError {
+    fn from(e: std::io::Error) -> Self {
+        TapeError::Io(e)
+    }
+}
+
+/// What is loaded in one deck.
+#[derive(Clone, Debug, Default)]
+pub struct DeckState {
+    pub path: Option<PathBuf>,
+    pub label: String,
+    pub write_protect: bool,
+}
+
+/// Decks, the capture buffer, and the record arm.
+#[derive(Default)]
+pub struct TapeHost {
+    pub decks: [DeckState; 2],
+    /// Rolling capture of DAC level changes, oldest first.
+    capture: Vec<(u64, u8)>,
+    /// Transitions lost to overflow since the recording was armed.
+    dropped: u64,
+    /// Guards against a snapshot restore rewinding the clock underneath us.
+    last_cycle: u64,
+    /// The deck armed for recording, if any.
+    pub recording: Option<usize>,
+    /// Cycle at which recording was armed, so a commit only takes what came after.
+    record_from: u64,
+}
+
+impl TapeHost {
+    /// Decode a file into a playable tape.
+    pub fn read(path: &Path) -> Result<TapeImage, TapeError> {
+        let bytes = std::fs::read(path)?;
+        let pulses = match Format::of_path(path) {
+            Format::Cas => cas::cas_to_pulses(&bytes, Geometry::BAUD_500, LEAD_IN),
+            Format::Cpt => cpt::cpt_to_pulses(&bytes, LEAD_IN),
+            Format::Wav => wav::wav_to_pulses(&bytes).map_err(TapeError::Wav)?,
+        };
+        Ok(TapeImage::from_pulses(pulses.instants, LEAD_OUT))
+    }
+
+    /// Load a tape into a deck.
+    pub fn insert(&mut self, m: &mut Machine, deck: usize, path: &Path) -> Result<(), TapeError> {
+        let image = Self::read(path)?;
+        m.insert_tape(deck, std::sync::Arc::new(image));
+        if let Some(d) = self.decks.get_mut(deck) {
+            d.label = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("tape")
+                .to_string();
+            d.path = Some(path.to_path_buf());
+        }
+        Ok(())
+    }
+
+    pub fn eject(&mut self, m: &mut Machine, deck: usize) {
+        m.eject_tape(deck);
+        if let Some(d) = self.decks.get_mut(deck) {
+            *d = DeckState::default();
+        }
+        if self.recording == Some(deck) {
+            self.recording = None;
+        }
+    }
+
+    /// Arm a deck for recording. Everything the machine writes from now on is kept.
+    pub fn arm(&mut self, deck: usize, now: u64) {
+        self.recording = Some(deck);
+        self.record_from = now;
+        self.dropped = 0;
+    }
+
+    pub fn disarm(&mut self) {
+        self.recording = None;
+    }
+
+    /// Take a slice's worth of machine output.
+    ///
+    /// `dropped` is the core's own overflow count. Both counts matter: a hole
+    /// anywhere means the recording cannot be trusted.
+    pub fn feed(&mut self, events: &[CasEvent], dropped: u64) {
+        self.dropped += dropped;
+
+        // A snapshot restore rewinds `cpu.cycles`, so the next events can carry
+        // *smaller* timestamps than ones already captured. Without this guard the
+        // recorder computes negative deltas and the audio bridge emits a burst.
+        if let Some(first) = events.first() {
+            if first.cycle() < self.last_cycle {
+                self.capture.clear();
+                self.record_from = first.cycle();
+                // The capture is gone, so the holes counted against it are gone too.
+                // Leaving the tally behind made `commit` refuse a clean recording for
+                // a dropout that belonged to a machine state no longer being recorded.
+                self.dropped = 0;
+            }
+        }
+
+        for ev in events {
+            self.last_cycle = ev.cycle();
+            if let CasEvent::Level { cycle, level } = ev {
+                self.capture.push((*cycle, *level));
+            }
+        }
+
+        if self.capture.len() > CAPTURE_MAX {
+            let excess = self.capture.len() - CAPTURE_MAX;
+            self.capture.drain(..excess);
+            // Only counts against a recording; the audio summary is happy with a
+            // rolling window.
+            if self.recording.is_some() {
+                self.dropped += excess as u64;
+            }
+        }
+    }
+
+    /// Level changes in the capture window, oldest first.
+    pub fn captured(&self) -> &[(u64, u8)] {
+        &self.capture
+    }
+
+    /// Level changes from the last `cycles` before `now`, for an audio summary.
+    pub fn recent(&self, now: u64, cycles: u64) -> &[(u64, u8)] {
+        let from = now.saturating_sub(cycles);
+        let start = self.capture.partition_point(|&(c, _)| c < from);
+        &self.capture[start..]
+    }
+
+    /// Encode what has been recorded since the deck was armed.
+    pub fn commit(&self, format: Format) -> Result<Vec<u8>, TapeError> {
+        if self.dropped > 0 {
+            return Err(TapeError::Incomplete {
+                dropped: self.dropped,
+            });
+        }
+        let start = self.capture.partition_point(|&(c, _)| c < self.record_from);
+        let levels = &self.capture[start..];
+        if levels.is_empty() {
+            return Err(TapeError::Empty);
+        }
+        // The slice starts where recording was armed, but the timestamps inside it are
+        // still absolute machine cycles. `pulses_to_wav` sizes its buffer from the last
+        // instant counting from zero, so without this every second of uptime before the
+        // deck was armed became a second of leading silence in the file — about 11 KB
+        // per second, so a recording made ten minutes into a session was ~99% padding.
+        // CAS is immune because it works purely off the gaps between pulses.
+        let origin = levels[0].0.saturating_sub(LEAD_IN);
+        let pulses = trs80_tape::pulses_from_levels(
+            levels.iter().map(|&(c, l)| (c.saturating_sub(origin), l)),
+        );
+        Ok(encode(&pulses, format))
+    }
+
+    /// Write a recording to a path, choosing the container from its extension.
+    pub fn save(&self, path: &Path) -> Result<usize, TapeError> {
+        let bytes = self.commit(Format::of_path(path))?;
+        std::fs::write(path, &bytes)?;
+        Ok(bytes.len())
+    }
+
+    pub fn dropped(&self) -> u64 {
+        self.dropped
+    }
+
+    pub fn clear(&mut self) {
+        self.capture.clear();
+        self.dropped = 0;
+    }
+}
+
+/// Encode a pulse timeline into a container.
+pub fn encode(p: &Pulses, format: Format) -> Vec<u8> {
+    match format {
+        Format::Cas => {
+            // A decode starts at the sync byte, because that is the only place byte
+            // alignment is knowable. A `.CAS` file has to carry its leader too, or
+            // nothing — this emulator included — can load it back.
+            let (bytes, _) = cas::pulses_to_cas(p, Geometry::BAUD_500);
+            trs80_tape::file::with_leader(&bytes)
+        }
+        Format::Cpt => cpt::pulses_to_cpt(p, Geometry::BAUD_500),
+        Format::Wav => wav::pulses_to_wav(p, Geometry::BAUD_500),
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The round-trip test above arms at cycle 0, where rebasing is a no-op, so it
+    /// gives this path no coverage at all. A real deck is armed whenever the user
+    /// presses record — and the timestamps handed to the WAV encoder were absolute, so
+    /// the file carried every second of uptime before that as leading silence.
+    #[test]
+    fn a_recording_armed_late_does_not_carry_the_whole_session() {
+        let payload = [0x00, 0x00, 0xA5, 0xD3, 0xD3, 0xD3, b'X', 0x42, 0x00, 0x00, 0x00];
+        let late = 600 * trs80_tape::CPU_HZ; // ten emulated minutes in
+
+        let mut early = TapeHost::default();
+        early.arm(0, 0);
+        early.feed(&levels_for(&payload), 0);
+        let early_bytes = early.commit(Format::Wav).expect("commit");
+
+        let mut shifted = TapeHost::default();
+        shifted.arm(0, late);
+        let events: Vec<CasEvent> = levels_for(&payload)
+            .into_iter()
+            .map(|e| match e {
+                CasEvent::Level { cycle, level } => CasEvent::Level {
+                    cycle: cycle + late,
+                    level,
+                },
+                other => other,
+            })
+            .collect();
+        shifted.feed(&events, 0);
+        let late_bytes = shifted.commit(Format::Wav).expect("commit");
+
+        assert!(
+            late_bytes.len() < early_bytes.len() * 2,
+            "armed late: {} bytes against {} for the same payload",
+            late_bytes.len(),
+            early_bytes.len()
+        );
+
+        // And it is still a tape, not just a small file.
+        let pulses = wav::wav_to_pulses(&late_bytes).unwrap();
+        let (bits, _) = trs80_tape::pulse::decode(&pulses, Geometry::BAUD_500);
+        let start = bits.find_sync(0).expect("no sync byte after rebasing");
+        assert_eq!(&bits.to_bytes_from(start)[..5], &[0xD3, 0xD3, 0xD3, b'X', 0x42]);
+    }
+
+    /// A snapshot restore rewinds the clock and drops the capture. The overflow tally
+    /// belonged to that discarded capture, so keeping it made `commit` refuse a clean
+    /// recording for a hole in a machine state no longer being recorded.
+    #[test]
+    fn rewinding_the_capture_clears_the_dropped_count() {
+        let payload = [0x00, 0xA5, 0xD3, b'Z', 0x00];
+        let mut h = TapeHost::default();
+        h.arm(0, 100_000);
+        h.feed(&levels_for(&payload), 3);
+        assert_eq!(h.dropped(), 3);
+        assert!(matches!(h.commit(Format::Cas), Err(TapeError::Incomplete { .. })));
+
+        // Restore: the next events arrive with smaller timestamps than the last ones.
+        h.feed(&levels_for(&payload), 0);
+        assert_eq!(h.dropped(), 0, "the tally outlived the capture it counted");
+        assert!(h.commit(Format::Cas).is_ok());
+    }
+
+    fn levels_for(bytes: &[u8]) -> Vec<CasEvent> {
+        let g = Geometry::BAUD_500;
+        let pulses = trs80_tape::pulse::encode_bytes(bytes, &g, 10_000);
+        // Reconstruct the 1 -> 2 -> 0 shape the machine would emit around each pulse.
+        let mut out = Vec::new();
+        for &t in &pulses.instants {
+            out.push(CasEvent::Level {
+                cycle: t - g.pulse_width / 2,
+                level: 1,
+            });
+            out.push(CasEvent::Level { cycle: t, level: 2 });
+            out.push(CasEvent::Level {
+                cycle: t + g.pulse_width / 2,
+                level: 0,
+            });
+        }
+        out
+    }
+
+    #[test]
+    fn a_recording_round_trips_through_every_container() {
+        let payload = [0x00, 0x00, 0xA5, 0xD3, 0xD3, 0xD3, b'X', 0x42, 0x00, 0x00, 0x00];
+        for format in [Format::Cas, Format::Cpt, Format::Wav] {
+            let mut h = TapeHost::default();
+            h.arm(0, 0);
+            h.feed(&levels_for(&payload), 0);
+            let bytes = h.commit(format).expect("commit");
+            assert!(!bytes.is_empty(), "{format:?} produced nothing");
+            if format == Format::Cas {
+                assert_eq!(
+                    &bytes[..8],
+                    &[0u8; 8],
+                    "a CAS file must carry its leader or nothing can load it"
+                );
+            }
+
+            // And what comes back must carry the same payload.
+            let pulses = match format {
+                Format::Cas => cas::cas_to_pulses(&bytes, Geometry::BAUD_500, 0),
+                Format::Cpt => cpt::cpt_to_pulses(&bytes, 0),
+                Format::Wav => wav::wav_to_pulses(&bytes).unwrap(),
+            };
+            let (bits, _) = trs80_tape::pulse::decode(&pulses, Geometry::BAUD_500);
+            let start = bits
+                .find_sync(0)
+                .unwrap_or_else(|| panic!("{format:?}: no sync byte in the round trip"));
+            assert_eq!(
+                &bits.to_bytes_from(start)[..5],
+                &[0xD3, 0xD3, 0xD3, b'X', 0x42],
+                "{format:?}"
+            );
+        }
+    }
+
+    /// A recording with a hole is refused, not silently shortened.
+    #[test]
+    fn an_overflowed_recording_will_not_commit() {
+        let mut h = TapeHost::default();
+        h.arm(0, 0);
+        h.feed(&levels_for(&[0xA5, 0x11]), 7);
+        match h.commit(Format::Cas) {
+            Err(TapeError::Incomplete { dropped }) => assert_eq!(dropped, 7),
+            other => panic!("expected refusal, got {other:?}"),
+        }
+    }
+
+    /// Restoring a snapshot rewinds the clock. The capture has to notice, or it
+    /// carries transitions from a timeline that no longer exists.
+    #[test]
+    fn rewinding_the_clock_resets_the_capture() {
+        let mut h = TapeHost::default();
+        h.arm(0, 0);
+        h.feed(
+            &[
+                CasEvent::Level {
+                    cycle: 900_000,
+                    level: 1,
+                },
+                CasEvent::Level {
+                    cycle: 900_100,
+                    level: 0,
+                },
+            ],
+            0,
+        );
+        assert_eq!(h.captured().len(), 2);
+        // A restore puts the machine back at an earlier cycle.
+        h.feed(
+            &[CasEvent::Level {
+                cycle: 1_000,
+                level: 2,
+            }],
+            0,
+        );
+        assert_eq!(h.captured().len(), 1, "the stale timeline was discarded");
+    }
+
+    #[test]
+    fn recent_returns_only_the_requested_window() {
+        let mut h = TapeHost::default();
+        h.feed(
+            &(0..10)
+                .map(|i| CasEvent::Level {
+                    cycle: i * 1000,
+                    level: (i % 2) as u8,
+                })
+                .collect::<Vec<_>>(),
+            0,
+        );
+        assert_eq!(h.recent(9_000, 3_000).len(), 4, "cycles 6000..9000");
+        assert_eq!(h.recent(9_000, 100_000).len(), 10);
+    }
+
+    #[test]
+    fn the_container_is_chosen_by_extension() {
+        assert_eq!(Format::of_path(Path::new("a.cas")), Format::Cas);
+        assert_eq!(Format::of_path(Path::new("a.CPT")), Format::Cpt);
+        assert_eq!(Format::of_path(Path::new("a.wav")), Format::Wav);
+        assert_eq!(Format::of_path(Path::new("a.unknown")), Format::Cas);
+        assert_eq!(Format::of_path(Path::new("noext")), Format::Cas);
+    }
+}

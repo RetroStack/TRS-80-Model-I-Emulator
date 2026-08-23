@@ -1,0 +1,13 @@
+[package]
+name = "trs80-basic"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Level II BASIC tokenizer and detokenizer for the TRS-80 Model I"
+
+[dependencies]
+
+[dev-dependencies]
+trs80-core = { workspace = true }

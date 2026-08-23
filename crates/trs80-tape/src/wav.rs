@@ -1,0 +1,532 @@
+//! WAV: audio in, audio out, and the detector that turns a real recording into pulses.
+//!
+//! **Read liberally, write narrowly.** Anything Audacity can export is accepted —
+//! 8/16/24/32-bit integer, IEEE float, `WAVE_FORMAT_EXTENSIBLE`, mono or stereo, any
+//! rate, chunks in any order. Output is 8-bit unsigned mono at 11025 Hz in a single
+//! data chunk, because that is the one shape xtrs's reader accepts.
+//!
+//! # Detecting pulses in a real recording
+//!
+//! The ROM's data window opens ~744 us after a clock pulse and closes ~1739 us after
+//! it, and the reader re-arms only ~146 us before the next clock. So a spurious pulse
+//! anywhere in the middle of a cell reads as a `1`, and one near the end is mistaken
+//! for the next clock and desynchronises everything after it. **It is far worse to
+//! invent a pulse than to miss one**, and every choice below follows from that.
+//!
+//! 1. Fast-attack, slow-decay peak followers give the midpoint. A tape is AC-coupled
+//!    and its level drifts, so the 0.46 V rest of the schematic maps to nothing in
+//!    particular on a recording; this is what a hardware comparator with AGC does,
+//!    and it hands over the amplitude for free. A 255-byte leader is 2,040 evenly
+//!    spaced pulses over four seconds, which is a great deal of time to converge in.
+//! 2. Squelch below a twentieth of the running maximum. Without it, the silence
+//!    between records generates noise-triggered pulses — the single most common way a
+//!    real-tape decode fails.
+//! 3. A Schmitt trigger, with the crossing **linearly interpolated**. At 11025 Hz one
+//!    sample is 90.7 us, which is 45% of a half-pulse; rounding to the sample grid
+//!    throws away real timing.
+//! 4. A 400 us refractory period after each pulse. The writer makes three edges per
+//!    pulse and a differentiating tape channel reproduces all of them plus ringing;
+//!    400 us is comfortably past the 256 us pulse and comfortably short of the 744 us
+//!    window.
+//! 5. Polarity is detected, because decks and sound cards invert unpredictably.
+//!
+//! Speed is deliberately *not* corrected. The raw timeline is handed to the machine
+//! so that a marginal tape fails in the emulator exactly as it would on real
+//! hardware, which is the whole point of having an emulator.
+
+use crate::pulse::{Geometry, Pulses};
+use crate::{CPU_HZ, LEVEL_MV};
+use alloc::vec::Vec;
+
+/// Ignore further crossings for this long after a pulse, in microseconds.
+const REFRACTORY_US: u64 = 400;
+/// Sample rate written out, matching what xtrs expects.
+pub const WRITE_RATE: u32 = 11_025;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WavError {
+    NotRiff,
+    NoFormatChunk,
+    NoDataChunk,
+    Unsupported { bits: u16, format: u16 },
+    Truncated,
+}
+
+impl core::fmt::Display for WavError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            WavError::NotRiff => write!(f, "not a RIFF/WAVE file"),
+            WavError::NoFormatChunk => write!(f, "no fmt chunk"),
+            WavError::NoDataChunk => write!(f, "no data chunk"),
+            WavError::Unsupported { bits, format } => {
+                write!(f, "unsupported WAV: {bits}-bit, format {format}")
+            }
+            WavError::Truncated => write!(f, "truncated WAV"),
+        }
+    }
+}
+
+/// Decoded audio, normalised to mono `i16`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Audio {
+    pub rate: u32,
+    pub samples: Vec<i16>,
+}
+
+fn u16le(b: &[u8], i: usize) -> u16 {
+    u16::from_le_bytes([b[i], b[i + 1]])
+}
+fn u32le(b: &[u8], i: usize) -> u32 {
+    u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]])
+}
+
+/// Parse a RIFF/WAVE file into mono `i16` samples.
+pub fn parse(bytes: &[u8]) -> Result<Audio, WavError> {
+    if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return Err(WavError::NotRiff);
+    }
+    let mut fmt: Option<(u16, u16, u32, u16)> = None; // format, channels, rate, bits
+    let mut data: Option<&[u8]> = None;
+
+    let mut i = 12usize;
+    while i + 8 <= bytes.len() {
+        let id = &bytes[i..i + 4];
+        let size = u32le(bytes, i + 4) as usize;
+        let body_start = i + 8;
+        let body_end = body_start.saturating_add(size).min(bytes.len());
+        match id {
+            b"fmt " if size >= 16 => {
+                // `size` is what the header claims; `body_end` is what is actually
+                // there. Only the latter can be indexed — a chunk that runs off the
+                // end of the file is truncated, not a panic.
+                if body_end - body_start < 16 {
+                    return Err(WavError::Truncated);
+                }
+                let mut format = u16le(bytes, body_start);
+                let channels = u16le(bytes, body_start + 2);
+                let rate = u32le(bytes, body_start + 4);
+                let bits = u16le(bytes, body_start + 14);
+                // WAVE_FORMAT_EXTENSIBLE hides the real format in the GUID's first
+                // two bytes.
+                if format == 0xFFFE && size >= 40 {
+                    if body_end - body_start < 26 {
+                        return Err(WavError::Truncated);
+                    }
+                    format = u16le(bytes, body_start + 24);
+                }
+                fmt = Some((format, channels, rate, bits));
+            }
+            b"data" => data = Some(&bytes[body_start..body_end]),
+            _ => {}
+        }
+        // Chunks are word-aligned, so an odd size carries a pad byte.
+        i = body_start + size + (size & 1);
+    }
+
+    let (format, channels, rate, bits) = fmt.ok_or(WavError::NoFormatChunk)?;
+    let data = data.ok_or(WavError::NoDataChunk)?;
+    let channels = channels.max(1) as usize;
+
+    let frame = (bits as usize / 8) * channels;
+    if frame == 0 {
+        return Err(WavError::Unsupported { bits, format });
+    }
+    let n = data.len() / frame;
+    let mut samples = Vec::with_capacity(n);
+
+    for k in 0..n {
+        let off = k * frame; // take channel 0; a stereo tape rip is the same signal
+        let v: i32 = match (format, bits) {
+            (1, 8) => (data[off] as i32 - 128) << 8, // 8-bit WAV is unsigned
+            (1, 16) => i16::from_le_bytes([data[off], data[off + 1]]) as i32,
+            (1, 24) => {
+                let x = (data[off] as i32) | (data[off + 1] as i32) << 8 | (data[off + 2] as i32) << 16;
+                // sign-extend 24 -> 32, then drop to 16
+                ((x << 8) >> 8) >> 8
+            }
+            (1, 32) => u32le(data, off) as i32 >> 16,
+            (3, 32) => {
+                let f = f32::from_le_bytes([
+                    data[off],
+                    data[off + 1],
+                    data[off + 2],
+                    data[off + 3],
+                ]);
+                (f * 32767.0) as i32
+            }
+            _ => return Err(WavError::Unsupported { bits, format }),
+        };
+        samples.push(v.clamp(i16::MIN as i32, i16::MAX as i32) as i16);
+    }
+
+    Ok(Audio { rate, samples })
+}
+
+/// Detect pulses in one polarity. `invert` flips the signal first.
+fn detect(a: &Audio, invert: bool) -> Vec<u64> {
+    let rate = a.rate.max(1) as u64;
+    // Peak-follower time constant of roughly 100 ms, as a shift.
+    let decay = (rate / 10).max(16).ilog2().clamp(4, 14);
+    let refractory_samples = (REFRACTORY_US * rate / 1_000_000).max(1) as i64;
+
+    let mut pmax: i32 = 0;
+    let mut pmin: i32 = 0;
+    let mut amp_max: i32 = 1;
+    let mut armed = false;
+    let mut last: i64 = i64::MIN / 2;
+    let mut prev: i32 = 0;
+    let mut out = Vec::new();
+
+    for (i, &raw) in a.samples.iter().enumerate() {
+        let s = if invert { -(raw as i32) } else { raw as i32 };
+
+        if s > pmax {
+            pmax = s;
+        } else {
+            pmax -= (pmax - s) >> decay;
+        }
+        if s < pmin {
+            pmin = s;
+        } else {
+            pmin += (s - pmin) >> decay;
+        }
+        let amp = (pmax - pmin).max(1);
+        if amp > amp_max {
+            amp_max = amp;
+        } else {
+            amp_max -= (amp_max - amp) >> (decay + 2);
+        }
+
+        let mid = (pmax + pmin) / 2;
+        let hys = (amp / 8).max(1);
+        // Squelch: below a twentieth of the loudest passage there is no signal, only
+        // tape hiss, and hiss crossing a midpoint is exactly what invents pulses.
+        let live = amp * 20 > amp_max;
+
+        if live && s > mid + hys {
+            armed = true;
+        } else if live && armed && s < mid - hys {
+            let i = i as i64;
+            if i - last >= refractory_samples {
+                // The pulse instant is the falling crossing of the midpoint, linearly
+                // interpolated between this sample and the last.
+                let num = (prev - mid).max(0) as i64;
+                let den = (prev - s).max(1) as i64;
+                let frac = num * 1000 / den; // thousandths of a sample
+                let pos_millis = (i - 1) * 1000 + frac;
+                out.push((pos_millis as u64 * CPU_HZ) / (rate * 1000));
+                last = i;
+            }
+            armed = false;
+        }
+        prev = s;
+    }
+    out
+}
+
+/// How tightly a pulse train's intervals cluster, used to pick a polarity.
+///
+/// A well-detected tape has intervals in at most two groups: whole cells and half
+/// cells. The wrong polarity, or a signal mangled by asymmetric clipping, smears
+/// them.
+fn clustering(pulses: &[u64]) -> usize {
+    if pulses.len() < 8 {
+        return 0;
+    }
+    let mut gaps: Vec<u64> = pulses.windows(2).map(|w| w[1] - w[0]).collect();
+    gaps.sort_unstable();
+    let median = gaps[gaps.len() / 2].max(1);
+    gaps.iter()
+        .filter(|&&g| {
+            let near_full = g * 100 > median * 85 && g * 100 < median * 115;
+            let near_half = g * 200 > median * 85 && g * 200 < median * 115;
+            near_full || near_half
+        })
+        .count()
+}
+
+/// Turn a WAV recording into a playable tape.
+///
+/// Both polarities are tried and the more coherent one kept, because decks and sound
+/// cards invert unpredictably and asymmetric clipping makes the choice matter.
+pub fn wav_to_pulses(bytes: &[u8]) -> Result<Pulses, WavError> {
+    let audio = parse(bytes)?;
+    let normal = detect(&audio, false);
+    let inverted = detect(&audio, true);
+    let pulses = if clustering(&inverted) > clustering(&normal) {
+        inverted
+    } else {
+        normal
+    };
+    Ok(Pulses::new(pulses))
+}
+
+/// Render a tape as an 8-bit unsigned mono WAV at 11025 Hz.
+///
+/// Levels come from the machine's own DAC voltages, scaled linearly: rest 0.46 V
+/// becomes 138, the 0.85 V excursion becomes 255, and 0 V becomes 0. xtrs writes 127
+/// for rest rather than 138; either decodes correctly here, because the reader
+/// normalises with AGC rather than trusting absolute levels.
+pub fn pulses_to_wav(p: &Pulses, g: Geometry) -> Vec<u8> {
+    let rate = WRITE_RATE as u64;
+    let level = |mv: i16| -> u8 { (mv as i32 * 255 / LEVEL_MV[1] as i32).clamp(0, 255) as u8 };
+    let rest = level(LEVEL_MV[0]);
+    let high = level(LEVEL_MV[1]);
+    let low = level(LEVEL_MV[2]);
+
+    let half = g.pulse_width / 2;
+    let total_cycles = p.end() + g.cell_zero * 4;
+    let n = (total_cycles * rate / CPU_HZ) as usize + 1;
+    let mut pcm = alloc::vec![rest; n];
+
+    for &instant in &p.instants {
+        // The excursion straddles the recorded instant: level 1 before it, level 2
+        // after, mirroring how the ROM writes 1 -> 2 -> 0.
+        let s0 = (instant.saturating_sub(half) * rate / CPU_HZ) as usize;
+        let s1 = (instant * rate / CPU_HZ) as usize;
+        let s2 = ((instant + half) * rate / CPU_HZ) as usize;
+        for s in pcm.iter_mut().take(s1.min(n)).skip(s0) {
+            *s = high;
+        }
+        for s in pcm.iter_mut().take(s2.min(n)).skip(s1) {
+            *s = low;
+        }
+    }
+
+    let data_len = pcm.len() as u32;
+    let mut out = Vec::with_capacity(44 + pcm.len());
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data_len).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes()); // PCM fmt chunk size
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    out.extend_from_slice(&1u16.to_le_bytes()); // mono
+    out.extend_from_slice(&(rate as u32).to_le_bytes());
+    out.extend_from_slice(&(rate as u32).to_le_bytes()); // byte rate = rate * 1 * 1
+    out.extend_from_slice(&1u16.to_le_bytes()); // block align
+    out.extend_from_slice(&8u16.to_le_bytes()); // bits
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_len.to_le_bytes());
+    out.extend_from_slice(&pcm);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pulse::{decode, encode_bytes};
+    use alloc::vec;
+
+    const PAYLOAD: [u8; 8] = [0x00, 0xA5, 0xD3, 0xD3, 0xD3, b'A', 0x5A, 0xFF];
+
+    fn leader_and_payload() -> Vec<u8> {
+        let mut v = vec![0u8; 64];
+        v.extend_from_slice(&PAYLOAD);
+        v
+    }
+
+    #[test]
+    fn a_tape_round_trips_through_wav() {
+        let g = Geometry::BAUD_500;
+        let bytes = leader_and_payload();
+        let p = encode_bytes(&bytes, &g, 20_000);
+        let wav = pulses_to_wav(&p, g);
+        let back = wav_to_pulses(&wav).unwrap();
+        let (bits, report) = decode(&back, g);
+        assert!(report.dropouts.is_empty(), "{report:?}");
+        let recovered = bits.to_bytes();
+        // Alignment is recovered from the sync byte, as the ROM does.
+        let start = bits.find_sync(0).unwrap() - 8;
+        assert_eq!(&bits.to_bytes_from(start)[..7], &PAYLOAD[1..8]);
+        assert!(!recovered.is_empty());
+    }
+
+    /// The reader must accept what a person actually exports from an editor.
+    #[test]
+    fn sixteen_bit_and_stereo_are_accepted() {
+        let mono8 = pulses_to_wav(
+            &encode_bytes(&leader_and_payload(), &Geometry::BAUD_500, 20_000),
+            Geometry::BAUD_500,
+        );
+        let a = parse(&mono8).unwrap();
+
+        // Re-encode the same signal as 16-bit stereo and check it decodes the same.
+        let mut out = Vec::new();
+        out.extend_from_slice(b"RIFF");
+        let data_len = (a.samples.len() * 4) as u32;
+        out.extend_from_slice(&(36 + data_len).to_le_bytes());
+        out.extend_from_slice(b"WAVEfmt ");
+        out.extend_from_slice(&16u32.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&2u16.to_le_bytes()); // stereo
+        out.extend_from_slice(&a.rate.to_le_bytes());
+        out.extend_from_slice(&(a.rate * 4).to_le_bytes());
+        out.extend_from_slice(&4u16.to_le_bytes());
+        out.extend_from_slice(&16u16.to_le_bytes());
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&data_len.to_le_bytes());
+        for s in &a.samples {
+            out.extend_from_slice(&s.to_le_bytes());
+            out.extend_from_slice(&s.to_le_bytes());
+        }
+
+        let stereo = parse(&out).unwrap();
+        assert_eq!(stereo.samples.len(), a.samples.len());
+        let p = wav_to_pulses(&out).unwrap();
+        let (bits, _) = decode(&p, Geometry::BAUD_500);
+        let start = bits.find_sync(0).unwrap() - 8;
+        assert_eq!(&bits.to_bytes_from(start)[..7], &PAYLOAD[1..8]);
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_wav_is_an_error_not_a_panic() {
+        assert_eq!(parse(b"nope").unwrap_err(), WavError::NotRiff);
+        assert_eq!(parse(&[]).unwrap_err(), WavError::NotRiff);
+    }
+
+    /// A `RIFF` header followed by a `fmt ` chunk whose declared size is a promise the
+    /// file does not keep. The two tests above never reach the chunk loop — they are
+    /// stopped by the `len() < 12` check — so this is the case that was unguarded.
+    #[test]
+    fn a_truncated_file_is_not_a_panic() {
+        // "RIFF" + size + "WAVE" + "fmt " + declared size, and then nothing.
+        let mut header = Vec::new();
+        header.extend_from_slice(b"RIFF");
+        header.extend_from_slice(&0u32.to_le_bytes());
+        header.extend_from_slice(b"WAVE");
+        header.extend_from_slice(b"fmt ");
+        header.extend_from_slice(&16u32.to_le_bytes());
+        assert_eq!(header.len(), 20);
+        assert_eq!(parse(&header).unwrap_err(), WavError::Truncated);
+
+        // Every length from the bare header up to one byte short of a whole fmt body.
+        for n in 20..36 {
+            let mut f = header.clone();
+            f.resize(n, 0);
+            assert_eq!(parse(&f).unwrap_err(), WavError::Truncated, "len {n}");
+        }
+
+        // WAVE_FORMAT_EXTENSIBLE reads 10 bytes further in, so it has its own window.
+        let mut ext = Vec::new();
+        ext.extend_from_slice(b"RIFF");
+        ext.extend_from_slice(&0u32.to_le_bytes());
+        ext.extend_from_slice(b"WAVE");
+        ext.extend_from_slice(b"fmt ");
+        ext.extend_from_slice(&40u32.to_le_bytes());
+        ext.extend_from_slice(&0xFFFEu16.to_le_bytes());
+        ext.resize(36, 0);
+        assert_eq!(parse(&ext).unwrap_err(), WavError::Truncated);
+        for n in 36..46 {
+            let mut f = ext.clone();
+            f.resize(n, 0);
+            assert_eq!(parse(&f).unwrap_err(), WavError::Truncated, "ext len {n}");
+        }
+
+        // Not only short files. `size` is never reconciled with what actually remains,
+        // so a complete file whose tail happens to look like a chunk header hits the
+        // same read. Built by hand rather than from `pulses_to_wav`, so the chunk the
+        // loop lands on does not depend on that writer's padding.
+        let mut whole = Vec::new();
+        whole.extend_from_slice(b"RIFF");
+        whole.extend_from_slice(&38u32.to_le_bytes());
+        whole.extend_from_slice(b"WAVE");
+        whole.extend_from_slice(b"fmt ");
+        whole.extend_from_slice(&16u32.to_le_bytes());
+        whole.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        whole.extend_from_slice(&1u16.to_le_bytes()); // mono
+        whole.extend_from_slice(&11_025u32.to_le_bytes());
+        whole.extend_from_slice(&22_050u32.to_le_bytes());
+        whole.extend_from_slice(&2u16.to_le_bytes());
+        whole.extend_from_slice(&16u16.to_le_bytes());
+        whole.extend_from_slice(b"data");
+        whole.extend_from_slice(&2u32.to_le_bytes());
+        whole.extend_from_slice(&0i16.to_le_bytes());
+        assert_eq!(whole.len(), 46);
+        assert!(parse(&whole).is_ok(), "the base file must be valid");
+
+        whole.extend_from_slice(b"fmt ");
+        whole.extend_from_slice(&16u32.to_le_bytes());
+        assert_eq!(parse(&whole).unwrap_err(), WavError::Truncated);
+    }
+
+    /// Degrade a recording the way a thirty-year-old tape and a cheap sound card do,
+    /// and require the bytes back unchanged.
+    #[test]
+    fn a_degraded_recording_still_decodes() {
+        let g = Geometry::BAUD_500;
+        let bytes = leader_and_payload();
+        let p = encode_bytes(&bytes, &g, 20_000);
+        let wav = pulses_to_wav(&p, g);
+        let audio = parse(&wav).unwrap();
+
+        let mut noisy = Vec::with_capacity(audio.samples.len());
+        let mut rng: u32 = 0x1234_5678;
+        for (i, &s) in audio.samples.iter().enumerate() {
+            rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let noise = ((rng >> 20) as i32 - 2048) / 2; // about +-1000, ~3% of scale
+            // A slow level drift, and an overall DC offset: both are what an
+            // AC-coupled deck with worn heads produces.
+            let drift = 24_000 + ((i as i32 / 200) % 60) * 100;
+            let v = (s as i32 - 128 * 256) * drift / 32_768 + noise + 3_000;
+            noisy.push(v.clamp(-32_000, 32_000) as i16);
+        }
+
+        // Repackage as 16-bit mono and decode.
+        let mut out = Vec::new();
+        let data_len = (noisy.len() * 2) as u32;
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&(36 + data_len).to_le_bytes());
+        out.extend_from_slice(b"WAVEfmt ");
+        out.extend_from_slice(&16u32.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&audio.rate.to_le_bytes());
+        out.extend_from_slice(&(audio.rate * 2).to_le_bytes());
+        out.extend_from_slice(&2u16.to_le_bytes());
+        out.extend_from_slice(&16u16.to_le_bytes());
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&data_len.to_le_bytes());
+        for s in &noisy {
+            out.extend_from_slice(&s.to_le_bytes());
+        }
+
+        let p2 = wav_to_pulses(&out).unwrap();
+        let (bits, _) = decode(&p2, g);
+        let start = bits
+            .find_sync(0)
+            .expect("the sync byte survives a degraded recording");
+        assert_eq!(&bits.to_bytes_from(start)[..6], &PAYLOAD[2..8]);
+    }
+
+    /// Inverting the recording must not change what it says.
+    #[test]
+    fn polarity_inversion_is_handled() {
+        let g = Geometry::BAUD_500;
+        let wav = pulses_to_wav(&encode_bytes(&leader_and_payload(), &g, 20_000), g);
+        let audio = parse(&wav).unwrap();
+
+        let mut out = Vec::new();
+        let data_len = audio.samples.len() as u32;
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&(36 + data_len).to_le_bytes());
+        out.extend_from_slice(b"WAVEfmt ");
+        out.extend_from_slice(&16u32.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&audio.rate.to_le_bytes());
+        out.extend_from_slice(&audio.rate.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&8u16.to_le_bytes());
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&data_len.to_le_bytes());
+        for &s in &audio.samples {
+            // Flip about the 8-bit midpoint.
+            out.push((255 - ((s as i32 >> 8) + 128).clamp(0, 255)) as u8);
+        }
+
+        let p = wav_to_pulses(&out).unwrap();
+        let (bits, _) = decode(&p, g);
+        let start = bits.find_sync(0).expect("sync found in an inverted recording");
+        assert_eq!(&bits.to_bytes_from(start)[..6], &PAYLOAD[2..8]);
+    }
+}

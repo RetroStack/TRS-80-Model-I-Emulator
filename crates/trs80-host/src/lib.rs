@@ -1,0 +1,553 @@
+//! Runs a [`Machine`] on its own thread and paces it against wall-clock time.
+//!
+//! # Why the machine owns a thread
+//!
+//! A [`Session`] handle is `Clone`, and that is the whole answer to "one machine, two
+//! front-ends": the window holds one clone, the agent interface holds another, and
+//! every mutation is serialised through a single mailbox. Nothing else is needed for
+//! hybrid operation, and determinism comes for free because there is exactly one
+//! place where state changes.
+//!
+//! Letting the GUI own the machine instead was tempting and wrong. A live window
+//! resize on macOS blocks the event loop for hundreds of milliseconds — which would
+//! freeze the emulated machine mid-tape-load — an agent's request would have to wait
+//! for the next frame, and headless mode would need a second, differently shaped run
+//! loop.
+//!
+//! ```no_run
+//! use trs80_host::{Session, Speed};
+//! use trs80_core::{MachineConfig, Roms};
+//!
+//! let session = Session::spawn(MachineConfig::base_16k(), Roms::embedded(), Speed::AUTHENTIC)?;
+//! let gui = session.clone();          // the window
+//! let agent = session.clone();        // the LLM interface
+//! let pc = agent.with(|c| c.machine.cpu.pc);   // runs on the machine thread
+//! # Ok::<(), trs80_host::HostError>(())
+//! ```
+
+pub mod audio;
+pub mod cassette;
+pub mod pacer;
+mod runner;
+
+pub use audio::{AudioBridge, AudioSink};
+pub use cassette::{Format as TapeFormat, TapeError, TapeHost};
+
+pub use pacer::{Pacer, Speed};
+
+use arc_swap::ArcSwap;
+use crossbeam_channel::{bounded, Sender};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use trs80_core::{
+    CellRect, ConfigError, Machine, MachineConfig, MachineEvent, Roms, RunOutcome, Snapshot,
+    StopSet, VRAM_LEN,
+};
+
+#[derive(Debug, thiserror::Error)]
+pub enum HostError {
+    #[error("{0}")]
+    Config(ConfigError),
+    #[error("the emulator thread has stopped")]
+    Disconnected,
+}
+
+impl From<ConfigError> for HostError {
+    fn from(e: ConfigError) -> Self {
+        HostError::Config(e)
+    }
+}
+
+/// A cheap, lock-free snapshot of what the machine looks like right now.
+///
+/// Republished once per slice. Front-ends read this to draw; they do not need to
+/// interrupt the machine thread to do it.
+#[derive(Clone, Debug)]
+pub struct MachineView {
+    pub cycles: u64,
+    pub millis: f64,
+    pub vram: [u8; VRAM_LEN],
+    pub vram_version: u64,
+    pub cursor: (u8, u8),
+    pub wide: bool,
+    /// Port `FF` bit 7: the second character generator is selected. Always false on a
+    /// machine with only one fitted.
+    pub alt_charset: bool,
+    pub pc: u16,
+    pub sp: u16,
+    pub halted: bool,
+    pub speed: Speed,
+    pub paused: bool,
+    /// Emulated megahertz actually achieved, for a status readout.
+    pub measured_mhz: f64,
+    pub config: MachineConfig,
+    /// Set while a long agent-driven run is in flight.
+    pub running_job: bool,
+    pub cassette: CassetteView,
+}
+
+/// Deck status, for a front-end that wants to show a tape counter.
+#[derive(Clone, Debug, Default)]
+pub struct CassetteView {
+    /// Per deck: the loaded tape's name, and its position in seconds.
+    pub decks: [Option<(String, f64)>; 2],
+    pub motor: bool,
+    /// Which deck `37E4` currently selects.
+    pub unit: u8,
+    pub recording: Option<usize>,
+    /// Transitions lost from an armed recording. Non-zero means the tape would be
+    /// silently short, so committing it is refused.
+    pub dropped: u64,
+    /// A device is installed and unmuted.
+    pub audio_on: bool,
+}
+
+/// How a run should be paced while it is in flight.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Pace {
+    /// Ignore the speed setting and run flat out, restoring it afterwards. The
+    /// default for agent-driven runs: two emulated seconds finish in a couple of
+    /// milliseconds instead of two seconds.
+    #[default]
+    Turbo,
+    /// Honour the current speed setting, so a human can watch it happen.
+    AsConfigured,
+}
+
+#[derive(Clone, Debug)]
+pub struct RunRequest {
+    pub stops: StopSet,
+    /// Hard ceiling in emulated cycles. Always present, so no request can wedge the
+    /// machine thread.
+    pub max_cycles: u64,
+    pub pace: Pace,
+}
+
+impl RunRequest {
+    pub fn for_cycles(n: u64) -> Self {
+        RunRequest {
+            stops: StopSet::new(),
+            max_cycles: n,
+            pace: Pace::Turbo,
+        }
+    }
+
+    pub fn until(stops: StopSet, max_cycles: u64) -> Self {
+        RunRequest {
+            stops,
+            max_cycles,
+            pace: Pace::Turbo,
+        }
+    }
+
+    pub fn paced(mut self) -> Self {
+        self.pace = Pace::AsConfigured;
+        self
+    }
+}
+
+/// Everything the machine thread owns.
+pub struct Ctx {
+    pub machine: Machine,
+    pub pacer: Pacer,
+    pub checkpoints: BTreeMap<String, Snapshot>,
+    /// Drained into here each slice so a front-end can collect them without racing.
+    pub events: Vec<MachineEvent>,
+    /// Decks, the record arm, and the rolling capture of cassette-port output.
+    pub tape: TapeHost,
+    /// Live sound, if a front-end installed a device. Absent means silent — the
+    /// capture above still runs, so an agent can ask what was played either way.
+    pub audio: Option<AudioBridge>,
+    resume_speed: Speed,
+}
+
+impl Ctx {
+    pub fn speed(&self) -> Speed {
+        self.pacer.speed()
+    }
+
+    pub fn set_speed(&mut self, s: Speed) {
+        let c = self.machine.cycles();
+        self.pacer.set_speed(s, c);
+        if s != Speed::Paused {
+            self.resume_speed = s;
+        }
+    }
+
+    pub fn pause(&mut self) {
+        if self.pacer.speed() != Speed::Paused {
+            self.resume_speed = self.pacer.speed();
+            self.set_speed(Speed::Paused);
+        }
+    }
+
+    pub fn resume(&mut self) {
+        if self.pacer.speed() == Speed::Paused {
+            let s = self.resume_speed;
+            self.set_speed(s);
+        }
+    }
+
+    pub fn take_events(&mut self) -> Vec<MachineEvent> {
+        std::mem::take(&mut self.events)
+    }
+
+    /// Install (or replace) a live audio device. `None` silences playback; the
+    /// capture buffer keeps running either way, so a summary is always available.
+    pub fn set_audio(&mut self, sink: Option<Box<dyn AudioSink>>) {
+        self.audio = sink.map(AudioBridge::new);
+    }
+
+    pub fn set_muted(&mut self, muted: bool) {
+        if let Some(a) = &mut self.audio {
+            a.muted = muted;
+        }
+    }
+
+    pub fn muted(&self) -> bool {
+        self.audio.as_ref().is_none_or(|a| a.muted)
+    }
+}
+
+type Job = Box<dyn FnOnce(&mut Ctx) + Send>;
+
+/// Work bracketing a run, each half optional.
+#[derive(Default)]
+pub(crate) struct Around {
+    pub before: Option<Job>,
+    pub after: Option<Job>,
+}
+
+enum Envelope {
+    Job(Job),
+    /// A run, optionally bracketed by jobs that happen in the same mailbox turn.
+    ///
+    /// The pairing matters. Sending the setup separately leaves a window in which the
+    /// machine executes a free-running slice between the two, and an unthrottled
+    /// machine covers a video frame every 65 µs — so anything the setup scheduled
+    /// relative to "now" can be overtaken before the run that was meant to observe it
+    /// even begins. Carrying both in one envelope removes the window rather than
+    /// making it small. The teardown closes the same window on the other side.
+    Run(Around, RunRequest, Sender<RunOutcome>),
+    Shutdown,
+}
+
+/// A handle to a running machine. Clone it to attach another front-end.
+#[derive(Clone)]
+pub struct Session {
+    tx: Sender<Envelope>,
+    view: Arc<ArcSwap<MachineView>>,
+    join: Arc<Mutex<Option<JoinHandle<()>>>>,
+}
+
+impl Session {
+    pub fn spawn(cfg: MachineConfig, roms: Roms, speed: Speed) -> Result<Session, HostError> {
+        let machine = Machine::new(cfg, roms)?;
+        let view = Arc::new(ArcSwap::from_pointee(runner::build_view(
+            &machine,
+            &Pacer::new(speed, 0),
+            false,
+        )));
+        // Bounded, so a runaway producer applies backpressure instead of growing the
+        // queue without limit.
+        let (tx, rx) = bounded(1024);
+        let view2 = Arc::clone(&view);
+        let join = std::thread::Builder::new()
+            .name("trs80-machine".into())
+            .spawn(move || runner::run(machine, speed, rx, view2))
+            .expect("spawn emulator thread");
+
+        Ok(Session {
+            tx,
+            view,
+            join: Arc::new(Mutex::new(Some(join))),
+        })
+    }
+
+    /// Read the most recently published view. Lock-free; never blocks the machine.
+    pub fn view(&self) -> arc_swap::Guard<Arc<MachineView>> {
+        self.view.load()
+    }
+
+    /// Run a closure on the machine thread and wait for its result.
+    ///
+    /// This is the general-purpose door into the machine. It is deliberately the only
+    /// one: every front-end goes through it, so there is exactly one place where
+    /// state is mutated and no possibility of two of them racing.
+    pub fn with<R, F>(&self, f: F) -> R
+    where
+        F: FnOnce(&mut Ctx) -> R + Send + 'static,
+        R: Send + 'static,
+    {
+        self.try_with(f).expect("emulator thread stopped")
+    }
+
+    pub fn try_with<R, F>(&self, f: F) -> Result<R, HostError>
+    where
+        F: FnOnce(&mut Ctx) -> R + Send + 'static,
+        R: Send + 'static,
+    {
+        let (tx, rx) = bounded(1);
+        self.tx
+            .send(Envelope::Job(Box::new(move |ctx| {
+                let _ = tx.send(f(ctx));
+            })))
+            .map_err(|_| HostError::Disconnected)?;
+        rx.recv().map_err(|_| HostError::Disconnected)
+    }
+
+    /// Fire-and-forget variant, for input events that must not block the caller.
+    pub fn post<F>(&self, f: F)
+    where
+        F: FnOnce(&mut Ctx) + Send + 'static,
+    {
+        let _ = self.tx.send(Envelope::Job(Box::new(f)));
+    }
+
+    /// Advance emulated time. Blocks until the run finishes, but the machine thread
+    /// keeps servicing other commands in between slices, so a human can type into the
+    /// window while an agent's run is in flight.
+    pub fn run(&self, req: RunRequest) -> Result<RunOutcome, HostError> {
+        self.run_with_inner(Around::default(), req)
+    }
+
+    /// Do something on the machine thread and then run, with nothing in between.
+    ///
+    /// Use this whenever the run is meant to observe what the setup did — scheduling
+    /// keystrokes, arming a recorder, inserting a tape. Posting the setup separately
+    /// and then calling [`run`](Self::run) leaves a window in which the machine
+    /// executes a free-running slice, and at unthrottled speed that slice can be
+    /// millions of cycles. The two arrive as one envelope and are handled in one
+    /// mailbox turn, so there is no window at all.
+    pub fn run_with<F>(&self, setup: F, req: RunRequest) -> Result<RunOutcome, HostError>
+    where
+        F: FnOnce(&mut Ctx) + Send + 'static,
+    {
+        self.run_with_inner(
+            Around {
+                before: Some(Box::new(setup)),
+                after: None,
+            },
+            req,
+        )
+    }
+
+    /// Do something, run, then do something else — with no slice between any of them.
+    ///
+    /// The teardown is the half [`run_with`](Self::run_with) is missing, and it exists
+    /// for the same reason. A run that leaves the machine somewhere it must not be left
+    /// — mid-routine, or parked on a sentinel return address — cannot be repaired by a
+    /// following [`with`](Self::with): the loop resumes slicing the moment the run
+    /// completes, and an unthrottled machine will have executed millions of cycles of
+    /// whatever happens to be at the program counter before the repair arrives. The
+    /// teardown runs in the same mailbox turn the run finishes in, before any of that.
+    pub fn run_around<S, T>(&self, setup: S, teardown: T, req: RunRequest) -> Result<RunOutcome, HostError>
+    where
+        S: FnOnce(&mut Ctx) + Send + 'static,
+        T: FnOnce(&mut Ctx) + Send + 'static,
+    {
+        self.run_with_inner(
+            Around {
+                before: Some(Box::new(setup)),
+                after: Some(Box::new(teardown)),
+            },
+            req,
+        )
+    }
+
+    fn run_with_inner(&self, jobs: Around, req: RunRequest) -> Result<RunOutcome, HostError> {
+        let (tx, rx) = bounded(1);
+        self.tx
+            .send(Envelope::Run(jobs, req, tx))
+            .map_err(|_| HostError::Disconnected)?;
+        rx.recv().map_err(|_| HostError::Disconnected)
+    }
+
+    pub fn set_speed(&self, s: Speed) {
+        self.post(move |ctx| ctx.set_speed(s));
+    }
+
+    pub fn pause(&self) {
+        self.post(|ctx| ctx.pause());
+    }
+
+    pub fn resume(&self) {
+        self.post(|ctx| ctx.resume());
+    }
+
+    /// Power-on reset, or the front-panel RESET button (which is an NMI, and warm
+    /// starts BASIC with the program in memory intact).
+    pub fn reset(&self, hard: bool) {
+        self.post(move |ctx| {
+            if hard {
+                ctx.machine.reset();
+            } else {
+                ctx.machine.reset_button();
+            }
+        });
+    }
+
+    pub fn screen_text(&self, rect: CellRect, enc: trs80_core::TextEncoding, trim: bool) -> String {
+        self.with(move |ctx| ctx.machine.text(rect, enc, trim))
+    }
+
+    pub fn take_events(&self) -> Vec<MachineEvent> {
+        self.with(|ctx| ctx.take_events())
+    }
+
+    /// Stop the machine thread and wait for it. Other clones of this handle become
+    /// unusable, which is intended: shutting down is a whole-session operation.
+    pub fn shutdown(&self) {
+        let _ = self.tx.send(Envelope::Shutdown);
+        if let Some(h) = self.join.lock().ok().and_then(|mut g| g.take()) {
+            let _ = h.join();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+    use trs80_core::{CellRect, Stop, StopReason, TextEncoding};
+
+    fn session(speed: Speed) -> Session {
+        Session::spawn(MachineConfig::base_16k(), Roms::embedded(), speed).unwrap()
+    }
+
+    #[test]
+    fn a_session_boots_and_can_be_inspected_from_another_handle() {
+        let s = session(Speed::Unthrottled);
+        let out = s
+            .run(RunRequest::until(
+                StopSet::new().with(Stop::ScreenContains {
+                    rect: CellRect::FULL,
+                    needle: "MEM SIZE".into(),
+                }),
+                Machine::ms_to_cycles(3000.0),
+            ))
+            .unwrap();
+        assert!(matches!(out.reason, StopReason::Condition(_)));
+
+        // A second handle — this is what hybrid mode is.
+        let other = s.clone();
+        let text = other.screen_text(CellRect::FULL, TextEncoding::Ascii, true);
+        assert!(text.contains("MEM SIZE"), "{text}");
+
+        // And the published view agrees without touching the machine thread.
+        assert!(other.view().cycles > 0);
+        s.shutdown();
+    }
+
+    #[test]
+    fn authentic_speed_really_is_slow() {
+        let s = session(Speed::AUTHENTIC);
+        let start = Instant::now();
+        // A quarter second of emulated time, paced, should take about that long.
+        s.run(RunRequest::for_cycles(trs80_core::CPU_HZ as u64 / 4).paced())
+            .unwrap();
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed > Duration::from_millis(180) && elapsed < Duration::from_millis(600),
+            "expected ~250 ms of wall clock, got {elapsed:?}"
+        );
+        s.shutdown();
+    }
+
+    #[test]
+    fn turbo_ignores_the_speed_setting_and_restores_it_afterwards() {
+        let s = session(Speed::AUTHENTIC);
+        let start = Instant::now();
+        // One whole emulated second, but paced as turbo.
+        s.run(RunRequest::for_cycles(trs80_core::CPU_HZ as u64))
+            .unwrap();
+        assert!(
+            start.elapsed() < Duration::from_millis(300),
+            "turbo took {:?}",
+            start.elapsed()
+        );
+        assert_eq!(s.with(|c| c.speed()), Speed::AUTHENTIC, "speed restored");
+        s.shutdown();
+    }
+
+    #[test]
+    fn a_paused_machine_does_not_advance_but_still_answers() {
+        let s = session(Speed::AUTHENTIC);
+        s.pause();
+        let before = s.with(|c| c.machine.cycles());
+        std::thread::sleep(Duration::from_millis(60));
+        let after = s.with(|c| c.machine.cycles());
+        assert_eq!(before, after, "a paused machine must not run");
+
+        s.resume();
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(s.with(|c| c.machine.cycles()) > after);
+        s.shutdown();
+    }
+
+    #[test]
+    fn commands_are_serviced_while_a_long_run_is_in_flight() {
+        let s = session(Speed::AUTHENTIC);
+        let bg = s.clone();
+        // Two seconds of paced emulated time on another thread.
+        let handle = std::thread::spawn(move || {
+            bg.run(RunRequest::for_cycles(trs80_core::CPU_HZ as u64 * 2).paced())
+        });
+        std::thread::sleep(Duration::from_millis(50));
+
+        // Meanwhile this handle gets an answer promptly rather than waiting.
+        let start = Instant::now();
+        let pc = s.with(|c| c.machine.cpu.pc);
+        assert!(
+            start.elapsed() < Duration::from_millis(80),
+            "a query waited {:?} behind a running job",
+            start.elapsed()
+        );
+        let _ = pc;
+
+        // Cancelling by pausing releases the run early.
+        s.set_speed(Speed::Unthrottled);
+        let out = handle.join().unwrap().unwrap();
+        assert!(out.cycles_run > 0);
+        s.shutdown();
+    }
+
+    /// `run_with` exists so a setup and the run that observes it cannot be separated
+    /// by a slice.
+    ///
+    /// Measured honestly: posting the setup and then running separately was *also*
+    /// atomic on 200 of 200 attempts, because both envelopes are normally queued
+    /// before the runner next drains the mailbox. That near-certainty is exactly what
+    /// made relying on it a bad idea — a rare separation would produce a lost
+    /// keystroke with no error, and nothing would reproduce it. So this test does not
+    /// discriminate against the old client pattern; it pins the *runner's* guarantee,
+    /// and would fail if the drain loop were ever changed to service one envelope per
+    /// iteration.
+    #[test]
+    fn a_setup_and_its_run_happen_in_the_same_mailbox_turn() {
+        let s = session(Speed::Unthrottled);
+        // Let the machine get well underway, so it is definitely mid-slice.
+        s.run(RunRequest::for_cycles(500_000)).unwrap();
+
+        for _ in 0..200 {
+            // The setup records the cycle it ran at; if a slice had executed between
+            // the setup and the run, the run would start from a later cycle.
+            let observed = Arc::new(Mutex::new(0u64));
+            let seen = Arc::clone(&observed);
+            let out = s
+                .run_with(
+                    move |ctx| *seen.lock().unwrap() = ctx.machine.cycles(),
+                    RunRequest::for_cycles(1_000),
+                )
+                .unwrap();
+            let at_setup = *observed.lock().unwrap();
+            assert_eq!(
+                out.cycles - out.cycles_run,
+                at_setup,
+                "a slice executed between the setup and the run it was paired with"
+            );
+        }
+        s.shutdown();
+    }
+}

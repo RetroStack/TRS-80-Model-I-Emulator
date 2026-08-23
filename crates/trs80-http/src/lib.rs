@@ -1,0 +1,262 @@
+//! A small HTTP front-end: the same tool dispatcher as MCP and the CLI, plus a live
+//! view of the screen in a browser.
+//!
+//! Written against the standard library rather than a web framework. The surface is
+//! four routes and the machine already has a thread of its own, so a thread per
+//! connection is the right shape and costs nothing in dependencies.
+//!
+//! | route | |
+//! |---|---|
+//! | `GET /` | a page that polls the screen and renders it |
+//! | `GET /screen.png` | the current screen as a PNG |
+//! | `GET /screen.txt` | the current screen as text |
+//! | `POST /tool` | one tool call, JSON in and JSON out |
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+use trs80_agent::{encode, Agent, Body};
+use trs80_core::{CellRect, CharGen, Roms, TextEncoding};
+use trs80_host::Session;
+
+/// Largest request body accepted. A tool call is a few hundred bytes of JSON; a
+/// megabyte is generous and still small enough that claiming it costs nothing.
+const MAX_BODY: usize = 1 << 20;
+/// Most header lines read before giving up on finding the blank one.
+const MAX_HEADERS: usize = 100;
+
+const PAGE: &str = include_str!("view.html");
+
+pub struct Server {
+    session: Session,
+    agent: Arc<Mutex<Agent>>,
+    chargen: CharGen,
+}
+
+impl Server {
+    pub fn new(session: Session, roms: &Roms) -> Option<Self> {
+        let agent = Agent::new(session.clone(), roms).ok()?;
+        Some(Server {
+            chargen: CharGen::new(roms)?,
+            session,
+            agent: Arc::new(Mutex::new(agent)),
+        })
+    }
+
+    /// Serve until the listener is closed. One thread per connection.
+    pub fn serve(self, listener: TcpListener) -> std::io::Result<()> {
+        let me = Arc::new(self);
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { continue };
+            // A connection that opens and then says nothing would otherwise hold its
+            // thread for as long as it liked. The thread-per-connection shape is
+            // deliberate (see the module header); an idle one costing nothing is not.
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(30)));
+            let me = Arc::clone(&me);
+            std::thread::spawn(move || {
+                let _ = me.handle(stream);
+            });
+        }
+        Ok(())
+    }
+
+    fn handle(&self, mut stream: TcpStream) -> std::io::Result<()> {
+        let mut reader = BufReader::new(stream.try_clone()?);
+        let mut line = String::new();
+        reader.read_line(&mut line)?;
+        let mut parts = line.split_whitespace();
+        let method = parts.next().unwrap_or("");
+        let path = parts.next().unwrap_or("/");
+
+        // Headers: the content length, and the Origin/Host pair that says whether a
+        // browser POST came from our own page or someone else's. Bounded in count as
+        // well as in what we read: a peer that never sends a blank line would otherwise
+        // keep this thread reading for as long as it cared to.
+        let mut len = 0usize;
+        let mut origin = String::new();
+        let mut host = String::new();
+        for _ in 0..MAX_HEADERS {
+            let mut h = String::new();
+            if reader.read_line(&mut h)? == 0 || h.trim().is_empty() {
+                break;
+            }
+            let lower = h.to_ascii_lowercase();
+            if let Some(v) = lower.strip_prefix("content-length:") {
+                len = v.trim().parse().unwrap_or(0);
+            } else if let Some(v) = lower.strip_prefix("origin:") {
+                origin = v.trim().to_string();
+            } else if let Some(v) = lower.strip_prefix("host:") {
+                host = v.trim().to_string();
+            }
+        }
+
+        match (method, path) {
+            ("GET", "/") => reply(
+                &mut stream,
+                200,
+                "text/html; charset=utf-8",
+                PAGE.as_bytes(),
+            ),
+            ("GET", "/screen.txt") => {
+                let text = self
+                    .session
+                    .screen_text(CellRect::FULL, TextEncoding::Unicode, false);
+                reply(
+                    &mut stream,
+                    200,
+                    "text/plain; charset=utf-8",
+                    text.as_bytes(),
+                )
+            }
+            ("GET", "/screen.png") => {
+                let gen = self.chargen.clone();
+                let bmp = self
+                    .session
+                    .with(move |c| c.machine.hw.video.render(&gen, CellRect::FULL));
+                match encode::png(&bmp, 2) {
+                    Ok(png) => reply(&mut stream, 200, "image/png", &png),
+                    Err(e) => reply(&mut stream, 500, "text/plain", e.to_string().as_bytes()),
+                }
+            }
+            ("POST", "/tool") => {
+                // A tool call drives the real machine and can read and write files, so a
+                // page on another origin must not be able to make one. Browsers attach
+                // `Origin` to every POST; when it is present and is not this server's own
+                // host, refuse. Same-origin fetches (the bundled page) and non-browser
+                // callers (`curl`, which sends no `Origin`) are unaffected. This is a
+                // stop, not authentication — anything that can reach the socket and set
+                // headers freely still can; bind to loopback, which is the default.
+                if !origin.is_empty()
+                    && origin != format!("http://{host}")
+                    && origin != format!("https://{host}")
+                {
+                    return reply(&mut stream, 403, "text/plain", b"cross-origin POST refused");
+                }
+                // `len` is what the peer claimed, not what it sent. Allocating it up
+                // front means `Content-Length: 999999999999` reserves a terabyte before
+                // a single byte of body arrives, and an allocation failure is an abort
+                // that takes the machine thread with it.
+                if len > MAX_BODY {
+                    return reply(&mut stream, 413, "text/plain", b"body too large");
+                }
+                let mut body = vec![0u8; len];
+                reader.read_exact(&mut body)?;
+                let text = String::from_utf8_lossy(&body).to_string();
+                let out = {
+                    let mut agent = self.agent.lock().unwrap();
+                    match agent.dispatch_json(&text) {
+                        Ok(r) => {
+                            let body = match &r.body {
+                                Body::Text(t) => serde_json::json!({"text": t}),
+                                Body::Image { mime, base64 } => {
+                                    serde_json::json!({"image": base64, "mime": mime})
+                                }
+                                Body::Empty => serde_json::json!({}),
+                            };
+                            let mut out =
+                                serde_json::json!({"header": r.header, "body": body});
+                            // Structured values travel alongside the prose rather
+                            // than instead of it, so a client can read either.
+                            if let Some(data) = r.data {
+                                out["data"] = data;
+                            }
+                            out
+                        }
+                        Err(e) => serde_json::json!({"error": e.to_string()}),
+                    }
+                };
+                reply(
+                    &mut stream,
+                    200,
+                    "application/json",
+                    out.to_string().as_bytes(),
+                )
+            }
+            _ => reply(&mut stream, 404, "text/plain", b"not found"),
+        }
+    }
+}
+
+fn reply(stream: &mut TcpStream, status: u16, mime: &str, body: &[u8]) -> std::io::Result<()> {
+    let reason = match status {
+        200 => "OK",
+        404 => "Not Found",
+        _ => "Error",
+    };
+    write!(
+        stream,
+        "HTTP/1.1 {status} {reason}\r\n\
+         Content-Type: {mime}\r\n\
+         Content-Length: {}\r\n\
+         Cache-Control: no-store\r\n\
+         Connection: close\r\n\r\n",
+        body.len()
+    )?;
+    stream.write_all(body)?;
+    stream.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trs80_core::{MachineConfig, Roms};
+    use trs80_host::Speed;
+
+    #[test]
+    fn the_routes_answer() {
+        let session = Session::spawn(
+            MachineConfig::base_16k(),
+            Roms::embedded(),
+            Speed::Unthrottled,
+        )
+        .unwrap();
+        let server = Server::new(session.clone(), &Roms::embedded()).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || server.serve(listener));
+
+        // Bytes, not a String: a PNG body is not valid UTF-8.
+        let get = |path: &str| -> Vec<u8> {
+            use std::net::TcpStream;
+            let mut s = TcpStream::connect(addr).unwrap();
+            write!(s, "GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+            let mut out = Vec::new();
+            let _ = s.read_to_end(&mut out);
+            out
+        };
+        let contains =
+            |hay: &[u8], needle: &str| hay.windows(needle.len()).any(|w| w == needle.as_bytes());
+        assert!(contains(&get("/"), "<title>"));
+        let png = get("/screen.png");
+        assert!(contains(&png, "200 OK"));
+        assert!(contains(&png, "image/png"));
+        assert!(contains(&png, "PNG"), "the body should really be a PNG");
+        assert!(contains(&get("/nope"), "404"));
+
+        // A tool call over HTTP is the same call the MCP server would make. Post it
+        // three ways: no Origin (curl), our own Origin (the bundled page), and a
+        // foreign Origin (a hostile page) — only the last is refused.
+        let post = |extra: &str| -> String {
+            let mut s = std::net::TcpStream::connect(addr).unwrap();
+            let body = r#"{"tool":"trs80_state","what":["cpu"]}"#;
+            write!(
+                s,
+                "POST /tool HTTP/1.1\r\nHost: {addr}\r\n{extra}Content-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            let mut out = String::new();
+            let _ = s.read_to_string(&mut out);
+            out
+        };
+        assert!(post("").contains("PC="), "no Origin is a non-browser caller");
+        assert!(
+            post(&format!("Origin: http://{addr}\r\n")).contains("PC="),
+            "our own page is same-origin"
+        );
+        let foreign = post("Origin: http://evil.example\r\n");
+        assert!(foreign.contains("403"), "a foreign Origin is refused: {foreign}");
+        assert!(!foreign.contains("PC="), "and reaches no tool: {foreign}");
+        session.shutdown();
+    }
+}

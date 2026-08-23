@@ -1,0 +1,19 @@
+[package]
+name = "trs80-agent"
+description = "Token-efficient control surface over a TRS-80 Model I, for LLM agents"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+trs80-core = { workspace = true }
+trs80-tape = { workspace = true }
+trs80-basic = { workspace = true }
+trs80-asm = { workspace = true }
+trs80-host = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+png = { workspace = true }
+postcard = { workspace = true }
+thiserror = { workspace = true }

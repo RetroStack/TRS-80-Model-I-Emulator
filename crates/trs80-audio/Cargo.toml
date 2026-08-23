@@ -1,0 +1,12 @@
+[package]
+name = "trs80-audio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Live audio output for the TRS-80 emulator, over cpal"
+
+[dependencies]
+trs80-host = { workspace = true }
+cpal = "0.15"

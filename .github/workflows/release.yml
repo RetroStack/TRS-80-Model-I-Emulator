@@ -1,0 +1,156 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: ${{ matrix.target }}${{ matrix.headless && ' (headless)' || '' }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-14
+          - target: x86_64-apple-darwin
+            os: macos-13
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+          # The one an agent or a server actually wants: links nothing outside libc,
+          # so it runs on a distribution that has never heard of ALSA or X11.
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+            headless: true
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+          # install-binary.sh derives this name for any arm64 Linux with
+          # TRS80_HEADLESS=1, and it is the container case the notes below advertise.
+          # Without the row the script asked for an asset that was never built.
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            headless: true
+          - target: x86_64-pc-windows-msvc
+            os: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}-${{ matrix.headless }}
+
+      - name: System packages
+        if: runner.os == 'Linux' && !matrix.headless
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev \
+            libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev
+
+      - name: Build
+        shell: bash
+        env:
+          HEADLESS: ${{ matrix.headless && '--no-default-features' || '' }}
+          # Named explicitly. Every runner here happens to be native for its target, so
+          # a bare `cargo build` produced the right binary by coincidence and the
+          # matrix entry was only a label on the filename. Now a mismatch fails.
+          TARGET: ${{ matrix.target }}
+        run: cargo build --release --locked --target "$TARGET" -p trs80-cli $HEADLESS
+
+      # A binary that builds but cannot boot the ROM is not worth publishing, and this
+      # is the last point at which that is cheap to find out.
+      - name: Smoke test
+        shell: bash
+        env:
+          EXE: ${{ runner.os == 'Windows' && '.exe' || '' }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          BIN="target/$TARGET/release/trs80$EXE"
+          "$BIN" --version
+          if ! "$BIN" run --type 'PRINT 2+2\n' | grep -q ' 4'; then
+            echo "the machine did not answer 2+2"
+            exit 1
+          fi
+
+      - name: Package
+        id: package
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          SUFFIX: ${{ matrix.headless && '-headless' || '' }}
+          WINDOWS: ${{ runner.os == 'Windows' && '1' || '' }}
+        run: |
+          NAME="trs80-${TARGET}${SUFFIX}"
+          mkdir -p "dist/$NAME"
+          cp README.md LICENSE "dist/$NAME/"
+          if [ -n "$WINDOWS" ]; then
+            cp "target/$TARGET/release/trs80.exe" "dist/$NAME/"
+            (cd dist && 7z a -tzip "$NAME.zip" "$NAME" >/dev/null)
+            echo "asset=dist/$NAME.zip" >> "$GITHUB_OUTPUT"
+          else
+            strip "target/$TARGET/release/trs80" || true
+            cp "target/$TARGET/release/trs80" "dist/$NAME/"
+            (cd dist && tar -czf "$NAME.tar.gz" "$NAME")
+            echo "asset=dist/$NAME.tar.gz" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trs80-${{ matrix.target }}${{ matrix.headless && '-headless' || '' }}
+          path: ${{ steps.package.outputs.asset }}
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-22.04
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/checkout@v4
+
+      # Nothing else ties the tag to what the binaries will report. Tagging v0.2.0
+      # with Cargo.toml left at 0.1.0 would publish archives named for one version
+      # containing a binary that answers with another, including in the MCP
+      # serverInfo an installed client reads.
+      - name: The tag matches what the code says it is
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          fail() { echo "::error::$1 is not $V (tag ${GITHUB_REF_NAME})"; exit 1; }
+          grep -q "^version = \"$V\"$" Cargo.toml || fail "Cargo.toml"
+          echo "Cargo.toml says $V"
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: What is being published
+        run: ls -la dist
+
+      - name: Publish
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+          body: |
+            Download the archive for your platform, unpack it, and run `trs80`.
+
+            The `-headless` Linux build links nothing outside libc — no ALSA, no X11,
+            no OpenGL — and runs the whole agent surface. It is the one to use on a
+            server or in a container. The others include the desktop window and sound.
+
+            `scripts/install-binary.sh` (or `.ps1` on Windows) fetches the right archive
+            for your platform into `bin/` for you.
+
+            To drive the machine from Claude, see
+            [RetroStack/TRS-80-Model-I-Claude](https://github.com/RetroStack/TRS-80-Model-I-Claude),
+            which wraps this emulator and installs it for you.

@@ -1,0 +1,45 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>TRS-80 Model I</title>
+<style>
+  :root { color-scheme: dark; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center;
+    background: #0b0c0a; color: #9aa094;
+    font: 13px ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  main { display: grid; gap: 12px; justify-items: center; }
+  /* The active raster is very nearly square and each dot is about half as wide as
+     it is tall, so the 384x192 image is drawn into a square box. */
+  #screen {
+    width: min(90vw, 76vh); aspect-ratio: 1 / 1;
+    background: #000; border-radius: 6px;
+    image-rendering: pixelated;
+    box-shadow: 0 0 60px #1a2a1a inset, 0 4px 30px #0006;
+  }
+  footer { letter-spacing: .04em; opacity: .7 }
+</style>
+<main>
+  <img id="screen" alt="TRS-80 screen">
+  <footer id="status">connecting…</footer>
+</main>
+<script>
+  const img = document.getElementById('screen');
+  const status = document.getElementById('status');
+  async function tick() {
+    // Cache-bust so the browser re-fetches rather than showing a stale frame.
+    img.src = '/screen.png?' + Date.now();
+    try {
+      const r = await fetch('/tool', {
+        method: 'POST',
+        body: JSON.stringify({ tool: 'trs80_state', what: ['cpu', 'config'] })
+      });
+      const j = await r.json();
+      status.textContent = j.header ?? j.error ?? '';
+    } catch (e) {
+      status.textContent = 'disconnected';
+    }
+  }
+  tick();
+  setInterval(tick, 200);
+</script>

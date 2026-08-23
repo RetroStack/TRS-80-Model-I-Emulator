@@ -1,0 +1,224 @@
+//! Wall-clock pacing.
+//!
+//! The pacer is the only thing in the whole program that sleeps, and the only thing
+//! that reads a clock. Everything below it deals in T-states.
+
+use std::time::{Duration, Instant};
+use trs80_core::{CPU_HZ, CYCLES_PER_FRAME};
+
+/// How fast emulated time should run against real time.
+#[derive(Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+pub enum Speed {
+    Paused,
+    /// A multiple of the original machine's 1.774 MHz. `1.0` is authentic.
+    Ratio(f64),
+    /// As fast as the host can go.
+    Unthrottled,
+}
+
+impl Speed {
+    pub const AUTHENTIC: Speed = Speed::Ratio(1.0);
+
+    pub fn parse(s: &str) -> Option<Speed> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "max" | "unthrottled" | "turbo" | "full" => Some(Speed::Unthrottled),
+            "pause" | "paused" => Some(Speed::Paused),
+            "authentic" | "real" | "realtime" | "1x" => Some(Speed::AUTHENTIC),
+            other => {
+                let n = other.strip_suffix('x').unwrap_or(other);
+                n.parse::<f64>().ok().filter(|r| *r > 0.0).map(Speed::Ratio)
+            }
+        }
+    }
+
+    pub fn label(&self) -> String {
+        match self {
+            Speed::Paused => "paused".into(),
+            Speed::Unthrottled => "max".into(),
+            Speed::Ratio(r) if (*r - 1.0).abs() < 1e-9 => "1x (authentic)".into(),
+            Speed::Ratio(r) => format!("{r}x"),
+        }
+    }
+}
+
+impl Default for Speed {
+    fn default() -> Self {
+        Speed::AUTHENTIC
+    }
+}
+
+/// Real time a slice should take. Small enough that a command posted to the machine
+/// thread is picked up promptly, large enough that the sleep overhead is noise.
+const SLICE_WALL_MS: f64 = 8.0;
+
+/// Beyond this much lag the pacer gives up on catching up and resynchronises.
+///
+/// Without it, a machine that was suspended — a closed laptop lid, a debugger
+/// breakpoint in the host — would fast-forward through everything it missed on
+/// resume, which races the real-time clock and destroys any tape operation in flight.
+const MAX_LAG: Duration = Duration::from_millis(100);
+
+pub struct Pacer {
+    speed: Speed,
+    cycle_origin: u64,
+    time_origin: Instant,
+    slice: u64,
+    sleeper: spin_sleep::SpinSleeper,
+    /// Measured emulated MHz, smoothed, for the status display.
+    measured_mhz: f64,
+    last_sample: Instant,
+    last_sample_cycles: u64,
+}
+
+impl Pacer {
+    pub fn new(speed: Speed, cycles: u64) -> Self {
+        Pacer {
+            speed,
+            cycle_origin: cycles,
+            time_origin: Instant::now(),
+            slice: slice_for(speed),
+            // Sleep coarsely, then spin the last stretch: a plain thread::sleep
+            // overshoots by a millisecond or two on macOS, which is most of a slice.
+            sleeper: spin_sleep::SpinSleeper::default(),
+            measured_mhz: 0.0,
+            last_sample: Instant::now(),
+            last_sample_cycles: cycles,
+        }
+    }
+
+    pub fn speed(&self) -> Speed {
+        self.speed
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.speed == Speed::Paused
+    }
+
+    pub fn measured_mhz(&self) -> f64 {
+        self.measured_mhz
+    }
+
+    pub fn set_speed(&mut self, speed: Speed, cycles: u64) {
+        self.speed = speed;
+        self.slice = slice_for(speed);
+        self.resync(cycles);
+    }
+
+    /// Re-anchor emulated time to now, abandoning any accumulated debt.
+    pub fn resync(&mut self, cycles: u64) {
+        self.cycle_origin = cycles;
+        self.time_origin = Instant::now();
+    }
+
+    /// The cycle this slice should reach.
+    pub fn slice_target(&self, cycles: u64) -> u64 {
+        cycles + self.slice.max(1)
+    }
+
+    /// Sleep until emulated time and real time agree again.
+    ///
+    /// The deadline is computed from the origin rather than by accumulating
+    /// per-slice sleeps, so rounding error cannot build up.
+    pub fn sleep_until(&mut self, cycles: u64) {
+        self.sample(cycles);
+        let Speed::Ratio(ratio) = self.speed else {
+            return; // unthrottled and paused both skip the sleep entirely
+        };
+        let emulated = (cycles.saturating_sub(self.cycle_origin)) as f64 / (CPU_HZ as f64 * ratio);
+        let deadline = self.time_origin + Duration::from_secs_f64(emulated);
+        let now = Instant::now();
+        if deadline > now {
+            self.sleeper.sleep(deadline - now);
+        } else if now - deadline > MAX_LAG {
+            self.resync(cycles);
+        }
+        // Lag under MAX_LAG needs no action: the next deadline is already in the
+        // past, so slices run back to back until the machine has caught up.
+    }
+
+    fn sample(&mut self, cycles: u64) {
+        let now = Instant::now();
+        let dt = now.duration_since(self.last_sample);
+        if dt < Duration::from_millis(250) {
+            return;
+        }
+        let dc = cycles.saturating_sub(self.last_sample_cycles);
+        let mhz = dc as f64 / dt.as_secs_f64() / 1e6;
+        // Light smoothing so the readout does not flicker.
+        self.measured_mhz = if self.measured_mhz == 0.0 {
+            mhz
+        } else {
+            self.measured_mhz * 0.7 + mhz * 0.3
+        };
+        self.last_sample = now;
+        self.last_sample_cycles = cycles;
+    }
+}
+
+/// Slice size in emulated cycles, chosen so a slice takes a fixed amount of *real*
+/// time at any speed.
+///
+/// This is what keeps input latency at 8 ms whether the machine is running at 0.1x or
+/// 1x. Sizing the slice in emulated time instead — one video frame, say — would mean
+/// 166 ms of latency in slow motion.
+fn slice_for(speed: Speed) -> u64 {
+    match speed {
+        Speed::Paused => 0,
+        Speed::Unthrottled => CYCLES_PER_FRAME,
+        Speed::Ratio(r) => {
+            ((CPU_HZ as f64 * r * SLICE_WALL_MS / 1000.0) as u64).clamp(512, CYCLES_PER_FRAME)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn speed_parses_the_forms_a_user_would_type() {
+        assert_eq!(Speed::parse("max"), Some(Speed::Unthrottled));
+        assert_eq!(Speed::parse("1x"), Some(Speed::AUTHENTIC));
+        assert_eq!(Speed::parse("0.25"), Some(Speed::Ratio(0.25)));
+        assert_eq!(Speed::parse("4x"), Some(Speed::Ratio(4.0)));
+        assert_eq!(Speed::parse("authentic"), Some(Speed::AUTHENTIC));
+        assert_eq!(Speed::parse("-1"), None);
+        assert_eq!(Speed::parse("fast"), None);
+    }
+
+    #[test]
+    fn slices_take_the_same_real_time_at_every_speed() {
+        // Roughly 8 ms of wall clock, which is what bounds input latency.
+        let at = |r: f64| slice_for(Speed::Ratio(r)) as f64 / (CPU_HZ as f64 * r) * 1000.0;
+        assert!((at(1.0) - SLICE_WALL_MS).abs() < 0.1);
+        assert!((at(0.1) - SLICE_WALL_MS).abs() < 0.1);
+        // Above about 2x the slice hits the one-frame ceiling and stops growing.
+        assert_eq!(slice_for(Speed::Ratio(100.0)), CYCLES_PER_FRAME);
+        assert_eq!(slice_for(Speed::Paused), 0);
+    }
+
+    #[test]
+    fn unthrottled_never_sleeps() {
+        let mut p = Pacer::new(Speed::Unthrottled, 0);
+        let start = Instant::now();
+        for i in 1..50u64 {
+            p.sleep_until(i * CYCLES_PER_FRAME);
+        }
+        assert!(start.elapsed() < Duration::from_millis(50));
+    }
+
+    #[test]
+    fn a_long_stall_resyncs_instead_of_fast_forwarding() {
+        let mut p = Pacer::new(Speed::AUTHENTIC, 0);
+        // Pretend the host was suspended for a second: the machine is far behind.
+        p.time_origin -= Duration::from_secs(1);
+        let start = Instant::now();
+        p.sleep_until(0);
+        assert!(
+            start.elapsed() < Duration::from_millis(20),
+            "must not try to catch up"
+        );
+        // Having resynced, the next slice paces normally again.
+        assert!(p.time_origin.elapsed() < Duration::from_millis(20));
+    }
+}

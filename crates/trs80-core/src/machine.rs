@@ -1,0 +1,749 @@
+//! The machine: a CPU, a bus, a schedule, and a run loop.
+//!
+//! [`Machine`] never sleeps and never reads a clock. It advances to *absolute cycle
+//! targets* and reports what happened; pacing against wall-clock time is the host's
+//! job. That split is what makes a run reproducible, and it is enforced structurally
+//! — this crate is `no_std`, so `Instant` and `sleep` are not even nameable here.
+
+use crate::bus::{irq_latch, Hardware, MachineEvent, WatchHit};
+use crate::cassette::{Cassette, TapeImage};
+use crate::config::{ConfigError, MachineConfig, Roms};
+use crate::debug::{Breakpoints, Trace, TraceEntry};
+use crate::keyboard::{expand_text, InputSource, Key, TypingTiming};
+use crate::video::{code_to_char, CellRect, TextEncoding, COLS, ROWS, VRAM_BASE};
+use crate::{CPU_HZ, CYCLES_PER_FRAME, CYCLES_PER_RTC_TICK};
+use alloc::collections::VecDeque;
+use alloc::string::String;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use serde::{Deserialize, Serialize};
+use trs80_z80::Cpu;
+
+/// Longest stretch the run loop will execute without checking a periodic stop
+/// condition or servicing scheduled work. One video frame keeps predicate latency
+/// under 17 ms of emulated time while costing almost nothing.
+const SLICE: u64 = CYCLES_PER_FRAME;
+
+/// Something that happens to the machine at a known cycle.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum InputKind {
+    Key {
+        key: Key,
+        down: bool,
+    },
+    ReleaseAll,
+    /// The front-panel RESET button, which is wired to the Z80's NMI.
+    ResetButton,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct ScheduledInput {
+    pub at: u64,
+    pub source: InputSource,
+    pub kind: InputKind,
+}
+
+/// A condition that ends a run early.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Stop {
+    /// Program counter reaches an address.
+    Pc(u16),
+    /// The CPU executes `HALT`.
+    Halted,
+    /// Video RAM differs from the given version.
+    ScreenChanged { since: u64 },
+    /// The decoded text of a region contains a substring.
+    ScreenContains { rect: CellRect, needle: String },
+    /// The machine has finished what it was doing and is waiting for a keystroke.
+    ///
+    /// Two signals together, because neither alone is reliable: video RAM has been
+    /// untouched for `quiet_cycles`, *and* the ROM is polling the key matrix at the
+    /// rate its tight input loop polls at. Measured on this ROM, the input loop reads
+    /// the matrix once every ~112 T-states while a running BASIC program manages one
+    /// read per ~850, so the two are eight times apart and easy to tell apart. The
+    /// screen alone would call a long silent computation idle; the polling alone
+    /// would be fooled by a program that prints while it waits.
+    Idle { quiet_cycles: u64 },
+    /// The key matrix has been read this many times since the run began.
+    KeyboardPolled { times: u64 },
+    /// A memory location holds a value.
+    MemEquals { addr: u16, value: u8 },
+    /// Any armed memory watchpoint fires.
+    Watchpoint,
+    /// Every scheduled input has been delivered.
+    InputDrained,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub struct StopSet {
+    pub stops: Vec<Stop>,
+}
+
+impl StopSet {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with(mut self, s: Stop) -> Self {
+        self.stops.push(s);
+        self
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.stops.is_empty()
+    }
+
+    fn wants_halt(&self) -> bool {
+        self.stops.iter().any(|s| matches!(s, Stop::Halted))
+    }
+
+    fn wants_watchpoint(&self) -> bool {
+        self.stops.iter().any(|s| matches!(s, Stop::Watchpoint))
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum StopReason {
+    /// The cycle deadline was reached without any condition matching.
+    Deadline,
+    /// A [`Stop`] matched; the index is into the [`StopSet`].
+    Condition(usize),
+    Breakpoint(u16),
+    Watchpoint(WatchHit),
+    Halted,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct RunOutcome {
+    pub reason: StopReason,
+    pub cycles_run: u64,
+    pub cycles: u64,
+}
+
+/// Emulated peripherals that need waking at a particular cycle.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+struct Schedule {
+    /// Next real-time clock heartbeat, or `u64::MAX` when there is no clock.
+    rtc_at: u64,
+}
+
+/// The rate below which keyboard polling means "running", not "waiting".
+///
+/// The ROM's input loop polls every ~112 T-states; a running BASIC program manages
+/// one poll per ~850. Anything faster than one per 300 is the input loop.
+const IDLE_POLL_PERIOD: u64 = 300;
+
+pub struct Machine {
+    pub cpu: Cpu,
+    pub hw: Hardware,
+    pub breakpoints: Breakpoints,
+    pub trace: Trace,
+    inputs: VecDeque<ScheduledInput>,
+    sched: Schedule,
+    /// Cycle and poll count at the previous slice boundary, so the polling rate over
+    /// the slice just executed can be measured.
+    poll_mark: (u64, u64),
+    roms: Roms,
+    /// Tape images, held here rather than in the snapshot for the same reason as the
+    /// ROM: they are bulk immutable data and a checkpoint should stay cheap.
+    tapes: [Option<Arc<TapeImage>>; 2],
+    /// Distinguishes a machine that has never run from one that has, so a snapshot
+    /// cannot be restored into an incompatible configuration.
+    fingerprint: u64,
+}
+
+impl Machine {
+    pub fn new(cfg: MachineConfig, roms: Roms) -> Result<Self, ConfigError> {
+        cfg.validate()?;
+        roms.validate()?;
+        let fingerprint = fingerprint(&cfg, &roms);
+        let mut m = Machine {
+            cpu: Cpu::new(),
+            hw: Hardware::new(cfg, &roms),
+            breakpoints: Breakpoints::new(),
+            trace: Trace::default(),
+            inputs: VecDeque::new(),
+            sched: Schedule { rtc_at: u64::MAX },
+            poll_mark: (0, 0),
+            roms,
+            tapes: [None, None],
+            fingerprint,
+        };
+        m.reset();
+        Ok(m)
+    }
+
+    /// The ROM images this machine was built with.
+    ///
+    /// Useful to anything that wants to read a table out of the ROM rather than
+    /// hardcode it — the BASIC tokenizer takes its keyword table this way, so it
+    /// cannot drift from the machine it is driving.
+    pub fn roms(&self) -> &Roms {
+        &self.roms
+    }
+
+    pub fn config(&self) -> &MachineConfig {
+        &self.hw.cfg
+    }
+
+    #[inline]
+    pub fn cycles(&self) -> u64 {
+        self.cpu.cycles
+    }
+
+    /// Emulated milliseconds since power-on.
+    pub fn millis(&self) -> f64 {
+        self.cpu.cycles as f64 * 1000.0 / CPU_HZ as f64
+    }
+
+    /// The longest a single request may ask the machine to run for: one hour of
+    /// emulated time, which is far past any real use and well short of overflowing a
+    /// cycle count.
+    pub const MAX_RUN_MS: f64 = 3_600_000.0;
+
+    pub const fn ms_to_cycles(ms: f64) -> u64 {
+        // `const fn` cannot use floating point arithmetic in a match, but a plain
+        // cast is fine and keeps the conversion in one place.
+        //
+        // Clamped here rather than at each caller, because `ms` arrives unvalidated
+        // from JSON at seven of them. An f64 -> u64 cast saturates, so 1e17 became
+        // u64::MAX and the deadline arithmetic downstream overflowed — a panic on the
+        // machine thread in debug, and in release a wrapped deadline in the *past*, so
+        // a run asking for effectively forever returned instantly instead.
+        //
+        // NaN casts to 0 and would silently mean "do not run at all", so it is turned
+        // into the maximum instead: a request that cannot be read as a duration should
+        // not quietly become a no-op.
+        if ms.is_nan() {
+            return (Self::MAX_RUN_MS * (CPU_HZ as f64) / 1000.0) as u64;
+        }
+        let ms = if ms < 0.0 {
+            0.0
+        } else if ms > Self::MAX_RUN_MS {
+            Self::MAX_RUN_MS
+        } else {
+            ms
+        };
+        (ms * (CPU_HZ as f64) / 1000.0) as u64
+    }
+
+    /// Power-on reset: the CPU begins at `0000`, which runs `DI / XOR A / JP 0674h`.
+    pub fn reset(&mut self) {
+        self.cpu.reset();
+        self.hw.port_ff = 0;
+        self.hw.video.wide = false;
+        // `video.alt_charset` is deliberately left alone. The character-generator
+        // flip-flop is a 74LS74 whose set and reset inputs are both tied idle in the
+        // switchable jumper position, so no reset line reaches it — only a port FF
+        // write can move it. See `Video::alt_charset`.
+        // The relay opens and the latch clears. Tapes stay in their decks, as they
+        // would on a real machine, but stop moving.
+        self.hw.cassette.reset(self.cpu.cycles);
+        self.inputs.clear();
+        self.arm_rtc();
+    }
+
+    /// The front-panel RESET button, which is wired to the Z80's NMI rather than to
+    /// the reset line. The handler at `0066` probes for a floppy controller and, on a
+    /// cassette machine, warm-starts BASIC with memory intact.
+    pub fn reset_button(&mut self) {
+        self.cpu.nmi(&mut self.hw);
+        self.hw.cycle = self.cpu.cycles;
+    }
+
+    fn arm_rtc(&mut self) {
+        self.sched.rtc_at = if self.hw.cfg.ei.is_some_and(|e| e.rtc) {
+            self.cpu.cycles + CYCLES_PER_RTC_TICK
+        } else {
+            u64::MAX
+        };
+    }
+
+    // ---- input ------------------------------------------------------------------
+
+    pub fn post_input(&mut self, source: InputSource, kind: InputKind) {
+        let at = self.cpu.cycles;
+        self.schedule_input(ScheduledInput { at, source, kind });
+    }
+
+    pub fn schedule_input(&mut self, ev: ScheduledInput) {
+        // Kept sorted by cycle. Batches arrive in order, so this is almost always a
+        // push to the back.
+        let pos = self
+            .inputs
+            .iter()
+            .rposition(|e| e.at <= ev.at)
+            .map_or(0, |i| i + 1);
+        self.inputs.insert(pos, ev);
+    }
+
+    pub fn pending_inputs(&self) -> usize {
+        self.inputs.len()
+    }
+
+    /// Queue a string as keystrokes, returning the cycle at which the last key is
+    /// released.
+    ///
+    /// The caller should run at least that far — see [`TypingTiming`] for why the
+    /// gaps are as long as they are.
+    pub fn type_text(&mut self, text: &str, timing: &TypingTiming, source: InputSource) -> u64 {
+        let (events, end) = expand_text(text, self.cpu.cycles, timing, self.hw.cfg.lowercase_mod);
+        for e in events {
+            self.schedule_input(ScheduledInput {
+                at: e.at,
+                source,
+                kind: InputKind::Key {
+                    key: e.key,
+                    down: e.down,
+                },
+            });
+        }
+        end
+    }
+
+    /// Press and release a chord of keys, returning the cycle of the last release.
+    ///
+    /// This is how the keys with no character to type are reached — BREAK to
+    /// interrupt a running program, CLEAR to wipe the screen, the cursor arrows, or
+    /// several keys at once for software that reads the matrix directly.
+    pub fn press_keys(&mut self, keys: &[Key], timing: &TypingTiming, source: InputSource) -> u64 {
+        let down = self.cpu.cycles;
+        let up = down + timing.hold;
+        for &key in keys {
+            self.schedule_input(ScheduledInput {
+                at: down,
+                source,
+                kind: InputKind::Key { key, down: true },
+            });
+            self.schedule_input(ScheduledInput {
+                at: up,
+                source,
+                kind: InputKind::Key { key, down: false },
+            });
+        }
+        up
+    }
+
+    pub fn press_key(&mut self, key: Key, timing: &TypingTiming, source: InputSource) -> u64 {
+        self.press_keys(&[key], timing, source)
+    }
+
+    fn next_input_cycle(&self) -> u64 {
+        self.inputs.front().map_or(u64::MAX, |e| e.at)
+    }
+
+    fn apply_due_inputs(&mut self) {
+        while let Some(front) = self.inputs.front() {
+            if front.at > self.cpu.cycles {
+                break;
+            }
+            let ev = self.inputs.pop_front().unwrap();
+            match ev.kind {
+                InputKind::Key { key, down } => self.hw.keyboard.set(ev.source, key, down),
+                InputKind::ReleaseAll => self.hw.keyboard.release_all(ev.source),
+                InputKind::ResetButton => self.reset_button(),
+            }
+        }
+    }
+
+    fn service_schedule(&mut self) {
+        if self.cpu.cycles >= self.sched.rtc_at {
+            self.hw.raise_irq(irq_latch::RTC);
+            // Advance in whole periods so a long slice cannot make the clock drift,
+            // and so ticks stay on an exact multiple of the period.
+            let period = CYCLES_PER_RTC_TICK;
+            let missed = (self.cpu.cycles - self.sched.rtc_at) / period + 1;
+            self.sched.rtc_at += missed * period;
+        }
+    }
+
+    // ---- running ----------------------------------------------------------------
+
+    /// Execute one instruction.
+    pub fn step(&mut self) -> u32 {
+        self.hw.cycle = self.cpu.cycles;
+        self.record_trace();
+        let n = self.cpu.step(&mut self.hw);
+        self.hw.cycle = self.cpu.cycles;
+        self.apply_due_inputs();
+        self.service_schedule();
+        self.maybe_interrupt();
+        n
+    }
+
+    fn maybe_interrupt(&mut self) {
+        if self.hw.irq_asserted() && self.cpu.irq_accepted() {
+            self.cpu.irq(&mut self.hw);
+            self.hw.cycle = self.cpu.cycles;
+        }
+    }
+
+    #[inline]
+    fn record_trace(&mut self) {
+        if self.trace.enabled() {
+            self.trace.push(TraceEntry {
+                cycle: self.cpu.cycles,
+                pc: self.cpu.pc,
+                sp: self.cpu.sp,
+                af: self.cpu.af(),
+                bc: self.cpu.bc(),
+                de: self.cpu.de(),
+                hl: self.cpu.hl(),
+            });
+        }
+    }
+
+    pub fn run_to_cycle(&mut self, target: u64) -> RunOutcome {
+        self.run_until(&StopSet::new(), target)
+    }
+
+    pub fn run_cycles(&mut self, n: u64) -> RunOutcome {
+        // Saturating, not wrapping: a deadline that has already passed would end the
+        // run immediately and report Deadline, which reads as a real answer.
+        self.run_to_cycle(self.cpu.cycles.saturating_add(n))
+    }
+
+    pub fn run_ms(&mut self, ms: f64) -> RunOutcome {
+        self.run_cycles(Self::ms_to_cycles(ms))
+    }
+
+    /// Run until a stop condition matches or the cycle deadline is reached.
+    ///
+    /// Conditions that can be tested for free (breakpoints, `HALT`, watchpoints) are
+    /// checked every instruction; the rest are checked at slice boundaries, so they
+    /// are observed within one frame of emulated time.
+    pub fn run_until(&mut self, stops: &StopSet, deadline: u64) -> RunOutcome {
+        let start = self.cpu.cycles;
+        let polls_at_start = self.hw.keyboard_polls;
+        self.poll_mark = (start, polls_at_start);
+        let check_halt = stops.wants_halt();
+        let check_watch = stops.wants_watchpoint();
+        let has_bp = !self.breakpoints.is_empty();
+        // A program counter passes through an address between two instructions, not at
+        // the end of a slice, so this one condition has to be tested where breakpoints
+        // are. Every other stop describes a state that persists — a screen, an idle
+        // machine, a memory value — and is cheap to test once per slice.
+        let has_pc = stops.stops.iter().any(|s| matches!(s, Stop::Pc(_)));
+        let tracing = self.trace.enabled();
+
+        loop {
+            if self.cpu.cycles >= deadline {
+                return self.outcome(start, StopReason::Deadline);
+            }
+            // Never run past the next thing that needs attention.
+            let boundary = deadline
+                .min(self.next_input_cycle())
+                .min(self.sched.rtc_at)
+                .min(self.cpu.cycles + SLICE);
+
+            while self.cpu.cycles < boundary {
+                if has_bp && self.breakpoints.contains(self.cpu.pc) {
+                    return self.outcome(start, StopReason::Breakpoint(self.cpu.pc));
+                }
+                if has_pc {
+                    let pc = self.cpu.pc;
+                    if let Some(i) = stops
+                        .stops
+                        .iter()
+                        .position(|s| matches!(s, Stop::Pc(a) if *a == pc))
+                    {
+                        return self.outcome(start, StopReason::Condition(i));
+                    }
+                }
+                self.hw.cycle = self.cpu.cycles;
+                if tracing {
+                    self.record_trace();
+                }
+                self.cpu.step(&mut self.hw);
+                if check_watch {
+                    if let Some(hit) = self.hw.watch_hit.take() {
+                        return self.outcome(start, StopReason::Watchpoint(hit));
+                    }
+                }
+                if check_halt && self.cpu.halted {
+                    return self.outcome(start, StopReason::Halted);
+                }
+            }
+            self.hw.cycle = self.cpu.cycles;
+
+            self.apply_due_inputs();
+            self.service_schedule();
+            self.maybe_interrupt();
+
+            if let Some(i) = self.check_stops(stops, start, polls_at_start) {
+                return self.outcome(start, StopReason::Condition(i));
+            }
+            self.poll_mark = (self.cpu.cycles, self.hw.keyboard_polls);
+        }
+    }
+
+    /// Keyboard reads per cycle over the slice just executed.
+    fn polling_hard(&self) -> bool {
+        let cycles = self.cpu.cycles.saturating_sub(self.poll_mark.0);
+        let polls = self.hw.keyboard_polls.saturating_sub(self.poll_mark.1);
+        cycles > 0 && polls.saturating_mul(IDLE_POLL_PERIOD) >= cycles
+    }
+
+    fn check_stops(&self, stops: &StopSet, run_start: u64, polls_at_start: u64) -> Option<usize> {
+        stops.stops.iter().position(|s| match s {
+            Stop::Pc(a) => self.cpu.pc == *a,
+            Stop::Halted => self.cpu.halted,
+            Stop::ScreenChanged { since } => self.hw.video.version() != *since,
+            Stop::ScreenContains { rect, needle } => self
+                .text(*rect, TextEncoding::Ascii, false)
+                .contains(needle.as_str()),
+            Stop::Idle { quiet_cycles } => {
+                // The quiet period is measured from the later of the run's start and
+                // the last screen write. Measuring from the write alone would let a
+                // run that began during an existing lull report "idle" before the
+                // machine had done anything at all.
+                let quiet_since = self.hw.video.last_write_cycle.max(run_start);
+                self.cpu.cycles.saturating_sub(quiet_since) >= *quiet_cycles && self.polling_hard()
+            }
+            Stop::KeyboardPolled { times } => {
+                self.hw.keyboard_polls.saturating_sub(polls_at_start) >= *times
+            }
+            Stop::MemEquals { addr, value } => self.hw.peek(*addr) == *value,
+            Stop::Watchpoint => false, // handled per instruction
+            Stop::InputDrained => self.inputs.is_empty(),
+        })
+    }
+
+    fn outcome(&self, start: u64, reason: StopReason) -> RunOutcome {
+        RunOutcome {
+            reason,
+            cycles_run: self.cpu.cycles - start,
+            cycles: self.cpu.cycles,
+        }
+    }
+
+    // ---- observation ------------------------------------------------------------
+
+    pub fn peek(&self, addr: u16) -> u8 {
+        self.hw.peek(addr)
+    }
+
+    pub fn poke(&mut self, addr: u16, value: u8) {
+        self.hw.cycle = self.cpu.cycles;
+        self.hw.poke(addr, value);
+    }
+
+    pub fn read_bytes(&self, addr: u16, len: usize) -> Vec<u8> {
+        (0..len)
+            .map(|i| self.hw.peek(addr.wrapping_add(i as u16)))
+            .collect()
+    }
+
+    pub fn write_bytes(&mut self, addr: u16, data: &[u8]) {
+        for (i, &b) in data.iter().enumerate() {
+            self.poke(addr.wrapping_add(i as u16), b);
+        }
+    }
+
+    pub fn read_u16(&self, addr: u16) -> u16 {
+        u16::from_le_bytes([self.peek(addr), self.peek(addr.wrapping_add(1))])
+    }
+
+    /// Cursor position as `(column, row)`, read from the video driver's `CURSOR`
+    /// pointer at `4020`. The ROM keeps this as an absolute address into video RAM.
+    pub fn cursor(&self) -> (u8, u8) {
+        let ptr = self.read_u16(0x4020);
+        let off = (ptr.wrapping_sub(VRAM_BASE) as usize) % (COLS * ROWS);
+        ((off % COLS) as u8, (off / COLS) as u8)
+    }
+
+    /// Decode a rectangle of the screen to text.
+    ///
+    /// With `trim`, trailing blanks are stripped from each line — worth doing for
+    /// anything that pays by the token, since a mostly empty screen is mostly padding.
+    pub fn text(&self, rect: CellRect, enc: TextEncoding, trim: bool) -> String {
+        let mut out = String::with_capacity(rect.w as usize * rect.h as usize + rect.h as usize);
+        for row in rect.row..rect.row + rect.h {
+            let mut line = String::with_capacity(rect.w as usize);
+            for col in rect.col..rect.col + rect.w {
+                line.push(code_to_char(
+                    self.hw.video.display_code(col as usize, row as usize),
+                    enc,
+                ));
+            }
+            if trim {
+                line.truncate(line.trim_end().len());
+            }
+            out.push_str(&line);
+            out.push('\n');
+        }
+        out
+    }
+
+    pub fn drain_events(&mut self) -> Vec<MachineEvent> {
+        self.hw.events.drain(..).collect()
+    }
+
+    // ---- snapshots --------------------------------------------------------------
+
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            version: SNAPSHOT_VERSION,
+            fingerprint: self.fingerprint,
+            cpu: self.cpu.clone(),
+            hw: self.hw.clone(),
+            inputs: self.inputs.iter().copied().collect(),
+            sched: self.sched,
+        }
+    }
+
+    pub fn restore(&mut self, snap: &Snapshot) -> Result<(), SnapshotError> {
+        if snap.version != SNAPSHOT_VERSION {
+            return Err(SnapshotError::Version(snap.version));
+        }
+        if snap.fingerprint != self.fingerprint {
+            return Err(SnapshotError::ConfigMismatch);
+        }
+        self.cpu = snap.cpu.clone();
+        self.hw = snap.hw.clone();
+        // ROM is excluded from snapshots — it is identical for every machine with
+        // this fingerprint, and 12K per checkpoint would make the agent's
+        // save/try/restore loop needlessly expensive.
+        self.hw.attach_rom(&self.roms);
+        // Same reasoning for tapes, plus one extra guard: a deck records which tape
+        // it was positioned on, so restoring a checkpoint taken before the tape was
+        // swapped rewinds cleanly instead of seeking to a meaningless position.
+        self.hw.cassette.attach(&self.tapes);
+        self.inputs = snap.inputs.iter().copied().collect();
+        self.sched = snap.sched;
+        Ok(())
+    }
+
+    // ---- cassette -----------------------------------------------------------------
+
+    /// Load a tape into a deck (0 or 1), positioned at the start.
+    pub fn insert_tape(&mut self, deck: usize, tape: Arc<TapeImage>) {
+        if deck >= self.tapes.len() {
+            return;
+        }
+        self.tapes[deck] = Some(tape.clone());
+        let cycle = self.cpu.cycles;
+        self.hw.cassette.insert(cycle, deck, tape);
+    }
+
+    pub fn eject_tape(&mut self, deck: usize) {
+        if deck >= self.tapes.len() {
+            return;
+        }
+        self.tapes[deck] = None;
+        let cycle = self.cpu.cycles;
+        self.hw.cassette.eject(cycle, deck);
+    }
+
+    pub fn rewind_tape(&mut self, deck: usize) {
+        let cycle = self.cpu.cycles;
+        self.hw.cassette.rewind(cycle, deck);
+    }
+
+    pub fn cassette(&self) -> &Cassette {
+        &self.hw.cassette
+    }
+
+    pub fn cassette_mut(&mut self) -> &mut Cassette {
+        &mut self.hw.cassette
+    }
+}
+
+pub const SNAPSHOT_VERSION: u16 = 1;
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub version: u16,
+    /// Hash of the configuration and ROM images, so a snapshot cannot be restored
+    /// into a machine it does not describe.
+    pub fingerprint: u64,
+    pub cpu: Cpu,
+    pub hw: Hardware,
+    inputs: Vec<ScheduledInput>,
+    sched: Schedule,
+}
+
+impl core::fmt::Debug for Snapshot {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "Snapshot(v{}, {} cycles, fp {:#018X})",
+            self.version, self.cpu.cycles, self.fingerprint
+        )
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SnapshotError {
+    Version(u16),
+    ConfigMismatch,
+}
+
+impl core::fmt::Display for SnapshotError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            SnapshotError::Version(v) => write!(
+                f,
+                "snapshot format v{v}, but this build reads v{SNAPSHOT_VERSION}"
+            ),
+            SnapshotError::ConfigMismatch => f.write_str(
+                "snapshot was taken on a machine with a different configuration or ROM set",
+            ),
+        }
+    }
+}
+
+fn fingerprint(cfg: &MachineConfig, roms: &Roms) -> u64 {
+    let mut h: u64 = 0xCBF2_9CE4_8422_2325;
+    let mut eat = |b: u8| {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01B3);
+    };
+    eat(cfg.ram as u8);
+    eat(cfg.lowercase_mod as u8);
+    eat(cfg.ei.is_some() as u8);
+    if let Some(ei) = cfg.ei {
+        eat(ei.rtc as u8);
+        eat(ei.disk.fitted as u8);
+        eat(ei.printer_port as u8);
+        eat(ei.rs232 as u8);
+    }
+    eat(cfg.video.chargen as u8);
+    for b in roms
+        .system
+        .iter()
+        .chain(roms.charset.iter())
+        .chain(roms.charset_alt.iter().flatten())
+    {
+        eat(*b);
+    }
+    h
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `ms` reaches this from JSON at seven call sites in the agent surface, and an
+    /// f64 -> u64 cast saturates rather than wrapping. Without a clamp, 1e17 became
+    /// u64::MAX and the deadline arithmetic downstream overflowed: a panic on the
+    /// machine thread in debug, and in release a deadline in the *past*, so a run
+    /// asking for effectively forever returned instantly.
+    #[test]
+    fn a_run_length_cannot_overflow_the_cycle_count() {
+        let max = Machine::ms_to_cycles(Machine::MAX_RUN_MS);
+        for ms in [1e17, 1e300, f64::INFINITY, f64::MAX] {
+            assert_eq!(Machine::ms_to_cycles(ms), max, "{ms}");
+        }
+        // A deadline built from the clamp still fits, from anywhere in a session.
+        assert!(u64::MAX - max > CPU_HZ as u64 * 60 * 60 * 24);
+
+        // Negative is nothing; NaN is not a duration, so it becomes the maximum
+        // rather than silently meaning "do not run".
+        assert_eq!(Machine::ms_to_cycles(-1.0), 0);
+        assert_eq!(Machine::ms_to_cycles(f64::NAN), max);
+
+        // Ordinary values are untouched.
+        assert_eq!(Machine::ms_to_cycles(1000.0), CPU_HZ as u64);
+    }
+}

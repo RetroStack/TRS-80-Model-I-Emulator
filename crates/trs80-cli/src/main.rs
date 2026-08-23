@@ -1,0 +1,731 @@
+//! `trs80` — the command-line front end.
+//!
+//! Every subcommand builds the same [`Session`] and drives it through the same
+//! dispatcher an agent uses, so a behaviour seen here is the behaviour an agent sees.
+
+use anyhow::{bail, Context, Result};
+use clap::{Args, Parser, Subcommand};
+use std::io::{BufWriter, Write};
+use std::path::{Path, PathBuf};
+use trs80_agent::{Agent, Body};
+use trs80_core::{
+    CellRect, CharGen, CharGenJumper, MachineConfig, Roms, Stop, StopSet, TextEncoding,
+    TypingTiming,
+};
+use trs80_host::{RunRequest, Session, Speed};
+
+mod asm;
+mod basic;
+mod container;
+mod tape;
+
+#[derive(Parser)]
+#[command(name = "trs80", version, about = "A TRS-80 Model I emulator")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Boot the machine headlessly, optionally type something, and print the screen.
+    Run(RunArgs),
+    /// Open the desktop window.
+    Gui(GuiArgs),
+    /// Serve the Model Context Protocol on stdin/stdout, for an LLM to drive.
+    Mcp(McpArgs),
+    /// Send one tool call as JSON and print the reply. Useful for scripting and for
+    /// checking what an agent would see.
+    Tool(ToolArgs),
+    /// Serve tool calls over HTTP (POST /tool, the same JSON as `trs80 tool`), with a
+    /// live view of the screen in a browser.
+    Serve(ServeArgs),
+    /// Assemble Z80 source: to a file, or straight into a running machine.
+    Asm(asm::AsmArgs),
+    /// Tokenise, detokenise, or run a BASIC program.
+    Basic(basic::BasicArgs),
+    /// Convert, inspect, or unpack a cassette file.
+    Tape(tape::TapeArgs),
+    /// List the machine presets.
+    Presets,
+}
+
+#[derive(Args, Clone)]
+struct MachineArgs {
+    /// One of the named presets; see `trs80 presets`.
+    #[arg(long, default_value = "base-16k")]
+    preset: String,
+    /// Override the RAM size: 4k, 16k, 32k or 48k.
+    #[arg(long)]
+    ram: Option<String>,
+    /// Force the Expansion Interface on or off.
+    #[arg(long)]
+    ei: Option<bool>,
+    /// Fit the lowercase modification.
+    #[arg(long)]
+    lowercase: bool,
+    /// Initial speed: `1x` (authentic), `max`, or any multiplier.
+    #[arg(long, default_value = "1x")]
+    speed: String,
+    /// Load ROM images from files instead of the built-in Level II v1.3 set.
+    #[arg(long, num_args = 2, value_names = ["ROM_A", "ROM_B"])]
+    rom: Option<Vec<PathBuf>>,
+    /// Load the character generator from a file.
+    #[arg(long)]
+    charset: Option<PathBuf>,
+    /// Fit a second character generator, as the Japanese Model I has. The machine
+    /// selects between the two with port FF bit 7: `OUT 255,0` for A, `OUT 255,128`
+    /// for B.
+    #[arg(long, value_name = "FILE")]
+    charset_b: Option<PathBuf>,
+    /// Which generator is wired up, mirroring the Japanese board's JP4/JP5: `a` or `b`
+    /// holds the selection there, `switchable` lets port FF bit 7 choose. Defaults to
+    /// `switchable` when `--charset-b` is given and `a` otherwise.
+    #[arg(long, value_name = "A|B|SWITCHABLE")]
+    chargen: Option<String>,
+    /// Send the cassette port to the speakers. Off by default: the machine's only
+    /// sound comes from games toggling that port, and you do not always want to hear
+    /// it. Capture runs regardless, so `trs80_state what:["audio"]` works either way.
+    #[arg(long)]
+    audio: bool,
+    /// Put a tape in deck 1. Container chosen by extension: .cas, .wav or .cpt.
+    #[arg(long, value_name = "FILE")]
+    tape: Option<PathBuf>,
+}
+
+impl MachineArgs {
+    fn config(&self) -> Result<MachineConfig> {
+        let mut cfg = MachineConfig::preset(&self.preset)
+            .with_context(|| format!("unknown preset {:?}", self.preset))?;
+        cfg.video.chargen = self.chargen()?;
+        if let Some(r) = &self.ram {
+            cfg.ram = match r.to_ascii_lowercase().as_str() {
+                "4k" => trs80_core::RamSize::K4,
+                "16k" => trs80_core::RamSize::K16,
+                "32k" => trs80_core::RamSize::K32,
+                "48k" => trs80_core::RamSize::K48,
+                other => bail!("unknown RAM size {other:?}; use 4k, 16k, 32k or 48k"),
+            };
+        }
+        match self.ei {
+            Some(true) => cfg.ei.get_or_insert_with(Default::default),
+            Some(false) => {
+                cfg.ei = None;
+                return finish(cfg, self.lowercase);
+            }
+            None => {
+                // A larger RAM size implies the Expansion Interface, since that is
+                // where the memory physically lives.
+                if cfg.ram.needs_ei() {
+                    cfg.ei.get_or_insert_with(Default::default)
+                } else {
+                    return finish(cfg, self.lowercase);
+                }
+            }
+        };
+        finish(cfg, self.lowercase)
+    }
+
+    fn roms(&self) -> Result<Roms> {
+        let read = |p: &PathBuf| std::fs::read(p).with_context(|| format!("reading {p:?}"));
+
+        let charset = match &self.charset {
+            Some(p) => read(p)?,
+            None => Roms::embedded().charset,
+        };
+        let mut roms = match &self.rom {
+            Some(paths) => {
+                let a = read(&paths[0])?;
+                let b = read(&paths[1])?;
+                Roms::from_split(&a, &b, &charset).map_err(|e| anyhow::anyhow!("{e}"))?
+            }
+            None => Roms {
+                system: Roms::embedded().system,
+                charset,
+                charset_alt: None,
+            },
+        };
+        if let Some(p) = &self.charset_b {
+            roms = roms.with_alt_charset(&read(p)?);
+        }
+        Ok(roms)
+    }
+
+    /// The JP4/JP5 position. A second generator with nothing said about the jumper is
+    /// taken to mean the CPU should be able to reach it, which is the only setting that
+    /// makes fitting one interesting.
+    fn chargen(&self) -> Result<CharGenJumper> {
+        match self.chargen.as_deref() {
+            Some(s) => match s.to_ascii_lowercase().as_str() {
+                "a" => Ok(CharGenJumper::GeneratorA),
+                "b" => Ok(CharGenJumper::GeneratorB),
+                "switchable" => Ok(CharGenJumper::Switchable),
+                other => bail!("unknown character generator {other:?}; use a, b or switchable"),
+            },
+            None if self.charset_b.is_some() => Ok(CharGenJumper::Switchable),
+            None => Ok(CharGenJumper::GeneratorA),
+        }
+    }
+
+    fn speed(&self) -> Result<Speed> {
+        Speed::parse(&self.speed).with_context(|| format!("unknown speed {:?}", self.speed))
+    }
+
+    fn session(&self) -> Result<Session> {
+        let cfg = self.config()?;
+        cfg.validate().map_err(|e| anyhow::anyhow!("{e}"))?;
+        let session = Session::spawn(cfg, self.roms()?, self.speed()?)?;
+
+        if self.audio {
+            // A missing sound card is not a reason to refuse to run, and neither is a
+            // binary built without the device at all: the capture the tape recorder and
+            // `trs80_state what:["audio"]` run on is independent of playback.
+            #[cfg(feature = "audio")]
+            match trs80_audio::open() {
+                Ok(sink) => session.with(move |ctx| ctx.set_audio(Some(sink))),
+                Err(e) => eprintln!("trs80: no audio ({e}); continuing silently"),
+            }
+            #[cfg(not(feature = "audio"))]
+            eprintln!("trs80: built without audio support; continuing silently");
+        }
+        if let Some(path) = &self.tape {
+            let path = path.clone();
+            session
+                .with(move |ctx| {
+                    let m = &mut ctx.machine;
+                    ctx.tape.insert(m, 0, &path)
+                })
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+        }
+        Ok(session)
+    }
+}
+
+fn finish(mut cfg: MachineConfig, lowercase: bool) -> Result<MachineConfig> {
+    cfg.lowercase_mod = cfg.lowercase_mod || lowercase;
+    Ok(cfg)
+}
+
+#[derive(Args)]
+struct RunArgs {
+    #[command(flatten)]
+    machine: MachineArgs,
+    /// Skip the MEMORY SIZE prompt; leave the machine at cold start.
+    #[arg(long)]
+    no_boot: bool,
+    /// Type this before printing the screen. `\n` is ENTER.
+    #[arg(long)]
+    r#type: Vec<String>,
+    /// Load a BASIC program from a file. It is tokenised and written straight into
+    /// memory, which costs no emulated time; `--type-basic` types it instead.
+    #[arg(long)]
+    basic: Option<PathBuf>,
+    /// Type a BASIC program in through the keyboard instead of injecting it. Slower by
+    /// about 65 ms of emulated debounce per character, but it works on a machine that
+    /// is not sitting at the READY prompt.
+    #[arg(long)]
+    type_basic: Option<PathBuf>,
+    /// Load a file into memory before running. `.asm` is assembled, `.bas` tokenised,
+    /// `.cas`/`.wav`/`.cpt` put in deck 1 for the machine to CLOAD itself.
+    #[arg(long, value_name = "FILE")]
+    load: Option<PathBuf>,
+    /// Call the machine-code routine at this address and report the registers.
+    #[arg(long, value_name = "ADDR")]
+    call: Option<String>,
+    /// Run this many milliseconds of emulated time after typing.
+    #[arg(long)]
+    ms: Option<f64>,
+    /// Suppress the text screen dump.
+    #[arg(long)]
+    no_screen: bool,
+    /// Also print the 128x48 block-graphics layer.
+    #[arg(long)]
+    blocks: bool,
+    /// Also print the full 384x192 raster as ASCII art.
+    #[arg(long)]
+    pixels: bool,
+    /// Write the screen to this file as a PNG.
+    #[arg(long)]
+    png: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct GuiArgs {
+    #[command(flatten)]
+    machine: MachineArgs,
+    /// Load a file into memory before the window opens. `.asm` is assembled,
+    /// `.bas` tokenised, `.cas`/`.wav`/`.cpt` put in deck 1 to be CLOADed. This
+    /// is the quick way to try a program: injecting it costs no emulated time,
+    /// against the minute a tape takes to play in at 500 baud.
+    #[arg(long, value_name = "FILE")]
+    load: Option<PathBuf>,
+    /// Start executing here instead of at the BASIC prompt. With `--load` of a
+    /// `.asm`, leave the address off to use the program's own `END` entry.
+    #[arg(long, value_name = "ADDR", num_args = 0..=1, default_missing_value = "")]
+    start: Option<String>,
+}
+
+#[derive(Args)]
+struct McpArgs {
+    #[command(flatten)]
+    machine: MachineArgs,
+    /// Also open the desktop window, so a person and the agent share one machine.
+    #[arg(long)]
+    gui: bool,
+}
+
+#[derive(Args)]
+struct ServeArgs {
+    #[command(flatten)]
+    machine: MachineArgs,
+    /// Address to listen on.
+    #[arg(long, default_value = "127.0.0.1:8080")]
+    bind: String,
+    /// Skip the MEMORY SIZE prompt; leave the machine at cold start.
+    #[arg(long)]
+    no_boot: bool,
+}
+
+#[derive(Args)]
+struct ToolArgs {
+    #[command(flatten)]
+    machine: MachineArgs,
+    /// Skip the MEMORY SIZE prompt; leave the machine at cold start. Use this when
+    /// the calls answer the prompt themselves, e.g. to reserve memory.
+    #[arg(long)]
+    no_boot: bool,
+    /// One or more tool calls as JSON, e.g. '{"tool":"trs80_screen"}'.
+    calls: Vec<String>,
+}
+
+fn main() -> Result<()> {
+    match Cli::parse().command {
+        Command::Run(a) => run(a),
+        Command::Gui(a) => gui(a),
+        Command::Mcp(a) => mcp(a),
+        Command::Tool(a) => tool(a),
+        Command::Serve(a) => serve(a),
+        Command::Asm(a) => asm::asm(a),
+        Command::Basic(a) => basic::basic(a),
+        Command::Tape(a) => tape::tape(a),
+        Command::Presets => {
+            for name in MachineConfig::PRESETS {
+                let cfg = MachineConfig::preset(name).unwrap();
+                println!(
+                    "{name:<18} {} RAM{}{}",
+                    cfg.ram.label(),
+                    if cfg.has_ei() {
+                        ", Expansion Interface"
+                    } else {
+                        ", no Expansion Interface (and so no interrupts)"
+                    },
+                    if cfg.lowercase_mod {
+                        ", lowercase mod"
+                    } else {
+                        ""
+                    }
+                );
+            }
+            Ok(())
+        }
+    }
+}
+
+/// The 64-column screen in a box, the way every subcommand shows it.
+fn print_screen(session: &Session, out: &mut impl Write) -> Result<()> {
+    let text = session.screen_text(CellRect::FULL, TextEncoding::Unicode, false);
+    writeln!(out, "+{}+", "-".repeat(64))?;
+    for line in text.lines() {
+        writeln!(out, "|{line}|")?;
+    }
+    writeln!(out, "+{}+", "-".repeat(64))?;
+    out.flush()?;
+    Ok(())
+}
+
+/// Answer MEMORY SIZE and wait for the prompt.
+fn boot(session: &Session) -> Result<()> {
+    session.run(RunRequest::until(
+        StopSet::new().with(Stop::ScreenContains {
+            rect: CellRect::FULL,
+            needle: "MEM SIZE".into(),
+        }),
+        trs80_core::Machine::ms_to_cycles(4000.0),
+    ))?;
+    let end = session.with(|c| {
+        c.machine
+            .type_text("\n", &TypingTiming::SAFE, trs80_core::InputSource::Script)
+    });
+    let now = session.with(|c| c.machine.cycles());
+    session.run(RunRequest::for_cycles(end.saturating_sub(now) + 1000))?;
+    session.run(RunRequest::until(
+        StopSet::new().with(Stop::ScreenContains {
+            rect: CellRect::FULL,
+            needle: "READY".into(),
+        }),
+        trs80_core::Machine::ms_to_cycles(4000.0),
+    ))?;
+    Ok(())
+}
+
+/// Load one file into a booted machine, choosing how by its extension unless
+/// told. Everything goes through the same dispatcher an agent uses, so
+/// `--load prog.asm` and `trs80_file load kind:"asm"` cannot drift apart.
+/// Returns what to print, and the entry point if the file had one.
+fn load_file(
+    agent: &mut Agent,
+    path: &Path,
+    forced: Option<&str>,
+) -> Result<(String, Option<u16>)> {
+    let kind = match forced {
+        Some(k) => k,
+        None => match path.extension().and_then(|e| e.to_str()) {
+            Some(e) if e.eq_ignore_ascii_case("asm") || e.eq_ignore_ascii_case("z80") => "asm",
+            Some(e) if e.eq_ignore_ascii_case("bas") => "bas",
+            Some(e) if e.eq_ignore_ascii_case("wav") => "wav",
+            Some(e) if e.eq_ignore_ascii_case("cpt") => "cpt",
+            Some(e) if e.eq_ignore_ascii_case("cas") => "cas",
+            // Anything else used to be treated as a tape, which meant `.bin`
+            // and `.cmd` were put in the deck and reported as "loaded" while
+            // doing nothing at all. Neither can be loaded here: a raw image
+            // carries no address to load it at, and a Model I has no disk
+            // system to read a /CMD.
+            Some(e) => bail!(
+                "{}: no loader for a .{e} file. Tapes are .cas, .wav and .cpt; \
+                 source is .asm or .bas. A .bin has no load address in it and a \
+                 .cmd needs a disk system, so assemble the source instead",
+                path.display()
+            ),
+            None => bail!(
+                "{}: cannot tell what this is without an extension",
+                path.display()
+            ),
+        },
+    };
+    let mut req = trs80_agent::FileReq {
+        op: "load".into(),
+        kind: Some(kind.into()),
+        ..Default::default()
+    };
+    // Tape goes in a deck by path; source is read here so a relative path means
+    // what the shell meant by it.
+    if kind == "asm" || kind == "bas" {
+        req.source = Some(std::fs::read_to_string(path)?);
+    } else {
+        req.path = Some(path.to_path_buf());
+    }
+    let out = agent
+        .dispatch(trs80_agent::Request::Trs80File(req))
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    Ok((out.to_text(), out.entry()))
+}
+
+fn run(args: RunArgs) -> Result<()> {
+    let session = args.machine.session()?;
+    // Headless runs have no reason to be paced.
+    session.set_speed(Speed::Unthrottled);
+    if !args.no_boot {
+        boot(&session)?;
+    }
+
+    let mut agent = Agent::new(session.clone(), &args.machine.roms()?)
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    for (path, forced) in [(&args.basic, Some("bas")), (&args.load, None)] {
+        let Some(path) = path else { continue };
+        eprintln!("{}", load_file(&mut agent, path, forced)?.0);
+    }
+    if let Some(path) = &args.type_basic {
+        let source = std::fs::read_to_string(path)?;
+        for line in source.lines() {
+            agent
+                .dispatch(trs80_agent::Request::Trs80Key(trs80_agent::KeyReq {
+                    text: Some(format!("{line}\n")),
+                    echo: Some("none".into()),
+                    ..Default::default()
+                }))
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+        }
+    }
+    for text in &args.r#type {
+        let text = unescape(text);
+        agent
+            .dispatch(trs80_agent::Request::Trs80Key(trs80_agent::KeyReq {
+                text: Some(text),
+                echo: Some("none".into()),
+                ..Default::default()
+            }))
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+    }
+    if let Some(ms) = args.ms {
+        session.run(RunRequest::for_cycles(trs80_core::Machine::ms_to_cycles(
+            ms,
+        )))?;
+    }
+    if let Some(addr) = &args.call {
+        let out = agent
+            .dispatch(trs80_agent::Request::Trs80Run(Box::new(
+                trs80_agent::RunReq {
+                    call: Some(addr.clone()),
+                    echo: Some("none".into()),
+                    ..Default::default()
+                },
+            )))
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        println!("{}", out.to_text());
+    }
+
+    let stdout = std::io::stdout();
+    let mut out = BufWriter::new(stdout.lock());
+    if !args.no_screen {
+        print_screen(&session, &mut out)?;
+    }
+    if args.blocks {
+        let bmp = session.with(|c| c.machine.hw.video.render_blocks(CellRect::FULL));
+        write!(out, "{}", bmp.to_ascii('#', '.'))?;
+    }
+    if args.pixels || args.png.is_some() {
+        let gen = CharGen::new(&args.machine.roms()?).unwrap();
+        let bmp = session.with(move |c| c.machine.hw.video.render(&gen, CellRect::FULL));
+        if args.pixels {
+            write!(out, "{}", bmp.to_ascii('#', ' '))?;
+        }
+        if let Some(path) = &args.png {
+            let png = trs80_agent::encode::png(&bmp, 2)?;
+            std::fs::write(path, png)?;
+            writeln!(out, "wrote {}", path.display())?;
+        }
+    }
+    out.flush()?;
+    session.shutdown();
+    Ok(())
+}
+
+#[cfg(feature = "gui")]
+fn gui(args: GuiArgs) -> Result<()> {
+    let session = args.machine.session()?;
+    let roms = args.machine.roms()?;
+
+    if args.load.is_some() || args.start.is_some() {
+        // Boot and inject flat out, then hand the window a machine paced the way
+        // it was asked for. A game is unplayable at anything but real speed, and
+        // a tape at 500 baud takes a minute of it -- which is the whole reason
+        // to put the program straight into memory instead.
+        let configured = args.machine.speed()?;
+        session.set_speed(Speed::Unthrottled);
+        boot(&session)?;
+
+        let mut agent = Agent::new(session.clone(), &roms)
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let mut entry = None;
+        if let Some(path) = &args.load {
+            let (out, at) = load_file(&mut agent, path, None)?;
+            eprintln!("{out}");
+            entry = at;
+        }
+
+        if let Some(at) = &args.start {
+            let pc = if at.is_empty() {
+                entry.ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "--start with no address needs a program that names its own \
+                         entry point; give the address, e.g. --start 0x7000"
+                    )
+                })?
+            } else {
+                trs80_agent::encode::parse_addr(at)
+                    .ok_or_else(|| anyhow::anyhow!("--start {at:?}: hex needs a marker, e.g. 0x7000"))?
+                    as u16
+            };
+            // Through the dispatcher, like `--load` above: the window and an agent
+            // then cannot disagree about what starting a program means.
+            agent
+                .dispatch(trs80_agent::Request::Trs80Run(Box::new(trs80_agent::RunReq {
+                    start: Some(format!("0x{pc:04X}")),
+                    ms: Some(0.0),
+                    echo: Some("none".into()),
+                    ..Default::default()
+                })))
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            eprintln!("starting at {pc:04X}");
+        }
+        session.set_speed(configured);
+    }
+
+    trs80_gui::run(session, roms).map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+#[cfg(not(feature = "gui"))]
+fn gui(_args: GuiArgs) -> Result<()> {
+    bail!("this binary was built without the `gui` feature")
+}
+
+fn mcp(args: McpArgs) -> Result<()> {
+    let session = args.machine.session()?;
+    // The machine idles at the configured speed — authentic (1x) unless `--speed` said
+    // otherwise — because that is what it was spawned at, and each of an agent's runs is
+    // turbo-paced individually. Nothing here needs to touch the speed to get that.
+    let roms = args.machine.roms()?;
+    let mut agent = Agent::new(session.clone(), &roms).map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    if args.gui {
+        // The window must own the main thread on macOS, so the protocol server runs
+        // beside it. Both hold a handle to the same machine.
+        #[cfg(feature = "gui")]
+        {
+            let roms = args.machine.roms()?;
+            std::thread::spawn(move || {
+                let stdin = std::io::stdin();
+                let stdout = std::io::stdout();
+                let _ = trs80_mcp::serve(&mut agent, stdin.lock(), stdout.lock());
+            });
+            return trs80_gui::run(session, roms).map_err(|e| anyhow::anyhow!("{e}"));
+        }
+        #[cfg(not(feature = "gui"))]
+        bail!("this binary was built without the `gui` feature");
+    }
+
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    trs80_mcp::serve(&mut agent, stdin.lock(), stdout.lock())?;
+    session.shutdown();
+    Ok(())
+}
+
+fn serve(args: ServeArgs) -> Result<()> {
+    let session = args.machine.session()?;
+    if !args.no_boot {
+        let was = session.with(|c| c.speed());
+        session.set_speed(Speed::Unthrottled);
+        boot(&session)?;
+        session.set_speed(was);
+    }
+    let listener = std::net::TcpListener::bind(&args.bind)
+        .with_context(|| format!("binding {}", args.bind))?;
+    println!(
+        "http://{} — live screen and POST /tool",
+        listener.local_addr()?
+    );
+    let server = trs80_http::Server::new(session, &args.machine.roms()?)
+        .context("character ROM must be 1024 bytes")?;
+    server.serve(listener)?;
+    Ok(())
+}
+
+fn tool(args: ToolArgs) -> Result<()> {
+    let session = args.machine.session()?;
+    session.set_speed(Speed::Unthrottled);
+    if !args.no_boot {
+        boot(&session)?;
+    }
+    let mut agent = Agent::new(session.clone(), &args.machine.roms()?)
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    let mut failed = false;
+    for call in &args.calls {
+        match agent.dispatch_json(call) {
+            Ok(r) => {
+                println!("{}", r.header);
+                match &r.body {
+                    // A body ends the line it is on, so consecutive replies do not run
+                    // together — `START=7D00` and the next `ok t=…` were one line before.
+                    Body::Text(t) if !t.trim().is_empty() => {
+                        println!("{}", t.trim_end_matches('\n'))
+                    }
+                    Body::Image { mime, base64 } => {
+                        println!("[{mime}, {} base64 chars]", base64.len())
+                    }
+                    _ => {}
+                }
+            }
+            // To stderr, and remembered: a script that runs `trs80 tool … && …` must see
+            // a failed call as a failed command, not a success with an error printed to
+            // stdout.
+            Err(e) => {
+                eprintln!("error: {e}");
+                failed = true;
+            }
+        }
+    }
+    session.shutdown();
+    if failed {
+        bail!("one or more tool calls failed");
+    }
+    Ok(())
+}
+
+/// Turn the escapes a shell user would write into the control characters the
+/// keyboard mapper expects.
+fn unescape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('b') => out.push('\u{8}'),
+            Some('\\') => out.push('\\'),
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shell_escapes_become_control_characters() {
+        assert_eq!(unescape(r"PRINT 1\n"), "PRINT 1\n");
+        assert_eq!(unescape(r"a\tb"), "a\tb");
+        assert_eq!(unescape(r"back\\slash"), "back\\slash");
+        assert_eq!(unescape(r"\q"), r"\q", "unknown escapes pass through");
+    }
+
+    #[test]
+    fn ram_size_implies_the_expansion_interface() {
+        let args = MachineArgs {
+            preset: "base-16k".into(),
+            ram: Some("48k".into()),
+            ei: None,
+            lowercase: false,
+            speed: "1x".into(),
+            rom: None,
+            charset: None,
+            charset_b: None,
+            chargen: None,
+            audio: false,
+            tape: None,
+        };
+        let cfg = args.config().unwrap();
+        assert!(cfg.has_ei(), "48K has to be on the EI bus");
+        assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
+    fn asking_for_large_ram_without_an_expansion_interface_is_rejected() {
+        let args = MachineArgs {
+            preset: "base-16k".into(),
+            ram: Some("48k".into()),
+            ei: Some(false),
+            lowercase: false,
+            speed: "1x".into(),
+            rom: None,
+            charset: None,
+            charset_b: None,
+            chargen: None,
+            audio: false,
+            tape: None,
+        };
+        assert!(args.config().unwrap().validate().is_err());
+    }
+}

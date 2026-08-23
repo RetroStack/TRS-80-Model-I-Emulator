@@ -1,0 +1,65 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+# A bare `cargo build` or `cargo test` skips the two crates that link platform
+# libraries, so the emulator, its codecs and the whole agent surface can be built and
+# tested on a machine with no sound card, no display and no development headers. Both
+# are still workspace members: `--workspace` builds them, and CI does.
+default-members = [
+    "crates/trs80-z80",
+    "crates/trs80-core",
+    "crates/trs80-tape",
+    "crates/trs80-basic",
+    "crates/trs80-asm",
+    "crates/trs80-host",
+    "crates/trs80-agent",
+    "crates/trs80-mcp",
+    "crates/trs80-http",
+    "crates/trs80-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+repository = "https://github.com/RetroStack/TRS-80-Model-I-Emulator"
+
+[workspace.dependencies]
+trs80-z80 = { path = "crates/trs80-z80" }
+trs80-core = { path = "crates/trs80-core" }
+trs80-host = { path = "crates/trs80-host" }
+trs80-agent = { path = "crates/trs80-agent" }
+trs80-tape = { path = "crates/trs80-tape" }
+trs80-basic = { path = "crates/trs80-basic" }
+trs80-asm = { path = "crates/trs80-asm" }
+trs80-audio = { path = "crates/trs80-audio" }
+trs80-mcp = { path = "crates/trs80-mcp" }
+# default-features off here, not just at the use site: Cargo ignores a member's
+# `default-features = false` unless the workspace entry says so too, and silently — so
+# the window would drag cpal in behind the CLI's `audio` feature's back.
+trs80-gui = { path = "crates/trs80-gui", default-features = false }
+trs80-http = { path = "crates/trs80-http" }
+
+serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+serde_json = "1"
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+thiserror = "2"
+crossbeam-channel = "0.5"
+arc-swap = "1.7"
+spin_sleep = "1.3"
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"
+png = "0.17"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+# Emulation is unusably slow in an unoptimised debug build; give dependencies and
+# the workspace itself real optimisation even under `cargo test`.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

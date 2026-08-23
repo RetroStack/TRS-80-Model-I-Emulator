@@ -1,0 +1,1067 @@
+//! A Z80 assembler for the TRS-80 Model I, covering the undocumented instruction set.
+//!
+//! # Both syntaxes, no dialect switch
+//!
+//! EDTASM and modern (z80asm/zmac) sources both assemble without being told which is
+//! which. The two genuine ambiguities resolve from context — see [`lex`] — so a file
+//! that mixes them, which is what happens when half the source came off a 1980
+//! listing, still produces the right bytes.
+//!
+//! # Two passes, and no relaxation
+//!
+//! An instruction's length is a pure function of its *syntactic* form, so pass one
+//! knows every address exactly without knowing any symbol's value. Nothing is ever
+//! relaxed: a `JR` out of range is an error naming the actual distance, not a silent
+//! promotion to `JP`. One source line is always one instruction of the size the
+//! listing shows, which is what makes a listing worth reading.
+//!
+//! # What is deliberately absent
+//!
+//! Macros, conditional assembly, `DEFL`, `.PHASE`, relocatable output and Intel 8080
+//! mnemonics. Macros in particular would need an expansion phase larger than the rest
+//! of the crate, and anything generating source for this assembler can expand its own
+//! repetition.
+//!
+//! ```
+//! use trs80_asm::{assemble, Options};
+//! let a = assemble("        ORG 7D00h\nSTART:  LD HL,3C00h\n        LD (HL),'A'\n        RET\n        END START\n",
+//!                  Options::default()).unwrap();
+//! assert_eq!(a.image.segments[0].bytes, vec![0x21, 0x00, 0x3C, 0x36, 0x41, 0xC9]);
+//! assert_eq!(a.image.entry, Some(0x7D00));
+//! ```
+
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+#[cfg(test)]
+extern crate std;
+
+pub mod expr;
+pub mod inst;
+pub mod lex;
+pub mod out;
+
+use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use expr::{Ctx, Parser};
+use inst::{Op, Reg16};
+use lex::{Spanned, Tok};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Severity {
+    Error,
+    Warning,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Diagnostic {
+    pub line: usize,
+    pub severity: Severity,
+    pub message: String,
+    pub source: String,
+}
+
+impl core::fmt::Display for Diagnostic {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let what = match self.severity {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+        };
+        write!(f, "line {}: {what}: {}", self.line, self.message)?;
+        if !self.source.trim().is_empty() {
+            write!(f, "\n  {}", self.source.trim_end())?;
+        }
+        Ok(())
+    }
+}
+
+/// A contiguous run of assembled bytes.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Segment {
+    pub org: u16,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Image {
+    pub segments: Vec<Segment>,
+    /// The transfer address from `END`, if given.
+    pub entry: Option<u16>,
+}
+
+impl Image {
+    pub fn len(&self) -> usize {
+        self.segments.iter().map(|s| s.bytes.len()).sum()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Symbol {
+    pub name: String,
+    pub value: i64,
+    /// How many times it was referred to; zero means a dead label.
+    pub refs: u32,
+    /// False for `EQU` constants.
+    pub is_address: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Assembly {
+    pub image: Image,
+    pub symbols: Vec<Symbol>,
+    pub listing: String,
+    pub warnings: Vec<Diagnostic>,
+}
+
+/// Resolves an `INCLUDE` name to source text. Supplied by the caller so this crate
+/// never has to name a filesystem.
+pub type IncludeResolver = alloc::boxed::Box<dyn FnMut(&str) -> Option<String>>;
+
+/// How to assemble.
+pub struct Options {
+    /// Where code starts when the source has no `ORG`.
+    pub origin: u16,
+    pub include: Option<IncludeResolver>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options {
+            origin: 0x7D00,
+            include: None,
+        }
+    }
+}
+
+impl core::fmt::Debug for Options {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Options")
+            .field("origin", &self.origin)
+            .field("include", &self.include.is_some())
+            .finish()
+    }
+}
+
+/// One source line, lexed once and walked twice.
+struct SrcLine {
+    number: usize,
+    text: String,
+    toks: Vec<Spanned>,
+}
+
+struct Symbols {
+    map: BTreeMap<String, Symbol>,
+    /// The most recent global label, which scopes `.NAME` locals.
+    scope: String,
+}
+
+impl Symbols {
+    fn qualify(&self, name: &str) -> String {
+        if name.starts_with('.') || name.starts_with('@') {
+            format!("{}{}", self.scope, name)
+        } else {
+            name.to_string()
+        }
+    }
+}
+
+struct EvalCtx<'a> {
+    syms: &'a mut Symbols,
+    pc: u16,
+    lenient: bool,
+}
+
+impl Ctx for EvalCtx<'_> {
+    fn lookup(&mut self, name: &str) -> Option<i64> {
+        let key = self.syms.qualify(name);
+        let s = self.syms.map.get_mut(&key)?;
+        s.refs += 1;
+        Some(s.value)
+    }
+    fn here(&self) -> u16 {
+        self.pc
+    }
+    fn lenient(&self) -> bool {
+        self.lenient
+    }
+}
+
+/// Directives that take no label and produce no bytes.
+const IGNORED: &[&str] = &["TITLE", "PAGE", "SUBTTL", "PSECT", "NAME", "LIST", "NOLIST"];
+
+fn is_directive(name: &str) -> bool {
+    let u = name.trim_start_matches('.').to_ascii_uppercase();
+    matches!(
+        u.as_str(),
+        "ORG" | "EQU" | "DB" | "DEFB" | "DM" | "DEFM" | "DW" | "DEFW" | "DS" | "DEFS"
+            | "END" | "ALIGN" | "INCLUDE"
+    ) || IGNORED.contains(&u.as_str())
+}
+
+/// Assemble a source file.
+pub fn assemble(src: &str, mut opts: Options) -> Result<Assembly, Vec<Diagnostic>> {
+    let mut lines = Vec::new();
+    let mut errors = Vec::new();
+    flatten(src, &mut opts, &mut lines, &mut errors, 0);
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+
+    let mut syms = Symbols {
+        map: BTreeMap::new(),
+        scope: String::new(),
+    };
+
+    // Pass 1: place every label. Lengths are known from the syntax alone.
+    let mut pass1 = Pass::new(opts.origin, true);
+    for l in &lines {
+        if let Err(e) = pass1.line(l, &mut syms) {
+            errors.push(diag(l, Severity::Error, e));
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+
+    // Reference counts are for the report, and both passes walk every expression, so
+    // start the count from the pass that produces the output.
+    for s in syms.map.values_mut() {
+        s.refs = 0;
+    }
+
+    // Pass 2: encode, now that every symbol is known.
+    let mut pass2 = Pass::new(opts.origin, false);
+    for l in &lines {
+        let before = pass2.pc;
+        match pass2.line(l, &mut syms) {
+            Ok(()) => {
+                if pass2.pc != before && pass1.line_pc.get(&l.number) == Some(&before) {
+                    // consistent
+                } else if let Some(&expected) = pass1.line_pc.get(&l.number) {
+                    if expected != before {
+                        errors.push(diag(
+                            l,
+                            Severity::Error,
+                            format!(
+                                "phase error: this line was at {expected:#06X} in the first \
+                                 pass and {before:#06X} in the second"
+                            ),
+                        ));
+                    }
+                }
+            }
+            Err(e) => errors.push(diag(l, Severity::Error, e)),
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+
+    let mut symbols: Vec<Symbol> = syms.map.into_values().collect();
+    symbols.sort_by(|a, b| a.name.cmp(&b.name));
+
+    Ok(Assembly {
+        image: Image {
+            segments: pass2.segments,
+            entry: pass2.entry,
+        },
+        symbols,
+        listing: pass2.listing,
+        warnings: pass2.warnings,
+    })
+}
+
+fn diag(l: &SrcLine, severity: Severity, message: impl Into<String>) -> Diagnostic {
+    Diagnostic {
+        line: l.number,
+        severity,
+        message: message.into(),
+        source: l.text.clone(),
+    }
+}
+
+/// Lex every line, expanding `INCLUDE` as it goes.
+fn flatten(
+    src: &str,
+    opts: &mut Options,
+    out: &mut Vec<SrcLine>,
+    errors: &mut Vec<Diagnostic>,
+    depth: usize,
+) {
+    for (i, text) in src.lines().enumerate() {
+        let toks = match lex::line(text) {
+            Ok(t) => t,
+            Err(e) => {
+                errors.push(Diagnostic {
+                    line: i + 1,
+                    severity: Severity::Error,
+                    message: e.message,
+                    source: text.to_string(),
+                });
+                continue;
+            }
+        };
+        // An INCLUDE is spliced in place; anything else is kept as-is.
+        let included = toks.iter().position(|t| match &t.tok {
+            Tok::Ident(s) => s.trim_start_matches('.').eq_ignore_ascii_case("INCLUDE"),
+            _ => false,
+        });
+        if let (Some(pos), Some(Tok::Str(name))) =
+            (included, included.and_then(|p| toks.get(p + 1).map(|s| &s.tok)))
+        {
+            if depth > 8 {
+                errors.push(Diagnostic {
+                    line: i + 1,
+                    severity: Severity::Error,
+                    message: "INCLUDE nested too deeply".to_string(),
+                    source: text.to_string(),
+                });
+                continue;
+            }
+            let _ = pos;
+            let path = String::from_utf8_lossy(name).into_owned();
+            let body = opts.include.as_mut().and_then(|f| f(&path));
+            match body {
+                Some(body) => flatten(&body, opts, out, errors, depth + 1),
+                None => errors.push(Diagnostic {
+                    line: i + 1,
+                    severity: Severity::Error,
+                    message: format!("cannot resolve INCLUDE {path:?}"),
+                    source: text.to_string(),
+                }),
+            }
+            continue;
+        }
+        out.push(SrcLine {
+            number: out.len() + 1,
+            text: text.to_string(),
+            toks,
+        });
+    }
+}
+
+struct Pass {
+    pc: u16,
+    started: bool,
+    lenient: bool,
+    segments: Vec<Segment>,
+    entry: Option<u16>,
+    listing: String,
+    warnings: Vec<Diagnostic>,
+    line_pc: BTreeMap<usize, u16>,
+    done: bool,
+}
+
+impl Pass {
+    fn new(origin: u16, lenient: bool) -> Pass {
+        Pass {
+            pc: origin,
+
+            started: false,
+            lenient,
+            segments: Vec::new(),
+            entry: None,
+            listing: String::new(),
+            warnings: Vec::new(),
+            line_pc: BTreeMap::new(),
+            done: false,
+        }
+    }
+
+    fn emit(&mut self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        if !self.started {
+            self.segments.push(Segment {
+                org: self.pc,
+                bytes: Vec::new(),
+            });
+            self.started = true;
+        }
+        let seg = self.segments.last_mut().unwrap();
+        seg.bytes.extend_from_slice(bytes);
+        self.pc = self.pc.wrapping_add(bytes.len() as u16);
+    }
+
+    fn set_org(&mut self, addr: u16) {
+        self.pc = addr;
+        self.started = false;
+    }
+
+    fn line(&mut self, l: &SrcLine, syms: &mut Symbols) -> Result<(), String> {
+        if self.done || l.toks.is_empty() {
+            self.record(l, &[]);
+            return Ok(());
+        }
+        self.line_pc.insert(l.number, self.pc);
+
+        let mut p = Parser::new(&l.toks);
+        let mut label: Option<String> = None;
+
+        // A label is an identifier in column zero, or any identifier followed by `:`.
+        if let Some(Tok::Ident(name)) = p.peek().cloned() {
+            let col0 = l.toks[0].col == 0;
+            let colon = matches!(
+                l.toks.get(1).map(|s| &s.tok),
+                Some(Tok::Punct(':'))
+            );
+            let known = is_directive(&name) || is_mnemonic(&name);
+            if colon || (col0 && !known) {
+                p.pos += 1;
+                if colon {
+                    p.pos += 1;
+                }
+                label = Some(name);
+            }
+        }
+
+        // `LABEL EQU value` defines a constant rather than an address.
+        let is_equ = matches!(p.peek(), Some(Tok::Ident(s))
+            if s.trim_start_matches('.').eq_ignore_ascii_case("EQU"));
+
+        if let Some(name) = &label {
+            if !name.starts_with('.') && !name.starts_with('@') {
+                syms.scope = name.clone();
+            }
+            if !is_equ {
+                self.define(syms, name, self.pc as i64, true)?;
+            }
+        }
+
+        if p.at_end() {
+            self.record(l, &[]);
+            return Ok(());
+        }
+
+        let Some(Tok::Ident(word)) = p.peek().cloned() else {
+            return Err(format!("expected an instruction, found {:?}", p.peek()));
+        };
+        p.pos += 1;
+
+        if is_directive(&word) {
+            let bytes = self.directive(&word, &mut p, syms, label.as_deref(), l)?;
+            // The instruction path has always checked this; the directive path did
+            // not, so `DB 1 2 3` assembled as `DB 1` and dropped the rest, and
+            // `ORG 100h JUNK` was accepted — shifting every address after it.
+            if !p.at_end() {
+                return Err("trailing text after the operands".to_string());
+            }
+            self.record(l, &bytes);
+            return Ok(());
+        }
+
+        let start = self.pc;
+        let branch = matches!(
+            word.to_ascii_uppercase().as_str(),
+            "JP" | "JR" | "CALL" | "RET"
+        );
+        let (a, b, c) = self.operands(&mut p, syms, branch)?;
+        if !p.at_end() {
+            return Err("trailing text after the operands".to_string());
+        }
+        let enc = inst::encode(&word, &a, &b, &c, start, !self.lenient)?;
+        self.emit(&enc.bytes);
+        self.record(l, &enc.bytes);
+        Ok(())
+    }
+
+    fn define(
+        &mut self,
+        syms: &mut Symbols,
+        name: &str,
+        value: i64,
+        is_address: bool,
+    ) -> Result<(), String> {
+        let key = syms.qualify(name);
+        match syms.map.get_mut(&key) {
+            Some(existing) if self.lenient => {
+                return Err(format!("{name} is defined twice (first as {:#X})", existing.value));
+            }
+            Some(existing) => {
+                existing.value = value;
+            }
+            None => {
+                syms.map.insert(
+                    key.clone(),
+                    Symbol {
+                        name: key,
+                        value,
+                        refs: 0,
+                        is_address,
+                    },
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn directive(
+        &mut self,
+        word: &str,
+        p: &mut Parser,
+        syms: &mut Symbols,
+        label: Option<&str>,
+        l: &SrcLine,
+    ) -> Result<Vec<u8>, String> {
+        let u = word.trim_start_matches('.').to_ascii_uppercase();
+        if IGNORED.contains(&u.as_str()) {
+            // These take a listing-control operand we do not interpret — a title
+            // string, a page width, a section name. Consume it, or the trailing-text
+            // check the caller now makes would reject every one of them.
+            p.pos = p.slice().len();
+            return Ok(Vec::new());
+        }
+        let pc = self.pc;
+        let lenient = self.lenient;
+        let mut ctx = EvalCtx {
+            syms,
+            pc,
+            lenient,
+        };
+
+        match u.as_str() {
+            "ORG" => {
+                let v = p.expr(&mut ctx)?;
+                self.set_org(v.0 as u16);
+                Ok(Vec::new())
+            }
+            "EQU" => {
+                let name = label.ok_or("EQU needs a label")?.to_string();
+                let v = p.expr(&mut ctx)?;
+                self.define(syms, &name, v.0, false)?;
+                Ok(Vec::new())
+            }
+            "DB" | "DEFB" | "DM" | "DEFM" => {
+                let mut bytes = Vec::new();
+                loop {
+                    if let Some(Tok::Str(s)) = p.peek().cloned() {
+                        // A string literal is characters, however long — `DB 'AB'` is
+                        // two bytes. It only becomes a number when an operator
+                        // follows, so `DB 'A'+1` still works.
+                        let operand_ends = matches!(
+                            p.slice().get(p.pos + 1).map(|t| &t.tok),
+                            None | Some(Tok::Punct(','))
+                        );
+                        if operand_ends {
+                            p.pos += 1;
+                            bytes.extend_from_slice(&s);
+                        } else {
+                            let v = p.expr(&mut ctx)?;
+                            bytes.push(v.0 as u8);
+                        }
+                    } else {
+                        let v = p.expr(&mut ctx)?;
+                        if !(-128..=255).contains(&v.0) {
+                            return Err(format!("{} does not fit in a byte", v.0));
+                        }
+                        bytes.push(v.0 as u8);
+                    }
+                    if !p.eat_punct(',') {
+                        break;
+                    }
+                }
+                self.emit(&bytes);
+                Ok(bytes)
+            }
+            "DW" | "DEFW" => {
+                let mut bytes = Vec::new();
+                loop {
+                    let v = p.expr(&mut ctx)?;
+                    bytes.extend_from_slice(&(v.0 as u16).to_le_bytes());
+                    if !p.eat_punct(',') {
+                        break;
+                    }
+                }
+                self.emit(&bytes);
+                Ok(bytes)
+            }
+            "DS" | "DEFS" => {
+                let n = p.expr(&mut ctx)?.0;
+                if !(0..=0x10000).contains(&n) {
+                    return Err(format!("DS {n} is not a sensible size"));
+                }
+                let fill = if p.eat_punct(',') {
+                    p.expr(&mut ctx)?.0 as u8
+                } else {
+                    0
+                };
+                let bytes = alloc::vec![fill; n as usize];
+                self.emit(&bytes);
+                Ok(bytes)
+            }
+            "ALIGN" => {
+                let n = p.expr(&mut ctx)?.0.max(1) as u16;
+                let pad = (n - (self.pc % n)) % n;
+                let bytes = alloc::vec![0u8; pad as usize];
+                self.emit(&bytes);
+                Ok(bytes)
+            }
+            "END" => {
+                if !p.at_end() {
+                    let v = p.expr(&mut ctx)?;
+                    self.entry = Some(v.0 as u16);
+                }
+                self.done = true;
+                let _ = l;
+                Ok(Vec::new())
+            }
+            other => Err(format!("unknown directive {other}")),
+        }
+    }
+
+    /// Parse up to three comma-separated operands. The third exists only for the
+    /// undocumented indexed `CB` forms, `SET 3,(IY-1),C`.
+    ///
+    /// `branch` marks the four instructions whose first operand may be a condition
+    /// code, which is the only way to tell the `C` in `JR C,nn` (carry) from the `C`
+    /// in `LD A,C` (register).
+    fn operands(
+        &mut self,
+        p: &mut Parser,
+        syms: &mut Symbols,
+        branch: bool,
+    ) -> Result<(Op, Op, Op), String> {
+        let a = self.operand(p, syms, branch)?;
+        let mut b = Op::None;
+        let mut c = Op::None;
+        if p.eat_punct(',') {
+            b = self.operand(p, syms, false)?;
+            if p.eat_punct(',') {
+                c = self.operand(p, syms, false)?;
+            }
+        }
+        Ok((a, b, c))
+    }
+
+    fn operand(
+        &mut self,
+        p: &mut Parser,
+        syms: &mut Symbols,
+        prefer_cond: bool,
+    ) -> Result<Op, String> {
+        if p.at_end() {
+            return Ok(Op::None);
+        }
+        // A parenthesised operand is a memory or port reference only when the whole
+        // operand is bracketed. `LD BC,(1+2)*3` is arithmetic, and that is the one
+        // genuine ambiguity every Z80 assembler has.
+        if p.peek() == Some(&Tok::Punct('(')) && self.bracketed_operand(p) {
+            p.pos += 1;
+            let inner = self.paren_body(p, syms)?;
+            if !p.eat_punct(')') {
+                return Err("expected a closing parenthesis".to_string());
+            }
+            return Ok(inner);
+        }
+
+        if let Some(Tok::Ident(name)) = p.peek().cloned() {
+            // On a branch, a bare condition name wins over the register of the same
+            // spelling: `JR C,nn` tests carry, it does not name register C.
+            if prefer_cond {
+                if let Some(c) = inst::cond(&name) {
+                    let next = p.toks_at(p.pos + 1);
+                    if matches!(next, Some(Tok::Punct(','))) || p.slice().len() == p.pos + 1 {
+                        p.pos += 1;
+                        return Ok(Op::Cond(c));
+                    }
+                }
+            }
+            if let Some(r) = inst::reg8(&name) {
+                p.pos += 1;
+                return Ok(r);
+            }
+            if let Some(r) = inst::reg16(&name) {
+                p.pos += 1;
+                return Ok(Op::R16(r));
+            }
+            if name.eq_ignore_ascii_case("I") {
+                p.pos += 1;
+                return Ok(Op::I);
+            }
+            if name.eq_ignore_ascii_case("R") {
+                p.pos += 1;
+                return Ok(Op::R);
+            }
+            // A condition code, but only when it is the whole operand: `C` is also
+            // a register and `NC` could in principle be a label.
+            if let Some(c) = inst::cond(&name) {
+                let next = p.toks_at(p.pos + 1);
+                if matches!(next, None | Some(Tok::Punct(','))) {
+                    p.pos += 1;
+                    return Ok(Op::Cond(c));
+                }
+            }
+        }
+
+        let pc = self.pc;
+        let lenient = self.lenient;
+        let mut ctx = EvalCtx { syms, pc, lenient };
+        Ok(Op::Imm(p.expr(&mut ctx)?))
+    }
+
+    /// Contents of a bracketed operand: a register, an indexed reference, or an
+    /// address.
+    fn paren_body(&mut self, p: &mut Parser, syms: &mut Symbols) -> Result<Op, String> {
+        if let Some(Tok::Ident(name)) = p.peek().cloned() {
+            let after = p.toks_at(p.pos + 1);
+            let ends = matches!(after, Some(Tok::Punct(')')));
+            if let Some(r) = inst::reg16(&name) {
+                if ends {
+                    p.pos += 1;
+                    return Ok(Op::MemR16(r));
+                }
+                // (IX+d) / (IX-d)
+                if matches!(r, Reg16::Ix | Reg16::Iy) {
+                    p.pos += 1;
+                    let prefix = if r == Reg16::Ix { 0xDD } else { 0xFD };
+                    let pc = self.pc;
+                    let lenient = self.lenient;
+                    let mut ctx = EvalCtx { syms, pc, lenient };
+                    let d = p.expr(&mut ctx)?;
+                    return Ok(Op::MemIdx(prefix, d));
+                }
+            }
+            if name.eq_ignore_ascii_case("C") && ends {
+                p.pos += 1;
+                return Ok(Op::PortC);
+            }
+        }
+        let pc = self.pc;
+        let lenient = self.lenient;
+        let mut ctx = EvalCtx { syms, pc, lenient };
+        let v = p.expr(&mut ctx)?;
+        Ok(Op::Mem(v))
+    }
+
+    /// True when the `(` at the cursor closes at the end of this operand, which is
+    /// what distinguishes `(nn)` from `(1+2)*3`.
+    fn bracketed_operand(&self, p: &Parser) -> bool {
+        let mut depth = 0i32;
+        let mut i = p.pos;
+        while let Some(tok) = p.toks_at(i) {
+            match tok {
+                Tok::Punct('(') => depth += 1,
+                Tok::Punct(')') => {
+                    depth -= 1;
+                    if depth == 0 {
+                        // The operand ends here only if a comma or the line follows.
+                        return matches!(p.toks_at(i + 1), None | Some(Tok::Punct(',')));
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        false
+    }
+
+    fn record(&mut self, l: &SrcLine, bytes: &[u8]) {
+        if self.lenient {
+            return;
+        }
+        let addr = self.line_pc.get(&l.number).copied().unwrap_or(self.pc);
+        let mut hex = String::new();
+        for (i, b) in bytes.iter().take(4).enumerate() {
+            if i > 0 {
+                hex.push(' ');
+            }
+            hex.push_str(&format!("{b:02X}"));
+        }
+        if bytes.is_empty() {
+            self.listing
+                .push_str(&format!("{:<18}{}\n", "", l.text.trim_end()));
+        } else {
+            self.listing
+                .push_str(&format!("{addr:04X}  {hex:<12}{}\n", l.text.trim_end()));
+            for chunk in bytes.chunks(4).skip(1) {
+                let mut more = String::new();
+                for (i, b) in chunk.iter().enumerate() {
+                    if i > 0 {
+                        more.push(' ');
+                    }
+                    more.push_str(&format!("{b:02X}"));
+                }
+                self.listing.push_str(&format!("      {more}\n"));
+            }
+        }
+    }
+}
+
+impl Parser<'_> {
+    fn toks_at(&self, i: usize) -> Option<&Tok> {
+        self.slice().get(i).map(|s| &s.tok)
+    }
+}
+
+/// Every mnemonic this assembler knows, for telling labels from instructions.
+fn is_mnemonic(name: &str) -> bool {
+    const NAMES: &[&str] = &[
+        "LD", "PUSH", "POP", "EX", "EXX", "ADD", "ADC", "SUB", "SBC", "AND", "XOR", "OR", "CP",
+        "INC", "DEC", "DAA", "CPL", "NEG", "CCF", "SCF", "NOP", "HALT", "DI", "EI", "IM", "RLCA",
+        "RLA", "RRCA", "RRA", "RLC", "RL", "RRC", "RR", "SLA", "SRA", "SLL", "SRL", "RLD", "RRD",
+        "BIT", "SET", "RES", "JP", "JR", "DJNZ", "CALL", "RET", "RETI", "RETN", "RST", "IN", "OUT",
+        "LDI", "LDIR", "LDD", "LDDR", "CPI", "CPIR", "CPD", "CPDR", "INI", "INIR", "IND", "INDR",
+        "OUTI", "OTIR", "OUTD", "OTDR",
+    ];
+    let u = name.to_ascii_uppercase();
+    NAMES.contains(&u.as_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+
+    fn asm(src: &str) -> Vec<u8> {
+        let a = assemble(src, Options::default())
+            .unwrap_or_else(|e| panic!("{}", e[0]));
+        a.image.segments.first().map(|s| s.bytes.clone()).unwrap_or_default()
+    }
+
+    fn err(src: &str) -> String {
+        format!("{}", assemble(src, Options::default()).unwrap_err()[0])
+    }
+
+    #[test]
+    fn the_basics_assemble() {
+        assert_eq!(asm(" LD HL,3C00h"), vec![0x21, 0x00, 0x3C]);
+        assert_eq!(asm(" LD (HL),41h"), vec![0x36, 0x41]);
+        assert_eq!(asm(" RET"), vec![0xC9]);
+        assert_eq!(asm(" LD A,B"), vec![0x78]);
+        assert_eq!(asm(" ADD A,(HL)"), vec![0x86]);
+        assert_eq!(asm(" ADD (HL)"), vec![0x86], "the accumulator is implicit");
+        assert_eq!(asm(" LD A,(IX+5)"), vec![0xDD, 0x7E, 0x05]);
+        assert_eq!(asm(" LD A,(IX-5)"), vec![0xDD, 0x7E, 0xFB]);
+        assert_eq!(asm(" BIT 7,(IY+2)"), vec![0xFD, 0xCB, 0x02, 0x7E]);
+        assert_eq!(asm(" EX AF,AF'"), vec![0x08]);
+        assert_eq!(asm(" OUT (C),0"), vec![0xED, 0x71]);
+        assert_eq!(asm(" IN (C)"), vec![0xED, 0x70]);
+        assert_eq!(asm(" RST 38h"), vec![0xFF]);
+        assert_eq!(asm(" IM 1"), vec![0xED, 0x56]);
+    }
+
+    #[test]
+    fn undocumented_forms_assemble() {
+        assert_eq!(asm(" LD IXH,5"), vec![0xDD, 0x26, 0x05]);
+        assert_eq!(asm(" ADD A,IYL"), vec![0xFD, 0x85]);
+        assert_eq!(asm(" SLL B"), vec![0xCB, 0x30]);
+        // The DD CB register-copy side effect.
+        assert_eq!(asm(" RLC (IX+2),B"), vec![0xDD, 0xCB, 0x02, 0x00]);
+        assert_eq!(asm(" SET 3,(IY-1),C"), vec![0xFD, 0xCB, 0xFF, 0xD9]);
+    }
+
+    /// A DD/FD prefix renames opcode fields 4 and 5 to IXH/IXL, so an instruction
+    /// cannot mention plain H or L *and* an index half — there is no bit pattern for
+    /// it. These used to assemble to a different register quietly: `LD H,IXL` became
+    /// `DD 65`, which is `LD IXH,IXL`, so HL kept its value and IX was corrupted.
+    ///
+    /// The round-trip suite cannot catch this. It is driven from the disassembler,
+    /// which renders `DD 65` as `LD IXH,IXL` and so never produces the text
+    /// `LD H,IXL` to feed back in.
+    #[test]
+    fn plain_h_or_l_cannot_meet_an_index_half() {
+        for src in [" LD H,IXL\n", " LD L,IXH\n", " LD IXH,H\n", " LD IXL,L\n", " LD H,IYL\n"] {
+            assert!(err(src).contains("no encoding"), "{src} -> {}", err(src));
+        }
+        // The legal mixes still encode, because only the plain-register side is
+        // constrained: B, C, D, E and A are unambiguous under a prefix.
+        assert_eq!(asm(" LD A,IXL"), vec![0xDD, 0x7D]);
+        assert_eq!(asm(" LD IXH,B"), vec![0xDD, 0x60]);
+        assert_eq!(asm(" LD IXH,IXL"), vec![0xDD, 0x65]);
+    }
+
+    /// `Reg16::rp()` reports 2 for HL, IX and IY alike, so an unguarded arm silently
+    /// re-encoded the index register as HL. Only `ADD HL,rr` had the guard.
+    #[test]
+    fn sixteen_bit_alu_refuses_registers_the_z80_has_no_encoding_for() {
+        for src in [" ADC HL,IX\n", " SBC HL,IY\n", " ADD IX,HL\n", " ADD IY,HL\n"] {
+            let e = err(src);
+            assert!(!e.is_empty(), "{src} assembled silently");
+        }
+        assert_eq!(asm(" ADD IX,IX"), vec![0xDD, 0x29]);
+        assert_eq!(asm(" ADD IX,SP"), vec![0xDD, 0x39]);
+        assert_eq!(asm(" ADC HL,BC"), vec![0xED, 0x4A]);
+        assert_eq!(asm(" SBC HL,DE"), vec![0xED, 0x52]);
+    }
+
+    #[test]
+    fn labels_and_forward_references_resolve() {
+        let bytes = asm("        ORG 4000h\nSTART:  LD HL,MSG\n        JP START\nMSG:    DB 'HI'\n");
+        assert_eq!(bytes, vec![0x21, 0x06, 0x40, 0xC3, 0x00, 0x40, b'H', b'I']);
+    }
+
+    #[test]
+    fn local_labels_are_scoped_to_the_last_global() {
+        let bytes = asm(
+            "        ORG 0\n\
+             FIRST:  DJNZ .LOOP\n\
+             .LOOP:  NOP\n\
+             SECOND: DJNZ .LOOP\n\
+             .LOOP:  NOP\n",
+        );
+        // Each DJNZ reaches its own .LOOP, so both displacements are 0.
+        assert_eq!(bytes, vec![0x10, 0x00, 0x00, 0x10, 0x00, 0x00]);
+    }
+
+    /// A forward label reads as zero in pass one, so range-checking there rejected
+    /// every `JR` down the file — which is most of them in any real program. The
+    /// check belongs in pass two, where the target is actually known.
+    #[test]
+    fn a_relative_branch_reaches_a_label_further_down() {
+        assert_eq!(
+            asm(" ORG 0\n JR NZ,AHEAD\n NOP\nAHEAD: RET\n"),
+            vec![0x20, 0x01, 0x00, 0xC9]
+        );
+        assert_eq!(asm(" ORG 0\n DJNZ AHEAD\nAHEAD: RET\n"), vec![0x10, 0x00, 0xC9]);
+        // Out of range is still an error; it is just pass two that says so.
+        let e = err(" ORG 0\n JR AHEAD\n DS 400h\nAHEAD: RET\n");
+        assert!(e.contains("outside"), "{e}");
+    }
+
+    #[test]
+    fn relative_branches_are_range_checked_not_relaxed() {
+        assert_eq!(asm(" ORG 0\n JR 2\n"), vec![0x18, 0x00]);
+        let e = err(" ORG 0\n JR 400h\n");
+        assert!(e.contains("outside"), "{e}");
+        assert!(e.contains("1022"), "the message should name the distance: {e}");
+        // JR cannot test the parity or sign flags.
+        assert!(err(" ORG 0\n JR PO,0\n").contains("only NZ, Z, NC and C"));
+    }
+
+    #[test]
+    fn dollar_is_the_current_instruction() {
+        assert_eq!(asm(" ORG 100h\n JR $\n"), vec![0x18, 0xFE]);
+        assert_eq!(asm(" ORG 100h\n JR $+2\n"), vec![0x18, 0x00]);
+        assert_eq!(asm(" ORG 100h\n DW $\n"), vec![0x00, 0x01]);
+    }
+
+    #[test]
+    fn directives_do_what_they_say() {
+        assert_eq!(asm(" DB 1,2,'AB',-1"), vec![1, 2, b'A', b'B', 0xFF]);
+        assert_eq!(asm(" DW 1234h,0"), vec![0x34, 0x12, 0x00, 0x00]);
+        assert_eq!(asm(" DS 3"), vec![0, 0, 0]);
+        assert_eq!(asm(" DS 3,0FFh"), vec![0xFF, 0xFF, 0xFF]);
+        assert_eq!(asm(" ORG 0\n DB 1\n ALIGN 4\n DB 2\n"), vec![1, 0, 0, 0, 2]);
+        // The period-prefixed spellings are the same directives.
+        assert_eq!(asm(" .DB 7"), vec![7]);
+    }
+
+    #[test]
+    fn equ_defines_a_constant() {
+        let a = assemble("VRAM EQU 3C00h\n     LD HL,VRAM\n", Options::default()).unwrap();
+        assert_eq!(a.image.segments[0].bytes, vec![0x21, 0x00, 0x3C]);
+        let s = a.symbols.iter().find(|s| s.name == "VRAM").unwrap();
+        assert_eq!(s.value, 0x3C00);
+        assert!(!s.is_address);
+        assert_eq!(s.refs, 1);
+    }
+
+    #[test]
+    fn end_sets_the_entry_point() {
+        let a = assemble(" ORG 7D00h\nGO: RET\n END GO\n", Options::default()).unwrap();
+        assert_eq!(a.image.entry, Some(0x7D00));
+    }
+
+    #[test]
+    fn several_origins_make_several_segments() {
+        let a = assemble(" ORG 4000h\n DB 1\n ORG 5000h\n DB 2\n", Options::default()).unwrap();
+        assert_eq!(a.image.segments.len(), 2);
+        assert_eq!(a.image.segments[0].org, 0x4000);
+        assert_eq!(a.image.segments[1].org, 0x5000);
+    }
+
+    /// The classic ambiguity: a fully bracketed operand is memory, anything else is
+    /// arithmetic.
+    #[test]
+    fn brackets_are_memory_only_when_they_wrap_the_whole_operand() {
+        assert_eq!(asm(" LD A,(1000h)"), vec![0x3A, 0x00, 0x10]);
+        assert_eq!(asm(" LD A,(1+2)*3"), vec![0x3E, 0x09]);
+        assert_eq!(asm(" LD BC,(1+2)*3"), vec![0x01, 0x09, 0x00]);
+    }
+
+    #[test]
+    fn both_syntaxes_produce_the_same_bytes() {
+        let edtasm = "* a comment\nSTART   LD      HL,0FFFFh\n        LD      A,'X'\n        RET\n";
+        let modern = "; a comment\nstart:  ld hl,$FFFF\n        ld a,'X'\n        ret\n";
+        assert_eq!(asm(edtasm), asm(modern));
+        assert_eq!(asm(edtasm), vec![0x21, 0xFF, 0xFF, 0x3E, b'X', 0xC9]);
+    }
+
+    #[test]
+    fn errors_name_the_problem() {
+        assert!(err(" LD A,NOWHERE\n").contains("NOWHERE is not defined"));
+        assert!(err("A: NOP\nA: NOP\n").contains("defined twice"));
+        assert!(err(" FROBNICATE\n").contains("unknown instruction"));
+        assert!(err(" LD A,300\n").contains("does not fit"));
+        assert!(err(" LD A,(IX+200)\n").contains("outside"));
+    }
+
+    /// The instruction path has always rejected leftover tokens. The directive path
+    /// silently discarded them, so `DB 1 2 3` emitted one byte and `ORG 100h JUNK`
+    /// was accepted — moving every address that followed.
+    #[test]
+    fn a_directive_will_not_ignore_what_it_did_not_read() {
+        for src in [" DB 1 2 3\n", " DW 1 2\n", " DS 4 NONSENSE\n", " ORG 100h JUNK\n"] {
+            assert!(err(src).contains("trailing"), "{src} -> {}", err(src));
+        }
+        // The listing-control directives take an operand nobody interprets; they must
+        // keep working rather than becoming collateral damage.
+        assert_eq!(asm(" TITLE MY PROGRAM\n NOP\n"), vec![0x00]);
+        assert_eq!(asm(" PAGE 60\n NOP\n"), vec![0x00]);
+        assert_eq!(asm(" NAME FOO\n NOP\n"), vec![0x00]);
+        assert_eq!(asm(" LIST ON\n NOP\n"), vec![0x00]);
+        assert_eq!(asm(" SUBTTL A B C\n NOP\n"), vec![0x00]);
+    }
+
+    /// `1 SHL 63` is i64::MIN, and both dividing it by -1 and negating it are the two
+    /// arithmetic operations that panic in release as well as debug.
+    #[test]
+    fn arithmetic_that_has_no_result_is_an_error_not_a_panic() {
+        assert!(err(" DW (1 SHL 63)/(0-1)\n").contains("overflow"));
+        assert!(err(" DW (1 SHL 63) MOD (0-1)\n").contains("overflow"));
+        assert!(err(" DW -(1 SHL 63)\n").contains("overflow"));
+        assert!(err(" DW 1/0\n").contains("division by zero"));
+        // Ordinary arithmetic is untouched.
+        assert_eq!(asm(" DB 7/2, 7 MOD 2, 0-1\n"), vec![3, 1, 0xFF]);
+    }
+
+    /// Nesting costs a stack frame per level and a source line can carry any number,
+    /// so without a cap a hostile file is a SIGSEGV rather than a diagnostic.
+    #[test]
+    fn an_over_nested_expression_is_refused() {
+        let deep = format!(" DB {}1{}\n", "(".repeat(200), ")".repeat(200));
+        assert!(err(&deep).contains("nested too deeply"));
+        let signs = format!(" DB {}1\n", "-".repeat(200));
+        assert!(err(&signs).contains("nested too deeply"));
+        // A depth real assembly actually uses still works.
+        assert_eq!(asm(" DB ((((1+2))))*2\n"), vec![6]);
+    }
+
+    #[test]
+    fn a_listing_lines_up_with_the_source() {
+        let a = assemble(" ORG 4000h\nGO: LD HL,1234h\n RET\n", Options::default()).unwrap();
+        assert!(a.listing.contains("4000  21 34 12"), "{}", a.listing);
+        assert!(a.listing.contains("4003  C9"), "{}", a.listing);
+    }
+
+    #[test]
+    fn include_goes_through_the_resolver() {
+        let opts = Options {
+            origin: 0,
+            include: Some(alloc::boxed::Box::new(|name: &str| {
+                (name == "lib.asm").then(|| " NOP\n NOP\n".to_string())
+            })),
+        };
+        let a = assemble(" INCLUDE \"lib.asm\"\n RET\n", opts).unwrap();
+        assert_eq!(a.image.segments[0].bytes, vec![0x00, 0x00, 0xC9]);
+    }
+}

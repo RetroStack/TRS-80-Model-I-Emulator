@@ -1,0 +1,515 @@
+//! A Model Context Protocol server over stdio.
+//!
+//! The protocol surface an emulator needs is small — `initialize`, `tools/list`,
+//! `tools/call`, `resources/list`, `resources/read` — so it is implemented directly
+//! rather than through an SDK. That keeps the dependency footprint at serde_json and
+//! makes the wire format visible at the point where it matters.
+//!
+//! Everything below is a thin shell over [`trs80_agent::Agent`]; the CLI and any HTTP
+//! front-end call the same dispatcher with the same JSON.
+
+use serde_json::{json, Value};
+use std::io::{BufRead, Write};
+use trs80_agent::{Agent, Body};
+
+pub const PROTOCOL_VERSION: &str = "2024-11-05";
+
+/// The tool schemas, kept deliberately terse.
+///
+/// These are re-sent on every request for the whole conversation, so the wording is
+/// under a strict budget: the detail lives in the `trs80://guide` resource, which is
+/// fetched once when the model wants it.
+pub fn tool_schemas() -> Value {
+    json!([
+        {
+            "name": "trs80_run",
+            "description": "Advance the machine. Prefer until_text/until over fixed ms: it returns the instant the machine is ready and costs far fewer tokens than polling.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "reset": {"type": "string", "enum": ["hard", "power", "cold", "soft", "button", "nmi"], "description": "hard/power/cold = power cycle, soft/button/nmi = RESET button (warm start, program kept)"},
+                    "ms": {"type": "number", "description": "advance this many ms of emulated time"},
+                    "until": {"type": "string", "enum": ["change", "idle", "halt", "input", "pc"]},
+                    "until_text": {"type": "string", "description": "run until this text appears"},
+                    "region": {"description": "\"all\"|\"cursor\"|\"line\"|\"top\"|\"bottom\", [col,row,w,h], or {\"px\":[x,y,w,h]}"},
+                    "since": {"type": "integer", "description": "screen version, for until:change"},
+                    "pc": {"type": "string", "description": "target address for until:pc"},
+                    "start": {"type": "string", "description": "set PC here (and sp) and run on; nothing is restored, so a program that never returns keeps running. Not with call/reset"},
+                    "call": {"type": "string", "description": "call the machine-code routine at this address (hex needs 0x), run to its RET, report registers and cycles; every register is restored afterwards, so the machine is left as it was"},
+                    "a": {"type": "string", "description": "register arguments for call; also bc, de, hl, ix, iy, sp"},
+                    "bc": {"type": "string"},
+                    "de": {"type": "string"},
+                    "hl": {"type": "string"},
+                    "ix": {"type": "string"},
+                    "iy": {"type": "string"},
+                    "sp": {"type": "string"},
+                    "timeout_ms": {"type": "number", "description": "emulated-time ceiling, default 10000"},
+                    "speed": {"type": "string", "description": "realtime | max | a multiplier such as 0.5"},
+                    "pause": {"type": "boolean"},
+                    "watch": {"type": "boolean", "description": "run at the configured speed so a human can watch"},
+                    "echo": {"type": "string", "enum": ["none", "tail", "delta", "full"]}
+                }
+            }
+        },
+        {
+            "name": "trs80_key",
+            "description": "Type text or press named keys. Key timing satisfies the ROM's debounce automatically. By default waits until the machine is idle again and echoes the last lines.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string", "description": "\\n = ENTER, \\t = right arrow, \\b = left arrow"},
+                    "keys": {"type": "array", "items": {"type": "string"}, "description": "pressed together, e.g. [\"BREAK\"], [\"SHIFT\",\"AT\"]"},
+                    "hold_ms": {"type": "number"},
+                    "gap_ms": {"type": "number"},
+                    "settle": {"type": "string", "enum": ["none", "idle", "text"]},
+                    "until_text": {"type": "string", "description": "with settle:idle, also wait for this text"},
+                    "timeout_ms": {"type": "number"},
+                    "echo": {"type": "string", "enum": ["none", "tail", "delta", "full"]}
+                }
+            }
+        },
+        {
+            "name": "trs80_screen",
+            "description": "Read the screen. Pass a region and/or since=<v from any header> to pay only for what you need; an unchanged delta is one character.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "region": {"description": "\"all\"|\"cursor\"|\"line\"|\"top\"|\"bottom\", [col,row,w,h], or {\"px\":[x,y,w,h]}"},
+                    "mode": {"type": "string", "enum": ["text", "blocks", "pixels", "raw"], "description": "blocks = the 128x48 graphics layer; pixels = the true 384x192 raster"},
+                    "since": {"type": "integer", "description": "return only rows changed since this screen version"},
+                    "trim": {"type": "boolean"},
+                    "style": {"type": "string", "enum": ["png", "ascii", "braille"]},
+                    "scale": {"type": "integer", "description": "PNG upscale, 1-4"},
+                    "ascii": {"type": "boolean", "description": "plain ASCII instead of arrows and block characters"}
+                }
+            }
+        },
+        {
+            "name": "trs80_mem",
+            "description": "Read memory, or write it by supplying data. Use as:rle for large reads of mostly-empty RAM and as:disasm to disassemble.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "addr": {"type": "string", "description": "decimal, 0x3C00, &H3C00, 3C00h or $3C00"},
+                    "len": {"type": "integer"},
+                    "data": {"type": "string", "description": "hex bytes to write"},
+                    "as": {"type": "string", "enum": ["hex", "rle", "b64", "base64", "u16", "text", "disasm", "dis"]}
+                },
+                "required": ["addr"]
+            }
+        },
+        {
+            "name": "trs80_state",
+            "description": "CPU registers (with the ROM routine the PC is inside), BASIC pointers, screen, keyboard, config, cassette decks, and what the machine has been playing (audio: it has no sound chip, games toggle the cassette port).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "what": {"type": "array", "items": {"type": "string", "enum": ["cpu", "basic", "screen", "kbd", "config", "audio", "tape", "events", "all"]}},
+                    "ms": {"type": "number", "description": "how far back audio looks"}
+                }
+            }
+        },
+        {
+            "name": "trs80_debug",
+            "description": "Breakpoints, single-stepping with disassembly, memory watchpoints and execution tracing.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "op": {"type": "string", "enum": ["break", "unbreak", "breaks", "clear", "step", "over", "trace", "watch", "unwatch"]},
+                    "addr": {"type": "string"},
+                    "end": {"type": "string"},
+                    "count": {"type": "integer"},
+                    "write": {"type": "boolean"}
+                },
+                "required": ["op"]
+            }
+        },
+        {
+            "name": "trs80_file",
+            "description": "Checkpoint/restore state (a millisecond, against seconds to reboot), snapshots, BASIC programs (injected, not typed), assembly source, and cassettes.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "op": {"type": "string", "enum": ["save", "load", "list", "drop", "eject", "record"]},
+                    "kind": {"type": "string", "enum": ["checkpoint", "snapshot", "bas", "asm", "cas", "wav", "cpt", "tape"], "description": "tape picks the container from the path"},
+                    "name": {"type": "string", "description": "checkpoint name, or start address for save:asm"},
+                    "path": {"type": "string"},
+                    "source": {"type": "string", "description": "program text, for kind bas or asm"},
+                    "deck": {"type": "integer", "description": "cassette deck 0 or 1"},
+                    "len": {"type": "integer"},
+                    "type": {"type": "boolean", "description": "for kind bas: type the program in at the keyboard instead of injecting it"}
+                },
+                "required": ["op"]
+            }
+        }
+    ])
+}
+
+fn resources() -> Value {
+    json!([{
+        "uri": "trs80://guide",
+        "name": "Driving a TRS-80 Model I",
+        "description": "Character set, memory map, block-graphics layout, keyboard, how to work efficiently, and how to check code you wrote.",
+        "mimeType": "text/markdown"
+    }])
+}
+
+/// Serve MCP on the given streams until end of input.
+pub fn serve(
+    agent: &mut Agent,
+    input: impl BufRead,
+    mut output: impl Write,
+) -> std::io::Result<()> {
+    for line in input.lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Ok(msg) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        // Notifications carry no id and take no reply.
+        let Some(id) = msg.get("id").cloned() else {
+            continue;
+        };
+        let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+        let params = msg.get("params").cloned().unwrap_or(json!({}));
+
+        let reply = match handle(agent, method, params) {
+            Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+            Err((code, message)) => {
+                json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+            }
+        };
+        writeln!(output, "{reply}")?;
+        output.flush()?;
+    }
+    Ok(())
+}
+
+/// Dispatch one JSON-RPC method. Errors are `(code, message)` JSON-RPC pairs.
+pub fn handle(agent: &mut Agent, method: &str, params: Value) -> Result<Value, (i32, String)> {
+    match method {
+        "initialize" => Ok(json!({
+            "protocolVersion": PROTOCOL_VERSION,
+            "capabilities": {"tools": {}, "resources": {}},
+            "serverInfo": {"name": "trs80", "version": env!("CARGO_PKG_VERSION")},
+            // Surfaced to the model at session start by clients that honour it (Claude
+            // Code does). A resource is read only when something asks for it, so without
+            // this the guide's rules of engagement reached nobody by default; this names
+            // the guide for the detail it leaves out.
+            "instructions": trs80_agent::INSTRUCTIONS
+        })),
+        "ping" => Ok(json!({})),
+        "tools/list" => Ok(json!({"tools": tool_schemas()})),
+        "resources/list" => Ok(json!({"resources": resources()})),
+        "resources/read" => {
+            let uri = params.get("uri").and_then(Value::as_str).unwrap_or("");
+            if uri != "trs80://guide" {
+                return Err((-32602, format!("no resource {uri}")));
+            }
+            Ok(json!({"contents": [{
+                "uri": uri,
+                "mimeType": "text/markdown",
+                "text": trs80_agent::GUIDE
+            }]}))
+        }
+        "tools/call" => {
+            let name = params
+                .get("name")
+                .and_then(Value::as_str)
+                .ok_or((-32602, "missing tool name".to_string()))?;
+            let mut args = params.get("arguments").cloned().unwrap_or(json!({}));
+            // Indexing a Value by &str panics unless it is an object or null, and this
+            // one comes straight off the wire — `"arguments": "x"` would have taken the
+            // whole server down, since `serve` has nothing to catch an unwind.
+            if !args.is_object() && !args.is_null() {
+                return Err((-32602, "arguments must be an object".to_string()));
+            }
+            // The agent's request enum is internally tagged, so the tool name goes in
+            // alongside the arguments rather than wrapping them.
+            args["tool"] = json!(name);
+
+            match agent.dispatch_json(&args.to_string()) {
+                Ok(r) => Ok(json!({"content": content_blocks(&r)})),
+                // Tool failures are reported as tool results, not protocol errors, so
+                // the model can read the message and try something else.
+                Err(e) => Ok(json!({
+                    "isError": true,
+                    "content": [{"type": "text", "text": e.to_string()}]
+                })),
+            }
+        }
+        other => Err((-32601, format!("unknown method {other}"))),
+    }
+}
+
+fn content_blocks(r: &trs80_agent::Response) -> Value {
+    let mut blocks = vec![json!({"type": "text", "text": r.header})];
+    match &r.body {
+        Body::Text(t) if !t.trim().is_empty() => {
+            blocks.push(json!({"type": "text", "text": t.trim_end_matches('\n')}));
+        }
+        Body::Image { mime, base64 } => {
+            blocks.push(json!({"type": "image", "data": base64, "mimeType": mime}));
+        }
+        _ => {}
+    }
+    json!(blocks)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trs80_core::{MachineConfig, Roms};
+    use trs80_host::{Session, Speed};
+
+    fn agent() -> Agent {
+        let s = Session::spawn(
+            MachineConfig::base_16k(),
+            Roms::embedded(),
+            Speed::Unthrottled,
+        )
+        .unwrap();
+        Agent::new(s, &Roms::embedded()).unwrap()
+    }
+
+    /// `args["tool"] = ...` indexes a Value by name, which panics unless it is an
+    /// object or null — and this one comes straight off the wire. `serve` has no
+    /// `catch_unwind`, so a client sending a string here took the whole server down.
+    #[test]
+    fn arguments_that_are_not_an_object_are_an_error_not_a_panic() {
+        let mut a = agent();
+        for bad in [json!("x"), json!(7), json!([1, 2]), json!(true)] {
+            let params = json!({"name": "trs80_run", "arguments": bad});
+            let err = handle(&mut a, "tools/call", params).unwrap_err();
+            assert_eq!(err.0, -32602, "{bad} should be a protocol error");
+        }
+        // Absent arguments still mean "no arguments", as before.
+        assert!(handle(&mut a, "tools/call", json!({"name": "trs80_state"})).is_ok());
+        a.session.shutdown();
+    }
+
+    #[test]
+    fn a_client_can_initialize_and_list_the_tools() {
+        let mut a = agent();
+        let init = handle(&mut a, "initialize", json!({})).unwrap();
+        assert_eq!(init["protocolVersion"], PROTOCOL_VERSION);
+        assert_eq!(init["serverInfo"]["name"], "trs80");
+
+        // The rules of engagement arrive unasked, and point at the guide for the rest.
+        // A resource is only read on request, so this is the one place the model is
+        // told the guide exists at all.
+        let instructions = init["instructions"].as_str().expect("instructions present");
+        assert!(!instructions.trim().is_empty());
+        assert!(
+            instructions.contains("trs80://guide"),
+            "the instructions must name the guide they defer to"
+        );
+        // Sent once per session, but it lands in every system prompt; length belongs in
+        // the guide, which is fetched only when wanted.
+        assert!(
+            instructions.len() < 2500,
+            "instructions are {} chars",
+            instructions.len()
+        );
+
+        let tools = handle(&mut a, "tools/list", json!({})).unwrap();
+        let list = tools["tools"].as_array().unwrap();
+        assert_eq!(list.len(), 7, "the tool surface is deliberately seven");
+        for t in list {
+            assert!(t["name"].as_str().unwrap().starts_with("trs80_"));
+            assert!(t["inputSchema"]["type"] == "object");
+        }
+        a.session.shutdown();
+    }
+
+    /// The schemas are hand-written JSON with no compile-time link to the serde types
+    /// they describe, and they had drifted in both directions: `trs80_file` was missing
+    /// the `type` field entirely — a tested feature no MCP client could reach — and
+    /// four `enum` lists were missing values the dispatcher accepts.
+    ///
+    /// A field-name check alone would have caught one of the five, because the other
+    /// four are *values* inside an enum list. So this walks both.
+    #[test]
+    fn every_schema_enum_value_is_one_the_dispatcher_accepts() {
+        let schemas = tool_schemas();
+        let mut a = agent();
+
+        for tool in schemas.as_array().unwrap() {
+            let name = tool["name"].as_str().unwrap();
+            let props = tool["inputSchema"]["properties"].as_object().unwrap();
+            for (field, spec) in props {
+                let Some(values) = spec.get("enum").and_then(Value::as_array) else {
+                    continue;
+                };
+                for v in values {
+                    // Feed each documented value through the real dispatcher. A value
+                    // the schema advertises but the code rejects is the drift we are
+                    // hunting; anything else it complains about is not our business
+                    // here (a missing companion field, say).
+                    let mut args = json!({"tool": name});
+                    args[field.as_str()] = if field == "what" {
+                        json!([v])
+                    } else {
+                        v.clone()
+                    };
+                    // A debug op needs an address before it means anything.
+                    if name == "trs80_debug" && field == "op" {
+                        args["addr"] = json!("0x4000");
+                    }
+                    if let Err(e) = a.dispatch_json(&args.to_string()) {
+                        let msg = format!("{e}");
+                        assert!(
+                            !msg.contains("unknown") && !msg.contains("unknown field"),
+                            "{name}.{field} advertises {v} but the dispatcher says: {msg}"
+                        );
+                    }
+                }
+            }
+        }
+        a.session.shutdown();
+    }
+
+    /// The other direction: a field on the request type that the schema never mentions
+    /// is invisible to every MCP client, however well it works elsewhere.
+    #[test]
+    fn every_request_field_appears_in_its_schema() {
+        let schemas = tool_schemas();
+        let by_name: std::collections::HashMap<&str, &Value> = schemas
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| (t["name"].as_str().unwrap(), t))
+            .collect();
+
+        // One maximal instance per tool, serialized through the same serde impl the
+        // dispatcher deserializes with, so the key set is exactly what the wire allows.
+        for (tool, sample) in trs80_agent::maximal_requests() {
+            let props = by_name[tool]["inputSchema"]["properties"]
+                .as_object()
+                .unwrap();
+            for key in sample.as_object().unwrap().keys() {
+                if key == "tool" {
+                    continue;
+                }
+                assert!(
+                    props.contains_key(key),
+                    "{tool} accepts {key:?} but the schema does not mention it"
+                );
+            }
+        }
+    }
+
+    /// The schemas are resent on every request, so their size is a standing cost.
+    #[test]
+    fn the_tool_schemas_stay_within_budget() {
+        let json = tool_schemas().to_string();
+        // Roughly four characters per token for dense JSON; the budget is ~600 tokens.
+        assert!(
+            json.len() < 6000,
+            "tool schemas are {} chars, over the budget",
+            json.len()
+        );
+    }
+
+    #[test]
+    fn a_tool_call_round_trips_through_the_protocol() {
+        let mut a = agent();
+        let r = handle(
+            &mut a,
+            "tools/call",
+            json!({"name": "trs80_run", "arguments": {"reset": "hard", "until_text": "MEM SIZE"}}),
+        )
+        .unwrap();
+        let blocks = r["content"].as_array().unwrap();
+        assert!(blocks[0]["text"].as_str().unwrap().starts_with("ok t="));
+        assert!(blocks
+            .iter()
+            .any(|b| b["text"].as_str().is_some_and(|t| t.contains("MEM SIZE"))));
+        a.session.shutdown();
+    }
+
+    #[test]
+    fn pixel_reads_come_back_as_an_image_block() {
+        let mut a = agent();
+        handle(
+            &mut a,
+            "tools/call",
+            json!({"name": "trs80_run", "arguments": {"reset": "hard", "until_text": "MEM SIZE"}}),
+        )
+        .unwrap();
+        let r = handle(
+            &mut a,
+            "tools/call",
+            json!({"name": "trs80_screen", "arguments": {"mode": "pixels", "region": [0, 0, 12, 1]}}),
+        )
+        .unwrap();
+        let img = r["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["type"] == "image")
+            .expect("an image block");
+        assert_eq!(img["mimeType"], "image/png");
+        assert!(!img["data"].as_str().unwrap().is_empty());
+        a.session.shutdown();
+    }
+
+    #[test]
+    fn a_failing_tool_call_is_a_result_not_a_protocol_error() {
+        let mut a = agent();
+        let r = handle(
+            &mut a,
+            "tools/call",
+            json!({"name": "trs80_mem", "arguments": {"addr": "not-an-address"}}),
+        )
+        .unwrap();
+        assert_eq!(r["isError"], true);
+        assert!(r["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("address"));
+        a.session.shutdown();
+    }
+
+    #[test]
+    fn the_guide_is_served_as_a_resource_rather_than_a_description() {
+        let mut a = agent();
+        let list = handle(&mut a, "resources/list", json!({})).unwrap();
+        assert_eq!(list["resources"][0]["uri"], "trs80://guide");
+        let read = handle(&mut a, "resources/read", json!({"uri": "trs80://guide"})).unwrap();
+        let text = read["contents"][0]["text"].as_str().unwrap();
+        assert!(
+            text.contains("seven bits wide"),
+            "the guide should explain the video RAM"
+        );
+        // And it covers the loop the whole surface exists for, not only the machine.
+        for needle in ["kind\":\"asm", "\"call\"", "\"start\"", "kind\":\"bas"] {
+            assert!(text.contains(needle), "the guide should show {needle}");
+        }
+        a.session.shutdown();
+    }
+
+    #[test]
+    fn a_whole_session_works_over_the_stdio_framing() {
+        let mut a = agent();
+        let input = concat!(
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+            "\n",
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            "\n",
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"trs80_run","arguments":{"reset":"hard","until_text":"MEM SIZE"}}}"#,
+            "\n",
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"trs80_key","arguments":{"text":"\n","until_text":"READY"}}}"#,
+            "\n",
+        );
+        let mut out = Vec::new();
+        serve(&mut a, std::io::Cursor::new(input), &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        let replies: Vec<&str> = text.lines().collect();
+        assert_eq!(replies.len(), 3, "the notification takes no reply");
+        assert!(replies[2].contains("R/S L2 BASIC"), "{}", replies[2]);
+        a.session.shutdown();
+    }
+}

@@ -1,0 +1,249 @@
+//! The machine thread's main loop.
+//!
+//! One loop serves every mode: paced for a human at the window, unthrottled for an
+//! agent, paused for the debugger, and a long predicate-driven run in the middle of
+//! any of them. There is deliberately no second run loop for headless operation —
+//! that is how the two would drift apart.
+
+use crate::cassette::TapeHost;
+use crate::pacer::{Pacer, Speed};
+use crate::{Around, CassetteView, Ctx, Envelope, Job, MachineView, Pace, RunRequest};
+use arc_swap::ArcSwap;
+use crossbeam_channel::{Receiver, Sender};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use trs80_core::{Machine, RunOutcome, StopReason, StopSet};
+
+/// A run the loop is working through, sliced so that other commands still get served.
+struct PendingRun {
+    stops: StopSet,
+    deadline: u64,
+    reply: Sender<RunOutcome>,
+    started_at: u64,
+    /// Speed to put back when the run finishes, if it overrode the setting.
+    restore_speed: Option<Speed>,
+    /// Work to do the moment the run finishes, before another slice can execute.
+    after: Option<Job>,
+}
+
+pub(crate) fn run(
+    machine: Machine,
+    speed: Speed,
+    rx: Receiver<Envelope>,
+    view: Arc<ArcSwap<MachineView>>,
+) {
+    let cycles = machine.cycles();
+    let mut ctx = Ctx {
+        machine,
+        pacer: Pacer::new(speed, cycles),
+        checkpoints: BTreeMap::new(),
+        events: Vec::new(),
+        tape: TapeHost::default(),
+        audio: None,
+        resume_speed: if speed == Speed::Paused {
+            Speed::AUTHENTIC
+        } else {
+            speed
+        },
+    };
+    let mut pending: Option<PendingRun> = None;
+
+    loop {
+        // 1. Drain the mailbox without blocking.
+        loop {
+            match rx.try_recv() {
+                Ok(Envelope::Job(job)) => job(&mut ctx),
+                Ok(Envelope::Run(jobs, req, reply)) => {
+                    start_run(&mut ctx, &mut pending, jobs, req, reply)
+                }
+                Ok(Envelope::Shutdown) => return,
+                Err(crossbeam_channel::TryRecvError::Empty) => break,
+                Err(crossbeam_channel::TryRecvError::Disconnected) => return,
+            }
+        }
+
+        // 2. Nothing to do: block on the mailbox rather than spin a core.
+        if ctx.pacer.is_paused() && pending.is_none() {
+            publish(&ctx, &view, false);
+            match rx.recv() {
+                Ok(Envelope::Job(job)) => job(&mut ctx),
+                Ok(Envelope::Run(jobs, req, reply)) => {
+                    start_run(&mut ctx, &mut pending, jobs, req, reply)
+                }
+                Ok(Envelope::Shutdown) | Err(_) => return,
+            }
+            continue;
+        }
+
+        // 3. Run one slice, never past a pending run's deadline.
+        let now = ctx.machine.cycles();
+        let mut target = ctx.pacer.slice_target(now);
+        if let Some(p) = &pending {
+            target = target.min(p.deadline);
+        }
+        let stops = pending.as_ref().map(|p| &p.stops);
+        let outcome = match stops {
+            Some(s) => ctx.machine.run_until(s, target),
+            None => ctx.machine.run_to_cycle(target),
+        };
+
+        // 4. Finish the pending run if it is done.
+        if let Some(p) = &pending {
+            let done = !matches!(outcome.reason, StopReason::Deadline)
+                || ctx.machine.cycles() >= p.deadline;
+            if done {
+                let p = pending.take().unwrap();
+                // Before anything else, and in particular before the next slice: a
+                // teardown exists precisely because the machine must not be left as
+                // the run left it.
+                if let Some(job) = p.after {
+                    job(&mut ctx);
+                }
+                if let Some(s) = p.restore_speed {
+                    ctx.set_speed(s);
+                }
+                let _ = p.reply.send(RunOutcome {
+                    reason: outcome.reason.clone(),
+                    cycles_run: ctx.machine.cycles() - p.started_at,
+                    cycles: ctx.machine.cycles(),
+                });
+            }
+        }
+
+        // 5. Publish, collect side-channel output, then pace.
+        //
+        // The cassette log is drained straight from the machine rather than through
+        // the MachineEvent ring, because that ring is lossy by design and audio and
+        // tape recording cannot be built on a stream with holes in it.
+        let (cas, dropped) = ctx.machine.cassette_mut().out.take();
+        if !cas.is_empty() || dropped > 0 {
+            let now = ctx.machine.cycles();
+            let speed = ctx.pacer.speed();
+            ctx.tape.feed(&cas, dropped);
+            if let Some(a) = &mut ctx.audio {
+                a.feed(&cas, now, speed);
+            }
+        } else if let Some(a) = &mut ctx.audio {
+            // Still advance the audio clock through silence, or a quiet passage
+            // becomes a gap that the device underruns on.
+            let (now, speed) = (ctx.machine.cycles(), ctx.pacer.speed());
+            a.feed(&[], now, speed);
+        }
+
+        ctx.events.extend(ctx.machine.drain_events());
+        // Keep the buffer bounded for front-ends that never collect.
+        if ctx.events.len() > 8192 {
+            let drop = ctx.events.len() - 8192;
+            ctx.events.drain(..drop);
+        }
+        publish(&ctx, &view, pending.is_some());
+        ctx.pacer.sleep_until(ctx.machine.cycles());
+    }
+}
+
+fn start_run(
+    ctx: &mut Ctx,
+    pending: &mut Option<PendingRun>,
+    jobs: Around,
+    req: RunRequest,
+    reply: Sender<RunOutcome>,
+) {
+    // One run at a time. A second request cancels the first rather than queueing
+    // behind it, which is what a caller retrying after a timeout expects.
+    if let Some(old) = pending.take() {
+        // A cancelled run still has to be put back: its teardown is what undoes
+        // whatever its setup did.
+        if let Some(job) = old.after {
+            job(ctx);
+        }
+        if let Some(s) = old.restore_speed {
+            ctx.set_speed(s);
+        }
+        let _ = old.reply.send(RunOutcome {
+            reason: StopReason::Deadline,
+            cycles_run: ctx.machine.cycles() - old.started_at,
+            cycles: ctx.machine.cycles(),
+        });
+    }
+
+    // The setup and the run happen together, with no slice between them; that is the
+    // whole point of the pairing.
+    if let Some(job) = jobs.before {
+        job(ctx);
+    }
+
+    let started_at = ctx.machine.cycles();
+    let restore_speed = match req.pace {
+        Pace::Turbo if ctx.pacer.speed() != Speed::Unthrottled => {
+            let old = ctx.pacer.speed();
+            ctx.set_speed(Speed::Unthrottled);
+            Some(old)
+        }
+        _ => {
+            // A paced run on a paused machine would never finish; treat the request
+            // as an implicit resume.
+            if ctx.pacer.is_paused() {
+                ctx.resume();
+            }
+            None
+        }
+    };
+
+    *pending = Some(PendingRun {
+        stops: req.stops,
+        // Saturating: max_cycles comes from a caller-supplied duration.
+        deadline: started_at.saturating_add(req.max_cycles),
+        reply,
+        started_at,
+        restore_speed,
+        after: jobs.after,
+    });
+}
+
+fn publish(ctx: &Ctx, view: &ArcSwap<MachineView>, running_job: bool) {
+    let mut v = build_view(&ctx.machine, &ctx.pacer, running_job);
+    v.cassette = cassette_view(ctx);
+    view.store(Arc::new(v));
+}
+
+fn cassette_view(ctx: &Ctx) -> CassetteView {
+    let cas = ctx.machine.cassette();
+    let now = ctx.machine.cycles();
+    let deck = |i: usize| {
+        cas.tape(i).map(|_| {
+            (
+                ctx.tape.decks[i].label.clone(),
+                cas.decks[i].position(now) as f64 / trs80_core::CPU_HZ as f64,
+            )
+        })
+    };
+    CassetteView {
+        decks: [deck(0), deck(1)],
+        motor: cas.motor_on(),
+        unit: cas.unit(),
+        recording: ctx.tape.recording,
+        dropped: ctx.tape.dropped(),
+        audio_on: ctx.audio.as_ref().is_some_and(|a| !a.muted),
+    }
+}
+
+pub(crate) fn build_view(m: &Machine, pacer: &Pacer, running_job: bool) -> MachineView {
+    MachineView {
+        cycles: m.cycles(),
+        millis: m.millis(),
+        vram: *m.hw.video.ram(),
+        vram_version: m.hw.video.version(),
+        cursor: m.cursor(),
+        wide: m.hw.video.wide,
+        alt_charset: m.hw.video.alt_charset,
+        pc: m.cpu.pc,
+        sp: m.cpu.sp,
+        halted: m.cpu.halted,
+        speed: pacer.speed(),
+        paused: pacer.is_paused(),
+        measured_mhz: pacer.measured_mhz(),
+        config: m.config().clone(),
+        running_job,
+        cassette: CassetteView::default(),
+    }
+}

@@ -1,0 +1,32 @@
+[package]
+name = "trs80-core"
+description = "TRS-80 Model I machine model: memory map, video, keyboard, peripherals"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+trs80-z80 = { workspace = true, features = ["serde"] }
+serde = { workspace = true }
+
+[features]
+default = ["embedded-roms"]
+std = []
+# Build the Level II ROMs and character generator into the binary, so every consumer
+# can make a working machine without a file path.
+#
+# The *library* compiles without it — Roms::from_files is the other way in, and CI
+# proves the gate still builds. This crate's own tests, examples and doctests do not,
+# and neither does trs80-cli: they all want a machine without being handed three file
+# paths first. Gating them behind cfgs was tried and rejected; a crate that has no
+# such feature evaluates `cfg(feature = "embedded-roms")` as false forever, which
+# would delete the tests silently rather than skip them loudly.
+embedded-roms = []
+
+[dev-dependencies]
+postcard = { workspace = true }
+# Tests only: the tape codecs are what turn the machine's port FF output back into
+# bytes, so the cassette round-trips need them. No cycle — trs80-tape knows nothing
+# about the machine.
+trs80-tape = { workspace = true }

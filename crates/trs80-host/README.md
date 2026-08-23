@@ -1,0 +1,78 @@
+# trs80-host
+
+Runs a TRS-80 Model I on its own thread, paced against wall-clock time.
+
+`trs80-core` is a machine with no clock in it. This crate is the thread it runs on, the
+mailbox that serialises everything done to it, and the pacer that decides when to sleep.
+It is the only place in the workspace that reads a clock or sleeps at all; everything
+below it deals in T-states.
+
+A `Session` handle is `Clone`, and that is the whole answer to "one machine, two
+front-ends": the window holds one clone, the agent interface holds another, and every
+mutation travels through a single mailbox to a single thread. Determinism comes for free,
+because there is exactly one place where state changes. Letting the GUI own the machine
+instead was tempting and wrong — a live window resize on macOS blocks the event loop for
+hundreds of milliseconds, which would freeze the emulated machine mid-tape-load.
+
+## Using it
+
+```rust
+use trs80_core::{MachineConfig, Roms};
+use trs80_host::{Session, Speed};
+
+let session = Session::spawn(MachineConfig::base_16k(), Roms::embedded(), Speed::AUTHENTIC)
+    .unwrap();
+let gui = session.clone();                    // the window
+let agent = session.clone();                  // the LLM interface
+let pc = agent.with(|c| c.machine.cpu.pc);    // runs on the machine thread
+```
+
+`with` hands a closure to the machine thread and waits for its result; `post` is the
+fire-and-forget form; `view()` is a lock-free read of the last published frame and never
+blocks the machine at all.
+
+## What is in it
+
+| | |
+|---|---|
+| `Session` | the clonable handle: `spawn`, `with`, `post`, `run`, `view`, `set_speed`, `pause`, `reset`, `screen_text`, `take_events`, `shutdown` |
+| `Ctx` | what the machine thread owns, and what a `with` closure gets: the `Machine`, the pacer, checkpoints, events, the tape decks and the optional audio bridge |
+| `MachineView` | the lock-free snapshot republished once per slice — video RAM and its version, cursor, `PC`, speed, measured MHz, cassette state |
+| `RunRequest` / `Pace` | what to run and how: a `StopSet`, a mandatory `max_cycles` so no request can wedge the thread, and whether to run at the configured speed or flat out |
+| `Session::run_with` / `run_around` | setup and run in a single mailbox turn, which is the only way to close the window in which a free-running slice would execute first |
+| `Speed` | `Paused`, `Ratio(f64)`, `Unthrottled`, plus `parse` for the forms a person types (`max`, `1x`, `0.25`) |
+| `Pacer` | slice sizing and the sleeping. Slices are sized in *wall* time, so input latency stays about 8 ms at any speed |
+| `TapeHost` / `TapeFormat` | the decks, the recorder, and reading and writing `.cas`/`.wav`/`.cpt` |
+| `AudioSink` / `AudioBridge` | the trait a real device implements, and the integrating resampler in front of it |
+| `HostError` | a bad config, or a machine thread that has stopped |
+
+Two behaviours are worth knowing before they surprise you. The pacer resyncs rather than
+fast-forwards once it is more than 100 ms behind, so a closed laptop lid cannot race the
+real-time clock and destroy a tape operation in flight. And a recording that overran the
+capture window is refused outright rather than silently truncated — a tape that is
+quietly missing its middle is the worst thing this subsystem could hand back.
+
+## How it is checked
+
+```sh
+cargo test -p trs80-host --release
+```
+
+All of it is inline. The tests boot a session and inspect it from a second clone, assert
+that authentic speed really is slow and that turbo restores the speed setting afterwards,
+that a paused machine does not advance but still answers, and that commands are serviced
+while a long run is in flight. One test runs the setup-and-run pairing 200 times: the
+naive two-message version was measured atomic 200 times out of 200, and that
+near-certainty is exactly what made relying on it a bad idea.
+
+## Where it sits
+
+Depends on `trs80-core` and `trs80-tape`, plus `crossbeam-channel`, `arc-swap`,
+`spin_sleep`, `serde` and `thiserror`. It deliberately links no platform library:
+`AudioSink` is defined here and implemented in `trs80-audio`, which is what keeps
+`cargo test --workspace` runnable on a machine with no sound card.
+
+Used by `trs80-agent`, `trs80-audio`, `trs80-gui`, `trs80-http`, `trs80-mcp` and
+`trs80-cli`.
+
+Part of [TRS-80 Model I](../../README.md).

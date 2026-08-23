@@ -1,0 +1,288 @@
+# TRS-80 Model I
+
+A simple TRS-80 Model I emulator in Rust whose key feature is that an LLM can drive it.
+Over the Model Context Protocol, Claude assembles Z80 or tokenises BASIC, injects the
+result straight into memory, runs it on the real Level II ROM, and confirms what it did —
+the registers, the screen, memory, even what the cassette port sounded like. It is also a
+plain emulator: the real ROMs and character generator behind a desktop window, with a
+person and an agent able to share one machine.
+
+```
+$ cargo run --release -p trs80-cli -- run --type '10 FOR I=1 TO 5\n' \
+      --type '20 PRINT I;"SQUARED IS";I*I\n' --type '30 NEXT\n' --type 'RUN\n'
++----------------------------------------------------------------+
+|MEM SIZE?                                                       |
+|R/S L2 BASIC                                                    |
+|READY                                                           |
+|>10 FOR I=1 TO 5                                                |
+|>20 PRINT I;"SQUARED IS";I*I                                    |
+|>30 NEXT                                                        |
+|>RUN                                                            |
+| 1 SQUARED IS 1                                                 |
+| 2 SQUARED IS 4                                                 |
+| 3 SQUARED IS 9                                                 |
+| 4 SQUARED IS 16                                                |
+| 5 SQUARED IS 25                                                |
+|READY                                                           |
+|>_                                                              |
++----------------------------------------------------------------+
+```
+
+## Getting it
+
+**A binary, no Rust needed** — `scripts/install-binary.sh` on macOS and Linux,
+`scripts/install-binary.ps1` on Windows. Both fetch the right release asset into `bin/`.
+
+**With Claude** — [RetroStack/TRS-80-Model-I-Claude](https://github.com/RetroStack/TRS-80-Model-I-Claude)
+wraps this emulator so Claude can drive a Model I, and installs the right binary for your
+platform for you. That is the turnkey way in; the rest of this README is the emulator
+itself.
+
+**From source:**
+
+```sh
+cargo build --release                      # everything
+cargo build --release --no-default-features # headless: no sound card, display or dev headers
+```
+
+On Linux a full build needs ALSA and X11/Wayland development packages
+(`libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev
+libxi-dev libgl1-mesa-dev`). The headless build needs none of them, links nothing
+outside libc, and still runs the entire agent surface — which is what a server or a
+container wants. macOS and Windows need no system packages either way.
+
+## Running it
+
+```sh
+./target/release/trs80 gui --preset ei-48k    # the desktop window
+./target/release/trs80 run --type 'PRINT 2+2\n'
+./target/release/trs80 serve                  # live screen at http://127.0.0.1:8080
+./target/release/trs80 mcp --gui              # an agent and a person, one machine
+./target/release/trs80 presets
+
+./target/release/trs80 gui --tape game.cas --audio   # a tape in deck 1, sound on
+```
+
+Writing code for the machine:
+
+```sh
+trs80 asm demo.asm --run              # assemble into memory, call it, show the registers
+trs80 asm demo.asm -o demo.cas        # or a file: .bin .cmd .cas .wav .cpt
+trs80 basic run prog.bas              # tokenise into memory and RUN
+trs80 basic detokenize game.cas       # a tape back to source
+trs80 tape convert game.wav game.cas
+trs80 tape info game.cas              # what is on it, and whether the signal is sound
+trs80 run --load prog.asm --call 0x7D00
+```
+
+`--audio` is off by default. The machine's only sound is games toggling the cassette
+port, which is not always something you want to hear, and a headless run should be
+silent. The capture behind it runs regardless, so an agent can ask what was played
+either way.
+
+In the window: **F1–F4** speed, **F5** the RESET button, **F9** the debugger, **F10**
+the control panel. **Esc** is BREAK, **Home** is CLEAR, **Backspace** is the left
+arrow.
+
+For Claude Code, `.mcp.json` in this directory already points at the built binary, so
+Claude can drive the machine directly once you have run `cargo build --release`. The
+server's `initialize` reply carries `instructions` — the rules of engagement, the boot
+recipe and the two injection calls — so Claude starts every session knowing how to work
+the machine, and fetches the `trs80://guide` resource when it needs the character set, the
+memory map, or the full recipe for checking code it wrote. For a packaged, cross-platform
+setup rather than a source checkout, use
+[RetroStack/TRS-80-Model-I-Claude](https://github.com/RetroStack/TRS-80-Model-I-Claude).
+
+## For an agent
+
+Seven tools, because their schemas are re-sent on every request and the detail belongs
+in a resource that is fetched once. Every response opens with one line —
+`ok t=5610ms v=94 cur=14,1 idle` — which is usually all the state a caller needs.
+
+The three decisions that matter for token cost, in order:
+
+1. **Run until something happens instead of polling.** Watching a program with fifty
+   full-screen reads costs thousands of tokens; one `trs80_run` with `until_text` costs
+   about thirty-five.
+2. **Read a region, and read only what changed.** A trimmed screen is about seventy-five
+   tokens, a three-row delta twenty-three, an unchanged screen exactly one.
+3. **Send a PNG when real pixels are wanted.** An image is priced by its dimensions, so
+   the entire 384×192 screen costs less than two text reads, against roughly three
+   thousand tokens for ASCII art and twenty-seven thousand for full-resolution braille.
+
+Two candidate optimisations turned out to *cost* tokens and are deliberately absent:
+run-length encoding blank screen space (the tokeniser already merges space runs an
+order of magnitude better) and row-number prefixes on non-delta reads.
+
+The tape, assembler, BASIC and audio surfaces all arrived as new *kinds* on
+`trs80_file` and new selectors on `trs80_state` rather than as new tools, so the
+schema budget is unchanged. Two are worth calling out:
+
+- `trs80_file load kind:bas` **tokenises and writes the program into memory** instead
+  of typing it, which removes about 65 ms of emulated debounce per character. It types
+  `NEW` first rather than replicating what `CLEAR` does, because that routine touches
+  ten locations and two of them are easy to get wrong in ways that surface hours later
+  as a corrupted string heap.
+- `trs80_state what:["audio"]` answers *what the machine sounded like* — a few lines of
+  segmented tones with their pitch and duration, about thirty tokens, against tens of
+  thousands for the samples. An agent cannot listen to a waveform. This works whether
+  or not a speaker is attached, because capture always runs and only playback is
+  optional (`--audio`, or the checkbox in the window).
+- `trs80_run call:` runs a routine to its `RET`, reports the registers and the cycle
+  count, warns if the stack came back unbalanced, and puts every register back so the
+  same call can be made again after an edit. `trs80_run start:` is the other half: it
+  sets the program counter and leaves the program running, for a game loop or anything
+  else that never returns.
+
+## What is emulated
+
+- **Z80A at 1.774 MHz**, every documented and undocumented opcode, the `X`/`Y` flags,
+  `MEMPTR`, the `Q` register behaviour of `SCF`/`CCF`, and exact T-state counts.
+- **The memory map** including the `3000` hole, the four-byte aliasing of the
+  Expansion Interface latches, and the floating bus that reads `FF` — which is what
+  makes the ROM's own "is there a floppy controller?" probe come out right.
+- **Video**, including the seven-bit video RAM whose `D6` is regenerated by a NOR gate
+  from `D5` and `D7`. Text, the hardware 2×3 block graphics, and 32-column mode all go
+  through the same 6×12 cell renderer, so the window, the agent and the tests cannot
+  disagree about what is on screen. Port `FF` bit 6 reads the display width back, as the
+  board really does — `INP(255)` is 127 in 64-column mode and 63 in 32.
+- **Two character generators**, as the Japanese Model I has: a 74LS74 clocked by every
+  `OUT` to port `FF` selects between them on bit 7, with the board's own jumper able to
+  pin either one instead. `--charset-b` fits the second image.
+- **The keyboard matrix**, wire-OR'd across input sources so an agent and a person can
+  type at once, with typing timings derived from the ROM's own debounce loops.
+- **The Expansion Interface**: RAM expansion to 32K or 48K, the 40 Hz real-time clock
+  on the `INT` line, the printer port, and the drive-select latch. A bare keyboard
+  unit correctly has **no interrupt source at all**.
+- **The cassette**, in `.CAS`, `.WAV` and `.CPT`, at 500 baud and Level I's 250, with
+  two decks and a recorder. Port `FF` bit 7 is modelled as what it is — a flip-flop
+  that a tape pulse sets and *any* `OUT` to the port clears — which is the fact the
+  whole subsystem turns on and which no document states. The pulse geometry was
+  measured from the ROM's own write routine rather than computed.
+- **Sound.** The machine has no sound hardware; games drive the cassette DAC as a
+  speaker. Its four levels come from the schematics (rest is 0.46 V, not zero), and the
+  output is resampled by an integrating filter so a 256 µs pulse survives.
+- **Speed** from 0.1× to unthrottled, defaulting to authentic. Roughly 450 MHz
+  emulated on a modern machine — about 250× the original.
+
+Floppy support is not implemented. The address space decodes, the drive-select latch
+and its motor one-shot work, and `DiskConfig` exists in the configuration, so the
+seams are cut; there is no FD1771 behind them yet.
+
+## How it is put together
+
+```
+trs80-z80     the CPU. no_std, no dependencies, generic over a Bus trait
+trs80-core    the machine: memory map, video, keyboard, cassette, snapshots
+trs80-tape    tape codecs: pulses <-> bits <-> CAS/CPT/WAV, and file framing
+trs80-basic   Level II tokenizer and detokenizer
+trs80-asm     Z80 assembler, undocumented instructions included
+trs80-host    a thread, a mailbox and a pacer. the only thing that sleeps
+trs80-audio   the cpal device. the only crate that links platform audio
+trs80-agent   token-efficient encodings and the tool dispatcher
+trs80-mcp     Model Context Protocol over stdio
+trs80-http    the tool dispatcher over HTTP, and a browser view
+trs80-gui     the desktop window
+trs80-cli     the `trs80` binary
+```
+
+Each crate has a README of its own in `crates/<name>/`, with what it is, what it is used
+for, its public surface and how it is checked.
+
+`trs80-tape`, `trs80-basic` and `trs80-asm` are `no_std` and know nothing about the
+machine — they are pure codecs, which is what lets the tests point them at the ROM and
+compare. `trs80-tape` is integer-arithmetic throughout, so decoding a noisy `.WAV` is
+bit-exactly reproducible rather than drifting with the host's floating point.
+`trs80-audio` exists purely so `trs80-host` never links CoreAudio or ALSA and the
+workspace still tests on a machine with no sound card.
+
+`trs80-core` is `#![no_std]`. That is not portability ambition — it makes
+`std::time::Instant`, `thread::sleep` and `std::fs` unnameable inside the emulator, so
+the determinism the agent interface and the test suite both rely on cannot quietly
+erode. The machine advances to absolute cycle targets and reports what happened;
+mapping that onto wall-clock seconds is the host's job, and emulation speed is a
+pacing ratio rather than a change to the clock constant. (If speed *were* implemented
+by changing the clock, the real-time clock divisor and the cassette bit cell would move
+with it, and a tape saved at 4× would be unreadable at 1×.)
+
+A `Session` handle is `Clone`. That is the whole of hybrid operation: the window holds
+one clone and the agent holds another, and every mutation is serialised through one
+mailbox on one thread.
+
+## Tests
+
+```sh
+cargo test --workspace --release
+cargo run --release -p trs80-z80 --example zex -- tests/fixtures/zexall.com
+```
+
+The CPU is held to two independent suites. **ZEXDOC and ZEXALL** — Frank Cringle's
+exercisers, which CRC the machine state after every addressing-mode variant of every
+instruction against values taken from real silicon — pass all 68 groups, undocumented
+flag bits included. **SingleStepTests/z80** contributes 1,604,000 single-instruction
+vectors that additionally pin exact T-state counts; all pass. Those fixtures are about
+1.5 GB and are not in the repository:
+
+```sh
+git clone --depth 1 --filter=blob:none --sparse \
+    https://github.com/SingleStepTests/z80.git tests/fixtures/z80-single-step
+cd tests/fixtures/z80-single-step && git sparse-checkout set v1
+```
+
+Without them that test reports what it skipped and passes, so a fresh clone still
+builds green. The `zex` example above is a manual check, not part of `cargo test`: it
+needs `zexall.com` and `zexdoc.com` (Frank Cringle's exercisers, about 8 KB each), which
+are not in the repository either — drop them in `tests/fixtures/`.
+
+Above the CPU, the tests run the real ROM: booting to `MEM SIZE?` and on to `READY`
+in both the bare and Expansion Interface configurations, typing a long line with
+repeated letters and checking `LIST` gives it back exactly, `PEEK`ing video RAM to
+confirm the regenerated bit, `SET`/`POINT` agreeing with the emulator's own view of
+the graphics grid, BREAK interrupting a running program, the RESET button warm-starting
+without losing it, the real-time clock ticking exactly forty times a second, snapshots
+round-tripping, and two identical scripted sessions coming out bit-identical.
+
+The subsystems added later are all held to the ROM rather than to a specification,
+because the specifications turned out to be wrong:
+
+- **The cassette.** `CSAVE` output is captured, decoded and compared byte for byte
+  against what the ROM actually writes; a synthesised tape is fed back and `CLOAD`ed;
+  and the closed loop — the machine writes a tape, we decode it, hand it back, and it
+  loads — pins the pulse-edge convention against itself with no external ground truth.
+  A separate test corrupts a SYSTEM checksum and asserts the loader prints `C` and
+  **keeps going**, which every document says it does not.
+- **The tokenizer.** Twenty programs are typed into a real machine through the real
+  keyboard, and `[TXTTAB, VARTAB)` is compared byte for byte with what the crate
+  produces from the same text. That validates against CRUNCH itself, edge cases
+  included — it found a genuine gap on its first run.
+- **The assembler.** Every reachable encoding is disassembled, the text fed back
+  through the assembler, and the result must disassemble to the same text: 4,870
+  encodings plus all 7,418 instructions in the ROM. Byte equality would be the wrong
+  property, since `NEG` has eight encodings and any instruction can carry a redundant
+  prefix, so the ambiguity classes are computed inside the test rather than listed by
+  hand.
+- **Contention.** A stress harness runs whole MCP sessions across more threads than the
+  machine has cores. Repeating a test never catches a scheduling-dependent bug;
+  oversubscribing does.
+
+## The ROMs
+
+`roms/` holds Level II BASIC v1.3 and the character generator, and they are built into
+the binary so every test and every front-end can make a working machine with no path to
+get wrong. `--rom A B --charset C` overrides them, and `--charset-b D` fits the Japanese
+machine's second character generator — `--chargen a|b|switchable` picks the jumper
+position that decides whether port `FF` bit 7 can reach it.
+
+The board is written up sheet by sheet in
+[`research/schematics-model-1-rev-g.md`](research/schematics-model-1-rev-g.md), with the
+Japanese variant in
+[`research/schematics-japanese-model-1.md`](research/schematics-japanese-model-1.md).
+Where the emulator departs from the period documentation — the port-`FF` width readback,
+the mode-select inversion, the cassette DAC's rest voltage — the reasoning is in the code
+at the point of use, traced back to those sheets.
+`research/` holds only those; the reference notes that once filled it moved to the skills'
+own repository.
+
+## Licence
+
+MIT — see [LICENSE](LICENSE).

@@ -1,0 +1,208 @@
+//! `trs80 tape` — convert between containers, inspect a tape, or pull a file off one.
+
+use crate::asm::{emit, geometry};
+use crate::container::{read_tape, write_tape, Container};
+use anyhow::{bail, Context, Result};
+use clap::{Args, Subcommand};
+use std::path::PathBuf;
+use trs80_tape::file::TapeFile;
+
+#[derive(Args)]
+pub struct TapeArgs {
+    #[command(subcommand)]
+    pub op: TapeOp,
+}
+
+#[derive(Subcommand)]
+pub enum TapeOp {
+    /// Rewrite a tape in another container. Format follows each extension.
+    Convert(ConvertArgs),
+    /// Say what is on a tape, and how healthy the signal is.
+    Info(InfoArgs),
+    /// Decode a tape to a BASIC source file or a raw machine-code image.
+    Extract(ExtractArgs),
+}
+
+#[derive(Args)]
+pub struct ConvertArgs {
+    pub input: PathBuf,
+    pub output: PathBuf,
+    #[arg(long, default_value = "500")]
+    pub baud: u32,
+}
+
+#[derive(Args)]
+pub struct InfoArgs {
+    pub input: PathBuf,
+    #[arg(long, default_value = "500")]
+    pub baud: u32,
+}
+
+#[derive(Args)]
+pub struct ExtractArgs {
+    pub input: PathBuf,
+    /// `.bas` detokenises a BASIC program; `.bin` writes machine code at its load
+    /// address. `-` is stdout.
+    #[arg(short, long, value_name = "FILE")]
+    pub out: PathBuf,
+    #[arg(long, default_value = "500")]
+    pub baud: u32,
+}
+
+pub fn tape(args: TapeArgs) -> Result<()> {
+    match args.op {
+        TapeOp::Convert(a) => convert(a),
+        TapeOp::Info(a) => info(a),
+        TapeOp::Extract(a) => extract(a),
+    }
+}
+
+/// Read any container down to the byte stream a tape carries.
+fn stream(path: &PathBuf, baud: u32) -> Result<(Vec<u8>, Container)> {
+    let raw = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    let fmt = Container::of_path(path);
+    if !fmt.is_tape() {
+        bail!("{} is not a tape container", path.display());
+    }
+    Ok((read_tape(&raw, fmt, geometry(baud)?)?, fmt))
+}
+
+fn convert(a: ConvertArgs) -> Result<()> {
+    let (bytes, from) = stream(&a.input, a.baud)?;
+    let to = Container::of_path(&a.output);
+    if !to.is_tape() {
+        bail!("{} is not a tape container", a.output.display());
+    }
+    let out = write_tape(&bytes, to, geometry(a.baud)?)?;
+    std::fs::write(&a.output, &out)
+        .with_context(|| format!("writing {}", a.output.display()))?;
+    println!(
+        "{} ({from:?}) -> {} ({to:?}), {} bytes of tape data",
+        a.input.display(),
+        a.output.display(),
+        bytes.len()
+    );
+    Ok(())
+}
+
+fn info(a: InfoArgs) -> Result<()> {
+    let raw = std::fs::read(&a.input).with_context(|| format!("reading {}", a.input.display()))?;
+    let fmt = Container::of_path(&a.input);
+    if !fmt.is_tape() {
+        bail!("{} is not a tape container", a.input.display());
+    }
+    println!("{} — {fmt:?}, {} bytes on disk", a.input.display(), raw.len());
+
+    let g = geometry(a.baud)?;
+    let bytes = read_tape(&raw, fmt, g)?;
+    println!("  {} bytes of tape data", bytes.len());
+
+    // The decode report is what turns "it will not load" into something actionable,
+    // so it is printed whether or not the file parses as a known format.
+    if fmt != Container::Cas {
+        let pulses = match fmt {
+            Container::Wav => trs80_tape::wav::wav_to_pulses(&raw)
+                .map_err(|e| anyhow::anyhow!("{e:?}"))?,
+            _ => trs80_tape::cpt::cpt_to_pulses(&raw, 0),
+        };
+        let (_, report) = trs80_tape::cas::pulses_to_cas(&pulses, g);
+        println!("  {} pulses, detected {:?}", pulses.len(), report);
+    }
+
+    match trs80_tape::file::parse_tape(&bytes) {
+        Some(TapeFile::Basic { name, payload }) => {
+            println!(
+                "  BASIC program \"{}\", {} bytes",
+                name as char,
+                payload.len()
+            );
+            if let Ok(p) = trs80_basic::Program::from_image(&payload) {
+                println!("  {} line(s), first {}", p.lines.len(),
+                    p.lines.first().map(|l| l.number).unwrap_or(0));
+            }
+        }
+        Some(TapeFile::System {
+            name,
+            records,
+            entry,
+        }) => {
+            let total: usize = records.iter().map(|r| r.data.len()).sum();
+            println!(
+                "  SYSTEM file \"{}\", {} record(s), {total} bytes",
+                String::from_utf8_lossy(&name).trim_end(),
+                records.len()
+            );
+            for r in &records {
+                println!(
+                    "    {:04X}..{:04X}  {} bytes{}",
+                    r.addr,
+                    r.addr.wrapping_add(r.data.len() as u16),
+                    r.data.len(),
+                    if r.checksum_ok() { "" } else { "  BAD CHECKSUM" }
+                );
+            }
+            match entry {
+                Some(e) => println!("  entry {e:04X}"),
+                None => println!("  no transfer record: the tape is truncated"),
+            }
+        }
+        Some(TapeFile::Unknown(b)) => {
+            println!("  leader and sync found, but the contents are not a known format");
+            println!("  first bytes: {:02X?}", &b[..b.len().min(16)]);
+        }
+        None => println!("  no leader and sync found — this may not be a TRS-80 tape"),
+    }
+    Ok(())
+}
+
+fn extract(a: ExtractArgs) -> Result<()> {
+    let (bytes, _) = stream(&a.input, a.baud)?;
+    // `.bas` asks for source; so does `-`, since text is what piping to a terminal
+    // can possibly mean and a raw image down stdout is never what was wanted.
+    let want_source = a.out.as_os_str() == "-"
+        || a.out
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("bas"))
+            .unwrap_or(false);
+
+    match trs80_tape::file::parse_tape(&bytes) {
+        Some(TapeFile::Basic { payload, .. }) => {
+            let out = if want_source {
+                let tokens = trs80_basic::Tokens::from_rom(&trs80_core::Roms::embedded().system)
+                    .unwrap_or_else(trs80_basic::Tokens::level2);
+                let p = trs80_basic::Program::from_image(&payload)
+                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+                trs80_basic::detokenize(&p, &tokens).into_bytes()
+            } else {
+                payload
+            };
+            emit(&a.out, &out)
+        }
+        Some(TapeFile::System { records, .. }) => {
+            if want_source && a.out.as_os_str() != "-" {
+                bail!("that is machine code, not BASIC; write it to a .bin instead");
+            }
+            if a.out.as_os_str() == "-" {
+                bail!("that is machine code; give -o a .bin path rather than stdout");
+            }
+            // Flatten to one image, padding gaps, so the file means "these bytes at
+            // this address" rather than a record structure the caller has to reassemble.
+            let base = records.iter().map(|r| r.addr).min().unwrap_or(0);
+            let mut flat: Vec<u8> = Vec::new();
+            for r in &records {
+                let at = (r.addr - base) as usize;
+                if flat.len() < at {
+                    flat.resize(at, 0);
+                }
+                if flat.len() < at + r.data.len() {
+                    flat.resize(at + r.data.len(), 0);
+                }
+                flat[at..at + r.data.len()].copy_from_slice(&r.data);
+            }
+            println!("  machine code based at {base:04X}, {} bytes", flat.len());
+            emit(&a.out, &flat)
+        }
+        _ => bail!("nothing recognisable to extract"),
+    }
+}

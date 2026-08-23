@@ -1,0 +1,94 @@
+# trs80-cli
+
+The command-line front-end for the TRS-80 Model I emulator: the `trs80` binary.
+
+Every other crate in the workspace is a library. This one is the program: it parses the
+arguments, builds a `Session`, and hands it to whichever front-end the subcommand names.
+The subcommands are thin — the work is always in the crate behind them, and `run`, `tool`,
+`serve` and `mcp` all reach the machine through the same `trs80-agent` dispatcher, so what
+you can do from a shell and what an agent can do are the same set of things.
+
+## Using it
+
+```sh
+trs80 run --type 'PRINT 2+2\n'          # boot, type, print the screen
+trs80 gui --preset ei-48k               # the desktop window
+trs80 serve                             # live screen at http://127.0.0.1:8080
+trs80 mcp --gui                         # an agent and a person, one machine
+trs80 asm demo.asm --run                # assemble into memory, call it, show registers
+trs80 basic run prog.bas                # tokenise into memory and RUN
+trs80 tape info game.cas                # what is on it, and whether the signal is sound
+trs80 presets
+```
+
+Every subcommand prints something a person can read rather than a blob — `tape info`
+reports what a cassette actually holds, record by record. This is a real tape, from the
+[games repository](https://github.com/RetroStack/TRS-80-Model-I-Games) that grew out of this
+one:
+
+```text
+breakout.cas — Cas, 2447 bytes on disk
+  2447 bytes of tape data
+  SYSTEM file "BRKOUT", 9 record(s), 2136 bytes
+    7000..7100  256 bytes
+    ...
+    7800..7858  88 bytes
+  entry 7000
+```
+
+## What is in it
+
+| subcommand | what it drives |
+|---|---|
+| `run` | boot headlessly, optionally type or load something, print the screen — `trs80-core` and `trs80-host` |
+| `gui` | the desktop window — `trs80-gui` |
+| `mcp` | Model Context Protocol on stdio, `--gui` to share the machine with a person — `trs80-mcp` |
+| `tool` | one tool call as JSON, printed as an agent would see it — `trs80-agent` |
+| `serve` | the tool dispatcher over HTTP, with a browser view — `trs80-http` |
+| `asm` | assemble to a file or straight into a running machine — `trs80-asm`, with `trs80-tape` for tape output |
+| `basic` | `tokenize`, `detokenize`, `run` — `trs80-basic` |
+| `tape` | `convert`, `info`, `extract` — `trs80-tape` |
+| `presets` | the six named machines |
+
+The machine flags are shared by every subcommand that boots one: `--preset`, `--ram`,
+`--ei`, `--lowercase`, `--speed`, `--rom`, `--charset`, `--charset-b`, `--chargen`,
+`--tape` and `--audio`. Containers are chosen by extension throughout — `.bin`, `.cmd`,
+`.cas`, `.wav`, `.cpt` — and `--load` will assemble a `.asm`, tokenise a `.bas` or put a
+tape in deck 1 as appropriate.
+
+`--audio` is off by default. The machine's only sound is games toggling the cassette port,
+which is not always something you want to hear, and a headless run should be silent. The
+capture behind it runs regardless, so an agent can ask what was played either way.
+
+## How it is checked
+
+```sh
+cargo test -p trs80-cli --release
+```
+
+The inline tests cover the argument handling with a right answer: that shell escapes in
+`--type` become control characters, that asking for 32K or 48K implies an Expansion
+Interface, and that asking for it *without* one is refused rather than quietly ignored.
+One test cross-checks this crate's extension table against `trs80-host`'s, so `.wav` can
+never come to mean two different things in one program.
+
+The claim that matters most is checked by CI rather than by a test: the headless job
+builds `--no-default-features`, greps `ldd` for ALSA, X11, GL and Wayland, and fails if it
+finds any — then runs `trs80 run --type 'PRINT 2+2\n'` and checks the machine answered.
+
+## Features
+
+`gui` and `audio`, both on by default. They exist for one reason: `--no-default-features`
+must produce a binary with no native dependencies at all. `cpal` links ALSA through
+pkg-config on Linux and `eframe` wants X11/Wayland/GL, so a server or a container running
+the agent over MCP could not otherwise be built without installing a desktop's worth of
+headers. Without them, `trs80 gui` and `trs80 mcp --gui` refuse with an explanation and
+`--audio` says it is continuing silently; everything else works unchanged.
+
+## Where it sits
+
+The leaf. Nothing depends on it. It depends on `trs80-core`, `trs80-host`, `trs80-agent`,
+`trs80-mcp`, `trs80-http`, all three codecs, and optionally `trs80-gui` and `trs80-audio`,
+plus `clap` and `anyhow`.
+
+Part of [TRS-80 Model I](../../README.md).

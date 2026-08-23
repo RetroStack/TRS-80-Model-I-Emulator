@@ -1,0 +1,592 @@
+//! Operand parsing and instruction encoding.
+//!
+//! The encoding mirrors the disassembler's `x/y/z/p/q` decomposition, so the two are
+//! written against the same structure even though they are separate code. What proves
+//! they agree is not shared tables but the exhaustive round-trip in `tests/roundtrip.rs`,
+//! which walks every reachable encoding and checks that assembling what the
+//! disassembler printed reproduces the instruction it decoded.
+//!
+//! # Canonical encodings
+//!
+//! Several instructions have more than one valid encoding — `NEG` has eight, `RETN`
+//! seven, `IM 0` four — and any instruction at all can be prefixed with a redundant
+//! `DD` or `FD`. Where there is a choice this picks the shortest, then the
+//! numerically smallest, which is what makes `assemble(disassemble(b)) == b` true for
+//! the canonical members and predictable for the rest.
+
+use crate::expr::Value;
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+/// One parsed operand.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Op {
+    None,
+    /// `B C D E H L (HL) A`, indexed 0..7 exactly as the opcode field is.
+    R8(u8),
+    /// `IXH IXL IYH IYL`: the index prefix, and 4 or 5.
+    R8Half(u8, u8),
+    /// A named 16-bit register.
+    R16(Reg16),
+    /// `NZ Z NC C PO PE P M`, indexed 0..7.
+    Cond(u8),
+    Imm(Value),
+    /// `(nn)`
+    Mem(Value),
+    /// `(BC)` `(DE)` `(HL)` `(SP)`
+    MemR16(Reg16),
+    /// `(IX+d)` / `(IY+d)`: the prefix byte and the displacement.
+    MemIdx(u8, Value),
+    /// `(C)`
+    PortC,
+    /// `(n)`
+    PortN(Value),
+    /// The interrupt or refresh register.
+    I,
+    R,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Reg16 {
+    Bc,
+    De,
+    Hl,
+    Sp,
+    Af,
+    AfAlt,
+    Ix,
+    Iy,
+}
+
+impl Reg16 {
+    /// Index into the `BC DE HL SP` table, with IX/IY standing in for HL.
+    fn rp(self) -> Option<u8> {
+        match self {
+            Reg16::Bc => Some(0),
+            Reg16::De => Some(1),
+            Reg16::Hl | Reg16::Ix | Reg16::Iy => Some(2),
+            Reg16::Sp => Some(3),
+            _ => None,
+        }
+    }
+
+    /// Index into the `BC DE HL AF` table used by PUSH and POP.
+    fn rp2(self) -> Option<u8> {
+        match self {
+            Reg16::Bc => Some(0),
+            Reg16::De => Some(1),
+            Reg16::Hl | Reg16::Ix | Reg16::Iy => Some(2),
+            Reg16::Af => Some(3),
+            _ => None,
+        }
+    }
+
+    /// The `DD`/`FD` prefix this register needs, if any.
+    fn prefix(self) -> Option<u8> {
+        match self {
+            Reg16::Ix => Some(0xDD),
+            Reg16::Iy => Some(0xFD),
+            _ => None,
+        }
+    }
+}
+
+pub const COND: [&str; 8] = ["NZ", "Z", "NC", "C", "PO", "PE", "P", "M"];
+const R8_NAMES: [&str; 8] = ["B", "C", "D", "E", "H", "L", "(HL)", "A"];
+const ALU: [&str; 8] = ["ADD", "ADC", "SUB", "SBC", "AND", "XOR", "OR", "CP"];
+const ROT: [&str; 8] = ["RLC", "RRC", "RL", "RR", "SLA", "SRA", "SLL", "SRL"];
+const BLOCK: [(&str, u8); 16] = [
+    ("LDI", 0xA0), ("CPI", 0xA1), ("INI", 0xA2), ("OUTI", 0xA3),
+    ("LDD", 0xA8), ("CPD", 0xA9), ("IND", 0xAA), ("OUTD", 0xAB),
+    ("LDIR", 0xB0), ("CPIR", 0xB1), ("INIR", 0xB2), ("OTIR", 0xB3),
+    ("LDDR", 0xB8), ("CPDR", 0xB9), ("INDR", 0xBA), ("OTDR", 0xBB),
+];
+const SIMPLE: [(&str, u8); 15] = [
+    ("NOP", 0x00), ("RLCA", 0x07), ("RRCA", 0x0F), ("RLA", 0x17), ("RRA", 0x1F),
+    ("DAA", 0x27), ("CPL", 0x2F), ("SCF", 0x37), ("CCF", 0x3F), ("HALT", 0x76),
+    ("EXX", 0xD9), ("DI", 0xF3), ("EI", 0xFB), ("RET", 0xC9), ("JR", 0x18),
+];
+
+/// Look up an 8-bit register name.
+pub fn reg8(name: &str) -> Option<Op> {
+    let u = name.to_ascii_uppercase();
+    if let Some(i) = R8_NAMES.iter().position(|&r| r == u) {
+        if i != 6 {
+            return Some(Op::R8(i as u8));
+        }
+    }
+    match u.as_str() {
+        "IXH" | "HX" | "XH" => Some(Op::R8Half(0xDD, 4)),
+        "IXL" | "LX" | "XL" => Some(Op::R8Half(0xDD, 5)),
+        "IYH" | "HY" | "YH" => Some(Op::R8Half(0xFD, 4)),
+        "IYL" | "LY" | "YL" => Some(Op::R8Half(0xFD, 5)),
+        _ => None,
+    }
+}
+
+pub fn reg16(name: &str) -> Option<Reg16> {
+    match name.to_ascii_uppercase().as_str() {
+        "BC" => Some(Reg16::Bc),
+        "DE" => Some(Reg16::De),
+        "HL" => Some(Reg16::Hl),
+        "SP" => Some(Reg16::Sp),
+        "AF" => Some(Reg16::Af),
+        "AF'" => Some(Reg16::AfAlt),
+        "IX" => Some(Reg16::Ix),
+        "IY" => Some(Reg16::Iy),
+        _ => None,
+    }
+}
+
+pub fn cond(name: &str) -> Option<u8> {
+    COND.iter()
+        .position(|&c| c == name.to_ascii_uppercase())
+        .map(|i| i as u8)
+}
+
+/// An assembled instruction.
+pub struct Encoded {
+    pub bytes: Vec<u8>,
+}
+
+pub type EncResult = Result<Encoded, String>;
+
+fn ok(bytes: &[u8]) -> EncResult {
+    Ok(Encoded {
+        bytes: bytes.to_vec(),
+    })
+}
+
+fn bad(m: impl Into<String>) -> EncResult {
+    Err(m.into())
+}
+
+fn imm8(v: Value) -> Result<u8, String> {
+    let n = v.0;
+    if (-128..=255).contains(&n) {
+        Ok(n as u8)
+    } else {
+        Err(format!("{n} does not fit in a byte"))
+    }
+}
+
+fn imm16(v: Value) -> Result<u16, String> {
+    let n = v.0;
+    if (-32768..=65535).contains(&n) {
+        Ok(n as u16)
+    } else {
+        Err(format!("{n} does not fit in a word"))
+    }
+}
+
+fn disp(v: Value) -> Result<u8, String> {
+    let n = v.0;
+    if (-128..=127).contains(&n) {
+        Ok(n as u8)
+    } else {
+        Err(format!("index displacement {n} is outside -128..127"))
+    }
+}
+
+/// Encode one instruction. `pc` is the address of its first byte, for `JR`.
+///
+/// A third operand appears only in the undocumented indexed `CB` forms, where it is
+/// the register the result is also copied into: `SET 3,(IY-1),C`.
+///
+/// `resolved` is false during the first pass, where a forward label still reads as
+/// zero. Only the relative-branch range check cares: every other encoding is a pure
+/// function of the operands' *shapes*, so the byte count pass one needs is right
+/// either way. Range-checking a placeholder would reject every `JR` to a label
+/// further down the file.
+pub fn encode(mnemonic: &str, a: &Op, b: &Op, c: &Op, pc: u16, resolved: bool) -> EncResult {
+    let m = mnemonic.to_ascii_uppercase();
+
+    if let Some(&(_, byte)) = SIMPLE.iter().find(|(n, _)| *n == m) {
+        // `RET cc` and `JR e` share names with no-operand forms.
+        if matches!(a, Op::None) {
+            return ok(&[byte]);
+        }
+    }
+    if let Some(&(_, byte)) = BLOCK.iter().find(|(n, _)| *n == m) {
+        return ok(&[0xED, byte]);
+    }
+
+    match m.as_str() {
+        "LD" => ld(a, b),
+        "PUSH" | "POP" => {
+            let base = if m == "PUSH" { 0xC5 } else { 0xC1 };
+            match a {
+                Op::R16(r) => {
+                    let p = r.rp2().ok_or_else(|| format!("cannot {m} {r:?}"))?;
+                    match r.prefix() {
+                        Some(px) => ok(&[px, base | p << 4]),
+                        None => ok(&[base | p << 4]),
+                    }
+                }
+                _ => bad(format!("{m} needs a register pair")),
+            }
+        }
+        "EX" => match (a, b) {
+            (Op::R16(Reg16::De), Op::R16(Reg16::Hl)) => ok(&[0xEB]),
+            (Op::R16(Reg16::Af), Op::R16(Reg16::AfAlt)) => ok(&[0x08]),
+            (Op::MemR16(Reg16::Sp), Op::R16(r)) => match r.prefix() {
+                Some(px) => ok(&[px, 0xE3]),
+                None if *r == Reg16::Hl => ok(&[0xE3]),
+                None => bad("EX (SP), needs HL, IX or IY"),
+            },
+            _ => bad("EX takes DE,HL / AF,AF' / (SP),HL|IX|IY"),
+        },
+        "ADD" | "ADC" | "SUB" | "SBC" | "AND" | "XOR" | "OR" | "CP" => alu(&m, a, b),
+        "INC" | "DEC" => inc_dec(&m, a),
+        "RLC" | "RRC" | "RL" | "RR" | "SLA" | "SRA" | "SLL" | "SRL" => {
+            let y = ROT.iter().position(|&r| r == m).unwrap() as u8;
+            cb(y << 3, a, b)
+        }
+        "BIT" | "RES" | "SET" => {
+            let base = match m.as_str() {
+                "BIT" => 0x40,
+                "RES" => 0x80,
+                _ => 0xC0,
+            };
+            let Op::Imm(n) = a else {
+                return bad(format!("{m} needs a bit number"));
+            };
+            if !(0..=7).contains(&n.0) {
+                return bad(format!("bit number {} is outside 0..7", n.0));
+            }
+            // BIT has no register-copy side effect, so its low three bits are
+            // don't-care; the canonical form uses 6.
+            let copy = if m == "BIT" { &Op::None } else { c };
+            cb(base | (n.0 as u8) << 3, b, copy)
+        }
+        "JP" => match (a, b) {
+            (Op::MemR16(r), Op::None) => match r.prefix() {
+                Some(px) => ok(&[px, 0xE9]),
+                None if *r == Reg16::Hl => ok(&[0xE9]),
+                None => bad("JP (rr) needs HL, IX or IY"),
+            },
+            (Op::Imm(v), Op::None) => {
+                let nn = imm16(*v)?;
+                ok(&[0xC3, nn as u8, (nn >> 8) as u8])
+            }
+            (Op::Cond(c), Op::Imm(v)) => {
+                let nn = imm16(*v)?;
+                ok(&[0xC2 | c << 3, nn as u8, (nn >> 8) as u8])
+            }
+            _ => bad("JP takes nn, cc,nn or (HL)/(IX)/(IY)"),
+        },
+        "CALL" => match (a, b) {
+            (Op::Imm(v), Op::None) => {
+                let nn = imm16(*v)?;
+                ok(&[0xCD, nn as u8, (nn >> 8) as u8])
+            }
+            (Op::Cond(c), Op::Imm(v)) => {
+                let nn = imm16(*v)?;
+                ok(&[0xC4 | c << 3, nn as u8, (nn >> 8) as u8])
+            }
+            _ => bad("CALL takes nn or cc,nn"),
+        },
+        "RET" => match a {
+            Op::Cond(c) => ok(&[0xC0 | c << 3]),
+            _ => bad("RET takes no operand or a condition"),
+        },
+        "JR" | "DJNZ" => {
+            let (c, target) = match (a, b) {
+                (Op::Imm(v), Op::None) => (None, *v),
+                (Op::Cond(c), Op::Imm(v)) if m == "JR" => {
+                    if *c > 3 {
+                        return bad(format!(
+                            "JR cannot test {} — only NZ, Z, NC and C are relative",
+                            COND[*c as usize]
+                        ));
+                    }
+                    (Some(*c), *v)
+                }
+                _ => return bad(format!("{m} takes a target")),
+            };
+            let from = pc.wrapping_add(2) as i32;
+            let mut delta = imm16(target)? as i32 - from;
+            if !(-128..=127).contains(&delta) {
+                if resolved {
+                    return bad(format!(
+                        "{m} target is {delta} bytes away, outside the -128..127 a relative \
+                         branch can reach"
+                    ));
+                }
+                // Pass one, so this is a forward label still reading as zero. Emit a
+                // placeholder of the right length; pass two does the real check.
+                delta = 0;
+            }
+            let opcode = match (m.as_str(), c) {
+                ("DJNZ", _) => 0x10,
+                (_, None) => 0x18,
+                (_, Some(c)) => 0x20 | c << 3,
+            };
+            ok(&[opcode, delta as u8])
+        }
+        "RST" => {
+            let Op::Imm(v) = a else {
+                return bad("RST needs an address");
+            };
+            if v.0 & 7 != 0 || !(0..=0x38).contains(&v.0) {
+                return bad(format!("{:#04X} is not an RST vector", v.0));
+            }
+            ok(&[0xC7 | (v.0 as u8)])
+        }
+        // A port number is syntactically identical to a memory address, so `Mem` is
+        // accepted here too — the parser cannot tell `(0FFh)` apart without knowing
+        // the mnemonic, and this is the place that does.
+        "IN" => match (a, b) {
+            (Op::R8(r), Op::PortC) => ok(&[0xED, 0x40 | r << 3]),
+            (Op::PortC, Op::None) => ok(&[0xED, 0x70]),
+            (Op::R8(7), Op::PortN(v) | Op::Mem(v)) => ok(&[0xDB, imm8(*v)?]),
+            _ => bad("IN takes A,(n) / r,(C) / (C)"),
+        },
+        "OUT" => match (a, b) {
+            (Op::PortC, Op::R8(r)) => ok(&[0xED, 0x41 | r << 3]),
+            (Op::PortC, Op::Imm(v)) if v.0 == 0 => ok(&[0xED, 0x71]),
+            (Op::PortN(v) | Op::Mem(v), Op::R8(7)) => ok(&[0xD3, imm8(*v)?]),
+            _ => bad("OUT takes (n),A / (C),r / (C),0"),
+        },
+        "IM" => {
+            let Op::Imm(v) = a else {
+                return bad("IM needs a mode");
+            };
+            match v.0 {
+                0 => ok(&[0xED, 0x46]),
+                1 => ok(&[0xED, 0x56]),
+                2 => ok(&[0xED, 0x5E]),
+                n => bad(format!("interrupt mode {n} does not exist")),
+            }
+        }
+        "NEG" => ok(&[0xED, 0x44]),
+        "RETI" => ok(&[0xED, 0x4D]),
+        "RETN" => ok(&[0xED, 0x45]),
+        "RRD" => ok(&[0xED, 0x67]),
+        "RLD" => ok(&[0xED, 0x6F]),
+        _ => bad(format!("unknown instruction {m}")),
+    }
+}
+
+fn ld(a: &Op, b: &Op) -> EncResult {
+    use Op::*;
+    match (a, b) {
+        // 8-bit register moves, including the undocumented half-register forms.
+        (R8(6), R8(6)) => bad("LD (HL),(HL) is HALT, not a load"),
+        (R8(d), R8(s)) => ok(&[0x40 | d << 3 | s]),
+        // Under a DD/FD prefix, opcode fields 4 and 5 *are* IXH and IXL, so there is
+        // no way to name plain H or L in the same instruction as an index half. The
+        // pair has no encoding at all; emitting one silently writes another register.
+        (R8Half(..), R8(4 | 5)) | (R8(4 | 5), R8Half(..)) => {
+            bad("H and L become IXH/IXL under an index prefix, so this pair has no encoding")
+        }
+        (R8Half(px, d), R8(s)) if *s != 6 => ok(&[*px, 0x40 | d << 3 | s]),
+        (R8(d), R8Half(px, s)) if *d != 6 => ok(&[*px, 0x40 | d << 3 | s]),
+        (R8Half(p1, d), R8Half(p2, s)) if p1 == p2 => ok(&[*p1, 0x40 | d << 3 | s]),
+        (R8Half(..), R8Half(..)) => bad("cannot mix IX and IY halves in one instruction"),
+
+        (R8(d), Imm(v)) => ok(&[0x06 | d << 3, imm8(*v)?]),
+        (R8Half(px, d), Imm(v)) => ok(&[*px, 0x06 | d << 3, imm8(*v)?]),
+
+        (R8(d), MemR16(Reg16::Hl)) => ok(&[0x46 | d << 3]),
+        (MemR16(Reg16::Hl), R8(s)) => ok(&[0x70 | s]),
+        (MemR16(Reg16::Hl), Imm(v)) => ok(&[0x36, imm8(*v)?]),
+
+        (R8(d), MemIdx(px, e)) => ok(&[*px, 0x46 | d << 3, disp(*e)?]),
+        (MemIdx(px, e), R8(s)) => ok(&[*px, 0x70 | s, disp(*e)?]),
+        (MemIdx(px, e), Imm(v)) => ok(&[*px, 0x36, disp(*e)?, imm8(*v)?]),
+
+        // Accumulator and memory.
+        (R8(7), MemR16(Reg16::Bc)) => ok(&[0x0A]),
+        (R8(7), MemR16(Reg16::De)) => ok(&[0x1A]),
+        (MemR16(Reg16::Bc), R8(7)) => ok(&[0x02]),
+        (MemR16(Reg16::De), R8(7)) => ok(&[0x12]),
+        (R8(7), Mem(v)) => {
+            let nn = imm16(*v)?;
+            ok(&[0x3A, nn as u8, (nn >> 8) as u8])
+        }
+        (Mem(v), R8(7)) => {
+            let nn = imm16(*v)?;
+            ok(&[0x32, nn as u8, (nn >> 8) as u8])
+        }
+
+        // The interrupt and refresh registers.
+        (R8(7), I) => ok(&[0xED, 0x57]),
+        (R8(7), R) => ok(&[0xED, 0x5F]),
+        (I, R8(7)) => ok(&[0xED, 0x47]),
+        (R, R8(7)) => ok(&[0xED, 0x4F]),
+
+        // 16-bit.
+        (R16(Reg16::Sp), R16(r)) if matches!(r, Reg16::Hl | Reg16::Ix | Reg16::Iy) => {
+            // `Op::None` is in scope here, so these must not be `match`ed on.
+            if let Some(px) = r.prefix() {
+                ok(&[px, 0xF9])
+            } else {
+                ok(&[0xF9])
+            }
+        }
+        (R16(r), Imm(v)) => {
+            let p = r.rp().ok_or("cannot load that register pair immediately")?;
+            let nn = imm16(*v)?;
+            if let Some(px) = r.prefix() {
+                ok(&[px, 0x01 | p << 4, nn as u8, (nn >> 8) as u8])
+            } else {
+                ok(&[0x01 | p << 4, nn as u8, (nn >> 8) as u8])
+            }
+        }
+        (R16(r), Mem(v)) => {
+            let nn = imm16(*v)?;
+            let (lo, hi) = (nn as u8, (nn >> 8) as u8);
+            match r {
+                // The short forms are canonical; ED 6B also encodes LD HL,(nn).
+                Reg16::Hl => ok(&[0x2A, lo, hi]),
+                Reg16::Ix => ok(&[0xDD, 0x2A, lo, hi]),
+                Reg16::Iy => ok(&[0xFD, 0x2A, lo, hi]),
+                _ => {
+                    let p = r.rp().ok_or("cannot load that register pair")?;
+                    ok(&[0xED, 0x4B | p << 4, lo, hi])
+                }
+            }
+        }
+        (Mem(v), R16(r)) => {
+            let nn = imm16(*v)?;
+            let (lo, hi) = (nn as u8, (nn >> 8) as u8);
+            match r {
+                Reg16::Hl => ok(&[0x22, lo, hi]),
+                Reg16::Ix => ok(&[0xDD, 0x22, lo, hi]),
+                Reg16::Iy => ok(&[0xFD, 0x22, lo, hi]),
+                _ => {
+                    let p = r.rp().ok_or("cannot store that register pair")?;
+                    ok(&[0xED, 0x43 | p << 4, lo, hi])
+                }
+            }
+        }
+        _ => bad("no LD form takes those operands"),
+    }
+}
+
+fn alu(m: &str, a: &Op, b: &Op) -> EncResult {
+    let y = ALU.iter().position(|&n| n == m).unwrap() as u8;
+
+    // 16-bit arithmetic first: ADD HL,rr / ADC HL,rr / SBC HL,rr.
+    if let (Op::R16(dst), Op::R16(src)) = (a, b) {
+        let p = src.rp().ok_or("bad register pair")?;
+        return match (m, dst) {
+            ("ADD", Reg16::Hl) if src.prefix().is_none() => ok(&[0x09 | p << 4]),
+            ("ADD", Reg16::Ix) | ("ADD", Reg16::Iy) => {
+                // IX can only add itself, never the other index register.
+                if src.prefix().is_some() && src != dst {
+                    return bad("cannot add IX and IY together");
+                }
+                // ...and never HL, which shares HL's `rp` index and would other-
+                // wise encode as ADD IX,IX.
+                if matches!(src, Reg16::Hl) {
+                    return bad("an index register can only add BC, DE, SP or itself");
+                }
+                ok(&[dst.prefix().unwrap(), 0x09 | p << 4])
+            }
+            // Same trap in the other direction: Ix and Iy both report rp == 2, so
+            // without this guard ADC HL,IX assembles as ADC HL,HL.
+            ("ADC", Reg16::Hl) if src.prefix().is_none() => ok(&[0xED, 0x4A | p << 4]),
+            ("SBC", Reg16::Hl) if src.prefix().is_none() => ok(&[0xED, 0x42 | p << 4]),
+            _ => bad(format!("no 16-bit {m} takes those registers")),
+        };
+    }
+
+    // 8-bit: the accumulator is implicit, so `ADD A,B` and `ADD B` are the same.
+    let src = match (a, b) {
+        (Op::R8(7), other) if !matches!(other, Op::None) => other,
+        (other, Op::None) => other,
+        _ => return bad(format!("{m} takes A,src or src")),
+    };
+    match src {
+        Op::R8(r) => ok(&[0x80 | y << 3 | r]),
+        Op::R8Half(px, r) => ok(&[*px, 0x80 | y << 3 | r]),
+        Op::MemR16(Reg16::Hl) => ok(&[0x86 | y << 3]),
+        Op::MemIdx(px, e) => ok(&[*px, 0x86 | y << 3, disp(*e)?]),
+        Op::Imm(v) => ok(&[0xC6 | y << 3, imm8(*v)?]),
+        _ => bad(format!("{m} cannot take that operand")),
+    }
+}
+
+fn inc_dec(m: &str, a: &Op) -> EncResult {
+    let (r8, r16) = if m == "INC" { (0x04, 0x03) } else { (0x05, 0x0B) };
+    match a {
+        Op::R8(r) => ok(&[r8 | r << 3]),
+        Op::R8Half(px, r) => ok(&[*px, r8 | r << 3]),
+        Op::MemR16(Reg16::Hl) => ok(&[r8 | 6 << 3]),
+        Op::MemIdx(px, e) => ok(&[*px, r8 | 6 << 3, disp(*e)?]),
+        Op::R16(r) => {
+            let p = r.rp().ok_or("bad register pair")?;
+            match r.prefix() {
+                Some(px) => ok(&[px, r16 | p << 4]),
+                None => ok(&[r16 | p << 4]),
+            }
+        }
+        _ => bad(format!("{m} cannot take that operand")),
+    }
+}
+
+/// Encode a `CB`-prefixed operation. `copy` carries the undocumented
+/// register-copy target for the indexed forms.
+fn cb(base: u8, target: &Op, copy: &Op) -> EncResult {
+    match target {
+        Op::R8(r) => ok(&[0xCB, base | r]),
+        Op::MemR16(Reg16::Hl) => ok(&[0xCB, base | 6]),
+        Op::MemIdx(px, e) => {
+            // The displacement comes between the prefix and the opcode.
+            let z = match copy {
+                Op::R8(r) if *r != 6 => *r,
+                _ => 6,
+            };
+            ok(&[*px, 0xCB, disp(*e)?, base | z])
+        }
+        _ => bad("that operand cannot be rotated or bit-tested"),
+    }
+}
+
+/// Render bytes the way the disassembler does, for listings.
+pub fn hex8(v: u8) -> String {
+    if v >= 0xA0 {
+        format!("0{v:02X}h")
+    } else {
+        format!("{v:02X}h")
+    }
+}
+
+pub fn hex16(v: u16) -> String {
+    if v >= 0xA000 {
+        format!("0{v:04X}h")
+    } else {
+        format!("{v:04X}h")
+    }
+}
+
+impl Op {
+    pub fn describe(&self) -> String {
+        match self {
+            Op::None => "nothing".to_string(),
+            Op::R8(i) => R8_NAMES[*i as usize].to_string(),
+            Op::R8Half(px, i) => format!(
+                "{}{}",
+                if *px == 0xDD { "IX" } else { "IY" },
+                if *i == 4 { "H" } else { "L" }
+            ),
+            Op::R16(r) => format!("{r:?}").to_uppercase(),
+            Op::Cond(c) => COND[*c as usize].to_string(),
+            Op::Imm(v) => format!("{}", v.0),
+            Op::Mem(v) => format!("({})", v.0),
+            Op::MemR16(r) => format!("({})", format!("{r:?}").to_uppercase()),
+            Op::MemIdx(px, d) => format!(
+                "({}{:+})",
+                if *px == 0xDD { "IX" } else { "IY" },
+                d.0
+            ),
+            Op::PortC => "(C)".to_string(),
+            Op::PortN(v) => format!("({})", v.0),
+            Op::I => "I".to_string(),
+            Op::R => "R".to_string(),
+        }
+    }
+}

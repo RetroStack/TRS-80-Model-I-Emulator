@@ -1,0 +1,355 @@
+//! What a tape actually carries: BASIC programs and SYSTEM (machine-language) files.
+//!
+//! # These layouts are read off the ROM, and they contradict the documentation
+//!
+//! Every description of the cassette format in this project's research corpus — and
+//! most of what is written about it elsewhere — claims a BASIC tape has a second
+//! leader, a second sync byte, 256-byte data blocks and an XOR checksum per block.
+//! **None of those four things exist.** `CSAVE` at `2BF5h` is:
+//!
+//! ```text
+//! CALL 0284h            ; motor on, 255 zero bytes, sync A5h
+//! LD A,0D3h / CALL 0264h / CALL 0261h     ; D3 once, then twice more
+//! LD A,(DE) / CALL 0264h                  ; exactly ONE filename byte
+//! LD HL,(40A4h) / ... / LD HL,(40F9h)     ; TXTTAB .. VARTAB-1, verbatim
+//! CALL 01F8h            ; motor off
+//! ```
+//!
+//! and that is the whole format. The end of the program is found by `CLOAD` counting
+//! three consecutive `00h` bytes, which is exactly what the in-memory image ends with
+//! (the last line's terminator plus the null next-line pointer).
+//!
+//! SYSTEM tapes are a different format again, and the corpus is wrong about that too:
+//! the header marker is `55h` (not `00 00 00`), the filename is **six** bytes (not
+//! one), records are `3Ch`/`78h` (not `01h`/`02h`), and the checksum is an 8-bit
+//! **additive** sum (not XOR). The `01h`/`02h`/XOR description belongs to the disk
+//! `/CMD` format and appears to have been carried across by analogy.
+
+use crate::{LEADER_BYTE, LEADER_LEN, SYNC_BYTE};
+use alloc::vec::Vec;
+
+/// Marks a tokenised BASIC program. Written three times.
+pub const BASIC_MARKER: u8 = 0xD3;
+/// Marks a SYSTEM (machine-language) file. Written once.
+pub const SYSTEM_MARKER: u8 = 0x55;
+/// A SYSTEM data record.
+pub const REC_DATA: u8 = 0x3C;
+/// A SYSTEM transfer-address record, which ends the file.
+pub const REC_ENTRY: u8 = 0x78;
+/// SYSTEM filenames are exactly this long, space-padded (`02D8h: LD B,06h`).
+pub const SYSTEM_NAME_LEN: usize = 6;
+
+/// One SYSTEM data record: bytes to be loaded at an address.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SystemRecord {
+    pub addr: u16,
+    pub data: Vec<u8>,
+    /// The checksum byte as it was found on the tape.
+    ///
+    /// Kept rather than checked and discarded, because the ROM does not stop on a bad
+    /// one — it prints `C` and carries on loading (`02CEh`). So a corrupt tape loads
+    /// to the end and only misbehaves later, and the difference is invisible unless
+    /// something compares this against [`system_checksum`].
+    pub checksum: u8,
+}
+
+impl SystemRecord {
+    /// Whether the tape's own checksum agrees with the data next to it.
+    pub fn checksum_ok(&self) -> bool {
+        system_checksum(self.addr, &self.data) == self.checksum
+    }
+}
+
+/// A parsed tape.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum TapeFile {
+    /// A tokenised BASIC program, as `CSAVE` writes it.
+    Basic {
+        /// The single filename character. `CSAVE ""` is an error on a real machine,
+        /// so this is always present on a genuine tape.
+        name: u8,
+        payload: Vec<u8>,
+    },
+    /// A machine-language file, as `SYSTEM` loads it.
+    System {
+        name: [u8; SYSTEM_NAME_LEN],
+        records: Vec<SystemRecord>,
+        /// The transfer address. Absent if the tape was truncated before its `78h`
+        /// record — which a real machine would simply wait forever for.
+        entry: Option<u16>,
+    },
+    /// Recognisable as a tape (leader and sync found) but not a format we know.
+    Unknown(Vec<u8>),
+}
+
+/// Build the leader and sync that open every tape.
+fn leader(out: &mut Vec<u8>) {
+    out.extend(core::iter::repeat_n(LEADER_BYTE, LEADER_LEN));
+    out.push(SYNC_BYTE);
+}
+
+/// Put the leader back on a decoded byte stream.
+///
+/// Decoding starts at the sync byte, because that is where the ROM's own bit-aligned
+/// search starts and there is nothing before it worth recovering — the leader is 2,040
+/// identical pulses. But a *file* written without one is unloadable: a real deck needs
+/// those four seconds to come up to speed, and the emulated one is faithful about it.
+/// So anything turning a decoded stream back into a file has to restore it, and this
+/// is the one place that knows how.
+pub fn with_leader(bytes: &[u8]) -> Vec<u8> {
+    if bytes.first() != Some(&SYNC_BYTE) {
+        return bytes.to_vec();
+    }
+    let mut out = Vec::with_capacity(LEADER_LEN + bytes.len());
+    out.extend(core::iter::repeat_n(LEADER_BYTE, LEADER_LEN));
+    out.extend_from_slice(bytes);
+    out
+}
+
+/// Frame a tokenised BASIC program as a complete tape byte stream.
+///
+/// `payload` is the raw `[TXTTAB, VARTAB)` image, which already ends in the three
+/// zero bytes `CLOAD` looks for; if it does not, they are added, because a program
+/// without them makes the loader run off the end of the tape.
+pub fn basic_tape(name: u8, payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(LEADER_LEN + payload.len() + 8);
+    leader(&mut out);
+    out.extend_from_slice(&[BASIC_MARKER; 3]);
+    out.push(name);
+    out.extend_from_slice(payload);
+    let zeros = payload.iter().rev().take_while(|&&b| b == 0).count();
+    out.extend(core::iter::repeat_n(0u8, 3usize.saturating_sub(zeros)));
+    out
+}
+
+/// Frame machine code as a SYSTEM tape.
+///
+/// Segments are split into records of at most 256 bytes. The length byte counts
+/// **data bytes only** — the ROM loads it into `B` at `02F8h` *before* reading the
+/// two address bytes, so a length of 0 means 256. (Documentation claiming the length
+/// includes the address is describing the disk `/CMD` record, which is a different
+/// format.)
+pub fn system_tape(name: &[u8], segments: &[(u16, Vec<u8>)], entry: u16) -> Vec<u8> {
+    let mut out = Vec::new();
+    leader(&mut out);
+    out.push(SYSTEM_MARKER);
+    let mut padded = [b' '; SYSTEM_NAME_LEN];
+    for (i, &c) in name.iter().take(SYSTEM_NAME_LEN).enumerate() {
+        padded[i] = c;
+    }
+    out.extend_from_slice(&padded);
+
+    for (base, bytes) in segments {
+        for (i, chunk) in bytes.chunks(256).enumerate() {
+            let addr = base.wrapping_add((i * 256) as u16);
+            let [lo, hi] = addr.to_le_bytes();
+            out.push(REC_DATA);
+            out.push(chunk.len() as u8); // 256 wraps to 0, which is what the ROM wants
+            out.push(lo);
+            out.push(hi);
+            // Additive, seeded with the two address bytes.
+            let mut sum = lo.wrapping_add(hi);
+            for &b in chunk {
+                out.push(b);
+                sum = sum.wrapping_add(b);
+            }
+            out.push(sum);
+        }
+    }
+
+    out.push(REC_ENTRY);
+    out.extend_from_slice(&entry.to_le_bytes());
+    out
+}
+
+/// Parse a tape byte stream, with or without its leader.
+///
+/// Accepts a stream that starts at the sync byte (which is what a pulse decode
+/// returns) as well as a complete file.
+pub fn parse_tape(bytes: &[u8]) -> Option<TapeFile> {
+    let body = match bytes.iter().position(|&b| b == SYNC_BYTE) {
+        Some(i) => &bytes[i + 1..],
+        None => bytes,
+    };
+
+    // The ROM requires all three D3 bytes and restarts its count on any mismatch.
+    if body.len() >= 4 && body[..3] == [BASIC_MARKER; 3] {
+        return Some(TapeFile::Basic {
+            name: body[3],
+            payload: body[4..].to_vec(),
+        });
+    }
+
+    if body.first() == Some(&SYSTEM_MARKER) && body.len() > SYSTEM_NAME_LEN {
+        let mut name = [b' '; SYSTEM_NAME_LEN];
+        name.copy_from_slice(&body[1..1 + SYSTEM_NAME_LEN]);
+        let mut records = Vec::new();
+        let mut entry = None;
+        let mut i = 1 + SYSTEM_NAME_LEN;
+        while i < body.len() {
+            match body[i] {
+                REC_DATA => {
+                    if i + 4 > body.len() {
+                        break;
+                    }
+                    let len = if body[i + 1] == 0 { 256 } else { body[i + 1] as usize };
+                    let addr = u16::from_le_bytes([body[i + 2], body[i + 3]]);
+                    let start = i + 4;
+                    if start + len + 1 > body.len() {
+                        break;
+                    }
+                    records.push(SystemRecord {
+                        addr,
+                        data: body[start..start + len].to_vec(),
+                        checksum: body[start + len],
+                    });
+                    i = start + len + 1;
+                }
+                REC_ENTRY => {
+                    if i + 3 > body.len() {
+                        break;
+                    }
+                    entry = Some(u16::from_le_bytes([body[i + 1], body[i + 2]]));
+                    break;
+                }
+                // The ROM skips anything it does not recognise and keeps reading.
+                _ => i += 1,
+            }
+        }
+        return Some(TapeFile::System {
+            name,
+            records,
+            entry,
+        });
+    }
+
+    (!body.is_empty()).then(|| TapeFile::Unknown(body.to_vec()))
+}
+
+/// The checksum a SYSTEM record should carry: an 8-bit additive sum over the two
+/// address bytes and the data.
+pub fn system_checksum(addr: u16, data: &[u8]) -> u8 {
+    let [lo, hi] = addr.to_le_bytes();
+    data.iter()
+        .fold(lo.wrapping_add(hi), |a, &b| a.wrapping_add(b))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+
+    #[test]
+    fn a_basic_tape_has_no_second_leader_no_blocks_and_no_checksum() {
+        let payload = vec![0x1E, 0x42, 0x0A, 0x00, 0x93, 0x00, 0x00, 0x00];
+        let tape = basic_tape(b'P', &payload);
+
+        assert_eq!(&tape[..LEADER_LEN], &vec![0u8; LEADER_LEN][..]);
+        assert_eq!(tape[LEADER_LEN], SYNC_BYTE);
+        assert_eq!(&tape[LEADER_LEN + 1..LEADER_LEN + 4], &[0xD3, 0xD3, 0xD3]);
+        assert_eq!(tape[LEADER_LEN + 4], b'P', "exactly one filename byte");
+        // Everything after that is the program image, verbatim, to the end.
+        assert_eq!(&tape[LEADER_LEN + 5..], &payload[..]);
+        assert_eq!(tape.len(), LEADER_LEN + 5 + payload.len());
+    }
+
+    #[test]
+    fn the_leader_is_255_bytes_not_256() {
+        // `0284h` is `LD B,0FFh / XOR A / CALL 0264h / DJNZ`.
+        assert_eq!(LEADER_LEN, 255);
+    }
+
+    #[test]
+    fn a_program_missing_its_terminator_gets_one() {
+        let tape = basic_tape(b'A', &[0x11, 0x22]);
+        assert_eq!(&tape[tape.len() - 3..], &[0, 0, 0]);
+    }
+
+    #[test]
+    fn a_basic_tape_round_trips() {
+        let payload = vec![0x1E, 0x42, 0x0A, 0x00, 0x93, 0x00, 0x00, 0x00];
+        let tape = basic_tape(b'Z', &payload);
+        match parse_tape(&tape).unwrap() {
+            TapeFile::Basic { name, payload: p } => {
+                assert_eq!(name, b'Z');
+                assert_eq!(p, payload);
+            }
+            other => panic!("parsed as {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_system_tape_uses_55_3c_78_and_an_additive_checksum() {
+        let code = vec![0x21, 0x00, 0x3C, 0x36, 0x41, 0xC9];
+        let tape = system_tape(b"DEMO", &[(0x7D00, code.clone())], 0x7D00);
+        let body = &tape[LEADER_LEN + 1..];
+
+        assert_eq!(body[0], 0x55, "header marker, not 00 00 00");
+        assert_eq!(&body[1..7], b"DEMO  ", "six bytes, space padded");
+        assert_eq!(body[7], 0x3C, "data record, not 01h");
+        assert_eq!(body[8], 6, "length counts data bytes only");
+        assert_eq!(&body[9..11], &[0x00, 0x7D]);
+        assert_eq!(&body[11..17], &code[..]);
+        // 00 + 7D + 21 + 00 + 3C + 36 + 41 + C9, additive, not XOR.
+        assert_eq!(body[17], system_checksum(0x7D00, &code));
+        assert_ne!(
+            body[17],
+            code.iter().fold(0u8, |a, &b| a ^ b) ^ 0x7D,
+            "an XOR checksum would differ"
+        );
+        assert_eq!(body[18], 0x78, "transfer record");
+        assert_eq!(&body[19..21], &[0x00, 0x7D]);
+    }
+
+    #[test]
+    fn a_full_256_byte_record_has_a_zero_length_byte() {
+        let big: Vec<u8> = (0..=255u8).collect();
+        let tape = system_tape(b"BIG", &[(0x4000, big.clone())], 0x4000);
+        let body = &tape[LEADER_LEN + 1..];
+        assert_eq!(body[7], 0x3C);
+        assert_eq!(body[8], 0, "256 wraps to 0, which is what the ROM's DJNZ wants");
+        match parse_tape(&tape).unwrap() {
+            TapeFile::System { records, .. } => assert_eq!(records[0].data, big),
+            other => panic!("parsed as {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_multi_record_system_tape_round_trips() {
+        let a: Vec<u8> = (0..200u8).collect();
+        let b: Vec<u8> = (0..300u32).map(|i| i as u8).collect();
+        let tape = system_tape(b"TWOSEG", &[(0x7000, a.clone()), (0x8000, b.clone())], 0x7010);
+        match parse_tape(&tape).unwrap() {
+            TapeFile::System {
+                name,
+                records,
+                entry,
+            } => {
+                assert_eq!(&name, b"TWOSEG");
+                assert_eq!(entry, Some(0x7010));
+                assert_eq!(records.len(), 3, "300 bytes splits into two records");
+                assert_eq!(records[0].addr, 0x7000);
+                assert_eq!(records[0].data, a);
+                assert_eq!(records[1].addr, 0x8000);
+                assert_eq!(records[2].addr, 0x8100);
+                let mut joined = records[1].data.clone();
+                joined.extend_from_slice(&records[2].data);
+                assert_eq!(joined, b);
+            }
+            other => panic!("parsed as {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_truncated_tape_parses_to_what_it_has() {
+        let tape = system_tape(b"CUT", &[(0x4000, vec![1, 2, 3])], 0x4000);
+        let short = &tape[..tape.len() - 3]; // lose the transfer record
+        match parse_tape(short).unwrap() {
+            TapeFile::System { records, entry, .. } => {
+                assert_eq!(records.len(), 1);
+                assert_eq!(entry, None, "no transfer address; a real machine would wait");
+            }
+            other => panic!("parsed as {other:?}"),
+        }
+    }
+}

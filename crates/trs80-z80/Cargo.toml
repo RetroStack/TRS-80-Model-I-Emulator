@@ -1,0 +1,21 @@
+[package]
+name = "trs80-z80"
+description = "Cycle-counted Zilog Z80 CPU emulation, including undocumented opcodes and flags"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { workspace = true, optional = true }
+
+[features]
+default = []
+serde = ["dep:serde"]
+
+[dev-dependencies]
+# workspace = true, not a fresh declaration: the workspace entry sets
+# default-features = false to keep the no_std configuration honest, and a local
+# copy silently opts back into serde/std.
+serde = { workspace = true }
+serde_json = { workspace = true }

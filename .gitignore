@@ -1,0 +1,17 @@
+/target
+**/*.rs.bk
+.DS_Store
+
+# Z80 conformance fixtures are large (~100 MB) and are downloaded on demand.
+/tests/fixtures/z80-single-step/
+/tests/fixtures/zexall.com
+/tests/fixtures/zexdoc.com
+
+# The prebuilt binary. Per-platform, fetched by scripts/install-binary.* or copied
+# from target/release; never checked in.
+/bin/trs80
+/bin/trs80.exe
+
+# Claude Code's per-machine settings: which MCP servers this checkout enables.
+# Local to whoever cloned it, never shared.
+.claude/settings.local.json

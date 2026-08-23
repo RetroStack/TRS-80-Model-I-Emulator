@@ -1,0 +1,829 @@
+//! The system bus: memory map, Expansion Interface latches and port `FF`.
+//!
+//! # Memory map
+//!
+//! | range | contents |
+//! |---|---|
+//! | `0000–2FFF` | Level II ROM, 12K. Writes are ignored, not faulted. |
+//! | `3000–37DF` | unmapped |
+//! | `37E0–37EF` | Expansion Interface latches |
+//! | `3800–3BFF` | key matrix, read-only, mirrored every 256 bytes |
+//! | `3C00–3FFF` | video RAM |
+//! | `4000–…`    | RAM, as configured |
+//!
+//! Anything unmapped — the `3000` hole, addresses above the installed RAM, the EI
+//! latches when no Expansion Interface is fitted, and every undecoded Z80 port —
+//! reads as `FF`, because nothing drives the bus and the lines float high.
+//!
+//! That is not a cosmetic detail. The ROM's own boot probe at `0696` is
+//! `LD A,(37ECh) / INC A / CP 02h / JP C,no_disk`: `FF` increments to `00`, the
+//! comparison sets carry, and the machine goes to cassette BASIC. Return `00` there
+//! instead and the ROM tries to boot a floppy that isn't there.
+
+use crate::cassette::Cassette;
+use crate::config::{CharGenJumper, MachineConfig, PrinterConfig, RamFill, Roms};
+use crate::keyboard::{Keyboard, KEYBOARD_BASE, KEYBOARD_END};
+use crate::video::{Video, VRAM_BASE, VRAM_LEN};
+use alloc::collections::VecDeque;
+use alloc::vec;
+use alloc::vec::Vec;
+use serde::{Deserialize, Serialize};
+use trs80_z80::Bus;
+
+pub const ROM_END: u16 = 0x2FFF;
+pub const EI_BASE: u16 = 0x37E0;
+pub const EI_END: u16 = 0x37EF;
+pub const RAM_BASE: u16 = 0x4000;
+
+/// What an undriven bus reads as.
+pub const FLOATING: u8 = 0xFF;
+
+/// Port `FF` bit assignments.
+pub mod port_ff {
+    /// Write: 32 double-width columns. The board takes this from the latch's *inverted*
+    /// output, so the `MODESEL` line it drives is low here and high in 64-column mode.
+    /// Read: bit 6 buffers `MODESEL` straight back onto the bus, so a set bit here
+    /// reads back as a clear bit 6.
+    pub const WIDE: u8 = 0x08;
+    /// Cassette motor relay.
+    pub const MOTOR: u8 = 0x04;
+    /// The two-bit cassette output level.
+    pub const CAS_LEVEL: u8 = 0x03;
+    /// Write: the D input of the Japanese machine's character-generator flip-flop.
+    /// Not part of the four-bit latch below — a separate 74LS74 on the same strobe.
+    pub const CHARGEN: u8 = 0x80;
+    /// Read: `MODESEL`, the mode-select line, buffered back onto the bus.
+    pub const MODESEL_IN: u8 = 0x40;
+    /// Read: the Expansion Interface, inverted — a clear bit means one is fitted.
+    pub const EI_IN: u8 = 0x20;
+    /// Read: the cassette input flip-flop.
+    pub const CASSETTE_IN: u8 = 0x80;
+}
+
+/// The `37E0` interrupt latch.
+pub mod irq_latch {
+    /// Floppy controller operation complete.
+    pub const FDC: u8 = 0x80;
+    /// Real-time clock heartbeat.
+    pub const RTC: u8 = 0x40;
+}
+
+/// Something the machine did that a front-end may want to know about.
+///
+/// Video is deliberately *not* in here: it is a kilobyte with a version counter, and
+/// consumers pull it. These are the rare, stream-shaped outputs.
+/// Cassette *levels* are deliberately absent. They change tens of thousands of times
+/// a second when a game uses the DAC as a speaker, which would evict everything else
+/// from this ring within milliseconds; they go to the lossless
+/// [`OutLog`](crate::cassette::OutLog) instead. Motor and unit changes stay, because
+/// they are rare and a front-end wants to show them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum MachineEvent {
+    PrinterByte(u8),
+    CassetteMotor {
+        cycle: u64,
+        on: bool,
+    },
+    CassetteUnit(u8),
+    DiskSelect(u8),
+    /// Port `FF` bit 3 changed the display width.
+    WidthChanged {
+        wide: bool,
+    },
+    /// Port `FF` bit 7 selected the other character generator. Only a machine with two
+    /// fitted and the switch enabled ever emits this.
+    CharGenChanged {
+        alt: bool,
+    },
+    /// An `OUT` to a port nothing answers. Useful when debugging software that
+    /// expects a Model III.
+    UnknownPortWrite {
+        port: u16,
+        value: u8,
+    },
+}
+
+/// Expansion Interface state.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
+pub struct Ei {
+    /// Pending interrupt sources; also what `37E0` reads back.
+    pub irq_latch: u8,
+    /// The 74LS175 drive-select latch, bits 0–3.
+    pub drive_select: u8,
+    /// Cassette unit 1 or 2, from `37E4` bit 0.
+    pub cassette_unit: u8,
+    /// The Z29 one-shot keeps the drive motor running for ~3 s after any `37E0`
+    /// write; this is the cycle it would stop.
+    pub motor_until: u64,
+}
+
+/// Everything the CPU can reach.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hardware {
+    #[serde(skip, default = "empty_rom")]
+    rom: Vec<u8>,
+    ram: Vec<u8>,
+    ram_top: u16,
+    pub video: Video,
+    pub keyboard: Keyboard,
+    pub cassette: Cassette,
+    pub ei: Option<Ei>,
+    /// The write-only port `FF` latch. The ROM keeps its own shadow at `403D`
+    /// because the hardware cannot be read back.
+    pub port_ff: u8,
+    pub cfg: MachineConfig,
+    pub events: VecDeque<MachineEvent>,
+    /// Set when a read or write lands in an armed watch range; the run loop checks
+    /// and clears it. Kept as a plain flag so the hot path costs one branch.
+    pub watch_hit: Option<WatchHit>,
+    pub watch: Watchpoints,
+    /// Current T-state count, mirrored here so bus writes can timestamp themselves.
+    pub cycle: u64,
+    /// Incremented whenever the ROM strobes the key matrix, which is the cheapest
+    /// signal that the machine is sitting in a keyboard-wait loop.
+    pub keyboard_polls: u64,
+}
+
+fn empty_rom() -> Vec<u8> {
+    Vec::new()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct WatchHit {
+    pub addr: u16,
+    pub write: bool,
+    pub value: u8,
+}
+
+/// Memory watch ranges for the debugger. Disarmed by default so the common case is a
+/// single boolean test per access.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub struct Watchpoints {
+    /// Whether any range is set. Checked on every bus access, so it is kept as a flag
+    /// rather than recomputed — and therefore has to be maintained, which is why the
+    /// three fields are private and every mutation goes through a method here.
+    armed: bool,
+    reads: Vec<(u16, u16)>,
+    writes: Vec<(u16, u16)>,
+}
+
+impl Watchpoints {
+    /// Watch a range for reads. Inclusive at both ends.
+    pub fn watch_read(&mut self, lo: u16, hi: u16) {
+        self.reads.push((lo, hi));
+        self.rearm();
+    }
+
+    /// Watch a range for writes. Inclusive at both ends.
+    pub fn watch_write(&mut self, lo: u16, hi: u16) {
+        self.writes.push((lo, hi));
+        self.rearm();
+    }
+
+    pub fn clear(&mut self) {
+        self.reads.clear();
+        self.writes.clear();
+        self.rearm();
+    }
+
+    pub fn is_empty(&self) -> bool {
+        !self.armed
+    }
+
+    /// Every watched range, reads first, each with whether it watches writes.
+    pub fn list(&self) -> Vec<(u16, u16, bool)> {
+        let r = self.reads.iter().map(|&(lo, hi)| (lo, hi, false));
+        let w = self.writes.iter().map(|&(lo, hi)| (lo, hi, true));
+        r.chain(w).collect()
+    }
+
+    #[inline]
+    pub(crate) fn armed(&self) -> bool {
+        self.armed
+    }
+
+    fn rearm(&mut self) {
+        self.armed = !self.reads.is_empty() || !self.writes.is_empty();
+    }
+
+    #[inline]
+    fn hits(ranges: &[(u16, u16)], addr: u16) -> bool {
+        ranges.iter().any(|&(lo, hi)| addr >= lo && addr <= hi)
+    }
+}
+
+impl Hardware {
+    pub fn new(cfg: MachineConfig, roms: &Roms) -> Self {
+        let mut ram = vec![0u8; cfg.ram.bytes()];
+        fill_ram(&mut ram, cfg.ram_fill);
+        Hardware {
+            rom: roms.system.clone(),
+            ram,
+            ram_top: cfg.ram.top(),
+            video: Video::new(cfg.video, cfg.lowercase_mod),
+            keyboard: Keyboard::new(),
+            cassette: Cassette::default(),
+            ei: cfg.ei.map(|_| Ei::default()),
+            port_ff: 0,
+            events: VecDeque::new(),
+            watch_hit: None,
+            watch: Watchpoints::default(),
+            cycle: 0,
+            keyboard_polls: 0,
+            cfg,
+        }
+    }
+
+    /// Restore the ROM image after a snapshot load. ROM is not part of a snapshot —
+    /// it is identical for every machine with the same configuration, and carrying
+    /// 12K in every checkpoint would make the agent's save/restore loop pointlessly
+    /// expensive.
+    pub fn attach_rom(&mut self, roms: &Roms) {
+        self.rom = roms.system.clone();
+    }
+
+    pub fn ram(&self) -> &[u8] {
+        &self.ram
+    }
+
+    pub fn ram_mut(&mut self) -> &mut [u8] {
+        &mut self.ram
+    }
+
+    fn push_event(&mut self, ev: MachineEvent) {
+        // Bounded so a headless run that nobody drains cannot grow without limit.
+        const MAX: usize = 4096;
+        if self.events.len() >= MAX {
+            self.events.pop_front();
+        }
+        self.events.push_back(ev);
+    }
+
+    /// Read without any side effect: no watchpoints, no keyboard poll counting.
+    /// This is what the debugger, the disassembler and the agent's memory reads use.
+    pub fn peek(&self, addr: u16) -> u8 {
+        match addr {
+            0x0000..=ROM_END => self.rom.get(addr as usize).copied().unwrap_or(FLOATING),
+            EI_BASE..=EI_END => self.ei_read(addr),
+            KEYBOARD_BASE..=KEYBOARD_END => self.keyboard.read(addr),
+            a if a >= VRAM_BASE && (a as usize) < VRAM_BASE as usize + VRAM_LEN => {
+                self.video.read((a - VRAM_BASE) as usize)
+            }
+            a if a >= RAM_BASE && a <= self.ram_top => self.ram[(a - RAM_BASE) as usize],
+            _ => FLOATING,
+        }
+    }
+
+    /// Write without tripping watchpoints — for the debugger and the agent.
+    pub fn poke(&mut self, addr: u16, value: u8) {
+        match addr {
+            0x0000..=ROM_END => {} // ROM ignores writes; no fault, no effect
+            EI_BASE..=EI_END => self.ei_write(addr, value),
+            KEYBOARD_BASE..=KEYBOARD_END => {} // read-only
+            a if a >= VRAM_BASE && (a as usize) < VRAM_BASE as usize + VRAM_LEN => {
+                let cycle = self.cycle;
+                self.video.write((a - VRAM_BASE) as usize, value, cycle);
+            }
+            a if a >= RAM_BASE && a <= self.ram_top => self.ram[(a - RAM_BASE) as usize] = value,
+            _ => {}
+        }
+    }
+
+    fn ei_read(&self, addr: u16) -> u8 {
+        let Some(ei) = &self.ei else {
+            return FLOATING;
+        };
+        // A0/A1 are not decoded for the first three groups, so each is a four-byte
+        // alias; only the floppy controller passes them through to the chip.
+        match addr & 0xFFFC {
+            0x37E0 => ei.irq_latch,
+            0x37E4 => FLOATING, // cassette select latch is write-only
+            0x37E8 => match self.cfg.printer {
+                // 3F is the ready handshake: not busy, paper present, selected, no
+                // fault. With nothing attached the port floats and LPRINT hangs.
+                PrinterConfig::Capture => 0x3F,
+                PrinterConfig::Off => FLOATING,
+            },
+            // 37EC–37EF: the FD1771 registers. No controller fitted yet, so the bus
+            // floats and the ROM correctly concludes there is no disk.
+            _ => FLOATING,
+        }
+    }
+
+    fn ei_write(&mut self, addr: u16, value: u8) {
+        if self.ei.is_none() {
+            return;
+        }
+        match addr & 0xFFFC {
+            0x37E0 => {
+                let cycle = self.cycle;
+                let ei = self.ei.as_mut().unwrap();
+                ei.drive_select = value & 0x0F;
+                // Writing this latch is also the interrupt acknowledge, and it
+                // retriggers the ~3 second drive-motor one-shot.
+                ei.irq_latch = 0;
+                ei.motor_until = cycle + 3 * crate::CPU_HZ as u64;
+                self.push_event(MachineEvent::DiskSelect(value & 0x0F));
+            }
+            0x37E4 => {
+                let unit = value & 1;
+                let cycle = self.cycle;
+                self.ei.as_mut().unwrap().cassette_unit = unit;
+                self.cassette.set_unit(cycle, unit);
+                self.push_event(MachineEvent::CassetteUnit(unit));
+            }
+            0x37E8 if self.cfg.printer == PrinterConfig::Capture => {
+                self.push_event(MachineEvent::PrinterByte(value));
+            }
+            _ => {}
+        }
+    }
+
+    /// True while something is pulling the Z80 `INT` line low.
+    ///
+    /// The latch is level-triggered: it stays asserted until an interrupt handler
+    /// writes `37E0` to acknowledge it. Level II never enables interrupts, so on a
+    /// cassette system this simply never fires.
+    #[inline]
+    pub fn irq_asserted(&self) -> bool {
+        self.ei.as_ref().is_some_and(|ei| ei.irq_latch != 0)
+    }
+
+    pub fn raise_irq(&mut self, source: u8) {
+        if let Some(ei) = &mut self.ei {
+            ei.irq_latch |= source;
+        }
+    }
+
+    fn read_port(&mut self, port: u16) -> u8 {
+        match port as u8 {
+            0xFF => {
+                // Bit 5 reports the Expansion Interface — inverted, so 0 means
+                // present. Bits 0-4 are undriven and float high, which is why a bare
+                // machine in 64-column mode reads 7F with no tape signal.
+                let mut v = FLOATING;
+                if self.cfg.has_ei() {
+                    v &= !port_ff::EI_IN;
+                }
+                // Bit 6 is `MODESEL` buffered back onto the bus by a 74LS367 that the
+                // port-FF read decode enables. `MODESEL` is the latch's inverted bit 3,
+                // so it is high in 64-column mode and low in 32 — the schematic labels
+                // the net "0 = 32 characters/line, 1 = 64 characters/line". Read from
+                // the latch rather than `video.wide`, because the wire leaves the latch
+                // whether or not this configuration honours it for rendering.
+                if self.port_ff & port_ff::WIDE != 0 {
+                    v &= !port_ff::MODESEL_IN;
+                }
+                // Bit 7 is the cassette input flip-flop, not a live comparator level:
+                // a tape pulse sets it and any OUT to this port clears it.
+                let cycle = self.cycle;
+                if !self.cassette.sample(cycle) {
+                    v &= !port_ff::CASSETTE_IN;
+                }
+                v
+            }
+            0xE8..=0xEB if self.cfg.ei.is_some_and(|e| e.rs232) => 0x00,
+            _ => FLOATING,
+        }
+    }
+
+    fn write_port(&mut self, port: u16, value: u8) {
+        match port as u8 {
+            0xFF => {
+                let old = self.port_ff;
+                self.port_ff = value & 0x0F;
+                let cycle = self.cycle;
+
+                // Every write to this port clears the cassette input flip-flop,
+                // whether or not the value changed. The ROM depends on it: `021E` is
+                // `LD HL,0FF00h` falling into the port-FF writer, rewriting the port
+                // unchanged purely for this side effect, and the read-bit routine at
+                // `0241` calls it twice per bit. Note the deliberately different
+                // predicate from the level log below — that records changes only.
+                self.cassette.clear_latch(cycle);
+
+                if (old ^ value) & port_ff::WIDE != 0 {
+                    let wide = value & port_ff::WIDE != 0;
+                    self.video.wide = wide;
+                    self.push_event(MachineEvent::WidthChanged { wide });
+                }
+                if (old ^ value) & port_ff::MOTOR != 0 {
+                    let on = value & port_ff::MOTOR != 0;
+                    self.cassette.set_motor(cycle, on);
+                    self.push_event(MachineEvent::CassetteMotor { cycle, on });
+                }
+                if (old ^ value) & port_ff::CAS_LEVEL != 0 {
+                    self.cassette.set_level(cycle, value & port_ff::CAS_LEVEL);
+                }
+
+                // The character-generator flip-flop is a separate 74LS74 clocked by the
+                // same write strobe, not part of the four-bit latch above — which is
+                // why the edge is detected against its own state rather than against
+                // `old`, whose bit 7 was masked away.
+                if self.cfg.video.chargen == CharGenJumper::Switchable {
+                    let alt = value & port_ff::CHARGEN != 0;
+                    if alt != self.video.alt_charset {
+                        self.video.alt_charset = alt;
+                        self.push_event(MachineEvent::CharGenChanged { alt });
+                    }
+                }
+            }
+            0xE8..=0xEB if self.cfg.ei.is_some_and(|e| e.rs232) => {}
+            _ => self.push_event(MachineEvent::UnknownPortWrite { port, value }),
+        }
+    }
+}
+
+impl Bus for Hardware {
+    #[inline]
+    fn read(&mut self, addr: u16) -> u8 {
+        if (KEYBOARD_BASE..=KEYBOARD_END).contains(&addr) {
+            self.keyboard_polls += 1;
+        }
+        if self.watch.armed() && Watchpoints::hits(&self.watch.reads, addr) {
+            let value = self.peek(addr);
+            self.watch_hit = Some(WatchHit {
+                addr,
+                write: false,
+                value,
+            });
+            return value;
+        }
+        self.peek(addr)
+    }
+
+    #[inline]
+    fn write(&mut self, addr: u16, val: u8) {
+        if self.watch.armed() && Watchpoints::hits(&self.watch.writes, addr) {
+            self.watch_hit = Some(WatchHit {
+                addr,
+                write: true,
+                value: val,
+            });
+        }
+        self.poke(addr, val);
+    }
+
+    #[inline]
+    fn io_read(&mut self, port: u16) -> u8 {
+        self.read_port(port)
+    }
+
+    #[inline]
+    fn io_write(&mut self, port: u16, val: u8) {
+        self.write_port(port, val);
+    }
+}
+
+fn fill_ram(ram: &mut [u8], fill: RamFill) {
+    match fill {
+        RamFill::Zero => ram.fill(0),
+        RamFill::Pattern(b) => ram.fill(b),
+        RamFill::Random { seed } => {
+            // splitmix64: tiny, no dependencies, and seeded so a "random" power-on
+            // is still reproducible.
+            let mut s = seed;
+            for chunk in ram.chunks_mut(8) {
+                s = s.wrapping_add(0x9E37_79B9_7F4A_7C15);
+                let mut z = s;
+                z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+                z ^= z >> 31;
+                for (i, b) in chunk.iter_mut().enumerate() {
+                    *b = (z >> (i * 8)) as u8;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{EiConfig, RamSize, VideoConfig, CHAR_ROM_LEN};
+    use crate::test_support::test_roms;
+
+    fn hw(cfg: MachineConfig) -> Hardware {
+        Hardware::new(cfg, &test_roms())
+    }
+
+    #[test]
+    fn rom_is_readable_and_ignores_writes() {
+        let mut h = hw(MachineConfig::base_16k());
+        // The reset vector: DI / XOR A / JP 0674h.
+        assert_eq!(h.peek(0x0000), 0xF3);
+        assert_eq!(h.peek(0x0001), 0xAF);
+        assert_eq!(h.peek(0x0002), 0xC3);
+        h.write(0x0000, 0x00);
+        assert_eq!(h.peek(0x0000), 0xF3, "writes to ROM are silently dropped");
+    }
+
+    #[test]
+    fn rom_b_contributes_only_its_first_four_kilobytes() {
+        let h = hw(MachineConfig::base_16k());
+        // An instruction straddles the ROM A/ROM B seam: CP 2Dh, opcode at 1FFF and
+        // operand at 2000. If the split were anywhere else this would not hold.
+        assert_eq!(h.peek(0x1FFF), 0xFE);
+        assert_eq!(h.peek(0x2000), 0x2D);
+        // 3000 onwards is the unmapped hole, not more ROM.
+        assert_eq!(h.peek(0x3000), FLOATING);
+    }
+
+    #[test]
+    fn unmapped_space_floats_high() {
+        let h = hw(MachineConfig::base_16k());
+        assert_eq!(h.peek(0x3000), FLOATING);
+        assert_eq!(h.peek(0x37DF), FLOATING);
+        assert_eq!(h.peek(0x8000), FLOATING, "above the installed RAM");
+        assert_eq!(h.peek(0xFFFF), FLOATING);
+    }
+
+    #[test]
+    fn the_rom_boot_probe_concludes_there_is_no_disk() {
+        // LD A,(37ECh) / INC A / CP 02h -> carry set means "no floppy controller".
+        for cfg in [MachineConfig::base_16k(), MachineConfig::ei_48k()] {
+            let h = hw(cfg);
+            let a = h.peek(0x37EC);
+            assert_eq!(a, FLOATING);
+            assert!(a.wrapping_add(1) < 0x02, "the ROM would try to boot a disk");
+        }
+    }
+
+    #[test]
+    fn expansion_interface_latches_alias_in_fours() {
+        let mut h = hw(MachineConfig::ei_48k());
+        h.raise_irq(irq_latch::RTC);
+        for addr in 0x37E0..=0x37E3 {
+            assert_eq!(h.peek(addr), irq_latch::RTC, "{addr:#06X} is an alias");
+        }
+        // Writing any address in the group acknowledges the interrupt.
+        h.write(0x37E2, 0x01);
+        assert_eq!(h.peek(0x37E0), 0);
+        assert!(!h.irq_asserted());
+        assert_eq!(h.ei.as_ref().unwrap().drive_select, 1);
+    }
+
+    #[test]
+    fn without_an_expansion_interface_its_latches_float() {
+        let mut h = hw(MachineConfig::base_16k());
+        assert_eq!(h.peek(0x37E0), FLOATING);
+        h.write(0x37E0, 0x01);
+        assert_eq!(h.peek(0x37E0), FLOATING);
+        assert!(!h.irq_asserted());
+    }
+
+    #[test]
+    fn port_ff_reports_whether_the_expansion_interface_is_there() {
+        // Bit 5 low means present. A bare machine with no tape signal reads 7F.
+        let mut base = hw(MachineConfig::base_16k());
+        assert_eq!(base.io_read(0x00FF), 0x7F);
+        let mut ei = hw(MachineConfig::ei_48k());
+        assert_eq!(ei.io_read(0x00FF), 0x5F);
+    }
+
+    #[test]
+    fn port_ff_bit_6_reads_the_mode_select_line_back() {
+        // The buffered line is MODESEL, the latch's *inverted* bit 3, so setting bit 3
+        // for 32 columns clears bit 6 on the way back in.
+        let mut h = hw(MachineConfig::base_16k());
+        assert_eq!(h.io_read(0x00FF), 0x7F, "64 columns at power-on");
+        h.io_write(0x00FF, port_ff::WIDE);
+        assert_eq!(h.io_read(0x00FF), 0x3F, "32 columns pulls MODESEL low");
+        h.io_write(0x00FF, 0);
+        assert_eq!(h.io_read(0x00FF), 0x7F, "back to 64 columns");
+
+        // Bit 5 is independent of it.
+        let mut ei = hw(MachineConfig::ei_48k());
+        ei.io_write(0x00FF, port_ff::WIDE);
+        assert_eq!(ei.io_read(0x00FF), 0x1F);
+    }
+
+    #[test]
+    fn the_mode_select_readback_ignores_whether_rendering_honours_it() {
+        // `allow_wide` is a rendering choice. The wire still leaves the latch.
+        let mut h = hw(MachineConfig {
+            video: VideoConfig {
+                allow_wide: false,
+                ..Default::default()
+            },
+            ..MachineConfig::base_16k()
+        });
+        h.io_write(0x00FF, port_ff::WIDE);
+        assert_eq!(h.io_read(0x00FF), 0x3F);
+        assert!(h.video.wide, "the latch bit is set either way");
+    }
+
+    /// A machine with the Japanese two-generator switch fitted.
+    fn switchable() -> Hardware {
+        let cfg = MachineConfig {
+            video: VideoConfig {
+                chargen: CharGenJumper::Switchable,
+                ..Default::default()
+            },
+            ..MachineConfig::base_16k()
+        };
+        let roms = test_roms().with_alt_charset(&[0u8; CHAR_ROM_LEN]);
+        Hardware::new(cfg, &roms)
+    }
+
+    #[test]
+    fn the_character_generator_switch_follows_bit_7() {
+        let mut h = switchable();
+        assert!(!h.video.alt_charset, "generator A at power-on");
+
+        h.io_write(0x00FF, port_ff::CHARGEN);
+        assert!(h.video.alt_charset);
+        assert_eq!(
+            h.events
+                .iter()
+                .filter(|e| matches!(e, MachineEvent::CharGenChanged { alt: true }))
+                .count(),
+            1
+        );
+
+        // The flip-flop is clocked by every write, so an unrelated one holding bit 7
+        // high leaves it alone and emits nothing further.
+        h.events.clear();
+        h.io_write(0x00FF, port_ff::CHARGEN | port_ff::MOTOR);
+        assert!(h.video.alt_charset);
+        assert!(!h
+            .events
+            .iter()
+            .any(|e| matches!(e, MachineEvent::CharGenChanged { .. })));
+
+        h.io_write(0x00FF, 0);
+        assert!(!h.video.alt_charset, "bit 7 clear selects A again");
+
+        // It is a separate part from the four-bit latch, which is unchanged by it.
+        h.io_write(0x00FF, port_ff::CHARGEN);
+        assert_eq!(h.port_ff, 0, "bit 7 is not part of the 74LS175");
+    }
+
+    #[test]
+    fn a_stock_machine_has_no_character_generator_switch() {
+        // No flip-flop on the board: bit 7 is discarded, exactly as bits 4-6 are.
+        let mut h = hw(MachineConfig::base_16k());
+        h.io_write(0x00FF, port_ff::CHARGEN);
+        assert!(!h.video.alt_charset);
+        assert!(!h
+            .events
+            .iter()
+            .any(|e| matches!(e, MachineEvent::CharGenChanged { .. })));
+    }
+
+    #[test]
+    fn a_held_jumper_pins_the_generator_against_bit_7() {
+        for (jumper, alt) in [
+            (CharGenJumper::GeneratorA, false),
+            (CharGenJumper::GeneratorB, true),
+        ] {
+            let cfg = MachineConfig {
+                video: VideoConfig {
+                    chargen: jumper,
+                    ..Default::default()
+                },
+                ..MachineConfig::base_16k()
+            };
+            let roms = test_roms().with_alt_charset(&[0u8; CHAR_ROM_LEN]);
+            let mut h = Hardware::new(cfg, &roms);
+            assert_eq!(h.video.alt_charset, alt, "{jumper:?} at power-on");
+            // The set or reset input is grounded, so the clock cannot move it.
+            h.io_write(0x00FF, port_ff::CHARGEN);
+            assert_eq!(h.video.alt_charset, alt, "{jumper:?} after a write");
+            h.io_write(0x00FF, 0);
+            assert_eq!(h.video.alt_charset, alt, "{jumper:?} after a clear");
+        }
+    }
+
+    #[test]
+    fn port_ff_drives_width_motor_and_cassette() {
+        let mut h = hw(MachineConfig::base_16k());
+        h.io_write(0x00FF, port_ff::WIDE);
+        assert!(h.video.wide);
+        assert!(h
+            .events
+            .iter()
+            .any(|e| matches!(e, MachineEvent::WidthChanged { wide: true })));
+
+        h.events.clear();
+        h.io_write(0x00FF, port_ff::MOTOR);
+        assert!(!h.video.wide, "bit 3 cleared, back to 64 columns");
+        assert!(h
+            .events
+            .iter()
+            .any(|e| matches!(e, MachineEvent::CassetteMotor { on: true, .. })));
+    }
+
+    #[test]
+    fn undecoded_ports_float_high() {
+        let mut h = hw(MachineConfig::base_16k());
+        // E0-E4, F0-F3 and F8 are the Model III mapping; a Model I has nothing there.
+        for p in [0xE0u16, 0xE4, 0xF0, 0xF3, 0xF8, 0x00, 0x7F] {
+            assert_eq!(h.io_read(p), FLOATING, "port {p:#04X}");
+        }
+    }
+
+    #[test]
+    fn ram_extents_follow_the_configuration() {
+        let mut h = hw(MachineConfig::base_16k());
+        h.write(0x7FFF, 0xAA);
+        assert_eq!(h.peek(0x7FFF), 0xAA);
+        h.write(0x8000, 0xAA);
+        assert_eq!(h.peek(0x8000), FLOATING, "16K machine has nothing at 8000");
+
+        let mut big = hw(MachineConfig {
+            ram: RamSize::K48,
+            ei: Some(EiConfig::default()),
+            ..Default::default()
+        });
+        big.write(0xFFFF, 0x55);
+        assert_eq!(big.peek(0xFFFF), 0x55);
+    }
+
+    #[test]
+    fn video_writes_go_through_the_seven_bit_path() {
+        let mut h = hw(MachineConfig::base_16k());
+        h.write(0x3C00, 0x41);
+        assert_eq!(h.peek(0x3C00), 0x41, "D6 is regenerated on the way out");
+        assert_eq!(h.video.ram()[0], 0x01, "but only seven bits were stored");
+        h.write(0x3C01, 0xC1);
+        assert_eq!(
+            h.peek(0x3C01),
+            0x81,
+            "C1 loses D6 and becomes a block graphic"
+        );
+    }
+
+    #[test]
+    fn keyboard_is_mirrored_across_its_window_and_counts_polls() {
+        let mut h = hw(MachineConfig::base_16k());
+        h.keyboard.set(
+            crate::keyboard::InputSource::Human,
+            crate::keyboard::Key::A,
+            true,
+        );
+        assert_eq!(h.read(0x3801), 0x02);
+        // A8/A9 are not decoded, so the window repeats four times.
+        assert_eq!(h.read(0x3901), 0x02);
+        assert_eq!(h.read(0x3B01), 0x02);
+        assert!(h.keyboard_polls >= 3);
+        h.write(0x3801, 0xFF);
+        assert_eq!(h.read(0x3801), 0x02, "the matrix is read-only");
+    }
+
+    /// `armed` gates the check on every bus access, so it has to agree with whether
+    /// any range is set. It used to be maintained by hand — push a range, then
+    /// remember to call `rearm()` — at three separate call sites, and forgetting the
+    /// second half left a watchpoint that silently never fired.
+    #[test]
+    fn a_watchpoint_arms_itself() {
+        let mut h = hw(MachineConfig::base_16k());
+        assert!(h.watch.is_empty());
+
+        h.watch.watch_write(0x4000, 0x4001);
+        assert!(!h.watch.is_empty(), "setting a range must arm it");
+        h.write(0x4000, 0xAA);
+        assert!(h.watch_hit.is_some(), "the watch did not fire");
+
+        h.watch_hit = None;
+        h.watch.clear();
+        assert!(h.watch.is_empty(), "clearing a range must disarm it");
+        h.write(0x4000, 0xBB);
+        assert!(h.watch_hit.is_none(), "a cleared watch still fired");
+
+        // Reads and writes are separate lists, and both come back from list().
+        h.watch.watch_read(0x1234, 0x1234);
+        h.watch.watch_write(0x5678, 0x9ABC);
+        assert_eq!(
+            h.watch.list(),
+            vec![(0x1234, 0x1234, false), (0x5678, 0x9ABC, true)]
+        );
+    }
+
+    #[test]
+    fn watchpoints_report_the_access_that_tripped_them() {
+        let mut h = hw(MachineConfig::base_16k());
+        h.watch.watch_write(0x3C00, 0x3FFF);
+        h.write(0x4000, 0x11);
+        assert!(h.watch_hit.is_none());
+        h.write(0x3C05, 0x22);
+        assert_eq!(
+            h.watch_hit,
+            Some(WatchHit {
+                addr: 0x3C05,
+                write: true,
+                value: 0x22
+            })
+        );
+    }
+
+    #[test]
+    fn random_ram_fill_is_reproducible() {
+        let cfg = |seed| MachineConfig {
+            ram_fill: RamFill::Random { seed },
+            ..MachineConfig::base_16k()
+        };
+        assert_eq!(hw(cfg(7)).ram(), hw(cfg(7)).ram());
+        assert_ne!(hw(cfg(7)).ram(), hw(cfg(8)).ram());
+    }
+}

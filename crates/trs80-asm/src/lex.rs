@@ -1,0 +1,379 @@
+//! Tokens, numbers and string literals.
+//!
+//! # Both dialects at once, without having to guess
+//!
+//! EDTASM and modern assemblers differ in two places that change meaning: `$` (the
+//! current program counter, or a hex prefix) and `*` (a full-line comment in column
+//! one, or multiplication). Both resolve from context without needing to detect a
+//! dialect at all:
+//!
+//! - `$` immediately followed by hex digits is a number; a bare `$` is the PC.
+//! - `*` in column one starts a comment; anywhere else it multiplies.
+//!
+//! So a file can mix the two and still assemble to the right bytes, which is what you
+//! want when the source came half from a 1980 listing and half from a modern editor.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Tok {
+    /// A label, mnemonic, directive or register name.
+    Ident(String),
+    Num(i64),
+    Str(Vec<u8>),
+    Punct(char),
+    /// `$` used as the current program counter.
+    Here,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Spanned {
+    pub tok: Tok,
+    pub col: usize,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct LexError {
+    pub col: usize,
+    pub message: String,
+}
+
+fn err(col: usize, message: &str) -> LexError {
+    LexError {
+        col,
+        message: String::from(message),
+    }
+}
+
+fn is_ident_start(c: u8) -> bool {
+    c.is_ascii_alphabetic() || matches!(c, b'_' | b'.' | b'@' | b'?')
+}
+
+fn is_ident_body(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'@' | b'?')
+}
+
+fn digit_val(c: u8) -> Option<i64> {
+    match c {
+        b'0'..=b'9' => Some((c - b'0') as i64),
+        b'a'..=b'f' => Some((c - b'a' + 10) as i64),
+        b'A'..=b'F' => Some((c - b'A' + 10) as i64),
+        _ => None,
+    }
+}
+
+/// Tokenise one line. Comments and trailing whitespace are dropped.
+pub fn line(src: &str) -> Result<Vec<Spanned>, LexError> {
+    let b = src.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+
+    // A `*` or `;` in column one is a whole-line comment.
+    if matches!(b.first(), Some(b'*') | Some(b';')) {
+        return Ok(out);
+    }
+
+    while i < b.len() {
+        let c = b[i];
+        let col = i;
+        match c {
+            b' ' | b'\t' | b'\r' => i += 1,
+            b';' => break,
+            b'"' | b'\'' => {
+                let quote = c;
+                let mut s = Vec::new();
+                i += 1;
+                loop {
+                    match b.get(i) {
+                        None => return Err(err(col, "unterminated string")),
+                        // A doubled quote is an escaped one. Backslash is deliberately
+                        // *not* an escape: it is a printable TRS-80 character, and
+                        // eating it would silently corrupt data.
+                        Some(&q) if q == quote => {
+                            if b.get(i + 1) == Some(&quote) {
+                                s.push(quote);
+                                i += 2;
+                            } else {
+                                i += 1;
+                                break;
+                            }
+                        }
+                        Some(&ch) => {
+                            s.push(ch);
+                            i += 1;
+                        }
+                    }
+                }
+                out.push(Spanned {
+                    tok: Tok::Str(s),
+                    col,
+                });
+            }
+            b'$' => {
+                let start = i + 1;
+                let end = b[start..]
+                    .iter()
+                    .take_while(|c| c.is_ascii_hexdigit())
+                    .count()
+                    + start;
+                if end > start {
+                    let v = parse_radix(&b[start..end], 16).ok_or(err(col, "bad hex number"))?;
+                    out.push(Spanned {
+                        tok: Tok::Num(v),
+                        col,
+                    });
+                    i = end;
+                } else {
+                    out.push(Spanned { tok: Tok::Here, col });
+                    i += 1;
+                }
+            }
+            b'%' if b.get(i + 1).is_some_and(|c| matches!(c, b'0' | b'1')) => {
+                let end = i + 1 + b[i + 1..].iter().take_while(|c| matches!(c, b'0' | b'1')).count();
+                let v = parse_radix(&b[i + 1..end], 2).ok_or(err(col, "bad binary number"))?;
+                out.push(Spanned {
+                    tok: Tok::Num(v),
+                    col,
+                });
+                i = end;
+            }
+            b'&' => {
+                // BASIC-style &H / &B / &O, which is what `parse_addr` in the agent
+                // interface already accepts, so a value pasted from there works.
+                let (radix, skip) = match b.get(i + 1).map(|c| c.to_ascii_uppercase()) {
+                    Some(b'H') => (16, 2),
+                    Some(b'B') => (2, 2),
+                    Some(b'O') => (8, 2),
+                    _ => return Err(err(col, "expected &H, &B or &O")),
+                };
+                let start = i + skip;
+                let end = start
+                    + b[start..]
+                        .iter()
+                        .take_while(|&&c| digit_val(c).is_some_and(|d| d < radix))
+                        .count();
+                let v = parse_radix(&b[start..end], radix).ok_or(err(col, "bad number"))?;
+                out.push(Spanned {
+                    tok: Tok::Num(v),
+                    col,
+                });
+                i = end;
+            }
+            c if c.is_ascii_digit() => {
+                let (v, next) = number(b, i).ok_or(err(col, "bad number"))?;
+                out.push(Spanned {
+                    tok: Tok::Num(v),
+                    col,
+                });
+                i = next;
+            }
+            c if is_ident_start(c) => {
+                let mut end = i;
+                while end < b.len() && is_ident_body(b[end]) {
+                    end += 1;
+                }
+                // A `'` directly after identifier characters belongs to the
+                // identifier, so `EX AF,AF'` does not open a string and swallow the
+                // rest of the line.
+                if b.get(end) == Some(&b'\'') {
+                    end += 1;
+                }
+                out.push(Spanned {
+                    tok: Tok::Ident(String::from_utf8_lossy(&b[i..end]).into_owned()),
+                    col,
+                });
+                i = end;
+            }
+            _ => {
+                out.push(Spanned {
+                    tok: Tok::Punct(c as char),
+                    col,
+                });
+                i += 1;
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn parse_radix(digits: &[u8], radix: i64) -> Option<i64> {
+    if digits.is_empty() {
+        return None;
+    }
+    let mut v: i64 = 0;
+    for &c in digits {
+        let d = digit_val(c)?;
+        if d >= radix {
+            return None;
+        }
+        v = v.checked_mul(radix)?.checked_add(d)?;
+    }
+    Some(v)
+}
+
+/// Parse a number starting at `i`, returning its value and the index after it.
+///
+/// A number must start with a digit, which is exactly what separates `0FFh` from a
+/// label called `FFh`.
+fn number(b: &[u8], i: usize) -> Option<(i64, usize)> {
+    // Scan the maximal run of hex digits first and let a suffix decide the radix.
+    //
+    // Order matters here. Checking the `0b` prefix first would read `0B1Fh` — a
+    // perfectly ordinary hex constant that appears all over the Level II ROM — as the
+    // binary literal `0b1` followed by the stray identifier `Fh`.
+    let end = i + b[i..].iter().take_while(|c| c.is_ascii_hexdigit()).count();
+    // `0o17` and `0Q17` are the prefix form, not the octal digit 0 followed by a
+    // stray 17. Neither `o` nor `q` is a hex digit, so the run above stops after the
+    // leading zero and the suffix arm below would otherwise claim them — which it did,
+    // silently yielding 0 and leaving the digits as a separate token.
+    let octal_prefix = end == i + 1
+        && b[i] == b'0'
+        && matches!(b.get(end).map(|c| c.to_ascii_uppercase()), Some(b'O') | Some(b'Q'))
+        && b.get(end + 1).is_some_and(|c| (b'0'..=b'7').contains(c));
+    if !octal_prefix {
+        match b.get(end).map(|c| c.to_ascii_uppercase()) {
+            Some(b'H') => return parse_radix(&b[i..end], 16).map(|v| (v, end + 1)),
+            Some(b'O') | Some(b'Q') => return parse_radix(&b[i..end], 8).map(|v| (v, end + 1)),
+            _ => {}
+        }
+    }
+    // No suffix, so a `0x` / `0b` / `0o` prefix may be in play.
+    if b[i] == b'0' {
+        match b.get(i + 1).map(|c| c.to_ascii_uppercase()) {
+            Some(b'X') => {
+                let e = i + 2 + b[i + 2..].iter().take_while(|c| c.is_ascii_hexdigit()).count();
+                return parse_radix(&b[i + 2..e], 16).map(|v| (v, e));
+            }
+            Some(b'B') if b.get(i + 2).is_some_and(|c| matches!(c, b'0' | b'1')) => {
+                let e = i + 2 + b[i + 2..].iter().take_while(|c| matches!(c, b'0' | b'1')).count();
+                return parse_radix(&b[i + 2..e], 2).map(|v| (v, e));
+            }
+            Some(b'O') | Some(b'Q') => {
+                let e = i + 2 + b[i + 2..].iter().take_while(|c| (b'0'..=b'7').contains(c)).count();
+                return parse_radix(&b[i + 2..e], 8).map(|v| (v, e));
+            }
+            _ => {}
+        }
+    }
+    {
+            // No suffix: decimal, so only the leading decimal digits count.
+            let dec_end = i + b[i..].iter().take_while(|c| c.is_ascii_digit()).count();
+            // A trailing `B` means binary in some dialects, but only if the digits
+            // are all 0 or 1 — otherwise it is the start of the next token.
+            if b.get(dec_end).map(|c| c.to_ascii_uppercase()) == Some(b'B')
+                && b[i..dec_end].iter().all(|c| matches!(c, b'0' | b'1'))
+                && dec_end > i
+            {
+                return parse_radix(&b[i..dec_end], 2).map(|v| (v, dec_end + 1));
+            }
+            parse_radix(&b[i..dec_end], 10).map(|v| (v, dec_end))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+
+    fn toks(s: &str) -> Vec<Tok> {
+        line(s).unwrap().into_iter().map(|t| t.tok).collect()
+    }
+
+    #[test]
+    fn every_number_form_parses() {
+        for (src, want) in [
+            ("255", 255),
+            ("0FFh", 255),
+            ("0ffH", 255),
+            ("3C00h", 0x3C00),
+            ("0xFF", 255),
+            ("$FF", 255),
+            ("%1010", 10),
+            ("0b1010", 10),
+            ("1010b", 10),
+            ("377o", 255),
+            ("377q", 255),
+            ("&HFF", 255),
+            ("&B1010", 10),
+            ("&O377", 255),
+            // A hex constant that starts `0B` must not be read as binary — this shape
+            // appears throughout the Level II ROM's disassembly.
+            ("0B1Fh", 0x0B1F),
+            ("0B065h", 0xB065),
+            ("0BCDEh", 0xBCDE),
+            // The `0o` / `0Q` prefix forms. Neither letter is a hex digit, so the
+            // suffix arm used to claim them and yield a bare 0, leaving the digits
+            // behind as a separate token.
+            ("0o17", 15),
+            ("0O17", 15),
+            ("0q17", 15),
+            ("0Q17", 15),
+        ] {
+            assert_eq!(toks(src), vec![Tok::Num(want)], "parsing {src:?}");
+        }
+    }
+
+    /// The rule that lets both dialects coexist: `$` with hex after it is a number,
+    /// bare `$` is the program counter.
+    #[test]
+    fn dollar_is_a_number_or_the_pc_depending_on_what_follows() {
+        assert_eq!(toks("$3C00"), vec![Tok::Num(0x3C00)]);
+        assert_eq!(toks("$"), vec![Tok::Here]);
+        assert_eq!(
+            toks("$+2"),
+            vec![Tok::Here, Tok::Punct('+'), Tok::Num(2)]
+        );
+    }
+
+    /// A number must start with a digit, which is what keeps `0FFh` a number and
+    /// `FFh` a label.
+    #[test]
+    fn a_label_that_looks_like_hex_stays_a_label() {
+        assert_eq!(toks("FFh"), vec![Tok::Ident("FFh".into())]);
+        assert_eq!(toks("0FFh"), vec![Tok::Num(255)]);
+    }
+
+    #[test]
+    fn af_prime_is_one_identifier() {
+        assert_eq!(
+            toks("EX AF,AF'"),
+            vec![
+                Tok::Ident("EX".into()),
+                Tok::Ident("AF".into()),
+                Tok::Punct(','),
+                Tok::Ident("AF'".into()),
+            ],
+            "a quote after identifier characters must not open a string"
+        );
+    }
+
+    #[test]
+    fn strings_use_doubled_quotes_and_keep_backslashes() {
+        assert_eq!(toks("'IT''S'"), vec![Tok::Str(b"IT'S".to_vec())]);
+        assert_eq!(toks(r#""a\b""#), vec![Tok::Str(br"a\b".to_vec())]);
+    }
+
+    #[test]
+    fn comments_are_dropped() {
+        assert!(toks("; whole line").is_empty());
+        assert!(toks("* whole line").is_empty());
+        assert_eq!(toks("NOP ; trailing"), vec![Tok::Ident("NOP".into())]);
+        // A star that is not in column one multiplies.
+        assert_eq!(
+            toks(" DB 2*3"),
+            vec![
+                Tok::Ident("DB".into()),
+                Tok::Num(2),
+                Tok::Punct('*'),
+                Tok::Num(3)
+            ]
+        );
+    }
+
+    #[test]
+    fn local_labels_and_directives_lex_as_identifiers() {
+        assert_eq!(toks(".LOOP:")[0], Tok::Ident(".LOOP".into()));
+        assert_eq!(toks(" .END")[0], Tok::Ident(".END".into()));
+    }
+}

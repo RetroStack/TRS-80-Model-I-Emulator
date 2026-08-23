@@ -1,0 +1,671 @@
+//! The desktop front-end: a monitor, a control panel and a debugger.
+//!
+//! This crate holds no emulation. It reads the lock-free [`MachineView`] the machine
+//! thread publishes each slice and posts input back through a [`Session`] handle — the
+//! same handle an agent holds, which is what lets a person type into the window while
+//! an agent is working.
+
+pub mod keymap;
+
+use eframe::egui;
+use egui::{Color32, ColorImage, TextureHandle, TextureOptions};
+use keymap::KeyMode;
+use trs80_agent::symbols;
+use trs80_core::video::{CELL_H, SCREEN_H, SCREEN_W};
+use trs80_core::{
+    CellRect, CharGen, InputKind, InputSource, Key, Machine, MachineConfig, RamSize, Roms,
+    TypingTiming,
+};
+use trs80_host::{MachineView, Session, Speed};
+
+/// The horizontal squeeze of a real Model I dot.
+///
+/// Derived from the video timing rather than guessed: the machine draws 384 active
+/// dots inside a 112-character line and 192 active scanlines inside a 264-line frame,
+/// so the lit area covers about 57% of the width and 73% of the height of a 4:3 tube.
+/// That works out at roughly 2.28 by 2.19 units — very nearly square — which makes
+/// each dot about half as wide as it is tall. Rendering the framebuffer with square
+/// pixels would stretch everything horizontally against a photograph of the real
+/// machine.
+const PIXEL_ASPECT: f32 = 0.52;
+
+/// The visible phosphor colour. A P4 white-ish tube, warmed very slightly.
+const PHOSPHOR: Color32 = Color32::from_rgb(0xE8, 0xEC, 0xE4);
+
+pub struct App {
+    session: Session,
+    chargen: CharGen,
+    /// The images this window was started with, so "restart machine" rebuilds the
+    /// machine it was actually asked for rather than the built-in set.
+    roms: Roms,
+    texture: Option<TextureHandle>,
+    /// Screen version and generator the texture was built from, so it is only rebuilt
+    /// on a change. The generator has to be part of it: switching fonts repaints every
+    /// cell without touching video RAM, so the version alone would miss it.
+    drawn: (u64, bool),
+    key_mode: KeyMode,
+    /// Pending configuration edits, applied on "restart machine".
+    pending: MachineConfig,
+    show_debugger: bool,
+    show_settings: bool,
+    scanlines: bool,
+    green: bool,
+    status: String,
+    disasm_at: u16,
+    mem_at: u16,
+}
+
+impl App {
+    pub fn new(session: Session, roms: &Roms) -> Self {
+        let pending = session.view().config.clone();
+        App {
+            chargen: CharGen::new(roms).expect("character ROM is 1024 bytes"),
+            roms: roms.clone(),
+            session,
+            texture: None,
+            drawn: (u64::MAX, false),
+            key_mode: KeyMode::default(),
+            pending,
+            show_debugger: false,
+            show_settings: true,
+            scanlines: true,
+            green: false,
+            status: String::new(),
+            disasm_at: 0,
+            mem_at: 0x3C00,
+        }
+    }
+
+    /// Rebuild the screen texture from the published video RAM.
+    fn refresh_texture(&mut self, ctx: &egui::Context, view: &MachineView) {
+        if self.texture.is_some() && self.drawn == (view.vram_version, view.alt_charset) {
+            return;
+        }
+        self.drawn = (view.vram_version, view.alt_charset);
+
+        let fg = if self.green {
+            Color32::from_rgb(0x66, 0xFF, 0x88)
+        } else {
+            PHOSPHOR
+        };
+        let mut pixels = vec![Color32::BLACK; SCREEN_W * SCREEN_H];
+        // Render through the core so the window and the agent cannot disagree about
+        // what the screen looks like.
+        let bmp = trs80_core::render_ram(
+            &view.vram,
+            view.wide,
+            view.config.lowercase_mod,
+            &view.config.video,
+            self.chargen.select(view.alt_charset),
+            CellRect::FULL,
+        );
+        for y in 0..SCREEN_H {
+            // A faint scanline gap, which is most of what makes a photograph of the
+            // real display look the way it does.
+            let dim = self.scanlines && y % CELL_H >= CELL_H - 1;
+            for x in 0..SCREEN_W {
+                if bmp.get(x, y) {
+                    pixels[y * SCREEN_W + x] = if dim {
+                        Color32::from_rgba_premultiplied(fg.r() / 3, fg.g() / 3, fg.b() / 3, 255)
+                    } else {
+                        fg
+                    };
+                }
+            }
+        }
+        let image = ColorImage {
+            size: [SCREEN_W, SCREEN_H],
+            pixels,
+            source_size: egui::Vec2::new(SCREEN_W as f32, SCREEN_H as f32),
+        };
+        match &mut self.texture {
+            Some(t) => t.set(image, TextureOptions::NEAREST),
+            None => {
+                self.texture =
+                    Some(ctx.load_texture("trs80-screen", image, TextureOptions::NEAREST))
+            }
+        }
+    }
+
+    /// Translate this frame's input events into matrix transitions.
+    ///
+    /// Key state is posted as it happens rather than synthesised with the typing
+    /// timings: a person really is holding the key down, and the ROM's debounce sees
+    /// exactly that.
+    fn handle_input(&mut self, ctx: &egui::Context) {
+        let mut posts: Vec<(Key, bool)> = Vec::new();
+
+        ctx.input(|i| {
+            for event in &i.events {
+                match event {
+                    egui::Event::Key {
+                        key,
+                        pressed,
+                        modifiers,
+                        ..
+                    } => {
+                        // Function keys drive the emulator, not the machine.
+                        if matches!(
+                            key,
+                            egui::Key::F1
+                                | egui::Key::F2
+                                | egui::Key::F3
+                                | egui::Key::F4
+                                | egui::Key::F5
+                                | egui::Key::F9
+                                | egui::Key::F10
+                        ) {
+                            continue;
+                        }
+                        if let Some(k) = keymap::special(*key) {
+                            posts.push((k, *pressed));
+                            continue;
+                        }
+                        if self.key_mode == KeyMode::Positional {
+                            if let Some(k) = keymap::positional(*key) {
+                                posts.push((Key::Shift, modifiers.shift));
+                                posts.push((k, *pressed));
+                            }
+                        }
+                    }
+                    // In symbolic mode the text event is the source of truth, because
+                    // it already accounts for the host's own layout and modifiers.
+                    egui::Event::Text(t) if self.key_mode == KeyMode::Symbolic => {
+                        for ch in t.chars() {
+                            if let Some((k, shift)) =
+                                trs80_core::keyboard::ascii_to_key(ch, self.pending.lowercase_mod)
+                            {
+                                posts.push((Key::Shift, shift));
+                                posts.push((k, true));
+                                posts.push((k, false));
+                                if shift {
+                                    posts.push((Key::Shift, false));
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        });
+
+        if posts.is_empty() {
+            return;
+        }
+        // A tapped character arrives as press-and-release in the same frame, which is
+        // shorter than the ROM's debounce window. Schedule those through the machine's
+        // input queue at proper timings instead of applying them instantly.
+        self.session.post(move |ctx| {
+            let now = ctx.machine.cycles();
+            let mut t = now;
+            let mut i = 0;
+            while i < posts.len() {
+                let (key, down) = posts[i];
+                // A press immediately followed by its own release is a tap.
+                let tap = down && posts.get(i + 1).is_some_and(|&(k2, d2)| k2 == key && !d2);
+                if tap {
+                    let timing = TypingTiming::FAST;
+                    ctx.machine.schedule_input(trs80_core::ScheduledInput {
+                        at: t,
+                        source: InputSource::Human,
+                        kind: InputKind::Key { key, down: true },
+                    });
+                    ctx.machine.schedule_input(trs80_core::ScheduledInput {
+                        at: t + timing.hold,
+                        source: InputSource::Human,
+                        kind: InputKind::Key { key, down: false },
+                    });
+                    t += timing.per_char();
+                    i += 2;
+                } else {
+                    ctx.machine.schedule_input(trs80_core::ScheduledInput {
+                        at: t,
+                        source: InputSource::Human,
+                        kind: InputKind::Key { key, down },
+                    });
+                    i += 1;
+                }
+            }
+        });
+    }
+
+    fn hotkeys(&mut self, ctx: &egui::Context) {
+        let pressed = |k: egui::Key| ctx.input(|i| i.key_pressed(k));
+        if pressed(egui::Key::F1) {
+            self.session.set_speed(Speed::Ratio(0.25));
+            self.status = "quarter speed".into();
+        }
+        if pressed(egui::Key::F2) {
+            self.session.set_speed(Speed::AUTHENTIC);
+            self.status = "authentic 1.774 MHz".into();
+        }
+        if pressed(egui::Key::F3) {
+            self.session.set_speed(Speed::Ratio(4.0));
+            self.status = "four times speed".into();
+        }
+        if pressed(egui::Key::F4) {
+            self.session.set_speed(Speed::Unthrottled);
+            self.status = "unthrottled".into();
+        }
+        if pressed(egui::Key::F5) {
+            self.session.reset(false);
+            self.status = "RESET button (warm start)".into();
+        }
+        if pressed(egui::Key::F9) {
+            self.show_debugger = !self.show_debugger;
+        }
+        if pressed(egui::Key::F10) {
+            self.show_settings = !self.show_settings;
+        }
+    }
+
+    fn screen_panel(&mut self, ui: &mut egui::Ui, view: &MachineView) {
+        let avail = ui.available_size();
+        // Integer scaling keeps dots crisp; the aspect factor squeezes them
+        // horizontally the way the real raster does.
+        let scale = (avail.x / (SCREEN_W as f32 * PIXEL_ASPECT))
+            .min(avail.y / SCREEN_H as f32)
+            .max(0.5);
+        let size = egui::vec2(
+            SCREEN_W as f32 * PIXEL_ASPECT * scale,
+            SCREEN_H as f32 * scale,
+        );
+        ui.centered_and_justified(|ui| {
+            if let Some(tex) = &self.texture {
+                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::click());
+                ui.painter().rect_filled(rect, 2.0, Color32::BLACK);
+                ui.painter().image(
+                    tex.id(),
+                    rect,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            }
+        });
+        let _ = view;
+    }
+
+    /// Decks, the record arm, and the speaker.
+    ///
+    /// Sound is off until asked for, because the machine's only audio is games
+    /// toggling the cassette port and that is not always something you want to hear.
+    /// The capture behind it runs regardless, so an agent sharing this machine can
+    /// still ask what was played.
+    fn cassette_panel(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Cassette");
+        let cas = self.session.view().cassette.clone();
+
+        for deck in 0..2usize {
+            ui.horizontal(|ui| {
+                match &cas.decks[deck] {
+                    Some((name, pos)) => {
+                        let short: String = name.chars().take(16).collect();
+                        ui.label(format!("{}. {short}  {pos:.1}s", deck + 1));
+                    }
+                    None => {
+                        ui.label(format!("{}. (empty)", deck + 1));
+                    }
+                }
+                if cas.decks[deck].is_some() {
+                    if ui.small_button("Eject").clicked() {
+                        self.session.with(move |ctx| {
+                            let m = &mut ctx.machine;
+                            ctx.tape.eject(m, deck);
+                        });
+                    }
+                    if ui.small_button("Rewind").clicked() {
+                        self.session.with(move |ctx| ctx.machine.rewind_tape(deck));
+                    }
+                }
+            });
+        }
+
+        ui.horizontal(|ui| {
+            ui.label(if cas.motor { "motor ON" } else { "motor off" });
+            let armed = cas.recording.is_some();
+            if ui
+                .small_button(if armed { "Recording" } else { "Record" })
+                .clicked()
+            {
+                self.session.with(move |ctx| {
+                    if armed {
+                        ctx.tape.disarm();
+                    } else {
+                        let now = ctx.machine.cycles();
+                        ctx.tape.arm(0, now);
+                    }
+                });
+            }
+        });
+        if cas.dropped > 0 {
+            ui.colored_label(
+                egui::Color32::from_rgb(220, 120, 60),
+                format!("{} transitions lost — recording incomplete", cas.dropped),
+            );
+        }
+
+        let mut on = cas.audio_on;
+        if ui
+            .checkbox(&mut on, "Speaker (games use the tape port for sound)")
+            .changed()
+        {
+            self.set_audio(on);
+        }
+    }
+
+    /// Attach or mute the audio device, opening one on first use.
+    #[cfg(feature = "audio")]
+    fn set_audio(&mut self, on: bool) {
+        if !on {
+            self.session.with(|ctx| ctx.set_muted(true));
+            return;
+        }
+        match trs80_audio::open() {
+            Ok(sink) => self.session.with(move |ctx| {
+                ctx.set_audio(Some(sink));
+                ctx.set_muted(false);
+            }),
+            Err(e) => self.status = format!("no audio: {e}"),
+        }
+    }
+
+    /// Without the `audio` feature there is no device to attach, only the capture the
+    /// tape recorder and the agent's tone summary already run on.
+    #[cfg(not(feature = "audio"))]
+    fn set_audio(&mut self, _on: bool) {
+        self.status = "built without audio support".into();
+    }
+
+    fn settings_panel(&mut self, ui: &mut egui::Ui, view: &MachineView) {
+        ui.heading("Machine");
+        egui::ComboBox::from_label("RAM")
+            .selected_text(self.pending.ram.label())
+            .show_ui(ui, |ui| {
+                for r in [RamSize::K4, RamSize::K16, RamSize::K32, RamSize::K48] {
+                    ui.selectable_value(&mut self.pending.ram, r, r.label());
+                }
+            });
+
+        let mut ei = self.pending.ei.is_some();
+        if ui.checkbox(&mut ei, "Expansion Interface").changed() {
+            self.pending.ei = ei.then(trs80_core::EiConfig::default);
+        }
+        if let Some(cfg) = &mut self.pending.ei {
+            ui.indent("ei", |ui| {
+                ui.checkbox(&mut cfg.rtc, "Real-time clock (40 Hz interrupt)");
+                ui.checkbox(&mut cfg.printer_port, "Parallel printer");
+                ui.add_enabled(
+                    false,
+                    egui::Checkbox::new(&mut cfg.disk.fitted, "Floppy controller"),
+                );
+            });
+            // Fitting the card and doing something with the bytes are two settings,
+            // and the checkbox above is only the first. Without this the machine
+            // reports the printer permanently busy and LPRINT hangs — which is not
+            // what someone who just ticked "Parallel printer" is asking for.
+            self.pending.printer = if self.pending.ei.is_some_and(|e| e.printer_port) {
+                trs80_core::PrinterConfig::Capture
+            } else {
+                trs80_core::PrinterConfig::Off
+            };
+        } else if self.pending.ram.needs_ei() {
+            ui.colored_label(
+                Color32::from_rgb(0xD0, 0x80, 0x40),
+                "32K and 48K live on the Expansion Interface bus",
+            );
+        }
+        ui.checkbox(&mut self.pending.lowercase_mod, "Lowercase modification");
+
+        if ui.button("Restart machine").clicked() {
+            match self.pending.validate() {
+                Ok(()) => {
+                    let cfg = self.pending.clone();
+                    let roms = self.roms.clone();
+                    self.session.with(move |ctx| {
+                        if let Ok(m) = Machine::new(cfg, roms) {
+                            ctx.machine = m;
+                        }
+                    });
+                    self.drawn = (u64::MAX, false);
+                    self.status = "machine restarted".into();
+                }
+                Err(e) => self.status = e.to_string(),
+            }
+        }
+
+        ui.separator();
+        ui.heading("Speed");
+        let mut ratio = match view.speed {
+            Speed::Ratio(r) => r,
+            _ => 1.0,
+        };
+        if ui
+            .add(
+                egui::Slider::new(&mut ratio, 0.1..=20.0)
+                    .logarithmic(true)
+                    .text("x authentic"),
+            )
+            .changed()
+        {
+            self.session.set_speed(Speed::Ratio(ratio));
+        }
+        ui.horizontal(|ui| {
+            if ui.button("1x").clicked() {
+                self.session.set_speed(Speed::AUTHENTIC);
+            }
+            if ui.button("Max").clicked() {
+                self.session.set_speed(Speed::Unthrottled);
+            }
+            if ui
+                .button(if view.paused { "Resume" } else { "Pause" })
+                .clicked()
+            {
+                if view.paused {
+                    self.session.resume();
+                } else {
+                    self.session.pause();
+                }
+            }
+        });
+
+        ui.separator();
+        self.cassette_panel(ui);
+
+        ui.separator();
+        ui.heading("Display");
+        ui.checkbox(&mut self.scanlines, "Scanline gaps");
+        ui.checkbox(&mut self.green, "Green phosphor");
+        ui.label(if view.wide {
+            "32 columns"
+        } else {
+            "64 columns"
+        });
+        if self.chargen.has_alt() {
+            ui.label(if view.alt_charset {
+                "Character generator B"
+            } else {
+                "Character generator A"
+            });
+        }
+
+        ui.separator();
+        ui.heading("Keyboard");
+        ui.radio_value(
+            &mut self.key_mode,
+            KeyMode::Symbolic,
+            "Symbolic (comfortable)",
+        );
+        ui.radio_value(
+            &mut self.key_mode,
+            KeyMode::Positional,
+            "Positional (for games)",
+        );
+
+        ui.separator();
+        ui.horizontal(|ui| {
+            if ui.button("RESET button").clicked() {
+                self.session.reset(false);
+            }
+            if ui.button("Power cycle").clicked() {
+                self.session.reset(true);
+            }
+        });
+
+        ui.separator();
+        ui.small("F1-F4 speed · F5 reset · F9 debugger · F10 this panel");
+        ui.small("Esc = BREAK · Home = CLEAR · Backspace = ←");
+    }
+
+    fn debugger_window(&mut self, ctx: &egui::Context, view: &MachineView) {
+        let mut open = self.show_debugger;
+        egui::Window::new("Debugger")
+            .open(&mut open)
+            .default_width(520.0)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    if ui.button("Step").clicked() {
+                        self.session.with(|c| c.machine.step());
+                    }
+                    if ui.button("Run").clicked() {
+                        self.session.resume();
+                    }
+                    if ui.button("Pause").clicked() {
+                        self.session.pause();
+                    }
+                    if ui.button("At PC").clicked() {
+                        self.disasm_at = view.pc;
+                    }
+                });
+
+                let regs = self.session.with(|c| {
+                    let cpu = &c.machine.cpu;
+                    format!(
+                        "PC {:04X}  SP {:04X}  AF {:04X}  BC {:04X}\nDE {:04X}  HL {:04X}  IX {:04X}  IY {:04X}\nI {:02X}  R {:02X}  IM {}  IFF1 {}",
+                        cpu.pc, cpu.sp, cpu.af(), cpu.bc(), cpu.de(), cpu.hl(), cpu.ix, cpu.iy,
+                        cpu.i, cpu.r, cpu.im, cpu.iff1 as u8
+                    )
+                });
+                ui.monospace(regs);
+                if let Some((base, name, off)) = symbols::nearest(view.pc) {
+                    if off < 0x200 {
+                        ui.small(format!("{base:04X}+{off:X}  {name}"));
+                    }
+                }
+
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label("Disassemble at");
+                    let mut s = format!("{:04X}", self.disasm_at);
+                    if ui.text_edit_singleline(&mut s).changed() {
+                        if let Ok(v) = u16::from_str_radix(s.trim(), 16) {
+                            self.disasm_at = v;
+                        }
+                    }
+                });
+                let at = self.disasm_at;
+                // ROM names only: the window has no assembler of its own, so there are
+                // no user labels to overlay.
+                let listing = self.session.with(move |c| {
+                    let syms = trs80_agent::symbols::Overlay::default();
+                    trs80_agent::encode::disassemble(at, 48, |a| c.machine.peek(a), Some(&syms))
+                });
+                egui::ScrollArea::vertical()
+                    .max_height(220.0)
+                    .id_salt("disasm")
+                    .show(ui, |ui| ui.monospace(listing));
+
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label("Memory at");
+                    let mut s = format!("{:04X}", self.mem_at);
+                    if ui.text_edit_singleline(&mut s).changed() {
+                        if let Ok(v) = u16::from_str_radix(s.trim(), 16) {
+                            self.mem_at = v;
+                        }
+                    }
+                });
+                let at = self.mem_at;
+                let dump = self.session.with(move |c| {
+                    trs80_agent::encode::hex_dump(at, &c.machine.read_bytes(at, 128))
+                });
+                egui::ScrollArea::vertical()
+                    .max_height(160.0)
+                    .id_salt("mem")
+                    .show(ui, |ui| ui.monospace(dump));
+            });
+        self.show_debugger = open;
+    }
+}
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let view = (**self.session.view()).clone();
+        self.hotkeys(ctx);
+        self.handle_input(ctx);
+        self.refresh_texture(ctx, &view);
+
+        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.monospace(format!("{:.2} MHz", view.measured_mhz));
+                ui.separator();
+                ui.monospace(view.speed.label());
+                ui.separator();
+                ui.monospace(format!("{:.1}s emulated", view.millis / 1000.0));
+                ui.separator();
+                ui.monospace(format!("PC {:04X}", view.pc));
+                ui.separator();
+                ui.monospace(format!(
+                    "{} {}",
+                    view.config.ram.label(),
+                    if view.config.has_ei() { "+EI" } else { "" }
+                ));
+                if view.running_job {
+                    ui.separator();
+                    ui.colored_label(Color32::from_rgb(0x60, 0xC0, 0xFF), "agent running");
+                }
+                if !self.status.is_empty() {
+                    ui.separator();
+                    ui.label(&self.status);
+                }
+            });
+        });
+
+        if self.show_settings {
+            egui::SidePanel::right("settings")
+                .default_width(260.0)
+                .show(ctx, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| self.settings_panel(ui, &view));
+                });
+        }
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(Color32::from_gray(16)))
+            .show(ctx, |ui| self.screen_panel(ui, &view));
+
+        if self.show_debugger {
+            self.debugger_window(ctx, &view);
+        }
+
+        // The machine runs on its own thread, so the window only has to keep up with
+        // the eye rather than with the emulation.
+        ctx.request_repaint_after(std::time::Duration::from_millis(16));
+    }
+}
+
+/// Open the window. Blocks until it is closed.
+pub fn run(session: Session, roms: Roms) -> eframe::Result<()> {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([
+                SCREEN_W as f32 * PIXEL_ASPECT * 3.0 + 280.0,
+                SCREEN_H as f32 * 3.0 + 40.0,
+            ])
+            .with_title("TRS-80 Model I"),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "TRS-80 Model I",
+        options,
+        Box::new(move |_cc| Ok(Box::new(App::new(session, &roms)))),
+    )
+}

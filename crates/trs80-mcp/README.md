@@ -1,0 +1,79 @@
+# trs80-mcp
+
+A Model Context Protocol server exposing a TRS-80 Model I to an LLM.
+
+The protocol surface an emulator needs is small — `initialize`, `tools/list`,
+`tools/call`, `resources/list`, `resources/read`, and `ping` — so it is implemented
+directly rather than through an SDK. That keeps the dependency footprint at `serde_json`
+and makes the wire format visible at the point where it matters. Everything below the
+JSON is a thin shell over `trs80_agent::Agent`; the CLI and the HTTP server call the same
+dispatcher with the same arguments.
+
+## Using it
+
+Line-delimited JSON-RPC over stdio:
+
+```sh
+trs80 mcp --preset ei-48k        # what .mcp.json runs
+trs80 mcp --gui                  # an agent and a person on the same machine
+```
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"trs80_run","arguments":{"until_text":"MEM SIZE"}}}
+```
+
+```text
+{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"resources":{},"tools":{}},"instructions":"You are driving a TRS-80 Model I: …","protocolVersion":"2024-11-05","serverInfo":{"name":"trs80","version":"0.1.0"}}}
+{"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"ok t=141ms v=1034 cur=10,0 idle matched","type":"text"},{"text":"MEM SIZE? _","type":"text"}]}}
+```
+
+## What is in it
+
+| | |
+|---|---|
+| `serve` | the loop: line-delimited JSON in, one reply per request out. A notification — a message with no `id` — correctly gets no reply, and an unparseable line is skipped rather than fatal |
+| `handle` | one method, for a caller that owns its own transport |
+| `tool_schemas` | the seven tool schemas, hand-written and deliberately terse |
+| `PROTOCOL_VERSION` | `2024-11-05` |
+
+One resource, `trs80://guide` — the reference material an agent needs occasionally
+(character set, memory map, block-graphics layout, keyboard, and how to check code it
+wrote), served from `trs80_agent::GUIDE`. It lives in a resource rather than in tool
+descriptions because descriptions are re-sent on every request and a resource is fetched
+once.
+
+`initialize` also returns `instructions` — `trs80_agent::INSTRUCTIONS`, a couple of dozen
+lines with the rules of engagement, the boot recipe and the two injection calls. A client
+shows those to the model at the start of the session, where a resource is only read when
+something asks for it — so this is the part that must not depend on being asked, and it
+names the guide for the rest.
+
+A *tool* failure comes back as a tool result with `isError` set, not as a JSON-RPC error:
+the model should see what went wrong and try something else, not be told the protocol
+broke.
+
+## How it is checked
+
+```sh
+cargo test -p trs80-mcp --release
+```
+
+The schemas and the dispatcher are held together from both directions, because they are
+the classic place for documentation to drift from behaviour: one test feeds every enum
+value in every schema through the real dispatcher, and another walks
+`trs80_agent::maximal_requests()` the other way and fails if a request field is missing
+from its schema. A third asserts the whole schema block stays under 6,000 characters,
+which is the token budget that made seven tools the right number.
+
+`tests/stress.rs` replays whole sessions across more threads than the machine has cores.
+Repeating a test never catches a scheduling-dependent bug; oversubscribing does. CI turns
+the counts down (`WORKERS`, `ROUNDS`) because a runner has far fewer cores than a
+workstation.
+
+## Where it sits
+
+Depends on `trs80-agent`, and on `trs80-core` and `trs80-host` for the machine its tests
+build. Used by `trs80-cli`, which is what `trs80 mcp` runs.
+
+Part of [TRS-80 Model I](../../README.md).

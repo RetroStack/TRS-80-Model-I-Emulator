@@ -1,0 +1,38 @@
+[package]
+name = "trs80-cli"
+description = "Command-line front-end for the TRS-80 Model I emulator"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "trs80"
+path = "src/main.rs"
+
+[dependencies]
+trs80-core = { workspace = true }
+trs80-host = { workspace = true }
+trs80-agent = { workspace = true }
+trs80-mcp = { workspace = true }
+trs80-http = { workspace = true }
+# The three codecs, for `trs80 asm`, `trs80 basic` and `trs80 tape`. All `no_std` and
+# machine-independent, so they cost nothing a headless build cannot afford.
+trs80-tape = { workspace = true }
+trs80-basic = { workspace = true }
+trs80-asm = { workspace = true }
+# default-features off, or the window would drag cpal back in behind the `audio`
+# feature's back and `--features gui` alone would still need ALSA.
+trs80-gui = { workspace = true, optional = true, default-features = false }
+trs80-audio = { workspace = true, optional = true }
+clap = { workspace = true }
+anyhow = { workspace = true }
+
+# The two features exist for one reason: `--no-default-features` must produce a binary
+# with no native dependencies at all. cpal links ALSA through pkg-config on Linux and
+# eframe wants X11/Wayland/GL, so a server or a container running the agent over MCP
+# could not otherwise be built without installing a desktop's worth of headers.
+[features]
+default = ["gui", "audio"]
+gui = ["dep:trs80-gui"]
+audio = ["dep:trs80-audio", "trs80-gui?/audio"]

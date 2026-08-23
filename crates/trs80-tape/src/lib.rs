@@ -1,0 +1,66 @@
+//! TRS-80 cassette codecs: pulse timelines, containers, and tape file framing.
+//!
+//! # One representation, three containers
+//!
+//! The machine can perceive exactly one thing about a tape: the instants at which the
+//! read circuit's one-shot fires. Everything a container carries — DAC codes in a
+//! `.CPT`, PCM samples in a `.WAV`, packed bits in a `.CAS` — is reduced to a
+//! [`Pulses`] timeline before it reaches the emulator, so there is one detector and
+//! three sources rather than three subtly different decoders.
+//!
+//! # No file I/O, and no floating point
+//!
+//! `no_std` here is not a portability aspiration. Integer arithmetic throughout makes
+//! the WAV decoder **bit-exactly reproducible**, so "this recording decodes to these
+//! 1,247,993 pulses" is a testable assertion rather than something that drifts with
+//! the host's floating-point behaviour. Callers hand in bytes; reading files is the
+//! host's business.
+//!
+//! # Geometry
+//!
+//! Every constant in [`Geometry`] was *measured* by running the ROM's own write-byte
+//! routine and reading off the port `FF` transitions — see
+//! `trs80-core/tests/cassette.rs`, which keeps the measurement as a regression guard.
+//! None of it is hand-derived from T-state tables.
+
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+#[cfg(test)]
+extern crate std;
+
+pub mod cas;
+pub mod cpt;
+pub mod file;
+pub mod pulse;
+pub mod tone;
+pub mod wav;
+
+pub use cas::{cas_to_pulses, pulses_to_cas};
+pub use cpt::{cpt_to_pulses, pulses_to_cpt};
+pub use file::{basic_tape, parse_tape, system_tape, SystemRecord, TapeFile};
+pub use pulse::{pulses_from_levels, Bits, Geometry, Pulses, Report};
+pub use tone::{describe, segment, Segment};
+pub use wav::{pulses_to_wav, wav_to_pulses, WavError};
+
+/// The Model I's Z80A clock. Tape position is measured in these T-states.
+pub const CPU_HZ: u64 = 1_774_080;
+
+/// The two-bit DAC's output in millivolts, indexed by port `FF` bits 1:0.
+///
+/// From the machine's schematics: rest is 0.46 V rather than zero, and the excursion
+/// about it is asymmetric. D1 dominates, so code 3 is the same 0 V as code 2.
+pub const LEVEL_MV: [i16; 4] = [460, 850, 0, 0];
+
+/// The idle level. Subtracting it makes silence exactly zero.
+pub const REST_MV: i16 = LEVEL_MV[0];
+
+/// The byte a leader is made of.
+pub const LEADER_BYTE: u8 = 0x00;
+/// How many of them `0284h` writes. **255, not the 256 every document claims** —
+/// the ROM's loop is `LD B,0FFh` with the `XOR A` outside it.
+pub const LEADER_LEN: usize = 255;
+/// The sync byte that ends a leader, found by a **bit-aligned** search at `0296h`.
+pub const SYNC_BYTE: u8 = 0xA5;

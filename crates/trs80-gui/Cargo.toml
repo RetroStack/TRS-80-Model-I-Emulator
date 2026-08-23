@@ -1,0 +1,25 @@
+[package]
+name = "trs80-gui"
+description = "Desktop front-end for the TRS-80 Model I emulator"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+trs80-core = { workspace = true }
+trs80-host = { workspace = true }
+trs80-agent = { workspace = true }
+# Optional so the window can be built on a machine with no audio development
+# headers — on Linux cpal links ALSA through pkg-config, which is the one native
+# dependency in the whole workspace that a cross build cannot satisfy by itself.
+trs80-audio = { workspace = true, optional = true }
+# Pinned to the 0.32 series: 0.35 removed the docked SidePanel/TopBottomPanel
+# containers and reshaped the App trait, and the control panel and status bar here
+# are built on them.
+eframe = { version = "=0.32.3", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+egui = "=0.32.3"
+
+[features]
+default = ["audio"]
+audio = ["dep:trs80-audio"]

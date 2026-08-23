@@ -1,0 +1,13 @@
+[package]
+name = "trs80-mcp"
+description = "Model Context Protocol server exposing a TRS-80 Model I to an LLM"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+trs80-agent = { workspace = true }
+trs80-core = { workspace = true }
+trs80-host = { workspace = true }
+serde_json = { workspace = true }

@@ -28,6 +28,21 @@ A headless build — no sound card, no display, no development headers — is
 `cargo build --release --no-default-features`. That is the right one for a server or a
 container, and it still runs the whole agent surface.
 
+**Cross-compiling for Windows**, from macOS or Linux, without a Windows machine. The
+release workflow builds the official `trs80.exe` natively (MSVC); to make one locally,
+use [zig](https://ziglang.org/download/) as a self-contained linker — no mingw needed:
+
+```sh
+rustup target add x86_64-pc-windows-gnu
+cargo install cargo-zigbuild            # zig must be on PATH
+cargo zigbuild --release --target x86_64-pc-windows-gnu -p trs80-cli
+cp target/x86_64-pc-windows-gnu/release/trs80.exe bin/
+```
+
+That is the full window-and-sound build; add `--no-default-features` for the headless
+one. The result is a GNU-ABI binary — functionally the same as the MSVC build the
+release publishes, so smoke-test it on Windows before shipping it as one.
+
 ## Checking it works
 
 ```sh

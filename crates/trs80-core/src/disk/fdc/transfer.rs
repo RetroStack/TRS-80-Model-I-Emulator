@@ -6,6 +6,11 @@
 //! the index comes round whether the CPU kept up or not. No scheduler slot is involved,
 //! because a command is armed by a CPU write inside the run loop's instruction batch
 //! and the loop only consults its schedule between batches.
+//!
+//! The first byte of a *write* is the exception, and [`Transfer::due`] is where it
+//! lives: the chip asks for it the moment the command is accepted, long before the
+//! sector comes round, because it must already hold the byte when the write gate opens.
+//! Getting that wrong is not a rounding error — see the note on [`Transfer::first_due`].
 
 use super::{status, Controller, Fdc, Regs, SETTLE_MS};
 use crate::disk::drive::{CYCLES_PER_BYTE_FM, CYCLES_PER_BYTE_MFM};
@@ -53,6 +58,22 @@ pub(super) struct Transfer {
     /// How many it is expected to move.
     len: usize,
     started: u64,
+    /// When the first byte is asked for, which a write does not pace off the surface.
+    ///
+    /// A read can only hand over a byte once the head has passed it, so its first DRQ
+    /// waits for the data field. A write is the other way round: the WD1791 raises DRQ
+    /// as soon as it accepts the command and expects the byte to be in its data
+    /// register before the write gate opens, so that the shift register has something
+    /// to send the instant the gap ends.
+    ///
+    /// Pacing a write's first byte off the surface instead looks harmless and is not.
+    /// TRSDOS 2.7 writes one byte, runs a ~1,766-cycle settle loop, and only then enters
+    /// its streaming loop; on real hardware that loop overlaps the rotational wait, but
+    /// held back to the data field it lands *inside* the sector and puts the driver 31
+    /// byte-times behind. Its streaming loop is 51 T-states against a 56-cycle byte, so
+    /// it claws back five cycles a byte and still arrives eight bytes short of 256 —
+    /// which is exactly the LOST DATA that made `SAVE` fail on a real TRSDOS disk.
+    first_due: u64,
     byte_time: u64,
     /// Which address mark a sector write lands under.
     sector_index: usize,
@@ -66,6 +87,15 @@ pub(super) struct Transfer {
 }
 
 impl Transfer {
+    /// When the byte at `pos` is asked for.
+    fn due(&self) -> u64 {
+        if self.pos == 0 {
+            self.first_due
+        } else {
+            self.started + self.byte_time * (self.pos as u64 + 1)
+        }
+    }
+
     /// Lay down one `Write Track` byte, expanding the tokens the controller expands.
     ///
     /// This is the part of the chip that makes a `FORMAT` program work: the CPU never
@@ -102,9 +132,7 @@ impl Transfer {
 impl Fdc {
     /// Whether a byte is waiting, or wanted.
     pub(super) fn drq(&self, t: &Transfer, cycle: u64) -> bool {
-        cycle < self.busy_until
-            && t.pos < t.len
-            && cycle >= t.started + t.byte_time * (t.pos as u64 + 1)
+        cycle < self.busy_until && t.pos < t.len && cycle >= t.due()
     }
 
     /// What the data register holds, without taking it.
@@ -135,7 +163,7 @@ impl Fdc {
         let Some(t) = &mut self.transfer else {
             return held;
         };
-        let due = t.started + t.byte_time * (t.pos as u64 + 1);
+        let due = t.due();
         if !t.kind.is_read() || t.pos >= t.len || cycle < due || cycle >= busy_until {
             return held;
         }
@@ -258,13 +286,18 @@ impl Fdc {
             (Xfer::ReadSector, data, s)
         };
 
+        let started = first.saturating_sub(byte_time);
+        // A write must already hold its first byte when the write gate opens, so the chip
+        // asks for it once the head has settled rather than when the sector comes round.
+        let first_due = if writing { cycle + settle } else { first };
         self.settle_status(settled);
         self.arm(Transfer {
             kind,
             buf,
             pos: 0,
             len,
-            started: first.saturating_sub(byte_time),
+            started,
+            first_due,
             byte_time,
             sector_index: found.index,
             density,
@@ -337,15 +370,22 @@ impl Fdc {
             }
         };
 
+        let started = self.drives[n]
+            .arrival(cycle, start_at, byte_time)
+            .saturating_sub(byte_time);
         self.settle_status(settled);
         self.arm(Transfer {
             kind,
             buf,
             pos: 0,
             len,
-            started: self.drives[n]
-                .arrival(cycle, start_at, byte_time)
-                .saturating_sub(byte_time),
+            started,
+            // Write Track wants its first byte before the index hole comes round, for
+            // the same reason Write Sector wants one before the data field does.
+            first_due: match kind {
+                Xfer::WriteTrack => cycle,
+                _ => started + byte_time,
+            },
             byte_time,
             sector_index: 0,
             density,
@@ -779,6 +819,89 @@ mod tests {
             (CYCLES_PER_BYTE_MFM..CYCLES_PER_BYTE_FM).contains(&per_byte),
             "{per_byte} T-states a byte is not the double-density rate"
         );
+    }
+
+    /// Writing a double-density sector and reading it back, which is the path a DOS
+    /// takes every time it saves anything.
+    /// The WD1791 asks for a write's first byte the moment it accepts the command, and
+    /// only a read waits for the surface. The chip has to hold that byte before the write
+    /// gate opens, so it cannot pace the request off a data field it has not reached.
+    #[test]
+    fn a_write_wants_its_first_byte_at_once_but_a_read_waits_for_the_surface() {
+        let cycle = 100u64;
+        let mut w = dd_fdc();
+        w.write(REG_SECTOR, 3, cycle, SEL0);
+        w.write(REG_COMMAND, 0xA0, cycle, SEL0);
+        assert_ne!(
+            w.status(cycle, SEL0) & status::DRQ,
+            0,
+            "a write must be handed its first byte before the sector comes round"
+        );
+
+        let mut r = dd_fdc();
+        r.write(REG_SECTOR, 3, cycle, SEL0);
+        r.write(REG_COMMAND, 0x80, cycle, SEL0);
+        assert_eq!(
+            r.status(cycle, SEL0) & status::DRQ,
+            0,
+            "a read has nothing to hand over until the head reaches the data field"
+        );
+    }
+
+    /// TRSDOS 2.7 writes one byte, runs a settle loop of about 1,766 T-states, and only
+    /// then enters its streaming loop. On real hardware that loop overlaps the wait for
+    /// the sector, because the byte was asked for at command time. Pace the first request
+    /// off the surface instead and the settle loop lands *inside* the data field, thirty
+    /// byte-times deep, and `SAVE` fails with LOST DATA.
+    #[test]
+    fn a_driver_that_primes_then_settles_still_writes_the_whole_sector() {
+        let mut f = dd_fdc();
+        let mut cycle = 0u64;
+        f.drives[0].seek_to(4);
+        f.write(REG_SECTOR, 3, cycle, SEL0);
+        f.write(REG_COMMAND, 0xAC, cycle, SEL0);
+        let data: Vec<u8> = (0..256).map(|i| 0x33 ^ i as u8).collect();
+
+        while f.status(cycle, SEL0) & status::DRQ == 0 {
+            cycle += 8;
+        }
+        f.write(REG_DATA, data[0], cycle, SEL0);
+        cycle += 1766;
+        feed(&mut f, &data[1..], &mut cycle);
+
+        assert_eq!(f.status(cycle, SEL0) & status::BUSY, 0, "never finished");
+        assert_eq!(f.status(cycle, SEL0) & status::LOST_DATA, 0, "lost data");
+        let track = f.drives[0].track(0).unwrap();
+        let found = track.find(0, 3, None, Density::Double).unwrap();
+        assert_eq!(track.read_sector_data(&found).unwrap(), &data[..]);
+        assert!(!track.data_crc_error(&found));
+    }
+
+    #[test]
+    fn a_double_density_sector_can_be_written_and_read_back() {
+        let mut f = dd_fdc();
+        let mut cycle = 0u64;
+        f.drives[0].seek_to(4);
+        f.write(REG_SECTOR, 3, cycle, SEL0);
+        f.write(REG_COMMAND, 0xAC, cycle, SEL0);
+        let data: Vec<u8> = (0..256).map(|i| 0x80 ^ i as u8).collect();
+        feed(&mut f, &data, &mut cycle);
+        assert_eq!(f.status(cycle, SEL0) & status::LOST_DATA, 0, "lost data");
+
+        let track = f.drives[0].track(0).unwrap();
+        let found = track.find(0, 3, None, Density::Double).unwrap();
+        assert_eq!(track.read_sector_data(&found).unwrap(), &data[..]);
+        assert!(
+            !track.data_crc_error(&found),
+            "the MFM write left a CRC the controller will not accept"
+        );
+
+        // And through the controller, which is what a DOS's verify pass does.
+        f.write(REG_SECTOR, 3, cycle, SEL0);
+        f.write(REG_COMMAND, 0x88, cycle, SEL0);
+        let back = drain(&mut f, 256, &mut cycle);
+        assert_eq!(back, data);
+        assert_eq!(f.status(cycle, SEL0) & status::CRC_ERROR, 0);
     }
 
     /// A peek must never move a transfer along, or the debugger would eat the sector.

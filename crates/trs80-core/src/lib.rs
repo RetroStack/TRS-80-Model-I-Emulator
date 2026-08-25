@@ -39,6 +39,7 @@ pub mod debug;
 pub mod disk;
 pub mod keyboard;
 pub mod machine;
+pub mod serial;
 pub mod video;
 
 pub use bus::{MachineEvent, WatchHit, Watchpoints};

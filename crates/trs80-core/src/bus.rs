@@ -28,6 +28,7 @@
 use crate::cassette::Cassette;
 use crate::config::{CharGenJumper, MachineConfig, PrinterConfig, RamFill, Roms};
 use crate::disk::Fdc;
+use crate::serial::Serial;
 use crate::keyboard::{Keyboard, KEYBOARD_BASE, KEYBOARD_END};
 use crate::video::{Video, VRAM_BASE, VRAM_LEN};
 use alloc::collections::VecDeque;
@@ -197,6 +198,8 @@ pub struct Hardware {
     pub ei: Option<Ei>,
     /// The FD1771 behind `37EC`, when a controller card is fitted.
     pub fdc: Option<Fdc>,
+    /// The RS-232-C card on the internal expansion connector, when one is plugged in.
+    pub serial: Option<Serial>,
     /// The write-only port `FF` latch. The ROM keeps its own shadow at `403D`
     /// because the hardware cannot be read back.
     pub port_ff: u8,
@@ -297,6 +300,10 @@ impl Hardware {
                 .ei
                 .filter(|e| e.disk.fitted)
                 .map(|e| Fdc::new(e.disk.drives, e.disk.doubler)),
+            serial: cfg
+                .ei
+                .filter(|e| e.rs232)
+                .map(|_| Serial::default()),
             port_ff: 0,
             events: VecDeque::new(),
             watch_hit: None,
@@ -587,7 +594,16 @@ impl Hardware {
                 }
                 v
             }
-            0xE8..=0xEB if self.cfg.ei.is_some_and(|e| e.rs232) => 0x00,
+            // The Expansion Interface decodes eight ports here, E8-EF; the card
+            // qualifies them on A2 and answers on the lower four. The upper four are
+            // decoded by the board and driven by nothing.
+            p if Serial::decodes(p) => match &mut self.serial {
+                Some(s) => {
+                    let cycle = self.cycle;
+                    s.read(p, cycle)
+                }
+                None => FLOATING,
+            },
             _ => FLOATING,
         }
     }
@@ -633,7 +649,10 @@ impl Hardware {
                     }
                 }
             }
-            0xE8..=0xEB if self.cfg.ei.is_some_and(|e| e.rs232) => {}
+            p if Serial::decodes(p) && self.serial.is_some() => {
+                let cycle = self.cycle;
+                self.serial.as_mut().unwrap().write(p, value, cycle);
+            }
             _ => self.push_event(MachineEvent::UnknownPortWrite { port, value }),
         }
     }
@@ -709,6 +728,32 @@ fn fill_ram(ram: &mut [u8], fill: RamFill) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Sheet 4: the Expansion Interface decodes `/E8` for eight ports, and `U5A` on the
+    /// card qualifies them on `A2`.
+    #[test]
+    fn the_internal_expansion_connector_decodes_eight_ports() {
+        let mut cfg = MachineConfig::ei_48k();
+        cfg.ei.as_mut().unwrap().rs232 = true;
+        let mut h = hw(cfg);
+        // An idle UART reports its transmitter empty. Returning zero here is the one
+        // value that deadlocks a driver polling for readiness.
+        assert!(h.read_port(0xEA) & crate::serial::status::TX_BUFFER_EMPTY != 0);
+        // E9 has no read strobe at all.
+        assert_eq!(h.read_port(0xE9), FLOATING);
+        // And the upper four are decoded by the board but driven by nothing.
+        for p in 0xEC..=0xEFu16 {
+            assert_eq!(h.read_port(p), FLOATING, "{p:02X}");
+        }
+    }
+
+    #[test]
+    fn without_the_card_the_serial_ports_float() {
+        let mut h = hw(MachineConfig::ei_48k());
+        for p in 0xE8..=0xEFu16 {
+            assert_eq!(h.read_port(p), FLOATING, "{p:02X}");
+        }
+    }
 
     /// The FD1771's four registers, and the mirror `A4` being undecoded produces.
     #[test]

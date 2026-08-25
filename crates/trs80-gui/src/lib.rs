@@ -13,7 +13,7 @@ use keymap::KeyMode;
 use trs80_agent::symbols;
 use trs80_core::video::{CELL_H, SCREEN_H, SCREEN_W};
 use trs80_core::{
-    CellRect, CharGen, InputKind, InputSource, Key, Machine, MachineConfig, RamSize, Roms,
+    CellRect, CharGen, Doubler, InputKind, InputSource, Key, Machine, MachineConfig, RamSize, Roms,
     TypingTiming,
 };
 use trs80_host::{MachineView, Session, Speed};
@@ -353,6 +353,61 @@ impl App {
         }
     }
 
+    /// The four drives, the head position, and what is waiting to be written back.
+    ///
+    /// There is no file picker here for the same reason there is none for tapes: disks
+    /// go in with `--disk0` and come out here, and the interesting question at the
+    /// window is what the machine is doing to them.
+    fn disk_panel(&mut self, ui: &mut egui::Ui) {
+        let disk = self.session.with(|ctx| trs80_host::disk_view(ctx));
+        if !disk.fitted {
+            return;
+        }
+        ui.heading("Disk");
+        for drive in 0..4usize {
+            let Some(slot) = disk.drives[drive].clone() else {
+                continue;
+            };
+            ui.horizontal(|ui| {
+                let short: String = slot.label.chars().take(16).collect();
+                let selected = disk.select & (1 << drive) != 0;
+                ui.label(format!(
+                    "{drive}. {short}  track {}{}",
+                    slot.track,
+                    if selected { "  *" } else { "" }
+                ));
+                if ui.small_button("Eject").clicked() {
+                    match self.session.with(move |ctx| {
+                        let m = &mut ctx.machine;
+                        ctx.disk.eject(m, drive)
+                    }) {
+                        Ok(true) => self.status = format!("drive {drive} written back"),
+                        Ok(false) => self.status = format!("drive {drive} ejected"),
+                        Err(e) => self.status = e.to_string(),
+                    }
+                }
+                let mut protect = slot.write_protect;
+                if ui.checkbox(&mut protect, "protect").changed() {
+                    self.session
+                        .with(move |ctx| ctx.machine.set_disk_write_protect(drive, protect));
+                }
+                if slot.dirty {
+                    ui.colored_label(Color32::from_rgb(0xD0, 0x80, 0x40), "modified");
+                }
+            });
+        }
+        ui.label(format!(
+            "motor {}   {} density{}",
+            if disk.motor { "ON" } else { "off" },
+            if disk.double_density {
+                "double"
+            } else {
+                "single"
+            },
+            if disk.side != 0 { "   side 1" } else { "" }
+        ));
+    }
+
     /// Attach or mute the audio device, opening one on first use.
     #[cfg(feature = "audio")]
     fn set_audio(&mut self, on: bool) {
@@ -394,10 +449,44 @@ impl App {
             ui.indent("ei", |ui| {
                 ui.checkbox(&mut cfg.rtc, "Real-time clock (40 Hz interrupt)");
                 ui.checkbox(&mut cfg.printer_port, "Parallel printer");
-                ui.add_enabled(
-                    false,
-                    egui::Checkbox::new(&mut cfg.disk.fitted, "Floppy controller"),
-                );
+                ui.checkbox(&mut cfg.disk.fitted, "Floppy controller");
+                if cfg.disk.fitted {
+                    ui.indent("disk", |ui| {
+                        egui::ComboBox::from_label("Doubler")
+                            .selected_text(match cfg.disk.doubler {
+                                Doubler::None => "none",
+                                Doubler::Percom => "Percom",
+                                Doubler::RadioShack => "Radio Shack",
+                            })
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut cfg.disk.doubler, Doubler::None, "none");
+                                ui.selectable_value(
+                                    &mut cfg.disk.doubler,
+                                    Doubler::Percom,
+                                    "Percom",
+                                );
+                                ui.selectable_value(
+                                    &mut cfg.disk.doubler,
+                                    Doubler::RadioShack,
+                                    "Radio Shack (26-1143)",
+                                );
+                            });
+                        let mut n = cfg.disk.drives.iter().filter(|d| d.present).count();
+                        if ui
+                            .add(egui::Slider::new(&mut n, 0..=4).text("drives"))
+                            .changed()
+                        {
+                            for (i, d) in cfg.disk.drives.iter_mut().enumerate() {
+                                d.present = i < n;
+                            }
+                        }
+                        // A machine with a controller and no bootable disk polls the
+                        // data register for ever, which is what the real one does.
+                        ui.label("(a disk system with no system disk hangs at power-on)");
+                    });
+                } else {
+                    cfg.disk.doubler = Doubler::None;
+                }
             });
             // Fitting the card and doing something with the bytes are two settings,
             // and the checkbox above is only the first. Without this the machine
@@ -470,6 +559,9 @@ impl App {
 
         ui.separator();
         self.cassette_panel(ui);
+
+        ui.separator();
+        self.disk_panel(ui);
 
         ui.separator();
         ui.heading("Display");

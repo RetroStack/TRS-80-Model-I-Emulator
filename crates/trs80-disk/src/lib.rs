@@ -40,6 +40,7 @@ extern crate std;
 
 pub mod geometry;
 pub mod jv1;
+pub mod jv3;
 pub mod track;
 
 use serde::{Deserialize, Serialize};

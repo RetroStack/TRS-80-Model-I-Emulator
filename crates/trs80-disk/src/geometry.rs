@@ -24,7 +24,7 @@
 //! and eighteen sectors respectively fit a revolution.
 
 use crate::track::{A1, IDAM};
-use crate::{Dam, Density, SectorId, Track};
+use crate::{Dam, Density, DiskImage, SectorId, Track};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -213,6 +213,20 @@ pub fn format_track(density: Density, capacity: usize, sectors: &[(SectorId, Dam
 }
 
 /// A blank formatted track for one position of a layout.
+/// A whole disk formatted to a layout and otherwise empty.
+pub fn blank_image(layout: &Layout) -> DiskImage {
+    let tracks: Vec<[Option<Track>; 2]> = (0..layout.tracks)
+        .map(|t| {
+            let mut sides = [None, None];
+            for s in 0..layout.sides.min(2) {
+                sides[s as usize] = Some(blank_track(layout, t, s));
+            }
+            sides
+        })
+        .collect();
+    DiskImage::new(tracks, layout.sides, false)
+}
+
 pub fn blank_track(layout: &Layout, track: u8, side: u8) -> Track {
     let dam = if track == 17 && layout.density == Density::Single {
         // A TRSDOS 2.3 directory track. Verified on a real image: every sector of track

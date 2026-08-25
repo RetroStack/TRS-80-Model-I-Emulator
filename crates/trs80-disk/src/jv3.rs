@@ -99,7 +99,21 @@ pub fn plausible(bytes: &[u8]) -> bool {
         return false;
     }
     let first = &bytes[0..3];
-    first[0] != FREE || first[1] != FREE || first[2] & FREEF == FREEF
+    if first[0] == FREE && first[1] == FREE && first[2] & FREEF != FREEF {
+        return false;
+    }
+    // And the sectors the first block claims have to fit in the file. Without this a
+    // blank JV1 — 89,600 bytes of zeros — reads as a JV3 whose 2,901 headers all
+    // describe track 0 sector 0, which is 742,656 bytes of data in an 80,896-byte hole.
+    // Free entries occupy file space too, so this is a floor rather than an equality.
+    let mut claimed = 0usize;
+    for i in 0..HEADERS {
+        let h = &bytes[i * 3..i * 3 + 3];
+        if h[0] != FREE || h[1] != FREE {
+            claimed += in_use_len(h[2]);
+        }
+    }
+    BLOCK_LEN + claimed <= bytes.len()
 }
 
 fn read_block(bytes: &[u8], base: usize, out: &mut Vec<Entry>, data_at: &mut usize) -> bool {

@@ -12,20 +12,7 @@
 //! people's tools, years ago, parse into tracks whose CRCs check out — which no amount
 //! of round-tripping this crate's own output can establish.
 
-use trs80_disk::{dmk, jv1, jv3, Density, DiskImage, ImageError};
-
-fn parse_any(bytes: &[u8]) -> Result<(&'static str, DiskImage), ImageError> {
-    if dmk::plausible(bytes) {
-        return dmk::parse(bytes).map(|i| ("dmk", i));
-    }
-    if jv3::plausible(bytes) {
-        return jv3::parse(bytes).map(|i| ("jv3", i));
-    }
-    if jv1::plausible(bytes) {
-        return jv1::parse(bytes).map(|i| ("jv1", i));
-    }
-    Err(ImageError::BadHeader)
-}
+use trs80_disk::{detect, Density};
 
 #[test]
 fn real_images_parse_and_their_crcs_check_out() {
@@ -41,7 +28,7 @@ fn real_images_parse_and_their_crcs_check_out() {
         }
         let bytes = std::fs::read(&path).expect("readable file");
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        let (format, image) = match parse_any(&bytes) {
+        let (format, image) = match detect::parse(&bytes) {
             Ok(v) => v,
             Err(e) => panic!("{name}: {e}"),
         };
@@ -83,8 +70,9 @@ fn real_images_parse_and_their_crcs_check_out() {
         }
 
         eprintln!(
-            "{name}: {format}, {} tracks, {} sides, {sectors} sectors \
+            "{name}: {}, {} tracks, {} sides, {sectors} sectors \
              ({} FM, {} MFM), {bad_id} bad ID CRCs, {bad_data} bad data CRCs",
+            format.name(),
             image.tracks(),
             image.sides(),
             densities.0,
@@ -101,12 +89,9 @@ fn real_images_parse_and_their_crcs_check_out() {
         );
 
         // And whatever came in must survive a round trip through its own container.
-        let again = match format {
-            "dmk" => dmk::parse(&dmk::write(&image).expect("re-write")),
-            "jv3" => jv3::parse(&jv3::write(&image).expect("re-write")),
-            _ => jv1::parse(&jv1::write(&image).expect("re-write")),
-        }
-        .expect("re-parse");
+        let again = format
+            .parse(&format.write(&image).expect("re-write"))
+            .expect("re-parse");
         assert_eq!(again.tracks(), image.tracks(), "{name}: track count changed");
         assert_eq!(again.sides(), image.sides(), "{name}: side count changed");
     }

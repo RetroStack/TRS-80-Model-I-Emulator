@@ -10,7 +10,7 @@
 //! is archived in, because it is exactly what a stock machine formats.
 
 use crate::geometry::{blank_track, Layout};
-use crate::{Density, DiskImage, ImageError, Track};
+use crate::{Density, DiskImage, ImageError};
 use alloc::vec::Vec;
 
 /// Sectors per track, fixed by the format.
@@ -100,14 +100,10 @@ pub fn write(image: &DiskImage) -> Result<Vec<u8>, ImageError> {
 
 /// A blank JV1 image, formatted but empty.
 pub fn blank(tracks: u8) -> DiskImage {
-    let layout = Layout {
+    crate::geometry::blank_image(&Layout {
         tracks,
         ..Layout::TRSDOS_SD
-    };
-    let all: Vec<[Option<Track>; 2]> = (0..tracks)
-        .map(|t| [Some(blank_track(&layout, t, 0)), None])
-        .collect();
-    DiskImage::new(all, 1, false)
+    })
 }
 
 #[cfg(test)]

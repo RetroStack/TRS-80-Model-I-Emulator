@@ -19,6 +19,7 @@ trs80-http = { workspace = true }
 # The three codecs, for `trs80 asm`, `trs80 basic` and `trs80 tape`. All `no_std` and
 # machine-independent, so they cost nothing a headless build cannot afford.
 trs80-tape = { workspace = true }
+trs80-disk = { workspace = true }
 trs80-basic = { workspace = true }
 trs80-asm = { workspace = true }
 # default-features off, or the window would drag cpal back in behind the `audio`

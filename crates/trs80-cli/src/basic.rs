@@ -30,7 +30,10 @@ pub enum BasicOp {
     /// A tokenised program back to source text.
     Detokenize(DetokenizeArgs),
     /// Write the program into a booted machine's memory and RUN it.
-    Run(BasicRunArgs),
+    ///
+    /// Boxed because it carries a whole `MachineArgs` and the other two carry a path:
+    /// without the indirection every `BasicOp` is as large as the largest one.
+    Run(Box<BasicRunArgs>),
 }
 
 #[derive(Args)]
@@ -85,7 +88,7 @@ pub fn basic(args: BasicArgs) -> Result<()> {
     match args.op {
         BasicOp::Tokenize(a) => tokenize(a),
         BasicOp::Detokenize(a) => detokenize(a),
-        BasicOp::Run(a) => run(a),
+        BasicOp::Run(a) => run(*a),
     }
 }
 

@@ -9,7 +9,7 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use trs80_agent::{Agent, Body};
 use trs80_core::{
-    CellRect, CharGen, CharGenJumper, MachineConfig, Roms, Stop, StopSet, TextEncoding,
+    CellRect, CharGen, CharGenJumper, Doubler, MachineConfig, Roms, Stop, StopSet, TextEncoding,
     TypingTiming,
 };
 use trs80_host::{RunRequest, Session, Speed};
@@ -17,6 +17,7 @@ use trs80_host::{RunRequest, Session, Speed};
 mod asm;
 mod basic;
 mod container;
+mod disk;
 mod tape;
 
 #[derive(Parser)]
@@ -46,6 +47,8 @@ enum Command {
     Basic(basic::BasicArgs),
     /// Convert, inspect, or unpack a cassette file.
     Tape(tape::TapeArgs),
+    /// Inspect, convert, or format a floppy disk image.
+    Disk(disk::DiskArgs),
     /// List the machine presets.
     Presets,
 }
@@ -91,6 +94,23 @@ struct MachineArgs {
     /// Put a tape in deck 1. Container chosen by extension: .cas, .wav or .cpt.
     #[arg(long, value_name = "FILE")]
     tape: Option<PathBuf>,
+    /// Put a disk in drive 0. Fits a floppy controller if the preset has none, and the
+    /// machine then boots from it instead of going to BASIC. The container is worked
+    /// out from the file's contents, not its name.
+    #[arg(long, value_name = "FILE")]
+    disk0: Option<PathBuf>,
+    /// Put a disk in drive 1.
+    #[arg(long, value_name = "FILE")]
+    disk1: Option<PathBuf>,
+    /// Put a disk in drive 2.
+    #[arg(long, value_name = "FILE")]
+    disk2: Option<PathBuf>,
+    /// Put a disk in drive 3.
+    #[arg(long, value_name = "FILE")]
+    disk3: Option<PathBuf>,
+    /// Fit a double-density adapter: `percom` or `tandy`. Implies a controller.
+    #[arg(long, value_name = "PERCOM|TANDY")]
+    doubler: Option<String>,
 }
 
 impl MachineArgs {
@@ -123,7 +143,32 @@ impl MachineArgs {
                 }
             }
         };
+        self.fit_disks(&mut cfg)?;
         finish(cfg, self.lowercase)
+    }
+
+    /// Fit a controller when the command line implies one.
+    ///
+    /// Asking for a disk and not getting a drive to put it in would be the wrong kind
+    /// of literal-minded, and the Expansion Interface has to be there too — the
+    /// controller lives on it.
+    fn fit_disks(&self, cfg: &mut MachineConfig) -> Result<()> {
+        let doubler = self.doubler()?;
+        let disks = self.disks();
+        if disks.iter().all(|d| d.is_none()) && doubler == Doubler::None {
+            return Ok(());
+        }
+        let ei = cfg.ei.get_or_insert_with(Default::default);
+        ei.disk.fitted = true;
+        ei.disk.doubler = doubler;
+        for (spec, path) in ei.disk.drives.iter_mut().zip(disks.iter()) {
+            spec.present = spec.present || path.is_some();
+        }
+        // A controller with nowhere to put a disk is not a machine anyone wants.
+        if ei.disk.drives.iter().all(|d| !d.present) {
+            ei.disk.drives[0].present = true;
+        }
+        Ok(())
     }
 
     fn roms(&self) -> Result<Roms> {
@@ -167,6 +212,28 @@ impl MachineArgs {
         }
     }
 
+    /// The disks asked for, by drive.
+    fn disks(&self) -> [Option<PathBuf>; 4] {
+        [
+            self.disk0.clone(),
+            self.disk1.clone(),
+            self.disk2.clone(),
+            self.disk3.clone(),
+        ]
+    }
+
+    fn doubler(&self) -> Result<Doubler> {
+        match self.doubler.as_deref() {
+            None => Ok(Doubler::None),
+            Some(s) => match s.to_ascii_lowercase().as_str() {
+                "none" => Ok(Doubler::None),
+                "percom" => Ok(Doubler::Percom),
+                "tandy" | "radioshack" | "radio-shack" | "26-1143" => Ok(Doubler::RadioShack),
+                other => bail!("unknown doubler {other:?}; use percom or tandy"),
+            },
+        }
+    }
+
     fn speed(&self) -> Result<Speed> {
         Speed::parse(&self.speed).with_context(|| format!("unknown speed {:?}", self.speed))
     }
@@ -174,7 +241,19 @@ impl MachineArgs {
     fn session(&self) -> Result<Session> {
         let cfg = self.config()?;
         cfg.validate().map_err(|e| anyhow::anyhow!("{e}"))?;
-        let session = Session::spawn(cfg, self.roms()?, self.speed()?)?;
+        // Disks go in before the machine executes anything. The ROM probes the
+        // controller about 151,000 T-states in, which is under a millisecond of wall
+        // clock unthrottled, so posting them afterwards is a race.
+        let disks = self.disks();
+        let session = Session::spawn_with(cfg, self.roms()?, self.speed()?, move |ctx| {
+            for (drive, path) in disks.iter().enumerate() {
+                if let Some(path) = path {
+                    let m = &mut ctx.machine;
+                    ctx.disk.insert(m, drive, path)?;
+                }
+            }
+            Ok(())
+        })?;
 
         if self.audio {
             // A missing sound card is not a reason to refuse to run, and neither is a
@@ -308,6 +387,7 @@ fn main() -> Result<()> {
         Command::Asm(a) => asm::asm(a),
         Command::Basic(a) => basic::basic(a),
         Command::Tape(a) => tape::tape(a),
+        Command::Disk(a) => disk::disk(a),
         Command::Presets => {
             for name in MachineConfig::PRESETS {
                 let cfg = MachineConfig::preset(name).unwrap();
@@ -343,8 +423,32 @@ fn print_screen(session: &Session, out: &mut impl Write) -> Result<()> {
     Ok(())
 }
 
-/// Answer MEMORY SIZE and wait for the prompt.
+/// Get the machine to a usable state: BASIC's prompt, or whatever the disk boots into.
 fn boot(session: &Session) -> Result<()> {
+    if session.with(|c| c.machine.config().ei.is_some_and(|e| e.disk.fitted)) {
+        return boot_disk(session);
+    }
+    boot_basic(session)
+}
+
+/// A disk machine never prints MEM SIZE: the ROM jumps straight into sector 0. Wait for
+/// the loader to be entered, then let whatever it loaded settle.
+fn boot_disk(session: &Session) -> Result<()> {
+    session.run(RunRequest::until(
+        StopSet::new().with(Stop::Pc(0x4200)),
+        trs80_core::Machine::ms_to_cycles(4000.0),
+    ))?;
+    session.run(RunRequest::until(
+        StopSet::new().with(Stop::Idle {
+            quiet_cycles: trs80_core::CYCLES_PER_FRAME * 30,
+        }),
+        trs80_core::Machine::ms_to_cycles(8000.0),
+    ))?;
+    Ok(())
+}
+
+/// Answer MEMORY SIZE and wait for the prompt.
+fn boot_basic(session: &Session) -> Result<()> {
     session.run(RunRequest::until(
         StopSet::new().with(Stop::ScreenContains {
             rect: CellRect::FULL,
@@ -705,6 +809,11 @@ mod tests {
             chargen: None,
             audio: false,
             tape: None,
+            disk0: None,
+            disk1: None,
+            disk2: None,
+            disk3: None,
+            doubler: None,
         };
         let cfg = args.config().unwrap();
         assert!(cfg.has_ei(), "48K has to be on the EI bus");
@@ -725,6 +834,11 @@ mod tests {
             chargen: None,
             audio: false,
             tape: None,
+            disk0: None,
+            disk1: None,
+            disk2: None,
+            disk3: None,
+            doubler: None,
         };
         assert!(args.config().unwrap().validate().is_err());
     }

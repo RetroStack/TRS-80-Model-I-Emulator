@@ -53,6 +53,8 @@ pub enum HostError {
     Config(ConfigError),
     #[error("the emulator thread has stopped")]
     Disconnected,
+    #[error("{0}")]
+    Disk(#[from] crate::disk::DiskError),
 }
 
 impl From<ConfigError> for HostError {
@@ -158,6 +160,8 @@ pub struct Ctx {
     pub events: Vec<MachineEvent>,
     /// Decks, the record arm, and the rolling capture of cassette-port output.
     pub tape: TapeHost,
+    /// The four drives: which file is in each, and what happens to what is written.
+    pub disk: DiskHost,
     /// Live sound, if a front-end installed a device. Absent means silent — the
     /// capture above still runs, so an agent can ask what was played either way.
     pub audio: Option<AudioBridge>,
@@ -245,6 +249,28 @@ pub struct Session {
 
 impl Session {
     pub fn spawn(cfg: MachineConfig, roms: Roms, speed: Speed) -> Result<Session, HostError> {
+        Session::spawn_with(cfg, roms, speed, |_| Ok(()))
+    }
+
+    /// Spawn a machine with work done before it executes a single instruction.
+    ///
+    /// This exists for things that must already be true at power-on. A disk is the
+    /// clear case: the ROM's boot loader probes the controller about 151,000 T-states
+    /// in, which an unthrottled machine reaches in well under a millisecond, so posting
+    /// the disk as an ordinary job after spawning is a race — one that would be won
+    /// almost every time, which is worse than one that is lost every time.
+    ///
+    /// The setup runs on the machine thread, and this blocks until it has, so an error
+    /// in it is an error from `spawn_with` rather than something discovered later.
+    pub fn spawn_with<F>(
+        cfg: MachineConfig,
+        roms: Roms,
+        speed: Speed,
+        setup: F,
+    ) -> Result<Session, HostError>
+    where
+        F: FnOnce(&mut Ctx) -> Result<(), HostError> + Send + 'static,
+    {
         let machine = Machine::new(cfg, roms)?;
         let view = Arc::new(ArcSwap::from_pointee(runner::build_view(
             &machine,
@@ -255,16 +281,28 @@ impl Session {
         // queue without limit.
         let (tx, rx) = bounded(1024);
         let view2 = Arc::clone(&view);
+        let (done_tx, done_rx) = bounded(1);
+        let first: Box<dyn FnOnce(&mut Ctx) + Send> = Box::new(move |ctx| {
+            let _ = done_tx.send(setup(ctx));
+        });
         let join = std::thread::Builder::new()
             .name("trs80-machine".into())
-            .spawn(move || runner::run(machine, speed, rx, view2))
+            .spawn(move || runner::run(machine, speed, rx, view2, Some(first)))
             .expect("spawn emulator thread");
 
-        Ok(Session {
+        let session = Session {
             tx,
             view,
             join: Arc::new(Mutex::new(Some(join))),
-        })
+        };
+        match done_rx.recv() {
+            Ok(Ok(())) => Ok(session),
+            Ok(Err(e)) => {
+                session.shutdown();
+                Err(e)
+            }
+            Err(_) => Err(HostError::Disconnected),
+        }
     }
 
     /// Read the most recently published view. Lock-free; never blocks the machine.

@@ -6,6 +6,7 @@
 //! that is how the two would drift apart.
 
 use crate::cassette::TapeHost;
+use crate::disk::DiskHost;
 use crate::pacer::{Pacer, Speed};
 use crate::{Around, CassetteView, Ctx, Envelope, Job, MachineView, Pace, RunRequest};
 use arc_swap::ArcSwap;
@@ -31,6 +32,7 @@ pub(crate) fn run(
     speed: Speed,
     rx: Receiver<Envelope>,
     view: Arc<ArcSwap<MachineView>>,
+    setup: Option<Job>,
 ) {
     let cycles = machine.cycles();
     let mut ctx = Ctx {
@@ -39,6 +41,7 @@ pub(crate) fn run(
         checkpoints: BTreeMap::new(),
         events: Vec::new(),
         tape: TapeHost::default(),
+        disk: DiskHost::default(),
         audio: None,
         resume_speed: if speed == Speed::Paused {
             Speed::AUTHENTIC
@@ -46,6 +49,11 @@ pub(crate) fn run(
             speed
         },
     };
+    // Before the first slice, not merely before the first message: anything that has
+    // to be true at power-on cannot be posted through the mailbox.
+    if let Some(job) = setup {
+        job(&mut ctx);
+    }
     let mut pending: Option<PendingRun> = None;
 
     loop {

@@ -2758,6 +2758,7 @@ dependencies = [
  "trs80-audio",
  "trs80-basic",
  "trs80-core",
+ "trs80-disk",
  "trs80-gui",
  "trs80-host",
  "trs80-http",

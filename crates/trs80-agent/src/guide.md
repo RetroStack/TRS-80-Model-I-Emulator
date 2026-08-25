@@ -152,7 +152,7 @@ uppercase.
 |---|---|
 | `0000`-`2FFF` | Level II ROM |
 | `3000`-`37DF` | unmapped, reads `FF` |
-| `37E0`-`37EF` | Expansion Interface latches |
+| `37E0`-`37FF` | Expansion Interface latches (A4 undecoded, so 37F0 mirrors 37E0) |
 | `3800`-`3BFF` | keyboard matrix, read-only |
 | `3C00`-`3FFF` | video RAM |
 | `4000`-… | RAM |

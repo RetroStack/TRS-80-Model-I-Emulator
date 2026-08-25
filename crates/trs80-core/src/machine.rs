@@ -5,7 +5,7 @@
 //! job. That split is what makes a run reproducible, and it is enforced structurally
 //! — this crate is `no_std`, so `Instant` and `sleep` are not even nameable here.
 
-use crate::bus::{irq_latch, Hardware, MachineEvent, WatchHit};
+use crate::bus::{Hardware, MachineEvent, WatchHit};
 use crate::cassette::{Cassette, TapeImage};
 use crate::config::{ConfigError, MachineConfig, Roms};
 use crate::debug::{Breakpoints, Trace, TraceEntry};
@@ -348,7 +348,7 @@ impl Machine {
 
     fn service_schedule(&mut self) {
         if self.cpu.cycles >= self.sched.rtc_at {
-            self.hw.raise_irq(irq_latch::RTC);
+            self.hw.raise_timer_irq();
             // Advance in whole periods so a long slice cannot make the clock drift,
             // and so ticks stay on an exact multiple of the period.
             let period = CYCLES_PER_RTC_TICK;
@@ -649,7 +649,7 @@ impl Machine {
     }
 }
 
-pub const SNAPSHOT_VERSION: u16 = 1;
+pub const SNAPSHOT_VERSION: u16 = 2;
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snapshot {

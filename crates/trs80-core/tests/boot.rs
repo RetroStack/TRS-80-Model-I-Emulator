@@ -4,6 +4,7 @@
 //! timing all work together, because the ROM exercises every one of them.
 
 use trs80_core::keyboard::InputSource;
+use trs80_z80::Bus;
 use trs80_core::{
     CellRect, CharGenJumper, Machine, MachineConfig, Roms, Stop, StopReason, StopSet, TextEncoding,
     TypingTiming, VideoConfig,
@@ -211,18 +212,75 @@ fn machines_without_an_expansion_interface_never_take_an_interrupt() {
 #[test]
 fn the_real_time_clock_ticks_at_forty_hertz() {
     let mut m = machine(MachineConfig::ei_48k());
-    // Interrupts are never enabled by Level II, so the latch just accumulates; count
-    // the ticks by acknowledging each one as a handler would.
+    // Interrupts are never enabled by Level II, so the request just stands; count the
+    // ticks by acknowledging each one as a handler would — with a *read* of 37E0,
+    // which is what clears `Z26B`. Acknowledging with a write counts 1,723 instead of
+    // 40, because it never clears anything and every sample sees the same request.
     let mut ticks = 0;
     let end = m.cycles() + trs80_core::CPU_HZ as u64;
     while m.cycles() < end {
         m.run_cycles(1000);
         if m.hw.irq_asserted() {
             ticks += 1;
-            m.hw.poke(0x37E0, 0x01); // acknowledge
+            m.hw.read(0x37E0);
         }
     }
     assert_eq!(ticks, 40, "expected 40 heartbeats in one emulated second");
+}
+
+/// The whole point of the clock: an interrupt that a handler can service and return
+/// from, forty times a second, making forward progress each time.
+///
+/// This is the test that fails under the write-to-acknowledge model the emulator used
+/// to have. `4012h` is where the ROM's `RST 38h` vector lands, and Level II leaves it
+/// holding `EI / RET` — a handler that never acknowledges anything, so the machine
+/// livelocks. Install one that reads `37E0` and it runs.
+#[test]
+fn a_handler_that_reads_37e0_is_entered_forty_times_a_second() {
+    let mut m = booted(MachineConfig::ei_48k());
+
+    // 4012: JP 4300           the ROM's RST 38 vector
+    // 4300: PUSH AF / PUSH HL
+    //       LD A,(37E0h)      acknowledge the timer
+    //       LD HL,(4320h) / INC HL / LD (4320h),HL
+    //       POP HL / POP AF / EI / RET
+    for (addr, byte) in [
+        (0x4012u16, 0xC3),
+        (0x4013, 0x00),
+        (0x4014, 0x43),
+        (0x4300, 0xF5),
+        (0x4301, 0xE5),
+        (0x4302, 0x3A),
+        (0x4303, 0xE0),
+        (0x4304, 0x37),
+        (0x4305, 0x2A),
+        (0x4306, 0x20),
+        (0x4307, 0x43),
+        (0x4308, 0x23),
+        (0x4309, 0x22),
+        (0x430A, 0x20),
+        (0x430B, 0x43),
+        (0x430C, 0xE1),
+        (0x430D, 0xF1),
+        (0x430E, 0xFB),
+        (0x430F, 0xC9),
+        (0x4320, 0x00),
+        (0x4321, 0x00),
+        // 4400: IM 1 / EI / JR $   — enable interrupts and spin
+        (0x4400, 0xED),
+        (0x4401, 0x56),
+        (0x4402, 0xFB),
+        (0x4403, 0x18),
+        (0x4404, 0xFE),
+    ] {
+        m.hw.poke(addr, byte);
+    }
+
+    m.cpu.pc = 0x4400;
+    m.run_cycles(trs80_core::CPU_HZ as u64);
+
+    let count = u16::from_le_bytes([m.hw.peek(0x4320), m.hw.peek(0x4321)]);
+    assert_eq!(count, 40, "expected 40 serviced interrupts in one emulated second");
 }
 
 #[test]

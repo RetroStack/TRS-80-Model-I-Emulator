@@ -56,7 +56,7 @@ pub static SYMBOLS: &[(u16, &str)] = &[
     // Memory-mapped hardware.
     (
         0x37E0,
-        "EI: interrupt latch (read) / drive select + ack (write)",
+        "EI: interrupt status, ack on read (D7 timer, D6 floppy) / drive select on write",
     ),
     (0x37E4, "EI: cassette unit select"),
     (0x37E8, "EI: printer status (read) / data (write)"),

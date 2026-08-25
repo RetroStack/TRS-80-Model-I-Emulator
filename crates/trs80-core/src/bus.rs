@@ -6,7 +6,7 @@
 //! |---|---|
 //! | `0000–2FFF` | Level II ROM, 12K. Writes are ignored, not faulted. |
 //! | `3000–37DF` | unmapped |
-//! | `37E0–37EF` | Expansion Interface latches |
+//! | `37E0–37FF` | Expansion Interface latches |
 //! | `3800–3BFF` | key matrix, read-only, mirrored every 256 bytes |
 //! | `3C00–3FFF` | video RAM |
 //! | `4000–…`    | RAM, as configured |
@@ -14,6 +14,11 @@
 //! Anything unmapped — the `3000` hole, addresses above the installed RAM, the EI
 //! latches when no Expansion Interface is fitted, and every undecoded Z80 port —
 //! reads as `FF`, because nothing drives the bus and the lines float high.
+//!
+//! The Expansion Interface block is 32 bytes, not 16: `A4` reaches nothing on that
+//! board, so `37F0–37FF` mirrors `37E0–37EF`. Within it `Z39` (74LS155) decodes only
+//! `A3` and `A2`, which makes each of the four groups a four-byte alias — the ROM's
+//! boot loader writes drive select to `37E1` and reads status from `37EC`.
 //!
 //! That is not a cosmetic detail. The ROM's own boot probe at `0696` is
 //! `LD A,(37ECh) / INC A / CP 02h / JP C,no_disk`: `FF` increments to `00`, the
@@ -32,8 +37,15 @@ use trs80_z80::Bus;
 
 pub const ROM_END: u16 = 0x2FFF;
 pub const EI_BASE: u16 = 0x37E0;
-pub const EI_END: u16 = 0x37EF;
+/// `A4` is decoded nowhere on the Expansion Interface, so the block is 32 bytes and
+/// `37F0–37FF` mirrors `37E0–37EF`.
+pub const EI_END: u16 = 0x37FF;
 pub const RAM_BASE: u16 = 0x4000;
+
+/// The four latch groups `Z39` decodes, as [`Hardware::ei_group`] returns them.
+const EI_IRQ: u8 = 0x00;
+const EI_CASSETTE: u8 = 0x04;
+const EI_PRINTER: u8 = 0x08;
 
 /// What an undriven bus reads as.
 pub const FLOATING: u8 = 0xFF;
@@ -60,12 +72,21 @@ pub mod port_ff {
     pub const CASSETTE_IN: u8 = 0x80;
 }
 
-/// The `37E0` interrupt latch.
-pub mod irq_latch {
-    /// Floppy controller operation complete.
-    pub const FDC: u8 = 0x80;
-    /// Real-time clock heartbeat.
-    pub const RTC: u8 = 0x40;
+/// What a read of `37E0` reports.
+///
+/// Sheet 1 of the Rev D drawings: a 74LS367 pair enabled by `/37E0_READ` buffers the
+/// two interrupt requests onto the bus — `Z49E` puts the timer on `D7` and `Z49F` the
+/// floppy on `D6`. Nothing drives the remaining six bits.
+pub mod irq_status {
+    /// The Expansion Interface's 40 Hz crystal clock. This is `Z26B`'s `Q`: the tick
+    /// sets it and a **read** of `37E0` clears it.
+    pub const TIMER: u8 = 0x80;
+    /// The floppy controller's `INTRQ` pin, buffered live rather than latched here —
+    /// the chip's own rules clear it, by a status read or a new command.
+    pub const FLOPPY: u8 = 0x40;
+    /// `D5`–`D0` have no buffer behind them, so they float high. An idle read of
+    /// `37E0` is `3F`, not `00`.
+    pub const UNDRIVEN: u8 = 0x3F;
 }
 
 /// Something the machine did that a front-end may want to know about.
@@ -106,8 +127,12 @@ pub enum MachineEvent {
 /// Expansion Interface state.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
 pub struct Ei {
-    /// Pending interrupt sources; also what `37E0` reads back.
-    pub irq_latch: u8,
+    /// `Z26B`'s `Q`, the 40 Hz timer's pending interrupt request.
+    ///
+    /// Sheet 7 wires `/37E0_READ` to `Z26A`'s set and `Z26B`'s clock, and nothing on
+    /// that sheet is connected to `/37E0_WRITE` at all — so this is cleared by
+    /// *reading* the latch, not by writing it.
+    pub timer_intrq: bool,
     /// The 74LS175 drive-select latch, bits 0–3.
     pub drive_select: u8,
     /// Cassette unit 1 or 2, from `37E4` bit 0.
@@ -314,25 +339,53 @@ impl Hardware {
     /// value and the side effect are different questions: the debugger asks the first
     /// without wanting the second.
     fn ei_read_acknowledging(&mut self, addr: u16) -> u8 {
-        self.ei_read(addr)
+        let value = self.ei_read(addr);
+        if Self::ei_group(addr) == EI_IRQ {
+            // `/37E0_READ` is `Z26B`'s clock and its `D` is grounded, so the rising
+            // edge at the end of the read clears the request. A *write* does not:
+            // sheet 7 has nothing connected to `/37E0_WRITE` at all.
+            if let Some(ei) = &mut self.ei {
+                ei.timer_intrq = false;
+            }
+        }
+        value
+    }
+
+    /// Which of the four latch groups an address falls in.
+    ///
+    /// `Z39` (74LS155) decodes `A3` and `A2` and nothing else, so `A1` and `A0` make
+    /// each group a four-byte alias, and `A4` reaches nothing on the board at all —
+    /// which is why this masks the address down to two bits rather than comparing it.
+    #[inline]
+    const fn ei_group(addr: u16) -> u8 {
+        (addr as u8) & 0x0C
     }
 
     fn ei_read(&self, addr: u16) -> u8 {
         let Some(ei) = &self.ei else {
             return FLOATING;
         };
-        // A0/A1 are not decoded for the first three groups, so each is a four-byte
-        // alias; only the floppy controller passes them through to the chip.
-        match addr & 0xFFFC {
-            0x37E0 => ei.irq_latch,
-            0x37E4 => FLOATING, // cassette select latch is write-only
-            0x37E8 => match self.cfg.printer {
-                // 3F is the ready handshake: not busy, paper present, selected, no
-                // fault. With nothing attached the port floats and LPRINT hangs.
+        match Self::ei_group(addr) {
+            EI_IRQ => {
+                // Only two bits have a buffer behind them; the rest float high.
+                let mut v = irq_status::UNDRIVEN;
+                if ei.timer_intrq {
+                    v |= irq_status::TIMER;
+                }
+                v
+            }
+            // `Z39` pin 6 goes nowhere: the cassette-select group has no read strobe.
+            EI_CASSETTE => FLOATING,
+            EI_PRINTER => match self.cfg.printer {
+                // The four 74LS367 buffers put /BUSY, /OUT_OF_PAPER, /UNIT_SELECT and
+                // /FAULT on D7..D4; D3..D0 have no buffer and float. The ROM's printer
+                // routine at 05D1 is `AND F0 / CP 30`, so ready is 0011 on top and the
+                // four floating bits make that 3F. With nothing attached every input
+                // floats too, the port reads FF, and LPRINT hangs — as it should.
                 PrinterConfig::Capture => 0x3F,
                 PrinterConfig::Off => FLOATING,
             },
-            // 37EC–37EF: the FD1771 registers. No controller fitted yet, so the bus
+            // 37EC-37EF: the FD1771 registers. No controller fitted yet, so the bus
             // floats and the ROM correctly concludes there is no disk.
             _ => FLOATING,
         }
@@ -342,25 +395,25 @@ impl Hardware {
         if self.ei.is_none() {
             return;
         }
-        match addr & 0xFFFC {
-            0x37E0 => {
+        match Self::ei_group(addr) {
+            EI_IRQ => {
                 let cycle = self.cycle;
                 let ei = self.ei.as_mut().unwrap();
+                // `Z47` (74LS175) latches the low four bits. The write also retriggers
+                // the drive-motor one-shot — but it does *not* acknowledge anything;
+                // that is `/37E0_READ`'s job.
                 ei.drive_select = value & 0x0F;
-                // Writing this latch is also the interrupt acknowledge, and it
-                // retriggers the ~3 second drive-motor one-shot.
-                ei.irq_latch = 0;
                 ei.motor_until = cycle + 3 * crate::CPU_HZ as u64;
                 self.push_event(MachineEvent::DiskSelect(value & 0x0F));
             }
-            0x37E4 => {
+            EI_CASSETTE => {
                 let unit = value & 1;
                 let cycle = self.cycle;
                 self.ei.as_mut().unwrap().cassette_unit = unit;
                 self.cassette.set_unit(cycle, unit);
                 self.push_event(MachineEvent::CassetteUnit(unit));
             }
-            0x37E8 if self.cfg.printer == PrinterConfig::Capture => {
+            EI_PRINTER if self.cfg.printer == PrinterConfig::Capture => {
                 self.push_event(MachineEvent::PrinterByte(value));
             }
             _ => {}
@@ -369,17 +422,19 @@ impl Hardware {
 
     /// True while something is pulling the Z80 `INT` line low.
     ///
-    /// The latch is level-triggered: it stays asserted until an interrupt handler
-    /// writes `37E0` to acknowledge it. Level II never enables interrupts, so on a
-    /// cassette system this simply never fires.
+    /// Two 7416 open-collector drivers share the line, so this is an OR of the sources.
+    /// The timer's request is level-triggered and stays asserted until a handler
+    /// *reads* `37E0`; Level II never enables interrupts, so on a cassette system it
+    /// simply never fires.
     #[inline]
     pub fn irq_asserted(&self) -> bool {
-        self.ei.as_ref().is_some_and(|ei| ei.irq_latch != 0)
+        self.ei.as_ref().is_some_and(|ei| ei.timer_intrq)
     }
 
-    pub fn raise_irq(&mut self, source: u8) {
+    /// The 40 Hz tick sets `Z26B`.
+    pub fn raise_timer_irq(&mut self) {
         if let Some(ei) = &mut self.ei {
-            ei.irq_latch |= source;
+            ei.timer_intrq = true;
         }
     }
 
@@ -584,15 +639,89 @@ mod tests {
     #[test]
     fn expansion_interface_latches_alias_in_fours() {
         let mut h = hw(MachineConfig::ei_48k());
-        h.raise_irq(irq_latch::RTC);
+        h.raise_timer_irq();
+        let pending = irq_status::UNDRIVEN | irq_status::TIMER;
         for addr in 0x37E0..=0x37E3 {
-            assert_eq!(h.peek(addr), irq_latch::RTC, "{addr:#06X} is an alias");
+            assert_eq!(h.peek(addr), pending, "{addr:#06X} is an alias");
         }
-        // Writing any address in the group acknowledges the interrupt.
+        // Writing the group latches drive select, and acknowledges nothing.
         h.write(0x37E2, 0x01);
-        assert_eq!(h.peek(0x37E0), 0);
-        assert!(!h.irq_asserted());
         assert_eq!(h.ei.as_ref().unwrap().drive_select, 1);
+        assert!(
+            h.irq_asserted(),
+            "a write to 37E0 must not acknowledge the timer — sheet 7 has nothing \
+             connected to /37E0_WRITE"
+        );
+    }
+
+    /// `A4` reaches nothing on the Expansion Interface, so the 16-byte block the
+    /// documentation describes is really 32 bytes.
+    #[test]
+    fn the_latches_mirror_across_a4() {
+        let mut h = hw(MachineConfig::ei_48k());
+        h.raise_timer_irq();
+        assert_eq!(h.peek(0x37F0), h.peek(0x37E0));
+        assert_eq!(h.peek(0x37F4), h.peek(0x37E4));
+        assert_eq!(h.peek(0x37F8), h.peek(0x37E8));
+
+        // And the mirror is writable too: this must reach the drive-select latch, not
+        // fall through to the floppy group.
+        h.write(0x37F1, 0x04);
+        assert_eq!(h.ei.as_ref().unwrap().drive_select, 4);
+    }
+
+    /// Sheet 1: only `Z49E` and `Z49F` drive the bus during a `37E0` read, onto `D7`
+    /// and `D6`. Nothing is behind `D5`–`D0`.
+    #[test]
+    fn the_undriven_bits_of_the_latch_float_high() {
+        let mut h = hw(MachineConfig::ei_48k());
+        assert_eq!(h.peek(0x37E0), 0x3F, "an idle latch is 3F, not 00");
+        h.raise_timer_irq();
+        assert_eq!(h.peek(0x37E0), 0xBF, "the timer is bit 7");
+    }
+
+    /// The acknowledge check, which the emulator had backwards: `/37E0_READ` is
+    /// `Z26B`'s clock, and `D` is grounded.
+    #[test]
+    fn the_timer_interrupt_is_acknowledged_by_a_read_not_a_write() {
+        let mut h = hw(MachineConfig::ei_48k());
+
+        h.raise_timer_irq();
+        h.write(0x37E0, 0x01);
+        assert!(h.irq_asserted(), "a write acknowledged the timer");
+
+        // Looking at it must not clear it, or the debugger and the agent would eat
+        // interrupts out from under a running handler.
+        assert_eq!(h.peek(0x37E0), 0xBF);
+        assert!(h.irq_asserted(), "a peek acknowledged the timer");
+
+        // The CPU reading it does.
+        assert_eq!(h.read(0x37E0), 0xBF, "the read reports the state it found");
+        assert!(!h.irq_asserted());
+        assert_eq!(h.peek(0x37E0), 0x3F);
+    }
+
+    /// Any address in the group is the same read strobe, and the mirror is too.
+    #[test]
+    fn any_address_in_the_group_acknowledges() {
+        for addr in [0x37E1u16, 0x37E2, 0x37E3, 0x37F0, 0x37F3] {
+            let mut h = hw(MachineConfig::ei_48k());
+            h.raise_timer_irq();
+            h.read(addr);
+            assert!(!h.irq_asserted(), "{addr:#06X} did not acknowledge");
+        }
+    }
+
+    /// Arming a watchpoint to find out why a handler is stuck must not be the thing
+    /// that unsticks it — or sticks it further.
+    #[test]
+    fn a_watched_read_still_acknowledges() {
+        let mut h = hw(MachineConfig::ei_48k());
+        h.raise_timer_irq();
+        h.watch.watch_read(0x37E0, 0x37E0);
+        assert_eq!(h.read(0x37E0), 0xBF);
+        assert!(h.watch_hit.is_some(), "the watch did not fire");
+        assert!(!h.irq_asserted(), "the watchpoint swallowed the acknowledge");
     }
 
     #[test]
@@ -807,32 +936,6 @@ mod tests {
     /// any range is set. It used to be maintained by hand — push a range, then
     /// remember to call `rearm()` — at three separate call sites, and forgetting the
     /// second half left a watchpoint that silently never fired.
-    /// A read by the CPU and a read by the debugger are different operations, and the
-    /// Expansion Interface window is where the difference shows. Nothing there has a
-    /// side effect yet — the timer acknowledge and the floppy data register arrive in
-    /// the next two commits — so this pins the routing while it is still cheap to get
-    /// right: whatever `Bus::read` does there, `peek` must not.
-    #[test]
-    fn a_cpu_read_and_a_peek_take_different_paths() {
-        let mut h = hw(MachineConfig::ei_48k());
-        h.raise_irq(irq_latch::RTC);
-
-        // Same answer today, by different routes. The routes are the point.
-        assert_eq!(h.read_bus(0x37E0), h.peek(0x37E0));
-
-        // And a watched read must take the CPU's route, not the debugger's. Reading
-        // the watched value with `peek` would mean arming a watchpoint over this
-        // window suppressed the very side effect you armed it to observe.
-        h.watch.watch_read(0x37E0, 0x37E0);
-        let watched = h.read(0x37E0);
-        assert!(h.watch_hit.is_some(), "the watch did not fire");
-        assert_eq!(
-            watched,
-            h.peek(0x37E0),
-            "a watched read reported a different value than the bus holds"
-        );
-    }
-
     #[test]
     fn a_watchpoint_arms_itself() {
         let mut h = hw(MachineConfig::base_16k());

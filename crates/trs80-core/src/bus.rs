@@ -307,6 +307,19 @@ impl Hardware {
         }
     }
 
+    /// Put memory back the way a power cycle leaves it.
+    ///
+    /// DRAM remembers nothing across a power cycle, and the video RAM is DRAM like the
+    /// rest. Leaving the previous contents there made a hard reset a warm one with a
+    /// cleared CPU, and — because the ROM takes 150 ms to reach `MEM SIZE` again — left
+    /// the *previous* screen up for long enough that a caller watching for text could
+    /// match the run before last and start typing into a machine that was still booting.
+    pub fn power_on_memory(&mut self) {
+        fill_ram(&mut self.ram, self.cfg.ram_fill);
+        let cycle = self.cycle;
+        self.video.power_on(cycle);
+    }
+
     /// Restore the ROM image after a snapshot load. ROM is not part of a snapshot —
     /// it is identical for every machine with the same configuration, and carrying
     /// 12K in every checkpoint would make the agent's save/restore loop pointlessly

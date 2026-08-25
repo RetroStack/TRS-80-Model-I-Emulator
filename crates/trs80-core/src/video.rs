@@ -383,6 +383,15 @@ impl Video {
         self.row_hash[row] = h;
     }
 
+    /// Blank the screen, as a power cycle does — video RAM is DRAM like the rest, and
+    /// it comes up holding nothing.
+    pub fn power_on(&mut self, cycle: u64) {
+        self.ram = [0; VRAM_LEN];
+        self.rehash_all();
+        self.version += 1;
+        self.last_write_cycle = cycle;
+    }
+
     fn rehash_all(&mut self) {
         for r in 0..ROWS {
             self.rehash_row(r);

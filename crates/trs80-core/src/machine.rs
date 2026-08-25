@@ -230,9 +230,14 @@ impl Machine {
         (ms * (CPU_HZ as f64) / 1000.0) as u64
     }
 
-    /// Power-on reset: the CPU begins at `0000`, which runs `DI / XOR A / JP 0674h`.
+    /// Power-on reset: memory comes up as it does at power-on and the CPU begins at
+    /// `0000`, which runs `DI / XOR A / JP 0674h`.
+    ///
+    /// This is the power switch, not the RESET button — that is
+    /// [`reset_button`](Self::reset_button), which is an NMI and leaves memory alone.
     pub fn reset(&mut self) {
         self.cpu.reset();
+        self.hw.power_on_memory();
         self.hw.port_ff = 0;
         self.hw.video.wide = false;
         // `video.alt_charset` is deliberately left alone. The character-generator
@@ -287,10 +292,6 @@ impl Machine {
             .rposition(|e| e.at <= ev.at)
             .map_or(0, |i| i + 1);
         self.inputs.insert(pos, ev);
-    }
-
-    pub fn pending_inputs(&self) -> usize {
-        self.inputs.len()
     }
 
     /// Queue a string as keystrokes, returning the cycle at which the last key is

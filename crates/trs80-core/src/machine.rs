@@ -443,7 +443,7 @@ impl Machine {
             let boundary = deadline
                 .min(self.next_input_cycle())
                 .min(self.sched.rtc_at)
-                .min(self.hw.fdc_wake())
+                .min(self.hw.fdc_wake(self.cpu.cycles))
                 .min(self.cpu.cycles + SLICE);
 
             while self.cpu.cycles < boundary {

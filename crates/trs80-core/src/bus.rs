@@ -528,9 +528,16 @@ impl Hardware {
     /// Only `INTRQ` needs this. Everything else the FD1771 exposes is computed at the
     /// moment it is read, so a machine that is polling sees it without being woken; a
     /// machine sitting in a `HALT` waiting for the interrupt would not.
+    ///
+    /// A request that has *already* risen is not a wake-up: it stays asserted until a
+    /// handler reads the status register, and a boundary in the past would stop the run
+    /// loop making any progress at all.
     #[inline]
-    pub fn fdc_wake(&self) -> u64 {
-        self.fdc.as_ref().map_or(u64::MAX, Fdc::next_wake)
+    pub fn fdc_wake(&self, now: u64) -> u64 {
+        match self.fdc.as_ref().map_or(u64::MAX, Fdc::next_wake) {
+            at if at > now => at,
+            _ => u64::MAX,
+        }
     }
 
     /// The 40 Hz tick sets `Z26B`.

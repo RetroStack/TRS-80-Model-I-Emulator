@@ -28,9 +28,9 @@
 pub mod audio;
 pub mod cassette;
 pub mod disk;
-pub mod serial;
 pub mod pacer;
 mod runner;
+pub mod serial;
 
 pub use runner::disk_view;
 
@@ -418,7 +418,12 @@ impl Session {
     /// completes, and an unthrottled machine will have executed millions of cycles of
     /// whatever happens to be at the program counter before the repair arrives. The
     /// teardown runs in the same mailbox turn the run finishes in, before any of that.
-    pub fn run_around<S, T>(&self, setup: S, teardown: T, req: RunRequest) -> Result<RunOutcome, HostError>
+    pub fn run_around<S, T>(
+        &self,
+        setup: S,
+        teardown: T,
+        req: RunRequest,
+    ) -> Result<RunOutcome, HostError>
     where
         S: FnOnce(&mut Ctx) + Send + 'static,
         T: FnOnce(&mut Ctx) + Send + 'static,

@@ -144,8 +144,7 @@ fn tokenize(a: TokenizeArgs) -> Result<()> {
 }
 
 fn detokenize(a: DetokenizeArgs) -> Result<()> {
-    let raw =
-        std::fs::read(&a.input).with_context(|| format!("reading {}", a.input.display()))?;
+    let raw = std::fs::read(&a.input).with_context(|| format!("reading {}", a.input.display()))?;
     let fmt = match &a.format {
         Some(f) => Container::parse(f)?,
         None => Container::of_path(&a.input),
@@ -166,8 +165,7 @@ fn detokenize(a: DetokenizeArgs) -> Result<()> {
         raw
     };
 
-    let program = trs80_basic::Program::from_image(&image)
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let program = trs80_basic::Program::from_image(&image).map_err(|e| anyhow::anyhow!("{e}"))?;
     let text = trs80_basic::detokenize(&program, &tokens());
     match &a.out {
         Some(p) => emit(p, text.as_bytes()),
@@ -184,8 +182,8 @@ fn run(a: BasicRunArgs) -> Result<()> {
     let session = a.machine.session()?;
     session.set_speed(Speed::Unthrottled);
     boot(&session)?;
-    let mut agent = Agent::new(session.clone(), &a.machine.roms()?)
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut agent =
+        Agent::new(session.clone(), &a.machine.roms()?).map_err(|e| anyhow::anyhow!("{e}"))?;
 
     let loaded = agent
         .dispatch(Request::Trs80File(trs80_agent::FileReq {

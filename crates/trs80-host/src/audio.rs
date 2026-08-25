@@ -279,7 +279,11 @@ mod tests {
         let frames = &out.lock().unwrap().frames;
         assert!(frames.len() >= 2);
         // Sample 0 is pure rest, so exactly zero.
-        assert!(frames[0].abs() < 1e-6, "rest should be silent: {}", frames[0]);
+        assert!(
+            frames[0].abs() < 1e-6,
+            "rest should be silent: {}",
+            frames[0]
+        );
         // Sample 1 is half rest, half +390 mV, so half of 390/850.
         let expect = 0.5 * (LEVEL_MV[1] - REST_MV) as f32 / LEVEL_MV[1] as f32;
         assert!(

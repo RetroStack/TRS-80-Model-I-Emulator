@@ -4,11 +4,11 @@
 //! timing all work together, because the ROM exercises every one of them.
 
 use trs80_core::keyboard::InputSource;
-use trs80_z80::Bus;
 use trs80_core::{
     CellRect, CharGenJumper, Machine, MachineConfig, Roms, Stop, StopReason, StopSet, TextEncoding,
     TypingTiming, VideoConfig,
 };
+use trs80_z80::Bus;
 
 fn machine(cfg: MachineConfig) -> Machine {
     Machine::new(cfg, Roms::embedded()).expect("valid configuration")
@@ -298,7 +298,10 @@ fn a_handler_that_reads_37e0_is_entered_forty_times_a_second() {
     m.run_cycles(trs80_core::CPU_HZ as u64);
 
     let count = u16::from_le_bytes([m.hw.peek(0x4320), m.hw.peek(0x4321)]);
-    assert_eq!(count, 40, "expected 40 serviced interrupts in one emulated second");
+    assert_eq!(
+        count, 40,
+        "expected 40 serviced interrupts in one emulated second"
+    );
 }
 
 #[test]

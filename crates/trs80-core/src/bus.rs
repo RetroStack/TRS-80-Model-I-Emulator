@@ -28,8 +28,8 @@
 use crate::cassette::Cassette;
 use crate::config::{CharGenJumper, MachineConfig, PrinterConfig, RamFill, Roms};
 use crate::disk::Fdc;
-use crate::serial::Serial;
 use crate::keyboard::{Keyboard, KEYBOARD_BASE, KEYBOARD_END};
+use crate::serial::Serial;
 use crate::video::{Video, VRAM_BASE, VRAM_LEN};
 use alloc::collections::VecDeque;
 use alloc::vec;
@@ -300,10 +300,7 @@ impl Hardware {
                 .ei
                 .filter(|e| e.disk.fitted)
                 .map(|e| Fdc::new(e.disk.drives, e.disk.doubler)),
-            serial: cfg
-                .ei
-                .filter(|e| e.rs232)
-                .map(|_| Serial::default()),
+            serial: cfg.ei.filter(|e| e.rs232).map(|_| Serial::default()),
             port_ff: 0,
             events: VecDeque::new(),
             watch_hit: None,
@@ -763,7 +760,11 @@ mod tests {
         // also what the ROM's probe at 0696 needs to see — INC A / CP 02 wants a value
         // that is neither 00 nor FF.
         assert_eq!(h.peek(0x37EC), 0x80);
-        assert_eq!(h.peek(0x37FC), 0x80, "A4 reaches nothing, so 37FC mirrors 37EC");
+        assert_eq!(
+            h.peek(0x37FC),
+            0x80,
+            "A4 reaches nothing, so 37FC mirrors 37EC"
+        );
 
         // The track, sector and data registers are the other three addresses.
         h.poke(0x37ED, 12);
@@ -786,7 +787,11 @@ mod tests {
     fn selecting_a_drive_makes_the_controller_ready() {
         let mut h = hw(MachineConfig::ei_48k_disk());
         h.poke(0x37E0, 0x01);
-        assert_eq!(h.peek(0x37EC) & 0x80, 0, "a selected drive is a ready drive");
+        assert_eq!(
+            h.peek(0x37EC) & 0x80,
+            0,
+            "a selected drive is a ready drive"
+        );
         h.cycle = crate::CYCLES_PER_MOTOR_ONESHOT;
         assert_eq!(
             h.peek(0x37EC) & 0x80,
@@ -1055,7 +1060,10 @@ mod tests {
         h.watch.watch_read(0x37E0, 0x37E0);
         assert_eq!(h.read(0x37E0), 0xBF);
         assert!(h.watch_hit.is_some(), "the watch did not fire");
-        assert!(!h.irq_asserted(), "the watchpoint swallowed the acknowledge");
+        assert!(
+            !h.irq_asserted(),
+            "the watchpoint swallowed the acknowledge"
+        );
     }
 
     #[test]

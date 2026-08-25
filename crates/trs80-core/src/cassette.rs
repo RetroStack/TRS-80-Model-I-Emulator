@@ -564,7 +564,10 @@ mod tests {
         // stopped so none of them reach the head.
         assert!(!c.sample(60_000));
         c.set_motor(60_000, true);
-        assert!(!c.sample(60_400), "position resumes from 500, not from 60_000");
+        assert!(
+            !c.sample(60_400),
+            "position resumes from 500, not from 60_000"
+        );
         assert!(c.sample(60_600), "the pulse at tape position 1000 arrives");
     }
 

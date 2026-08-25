@@ -342,7 +342,10 @@ mod tests {
         let track_len = u16::from_le_bytes([bytes[2], bytes[3]]) as usize;
         let first = u16::from_le_bytes([bytes[HEADER_LEN], bytes[HEADER_LEN + 1]]);
         assert_ne!(first & IDAM_DOUBLE, 0, "a double-density sector says so");
-        assert!(first & IDAM_OFFSET >= IDAM_TABLE_LEN as u16, "offsets include the table");
+        assert!(
+            first & IDAM_OFFSET >= IDAM_TABLE_LEN as u16,
+            "offsets include the table"
+        );
         assert!(track_len > IDAM_TABLE_LEN);
     }
 

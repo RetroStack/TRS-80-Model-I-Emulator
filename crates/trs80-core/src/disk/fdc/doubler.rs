@@ -69,7 +69,9 @@ impl Fdc {
         if self.doubler != Doubler::RadioShack {
             return;
         }
-        let Some(f) = tandy_function(value) else { return };
+        let Some(f) = tandy_function(value) else {
+            return;
+        };
         match f << 5 {
             TANDY_SIDE0 => self.set_side(0),
             TANDY_SIDE1 => self.set_side(1),
@@ -192,7 +194,11 @@ mod tests {
         let mut f = fdc_with(Doubler::RadioShack);
         f.write(REG_SECTOR, 0x81, 0, SEL0);
         assert_eq!(f.controller(), Controller::Fd1791);
-        assert_eq!(f.sector(), 0x81, "and the controller still latched the byte");
+        assert_eq!(
+            f.sector(),
+            0x81,
+            "and the controller still latched the byte"
+        );
         f.write(REG_SECTOR, 0xBF, 0, SEL0);
         assert_eq!(f.controller(), Controller::Fd1771);
         f.write(REG_SECTOR, 0x7E, 0, SEL0);

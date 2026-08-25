@@ -196,7 +196,10 @@ impl DiskImage {
     }
 
     pub fn track(&self, track: u8, side: u8) -> Option<&Track> {
-        self.tracks.get(track as usize)?.get(side as usize)?.as_ref()
+        self.tracks
+            .get(track as usize)?
+            .get(side as usize)?
+            .as_ref()
     }
 
     pub fn track_mut(&mut self, track: u8, side: u8) -> Option<&mut Track> {
@@ -267,7 +270,10 @@ pub enum ImageError {
     /// A DMK file describing a real drive rather than carrying an image.
     RealDiskSpec,
     /// The target container cannot express the source.
-    Unrepresentable { format: &'static str, why: &'static str },
+    Unrepresentable {
+        format: &'static str,
+        why: &'static str,
+    },
     /// More sectors than the container can index.
     TooManySectors { limit: usize },
 }

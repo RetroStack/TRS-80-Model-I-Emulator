@@ -190,7 +190,11 @@ impl Fdc {
 
     /// Read Sector and Write Sector.
     pub(super) fn type2(&mut self, cmd: u8, cycle: u64, select: u8) {
-        let settle = if cmd & 0x04 != 0 { super::ms(SETTLE_MS) } else { 0 };
+        let settle = if cmd & 0x04 != 0 {
+            super::ms(SETTLE_MS)
+        } else {
+            0
+        };
         let multiple = cmd & 0x10 != 0;
         let writing = cmd & 0xE0 == 0xA0;
         // `a1`/`a0` pick the mark, which is how a sector is written already deleted. The
@@ -240,7 +244,9 @@ impl Fdc {
         let (kind, buf, settled) = if writing {
             (Xfer::WriteSector, Vec::with_capacity(len), 0)
         } else {
-            let track = self.drives[n].track(side).expect("the track was just found");
+            let track = self.drives[n]
+                .track(side)
+                .expect("the track was just found");
             let data = track.read_sector_data(&found).unwrap_or(&[]).to_vec();
             let mut s = found.dam.map_or(0, |(_, d)| match self.active {
                 Controller::Fd1771 => d.status_bits_1771(),
@@ -399,7 +405,9 @@ impl Fdc {
 
     /// Put a completed write onto the disk.
     fn commit_write(&mut self, select: u8) {
-        let Some(t) = self.transfer.take() else { return };
+        let Some(t) = self.transfer.take() else {
+            return;
+        };
         let Some(n) = self.selected(select) else {
             self.transfer = Some(t);
             return;
@@ -634,7 +642,10 @@ mod tests {
         f.write(REG_COMMAND, 0xAC, 0, SEL0);
         let done = settle(&f, 0);
         assert!(f.status(done, SEL0) & status::WRITE_PROTECT != 0);
-        assert!(!f.drives[0].dirty(), "a refused write still touched the disk");
+        assert!(
+            !f.drives[0].dirty(),
+            "a refused write still touched the disk"
+        );
     }
 
     #[test]
@@ -647,7 +658,11 @@ mod tests {
         assert_eq!(six[0], 9, "the track the head is actually over");
         assert_eq!(six[1], 0, "side");
         assert_eq!(six[3], 1, "size code 1 is 256 bytes");
-        assert_eq!(f.sector(), 9, "the track number lands in the sector register");
+        assert_eq!(
+            f.sector(),
+            9,
+            "the track number lands in the sector register"
+        );
         assert_eq!(f.status(cycle, SEL0) & status::CRC_ERROR, 0);
     }
 
@@ -689,7 +704,11 @@ mod tests {
         feed(&mut f, &stream, &mut cycle);
 
         let track = f.drives[0].track(0).unwrap();
-        assert_eq!(track.idams.len(), 4, "the marks were not found on the surface");
+        assert_eq!(
+            track.idams.len(),
+            4,
+            "the marks were not found on the surface"
+        );
         for sector in 0..4u8 {
             let found = track
                 .find(0, sector, None, Density::Single)
@@ -771,7 +790,11 @@ mod tests {
         let at = CYCLES_PER_BYTE_FM * 2;
         let first = f.peek(REG_DATA, at, SEL0);
         assert_eq!(f.peek(REG_DATA, at, SEL0), first);
-        assert_eq!(f.read(REG_DATA, at, SEL0), first, "the read got a later byte");
+        assert_eq!(
+            f.read(REG_DATA, at, SEL0),
+            first,
+            "the read got a later byte"
+        );
     }
 
     /// Multiple-record reads walk the sector register up by themselves.

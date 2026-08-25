@@ -371,8 +371,9 @@ impl App {
             None => self.roms.charset.clone(),
         };
         let mut roms = match self.pending_rom {
-            Some(set) => Roms::from_bundle(BUNDLE_A, BUNDLE_B, set, &charset)
-                .map_err(|e| e.to_string())?,
+            Some(set) => {
+                Roms::from_bundle(BUNDLE_A, BUNDLE_B, set, &charset).map_err(|e| e.to_string())?
+            }
             None => Roms {
                 system: self.roms.system.clone(),
                 charset,
@@ -572,8 +573,7 @@ impl App {
                     Ok(()) => {
                         let cfg = self.pending.clone();
                         self.roms = roms.clone();
-                        self.chargen =
-                            CharGen::new(&roms).expect("character ROM is 1024 bytes");
+                        self.chargen = CharGen::new(&roms).expect("character ROM is 1024 bytes");
                         self.session.with(move |ctx| {
                             if let Ok(m) = Machine::new(cfg, roms) {
                                 ctx.machine = m;

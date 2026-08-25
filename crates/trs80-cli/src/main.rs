@@ -200,9 +200,11 @@ impl MachineArgs {
     fn roms(&self) -> Result<Roms> {
         let read = |p: &PathBuf| std::fs::read(p).with_context(|| format!("reading {p:?}"));
         let named = |s: &String| {
-            CharSet::parse(s).map(|c| c.bytes().to_vec()).with_context(|| {
-                format!("unknown character set {s:?}; the sets are 1, 2, 4, 8, 16 and 17")
-            })
+            CharSet::parse(s)
+                .map(|c| c.bytes().to_vec())
+                .with_context(|| {
+                    format!("unknown character set {s:?}; the sets are 1, 2, 4, 8, 16 and 17")
+                })
         };
 
         let charset = match (&self.charset, &self.charset_set) {
@@ -607,8 +609,8 @@ fn run(args: RunArgs) -> Result<()> {
         boot(&session)?;
     }
 
-    let mut agent = Agent::new(session.clone(), &args.machine.roms()?)
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut agent =
+        Agent::new(session.clone(), &args.machine.roms()?).map_err(|e| anyhow::anyhow!("{e}"))?;
 
     for (path, forced) in [(&args.basic, Some("bas")), (&args.load, None)] {
         let Some(path) = path else { continue };
@@ -656,9 +658,7 @@ fn run(args: RunArgs) -> Result<()> {
 
     if let Some(path) = &args.machine.serial_log {
         let path = path.clone();
-        let (n, dropped) = session.with(move |ctx| {
-            (ctx.serial.save(&path), ctx.serial.dropped())
-        });
+        let (n, dropped) = session.with(move |ctx| (ctx.serial.save(&path), ctx.serial.dropped()));
         let n = n.map_err(|e| anyhow::anyhow!("{e}"))?;
         if dropped > 0 {
             eprintln!("wrote {n} bytes of transcript; {dropped} earlier bytes had rolled off");
@@ -707,8 +707,7 @@ fn gui(args: GuiArgs) -> Result<()> {
         session.set_speed(Speed::Unthrottled);
         boot(&session)?;
 
-        let mut agent = Agent::new(session.clone(), &roms)
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let mut agent = Agent::new(session.clone(), &roms).map_err(|e| anyhow::anyhow!("{e}"))?;
         let mut entry = None;
         if let Some(path) = &args.load {
             let (out, at) = load_file(&mut agent, path, None)?;
@@ -725,19 +724,21 @@ fn gui(args: GuiArgs) -> Result<()> {
                     )
                 })?
             } else {
-                trs80_agent::encode::parse_addr(at)
-                    .ok_or_else(|| anyhow::anyhow!("--start {at:?}: hex needs a marker, e.g. 0x7000"))?
-                    as u16
+                trs80_agent::encode::parse_addr(at).ok_or_else(|| {
+                    anyhow::anyhow!("--start {at:?}: hex needs a marker, e.g. 0x7000")
+                })? as u16
             };
             // Through the dispatcher, like `--load` above: the window and an agent
             // then cannot disagree about what starting a program means.
             agent
-                .dispatch(trs80_agent::Request::Trs80Run(Box::new(trs80_agent::RunReq {
-                    start: Some(format!("0x{pc:04X}")),
-                    ms: Some(0.0),
-                    echo: Some("none".into()),
-                    ..Default::default()
-                })))
+                .dispatch(trs80_agent::Request::Trs80Run(Box::new(
+                    trs80_agent::RunReq {
+                        start: Some(format!("0x{pc:04X}")),
+                        ms: Some(0.0),
+                        echo: Some("none".into()),
+                        ..Default::default()
+                    },
+                )))
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
             eprintln!("starting at {pc:04X}");
         }
@@ -810,8 +811,8 @@ fn tool(args: ToolArgs) -> Result<()> {
     if !args.no_boot {
         boot(&session)?;
     }
-    let mut agent = Agent::new(session.clone(), &args.machine.roms()?)
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut agent =
+        Agent::new(session.clone(), &args.machine.roms()?).map_err(|e| anyhow::anyhow!("{e}"))?;
 
     let mut failed = false;
     for call in &args.calls {

@@ -81,7 +81,10 @@ fn a_basic_program_is_injected_and_runs() {
             ..Default::default()
         }),
     );
-    assert!(run.contains('1') && run.contains('4') && run.contains('9'), "{run}");
+    assert!(
+        run.contains('1') && run.contains('4') && run.contains('9'),
+        "{run}"
+    );
 
     // And reading it back gives the source again.
     let listed = call(
@@ -246,7 +249,10 @@ fn assembled_labels_annotate_the_disassembly_and_survive_a_round_trip() {
             ..Default::default()
         }),
     );
-    assert!(dis.contains("; NEXT"), "the branch should name the label: {dis}");
+    assert!(
+        dis.contains("; NEXT"),
+        "the branch should name the label: {dis}"
+    );
     assert!(dis.contains("(FILL)"), "and the header the entry: {dis}");
 
     let text = call(
@@ -412,7 +418,10 @@ fn a_system_tape_this_project_wrote_loads_through_the_rom() {
         },
     );
     assert!(out.contains("returned after"), "{out}");
-    assert!(out.contains("HL=3C40"), "it should have filled one row: {out}");
+    assert!(
+        out.contains("HL=3C40"),
+        "it should have filled one row: {out}"
+    );
 
     let _ = std::fs::remove_file(&path);
     a.session.shutdown();
@@ -462,7 +471,10 @@ fn assembly_source_is_assembled_into_memory_and_executes() {
             ..Default::default()
         }),
     );
-    assert!(screen.contains('A'), "the routine should have run: {screen}");
+    assert!(
+        screen.contains('A'),
+        "the routine should have run: {screen}"
+    );
 
     // And the inverse: disassemble it back out.
     let src = call(
@@ -544,7 +556,10 @@ fn a_program_round_trips_through_a_cassette_file() {
         }),
     );
     assert!(saved.contains("wrote"), "{saved}");
-    assert!(std::fs::metadata(&path).unwrap().len() > 200, "tape too short");
+    assert!(
+        std::fs::metadata(&path).unwrap().len() > 200,
+        "tape too short"
+    );
 
     // Wipe the program, put the tape back in, and load it.
     call(
@@ -669,7 +684,14 @@ fn an_agent_can_ask_what_the_machine_sounded_like() {
     // range rather than a specific figure, which the delay constants pin loosely.
     let hz: u32 = heard
         .lines()
-        .find_map(|l| l.trim().strip_suffix("Hz")?.rsplit(' ').next()?.parse().ok())
+        .find_map(|l| {
+            l.trim()
+                .strip_suffix("Hz")?
+                .rsplit(' ')
+                .next()?
+                .parse()
+                .ok()
+        })
         .unwrap_or_else(|| panic!("no frequency in:\n{heard}"));
     assert!(
         (200..8000).contains(&hz),
@@ -690,7 +712,10 @@ fn a_quiet_machine_reports_silence() {
         }),
     );
     assert!(heard.contains("silent"), "{heard}");
-    assert!(heard.len() < 100, "a silence report should be tiny: {heard}");
+    assert!(
+        heard.len() < 100,
+        "a silence report should be tiny: {heard}"
+    );
     a.session.shutdown();
 }
 
@@ -745,7 +770,10 @@ fn a_program_is_started_and_left_running() {
         },
     );
     assert!(out.contains("started=7D00"), "{out}");
-    assert!(!out.contains("timeout"), "a program still running is not a timeout: {out}");
+    assert!(
+        !out.contains("timeout"),
+        "a program still running is not a timeout: {out}"
+    );
 
     // The program counter is inside the program, and the label overlay names it.
     let cpu = cpu_state(&mut a);
@@ -783,7 +811,10 @@ fn a_program_is_started_and_left_running() {
 #[test]
 fn start_honours_sp() {
     let mut a = booted();
-    load_asm(&mut a, " ORG 7D00h\nGO: LD (7E00h),SP\nHERE: JR HERE\n END GO\n");
+    load_asm(
+        &mut a,
+        " ORG 7D00h\nGO: LD (7E00h),SP\nHERE: JR HERE\n END GO\n",
+    );
     let out = call_at(
         &mut a,
         RunReq {
@@ -861,7 +892,10 @@ fn start_wakes_a_halted_cpu() {
             ..Default::default()
         },
     );
-    assert!(out.contains("started=7D00") && out.contains("halted"), "{out}");
+    assert!(
+        out.contains("started=7D00") && out.contains("halted"),
+        "{out}"
+    );
 
     load_asm(
         &mut a,
@@ -875,7 +909,10 @@ fn start_wakes_a_halted_cpu() {
             ..Default::default()
         },
     );
-    assert!(out.contains("started=7D10") && !out.contains("halted"), "{out}");
+    assert!(
+        out.contains("started=7D10") && !out.contains("halted"),
+        "{out}"
+    );
     let cpu = cpu_state(&mut a);
     assert!((0x7D10..=0x7D1F).contains(&pc_of(&cpu)), "{cpu}");
     a.session.shutdown();

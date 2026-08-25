@@ -61,8 +61,7 @@ pub fn disk(args: DiskArgs) -> Result<()> {
 
 fn read(path: &Path) -> Result<(Format, DiskImage)> {
     let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    detect::parse(&bytes)
-        .map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))
+    detect::parse(&bytes).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))
 }
 
 /// Containers are chosen by extension here — unlike *reading*, where the format is
@@ -88,9 +87,13 @@ fn info(a: InfoArgs) -> Result<()> {
 
     for t in 0..image.tracks() {
         for s in 0..image.sides() {
-            let Some(track) = image.track(t, s) else { continue };
+            let Some(track) = image.track(t, s) else {
+                continue;
+            };
             for i in 0..track.idams.len() {
-                let Some(f) = track.sector_at(i) else { continue };
+                let Some(f) = track.sector_at(i) else {
+                    continue;
+                };
                 sectors += 1;
                 match f.density {
                     Density::Single => fm += 1,
@@ -168,8 +171,7 @@ fn convert(a: ConvertArgs) -> Result<()> {
     let bytes = to
         .write(&image)
         .map_err(|e| anyhow::anyhow!("cannot write {}: {e}", to.name()))?;
-    std::fs::write(&a.output, &bytes)
-        .with_context(|| format!("writing {}", a.output.display()))?;
+    std::fs::write(&a.output, &bytes).with_context(|| format!("writing {}", a.output.display()))?;
     println!(
         "{} ({}) -> {} ({}), {} bytes",
         a.input.display(),
@@ -208,8 +210,7 @@ fn new(a: NewArgs) -> Result<()> {
     let bytes = format
         .write(&image)
         .map_err(|e| anyhow::anyhow!("cannot write {}: {e}", format.name()))?;
-    std::fs::write(&a.output, &bytes)
-        .with_context(|| format!("writing {}", a.output.display()))?;
+    std::fs::write(&a.output, &bytes).with_context(|| format!("writing {}", a.output.display()))?;
     println!(
         "{}: {} tracks of {} {} sectors, {} ({} bytes)",
         a.output.display(),

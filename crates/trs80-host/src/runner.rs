@@ -7,8 +7,8 @@
 
 use crate::cassette::TapeHost;
 use crate::disk::DiskHost;
-use crate::serial::SerialHost;
 use crate::pacer::{Pacer, Speed};
+use crate::serial::SerialHost;
 use crate::{
     Around, CassetteView, Ctx, DiskSlot, DiskView, Envelope, Job, MachineView, Pace, RunRequest,
 };

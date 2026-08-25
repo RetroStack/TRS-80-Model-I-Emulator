@@ -9,7 +9,6 @@ use crate::bus::{Hardware, MachineEvent, WatchHit};
 use crate::cassette::{Cassette, TapeImage};
 use crate::config::{ConfigError, MachineConfig, Roms};
 use crate::debug::{Breakpoints, Trace, TraceEntry};
-use trs80_disk::DiskImage;
 use crate::keyboard::{expand_text, InputSource, Key, TypingTiming};
 use crate::video::{code_to_char, CellRect, TextEncoding, COLS, ROWS, VRAM_BASE};
 use crate::{CPU_HZ, CYCLES_PER_FRAME, CYCLES_PER_RTC_TICK};
@@ -18,6 +17,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
+use trs80_disk::DiskImage;
 use trs80_z80::Cpu;
 
 /// Longest stretch the run loop will execute without checking a periodic stop

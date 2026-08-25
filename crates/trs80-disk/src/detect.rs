@@ -111,7 +111,9 @@ mod tests {
     #[test]
     fn each_format_recognises_what_it_wrote() {
         for f in Format::ALL {
-            let bytes = f.write(&sd()).expect("a plain SD disk fits every container");
+            let bytes = f
+                .write(&sd())
+                .expect("a plain SD disk fits every container");
             assert_eq!(sniff(&bytes), Some(f), "{} was not recognised", f.name());
         }
     }
@@ -123,7 +125,10 @@ mod tests {
         let dmk = convert(&start, Format::Dmk).unwrap();
         let jv3 = convert(&dmk, Format::Jv3).unwrap();
         let back = convert(&jv3, Format::Jv1).unwrap();
-        assert_eq!(back, start, "a round trip through DMK and JV3 changed the disk");
+        assert_eq!(
+            back, start,
+            "a round trip through DMK and JV3 changed the disk"
+        );
     }
 
     /// JV1 cannot hold double density, and says so rather than dropping it.

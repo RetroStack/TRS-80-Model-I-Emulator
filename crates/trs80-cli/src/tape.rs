@@ -74,8 +74,7 @@ fn convert(a: ConvertArgs) -> Result<()> {
         bail!("{} is not a tape container", a.output.display());
     }
     let out = write_tape(&bytes, to, geometry(a.baud)?)?;
-    std::fs::write(&a.output, &out)
-        .with_context(|| format!("writing {}", a.output.display()))?;
+    std::fs::write(&a.output, &out).with_context(|| format!("writing {}", a.output.display()))?;
     println!(
         "{} ({from:?}) -> {} ({to:?}), {} bytes of tape data",
         a.input.display(),
@@ -91,7 +90,11 @@ fn info(a: InfoArgs) -> Result<()> {
     if !fmt.is_tape() {
         bail!("{} is not a tape container", a.input.display());
     }
-    println!("{} — {fmt:?}, {} bytes on disk", a.input.display(), raw.len());
+    println!(
+        "{} — {fmt:?}, {} bytes on disk",
+        a.input.display(),
+        raw.len()
+    );
 
     let g = geometry(a.baud)?;
     let bytes = read_tape(&raw, fmt, g)?;
@@ -101,8 +104,9 @@ fn info(a: InfoArgs) -> Result<()> {
     // so it is printed whether or not the file parses as a known format.
     if fmt != Container::Cas {
         let pulses = match fmt {
-            Container::Wav => trs80_tape::wav::wav_to_pulses(&raw)
-                .map_err(|e| anyhow::anyhow!("{e:?}"))?,
+            Container::Wav => {
+                trs80_tape::wav::wav_to_pulses(&raw).map_err(|e| anyhow::anyhow!("{e:?}"))?
+            }
             _ => trs80_tape::cpt::cpt_to_pulses(&raw, 0),
         };
         let (_, report) = trs80_tape::cas::pulses_to_cas(&pulses, g);
@@ -117,8 +121,11 @@ fn info(a: InfoArgs) -> Result<()> {
                 payload.len()
             );
             if let Ok(p) = trs80_basic::Program::from_image(&payload) {
-                println!("  {} line(s), first {}", p.lines.len(),
-                    p.lines.first().map(|l| l.number).unwrap_or(0));
+                println!(
+                    "  {} line(s), first {}",
+                    p.lines.len(),
+                    p.lines.first().map(|l| l.number).unwrap_or(0)
+                );
             }
         }
         Some(TapeFile::System {
@@ -138,7 +145,11 @@ fn info(a: InfoArgs) -> Result<()> {
                     r.addr,
                     r.addr.wrapping_add(r.data.len() as u16),
                     r.data.len(),
-                    if r.checksum_ok() { "" } else { "  BAD CHECKSUM" }
+                    if r.checksum_ok() {
+                        ""
+                    } else {
+                        "  BAD CHECKSUM"
+                    }
                 );
             }
             match entry {

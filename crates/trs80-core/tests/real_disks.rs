@@ -20,7 +20,10 @@ use trs80_core::{
 
 fn doubler_for(name: &str) -> Doubler {
     let n = name.to_ascii_lowercase();
-    let stem = n.rsplit_once('.').map_or(n.as_str(), |(s, _)| s).to_string();
+    let stem = n
+        .rsplit_once('.')
+        .map_or(n.as_str(), |(s, _)| s)
+        .to_string();
     if stem.ends_with('p') {
         Doubler::Percom
     } else if stem.ends_with('r') || stem.ends_with('t') {

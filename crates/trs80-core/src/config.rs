@@ -4,8 +4,8 @@
 //! images arrive as bytes ([`Roms`]) and emulation speed is a host-side pacing
 //! concern, not a property of the machine — see the note on [`crate::CPU_HZ`].
 
-use alloc::vec::Vec;
 use crate::disk::DriveSpec;
+use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
 /// Installed RAM. All configurations start at `0x4000`.
@@ -621,7 +621,10 @@ impl core::fmt::Display for ConfigError {
                  doubler, which carries side select in the spare bits of 37EE"
             ),
             ConfigError::PrinterRequiresEi => {
-                write!(f, "the parallel printer port is part of the Expansion Interface")
+                write!(
+                    f,
+                    "the parallel printer port is part of the Expansion Interface"
+                )
             }
             ConfigError::SystemRomSize(n) => write!(
                 f,
@@ -723,7 +726,11 @@ mod rom_set_tests {
         for set in [RomSet::Level1, RomSet::Diagnostic] {
             let at = set.slot() * BUNDLE_SLOT_LEN;
             let b = &BUNDLE_B[at..at + BUNDLE_SLOT_LEN];
-            assert!(b.iter().all(|&x| x == 0), "{}: ROM B is not empty", set.name());
+            assert!(
+                b.iter().all(|&x| x == 0),
+                "{}: ROM B is not empty",
+                set.name()
+            );
         }
     }
 

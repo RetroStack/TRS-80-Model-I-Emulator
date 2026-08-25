@@ -131,13 +131,14 @@ pub fn asm(args: AsmArgs) -> Result<()> {
         let g = geometry(args.baud)?;
         let out = match fmt {
             Container::Bin => {
-                let (base, flat) = trs80_asm::out::raw(&asm.image, 0)
-                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+                let (base, flat) =
+                    trs80_asm::out::raw(&asm.image, 0).map_err(|e| anyhow::anyhow!("{e}"))?;
                 println!("  raw image based at {base:04X}");
                 flat
             }
-            Container::Cmd => trs80_asm::out::cmd(&asm.image, &name)
-                .map_err(|e| anyhow::anyhow!("{e}"))?,
+            Container::Cmd => {
+                trs80_asm::out::cmd(&asm.image, &name).map_err(|e| anyhow::anyhow!("{e}"))?
+            }
             _ => {
                 let segs: Vec<(u16, Vec<u8>)> = asm
                     .image
@@ -172,8 +173,8 @@ fn run_it(args: &AsmArgs, src: &str) -> Result<()> {
     let session = args.machine.session()?;
     session.set_speed(Speed::Unthrottled);
     boot(&session)?;
-    let mut agent = Agent::new(session.clone(), &args.machine.roms()?)
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut agent =
+        Agent::new(session.clone(), &args.machine.roms()?).map_err(|e| anyhow::anyhow!("{e}"))?;
 
     // Through the same dispatcher an agent uses, so this is not a second
     // implementation that can drift from the one being documented.

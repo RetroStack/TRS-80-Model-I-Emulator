@@ -432,11 +432,13 @@ fn bad(msg: impl Into<String>) -> ToolError {
 fn parse_reg(v: &Option<String>, what: &str) -> Result<Option<u16>, ToolError> {
     match v {
         None => Ok(None),
-        Some(s) => encode::parse_addr(s).map(|n| Some(n as u16)).ok_or_else(|| {
-            bad(format!(
+        Some(s) => encode::parse_addr(s)
+            .map(|n| Some(n as u16))
+            .ok_or_else(|| {
+                bad(format!(
                 "{what}: hex needs a marker — 0x{s}, {s}h or ${s} — or give decimal (got {s:?})"
             ))
-        }),
+            }),
     }
 }
 
@@ -483,7 +485,9 @@ fn check_drive(drive: Option<usize>) -> Result<usize, ToolError> {
 fn check_deck(deck: Option<usize>) -> Result<usize, ToolError> {
     match deck.unwrap_or(0) {
         d @ (0 | 1) => Ok(d),
-        other => Err(bad(format!("deck {other} does not exist; there are two, 0 and 1"))),
+        other => Err(bad(format!(
+            "deck {other} does not exist; there are two, 0 and 1"
+        ))),
     }
 }
 
@@ -573,8 +577,13 @@ impl Agent {
                      of its own first, then start",
                 ));
             }
-            if [&r.a, &r.bc, &r.de, &r.hl, &r.ix, &r.iy].iter().any(|v| v.is_some()) {
-                return Err(bad("register arguments belong to call; start takes only sp"));
+            if [&r.a, &r.bc, &r.de, &r.hl, &r.ix, &r.iy]
+                .iter()
+                .any(|v| v.is_some())
+            {
+                return Err(bad(
+                    "register arguments belong to call; start takes only sp",
+                ));
             }
         }
         if let Some(kind) = &r.reset {
@@ -1193,8 +1202,7 @@ impl Agent {
         /// so a caller asking for the wrong thing was told nothing at all rather than
         /// that they had asked for the wrong thing.
         const KEYS: [&str; 10] = [
-            "all", "cpu", "basic", "screen", "kbd", "config", "audio", "tape", "disk",
-            "events",
+            "all", "cpu", "basic", "screen", "kbd", "config", "audio", "tape", "disk", "events",
         ];
 
         let what = r.what.unwrap_or_else(|| vec!["cpu".into()]);
@@ -1325,9 +1333,10 @@ impl Agent {
                 if !printed.is_empty() {
                     out.push_str(&format!("printer {:?}\n", printed));
                 }
-                for e in events.iter().filter(|e| {
-                    !matches!(e, trs80_core::MachineEvent::PrinterByte(_))
-                }) {
+                for e in events
+                    .iter()
+                    .filter(|e| !matches!(e, trs80_core::MachineEvent::PrinterByte(_)))
+                {
                     out.push_str(&format!("event {e:?}\n"));
                 }
             }
@@ -1387,11 +1396,7 @@ impl Agent {
                 "motor={} unit={}{}\n",
                 if c.motor { "on" } else { "off" },
                 c.unit + 1,
-                if c.dropped > 0 {
-                    " INCOMPLETE"
-                } else {
-                    ""
-                }
+                if c.dropped > 0 { " INCOMPLETE" } else { "" }
             ));
         }
 
@@ -1416,7 +1421,8 @@ impl Agent {
             .with(|ctx| trs80_basic::Tokens::from_rom(&ctx.machine.roms().system))
             .unwrap_or_else(trs80_basic::Tokens::level2);
         let program = trs80_basic::tokenize(src, &tokens).map_err(|e| {
-            bad(e.iter()
+            bad(e
+                .iter()
                 .take(4)
                 .map(|d| d.to_string())
                 .collect::<Vec<_>>()
@@ -1450,7 +1456,9 @@ impl Agent {
             }
         });
         self.seen = None;
-        Ok(format!("injected {lines} line(s), {size} bytes at {txttab:04X}"))
+        Ok(format!(
+            "injected {lines} line(s), {size} bytes at {txttab:04X}"
+        ))
     }
 
     /// What the machine has been playing, as a handful of lines.
@@ -1685,9 +1693,7 @@ impl Agent {
                 // for exactly this case.
                 if let Ok((version, _)) = postcard::take_from_bytes::<u16>(&bytes) {
                     if version != trs80_core::machine::SNAPSHOT_VERSION {
-                        return Err(bad(
-                            trs80_core::SnapshotError::Version(version).to_string()
-                        ));
+                        return Err(bad(trs80_core::SnapshotError::Version(version).to_string()));
                     }
                 }
                 let snap: trs80_core::Snapshot =
@@ -1753,7 +1759,11 @@ impl Agent {
                 // A source file may INCLUDE its neighbours; a `source` string has no
                 // directory to resolve against, so INCLUDE is only available when a
                 // path was given. The crate never names a filesystem itself.
-                let dir = r.path.as_ref().and_then(|p| p.parent()).map(|p| p.to_path_buf());
+                let dir = r
+                    .path
+                    .as_ref()
+                    .and_then(|p| p.parent())
+                    .map(|p| p.to_path_buf());
                 let opts = trs80_asm::Options {
                     origin: match &r.name {
                         Some(s) => encode::parse_addr(s)
@@ -1766,7 +1776,8 @@ impl Agent {
                     }),
                 };
                 let asm = trs80_asm::assemble(&src, opts).map_err(|e| {
-                    bad(e.iter()
+                    bad(e
+                        .iter()
                         .take(8)
                         .map(|d| d.to_string())
                         .collect::<Vec<_>>()
@@ -1887,7 +1898,10 @@ impl Agent {
                 }
             }
             ("load", "disk") => {
-                let path = r.path.clone().ok_or_else(|| bad("load disk needs a path"))?;
+                let path = r
+                    .path
+                    .clone()
+                    .ok_or_else(|| bad("load disk needs a path"))?;
                 let drive = check_drive(r.drive)?;
                 self.session
                     .with(move |ctx| {
@@ -1910,7 +1924,10 @@ impl Agent {
                 }
             }
             ("save", "disk") => {
-                let path = r.path.clone().ok_or_else(|| bad("save disk needs a path"))?;
+                let path = r
+                    .path
+                    .clone()
+                    .ok_or_else(|| bad("save disk needs a path"))?;
                 let drive = check_drive(r.drive)?;
                 // Unlike reading, where the container is always sniffed, writing goes by
                 // the extension — here the name is the instruction.
@@ -1937,7 +1954,10 @@ impl Agent {
                 }
             }
             ("load", "cas" | "wav" | "cpt" | "tape") => {
-                let path = r.path.clone().ok_or_else(|| bad("load tape needs a path"))?;
+                let path = r
+                    .path
+                    .clone()
+                    .ok_or_else(|| bad("load tape needs a path"))?;
                 let deck = check_deck(r.deck)?;
                 check_container(kind, &path)?;
                 self.session
@@ -1953,7 +1973,10 @@ impl Agent {
                 }
             }
             ("save", "cas" | "wav" | "cpt" | "tape") => {
-                let path = r.path.clone().ok_or_else(|| bad("save tape needs a path"))?;
+                let path = r
+                    .path
+                    .clone()
+                    .ok_or_else(|| bad("save tape needs a path"))?;
                 check_container(kind, &path)?;
                 let n = self
                     .session
@@ -2007,49 +2030,92 @@ pub fn maximal_requests() -> Vec<(&'static str, serde_json::Value)> {
         v(
             "trs80_run",
             RunReq {
-                reset: s(), ms: Some(0.0), until: s(), until_text: s(),
-                region: Some(RegionSpec::default()), since: Some(0), pc: s(), start: s(), call: s(),
-                a: s(), bc: s(), de: s(), hl: s(), ix: s(), iy: s(), sp: s(),
-                timeout_ms: Some(0.0), speed: s(), pause: Some(false), watch: false,
+                reset: s(),
+                ms: Some(0.0),
+                until: s(),
+                until_text: s(),
+                region: Some(RegionSpec::default()),
+                since: Some(0),
+                pc: s(),
+                start: s(),
+                call: s(),
+                a: s(),
+                bc: s(),
+                de: s(),
+                hl: s(),
+                ix: s(),
+                iy: s(),
+                sp: s(),
+                timeout_ms: Some(0.0),
+                speed: s(),
+                pause: Some(false),
+                watch: false,
                 echo: s(),
             },
         ),
         v(
             "trs80_key",
             KeyReq {
-                text: s(), keys: Some(vec![String::from("BREAK")]), hold_ms: Some(0.0),
-                gap_ms: Some(0.0), settle: s(), until_text: s(), timeout_ms: Some(0.0),
+                text: s(),
+                keys: Some(vec![String::from("BREAK")]),
+                hold_ms: Some(0.0),
+                gap_ms: Some(0.0),
+                settle: s(),
+                until_text: s(),
+                timeout_ms: Some(0.0),
                 echo: s(),
             },
         ),
         v(
             "trs80_screen",
             ScreenReq {
-                region: Some(RegionSpec::default()), mode: s(), since: Some(0),
-                trim: false, style: Some(PixelStyle::default()), scale: Some(1),
+                region: Some(RegionSpec::default()),
+                mode: s(),
+                since: Some(0),
+                trim: false,
+                style: Some(PixelStyle::default()),
+                scale: Some(1),
                 ascii: false,
             },
         ),
         v(
             "trs80_mem",
             MemReq {
-                addr: String::from("0"), len: Some(0), data: s(), format: s(),
+                addr: String::from("0"),
+                len: Some(0),
+                data: s(),
+                format: s(),
             },
         ),
-        v("trs80_state", StateReq { what: Some(vec![String::from("cpu")]), ms: Some(0.0) }),
+        v(
+            "trs80_state",
+            StateReq {
+                what: Some(vec![String::from("cpu")]),
+                ms: Some(0.0),
+            },
+        ),
         v(
             "trs80_debug",
             DebugReq {
-                op: String::from("breaks"), addr: s(), end: s(), count: Some(0),
+                op: String::from("breaks"),
+                addr: s(),
+                end: s(),
+                count: Some(0),
                 write: Some(false),
             },
         ),
         v(
             "trs80_file",
             FileReq {
-                op: String::from("list"), kind: s(), name: s(),
-                path: Some(PathBuf::from("x")), source: s(),
-                deck: Some(0), len: Some(0), drive: Some(0), r#type: false,
+                op: String::from("list"),
+                kind: s(),
+                name: s(),
+                path: Some(PathBuf::from("x")),
+                source: s(),
+                deck: Some(0),
+                len: Some(0),
+                drive: Some(0),
+                r#type: false,
             },
         ),
     ]

@@ -53,7 +53,9 @@ pub enum TapeError {
     /// The capture buffer overflowed, so the recording has a hole in it. Committing
     /// it anyway would produce a file that is silently short — the worst outcome this
     /// subsystem has, and far worse than refusing.
-    Incomplete { dropped: u64 },
+    Incomplete {
+        dropped: u64,
+    },
     Empty,
 }
 
@@ -260,7 +262,6 @@ pub fn encode(p: &Pulses, format: Format) -> Vec<u8> {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -271,7 +272,9 @@ mod tests {
     /// the file carried every second of uptime before that as leading silence.
     #[test]
     fn a_recording_armed_late_does_not_carry_the_whole_session() {
-        let payload = [0x00, 0x00, 0xA5, 0xD3, 0xD3, 0xD3, b'X', 0x42, 0x00, 0x00, 0x00];
+        let payload = [
+            0x00, 0x00, 0xA5, 0xD3, 0xD3, 0xD3, b'X', 0x42, 0x00, 0x00, 0x00,
+        ];
         let late = 600 * trs80_tape::CPU_HZ; // ten emulated minutes in
 
         let mut early = TapeHost::default();
@@ -305,7 +308,10 @@ mod tests {
         let pulses = wav::wav_to_pulses(&late_bytes).unwrap();
         let (bits, _) = trs80_tape::pulse::decode(&pulses, Geometry::BAUD_500);
         let start = bits.find_sync(0).expect("no sync byte after rebasing");
-        assert_eq!(&bits.to_bytes_from(start)[..5], &[0xD3, 0xD3, 0xD3, b'X', 0x42]);
+        assert_eq!(
+            &bits.to_bytes_from(start)[..5],
+            &[0xD3, 0xD3, 0xD3, b'X', 0x42]
+        );
     }
 
     /// A snapshot restore rewinds the clock and drops the capture. The overflow tally
@@ -318,7 +324,10 @@ mod tests {
         h.arm(0, 100_000);
         h.feed(&levels_for(&payload), 3);
         assert_eq!(h.dropped(), 3);
-        assert!(matches!(h.commit(Format::Cas), Err(TapeError::Incomplete { .. })));
+        assert!(matches!(
+            h.commit(Format::Cas),
+            Err(TapeError::Incomplete { .. })
+        ));
 
         // Restore: the next events arrive with smaller timestamps than the last ones.
         h.feed(&levels_for(&payload), 0);
@@ -347,7 +356,9 @@ mod tests {
 
     #[test]
     fn a_recording_round_trips_through_every_container() {
-        let payload = [0x00, 0x00, 0xA5, 0xD3, 0xD3, 0xD3, b'X', 0x42, 0x00, 0x00, 0x00];
+        let payload = [
+            0x00, 0x00, 0xA5, 0xD3, 0xD3, 0xD3, b'X', 0x42, 0x00, 0x00, 0x00,
+        ];
         for format in [Format::Cas, Format::Cpt, Format::Wav] {
             let mut h = TapeHost::default();
             h.arm(0, 0);

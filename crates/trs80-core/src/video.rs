@@ -894,8 +894,9 @@ mod tests {
             v.write(i, *code, 0);
         }
         assert_eq!(v.display_code(1, 0), 0xC1, "D6 must survive the store");
-        let row: alloc::string::String =
-            (0..4).map(|c| code_to_char(v.display_code(c, 0), TextEncoding::Unicode)).collect();
+        let row: alloc::string::String = (0..4)
+            .map(|c| code_to_char(v.display_code(c, 0), TextEncoding::Unicode))
+            .collect();
         assert!(!row.contains(' '), "text view lost a glyph: {row:?}");
     }
 

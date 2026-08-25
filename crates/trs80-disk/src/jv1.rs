@@ -118,7 +118,10 @@ mod tests {
             .map(|i| {
                 let t = i / TRACK_LEN;
                 let s = (i % TRACK_LEN) / SECTOR_LEN;
-                (t as u8).wrapping_mul(17).wrapping_add(s as u8).wrapping_add((i % 251) as u8)
+                (t as u8)
+                    .wrapping_mul(17)
+                    .wrapping_add(s as u8)
+                    .wrapping_add((i % 251) as u8)
             })
             .collect()
     }

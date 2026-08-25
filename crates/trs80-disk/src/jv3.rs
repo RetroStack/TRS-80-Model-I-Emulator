@@ -241,7 +241,9 @@ fn build(entries: &[Entry], bytes: &[u8], write_protect: bool) -> Result<DiskIma
 /// true through a track model is to write a CRC that really does not match — which is
 /// also what makes it survive a round trip back out.
 fn corrupt_data_crc(track: &mut Track, found: &crate::track::FoundSector) {
-    let Some((dam_off, _)) = found.dam else { return };
+    let Some((dam_off, _)) = found.dam else {
+        return;
+    };
     let at = dam_off as usize + 1 + found.id.len();
     if at + 2 <= track.bytes.len() {
         track.bytes[at] ^= 0xFF;
@@ -375,11 +377,7 @@ mod tests {
                         y.data_crc_error(&fy),
                         "... crc error flag"
                     );
-                    assert_eq!(
-                        x.read_sector_data(&fx),
-                        y.read_sector_data(&fy),
-                        "... data"
-                    );
+                    assert_eq!(x.read_sector_data(&fx), y.read_sector_data(&fy), "... data");
                 }
             }
         }

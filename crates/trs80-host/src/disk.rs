@@ -87,13 +87,11 @@ impl DiskHost {
     /// A file the filesystem says is read-only comes up write-protected, because the
     /// alternative is letting the machine write for an hour and discovering at eject
     /// that none of it can be saved.
-    pub fn insert(
-        &mut self,
-        m: &mut Machine,
-        drive: usize,
-        path: &Path,
-    ) -> Result<(), DiskError> {
-        let state = self.drives.get_mut(drive).ok_or(DiskError::NoDrive(drive))?;
+    pub fn insert(&mut self, m: &mut Machine, drive: usize, path: &Path) -> Result<(), DiskError> {
+        let state = self
+            .drives
+            .get_mut(drive)
+            .ok_or(DiskError::NoDrive(drive))?;
         let (format, image) = Self::read(path)?;
         let read_only = std::fs::metadata(path)
             .map(|md| md.permissions().readonly())
@@ -236,7 +234,11 @@ mod tests {
         track.write_sector_data(&found, &[0xA5; 256]);
 
         assert!(m.disk_dirty(0));
-        assert_eq!(std::fs::read(&path).unwrap(), before, "the file changed early");
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            before,
+            "the file changed early"
+        );
 
         assert!(host.flush(&m, 0).unwrap());
         let after = std::fs::read(&path).unwrap();
@@ -257,7 +259,10 @@ mod tests {
         let mut m = machine();
         let mut host = DiskHost::default();
         host.insert(&mut m, 0, &path).unwrap();
-        assert!(!host.flush(&m, 0).unwrap(), "an untouched disk was rewritten");
+        assert!(
+            !host.flush(&m, 0).unwrap(),
+            "an untouched disk was rewritten"
+        );
         let _ = std::fs::remove_file(&path);
     }
 
@@ -276,7 +281,10 @@ mod tests {
         track.write_sector_data(&found, &[1; 256]);
         host.eject(&mut m, 0).unwrap();
 
-        assert_eq!(detect::sniff(&std::fs::read(&path).unwrap()), Some(Format::Dmk));
+        assert_eq!(
+            detect::sniff(&std::fs::read(&path).unwrap()),
+            Some(Format::Dmk)
+        );
         assert!(!host.drives[0].loaded());
         let _ = std::fs::remove_file(&path);
     }

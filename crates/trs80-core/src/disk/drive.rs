@@ -272,11 +272,7 @@ impl Drive {
             }
             tracks.push(sides);
         }
-        Some(DiskImage::new(
-            tracks,
-            base.sides(),
-            base.write_protected(),
-        ))
+        Some(DiskImage::new(tracks, base.sides(), base.write_protected()))
     }
 }
 

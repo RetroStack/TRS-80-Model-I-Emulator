@@ -248,7 +248,10 @@ mod tests {
     #[test]
     fn the_endpoint_spellings_are_named_rather_than_guessed() {
         assert!(matches!(Endpoint::parse("none"), Ok(Endpoint::None)));
-        assert!(matches!(Endpoint::parse("loopback"), Ok(Endpoint::Loopback)));
+        assert!(matches!(
+            Endpoint::parse("loopback"),
+            Ok(Endpoint::Loopback)
+        ));
         assert!(matches!(Endpoint::parse(""), Ok(Endpoint::None)));
         let e = Endpoint::parse("serial0").unwrap_err().to_string();
         assert!(e.contains("loopback"), "{e}");

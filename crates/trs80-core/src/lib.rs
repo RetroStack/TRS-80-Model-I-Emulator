@@ -48,14 +48,14 @@ pub use config::{
     CharGenJumper, CharSet, ConfigError, DiskConfig, Doubler, EiConfig, MachineConfig,
     PrinterConfig, RamFill, RamSize, RomSet, Roms, VideoConfig,
 };
-pub use disk::{Controller, Drive, DriveSpec, Fdc};
-pub use trs80_disk::{Density, DiskImage};
 pub use debug::{Breakpoints, Trace, TraceEntry};
+pub use disk::{Controller, Drive, DriveSpec, Fdc};
 pub use keyboard::{InputSource, Key, Keyboard, TypingTiming};
 pub use machine::{
     InputKind, Machine, RunOutcome, ScheduledInput, Snapshot, SnapshotError, Stop, StopReason,
     StopSet,
 };
+pub use trs80_disk::{Density, DiskImage};
 pub use trs80_z80::{disasm, Bus, Cpu};
 pub use video::{
     render_ram, Bitmap, CellRect, CharGen, CharRom, TextEncoding, Video, COLS, ROWS, VRAM_BASE,

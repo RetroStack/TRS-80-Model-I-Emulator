@@ -208,7 +208,11 @@ fn a_written_sector_survives_a_checkpoint_and_a_restore_undoes_it() {
 
     m.restore(&snap).expect("restore");
     assert_eq!(read(&m, 4), 0x11, "the checkpoint did not carry the write");
-    assert_eq!(read(&m, 5), 0x00, "a write after the checkpoint survived it");
+    assert_eq!(
+        read(&m, 5),
+        0x00,
+        "a write after the checkpoint survived it"
+    );
     assert!(m.disk_dirty(0), "the surviving write is still a write");
 }
 

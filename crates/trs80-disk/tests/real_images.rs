@@ -92,7 +92,11 @@ fn real_images_parse_and_their_crcs_check_out() {
         let again = format
             .parse(&format.write(&image).expect("re-write"))
             .expect("re-parse");
-        assert_eq!(again.tracks(), image.tracks(), "{name}: track count changed");
+        assert_eq!(
+            again.tracks(),
+            image.tracks(),
+            "{name}: track count changed"
+        );
         assert_eq!(again.sides(), image.sides(), "{name}: side count changed");
     }
     assert!(seen > 0, "no images found in {dir}");

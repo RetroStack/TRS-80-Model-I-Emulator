@@ -85,7 +85,9 @@ pub fn read_tape(bytes: &[u8], from: Container, g: Geometry) -> Result<Vec<u8>> 
     };
     // Decoding begins at the sync byte, so the leader has to be put back or the
     // stream would be written out as a file no deck could lock onto.
-    Ok(trs80_tape::file::with_leader(&cas::pulses_to_cas(&pulses, g).0))
+    Ok(trs80_tape::file::with_leader(
+        &cas::pulses_to_cas(&pulses, g).0,
+    ))
 }
 
 #[cfg(test)]
@@ -124,8 +126,17 @@ mod tests {
     /// Case is not significant in either table, and both fall back to a tape.
     #[test]
     fn extensions_are_matched_without_regard_to_case() {
-        assert_eq!(Container::of_path(std::path::Path::new("A.WAV")), Container::Wav);
-        assert_eq!(Container::of_path(std::path::Path::new("A.Cpt")), Container::Cpt);
-        assert_eq!(Container::of_path(std::path::Path::new("A.unknown")), Container::Cas);
+        assert_eq!(
+            Container::of_path(std::path::Path::new("A.WAV")),
+            Container::Wav
+        );
+        assert_eq!(
+            Container::of_path(std::path::Path::new("A.Cpt")),
+            Container::Cpt
+        );
+        assert_eq!(
+            Container::of_path(std::path::Path::new("A.unknown")),
+            Container::Cas
+        );
     }
 }

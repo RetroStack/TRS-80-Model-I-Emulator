@@ -196,6 +196,23 @@ impl Drive {
         self.angle(cycle) < INDEX_PULSE_CYCLES
     }
 
+    /// When the byte at `offset` in the track next passes the head, at or after
+    /// `not_before`.
+    ///
+    /// This is what makes a sector read take the time it takes on a real drive: the
+    /// controller cannot hand over a byte until the surface brings it round, so a
+    /// command issued just after the sector went past waits nearly a whole revolution.
+    /// Software depends on that latency — a double-density driver has barely 56 T-states
+    /// a byte once the data starts, and it uses the search time to get into its loop.
+    pub fn arrival(&self, not_before: u64, offset: usize, byte_time: u64) -> u64 {
+        let index_at = not_before - self.angle(not_before);
+        let mut at = index_at + offset as u64 * byte_time;
+        while at < not_before {
+            at += CYCLES_PER_REVOLUTION;
+        }
+        at
+    }
+
     /// The track under the head, with anything written to it.
     pub fn track(&self, side: u8) -> Option<&Track> {
         let head = self.head;

@@ -228,6 +228,15 @@ impl Fdc {
         }
 
         let len = found.id.len();
+        let byte_time = byte_time(density);
+        // Where in the revolution this sector's data field is, and so when the first
+        // byte can be handed over.
+        let at = found
+            .data_start()
+            .map_or(0, |d| d as usize)
+            .saturating_add(1);
+        let first = self.drives[n].arrival(cycle + settle, at, byte_time);
+
         let (kind, buf, settled) = if writing {
             (Xfer::WriteSector, Vec::with_capacity(len), 0)
         } else {
@@ -249,8 +258,8 @@ impl Fdc {
             buf,
             pos: 0,
             len,
-            started: cycle + settle,
-            byte_time: byte_time(density),
+            started: first.saturating_sub(byte_time),
+            byte_time,
             sector_index: found.index,
             density,
             multiple,
@@ -268,6 +277,10 @@ impl Fdc {
         };
         let density = self.density();
         let side = self.side;
+        let byte_time = byte_time(density);
+        // Read Track and Write Track both begin at the index hole; Read Address begins
+        // wherever the next ID field is.
+        let mut start_at = 0usize;
 
         let (kind, buf, len, settled) = match cmd & 0xF0 {
             0xC0 => {
@@ -286,6 +299,7 @@ impl Fdc {
                 let track = self.drives[n].track(side).expect("the track was just read");
                 let at = track.idams[found.index].offset as usize;
                 let six: Vec<u8> = (1..7).map(|k| track.byte_at(at + k)).collect();
+                start_at = at + 1;
                 self.chip_mut().sector = found.id.track;
                 let s = if found.id_crc_error {
                     status::CRC_ERROR
@@ -323,8 +337,10 @@ impl Fdc {
             buf,
             pos: 0,
             len,
-            started: cycle,
-            byte_time: byte_time(density),
+            started: self.drives[n]
+                .arrival(cycle, start_at, byte_time)
+                .saturating_sub(byte_time),
+            byte_time,
             sector_index: 0,
             density,
             multiple: false,
@@ -731,15 +747,18 @@ mod tests {
             assert_eq!(track.read_sector_data(&found).unwrap()[0], 0x30 | sector);
         }
 
-        // And the controller can read one back at the MFM byte rate.
+        // And the controller can read one back at the MFM byte rate — measured from the
+        // first byte, because everything before that is the sector coming round.
         f.write(REG_SECTOR, 2, cycle, SEL0);
         f.write(REG_COMMAND, 0x88, cycle, SEL0);
+        let first = drain(&mut f, 1, &mut cycle);
+        assert_eq!(first[0], 0x32);
         let start = cycle;
-        let out = drain(&mut f, 256, &mut cycle);
-        assert_eq!(out[0], 0x32);
+        drain(&mut f, 255, &mut cycle);
+        let per_byte = (cycle - start) / 255;
         assert!(
-            cycle - start < 256 * CYCLES_PER_BYTE_FM,
-            "double density read at the single-density rate"
+            (CYCLES_PER_BYTE_MFM..CYCLES_PER_BYTE_FM).contains(&per_byte),
+            "{per_byte} T-states a byte is not the double-density rate"
         );
     }
 

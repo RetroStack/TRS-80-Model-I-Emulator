@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 trs80-z80 = { workspace = true, features = ["serde"] }
+trs80-disk = { workspace = true }
 serde = { workspace = true }
 
 [features]

@@ -36,6 +36,7 @@ pub mod bus;
 pub mod cassette;
 pub mod config;
 pub mod debug;
+pub mod disk;
 pub mod keyboard;
 pub mod machine;
 pub mod video;

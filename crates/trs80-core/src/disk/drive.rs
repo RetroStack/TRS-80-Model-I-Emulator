@@ -1,0 +1,406 @@
+//! A drive: where its head is, how fast the disk turns, and what has been written to it.
+
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use serde::{Deserialize, Serialize};
+use trs80_disk::{DiskImage, Track};
+
+/// T-states in one revolution. Every Model I drive turns at 300 RPM, so a revolution is
+/// a fifth of a second: `1_774_080 / 5`.
+pub const CYCLES_PER_REVOLUTION: u64 = crate::CPU_HZ as u64 / 5;
+
+/// How long the index hole stays over the sensor. Real drives give 1.5 to 5 ms; this is
+/// the middle of that, and nothing observable depends on the exact figure — only that
+/// the pulse is short next to a revolution and that software polling for it sees it.
+pub const INDEX_PULSE_CYCLES: u64 = crate::CPU_HZ as u64 * 3 / 1000;
+
+/// How long one byte takes to pass the head.
+///
+/// Single density is FM at 125 kbit/s, so 64 us a byte; double density is MFM at twice
+/// the rate. In T-states that is 113 and 56 — small next to the run loop's 29,568-cycle
+/// slice, which is why the data request is answered by arithmetic on the cycle counter
+/// rather than by scheduling something.
+pub const CYCLES_PER_BYTE_FM: u64 = crate::CPU_HZ as u64 * 64 / 1_000_000;
+pub const CYCLES_PER_BYTE_MFM: u64 = crate::CPU_HZ as u64 * 32 / 1_000_000;
+
+/// How a drive is fitted.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct DriveSpec {
+    pub present: bool,
+    /// Cylinders the head can reach. Forty is the common Model I drive; thirty-five is
+    /// what TRSDOS formats.
+    pub tracks: u8,
+    /// Only reachable through a doubler's side-select channel — `J5` on the Expansion
+    /// Interface has no side line of its own.
+    pub double_sided: bool,
+}
+
+impl Default for DriveSpec {
+    fn default() -> Self {
+        DriveSpec {
+            present: false,
+            tracks: 40,
+            double_sided: false,
+        }
+    }
+}
+
+impl DriveSpec {
+    pub const NONE: DriveSpec = DriveSpec {
+        present: false,
+        tracks: 40,
+        double_sided: false,
+    };
+
+    pub const FITTED: DriveSpec = DriveSpec {
+        present: true,
+        tracks: 40,
+        double_sided: false,
+    };
+}
+
+/// One track that has been written since the disk was mounted.
+///
+/// Whole tracks rather than sectors, because `Write Track` rewrites the ID fields and
+/// can change a track's sector size, count and numbering — there is no smaller unit
+/// that survives a format.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+struct Patch {
+    track: u8,
+    side: u8,
+    data: Track,
+}
+
+/// A drive, and the disk in it.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub struct Drive {
+    pub spec: DriveSpec,
+    /// Where the head actually is, which is not the controller's track register — the
+    /// two disagree whenever a seek is wrong, and telling them apart is the entire
+    /// reason the `Restore` command exists.
+    head: u8,
+    /// The write-protect tab, or the host's insistence. Or'd with the image's own flag.
+    forced_write_protect: bool,
+    /// Which disk the patches below belong to. Zero when the drive is empty.
+    disk_id: u64,
+    patches: Vec<Patch>,
+    /// The disk as it was mounted. Bulk, immutable, and reinstalled after a snapshot
+    /// restore exactly the way the ROM image and the tapes are — a checkpoint carries
+    /// what the machine wrote, never the disk it wrote it to.
+    #[serde(skip)]
+    image: Option<Arc<DiskImage>>,
+}
+
+impl Drive {
+    pub fn new(spec: DriveSpec) -> Drive {
+        Drive {
+            spec,
+            ..Default::default()
+        }
+    }
+
+    /// Put a disk in.
+    pub fn insert(&mut self, image: Arc<DiskImage>) {
+        self.disk_id = image.id();
+        self.image = Some(image);
+        self.patches.clear();
+        self.head = 0;
+    }
+
+    pub fn eject(&mut self) {
+        self.image = None;
+        self.disk_id = 0;
+        self.patches.clear();
+    }
+
+    /// Reinstall the disk after a snapshot restore.
+    ///
+    /// The identity check is the point. `fingerprint` covers the configuration and the
+    /// ROMs but not the media, so a checkpoint taken with one disk in the drive can be
+    /// restored with another in its place — and replaying one disk's written tracks
+    /// onto a different disk is silent corruption. When the identity does not match,
+    /// the patches are dropped and the head rewound, which is the same choice
+    /// `Cassette::attach` makes when a tape has been swapped.
+    pub fn attach(&mut self, image: Option<&Arc<DiskImage>>) {
+        match image {
+            Some(img) if img.id() == self.disk_id => self.image = Some(img.clone()),
+            Some(img) => {
+                self.image = Some(img.clone());
+                self.disk_id = img.id();
+                self.patches.clear();
+                self.head = 0;
+            }
+            None => self.eject(),
+        }
+    }
+
+    pub fn loaded(&self) -> bool {
+        self.image.is_some()
+    }
+
+    pub fn disk_id(&self) -> u64 {
+        self.disk_id
+    }
+
+    pub fn head(&self) -> u8 {
+        self.head
+    }
+
+    pub fn at_track_zero(&self) -> bool {
+        self.head == 0
+    }
+
+    /// Anything written since the disk was mounted.
+    pub fn dirty(&self) -> bool {
+        !self.patches.is_empty()
+    }
+
+    pub fn write_protected(&self) -> bool {
+        self.forced_write_protect || self.image.as_ref().is_some_and(|i| i.write_protected())
+    }
+
+    pub fn set_write_protect(&mut self, on: bool) {
+        self.forced_write_protect = on;
+    }
+
+    /// Step the head. A drive cannot move past either stop, and a step into the outer
+    /// stop simply leaves it at track zero — which is how `Restore` finds its way home
+    /// even when the track register is lying.
+    pub fn step(&mut self, inwards: bool) {
+        if inwards {
+            let limit = self.spec.tracks.saturating_sub(1);
+            self.head = (self.head + 1).min(limit);
+        } else {
+            self.head = self.head.saturating_sub(1);
+        }
+    }
+
+    pub fn seek_to(&mut self, track: u8) {
+        self.head = track.min(self.spec.tracks.saturating_sub(1));
+    }
+
+    /// Where the head is round the disk, in T-states from the index hole.
+    #[inline]
+    pub fn angle(&self, cycle: u64) -> u64 {
+        cycle % CYCLES_PER_REVOLUTION
+    }
+
+    /// Whether the index hole is over the sensor right now.
+    #[inline]
+    pub fn index(&self, cycle: u64) -> bool {
+        self.angle(cycle) < INDEX_PULSE_CYCLES
+    }
+
+    /// The track under the head, with anything written to it.
+    pub fn track(&self, side: u8) -> Option<&Track> {
+        let head = self.head;
+        if let Some(p) = self
+            .patches
+            .iter()
+            .find(|p| p.track == head && p.side == side)
+        {
+            return Some(&p.data);
+        }
+        self.image.as_ref()?.track(head, side)
+    }
+
+    /// The same, ready to be written to — copied out of the image on first touch.
+    pub fn track_mut(&mut self, side: u8) -> Option<&mut Track> {
+        let head = self.head;
+        let known = self
+            .patches
+            .iter()
+            .position(|p| p.track == head && p.side == side);
+        let at = match known {
+            Some(i) => i,
+            None => {
+                let copy = self.image.as_ref()?.track(head, side)?.clone();
+                self.patches.push(Patch {
+                    track: head,
+                    side,
+                    data: copy,
+                });
+                self.patches.len() - 1
+            }
+        };
+        Some(&mut self.patches[at].data)
+    }
+
+    /// The disk as it now stands: what was mounted, plus everything written to it.
+    ///
+    /// This is what a host writes back to a file. It is built on demand rather than
+    /// maintained, so the mounted image is never mutated and a checkpoint restore
+    /// really does undo disk writes.
+    pub fn contents(&self) -> Option<DiskImage> {
+        let base = self.image.as_ref()?;
+        if self.patches.is_empty() {
+            return Some((**base).clone());
+        }
+        let mut tracks = Vec::with_capacity(base.tracks() as usize);
+        for t in 0..base.tracks() {
+            let mut sides: [Option<Track>; 2] = [None, None];
+            for (s, slot) in sides.iter_mut().enumerate() {
+                let s = s as u8;
+                *slot = self
+                    .patches
+                    .iter()
+                    .find(|p| p.track == t && p.side == s)
+                    .map(|p| p.data.clone())
+                    .or_else(|| base.track(t, s).cloned());
+            }
+            tracks.push(sides);
+        }
+        Some(DiskImage::new(
+            tracks,
+            base.sides(),
+            base.write_protected(),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trs80_disk::{jv1, Density};
+
+    fn drive_with_disk() -> Drive {
+        let mut d = Drive::new(DriveSpec::FITTED);
+        d.insert(Arc::new(jv1::blank(35)));
+        d
+    }
+
+    #[test]
+    fn a_revolution_is_a_fifth_of_a_second() {
+        assert_eq!(CYCLES_PER_REVOLUTION, 354_816);
+        let ms = CYCLES_PER_REVOLUTION * 1000 / crate::CPU_HZ as u64;
+        assert_eq!(ms, 200, "300 RPM is 200 ms a turn");
+    }
+
+    /// FM is 64 us a byte and MFM half that. At 1.774 MHz those are 113.54 and 56.77
+    /// T-states, and integer constants truncate — so the two are derived separately
+    /// rather than one halved from the other, and neither is off by more than a
+    /// microsecond over a whole sector.
+    #[test]
+    fn a_byte_takes_sixty_four_microseconds_in_fm() {
+        assert_eq!(CYCLES_PER_BYTE_FM, 113);
+        assert_eq!(CYCLES_PER_BYTE_MFM, 56);
+        // A 256-byte sector: 16.4 ms in FM, 8.2 in MFM, against 200 ms a revolution.
+        let sector_us = CYCLES_PER_BYTE_FM * 256 * 1_000_000 / crate::CPU_HZ as u64;
+        assert_eq!(sector_us, 16_305);
+        // Ten sectors of data occupy well under a revolution, leaving room for gaps.
+        const { assert!(CYCLES_PER_BYTE_FM * 256 * 10 < CYCLES_PER_REVOLUTION * 6) };
+    }
+
+    #[test]
+    fn the_index_hole_comes_round_once_a_revolution() {
+        let d = drive_with_disk();
+        assert!(d.index(0));
+        assert!(!d.index(INDEX_PULSE_CYCLES));
+        assert!(!d.index(CYCLES_PER_REVOLUTION - 1));
+        assert!(d.index(CYCLES_PER_REVOLUTION));
+    }
+
+    #[test]
+    fn the_head_stops_at_both_ends() {
+        let mut d = Drive::new(DriveSpec {
+            tracks: 35,
+            ..DriveSpec::FITTED
+        });
+        for _ in 0..50 {
+            d.step(true);
+        }
+        assert_eq!(d.head(), 34, "the head cannot go past the last cylinder");
+        for _ in 0..50 {
+            d.step(false);
+        }
+        assert_eq!(d.head(), 0);
+        assert!(d.at_track_zero());
+    }
+
+    /// A write copies the track out of the image on first touch and leaves the image
+    /// alone, which is what makes a checkpoint restore undo it.
+    #[test]
+    fn writing_a_sector_does_not_touch_the_mounted_image() {
+        let mut d = drive_with_disk();
+        let pristine = d.image.clone().unwrap();
+        d.seek_to(3);
+        assert!(!d.dirty());
+
+        let track = d.track_mut(0).unwrap();
+        let f = track.find(0, 4, None, Density::Single).unwrap();
+        track.write_sector_data(&f, &[0xA5; 256]);
+        assert!(d.dirty());
+
+        // The drive reports the new bytes...
+        let seen = d.track(0).unwrap();
+        assert_eq!(seen.read_sector_data(&f).unwrap()[0], 0xA5);
+        // ...and the mounted image still holds the old ones.
+        assert_eq!(
+            pristine.track(3, 0).unwrap().read_sector_data(&f).unwrap()[0],
+            0x00
+        );
+    }
+
+    #[test]
+    fn contents_merges_the_patches_back_in() {
+        let mut d = drive_with_disk();
+        d.seek_to(9);
+        let track = d.track_mut(0).unwrap();
+        let f = track.find(0, 1, None, Density::Single).unwrap();
+        track.write_sector_data(&f, &[0x5A; 256]);
+
+        let merged = d.contents().unwrap();
+        assert_eq!(merged.tracks(), 35);
+        assert_eq!(
+            merged.track(9, 0).unwrap().read_sector_data(&f).unwrap()[0],
+            0x5A
+        );
+        // An untouched track is unchanged.
+        assert_eq!(
+            merged.track(8, 0).unwrap().read_sector_data(&f).unwrap()[0],
+            0x00
+        );
+    }
+
+    /// The guard that stops one disk's writes landing on another after a restore.
+    #[test]
+    fn attaching_a_different_disk_drops_the_patches() {
+        let mut d = drive_with_disk();
+        d.seek_to(2);
+        let track = d.track_mut(0).unwrap();
+        let f = track.find(0, 0, None, Density::Single).unwrap();
+        track.write_sector_data(&f, &[0xFF; 256]);
+        assert!(d.dirty());
+
+        // The same disk: the writes stand.
+        let same = d.image.clone().unwrap();
+        d.attach(Some(&same));
+        assert!(d.dirty());
+
+        // A different one: they do not.
+        let other = Arc::new(jv1::blank(40));
+        assert_ne!(other.id(), same.id());
+        d.attach(Some(&other));
+        assert!(!d.dirty(), "patches survived a disk swap");
+        assert_eq!(d.head(), 0, "the head was not rewound");
+    }
+
+    #[test]
+    fn an_empty_drive_has_no_tracks_and_ejecting_forgets_everything() {
+        let mut d = drive_with_disk();
+        d.track_mut(0).unwrap();
+        d.eject();
+        assert!(!d.loaded());
+        assert!(!d.dirty());
+        assert!(d.track(0).is_none());
+        assert!(d.contents().is_none());
+    }
+
+    #[test]
+    fn write_protection_comes_from_either_the_image_or_the_host() {
+        let mut d = drive_with_disk();
+        assert!(!d.write_protected());
+        d.set_write_protect(true);
+        assert!(d.write_protected());
+    }
+}

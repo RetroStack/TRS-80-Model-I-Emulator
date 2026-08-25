@@ -157,9 +157,35 @@ uppercase.
 | `3C00`-`3FFF` | video RAM |
 | `4000`-… | RAM |
 
+Inside the Expansion Interface block, `Z39` decodes only `A3` and `A2`, so each
+group is a four-byte alias:
+
+| group | read | write |
+|---|---|---|
+| `37E0` | interrupt status: `D7` timer, `D6` floppy. **Reading acknowledges the timer** | drive select `D0`-`D3`, and it retriggers the 2.97 s motor one-shot |
+| `37E4` | nothing | cassette unit select, `D0` |
+| `37E8` | printer status | printer data |
+| `37EC` | FD1771 status | FD1771 command |
+| `37ED`/`37EE`/`37EF` | track / sector / data | track / sector / data |
+
 Useful variables: `4020` cursor pointer, `40A4` start of the BASIC program,
 `40B1` top of memory, `40F9` variables. `trs80_state` with `what:["basic"]`
 prints them.
+
+## Disks
+
+`trs80_file` with `kind:"disk"` and `drive:` 0-3 puts a disk in, takes it out, or
+saves it somewhere else. Loading works out the container from the file's contents
+— JV1, JV3 and DMK all travel as `.dsk` — and saving goes by the extension.
+
+What the machine writes stays in memory until the disk is ejected, so a checkpoint
+taken with `trs80_file op:"save" kind:"checkpoint"` really does undo disk writes as
+well as everything else. `trs80_state what:["disk"]` says what is in each drive,
+where its head is, and whether anything is waiting to be written back.
+
+A machine with a controller and nothing in drive 0 hangs at power-on polling the
+data register — which is what the real one does. Hold `BREAK` while it boots to
+skip the disk and reach BASIC.
 
 `trs80_mem` formats: `hex` (default), `rle` (collapses runs — use it for large
 reads of mostly-empty RAM), `b64`, `u16`, `text`, `disasm`.

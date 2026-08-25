@@ -48,13 +48,22 @@ breakout.cas — Cas, 2447 bytes on disk
 | `asm` | assemble to a file or straight into a running machine — `trs80-asm`, with `trs80-tape` for tape output |
 | `basic` | `tokenize`, `detokenize`, `run` — `trs80-basic` |
 | `tape` | `convert`, `info`, `extract` — `trs80-tape` |
-| `presets` | the six named machines |
+| `disk` | `info`, `convert`, `new` — `trs80-disk` |
+| `presets` | the named machines, the eight system ROMs and the six character generators |
 
 The machine flags are shared by every subcommand that boots one: `--preset`, `--ram`,
-`--ei`, `--lowercase`, `--speed`, `--rom`, `--charset`, `--charset-b`, `--chargen`,
-`--tape` and `--audio`. Containers are chosen by extension throughout — `.bin`, `.cmd`,
-`.cas`, `.wav`, `.cpt` — and `--load` will assemble a `.asm`, tokenise a `.bas` or put a
-tape in deck 1 as appropriate.
+`--ei`, `--lowercase`, `--speed`, `--rom`, `--rom-set`, `--charset`, `--charset-set`,
+`--charset-b`, `--charset-b-set`, `--chargen`, `--tape`, `--disk0` through `--disk3`,
+`--doubler`, `--serial`, `--serial-log` and `--audio`. Tape and program containers are
+chosen by extension throughout — `.bin`, `.cmd`, `.cas`, `.wav`, `.cpt` — and `--load`
+will assemble a `.asm`, tokenise a `.bas` or put a tape in deck 1 as appropriate. A disk
+image is the exception: JV1, JV3 and DMK all travel as `.dsk`, so a disk being *read* is
+identified by its contents and only a disk being *written* goes by its name.
+
+Disks go in before the machine executes anything. The ROM probes the floppy controller
+about 151,000 T-states into the boot, which an unthrottled machine reaches in well under
+a millisecond, so inserting them afterwards would be a race that is usually won — which
+is worse than one that is always lost.
 
 `--audio` is off by default. The machine's only sound is games toggling the cassette port,
 which is not always something you want to hear, and a headless run should be silent. The

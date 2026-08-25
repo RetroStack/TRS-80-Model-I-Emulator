@@ -44,6 +44,9 @@ assert_eq!(track.read_sector_data(&found).unwrap().len(), 256);
 | `crc16` | CRC-16/CCITT, the one every WD controller uses |
 | `Layout` / `format_track` | standard geometries, and how to write a blank track |
 | `jv1` | 256-byte sectors and nothing else: one side, single density, ten a track |
+| `jv3` | two header blocks of `(track, sector, flags)`, so density, address marks and deliberate CRC errors survive |
+| `dmk` | the whole track with its own IDAM table — the only container that loses nothing |
+| `detect` / `Format` | which container a file is, worked out from its contents, and converting between them |
 
 ## The `Dam` identity
 
@@ -78,3 +81,23 @@ than by position so a track's interleave cannot leak into a file, a corrupted da
 that still delivers its bytes while reporting the error, duplicate sector numbers both
 findable in the order the head meets them, and a truncation sweep — every prefix of an
 image is either a valid shorter image or a named error, never a panic.
+
+## Sniffing is by content, never by name
+
+All three containers travel as `.dsk`, so the format has to be read out of the file. The
+order matters: DMK has a real header and is tried first, JV3 has two header blocks whose
+shape a random file rarely satisfies, and JV1's only test is a length that divides evenly
+by 2,560 — which almost anything passes.
+
+Even so, the formats sit closer together than that suggests. A blank JV1 is 89,600 bytes
+of zeros, which as a JV3 is a valid write-protect byte and 2,901 headers all describing
+track 0 sector 0. What separates them is arithmetic: those headers claim 742,656 bytes of
+sector data in an 80,896-byte file. A container's sniff has to check that what its headers
+claim fits inside the file, or a blank disk of one format reads as a corrupt disk of
+another.
+
+Point `TRS80_TEST_DISKS` at a directory of real images and `tests/real_images.rs` parses
+each one, checks every CRC and round-trips it through its own container. That is the only
+check that says anything about files other people's tools wrote years ago; leave the
+variable unset and it skips, which is what CI does, because those images are not
+redistributable.

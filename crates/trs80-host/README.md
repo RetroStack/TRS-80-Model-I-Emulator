@@ -35,14 +35,17 @@ blocks the machine at all.
 
 | | |
 |---|---|
-| `Session` | the clonable handle: `spawn`, `with`, `post`, `run`, `view`, `set_speed`, `pause`, `reset`, `screen_text`, `take_events`, `shutdown` |
-| `Ctx` | what the machine thread owns, and what a `with` closure gets: the `Machine`, the pacer, checkpoints, events, the tape decks and the optional audio bridge |
+| `Session` | the clonable handle: `spawn`, `spawn_with`, `with`, `post`, `run`, `view`, `set_speed`, `pause`, `reset`, `screen_text`, `take_events`, `shutdown` |
+| `Ctx` | what the machine thread owns, and what a `with` closure gets: the `Machine`, the pacer, checkpoints, events, the tape decks, the drives, the serial endpoint and the optional audio bridge |
 | `MachineView` | the lock-free snapshot republished once per slice — video RAM and its version, cursor, `PC`, speed, measured MHz, cassette state |
 | `RunRequest` / `Pace` | what to run and how: a `StopSet`, a mandatory `max_cycles` so no request can wedge the thread, and whether to run at the configured speed or flat out |
 | `Session::run_with` / `run_around` | setup and run in a single mailbox turn, which is the only way to close the window in which a free-running slice would execute first |
+| `Session::spawn_with` | work done before the machine executes a single instruction, for things that have to be true at power-on. A disk is the case: the ROM probes the controller about 151,000 T-states in |
 | `Speed` | `Paused`, `Ratio(f64)`, `Unthrottled`, plus `parse` for the forms a person types (`max`, `1x`, `0.25`) |
 | `Pacer` | slice sizing and the sleeping. Slices are sized in *wall* time, so input latency stays about 8 ms at any speed |
 | `TapeHost` / `TapeFormat` | the decks, the recorder, and reading and writing `.cas`/`.wav`/`.cpt` |
+| `DiskHost` / `DriveState` | the four drives: reading an image, deciding what happens to what the machine writes, and putting it back |
+| `SerialHost` / `Endpoint` | what the RS-232 card is plugged into — nothing, a loopback plug or a socket — and the transcript of what went over it |
 | `AudioSink` / `AudioBridge` | the trait a real device implements, and the integrating resampler in front of it |
 | `HostError` | a bad config, or a machine thread that has stopped |
 

@@ -61,7 +61,29 @@ container wants. macOS and Windows need no system packages either way.
 ./target/release/trs80 presets
 
 ./target/release/trs80 gui --tape game.cas --audio   # a tape in deck 1, sound on
+./target/release/trs80 run --preset ei-48k --disk0 trsdos23.dsk    # boots to DOS READY
+./target/release/trs80 gui --doubler percom --disk0 trsdos27.dsk   # double density
+./target/release/trs80 run --rom-set level1 --ram 4k               # Level I BASIC
 ```
+
+Disks:
+
+```sh
+trs80 disk info trsdos23.dsk          # container, geometry, sectors, bad CRCs
+trs80 disk info trsdos23.dsk --sectors
+trs80 disk convert old.jv1 new.dmk    # or it says what the target cannot hold
+trs80 disk new blank.dmk --density double
+```
+
+A disk goes in with `--disk0` through `--disk3` and its container is worked out from
+its contents, not its name — JV1, JV3 and DMK all travel as `.dsk`. What the machine
+writes is kept as an overlay and reaches the file when the disk is ejected, so a
+checkpoint restore really does undo it. `--doubler percom|tandy` fits a
+double-density adapter; without one the FD1771 cannot see an MFM track at all, which is
+what the hardware does.
+
+A disk machine with nothing in drive 0 hangs at power-on, polling the data register for
+ever. That is what the real one does; hold BREAK to skip the boot and reach BASIC.
 
 Writing code for the machine:
 
@@ -149,11 +171,27 @@ schema budget is unchanged. Two are worth calling out:
 - **Two character generators**, as the Japanese Model I has: a 74LS74 clocked by every
   `OUT` to port `FF` selects between them on bit 7, with the board's own jumper able to
   pin either one instead. `--charset-b` fits the second image.
+- **Eight system ROMs and six character generators**, built in. Level I, Level II v1.0
+  through v1.3, the patched v1.3 and the Radio Shack diagnostic ROM; the four Model I
+  character sets plus the Japanese Kana generator. `--rom-set` and `--charset-set`, and
+  `trs80 presets` lists them.
 - **The keyboard matrix**, wire-OR'd across input sources so an agent and a person can
   type at once, with typing timings derived from the ROM's own debounce loops.
-- **The Expansion Interface**: RAM expansion to 32K or 48K, the 40 Hz real-time clock
-  on the `INT` line, the printer port, and the drive-select latch. A bare keyboard
-  unit correctly has **no interrupt source at all**.
+- **The Expansion Interface**, read from the Rev D schematics sheet by sheet: RAM
+  expansion to 32K or 48K, the 40 Hz real-time clock on the `INT` line — acknowledged by
+  *reading* `37E0`, not writing it — the printer port, the drive-select latch, and the
+  2.97 s motor one-shot that clears it. A bare keyboard unit correctly has **no
+  interrupt source at all**.
+- **The floppy subsystem**: an FD1771 at `37EC` with all four command types, four
+  drives, real rotation, and the Percom and Radio Shack doublers with an FD1791 beside
+  it. Disks are held at track level — gaps, address marks and CRCs — in JV1, JV3 or DMK,
+  sniffed by content because all three travel as `.dsk`. Writes are a copy-on-write
+  overlay, so a checkpoint really does undo them, and reach the file only on eject.
+  TRSDOS 2.3 boots to `DOS READY`; TRSDOS 2.7DD boots on either doubler.
+- **The RS-232-C card**: an HD6402 and a COM8116 on `E8`–`EB`, with the Expansion
+  Interface decoding eight ports and the card claiming four. Both directions run at
+  their own baud rate, the frame format changes how long a character takes, and
+  `--serial loopback` or `tcp:HOST:PORT` says what is on the other end.
 - **The cassette**, in `.CAS`, `.WAV` and `.CPT`, at 500 baud and Level I's 250, with
   two decks and a recorder. Port `FF` bit 7 is modelled as what it is — a flip-flop
   that a tape pulse sets and *any* `OUT` to the port clears — which is the fact the
@@ -165,16 +203,13 @@ schema budget is unchanged. Two are worth calling out:
 - **Speed** from 0.1× to unthrottled, defaulting to authentic. Roughly 450 MHz
   emulated on a modern machine — about 250× the original.
 
-Floppy support is not implemented. The address space decodes, the drive-select latch
-and its motor one-shot work, and `DiskConfig` exists in the configuration, so the
-seams are cut; there is no FD1771 behind them yet.
-
 ## How it is put together
 
 ```
 trs80-z80     the CPU. no_std, no dependencies, generic over a Bus trait
-trs80-core    the machine: memory map, video, keyboard, cassette, snapshots
+trs80-core    the machine: memory map, video, keyboard, cassette, floppy, serial
 trs80-tape    tape codecs: pulses <-> bits <-> CAS/CPT/WAV, and file framing
+trs80-disk    disk codecs: tracks <-> JV1/JV3/DMK, gaps and CRCs included
 trs80-basic   Level II tokenizer and detokenizer
 trs80-asm     Z80 assembler, undocumented instructions included
 trs80-host    a thread, a mailbox and a pacer. the only thing that sleeps
@@ -189,8 +224,8 @@ trs80-cli     the `trs80` binary
 Each crate has a README of its own in `crates/<name>/`, with what it is, what it is used
 for, its public surface and how it is checked.
 
-`trs80-tape`, `trs80-basic` and `trs80-asm` are `no_std` and know nothing about the
-machine — they are pure codecs, which is what lets the tests point them at the ROM and
+`trs80-tape`, `trs80-disk`, `trs80-basic` and `trs80-asm` are `no_std` and know
+nothing about the machine — they are pure codecs, which is what lets the tests point them at the ROM and
 compare. `trs80-tape` is integer-arithmetic throughout, so decoding a noisy `.WAV` is
 bit-exactly reproducible rather than drifting with the host's floating point.
 `trs80-audio` exists purely so `trs80-host` never links CoreAudio or ALSA and the
@@ -261,22 +296,61 @@ because the specifications turned out to be wrong:
   property, since `NEG` has eight encodings and any instruction can carry a redundant
   prefix, so the ambiguity classes are computed inside the test rather than listed by
   hand.
+- **The floppy subsystem.** The most valuable single test is the ROM's own boot loader
+  reading track 0 sector 0 into `4200` and jumping to it: one assertion covering the
+  drive-select latch, the motor one-shot, the READY line the board synthesises, a
+  Restore, the BUSY poll, Read Sector, the data-request poll and the data register. Two
+  bugs survived every unit test and died the moment a real disk was in the drive — a
+  transfer that started before the sector had come round, and a doubler command decoded
+  one bit too strictly. Point `TRS80_TEST_DISKS` at a directory of images and the suite
+  boots each one and requires an operating system prompt rather than an error message;
+  leave it unset and it skips, which is what CI does, because those images are not
+  redistributable.
 - **Contention.** A stress harness runs whole MCP sessions across more threads than the
   machine has cores. Repeating a test never catches a scheduling-dependent bug;
-  oversubscribing does.
+  oversubscribing does. It found one here: a hard reset that left the previous screen up
+  while the ROM re-booted, so a caller waiting for `MEM SIZE` matched the run before
+  last and typed into a machine that was still booting.
 
 ## The ROMs
 
-`roms/` holds Level II BASIC v1.3 and the character generator, and they are built into
-the binary so every test and every front-end can make a working machine with no path to
-get wrong. `--rom A B --charset C` overrides them, and `--charset-b D` fits the Japanese
-machine's second character generator — `--chargen a|b|switchable` picks the jumper
-position that decides whether port `FF` bit 7 can reach it.
+`roms/` holds Level II BASIC v1.3 and the CG2 character generator, built into the binary
+so every test and every front-end can make a working machine with no path to get wrong.
+Beside them are RetroStack's eight-option replacement ROM and the other five character
+generators, so `--rom-set` and `--charset-set` need no files either:
+
+| `--rom-set` | |
+|---|---|
+| `level1` | Level I BASIC. Four kilobytes; ROM B is not fitted |
+| `level2-v1.0` … `level2-v1.2` | the earlier Level II builds, which ask `MEMORY SIZE?` |
+| `level2-v1.3` | the default, and what is embedded |
+| `level2-v1.3-patched` | the keyboard-bounce patch, which is ROM A only |
+| `diagnostic` | the Radio Shack test ROM. Four kilobytes |
+
+| `--charset-set` | |
+|---|---|
+| `1` | **CG0**, the first: a floating `a`, no arrows or `£`, no descenders |
+| `2` | no floating `a`; still no arrows or `£`, still no descenders |
+| `4` | arrows and `£` arrive |
+| `8` | descenders arrive |
+| `16` | **CG2**, the last one, and the default here |
+| `17` | Japanese Kana, for the second socket |
+
+`--rom A B --charset C` loads images from files instead, and `--charset-b D` or
+`--charset-b-set 17` fits the Japanese machine's second character generator —
+`--chargen a|b|switchable` picks the jumper position that decides whether port `FF`
+bit 7 can reach it.
 
 The board is written up sheet by sheet in
 [`research/schematics-model-1-rev-g.md`](research/schematics-model-1-rev-g.md), with the
 Japanese variant in
-[`research/schematics-japanese-model-1.md`](research/schematics-japanese-model-1.md).
+[`research/schematics-japanese-model-1.md`](research/schematics-japanese-model-1.md), the
+Expansion Interface in
+[`research/schematics-model-1-ei-rev-d.md`](research/schematics-model-1-ei-rev-d.md), the
+doublers in
+[`research/schematics-percom-doubler.md`](research/schematics-percom-doubler.md) and the
+serial card in
+[`research/schematics-model-1-rs232.md`](research/schematics-model-1-rs232.md).
 Where the emulator departs from the period documentation — the port-`FF` width readback,
 the mode-select inversion, the cassette DAC's rest voltage — the reasoning is in the code
 at the point of use, traced back to those sheets.

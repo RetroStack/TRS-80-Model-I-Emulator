@@ -222,7 +222,11 @@ mod tests {
     fn the_built_in_table_matches_the_rom() {
         let rom = trs80_core::Roms::embedded().system;
         let from_rom = Tokens::from_rom(&rom).expect("Level II table in the ROM");
-        assert_eq!(from_rom, Tokens::level2(), "the compiled-in copy has drifted");
+        assert_eq!(
+            from_rom,
+            Tokens::level2(),
+            "the compiled-in copy has drifted"
+        );
         assert_eq!(from_rom.len(), 124);
     }
 

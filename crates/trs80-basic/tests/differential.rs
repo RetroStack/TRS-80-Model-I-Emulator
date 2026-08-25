@@ -153,5 +153,8 @@ fn a_whole_program_matches() {
     command(&mut m, "RUN\n");
     let screen = m.text(CellRect::FULL, TextEncoding::Ascii, true);
     assert!(screen.contains("1"), "screen:\n{screen}");
-    assert!(screen.contains('4') && screen.contains('9'), "screen:\n{screen}");
+    assert!(
+        screen.contains('4') && screen.contains('9'),
+        "screen:\n{screen}"
+    );
 }

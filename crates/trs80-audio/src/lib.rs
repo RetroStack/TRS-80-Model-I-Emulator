@@ -212,13 +212,15 @@ pub fn open() -> Result<Box<dyn AudioSink>, AudioError> {
                     }),
                 };
 
-                let stream = match build.and_then(|s| s.play().map(|_| s).map_err(|e| {
-                    cpal::BuildStreamError::BackendSpecific {
-                        err: cpal::BackendSpecificError {
-                            description: e.to_string(),
-                        },
-                    }
-                })) {
+                let stream = match build.and_then(|s| {
+                    s.play()
+                        .map(|_| s)
+                        .map_err(|e| cpal::BuildStreamError::BackendSpecific {
+                            err: cpal::BackendSpecificError {
+                                description: e.to_string(),
+                            },
+                        })
+                }) {
                     Ok(s) => s,
                     Err(e) => {
                         alive.store(false, Ordering::Relaxed);

@@ -44,12 +44,8 @@ pub fn parse(bytes: &[u8]) -> Vec<Step> {
                 break;
             }
             let value = bytes[i] & 3;
-            let delta_us = u32::from_le_bytes([
-                bytes[i + 1],
-                bytes[i + 2],
-                bytes[i + 3],
-                bytes[i + 4],
-            ]);
+            let delta_us =
+                u32::from_le_bytes([bytes[i + 1], bytes[i + 2], bytes[i + 3], bytes[i + 4]]);
             i += 5;
             out.push(Step { delta_us, value });
         } else {

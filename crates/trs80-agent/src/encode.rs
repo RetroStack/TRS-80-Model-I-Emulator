@@ -343,7 +343,12 @@ mod walk_tests {
         assert!(last >= 0xFFF0, "walked backwards to {last:04X}");
         // Every address is inside the range and strictly increasing.
         for pair in insns.windows(2) {
-            assert!(pair[1].0 > pair[0].0, "{:04X} then {:04X}", pair[0].0, pair[1].0);
+            assert!(
+                pair[1].0 > pair[0].0,
+                "{:04X} then {:04X}",
+                pair[0].0,
+                pair[1].0
+            );
         }
     }
 
@@ -491,7 +496,12 @@ mod tests {
     fn disassembly_annotates_known_rom_addresses() {
         // CALL 0033h — the ROM's video output entry point.
         let code = [0xCDu8, 0x33, 0x00];
-        let out = disassemble(0x4000, 3, |a| code[(a - 0x4000) as usize], Some(&Default::default()));
+        let out = disassemble(
+            0x4000,
+            3,
+            |a| code[(a - 0x4000) as usize],
+            Some(&Default::default()),
+        );
         assert!(out.contains("CALL 0033h"), "{out}");
         assert!(out.contains("DSP"), "should name the entry point: {out}");
     }

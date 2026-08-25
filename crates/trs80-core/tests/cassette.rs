@@ -154,10 +154,10 @@ fn the_rom_reads_the_bits_a_synthesised_tape_carries() {
     // cell, plus a mid-cell data pulse for a 1.
     const START: u64 = 200_000;
     let pulses = vec![
-        START,                 // cell 0 clock
-        START + 3570,          // cell 1 clock  (cell 0 was a 0: no data pulse)
-        START + 3570 + 1780,   // cell 1 data   -> a 1
-        START + 3570 + 3557,   // cell 2 clock
+        START,                   // cell 0 clock
+        START + 3570,            // cell 1 clock  (cell 0 was a 0: no data pulse)
+        START + 3570 + 1780,     // cell 1 data   -> a 1
+        START + 3570 + 3557,     // cell 2 clock
         START + 3570 + 3557 * 2, // cell 3 clock (cell 2 was a 0)
     ];
     let tape = Arc::new(TapeImage::from_pulses(pulses, 100_000));
@@ -246,7 +246,10 @@ fn program_image(m: &Machine) -> Vec<u8> {
 /// Drain the machine's cassette output and decode it as a tape.
 fn recorded(m: &mut Machine) -> Vec<u8> {
     let (evs, dropped) = m.cassette_mut().out.take();
-    assert_eq!(dropped, 0, "the output log overflowed; the recording has a hole");
+    assert_eq!(
+        dropped, 0,
+        "the output log overflowed; the recording has a hole"
+    );
     let pulses = pulse::pulses_from_levels(evs.iter().filter_map(|e| match e {
         CasEvent::Level { cycle, level } => Some((*cycle, *level)),
         _ => None,
@@ -272,7 +275,10 @@ fn csave_writes_the_format_the_rom_actually_writes() {
     command(&mut m, "10 PRINT\"HI\"\n", 4_000.0);
     command(&mut m, "20 END\n", 4_000.0);
     let image = program_image(&m);
-    assert!(image.len() > 8, "the program should be in memory: {image:?}");
+    assert!(
+        image.len() > 8,
+        "the program should be in memory: {image:?}"
+    );
 
     m.cassette_mut().out.take(); // discard anything from boot
     command(&mut m, "CSAVE\"A\"\n", 30_000.0);
@@ -330,7 +336,10 @@ fn cload_reads_a_synthesised_tape() {
 
     let cas = file::basic_tape(b'B', &image);
     let pulses = trs80_tape::cas_to_pulses(&cas, Geometry::BAUD_500, 200_000);
-    m.insert_tape(0, Arc::new(TapeImage::from_pulses(pulses.instants, 1_000_000)));
+    m.insert_tape(
+        0,
+        Arc::new(TapeImage::from_pulses(pulses.instants, 1_000_000)),
+    );
 
     command(&mut m, "CLOAD\"B\"\n", 40_000.0);
     wait_for(&mut m, "READY", 5_000.0);
@@ -358,7 +367,10 @@ fn cload_reads_a_tape_whose_sync_is_not_byte_aligned() {
         bits.push(b);
     }
     let pulses = bits.to_pulses(&Geometry::BAUD_500, 200_000);
-    m.insert_tape(0, Arc::new(TapeImage::from_pulses(pulses.instants, 1_000_000)));
+    m.insert_tape(
+        0,
+        Arc::new(TapeImage::from_pulses(pulses.instants, 1_000_000)),
+    );
 
     command(&mut m, "CLOAD\"C\"\n", 40_000.0);
     wait_for(&mut m, "READY", 5_000.0);
@@ -387,7 +399,10 @@ fn a_tape_the_machine_wrote_is_a_tape_it_can_read() {
     let mut cas = vec![0u8; 255];
     cas.extend_from_slice(&tape);
     let pulses = trs80_tape::cas_to_pulses(&cas, Geometry::BAUD_500, 200_000);
-    m.insert_tape(0, Arc::new(TapeImage::from_pulses(pulses.instants, 1_000_000)));
+    m.insert_tape(
+        0,
+        Arc::new(TapeImage::from_pulses(pulses.instants, 1_000_000)),
+    );
 
     command(&mut m, "CLOAD\"R\"\n", 40_000.0);
     wait_for(&mut m, "READY", 5_000.0);
@@ -395,7 +410,10 @@ fn a_tape_the_machine_wrote_is_a_tape_it_can_read() {
 
     command(&mut m, "RUN\n", 5_000.0);
     let s = screen(&m);
-    assert!(s.contains("1") && s.contains("4") && s.contains("9"), "screen:\n{s}");
+    assert!(
+        s.contains("1") && s.contains("4") && s.contains("9"),
+        "screen:\n{s}"
+    );
 }
 
 /// SYSTEM tapes: `55h` header, six-byte name, `3Ch` data records with an **additive**
@@ -407,7 +425,10 @@ fn the_rom_loads_a_system_tape() {
     let code = vec![0x21, 0x00, 0x3E, 0x36, b'S', 0xC9];
     let cas = file::system_tape(b"TEST", &[(0x7000, code.clone())], 0x7000);
     let pulses = trs80_tape::cas_to_pulses(&cas, Geometry::BAUD_500, 200_000);
-    m.insert_tape(0, Arc::new(TapeImage::from_pulses(pulses.instants, 1_000_000)));
+    m.insert_tape(
+        0,
+        Arc::new(TapeImage::from_pulses(pulses.instants, 1_000_000)),
+    );
 
     command(&mut m, "SYSTEM\n", 4_000.0);
     command(&mut m, "TEST\n", 40_000.0);
@@ -431,7 +452,10 @@ fn a_bad_system_checksum_reports_and_continues() {
     cas[entry_at - 1] ^= 0xFF;
 
     let pulses = trs80_tape::cas_to_pulses(&cas, Geometry::BAUD_500, 200_000);
-    m.insert_tape(0, Arc::new(TapeImage::from_pulses(pulses.instants, 1_000_000)));
+    m.insert_tape(
+        0,
+        Arc::new(TapeImage::from_pulses(pulses.instants, 1_000_000)),
+    );
 
     command(&mut m, "SYSTEM\n", 4_000.0);
     command(&mut m, "BAD\n", 40_000.0);

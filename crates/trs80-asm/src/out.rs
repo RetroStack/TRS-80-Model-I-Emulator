@@ -24,8 +24,11 @@ impl core::fmt::Display for OutError {
 
 /// Flatten to one contiguous block, padding gaps.
 pub fn raw(image: &Image, fill: u8) -> Result<(u16, Vec<u8>), OutError> {
-    let mut segs: Vec<&crate::Segment> =
-        image.segments.iter().filter(|s| !s.bytes.is_empty()).collect();
+    let mut segs: Vec<&crate::Segment> = image
+        .segments
+        .iter()
+        .filter(|s| !s.bytes.is_empty())
+        .collect();
     if segs.is_empty() {
         return Err(OutError::Empty);
     }
@@ -178,7 +181,10 @@ mod tests {
         // 05 03 "BIG", then the first 01 record.
         assert_eq!(&bytes[..2], &[0x05, 0x03]);
         assert_eq!(bytes[5], 0x01);
-        assert_eq!(bytes[6], 0x00, "254 data bytes + 2 address bytes wraps to zero");
+        assert_eq!(
+            bytes[6], 0x00,
+            "254 data bytes + 2 address bytes wraps to zero"
+        );
         assert_eq!(&bytes[7..9], &[0x00, 0x70]);
 
         // The remaining 46 bytes go in a second record at 7000h + 254.
@@ -197,8 +203,11 @@ mod tests {
 
     #[test]
     fn the_symbol_table_shows_dead_labels() {
-        let a = assemble(" ORG 0\nUSED: NOP\nDEAD: JP USED\n END USED\n", Options::default())
-            .unwrap();
+        let a = assemble(
+            " ORG 0\nUSED: NOP\nDEAD: JP USED\n END USED\n",
+            Options::default(),
+        )
+        .unwrap();
         let table = symbol_table(&a.symbols, a.image.entry);
         assert!(table.contains("DEAD"), "{table}");
         assert!(table.contains("0 refs"), "{table}");

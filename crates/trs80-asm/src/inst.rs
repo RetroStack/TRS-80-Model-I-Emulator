@@ -97,15 +97,39 @@ const R8_NAMES: [&str; 8] = ["B", "C", "D", "E", "H", "L", "(HL)", "A"];
 const ALU: [&str; 8] = ["ADD", "ADC", "SUB", "SBC", "AND", "XOR", "OR", "CP"];
 const ROT: [&str; 8] = ["RLC", "RRC", "RL", "RR", "SLA", "SRA", "SLL", "SRL"];
 const BLOCK: [(&str, u8); 16] = [
-    ("LDI", 0xA0), ("CPI", 0xA1), ("INI", 0xA2), ("OUTI", 0xA3),
-    ("LDD", 0xA8), ("CPD", 0xA9), ("IND", 0xAA), ("OUTD", 0xAB),
-    ("LDIR", 0xB0), ("CPIR", 0xB1), ("INIR", 0xB2), ("OTIR", 0xB3),
-    ("LDDR", 0xB8), ("CPDR", 0xB9), ("INDR", 0xBA), ("OTDR", 0xBB),
+    ("LDI", 0xA0),
+    ("CPI", 0xA1),
+    ("INI", 0xA2),
+    ("OUTI", 0xA3),
+    ("LDD", 0xA8),
+    ("CPD", 0xA9),
+    ("IND", 0xAA),
+    ("OUTD", 0xAB),
+    ("LDIR", 0xB0),
+    ("CPIR", 0xB1),
+    ("INIR", 0xB2),
+    ("OTIR", 0xB3),
+    ("LDDR", 0xB8),
+    ("CPDR", 0xB9),
+    ("INDR", 0xBA),
+    ("OTDR", 0xBB),
 ];
 const SIMPLE: [(&str, u8); 15] = [
-    ("NOP", 0x00), ("RLCA", 0x07), ("RRCA", 0x0F), ("RLA", 0x17), ("RRA", 0x1F),
-    ("DAA", 0x27), ("CPL", 0x2F), ("SCF", 0x37), ("CCF", 0x3F), ("HALT", 0x76),
-    ("EXX", 0xD9), ("DI", 0xF3), ("EI", 0xFB), ("RET", 0xC9), ("JR", 0x18),
+    ("NOP", 0x00),
+    ("RLCA", 0x07),
+    ("RRCA", 0x0F),
+    ("RLA", 0x17),
+    ("RRA", 0x1F),
+    ("DAA", 0x27),
+    ("CPL", 0x2F),
+    ("SCF", 0x37),
+    ("CCF", 0x3F),
+    ("HALT", 0x76),
+    ("EXX", 0xD9),
+    ("DI", 0xF3),
+    ("EI", 0xFB),
+    ("RET", 0xC9),
+    ("JR", 0x18),
 ];
 
 /// Look up an 8-bit register name.
@@ -511,7 +535,11 @@ fn alu(m: &str, a: &Op, b: &Op) -> EncResult {
 }
 
 fn inc_dec(m: &str, a: &Op) -> EncResult {
-    let (r8, r16) = if m == "INC" { (0x04, 0x03) } else { (0x05, 0x0B) };
+    let (r8, r16) = if m == "INC" {
+        (0x04, 0x03)
+    } else {
+        (0x05, 0x0B)
+    };
     match a {
         Op::R8(r) => ok(&[r8 | r << 3]),
         Op::R8Half(px, r) => ok(&[*px, r8 | r << 3]),
@@ -578,11 +606,7 @@ impl Op {
             Op::Imm(v) => format!("{}", v.0),
             Op::Mem(v) => format!("({})", v.0),
             Op::MemR16(r) => format!("({})", format!("{r:?}").to_uppercase()),
-            Op::MemIdx(px, d) => format!(
-                "({}{:+})",
-                if *px == 0xDD { "IX" } else { "IY" },
-                d.0
-            ),
+            Op::MemIdx(px, d) => format!("({}{:+})", if *px == 0xDD { "IX" } else { "IY" }, d.0),
             Op::PortC => "(C)".to_string(),
             Op::PortN(v) => format!("({})", v.0),
             Op::I => "I".to_string(),

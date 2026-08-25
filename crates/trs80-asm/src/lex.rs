@@ -125,12 +125,20 @@ pub fn line(src: &str) -> Result<Vec<Spanned>, LexError> {
                     });
                     i = end;
                 } else {
-                    out.push(Spanned { tok: Tok::Here, col });
+                    out.push(Spanned {
+                        tok: Tok::Here,
+                        col,
+                    });
                     i += 1;
                 }
             }
             b'%' if b.get(i + 1).is_some_and(|c| matches!(c, b'0' | b'1')) => {
-                let end = i + 1 + b[i + 1..].iter().take_while(|c| matches!(c, b'0' | b'1')).count();
+                let end = i
+                    + 1
+                    + b[i + 1..]
+                        .iter()
+                        .take_while(|c| matches!(c, b'0' | b'1'))
+                        .count();
                 let v = parse_radix(&b[i + 1..end], 2).ok_or(err(col, "bad binary number"))?;
                 out.push(Spanned {
                     tok: Tok::Num(v),
@@ -229,7 +237,10 @@ fn number(b: &[u8], i: usize) -> Option<(i64, usize)> {
     // silently yielding 0 and leaving the digits as a separate token.
     let octal_prefix = end == i + 1
         && b[i] == b'0'
-        && matches!(b.get(end).map(|c| c.to_ascii_uppercase()), Some(b'O') | Some(b'Q'))
+        && matches!(
+            b.get(end).map(|c| c.to_ascii_uppercase()),
+            Some(b'O') | Some(b'Q')
+        )
         && b.get(end + 1).is_some_and(|c| (b'0'..=b'7').contains(c));
     if !octal_prefix {
         match b.get(end).map(|c| c.to_ascii_uppercase()) {
@@ -242,32 +253,47 @@ fn number(b: &[u8], i: usize) -> Option<(i64, usize)> {
     if b[i] == b'0' {
         match b.get(i + 1).map(|c| c.to_ascii_uppercase()) {
             Some(b'X') => {
-                let e = i + 2 + b[i + 2..].iter().take_while(|c| c.is_ascii_hexdigit()).count();
+                let e = i
+                    + 2
+                    + b[i + 2..]
+                        .iter()
+                        .take_while(|c| c.is_ascii_hexdigit())
+                        .count();
                 return parse_radix(&b[i + 2..e], 16).map(|v| (v, e));
             }
             Some(b'B') if b.get(i + 2).is_some_and(|c| matches!(c, b'0' | b'1')) => {
-                let e = i + 2 + b[i + 2..].iter().take_while(|c| matches!(c, b'0' | b'1')).count();
+                let e = i
+                    + 2
+                    + b[i + 2..]
+                        .iter()
+                        .take_while(|c| matches!(c, b'0' | b'1'))
+                        .count();
                 return parse_radix(&b[i + 2..e], 2).map(|v| (v, e));
             }
             Some(b'O') | Some(b'Q') => {
-                let e = i + 2 + b[i + 2..].iter().take_while(|c| (b'0'..=b'7').contains(c)).count();
+                let e = i
+                    + 2
+                    + b[i + 2..]
+                        .iter()
+                        .take_while(|c| (b'0'..=b'7').contains(c))
+                        .count();
                 return parse_radix(&b[i + 2..e], 8).map(|v| (v, e));
             }
             _ => {}
         }
     }
     {
-            // No suffix: decimal, so only the leading decimal digits count.
-            let dec_end = i + b[i..].iter().take_while(|c| c.is_ascii_digit()).count();
-            // A trailing `B` means binary in some dialects, but only if the digits
-            // are all 0 or 1 — otherwise it is the start of the next token.
-            if b.get(dec_end).map(|c| c.to_ascii_uppercase()) == Some(b'B')
-                && b[i..dec_end].iter().all(|c| matches!(c, b'0' | b'1'))
-                && dec_end > i
-            {
-                return parse_radix(&b[i..dec_end], 2).map(|v| (v, dec_end + 1));
-            }
-            parse_radix(&b[i..dec_end], 10).map(|v| (v, dec_end))
+        // No suffix: decimal, so only the leading decimal digits count.
+        let dec_end = i + b[i..].iter().take_while(|c| c.is_ascii_digit()).count();
+        // A trailing `B` means binary in some dialects, but only if the digits
+        // are all 0 or 1 — otherwise it is the start of the next token.
+        if b.get(dec_end).map(|c| c.to_ascii_uppercase()) == Some(b'B')
+            && b[i..dec_end].iter().all(|c| matches!(c, b'0' | b'1'))
+            && dec_end > i
+        {
+            return parse_radix(&b[i..dec_end], 2).map(|v| (v, dec_end + 1));
+        }
+        parse_radix(&b[i..dec_end], 10).map(|v| (v, dec_end))
     }
 }
 
@@ -320,10 +346,7 @@ mod tests {
     fn dollar_is_a_number_or_the_pc_depending_on_what_follows() {
         assert_eq!(toks("$3C00"), vec![Tok::Num(0x3C00)]);
         assert_eq!(toks("$"), vec![Tok::Here]);
-        assert_eq!(
-            toks("$+2"),
-            vec![Tok::Here, Tok::Punct('+'), Tok::Num(2)]
-        );
+        assert_eq!(toks("$+2"), vec![Tok::Here, Tok::Punct('+'), Tok::Num(2)]);
     }
 
     /// A number must start with a digit, which is what keeps `0FFh` a number and

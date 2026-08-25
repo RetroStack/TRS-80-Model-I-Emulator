@@ -117,7 +117,14 @@ pub fn segment(levels: &[(u64, u8)], limit: usize) -> Vec<Segment> {
         }
         last = w[1];
     }
-    push_segment(&mut segments, run_start, last, run_period, run_count, steady);
+    push_segment(
+        &mut segments,
+        run_start,
+        last,
+        run_period,
+        run_count,
+        steady,
+    );
 
     segments.retain(|s| s.dur_us >= MIN_SEGMENT_US);
     merge_similar(&mut segments);
@@ -149,7 +156,11 @@ fn cap(segments: &mut Vec<Segment>, limit: usize) {
     let last = tail[tail.len() - 1];
     let end_us = last.start_us + last.dur_us;
     // Loudest-by-duration pitch, so the row still says roughly where the energy was.
-    let hz = tail.iter().max_by_key(|s| s.dur_us).map(|s| s.hz).unwrap_or(0);
+    let hz = tail
+        .iter()
+        .max_by_key(|s| s.dur_us)
+        .map(|s| s.hz)
+        .unwrap_or(0);
     let folded = Segment {
         start_us,
         dur_us: end_us - start_us,
@@ -354,7 +365,11 @@ mod tests {
 
         let full = segment(&levels, 64);
         let capped = segment(&levels, 6);
-        assert!(full.len() > 6, "fixture must exceed the cap: {}", full.len());
+        assert!(
+            full.len() > 6,
+            "fixture must exceed the cap: {}",
+            full.len()
+        );
         assert_eq!(capped.len(), 6);
 
         let end = |v: &[Segment]| v.last().map(|s| s.start_us + s.dur_us).unwrap_or(0);
@@ -365,6 +380,10 @@ mod tests {
         assert_eq!(capped[5].kind, Kind::Noise);
         assert!(capped[..5].iter().all(|s| s.kind == Kind::Tone));
 
-        assert!(describe(&capped).contains("segment"), "{}", describe(&capped));
+        assert!(
+            describe(&capped).contains("segment"),
+            "{}",
+            describe(&capped)
+        );
     }
 }

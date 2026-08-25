@@ -104,10 +104,22 @@ mod tests {
     fn a_value_nobody_recognises_is_named_rather_than_defaulted() {
         let mut a = agent();
         for (req, want) in [
-            (r#"{"tool":"trs80_screen","region":"middle"}"#, "unknown region"),
-            (r#"{"tool":"trs80_state","what":["registers"]}"#, "unknown state"),
-            (r#"{"tool":"trs80_run","ms":1,"echo":"everything"}"#, "unknown echo"),
-            (r#"{"tool":"trs80_key","text":"A","settle":"maybe"}"#, "unknown settle"),
+            (
+                r#"{"tool":"trs80_screen","region":"middle"}"#,
+                "unknown region",
+            ),
+            (
+                r#"{"tool":"trs80_state","what":["registers"]}"#,
+                "unknown state",
+            ),
+            (
+                r#"{"tool":"trs80_run","ms":1,"echo":"everything"}"#,
+                "unknown echo",
+            ),
+            (
+                r#"{"tool":"trs80_key","text":"A","settle":"maybe"}"#,
+                "unknown settle",
+            ),
         ] {
             let e = a.dispatch_json(req).unwrap_err();
             assert!(format!("{e}").contains(want), "{req} -> {e}");
@@ -162,7 +174,9 @@ mod tests {
         // Source with no END has no entry, and that is a value rather than a parse
         // failure — which is precisely where the two old scrapers disagreed.
         let none = a
-            .dispatch_json(r#"{"tool":"trs80_file","op":"load","kind":"asm","source":" ORG 7D00h\n RET\n"}"#)
+            .dispatch_json(
+                r#"{"tool":"trs80_file","op":"load","kind":"asm","source":" ORG 7D00h\n RET\n"}"#,
+            )
             .unwrap();
         assert_eq!(none.entry(), None);
         a.session.shutdown();

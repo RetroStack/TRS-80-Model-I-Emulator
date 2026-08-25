@@ -388,10 +388,10 @@ mod tests {
         assert_eq!(
             p.instants,
             vec![
-                0,                             // cell 0 clock
-                g.cell_zero,                   // cell 1 clock
-                g.cell_zero + g.data_offset,   // cell 1 data
-                g.cell_zero + g.cell_one,      // cell 2 clock
+                0,                           // cell 0 clock
+                g.cell_zero,                 // cell 1 clock
+                g.cell_zero + g.data_offset, // cell 1 data
+                g.cell_zero + g.cell_one,    // cell 2 clock
             ]
         );
     }

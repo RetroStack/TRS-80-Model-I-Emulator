@@ -58,13 +58,28 @@ pub const MAX_LINE_NUMBER: u16 = 65529;
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum BasicError {
     /// A line with no number. The ROM would treat it as an immediate command.
-    MissingLineNumber { line: usize },
-    LineNumberTooLarge { line: usize, number: u32 },
-    LineTooLong { number: u16, len: usize },
-    OutOfOrder { number: u16, previous: u16 },
-    Duplicate { number: u16 },
+    MissingLineNumber {
+        line: usize,
+    },
+    LineNumberTooLarge {
+        line: usize,
+        number: u32,
+    },
+    LineTooLong {
+        number: u16,
+        len: usize,
+    },
+    OutOfOrder {
+        number: u16,
+        previous: u16,
+    },
+    Duplicate {
+        number: u16,
+    },
     /// The image ran out before a line was complete.
-    Truncated { at: usize },
+    Truncated {
+        at: usize,
+    },
 }
 
 impl core::fmt::Display for BasicError {
@@ -74,7 +89,10 @@ impl core::fmt::Display for BasicError {
                 write!(f, "line {line}: no line number")
             }
             BasicError::LineNumberTooLarge { line, number } => {
-                write!(f, "line {line}: {number} is above the maximum {MAX_LINE_NUMBER}")
+                write!(
+                    f,
+                    "line {line}: {number} is above the maximum {MAX_LINE_NUMBER}"
+                )
             }
             BasicError::LineTooLong { number, len } => write!(
                 f,
@@ -289,7 +307,9 @@ pub fn tokenize(src: &str, t: &Tokens) -> Result<Program, Vec<BasicError>> {
 
         // A single space after the line number is conventional and not part of the
         // body; anything more is the user's and is preserved.
-        let body_text = rest[ndigits..].strip_prefix(' ').unwrap_or(&rest[ndigits..]);
+        let body_text = rest[ndigits..]
+            .strip_prefix(' ')
+            .unwrap_or(&rest[ndigits..]);
         let body = tokenize_body(body_text, t);
         if body.len() > MAX_LINE_BODY {
             errors.push(BasicError::LineTooLong {
@@ -350,7 +370,9 @@ pub fn detokenize_body(body: &[u8], t: &Tokens) -> String {
 }
 
 fn hex(n: u8) -> char {
-    char::from_digit(n as u32, 16).unwrap_or('?').to_ascii_uppercase()
+    char::from_digit(n as u32, 16)
+        .unwrap_or('?')
+        .to_ascii_uppercase()
 }
 
 /// Expand a whole program.
@@ -397,12 +419,7 @@ impl Injection {
     ///
     /// `slack` is room left for the stack and string space; BASIC needs somewhere to
     /// run, and a program that exactly fills memory will fail in confusing ways.
-    pub fn prepare(
-        p: &Program,
-        txttab: u16,
-        memsiz: u16,
-        slack: u16,
-    ) -> Result<Injection, TooBig> {
+    pub fn prepare(p: &Program, txttab: u16, memsiz: u16, slack: u16) -> Result<Injection, TooBig> {
         let image = p.image_at(txttab);
         let end = txttab as u32 + image.len() as u32;
         if end + slack as u32 > memsiz as u32 {
@@ -461,7 +478,10 @@ mod tests {
 
     #[test]
     fn lowercase_is_folded_except_where_it_is_not() {
-        assert_eq!(tokenize_body("abc=1", &tk()), vec![b'A', b'B', b'C', 0xD5, b'1']);
+        assert_eq!(
+            tokenize_body("abc=1", &tk()),
+            vec![b'A', b'B', b'C', 0xD5, b'1']
+        );
         // Inside a string, case survives.
         let s = tokenize_body("PRINT\"hi\"", &tk());
         assert_eq!(&s[1..], b"\"hi\"");
@@ -493,7 +513,11 @@ mod tests {
         // survives because the fold never runs in literal mode.
         let text = String::from_utf8_lossy(&out[1..]);
         assert!(text.starts_with(" end,for:"), "{text}");
-        assert_eq!(*out.last().unwrap(), T_PRINT, "PRINT after the colon is a token");
+        assert_eq!(
+            *out.last().unwrap(),
+            T_PRINT,
+            "PRINT after the colon is a token"
+        );
     }
 
     /// The quote test comes before the literal-mode test, so a string inside DATA
@@ -515,7 +539,10 @@ mod tests {
     #[test]
     fn a_keyword_inside_a_variable_name_is_still_a_keyword() {
         // FOREST tokenises as FOR followed by EST — a genuine Level II gotcha.
-        assert_eq!(tokenize_body("FOREST=1", &tk()), vec![0x81, b'E', b'S', b'T', 0xD5, b'1']);
+        assert_eq!(
+            tokenize_body("FOREST=1", &tk()),
+            vec![0x81, b'E', b'S', b'T', 0xD5, b'1']
+        );
     }
 
     #[test]

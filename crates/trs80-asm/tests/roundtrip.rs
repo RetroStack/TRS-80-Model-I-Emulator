@@ -178,7 +178,8 @@ fn ambiguous_instructions_get_their_canonical_encoding() {
             ambiguous += 1;
         }
         assert_eq!(
-            &got, canonical,
+            &got,
+            canonical,
             "{text:?} has {} encodings; expected the canonical {canonical:02X?}",
             forms.len()
         );
@@ -230,7 +231,12 @@ fn the_rom_survives_a_round_trip() {
         failures.is_empty(),
         "{} of {count} ROM instructions failed:\n{}",
         failures.len(),
-        failures.iter().take(20).cloned().collect::<Vec<_>>().join("\n")
+        failures
+            .iter()
+            .take(20)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
     );
 }
 

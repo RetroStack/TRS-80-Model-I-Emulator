@@ -140,18 +140,15 @@ pub fn parse(bytes: &[u8]) -> Result<Audio, WavError> {
             (1, 8) => (data[off] as i32 - 128) << 8, // 8-bit WAV is unsigned
             (1, 16) => i16::from_le_bytes([data[off], data[off + 1]]) as i32,
             (1, 24) => {
-                let x = (data[off] as i32) | (data[off + 1] as i32) << 8 | (data[off + 2] as i32) << 16;
+                let x =
+                    (data[off] as i32) | (data[off + 1] as i32) << 8 | (data[off + 2] as i32) << 16;
                 // sign-extend 24 -> 32, then drop to 16
                 ((x << 8) >> 8) >> 8
             }
             (1, 32) => u32le(data, off) as i32 >> 16,
             (3, 32) => {
-                let f = f32::from_le_bytes([
-                    data[off],
-                    data[off + 1],
-                    data[off + 2],
-                    data[off + 3],
-                ]);
+                let f =
+                    f32::from_le_bytes([data[off], data[off + 1], data[off + 2], data[off + 3]]);
                 (f * 32767.0) as i32
             }
             _ => return Err(WavError::Unsupported { bits, format }),
@@ -464,8 +461,8 @@ mod tests {
         for (i, &s) in audio.samples.iter().enumerate() {
             rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             let noise = ((rng >> 20) as i32 - 2048) / 2; // about +-1000, ~3% of scale
-            // A slow level drift, and an overall DC offset: both are what an
-            // AC-coupled deck with worn heads produces.
+                                                         // A slow level drift, and an overall DC offset: both are what an
+                                                         // AC-coupled deck with worn heads produces.
             let drift = 24_000 + ((i as i32 / 200) % 60) * 100;
             let v = (s as i32 - 128 * 256) * drift / 32_768 + noise + 3_000;
             noisy.push(v.clamp(-32_000, 32_000) as i16);
@@ -526,7 +523,9 @@ mod tests {
 
         let p = wav_to_pulses(&out).unwrap();
         let (bits, _) = decode(&p, g);
-        let start = bits.find_sync(0).expect("sync found in an inverted recording");
+        let start = bits
+            .find_sync(0)
+            .expect("sync found in an inverted recording");
         assert_eq!(&bits.to_bytes_from(start)[..6], &PAYLOAD[2..8]);
     }
 }

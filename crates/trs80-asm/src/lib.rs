@@ -201,8 +201,19 @@ fn is_directive(name: &str) -> bool {
     let u = name.trim_start_matches('.').to_ascii_uppercase();
     matches!(
         u.as_str(),
-        "ORG" | "EQU" | "DB" | "DEFB" | "DM" | "DEFM" | "DW" | "DEFW" | "DS" | "DEFS"
-            | "END" | "ALIGN" | "INCLUDE"
+        "ORG"
+            | "EQU"
+            | "DB"
+            | "DEFB"
+            | "DM"
+            | "DEFM"
+            | "DW"
+            | "DEFW"
+            | "DS"
+            | "DEFS"
+            | "END"
+            | "ALIGN"
+            | "INCLUDE"
     ) || IGNORED.contains(&u.as_str())
 }
 
@@ -314,9 +325,10 @@ fn flatten(
             Tok::Ident(s) => s.trim_start_matches('.').eq_ignore_ascii_case("INCLUDE"),
             _ => false,
         });
-        if let (Some(pos), Some(Tok::Str(name))) =
-            (included, included.and_then(|p| toks.get(p + 1).map(|s| &s.tok)))
-        {
+        if let (Some(pos), Some(Tok::Str(name))) = (
+            included,
+            included.and_then(|p| toks.get(p + 1).map(|s| &s.tok)),
+        ) {
             if depth > 8 {
                 errors.push(Diagnostic {
                     line: i + 1,
@@ -410,10 +422,7 @@ impl Pass {
         // A label is an identifier in column zero, or any identifier followed by `:`.
         if let Some(Tok::Ident(name)) = p.peek().cloned() {
             let col0 = l.toks[0].col == 0;
-            let colon = matches!(
-                l.toks.get(1).map(|s| &s.tok),
-                Some(Tok::Punct(':'))
-            );
+            let colon = matches!(l.toks.get(1).map(|s| &s.tok), Some(Tok::Punct(':')));
             let known = is_directive(&name) || is_mnemonic(&name);
             if colon || (col0 && !known) {
                 p.pos += 1;
@@ -484,7 +493,10 @@ impl Pass {
         let key = syms.qualify(name);
         match syms.map.get_mut(&key) {
             Some(existing) if self.lenient => {
-                return Err(format!("{name} is defined twice (first as {:#X})", existing.value));
+                return Err(format!(
+                    "{name} is defined twice (first as {:#X})",
+                    existing.value
+                ));
             }
             Some(existing) => {
                 existing.value = value;
@@ -522,11 +534,7 @@ impl Pass {
         }
         let pc = self.pc;
         let lenient = self.lenient;
-        let mut ctx = EvalCtx {
-            syms,
-            pc,
-            lenient,
-        };
+        let mut ctx = EvalCtx { syms, pc, lenient };
 
         match u.as_str() {
             "ORG" => {
@@ -822,9 +830,12 @@ mod tests {
     use alloc::vec;
 
     fn asm(src: &str) -> Vec<u8> {
-        let a = assemble(src, Options::default())
-            .unwrap_or_else(|e| panic!("{}", e[0]));
-        a.image.segments.first().map(|s| s.bytes.clone()).unwrap_or_default()
+        let a = assemble(src, Options::default()).unwrap_or_else(|e| panic!("{}", e[0]));
+        a.image
+            .segments
+            .first()
+            .map(|s| s.bytes.clone())
+            .unwrap_or_default()
     }
 
     fn err(src: &str) -> String {
@@ -869,7 +880,13 @@ mod tests {
     /// `LD H,IXL` to feed back in.
     #[test]
     fn plain_h_or_l_cannot_meet_an_index_half() {
-        for src in [" LD H,IXL\n", " LD L,IXH\n", " LD IXH,H\n", " LD IXL,L\n", " LD H,IYL\n"] {
+        for src in [
+            " LD H,IXL\n",
+            " LD L,IXH\n",
+            " LD IXH,H\n",
+            " LD IXL,L\n",
+            " LD H,IYL\n",
+        ] {
             assert!(err(src).contains("no encoding"), "{src} -> {}", err(src));
         }
         // The legal mixes still encode, because only the plain-register side is
@@ -883,7 +900,12 @@ mod tests {
     /// re-encoded the index register as HL. Only `ADD HL,rr` had the guard.
     #[test]
     fn sixteen_bit_alu_refuses_registers_the_z80_has_no_encoding_for() {
-        for src in [" ADC HL,IX\n", " SBC HL,IY\n", " ADD IX,HL\n", " ADD IY,HL\n"] {
+        for src in [
+            " ADC HL,IX\n",
+            " SBC HL,IY\n",
+            " ADD IX,HL\n",
+            " ADD IY,HL\n",
+        ] {
             let e = err(src);
             assert!(!e.is_empty(), "{src} assembled silently");
         }
@@ -895,19 +917,18 @@ mod tests {
 
     #[test]
     fn labels_and_forward_references_resolve() {
-        let bytes = asm("        ORG 4000h\nSTART:  LD HL,MSG\n        JP START\nMSG:    DB 'HI'\n");
+        let bytes =
+            asm("        ORG 4000h\nSTART:  LD HL,MSG\n        JP START\nMSG:    DB 'HI'\n");
         assert_eq!(bytes, vec![0x21, 0x06, 0x40, 0xC3, 0x00, 0x40, b'H', b'I']);
     }
 
     #[test]
     fn local_labels_are_scoped_to_the_last_global() {
-        let bytes = asm(
-            "        ORG 0\n\
+        let bytes = asm("        ORG 0\n\
              FIRST:  DJNZ .LOOP\n\
              .LOOP:  NOP\n\
              SECOND: DJNZ .LOOP\n\
-             .LOOP:  NOP\n",
-        );
+             .LOOP:  NOP\n");
         // Each DJNZ reaches its own .LOOP, so both displacements are 0.
         assert_eq!(bytes, vec![0x10, 0x00, 0x00, 0x10, 0x00, 0x00]);
     }
@@ -921,7 +942,10 @@ mod tests {
             asm(" ORG 0\n JR NZ,AHEAD\n NOP\nAHEAD: RET\n"),
             vec![0x20, 0x01, 0x00, 0xC9]
         );
-        assert_eq!(asm(" ORG 0\n DJNZ AHEAD\nAHEAD: RET\n"), vec![0x10, 0x00, 0xC9]);
+        assert_eq!(
+            asm(" ORG 0\n DJNZ AHEAD\nAHEAD: RET\n"),
+            vec![0x10, 0x00, 0xC9]
+        );
         // Out of range is still an error; it is just pass two that says so.
         let e = err(" ORG 0\n JR AHEAD\n DS 400h\nAHEAD: RET\n");
         assert!(e.contains("outside"), "{e}");
@@ -932,7 +956,10 @@ mod tests {
         assert_eq!(asm(" ORG 0\n JR 2\n"), vec![0x18, 0x00]);
         let e = err(" ORG 0\n JR 400h\n");
         assert!(e.contains("outside"), "{e}");
-        assert!(e.contains("1022"), "the message should name the distance: {e}");
+        assert!(
+            e.contains("1022"),
+            "the message should name the distance: {e}"
+        );
         // JR cannot test the parity or sign flags.
         assert!(err(" ORG 0\n JR PO,0\n").contains("only NZ, Z, NC and C"));
     }
@@ -1010,7 +1037,12 @@ mod tests {
     /// was accepted — moving every address that followed.
     #[test]
     fn a_directive_will_not_ignore_what_it_did_not_read() {
-        for src in [" DB 1 2 3\n", " DW 1 2\n", " DS 4 NONSENSE\n", " ORG 100h JUNK\n"] {
+        for src in [
+            " DB 1 2 3\n",
+            " DW 1 2\n",
+            " DS 4 NONSENSE\n",
+            " ORG 100h JUNK\n",
+        ] {
             assert!(err(src).contains("trailing"), "{src} -> {}", err(src));
         }
         // The listing-control directives take an operand nobody interprets; they must

@@ -192,7 +192,11 @@ pub fn parse_tape(bytes: &[u8]) -> Option<TapeFile> {
                     if i + 4 > body.len() {
                         break;
                     }
-                    let len = if body[i + 1] == 0 { 256 } else { body[i + 1] as usize };
+                    let len = if body[i + 1] == 0 {
+                        256
+                    } else {
+                        body[i + 1] as usize
+                    };
                     let addr = u16::from_le_bytes([body[i + 2], body[i + 3]]);
                     let start = i + 4;
                     if start + len + 1 > body.len() {
@@ -307,7 +311,10 @@ mod tests {
         let tape = system_tape(b"BIG", &[(0x4000, big.clone())], 0x4000);
         let body = &tape[LEADER_LEN + 1..];
         assert_eq!(body[7], 0x3C);
-        assert_eq!(body[8], 0, "256 wraps to 0, which is what the ROM's DJNZ wants");
+        assert_eq!(
+            body[8], 0,
+            "256 wraps to 0, which is what the ROM's DJNZ wants"
+        );
         match parse_tape(&tape).unwrap() {
             TapeFile::System { records, .. } => assert_eq!(records[0].data, big),
             other => panic!("parsed as {other:?}"),
@@ -318,7 +325,11 @@ mod tests {
     fn a_multi_record_system_tape_round_trips() {
         let a: Vec<u8> = (0..200u8).collect();
         let b: Vec<u8> = (0..300u32).map(|i| i as u8).collect();
-        let tape = system_tape(b"TWOSEG", &[(0x7000, a.clone()), (0x8000, b.clone())], 0x7010);
+        let tape = system_tape(
+            b"TWOSEG",
+            &[(0x7000, a.clone()), (0x8000, b.clone())],
+            0x7010,
+        );
         match parse_tape(&tape).unwrap() {
             TapeFile::System {
                 name,
@@ -347,7 +358,10 @@ mod tests {
         match parse_tape(short).unwrap() {
             TapeFile::System { records, entry, .. } => {
                 assert_eq!(records.len(), 1);
-                assert_eq!(entry, None, "no transfer address; a real machine would wait");
+                assert_eq!(
+                    entry, None,
+                    "no transfer address; a real machine would wait"
+                );
             }
             other => panic!("parsed as {other:?}"),
         }

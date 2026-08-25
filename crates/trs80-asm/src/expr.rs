@@ -33,7 +33,11 @@ pub struct Parser<'a> {
 
 impl<'a> Parser<'a> {
     pub fn new(toks: &'a [Spanned]) -> Self {
-        Parser { toks, pos: 0, depth: 0 }
+        Parser {
+            toks,
+            pos: 0,
+            depth: 0,
+        }
     }
 
     pub fn peek(&self) -> Option<&Tok> {
@@ -211,7 +215,22 @@ struct OpTok {
 
 #[derive(Clone, Copy)]
 enum Kind {
-    Or, Xor, And, Eq, Ne, Lt, Gt, Le, Ge, Shl, Shr, Add, Sub, Mul, Div, Mod,
+    Or,
+    Xor,
+    And,
+    Eq,
+    Ne,
+    Lt,
+    Gt,
+    Le,
+    Ge,
+    Shl,
+    Shr,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
 }
 
 fn apply(k: Kind, a: i64, b: i64) -> Result<i64, String> {

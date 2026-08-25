@@ -153,8 +153,7 @@ impl Server {
                                 }
                                 Body::Empty => serde_json::json!({}),
                             };
-                            let mut out =
-                                serde_json::json!({"header": r.header, "body": body});
+                            let mut out = serde_json::json!({"header": r.header, "body": body});
                             // Structured values travel alongside the prose rather
                             // than instead of it, so a client can read either.
                             if let Some(data) = r.data {
@@ -249,13 +248,19 @@ mod tests {
             let _ = s.read_to_string(&mut out);
             out
         };
-        assert!(post("").contains("PC="), "no Origin is a non-browser caller");
+        assert!(
+            post("").contains("PC="),
+            "no Origin is a non-browser caller"
+        );
         assert!(
             post(&format!("Origin: http://{addr}\r\n")).contains("PC="),
             "our own page is same-origin"
         );
         let foreign = post("Origin: http://evil.example\r\n");
-        assert!(foreign.contains("403"), "a foreign Origin is refused: {foreign}");
+        assert!(
+            foreign.contains("403"),
+            "a foreign Origin is refused: {foreign}"
+        );
         assert!(!foreign.contains("PC="), "and reaches no tool: {foreign}");
         session.shutdown();
     }

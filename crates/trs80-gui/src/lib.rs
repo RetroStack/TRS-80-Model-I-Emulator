@@ -13,9 +13,13 @@ use keymap::KeyMode;
 use trs80_agent::symbols;
 use trs80_core::video::{CELL_H, SCREEN_H, SCREEN_W};
 use trs80_core::{
-    CellRect, CharGen, Doubler, InputKind, InputSource, Key, Machine, MachineConfig, RamSize, Roms,
-    TypingTiming,
+    CellRect, CharGen, CharSet, Doubler, InputKind, InputSource, Key, Machine, MachineConfig,
+    RamSize, RomSet, Roms, TypingTiming,
 };
+
+/// The eight-option replacement ROM, so the picker needs no files.
+const BUNDLE_A: &[u8] = include_bytes!("../../../roms/rom_a_8.bin");
+const BUNDLE_B: &[u8] = include_bytes!("../../../roms/rom_b_8.bin");
 use trs80_host::{MachineView, Session, Speed};
 
 /// The horizontal squeeze of a real Model I dot.
@@ -46,6 +50,10 @@ pub struct App {
     key_mode: KeyMode,
     /// Pending configuration edits, applied on "restart machine".
     pending: MachineConfig,
+    /// A built-in ROM chosen at the window, applied on "restart machine". `None` means
+    /// keep whatever this window was started with, which may have come from files.
+    pending_rom: Option<RomSet>,
+    pending_charset: Option<CharSet>,
     show_debugger: bool,
     show_settings: bool,
     scanlines: bool,
@@ -66,6 +74,8 @@ impl App {
             drawn: (u64::MAX, false),
             key_mode: KeyMode::default(),
             pending,
+            pending_rom: None,
+            pending_charset: None,
             show_debugger: false,
             show_settings: true,
             scanlines: true,
@@ -353,6 +363,28 @@ impl App {
         }
     }
 
+    /// The ROM images a restart should use, from the pickers or from the images this
+    /// window was started with.
+    fn rebuild_roms(&self) -> Result<Roms, String> {
+        let charset = match self.pending_charset {
+            Some(c) => c.bytes().to_vec(),
+            None => self.roms.charset.clone(),
+        };
+        let mut roms = match self.pending_rom {
+            Some(set) => Roms::from_bundle(BUNDLE_A, BUNDLE_B, set, &charset)
+                .map_err(|e| e.to_string())?,
+            None => Roms {
+                system: self.roms.system.clone(),
+                charset,
+                charset_alt: None,
+            },
+        };
+        if let Some(alt) = &self.roms.charset_alt {
+            roms = roms.with_alt_charset(alt);
+        }
+        Ok(roms)
+    }
+
     /// The four drives, the head position, and what is waiting to be written back.
     ///
     /// There is no file picker here for the same reason there is none for tapes: disks
@@ -505,20 +537,54 @@ impl App {
         }
         ui.checkbox(&mut self.pending.lowercase_mod, "Lowercase modification");
 
-        if ui.button("Restart machine").clicked() {
-            match self.pending.validate() {
-                Ok(()) => {
-                    let cfg = self.pending.clone();
-                    let roms = self.roms.clone();
-                    self.session.with(move |ctx| {
-                        if let Ok(m) = Machine::new(cfg, roms) {
-                            ctx.machine = m;
-                        }
-                    });
-                    self.drawn = (u64::MAX, false);
-                    self.status = "machine restarted".into();
+        ui.separator();
+        ui.heading("ROMs");
+        // `None` keeps whatever the window was started with, which may have come from
+        // files that no picker here can name.
+        let rom_label = self.pending_rom.map_or("(as started)", RomSet::name);
+        egui::ComboBox::from_label("System")
+            .selected_text(rom_label)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.pending_rom, None, "(as started)");
+                for set in RomSet::ALL {
+                    ui.selectable_value(&mut self.pending_rom, Some(set), set.name());
                 }
-                Err(e) => self.status = e.to_string(),
+            });
+        let cs_label = self
+            .pending_charset
+            .map_or("(as started)".to_string(), |c| c.number().to_string());
+        egui::ComboBox::from_label("Characters")
+            .selected_text(cs_label)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.pending_charset, None, "(as started)");
+                for c in CharSet::ALL {
+                    ui.selectable_value(
+                        &mut self.pending_charset,
+                        Some(c),
+                        format!("{} — {}", c.number(), c.describe()),
+                    );
+                }
+            });
+
+        if ui.button("Restart machine").clicked() {
+            match self.rebuild_roms() {
+                Ok(roms) => match self.pending.validate() {
+                    Ok(()) => {
+                        let cfg = self.pending.clone();
+                        self.roms = roms.clone();
+                        self.chargen =
+                            CharGen::new(&roms).expect("character ROM is 1024 bytes");
+                        self.session.with(move |ctx| {
+                            if let Ok(m) = Machine::new(cfg, roms) {
+                                ctx.machine = m;
+                            }
+                        });
+                        self.drawn = (u64::MAX, false);
+                        self.status = "machine restarted".into();
+                    }
+                    Err(e) => self.status = e.to_string(),
+                },
+                Err(e) => self.status = e,
             }
         }
 

@@ -9,9 +9,13 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use trs80_agent::{Agent, Body};
 use trs80_core::{
-    CellRect, CharGen, CharGenJumper, Doubler, MachineConfig, Roms, Stop, StopSet, TextEncoding,
-    TypingTiming,
+    CellRect, CharGen, CharGenJumper, CharSet, Doubler, MachineConfig, RomSet, Roms, Stop, StopSet,
+    TextEncoding, TypingTiming,
 };
+
+/// The eight-option replacement ROM, so `--rom-set` needs no files.
+const BUNDLE_A: &[u8] = include_bytes!("../../../roms/rom_a_8.bin");
+const BUNDLE_B: &[u8] = include_bytes!("../../../roms/rom_b_8.bin");
 use trs80_host::{RunRequest, Session, Speed};
 
 mod asm;
@@ -73,14 +77,26 @@ struct MachineArgs {
     /// Load ROM images from files instead of the built-in Level II v1.3 set.
     #[arg(long, num_args = 2, value_names = ["ROM_A", "ROM_B"])]
     rom: Option<Vec<PathBuf>>,
+    /// Pick a built-in system ROM: `level1`, `level2-v1.0` through `level2-v1.3`,
+    /// `level2-v1.3-patched`, or `diagnostic`. Also accepts the slot number 0-7.
+    #[arg(long, value_name = "SET")]
+    rom_set: Option<String>,
     /// Load the character generator from a file.
     #[arg(long)]
     charset: Option<PathBuf>,
+    /// Pick a built-in character generator by RetroStack's number: 1, 2, 4, 8, 16 or
+    /// 17. See `trs80 presets` for what each one is.
+    #[arg(long, value_name = "N")]
+    charset_set: Option<String>,
     /// Fit a second character generator, as the Japanese Model I has. The machine
     /// selects between the two with port FF bit 7: `OUT 255,0` for A, `OUT 255,128`
     /// for B.
     #[arg(long, value_name = "FILE")]
     charset_b: Option<PathBuf>,
+    /// The same, from the built-in sets. 17 is the Kana generator the Japanese machine
+    /// carries in that socket.
+    #[arg(long, value_name = "N")]
+    charset_b_set: Option<String>,
     /// Which generator is wired up, mirroring the Japanese board's JP4/JP5: `a` or `b`
     /// holds the selection there, `switchable` lets port FF bit 7 choose. Defaults to
     /// `switchable` when `--charset-b` is given and `a` otherwise.
@@ -183,25 +199,41 @@ impl MachineArgs {
 
     fn roms(&self) -> Result<Roms> {
         let read = |p: &PathBuf| std::fs::read(p).with_context(|| format!("reading {p:?}"));
-
-        let charset = match &self.charset {
-            Some(p) => read(p)?,
-            None => Roms::embedded().charset,
+        let named = |s: &String| {
+            CharSet::parse(s).map(|c| c.bytes().to_vec()).with_context(|| {
+                format!("unknown character set {s:?}; the sets are 1, 2, 4, 8, 16 and 17")
+            })
         };
-        let mut roms = match &self.rom {
-            Some(paths) => {
+
+        let charset = match (&self.charset, &self.charset_set) {
+            (Some(p), _) => read(p)?,
+            (None, Some(s)) => named(s)?,
+            (None, None) => Roms::embedded().charset,
+        };
+        let mut roms = match (&self.rom, &self.rom_set) {
+            (Some(paths), _) => {
                 let a = read(&paths[0])?;
                 let b = read(&paths[1])?;
                 Roms::from_split(&a, &b, &charset).map_err(|e| anyhow::anyhow!("{e}"))?
             }
-            None => Roms {
+            (None, Some(s)) => {
+                let set = RomSet::parse(s).with_context(|| {
+                    let names: Vec<&str> = RomSet::ALL.iter().map(|r| r.name()).collect();
+                    format!("unknown ROM set {s:?}; the sets are {}", names.join(", "))
+                })?;
+                Roms::from_bundle(BUNDLE_A, BUNDLE_B, set, &charset)
+                    .map_err(|e| anyhow::anyhow!("{e}"))?
+            }
+            (None, None) => Roms {
                 system: Roms::embedded().system,
                 charset,
                 charset_alt: None,
             },
         };
-        if let Some(p) = &self.charset_b {
-            roms = roms.with_alt_charset(&read(p)?);
+        match (&self.charset_b, &self.charset_b_set) {
+            (Some(p), _) => roms = roms.with_alt_charset(&read(p)?),
+            (None, Some(s)) => roms = roms.with_alt_charset(&named(s)?),
+            (None, None) => {}
         }
         Ok(roms)
     }
@@ -217,7 +249,9 @@ impl MachineArgs {
                 "switchable" => Ok(CharGenJumper::Switchable),
                 other => bail!("unknown character generator {other:?}; use a, b or switchable"),
             },
-            None if self.charset_b.is_some() => Ok(CharGenJumper::Switchable),
+            None if self.charset_b.is_some() || self.charset_b_set.is_some() => {
+                Ok(CharGenJumper::Switchable)
+            }
             None => Ok(CharGenJumper::GeneratorA),
         }
     }
@@ -403,6 +437,24 @@ fn main() -> Result<()> {
         Command::Tape(a) => tape::tape(a),
         Command::Disk(a) => disk::disk(a),
         Command::Presets => {
+            println!("System ROMs (--rom-set):");
+            for set in RomSet::ALL {
+                println!(
+                    "  {:<22} slot {}{}",
+                    set.name(),
+                    set.slot(),
+                    if set.has_upper_rom() {
+                        ""
+                    } else {
+                        "  (4K, no ROM B)"
+                    }
+                );
+            }
+            println!("\nCharacter generators (--charset-set):");
+            for c in CharSet::ALL {
+                println!("  {:<3} {}", c.number(), c.describe());
+            }
+            println!("\nMachines (--preset):");
             for name in MachineConfig::PRESETS {
                 let cfg = MachineConfig::preset(name).unwrap();
                 println!(
@@ -461,15 +513,27 @@ fn boot_disk(session: &Session) -> Result<()> {
     Ok(())
 }
 
-/// Answer MEMORY SIZE and wait for the prompt.
+/// Answer the memory-size prompt and wait for BASIC.
+///
+/// The prompt is not the same on every ROM: Level II said `MEMORY SIZE?` until v1.3
+/// shortened it to `MEM SIZE?`, Level I has no prompt at all, and the diagnostic ROM
+/// never reaches BASIC. Waiting on `SIZE?` covers the two that ask, and racing it
+/// against `READY` covers the one that does not.
 fn boot_basic(session: &Session) -> Result<()> {
+    let screen = |needle: &str| Stop::ScreenContains {
+        rect: CellRect::FULL,
+        needle: needle.into(),
+    };
     session.run(RunRequest::until(
-        StopSet::new().with(Stop::ScreenContains {
-            rect: CellRect::FULL,
-            needle: "MEM SIZE".into(),
-        }),
+        StopSet::new().with(screen("SIZE?")).with(screen("READY")),
         trs80_core::Machine::ms_to_cycles(4000.0),
     ))?;
+    let asked = session
+        .screen_text(CellRect::FULL, TextEncoding::Ascii, false)
+        .contains("SIZE?");
+    if !asked {
+        return Ok(());
+    }
     let end = session.with(|c| {
         c.machine
             .type_text("\n", &TypingTiming::SAFE, trs80_core::InputSource::Script)
@@ -477,10 +541,7 @@ fn boot_basic(session: &Session) -> Result<()> {
     let now = session.with(|c| c.machine.cycles());
     session.run(RunRequest::for_cycles(end.saturating_sub(now) + 1000))?;
     session.run(RunRequest::until(
-        StopSet::new().with(Stop::ScreenContains {
-            rect: CellRect::FULL,
-            needle: "READY".into(),
-        }),
+        StopSet::new().with(screen("READY")),
         trs80_core::Machine::ms_to_cycles(4000.0),
     ))?;
     Ok(())
@@ -843,6 +904,9 @@ mod tests {
             doubler: None,
             serial: None,
             serial_log: None,
+            rom_set: None,
+            charset_set: None,
+            charset_b_set: None,
         };
         let cfg = args.config().unwrap();
         assert!(cfg.has_ei(), "48K has to be on the EI bus");
@@ -870,6 +934,9 @@ mod tests {
             doubler: None,
             serial: None,
             serial_log: None,
+            rom_set: None,
+            charset_set: None,
+            charset_b_set: None,
         };
         assert!(args.config().unwrap().validate().is_err());
     }

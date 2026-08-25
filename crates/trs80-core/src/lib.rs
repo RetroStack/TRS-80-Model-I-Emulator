@@ -45,8 +45,8 @@ pub mod video;
 pub use bus::{MachineEvent, WatchHit, Watchpoints};
 pub use cassette::{CasEvent, Cassette, Deck, TapeImage, LEVEL_MV, REST_MV};
 pub use config::{
-    CharGenJumper, ConfigError, DiskConfig, Doubler, EiConfig, MachineConfig, PrinterConfig,
-    RamFill, RamSize, Roms, VideoConfig,
+    CharGenJumper, CharSet, ConfigError, DiskConfig, Doubler, EiConfig, MachineConfig,
+    PrinterConfig, RamFill, RamSize, RomSet, Roms, VideoConfig,
 };
 pub use disk::{Controller, Drive, DriveSpec, Fdc};
 pub use trs80_disk::{Density, DiskImage};

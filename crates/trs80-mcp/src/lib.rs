@@ -104,7 +104,7 @@ pub fn tool_schemas() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "what": {"type": "array", "items": {"type": "string", "enum": ["cpu", "basic", "screen", "kbd", "config", "audio", "tape", "events", "all"]}},
+                    "what": {"type": "array", "items": {"type": "string", "enum": ["cpu", "basic", "screen", "kbd", "config", "audio", "tape", "disk", "events", "all"]}},
                     "ms": {"type": "number", "description": "how far back audio looks"}
                 }
             }
@@ -126,16 +126,17 @@ pub fn tool_schemas() -> Value {
         },
         {
             "name": "trs80_file",
-            "description": "Checkpoint/restore state (a millisecond, against seconds to reboot), snapshots, BASIC programs (injected, not typed), assembly source, and cassettes.",
+            "description": "Checkpoint/restore state (a millisecond, against seconds to reboot), snapshots, BASIC programs (injected, not typed), assembly source, cassettes, and floppy disks.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "op": {"type": "string", "enum": ["save", "load", "list", "drop", "eject", "record"]},
-                    "kind": {"type": "string", "enum": ["checkpoint", "snapshot", "bas", "asm", "cas", "wav", "cpt", "tape"], "description": "tape picks the container from the path"},
+                    "kind": {"type": "string", "enum": ["checkpoint", "snapshot", "bas", "asm", "cas", "wav", "cpt", "tape", "disk"], "description": "tape picks the container from the path; a disk's is read from its contents"},
                     "name": {"type": "string", "description": "checkpoint name, or start address for save:asm"},
                     "path": {"type": "string"},
                     "source": {"type": "string", "description": "program text, for kind bas or asm"},
                     "deck": {"type": "integer", "description": "cassette deck 0 or 1"},
+                    "drive": {"type": "integer", "description": "floppy drive 0-3"},
                     "len": {"type": "integer"},
                     "type": {"type": "boolean", "description": "for kind bas: type the program in at the keyboard instead of injecting it"}
                 },

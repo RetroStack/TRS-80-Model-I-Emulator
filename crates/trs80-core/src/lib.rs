@@ -48,6 +48,7 @@ pub use config::{
     RamFill, RamSize, Roms, VideoConfig,
 };
 pub use disk::{Controller, Drive, DriveSpec, Fdc};
+pub use trs80_disk::{Density, DiskImage};
 pub use debug::{Breakpoints, Trace, TraceEntry};
 pub use keyboard::{InputSource, Key, Keyboard, TypingTiming};
 pub use machine::{

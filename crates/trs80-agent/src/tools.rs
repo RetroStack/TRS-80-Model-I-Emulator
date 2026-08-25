@@ -295,7 +295,7 @@ pub struct StateReq {
     #[serde(default)]
     pub ms: Option<f64>,
     /// Any of `"cpu"`, `"basic"`, `"screen"`, `"kbd"`, `"config"`, `"audio"`,
-    /// `"tape"`, `"events"`, or `"all"`.
+    /// `"tape"`, `"disk"`, `"events"`, or `"all"`.
     #[serde(default)]
     pub what: Option<Vec<String>>,
 }
@@ -324,7 +324,8 @@ pub struct FileReq {
     /// `"checkpoint"` (default) or `"snapshot"` for machine state; `"bas"` for a BASIC
     /// program, tokenised and written straight into memory; `"asm"` for Z80 source,
     /// assembled into memory at its `ORG`; `"cas"`, `"wav"` or `"cpt"` for a tape, with
-    /// `"tape"` accepted as a synonym that picks the container from the path.
+    /// `"tape"` accepted as a synonym that picks the container from the path; `"disk"`
+    /// for a floppy image, whose container is always read from its contents.
     #[serde(default)]
     pub kind: Option<String>,
     /// A checkpoint name; for `save asm` the start address; for `load asm` the origin
@@ -343,6 +344,11 @@ pub struct FileReq {
     /// For `save asm`: how many bytes to disassemble.
     #[serde(default)]
     pub len: Option<u16>,
+    /// Which floppy drive, 0 to 3. Deliberately not `deck`: a tape deck and a disk
+    /// drive are different things, and one number for both would silently put a disk in
+    /// a cassette recorder.
+    #[serde(default)]
+    pub drive: Option<usize>,
     /// Force `load bas` to type the program in rather than injecting it, for a
     /// machine that is not sitting at the BASIC prompt.
     #[serde(default, rename = "type")]
@@ -465,6 +471,15 @@ fn check_container(kind: &str, path: &std::path::Path) -> Result<(), ToolError> 
 ///
 /// This used to be `.min(1)`, which quietly turned every out-of-range deck into deck 1
 /// — so `{"deck": 2}` ejected a tape the caller had not named.
+fn check_drive(drive: Option<usize>) -> Result<usize, ToolError> {
+    match drive.unwrap_or(0) {
+        d if d < 4 => Ok(d),
+        other => Err(bad(format!(
+            "drive {other} does not exist; the cable carries four, 0 to 3"
+        ))),
+    }
+}
+
 fn check_deck(deck: Option<usize>) -> Result<usize, ToolError> {
     match deck.unwrap_or(0) {
         d @ (0 | 1) => Ok(d),
@@ -1177,8 +1192,9 @@ impl Agent {
         /// A key outside this set used to produce an empty body and a success header,
         /// so a caller asking for the wrong thing was told nothing at all rather than
         /// that they had asked for the wrong thing.
-        const KEYS: [&str; 9] = [
-            "all", "cpu", "basic", "screen", "kbd", "config", "audio", "tape", "events",
+        const KEYS: [&str; 10] = [
+            "all", "cpu", "basic", "screen", "kbd", "config", "audio", "tape", "disk",
+            "events",
         ];
 
         let what = r.what.unwrap_or_else(|| vec!["cpu".into()]);
@@ -1314,6 +1330,41 @@ impl Agent {
                 }) {
                     out.push_str(&format!("event {e:?}\n"));
                 }
+            }
+        }
+
+        if want("disk") {
+            // Through the mailbox rather than off the published view: a machine idling
+            // at a prompt may not run a slice for milliseconds, and a caller that has
+            // just put a disk in should not be told the drive is empty.
+            let d = self.session.with(|ctx| trs80_host::disk_view(ctx));
+            let d = &d;
+            if !d.fitted {
+                out.push_str("no floppy controller fitted\n");
+            } else {
+                for (i, slot) in d.drives.iter().enumerate() {
+                    match slot {
+                        Some(s) => out.push_str(&format!(
+                            "drive{i} {} track {}{}{}{}\n",
+                            s.label,
+                            s.track,
+                            if d.select & (1 << i) != 0 {
+                                " SELECTED"
+                            } else {
+                                ""
+                            },
+                            if s.write_protect { " protected" } else { "" },
+                            if s.dirty { " modified" } else { "" },
+                        )),
+                        None => out.push_str(&format!("drive{i} empty\n")),
+                    }
+                }
+                out.push_str(&format!(
+                    "motor={} density={}{}\n",
+                    if d.motor { "on" } else { "off" },
+                    if d.double_density { "double" } else { "single" },
+                    if d.side != 0 { " side 1" } else { "" }
+                ));
             }
         }
 
@@ -1835,6 +1886,56 @@ impl Agent {
                     None => text,
                 }
             }
+            ("load", "disk") => {
+                let path = r.path.clone().ok_or_else(|| bad("load disk needs a path"))?;
+                let drive = check_drive(r.drive)?;
+                self.session
+                    .with(move |ctx| {
+                        let m = &mut ctx.machine;
+                        ctx.disk.insert(m, drive, &path)
+                    })
+                    .map_err(|e| bad(e.to_string()))?;
+                let view = self.session.with(|ctx| trs80_host::disk_view(ctx));
+                match &view.drives[drive] {
+                    Some(d) => format!(
+                        "drive{drive} loaded {}{}",
+                        d.label,
+                        if d.write_protect {
+                            " (write protected)"
+                        } else {
+                            ""
+                        }
+                    ),
+                    None => "loaded".into(),
+                }
+            }
+            ("save", "disk") => {
+                let path = r.path.clone().ok_or_else(|| bad("save disk needs a path"))?;
+                let drive = check_drive(r.drive)?;
+                // Unlike reading, where the container is always sniffed, writing goes by
+                // the extension — here the name is the instruction.
+                let format = disk_format_of(&path)?;
+                let shown = path.display().to_string();
+                self.session
+                    .with(move |ctx| ctx.disk.save_as(&ctx.machine, drive, &path, format))
+                    .map_err(|e| bad(e.to_string()))?;
+                format!("wrote {shown} as {}", format.name())
+            }
+            ("eject", "disk") => {
+                let drive = check_drive(r.drive)?;
+                let wrote = self
+                    .session
+                    .with(move |ctx| {
+                        let m = &mut ctx.machine;
+                        ctx.disk.eject(m, drive)
+                    })
+                    .map_err(|e| bad(e.to_string()))?;
+                if wrote {
+                    format!("drive{drive} ejected, changes written back")
+                } else {
+                    format!("drive{drive} ejected")
+                }
+            }
             ("load", "cas" | "wav" | "cpt" | "tape") => {
                 let path = r.path.clone().ok_or_else(|| bad("load tape needs a path"))?;
                 let deck = check_deck(r.deck)?;
@@ -1948,8 +2049,29 @@ pub fn maximal_requests() -> Vec<(&'static str, serde_json::Value)> {
             FileReq {
                 op: String::from("list"), kind: s(), name: s(),
                 path: Some(PathBuf::from("x")), source: s(),
-                deck: Some(0), len: Some(0), r#type: false,
+                deck: Some(0), len: Some(0), drive: Some(0), r#type: false,
             },
         ),
     ]
+}
+
+/// Which container to write a disk image in, from its extension.
+///
+/// Reading never does this — all three formats travel as `.dsk`, so the contents
+/// decide. Writing is the other way round: the name is the instruction.
+fn disk_format_of(path: &std::path::Path) -> Result<trs80_disk::Format, ToolError> {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("jv1") => Ok(trs80_disk::Format::Jv1),
+        Some("jv3") => Ok(trs80_disk::Format::Jv3),
+        Some("dmk") => Ok(trs80_disk::Format::Dmk),
+        _ => Err(bad(format!(
+            "{}: name it .jv1, .jv3 or .dmk so there is no doubt which container to write",
+            path.display()
+        ))),
+    }
 }

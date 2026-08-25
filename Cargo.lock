@@ -2720,6 +2720,7 @@ dependencies = [
  "trs80-asm",
  "trs80-basic",
  "trs80-core",
+ "trs80-disk",
  "trs80-host",
  "trs80-tape",
 ]

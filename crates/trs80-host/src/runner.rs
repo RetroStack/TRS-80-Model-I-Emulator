@@ -8,7 +8,9 @@
 use crate::cassette::TapeHost;
 use crate::disk::DiskHost;
 use crate::pacer::{Pacer, Speed};
-use crate::{Around, CassetteView, Ctx, Envelope, Job, MachineView, Pace, RunRequest};
+use crate::{
+    Around, CassetteView, Ctx, DiskSlot, DiskView, Envelope, Job, MachineView, Pace, RunRequest,
+};
 use arc_swap::ArcSwap;
 use crossbeam_channel::{Receiver, Sender};
 use std::collections::BTreeMap;
@@ -211,6 +213,7 @@ fn start_run(
 fn publish(ctx: &Ctx, view: &ArcSwap<MachineView>, running_job: bool) {
     let mut v = build_view(&ctx.machine, &ctx.pacer, running_job);
     v.cassette = cassette_view(ctx);
+    v.disk = disk_view(ctx);
     view.store(Arc::new(v));
 }
 
@@ -235,6 +238,36 @@ fn cassette_view(ctx: &Ctx) -> CassetteView {
     }
 }
 
+/// What is in the drives right now.
+///
+/// Public because a caller that has just changed something cannot use the published
+/// view to see it: that is republished once a slice, and a machine sitting idle at a
+/// prompt may not run one for milliseconds. Asking through the mailbox is exact.
+pub fn disk_view(ctx: &Ctx) -> DiskView {
+    let m = &ctx.machine;
+    let Some(fdc) = m.hw.fdc.as_ref() else {
+        return DiskView::default();
+    };
+    let now = m.cycles();
+    let select = m.hw.ei.as_ref().map_or(0, |ei| ei.drive_select(now));
+    let slot = |i: usize| {
+        fdc.drives[i].loaded().then(|| DiskSlot {
+            label: ctx.disk.drives[i].label.clone(),
+            track: fdc.drives[i].head(),
+            write_protect: fdc.drives[i].write_protected(),
+            dirty: fdc.drives[i].dirty(),
+        })
+    };
+    DiskView {
+        fitted: true,
+        drives: [slot(0), slot(1), slot(2), slot(3)],
+        select,
+        motor: m.hw.ei.as_ref().is_some_and(|ei| ei.motor_on(now)),
+        double_density: fdc.density() == trs80_core::Density::Double,
+        side: fdc.side(),
+    }
+}
+
 pub(crate) fn build_view(m: &Machine, pacer: &Pacer, running_job: bool) -> MachineView {
     MachineView {
         cycles: m.cycles(),
@@ -253,5 +286,6 @@ pub(crate) fn build_view(m: &Machine, pacer: &Pacer, running_job: bool) -> Machi
         config: m.config().clone(),
         running_job,
         cassette: CassetteView::default(),
+        disk: DiskView::default(),
     }
 }

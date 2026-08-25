@@ -66,6 +66,7 @@ fn a_basic_program_is_injected_and_runs() {
             name: None,
             path: None,
             deck: None,
+            drive: None,
             len: None,
             r#type: false,
         }),
@@ -92,6 +93,7 @@ fn a_basic_program_is_injected_and_runs() {
             path: None,
             source: None,
             deck: None,
+            drive: None,
             len: None,
             r#type: false,
         }),
@@ -436,6 +438,7 @@ fn assembly_source_is_assembled_into_memory_and_executes() {
             name: None,
             path: None,
             deck: None,
+            drive: None,
             len: None,
             r#type: false,
         }),
@@ -472,6 +475,7 @@ fn assembly_source_is_assembled_into_memory_and_executes() {
             path: None,
             source: None,
             deck: None,
+            drive: None,
             r#type: false,
         }),
     );
@@ -495,6 +499,7 @@ fn a_program_round_trips_through_a_cassette_file() {
             name: None,
             path: None,
             deck: None,
+            drive: None,
             len: None,
             r#type: false,
         }),
@@ -510,6 +515,7 @@ fn a_program_round_trips_through_a_cassette_file() {
             path: None,
             source: None,
             deck: Some(0),
+            drive: None,
             len: None,
             r#type: false,
         }),
@@ -532,6 +538,7 @@ fn a_program_round_trips_through_a_cassette_file() {
             name: None,
             source: None,
             deck: None,
+            drive: None,
             len: None,
             r#type: false,
         }),
@@ -555,6 +562,7 @@ fn a_program_round_trips_through_a_cassette_file() {
             kind: Some("cas".into()),
             path: Some(path.clone()),
             deck: Some(0),
+            drive: None,
             name: None,
             source: None,
             len: None,
@@ -580,6 +588,7 @@ fn a_program_round_trips_through_a_cassette_file() {
             path: None,
             source: None,
             deck: None,
+            drive: None,
             len: None,
             r#type: false,
         }),
@@ -633,6 +642,7 @@ fn an_agent_can_ask_what_the_machine_sounded_like() {
             name: None,
             path: None,
             deck: None,
+            drive: None,
             len: None,
             r#type: false,
         }),
@@ -869,4 +879,122 @@ fn start_wakes_a_halted_cpu() {
     let cpu = cpu_state(&mut a);
     assert!((0x7D10..=0x7D1F).contains(&pc_of(&cpu)), "{cpu}");
     a.session.shutdown();
+}
+
+// ---------------------------------------------------------------------------
+// Floppy disks
+// ---------------------------------------------------------------------------
+
+fn disk_agent() -> Agent {
+    let cfg = MachineConfig::preset("ei-48k-disk").unwrap();
+    let s = Session::spawn(cfg, Roms::embedded(), Speed::Unthrottled).unwrap();
+    Agent::new(s, &Roms::embedded()).unwrap()
+}
+
+fn file(op: &str, kind: &str, drive: usize, path: Option<std::path::PathBuf>) -> Request {
+    Request::Trs80File(FileReq {
+        op: op.into(),
+        kind: Some(kind.into()),
+        name: None,
+        path,
+        source: None,
+        deck: None,
+        drive: Some(drive),
+        len: None,
+        r#type: false,
+    })
+}
+
+fn blank_disk(name: &str) -> std::path::PathBuf {
+    let mut p = std::env::temp_dir();
+    p.push(format!("trs80-agent-disk-{}-{name}", std::process::id()));
+    let image = trs80_disk::jv1::blank(35);
+    std::fs::write(&p, trs80_disk::Format::Dmk.write(&image).unwrap()).unwrap();
+    p
+}
+
+#[test]
+fn a_disk_can_be_put_in_a_drive_and_taken_out_again() {
+    let path = blank_disk("mount.dmk");
+    let mut a = disk_agent();
+
+    let loaded = call(&mut a, file("load", "disk", 1, Some(path.clone())));
+    assert!(loaded.contains("drive1"), "{loaded}");
+    assert!(loaded.contains("mount.dmk"), "{loaded}");
+
+    let state = call(
+        &mut a,
+        Request::Trs80State(StateReq {
+            ms: None,
+            what: Some(vec!["disk".into()]),
+        }),
+    );
+    assert!(state.contains("drive1"), "{state}");
+    assert!(state.contains("track 0"), "{state}");
+    assert!(state.contains("drive0 empty"), "{state}");
+    assert!(state.contains("density=single"), "{state}");
+
+    let ejected = call(&mut a, file("eject", "disk", 1, None));
+    assert!(ejected.contains("drive1 ejected"), "{ejected}");
+    let _ = std::fs::remove_file(&path);
+}
+
+/// A drive is not a deck, and asking for one that is not on the cable says so.
+#[test]
+fn a_drive_that_does_not_exist_is_refused() {
+    let mut a = disk_agent();
+    let err = a
+        .dispatch(Request::Trs80File(FileReq {
+            op: "load".into(),
+            kind: Some("disk".into()),
+            name: None,
+            path: Some("nowhere.dmk".into()),
+            source: None,
+            deck: None,
+            drive: Some(9),
+            len: None,
+            r#type: false,
+        }))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("drive 9"), "{err}");
+}
+
+/// Writing goes by the extension, because there the name is the instruction.
+#[test]
+fn saving_a_disk_needs_a_container_in_the_name() {
+    let path = blank_disk("save.dmk");
+    let mut a = disk_agent();
+    call(&mut a, file("load", "disk", 0, Some(path.clone())));
+
+    let err = a
+        .dispatch(file("save", "disk", 0, Some("copy.dsk".into())))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains(".jv1"), "{err}");
+
+    let mut out = std::env::temp_dir();
+    out.push(format!("trs80-agent-disk-{}-copy.jv1", std::process::id()));
+    let ok = call(&mut a, file("save", "disk", 0, Some(out.clone())));
+    assert!(ok.contains("JV1"), "{ok}");
+    assert_eq!(
+        trs80_disk::detect::sniff(&std::fs::read(&out).unwrap()),
+        Some(trs80_disk::Format::Jv1)
+    );
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(&out);
+}
+
+/// A machine with no controller says so rather than reporting four empty drives.
+#[test]
+fn a_machine_with_no_controller_says_so() {
+    let mut a = agent();
+    let state = call(
+        &mut a,
+        Request::Trs80State(StateReq {
+            ms: None,
+            what: Some(vec!["disk".into()]),
+        }),
+    );
+    assert!(state.contains("no floppy controller"), "{state}");
 }

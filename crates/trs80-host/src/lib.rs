@@ -31,9 +31,12 @@ pub mod disk;
 pub mod pacer;
 mod runner;
 
+pub use runner::disk_view;
+
 pub use audio::{AudioBridge, AudioSink};
 pub use cassette::{Format as TapeFormat, TapeError, TapeHost};
 pub use disk::{DiskError, DiskHost, DriveState};
+pub use trs80_disk::Format as DiskFormat;
 
 pub use pacer::{Pacer, Speed};
 
@@ -89,6 +92,33 @@ pub struct MachineView {
     /// Set while a long agent-driven run is in flight.
     pub running_job: bool,
     pub cassette: CassetteView,
+    pub disk: DiskView,
+}
+
+/// What is in each drive, for a front-end that wants to show a head position.
+#[derive(Clone, Debug, Default)]
+pub struct DiskView {
+    /// Whether a controller card is fitted at all.
+    pub fitted: bool,
+    pub drives: [Option<DiskSlot>; 4],
+    /// `Z47`'s outputs — which drives are selected right now, and so whether the motor
+    /// is turning. Both go away together when the one-shot expires.
+    pub select: u8,
+    pub motor: bool,
+    /// Which chip a doubler has switched in, and which side it has selected.
+    pub double_density: bool,
+    pub side: u8,
+}
+
+/// One drive's contents.
+#[derive(Clone, Debug)]
+pub struct DiskSlot {
+    pub label: String,
+    /// Where the head is, which is a drive's most useful single number.
+    pub track: u8,
+    pub write_protect: bool,
+    /// Written to since the disk went in, and so not yet on disk.
+    pub dirty: bool,
 }
 
 /// Deck status, for a front-end that wants to show a tape counter.

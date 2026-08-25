@@ -7,6 +7,7 @@
 
 use crate::cassette::TapeHost;
 use crate::disk::DiskHost;
+use crate::serial::SerialHost;
 use crate::pacer::{Pacer, Speed};
 use crate::{
     Around, CassetteView, Ctx, DiskSlot, DiskView, Envelope, Job, MachineView, Pace, RunRequest,
@@ -44,6 +45,7 @@ pub(crate) fn run(
         events: Vec::new(),
         tape: TapeHost::default(),
         disk: DiskHost::default(),
+        serial: SerialHost::default(),
         audio: None,
         resume_speed: if speed == Speed::Paused {
             Speed::AUTHENTIC
@@ -139,6 +141,10 @@ pub(crate) fn run(
             let (now, speed) = (ctx.machine.cycles(), ctx.pacer.speed());
             a.feed(&[], now, speed);
         }
+
+        // The serial line moves once a slice, in both directions. Nothing here is
+        // paced by the host clock: the card decides when a byte has finished arriving.
+        ctx.serial.pump(&mut ctx.machine);
 
         ctx.events.extend(ctx.machine.drain_events());
         // Keep the buffer bounded for front-ends that never collect.

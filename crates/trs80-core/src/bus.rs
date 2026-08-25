@@ -738,12 +738,12 @@ mod tests {
         let mut h = hw(cfg);
         // An idle UART reports its transmitter empty. Returning zero here is the one
         // value that deadlocks a driver polling for readiness.
-        assert!(h.read_port(0xEA) & crate::serial::status::TX_BUFFER_EMPTY != 0);
+        assert!(h.io_read(0xEA) & crate::serial::status::TX_BUFFER_EMPTY != 0);
         // E9 has no read strobe at all.
-        assert_eq!(h.read_port(0xE9), FLOATING);
+        assert_eq!(h.io_read(0xE9), FLOATING);
         // And the upper four are decoded by the board but driven by nothing.
         for p in 0xEC..=0xEFu16 {
-            assert_eq!(h.read_port(p), FLOATING, "{p:02X}");
+            assert_eq!(h.io_read(p), FLOATING, "{p:02X}");
         }
     }
 
@@ -751,7 +751,7 @@ mod tests {
     fn without_the_card_the_serial_ports_float() {
         let mut h = hw(MachineConfig::ei_48k());
         for p in 0xE8..=0xEFu16 {
-            assert_eq!(h.read_port(p), FLOATING, "{p:02X}");
+            assert_eq!(h.io_read(p), FLOATING, "{p:02X}");
         }
     }
 

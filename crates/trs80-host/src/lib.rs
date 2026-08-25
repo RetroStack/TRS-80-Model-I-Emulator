@@ -28,6 +28,7 @@
 pub mod audio;
 pub mod cassette;
 pub mod disk;
+pub mod serial;
 pub mod pacer;
 mod runner;
 
@@ -36,6 +37,7 @@ pub use runner::disk_view;
 pub use audio::{AudioBridge, AudioSink};
 pub use cassette::{Format as TapeFormat, TapeError, TapeHost};
 pub use disk::{DiskError, DiskHost, DriveState};
+pub use serial::{Endpoint, SerialError, SerialHost};
 pub use trs80_disk::Format as DiskFormat;
 
 pub use pacer::{Pacer, Speed};
@@ -58,6 +60,8 @@ pub enum HostError {
     Disconnected,
     #[error("{0}")]
     Disk(#[from] crate::disk::DiskError),
+    #[error("{0}")]
+    Serial(#[from] crate::serial::SerialError),
 }
 
 impl From<ConfigError> for HostError {
@@ -192,6 +196,8 @@ pub struct Ctx {
     pub tape: TapeHost,
     /// The four drives: which file is in each, and what happens to what is written.
     pub disk: DiskHost,
+    /// What the RS-232 card is plugged into, and the record of what went over it.
+    pub serial: SerialHost,
     /// Live sound, if a front-end installed a device. Absent means silent — the
     /// capture above still runs, so an agent can ask what was played either way.
     pub audio: Option<AudioBridge>,

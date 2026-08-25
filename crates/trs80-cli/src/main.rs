@@ -111,6 +111,13 @@ struct MachineArgs {
     /// Fit a double-density adapter: `percom` or `tandy`. Implies a controller.
     #[arg(long, value_name = "PERCOM|TANDY")]
     doubler: Option<String>,
+    /// Fit the RS-232 card and plug it into something: `loopback`, `tcp:HOST:PORT`,
+    /// `listen:PORT`, or `none` for a card with nothing on the other end.
+    #[arg(long, value_name = "ENDPOINT")]
+    serial: Option<String>,
+    /// Write everything the machine sent over the serial line to a file when it stops.
+    #[arg(long, value_name = "FILE")]
+    serial_log: Option<PathBuf>,
 }
 
 impl MachineArgs {
@@ -144,6 +151,9 @@ impl MachineArgs {
             }
         };
         self.fit_disks(&mut cfg)?;
+        if self.serial.is_some() {
+            cfg.ei.get_or_insert_with(Default::default).rs232 = true;
+        }
         finish(cfg, self.lowercase)
     }
 
@@ -245,12 +255,16 @@ impl MachineArgs {
         // controller about 151,000 T-states in, which is under a millisecond of wall
         // clock unthrottled, so posting them afterwards is a race.
         let disks = self.disks();
+        let serial = self.serial.clone();
         let session = Session::spawn_with(cfg, self.roms()?, self.speed()?, move |ctx| {
             for (drive, path) in disks.iter().enumerate() {
                 if let Some(path) = path {
                     let m = &mut ctx.machine;
                     ctx.disk.insert(m, drive, path)?;
                 }
+            }
+            if let Some(spec) = &serial {
+                ctx.serial.connect(spec)?;
             }
             Ok(())
         })?;
@@ -579,6 +593,19 @@ fn run(args: RunArgs) -> Result<()> {
         println!("{}", out.to_text());
     }
 
+    if let Some(path) = &args.machine.serial_log {
+        let path = path.clone();
+        let (n, dropped) = session.with(move |ctx| {
+            (ctx.serial.save(&path), ctx.serial.dropped())
+        });
+        let n = n.map_err(|e| anyhow::anyhow!("{e}"))?;
+        if dropped > 0 {
+            eprintln!("wrote {n} bytes of transcript; {dropped} earlier bytes had rolled off");
+        } else {
+            eprintln!("wrote {n} bytes of transcript");
+        }
+    }
+
     let stdout = std::io::stdout();
     let mut out = BufWriter::new(stdout.lock());
     if !args.no_screen {
@@ -814,6 +841,8 @@ mod tests {
             disk2: None,
             disk3: None,
             doubler: None,
+            serial: None,
+            serial_log: None,
         };
         let cfg = args.config().unwrap();
         assert!(cfg.has_ei(), "48K has to be on the EI bus");
@@ -839,6 +868,8 @@ mod tests {
             disk2: None,
             disk3: None,
             doubler: None,
+            serial: None,
+            serial_log: None,
         };
         assert!(args.config().unwrap().validate().is_err());
     }

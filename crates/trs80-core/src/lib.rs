@@ -56,7 +56,7 @@ pub use machine::{
     InputKind, Machine, RunOutcome, ScheduledInput, Snapshot, SnapshotError, Stop, StopReason,
     StopSet,
 };
-pub use trs80_z80::{disasm, Cpu};
+pub use trs80_z80::{disasm, Bus, Cpu};
 pub use video::{
     render_ram, Bitmap, CellRect, CharGen, CharRom, TextEncoding, Video, COLS, ROWS, VRAM_BASE,
     VRAM_LEN,

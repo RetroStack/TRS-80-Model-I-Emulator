@@ -296,7 +296,7 @@ impl Hardware {
             fdc: cfg
                 .ei
                 .filter(|e| e.disk.fitted)
-                .map(|e| Fdc::new(e.disk.drives)),
+                .map(|e| Fdc::new(e.disk.drives, e.disk.doubler)),
             port_ff: 0,
             events: VecDeque::new(),
             watch_hit: None,

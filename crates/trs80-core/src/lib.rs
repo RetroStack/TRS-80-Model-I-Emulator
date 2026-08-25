@@ -44,9 +44,10 @@ pub mod video;
 pub use bus::{MachineEvent, WatchHit, Watchpoints};
 pub use cassette::{CasEvent, Cassette, Deck, TapeImage, LEVEL_MV, REST_MV};
 pub use config::{
-    CharGenJumper, ConfigError, DiskConfig, EiConfig, MachineConfig, PrinterConfig, RamFill,
-    RamSize, Roms, VideoConfig,
+    CharGenJumper, ConfigError, DiskConfig, Doubler, EiConfig, MachineConfig, PrinterConfig,
+    RamFill, RamSize, Roms, VideoConfig,
 };
+pub use disk::{Controller, Drive, DriveSpec, Fdc};
 pub use debug::{Breakpoints, Trace, TraceEntry};
 pub use keyboard::{InputSource, Key, Keyboard, TypingTiming};
 pub use machine::{

@@ -25,9 +25,11 @@
 //! across. The head position is in the [`Drive`], not in either chip, so software that
 //! switches has to seek again — which is what the hardware does.
 
+pub mod doubler;
 mod transfer;
 
 use super::drive::{Drive, DriveSpec};
+use crate::config::Doubler;
 use serde::{Deserialize, Serialize};
 use transfer::Transfer;
 use trs80_disk::Density;
@@ -126,6 +128,10 @@ pub struct Fdc {
     active: Controller,
     /// Only a doubler can reach side 1 — `J5` has no side line.
     side: u8,
+    /// Which adapter, if any, sits in the FD1771's socket.
+    doubler: Doubler,
+    /// Whether write precompensation was asked for. Nothing here depends on it.
+    precompensation: bool,
     /// When the current command ends of its own accord: a seek arriving, or a transfer
     /// running out of revolution. `0` when idle.
     busy_until: u64,
@@ -136,11 +142,13 @@ pub struct Fdc {
 }
 
 impl Fdc {
-    pub fn new(specs: [DriveSpec; 4]) -> Fdc {
+    pub fn new(specs: [DriveSpec; 4], doubler: Doubler) -> Fdc {
         Fdc {
             chips: [Regs::restored(); 2],
             active: Controller::Fd1771,
             side: 0,
+            doubler,
+            precompensation: false,
             busy_until: 0,
             intrq_at: u64::MAX,
             transfer: None,
@@ -180,11 +188,20 @@ impl Fdc {
         self.side = side & 1;
     }
 
+    pub fn doubler(&self) -> Doubler {
+        self.doubler
+    }
+
+    pub fn precompensation(&self) -> bool {
+        self.precompensation
+    }
+
     /// `/MR` from `/SYSRES`. The chip resets and restores the head.
     pub fn reset(&mut self) {
         self.chips = [Regs::restored(); 2];
         self.active = Controller::Fd1771;
         self.side = 0;
+        self.precompensation = false;
         self.busy_until = 0;
         self.intrq_at = u64::MAX;
         self.transfer = None;
@@ -254,9 +271,16 @@ impl Fdc {
     pub fn write(&mut self, reg: u8, value: u8, cycle: u64, select: u8) {
         self.expire(cycle, select);
         match reg {
-            REG_COMMAND => self.command(value, cycle, select),
+            REG_COMMAND => {
+                if !self.percom_intercept(value) {
+                    self.command(value, cycle, select);
+                }
+            }
             REG_TRACK => self.chip_mut().track = value,
-            REG_SECTOR => self.chip_mut().sector = value,
+            REG_SECTOR => {
+                self.tandy_intercept(value);
+                self.chip_mut().sector = value;
+            }
             _ => self.write_data(value, cycle, select),
         }
     }
@@ -429,7 +453,7 @@ impl Fdc {
 
 impl Default for Fdc {
     fn default() -> Self {
-        Fdc::new([DriveSpec::NONE; 4])
+        Fdc::new([DriveSpec::NONE; 4], Doubler::None)
     }
 }
 
@@ -442,12 +466,19 @@ mod tests {
     pub(super) const SEL0: u8 = 0x01;
 
     pub(super) fn fdc() -> Fdc {
-        let mut f = Fdc::new([
-            DriveSpec::FITTED,
-            DriveSpec::NONE,
-            DriveSpec::NONE,
-            DriveSpec::NONE,
-        ]);
+        fdc_with(crate::config::Doubler::None)
+    }
+
+    pub(super) fn fdc_with(doubler: crate::config::Doubler) -> Fdc {
+        let mut f = Fdc::new(
+            [
+                DriveSpec::FITTED,
+                DriveSpec::NONE,
+                DriveSpec::NONE,
+                DriveSpec::NONE,
+            ],
+            doubler,
+        );
         f.drives[0].insert(Arc::new(jv1::blank(35)));
         f
     }

@@ -433,9 +433,27 @@ impl Fdc {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::disk::fdc::tests::{fdc, settle, SEL0};
+    use crate::disk::fdc::tests::{fdc, fdc_with, settle, SEL0};
     use crate::disk::fdc::{REG_COMMAND, REG_DATA, REG_SECTOR};
     use crate::disk::DriveSpec;
+    use alloc::sync::Arc;
+    use trs80_disk::geometry::{blank_track, Layout};
+    use trs80_disk::{DiskImage, Track};
+
+    /// A machine with a doubler and a blank double-density disk in drive 0.
+    fn dd_fdc() -> Fdc {
+        let mut f = fdc_with(crate::config::Doubler::Percom);
+        let layout = Layout {
+            tracks: 35,
+            ..Layout::TRSDOS_DD
+        };
+        let tracks: Vec<[Option<Track>; 2]> = (0..layout.tracks)
+            .map(|t| [Some(blank_track(&layout, t, 0)), None])
+            .collect();
+        f.drives[0].insert(Arc::new(DiskImage::new(tracks, 1, false)));
+        f.set_controller(Controller::Fd1791);
+        f
+    }
 
     /// Move `n` bytes the way the ROM does: poll for the request, then take one.
     fn drain(f: &mut Fdc, n: usize, cycle: &mut u64) -> Vec<u8> {
@@ -541,7 +559,7 @@ mod tests {
 
     #[test]
     fn an_empty_drive_reports_not_found_rather_than_not_ready() {
-        let mut f = Fdc::new([DriveSpec::FITTED; 4]);
+        let mut f = Fdc::new([DriveSpec::FITTED; 4], crate::config::Doubler::None);
         f.write(REG_SECTOR, 0, 0, SEL0);
         f.write(REG_COMMAND, 0x8C, 0, SEL0);
         let done = settle(&f, 0);
@@ -668,6 +686,61 @@ mod tests {
             assert_eq!(track.read_sector_data(&found).unwrap()[0], 0xC0 | sector);
             assert_eq!(found.id.track, 7);
         }
+    }
+
+    /// The MFM format stream, which is where the token expansion earns its keep: `F5`
+    /// is a sync byte with a missing clock that the CPU cannot write itself, and the
+    /// CRC has to cover all three of them and the mark that follows.
+    #[test]
+    fn an_mfm_format_expands_the_sync_run_and_the_crc_covers_it() {
+        let mut f = dd_fdc();
+        let capacity = f.drives[0].track(0).unwrap().len();
+
+        let mut stream: Vec<u8> = Vec::new();
+        stream.extend([0x4E; 32]);
+        stream.extend([0x00; 8]);
+        for sector in 1..5u8 {
+            stream.extend([0x00; 12]);
+            stream.extend([0xF5, 0xF5, 0xF5, 0xFE, 3, 0, sector, 1, 0xF7]);
+            stream.extend([0x4E; 22]);
+            stream.extend([0x00; 12]);
+            stream.extend([0xF5, 0xF5, 0xF5, 0xFB]);
+            stream.extend([0x30 | sector; 256]);
+            stream.push(0xF7);
+            stream.extend([0x4E; 24]);
+        }
+        stream.resize(capacity - 8, 0x4E);
+
+        let mut cycle = 0u64;
+        f.drives[0].seek_to(3);
+        f.write(REG_COMMAND, 0xF4, cycle, SEL0);
+        feed(&mut f, &stream, &mut cycle);
+
+        let track = f.drives[0].track(0).unwrap();
+        assert_eq!(track.idams.len(), 4, "the MFM marks were not found");
+        for sector in 1..5u8 {
+            let found = track
+                .find(0, sector, None, Density::Double)
+                .unwrap_or_else(|| panic!("sector {sector} vanished"));
+            assert_eq!(found.density, Density::Double);
+            assert!(!found.id_crc_error, "sector {sector}: the ID CRC is wrong");
+            assert!(
+                !track.data_crc_error(&found),
+                "sector {sector}: the data CRC is wrong"
+            );
+            assert_eq!(track.read_sector_data(&found).unwrap()[0], 0x30 | sector);
+        }
+
+        // And the controller can read one back at the MFM byte rate.
+        f.write(REG_SECTOR, 2, cycle, SEL0);
+        f.write(REG_COMMAND, 0x88, cycle, SEL0);
+        let start = cycle;
+        let out = drain(&mut f, 256, &mut cycle);
+        assert_eq!(out[0], 0x32);
+        assert!(
+            cycle - start < 256 * CYCLES_PER_BYTE_FM,
+            "double density read at the single-density rate"
+        );
     }
 
     /// A peek must never move a transfer along, or the debugger would eat the sector.

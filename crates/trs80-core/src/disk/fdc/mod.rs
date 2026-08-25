@@ -25,8 +25,11 @@
 //! across. The head position is in the [`Drive`], not in either chip, so software that
 //! switches has to seek again — which is what the hardware does.
 
+mod transfer;
+
 use super::drive::{Drive, DriveSpec};
 use serde::{Deserialize, Serialize};
+use transfer::Transfer;
 use trs80_disk::Density;
 
 /// Register selects, from `A1`/`A0`.
@@ -111,6 +114,7 @@ pub struct Fdc {
     busy_until: u64,
     /// When `INTRQ` rises. `u64::MAX` when nothing is pending.
     intrq_at: u64,
+    transfer: Option<Transfer>,
     pub drives: [Drive; 4],
 }
 
@@ -122,6 +126,7 @@ impl Fdc {
             side: 0,
             busy_until: 0,
             intrq_at: u64::MAX,
+            transfer: None,
             drives: specs.map(Drive::new),
         }
     }
@@ -165,6 +170,7 @@ impl Fdc {
         self.side = 0;
         self.busy_until = 0;
         self.intrq_at = u64::MAX;
+        self.transfer = None;
         for d in &mut self.drives {
             d.seek_to(0);
         }
@@ -206,12 +212,13 @@ impl Fdc {
             REG_COMMAND => self.status(cycle, select),
             REG_TRACK => self.chip().track,
             REG_SECTOR => self.chip().sector,
-            _ => self.chip().data,
+            _ => self.peek_data(cycle).unwrap_or(self.chip().data),
         }
     }
 
     /// Read a register as the CPU does.
     pub fn read(&mut self, reg: u8, cycle: u64, select: u8) -> u8 {
+        self.expire(cycle, select);
         match reg {
             REG_COMMAND => {
                 // Reading the status register clears INTRQ. This is the WD contract and
@@ -223,16 +230,17 @@ impl Fdc {
             }
             REG_TRACK => self.chip().track,
             REG_SECTOR => self.chip().sector,
-            _ => self.chip().data,
+            _ => self.read_data(cycle, select),
         }
     }
 
     pub fn write(&mut self, reg: u8, value: u8, cycle: u64, select: u8) {
+        self.expire(cycle, select);
         match reg {
             REG_COMMAND => self.command(value, cycle, select),
             REG_TRACK => self.chip_mut().track = value,
             REG_SECTOR => self.chip_mut().sector = value,
-            _ => self.chip_mut().data = value,
+            _ => self.write_data(value, cycle, select),
         }
     }
 
@@ -265,6 +273,10 @@ impl Fdc {
             if drive.write_protected() {
                 s |= status::WRITE_PROTECT;
             }
+        } else if let Some(t) = &self.transfer {
+            if self.drq(t, cycle) {
+                s |= status::DRQ;
+            }
         }
         s
     }
@@ -275,6 +287,7 @@ impl Fdc {
         // Type IV terminates whatever is running, and is the only command accepted
         // while the chip is busy.
         if cmd & 0xF0 == 0xD0 {
+            self.transfer = None;
             self.busy_until = 0;
             let regs = self.chip_mut();
             regs.command = cmd;
@@ -291,8 +304,11 @@ impl Fdc {
         self.chip_mut().command = cmd;
         self.intrq_at = u64::MAX;
 
-        if cmd & 0x80 == 0 {
-            self.type1(cmd, cycle, select);
+        match cmd & 0xF0 {
+            0x00..=0x70 => self.type1(cmd, cycle, select),
+            0x80 | 0x90 | 0xA0 | 0xB0 => self.type2(cmd, cycle, select),
+            0xC0 | 0xE0 | 0xF0 => self.type3(cmd, cycle, select),
+            _ => {}
         }
     }
 

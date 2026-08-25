@@ -1,0 +1,717 @@
+//! The data path: sectors, tracks, address marks, and the pace they move at.
+//!
+//! Everything here hangs off one number — how many byte-times have passed since the
+//! transfer began. The data request is `cycle >= started + byte_time * (n + 1)`, LOST
+//! DATA is the CPU falling more than one byte behind that, and the command ends when
+//! the index comes round whether the CPU kept up or not. No scheduler slot is involved,
+//! because a command is armed by a CPU write inside the run loop's instruction batch
+//! and the loop only consults its schedule between batches.
+
+use super::{status, Controller, Fdc, Regs, SETTLE_MS};
+use crate::disk::drive::{CYCLES_PER_BYTE_FM, CYCLES_PER_BYTE_MFM};
+use crate::disk::CYCLES_PER_REVOLUTION;
+use alloc::vec::Vec;
+use serde::{Deserialize, Serialize};
+use trs80_disk::track::{crc16, A1};
+use trs80_disk::{Dam, Density};
+
+/// How many revolutions the chip will wait for a sector before giving up.
+const SEARCH_REVOLUTIONS: u64 = 5;
+
+pub(super) const fn byte_time(density: Density) -> u64 {
+    match density {
+        Density::Single => CYCLES_PER_BYTE_FM,
+        Density::Double => CYCLES_PER_BYTE_MFM,
+    }
+}
+
+/// What a transfer is moving.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub(super) enum Xfer {
+    ReadSector,
+    WriteSector,
+    ReadAddress,
+    ReadTrack,
+    WriteTrack,
+}
+
+impl Xfer {
+    const fn is_read(self) -> bool {
+        matches!(self, Xfer::ReadSector | Xfer::ReadAddress | Xfer::ReadTrack)
+    }
+}
+
+/// A transfer in flight.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub(super) struct Transfer {
+    kind: Xfer,
+    /// For a read, the bytes waiting to be taken. For a write, what has been laid down
+    /// — which for `Write Track` is the *expanded* stream, not what the CPU supplied.
+    buf: Vec<u8>,
+    /// How many bytes the CPU has moved.
+    pos: usize,
+    /// How many it is expected to move.
+    len: usize,
+    started: u64,
+    byte_time: u64,
+    /// Which address mark a sector write lands under.
+    sector_index: usize,
+    density: Density,
+    multiple: bool,
+    /// The mark a sector write lays down, from the command's `a1`/`a0` bits.
+    write_dam: Dam,
+    /// Where the CRC accumulator was last preset, during a `Write Track`.
+    crc_from: Option<usize>,
+    lost: bool,
+}
+
+impl Transfer {
+    /// Lay down one `Write Track` byte, expanding the tokens the controller expands.
+    ///
+    /// This is the part of the chip that makes a `FORMAT` program work: the CPU never
+    /// computes a CRC or writes a sync byte with a missing clock, it writes `F7` and
+    /// `F5` and lets the controller do it. `F7` is why the expanded stream is longer
+    /// than what the CPU supplied, and why completion is measured on the output.
+    fn format_byte(&mut self, b: u8) {
+        match (self.density, b) {
+            (Density::Double, 0xF5) => {
+                // Three of these open every MFM sync group; the CRC is preset on the
+                // first and must then cover all three, so a run only presets once.
+                if self.buf.last() != Some(&A1) {
+                    self.crc_from = Some(self.buf.len());
+                }
+                self.buf.push(A1);
+            }
+            (Density::Double, 0xF6) => self.buf.push(0xC2),
+            (_, 0xF7) => {
+                let from = self.crc_from.take().unwrap_or(0);
+                let crc = crc16(&self.buf[from..]);
+                self.buf.push((crc >> 8) as u8);
+                self.buf.push(crc as u8);
+            }
+            (Density::Single, 0xF8..=0xFB) | (Density::Single, 0xFE) => {
+                // In FM there is no sync group: the mark itself starts the CRC.
+                self.crc_from = Some(self.buf.len());
+                self.buf.push(b);
+            }
+            _ => self.buf.push(b),
+        }
+    }
+}
+
+impl Fdc {
+    /// Whether a byte is waiting, or wanted.
+    pub(super) fn drq(&self, t: &Transfer, cycle: u64) -> bool {
+        cycle < self.busy_until
+            && t.pos < t.len
+            && cycle >= t.started + t.byte_time * (t.pos as u64 + 1)
+    }
+
+    /// What the data register holds, without taking it.
+    pub(super) fn peek_data(&self, cycle: u64) -> Option<u8> {
+        let t = self.transfer.as_ref()?;
+        (t.kind.is_read() && self.drq(t, cycle))
+            .then(|| t.buf.get(t.pos).copied())
+            .flatten()
+    }
+
+    /// A transfer the CPU stopped feeding runs out of revolution and is abandoned, with
+    /// LOST DATA and an interrupt. Without this a driver that gives up mid-sector would
+    /// leave the controller waiting for ever.
+    pub(super) fn expire(&mut self, cycle: u64, select: u8) {
+        let stale = self
+            .transfer
+            .as_ref()
+            .is_some_and(|t| cycle >= self.busy_until && t.pos < t.len);
+        if stale {
+            self.commit_write(select);
+            self.finish_transfer(cycle, select, true);
+        }
+    }
+
+    pub(super) fn read_data(&mut self, cycle: u64, select: u8) -> u8 {
+        let held = self.chips[self.active as usize].data;
+        let busy_until = self.busy_until;
+        let Some(t) = &mut self.transfer else {
+            return held;
+        };
+        let due = t.started + t.byte_time * (t.pos as u64 + 1);
+        if !t.kind.is_read() || t.pos >= t.len || cycle < due || cycle >= busy_until {
+            return held;
+        }
+        // How far behind the CPU has fallen. One byte in hand is expected; two means the
+        // surface moved past a byte nobody collected.
+        if (cycle - t.started) / t.byte_time > t.pos as u64 + 1 {
+            t.lost = true;
+        }
+        let byte = t.buf.get(t.pos).copied().unwrap_or(0);
+        t.pos += 1;
+        let (done, lost) = (t.pos >= t.len, t.lost);
+        self.chips[self.active as usize].data = byte;
+        if lost {
+            self.chips[self.active as usize].status |= status::LOST_DATA;
+        }
+        if done {
+            self.finish_transfer(cycle, select, lost);
+        }
+        byte
+    }
+
+    pub(super) fn write_data(&mut self, value: u8, cycle: u64, select: u8) {
+        self.chips[self.active as usize].data = value;
+        let busy_until = self.busy_until;
+        let mut done = false;
+        let mut lost = false;
+        if let Some(t) = &mut self.transfer {
+            if matches!(t.kind, Xfer::WriteSector | Xfer::WriteTrack)
+                && t.pos < t.len
+                && cycle < busy_until
+            {
+                if cycle.saturating_sub(t.started) / t.byte_time > t.pos as u64 + 1 {
+                    t.lost = true;
+                }
+                match t.kind {
+                    Xfer::WriteTrack => t.format_byte(value),
+                    _ => t.buf.push(value),
+                }
+                t.pos += 1;
+                done = t.pos >= t.len || t.buf.len() >= t.len;
+                lost = t.lost;
+            }
+        }
+        if lost {
+            self.chips[self.active as usize].status |= status::LOST_DATA;
+        }
+        if done {
+            self.commit_write(select);
+            self.finish_transfer(cycle, select, lost);
+        }
+    }
+
+    /// Read Sector and Write Sector.
+    pub(super) fn type2(&mut self, cmd: u8, cycle: u64, select: u8) {
+        let settle = if cmd & 0x04 != 0 { super::ms(SETTLE_MS) } else { 0 };
+        let multiple = cmd & 0x10 != 0;
+        let writing = cmd & 0xE0 == 0xA0;
+        // `a1`/`a0` pick the mark, which is how a sector is written already deleted. The
+        // FD1791 has only `a0` and cannot lay down `FA` or `F9` at all.
+        let write_dam = match self.active {
+            Controller::Fd1771 => Dam::from_jv3_flags((cmd & 0x03) << 5),
+            Controller::Fd1791 if cmd & 0x01 != 0 => Dam::F8,
+            Controller::Fd1791 => Dam::Fb,
+        };
+
+        let Some(n) = self.selected(select) else {
+            self.fail(cycle, 0);
+            return;
+        };
+        let density = self.density();
+        let sector = self.chips[self.active as usize].sector;
+        let side = self.side;
+
+        let Some(found) = self.drives[n]
+            .track(side)
+            .and_then(|t| t.find(0, sector, None, density))
+        else {
+            // Five revolutions of looking, then RECORD NOT FOUND — which is also what an
+            // empty drive produces, because there is nothing to find.
+            self.fail(
+                cycle + settle + SEARCH_REVOLUTIONS * CYCLES_PER_REVOLUTION,
+                status::NOT_FOUND,
+            );
+            return;
+        };
+
+        if writing && self.drives[n].write_protected() {
+            self.fail(cycle + settle, status::WRITE_PROTECT);
+            return;
+        }
+
+        let len = found.id.len();
+        let (kind, buf, settled) = if writing {
+            (Xfer::WriteSector, Vec::with_capacity(len), 0)
+        } else {
+            let track = self.drives[n].track(side).expect("the track was just found");
+            let data = track.read_sector_data(&found).unwrap_or(&[]).to_vec();
+            let mut s = found.dam.map_or(0, |(_, d)| match self.active {
+                Controller::Fd1771 => d.status_bits_1771(),
+                Controller::Fd1791 => d.status_bits_1791(),
+            });
+            if track.data_crc_error(&found) {
+                s |= status::CRC_ERROR;
+            }
+            (Xfer::ReadSector, data, s)
+        };
+
+        self.settle_status(settled);
+        self.arm(Transfer {
+            kind,
+            buf,
+            pos: 0,
+            len,
+            started: cycle + settle,
+            byte_time: byte_time(density),
+            sector_index: found.index,
+            density,
+            multiple,
+            write_dam,
+            crc_from: None,
+            lost: false,
+        });
+    }
+
+    /// Read Address, Read Track and Write Track.
+    pub(super) fn type3(&mut self, cmd: u8, cycle: u64, select: u8) {
+        let Some(n) = self.selected(select) else {
+            self.fail(cycle, 0);
+            return;
+        };
+        let density = self.density();
+        let side = self.side;
+
+        let (kind, buf, len, settled) = match cmd & 0xF0 {
+            0xC0 => {
+                // Read Address hands over the next ID field to come round, and copies its
+                // track number into the sector register.
+                let Some(found) = self.drives[n]
+                    .track(side)
+                    .and_then(|t| (0..t.idams.len()).find_map(|i| t.sector_at(i)))
+                else {
+                    self.fail(
+                        cycle + SEARCH_REVOLUTIONS * CYCLES_PER_REVOLUTION,
+                        status::NOT_FOUND,
+                    );
+                    return;
+                };
+                let track = self.drives[n].track(side).expect("the track was just read");
+                let at = track.idams[found.index].offset as usize;
+                let six: Vec<u8> = (1..7).map(|k| track.byte_at(at + k)).collect();
+                self.chip_mut().sector = found.id.track;
+                let s = if found.id_crc_error {
+                    status::CRC_ERROR
+                } else {
+                    0
+                };
+                (Xfer::ReadAddress, six, 6, s)
+            }
+            0xE0 => {
+                let Some(track) = self.drives[n].track(side) else {
+                    self.fail(cycle, status::NOT_FOUND);
+                    return;
+                };
+                let bytes = track.bytes.clone();
+                let len = bytes.len();
+                (Xfer::ReadTrack, bytes, len, 0)
+            }
+            _ => {
+                if self.drives[n].write_protected() {
+                    self.fail(cycle, status::WRITE_PROTECT);
+                    return;
+                }
+                let Some(track) = self.drives[n].track(side) else {
+                    self.fail(cycle, status::NOT_FOUND);
+                    return;
+                };
+                let len = track.len();
+                (Xfer::WriteTrack, Vec::with_capacity(len), len, 0)
+            }
+        };
+
+        self.settle_status(settled);
+        self.arm(Transfer {
+            kind,
+            buf,
+            pos: 0,
+            len,
+            started: cycle,
+            byte_time: byte_time(density),
+            sector_index: 0,
+            density,
+            multiple: false,
+            write_dam: Dam::Fb,
+            crc_from: None,
+            lost: false,
+        });
+    }
+
+    /// Leave the status register showing a Type II or III result.
+    fn settle_status(&mut self, bits: u8) {
+        let r: &mut Regs = self.chip_mut();
+        r.type1 = false;
+        r.status = bits;
+    }
+
+    /// Start a transfer. `BUSY` lasts one byte-time past the last byte: that is the index
+    /// coming round and ending the command, whether the CPU kept up or not.
+    fn arm(&mut self, t: Transfer) {
+        self.busy_until = t.started + t.byte_time * (t.len as u64 + 1);
+        self.intrq_at = u64::MAX;
+        self.transfer = Some(t);
+    }
+
+    /// End a command before it starts, with a reason.
+    pub(super) fn fail(&mut self, at: u64, bits: u8) {
+        self.settle_status(bits);
+        self.transfer = None;
+        self.busy_until = at;
+        self.intrq_at = at;
+    }
+
+    fn finish_transfer(&mut self, cycle: u64, select: u8, lost: bool) {
+        if lost {
+            self.chip_mut().status |= status::LOST_DATA;
+        }
+        let again = self
+            .transfer
+            .as_ref()
+            .is_some_and(|t| t.multiple && matches!(t.kind, Xfer::ReadSector | Xfer::WriteSector));
+        self.transfer = None;
+        self.busy_until = cycle;
+
+        if again && !lost {
+            // A multiple-record command carries straight on with the next sector number.
+            let next = self.chips[self.active as usize].sector.wrapping_add(1);
+            self.chip_mut().sector = next;
+            let cmd = self.chips[self.active as usize].command;
+            self.type2(cmd, cycle, select);
+            if self.transfer.is_some() {
+                return;
+            }
+        }
+        self.intrq_at = cycle;
+    }
+
+    /// Put a completed write onto the disk.
+    fn commit_write(&mut self, select: u8) {
+        let Some(t) = self.transfer.take() else { return };
+        let Some(n) = self.selected(select) else {
+            self.transfer = Some(t);
+            return;
+        };
+        let side = self.side;
+        match t.kind {
+            Xfer::WriteSector if t.pos > 0 => {
+                if let Some(track) = self.drives[n].track_mut(side) {
+                    if let Some(found) = track.sector_at(t.sector_index) {
+                        track.write_sector_data(&found, &t.buf);
+                        // The command's own bits chose the mark, so it is laid down after
+                        // the data and the CRC is taken again over both.
+                        if let Some((off, _)) = found.dam {
+                            track.bytes[off as usize] = t.write_dam.byte();
+                            let len = found.id.len();
+                            let crc = track.data_crc(off as usize, len, found.density);
+                            let at = off as usize + 1 + len;
+                            if at + 2 <= track.bytes.len() {
+                                track.bytes[at] = (crc >> 8) as u8;
+                                track.bytes[at + 1] = crc as u8;
+                            }
+                        }
+                    }
+                }
+            }
+            Xfer::WriteTrack if t.pos > 0 => {
+                let density = t.density;
+                if let Some(track) = self.drives[n].track_mut(side) {
+                    let filler = match density {
+                        Density::Single => 0xFF,
+                        Density::Double => 0x4E,
+                    };
+                    let capacity = track.bytes.len();
+                    track.bytes.clear();
+                    track.bytes.extend_from_slice(&t.buf);
+                    track.bytes.resize(capacity, filler);
+                    // After a format the only truth is the surface.
+                    track.reindex(density);
+                }
+            }
+            _ => {}
+        }
+        self.transfer = Some(t);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::disk::fdc::tests::{fdc, settle, SEL0};
+    use crate::disk::fdc::{REG_COMMAND, REG_DATA, REG_SECTOR};
+    use crate::disk::DriveSpec;
+
+    /// Move `n` bytes the way the ROM does: poll for the request, then take one.
+    fn drain(f: &mut Fdc, n: usize, cycle: &mut u64) -> Vec<u8> {
+        let mut out = Vec::new();
+        for _ in 0..n {
+            while f.status(*cycle, SEL0) & status::DRQ == 0 {
+                assert!(
+                    f.status(*cycle, SEL0) & status::BUSY != 0,
+                    "the command ended early"
+                );
+                *cycle += 8;
+            }
+            out.push(f.read(REG_DATA, *cycle, SEL0));
+        }
+        out
+    }
+
+    /// Feed bytes until the controller stops asking, which for a format is before the end
+    /// of the stream: every `F7` the CPU writes becomes two bytes on the surface.
+    fn feed(f: &mut Fdc, bytes: &[u8], cycle: &mut u64) {
+        for &b in bytes {
+            while f.status(*cycle, SEL0) & status::DRQ == 0 {
+                if f.status(*cycle, SEL0) & status::BUSY == 0 {
+                    return;
+                }
+                *cycle += 8;
+            }
+            f.write(REG_DATA, b, *cycle, SEL0);
+        }
+    }
+
+    /// The whole read path, as the ROM's boot loader drives it.
+    #[test]
+    fn read_sector_delivers_its_bytes_one_byte_time_apart() {
+        let mut f = fdc();
+        {
+            let track = f.drives[0].track_mut(0).unwrap();
+            let found = track.find(0, 0, None, Density::Single).unwrap();
+            let data: Vec<u8> = (0..256).map(|i| i as u8).collect();
+            track.write_sector_data(&found, &data);
+        }
+
+        let mut cycle = 0u64;
+        f.write(REG_SECTOR, 0, cycle, SEL0);
+        f.write(REG_COMMAND, 0x8C, cycle, SEL0);
+        let out = drain(&mut f, 256, &mut cycle);
+
+        assert_eq!(out, (0..256).map(|i| i as u8).collect::<Vec<u8>>());
+        let s = f.status(cycle, SEL0);
+        assert_eq!(s & status::BUSY, 0, "still busy");
+        assert_eq!(s & status::LOST_DATA, 0, "lost data");
+        assert_eq!(s & status::CRC_ERROR, 0);
+        assert!(f.intrq(cycle));
+        // 256 bytes at 64 us is a sector's worth of surface, not a burst of instructions.
+        assert!(cycle >= 256 * CYCLES_PER_BYTE_FM);
+    }
+
+    /// A CPU that dawdles loses bytes, and the chip says so.
+    #[test]
+    fn a_slow_cpu_loses_data() {
+        let mut f = fdc();
+        f.write(REG_SECTOR, 0, 0, SEL0);
+        f.write(REG_COMMAND, 0x8C, 0, SEL0);
+        // Wait out the head-settling delay the E bit asked for, then dawdle.
+        let mut cycle = 0u64;
+        while f.status(cycle, SEL0) & status::DRQ == 0 {
+            cycle += 8;
+        }
+        for _ in 0..8 {
+            f.read(REG_DATA, cycle, SEL0);
+            cycle += CYCLES_PER_BYTE_FM * 3;
+        }
+        assert!(
+            f.status(cycle, SEL0) & status::LOST_DATA != 0,
+            "three byte-times a byte is too slow and was not noticed"
+        );
+    }
+
+    /// A driver that walks away mid-sector must not leave the chip waiting for ever.
+    #[test]
+    fn a_transfer_the_cpu_abandons_ends_at_the_index() {
+        let mut f = fdc();
+        f.write(REG_SECTOR, 0, 0, SEL0);
+        f.write(REG_COMMAND, 0x8C, 0, SEL0);
+        let mut cycle = 0u64;
+        drain(&mut f, 4, &mut cycle);
+        let late = f.busy_until + 1;
+        assert_eq!(f.status(late, SEL0) & (status::BUSY | status::DRQ), 0);
+        f.read(REG_COMMAND, late, SEL0);
+        assert!(f.status(late, SEL0) & status::LOST_DATA != 0);
+    }
+
+    #[test]
+    fn a_sector_that_is_not_there_is_not_found() {
+        let mut f = fdc();
+        f.write(REG_SECTOR, 99, 0, SEL0);
+        f.write(REG_COMMAND, 0x8C, 0, SEL0);
+        let done = settle(&f, 0);
+        assert!(f.status(done, SEL0) & status::NOT_FOUND != 0);
+        // And it looked for five revolutions before giving up, as the chip does.
+        assert!(f.busy_until >= 5 * CYCLES_PER_REVOLUTION);
+    }
+
+    #[test]
+    fn an_empty_drive_reports_not_found_rather_than_not_ready() {
+        let mut f = Fdc::new([DriveSpec::FITTED; 4]);
+        f.write(REG_SECTOR, 0, 0, SEL0);
+        f.write(REG_COMMAND, 0x8C, 0, SEL0);
+        let done = settle(&f, 0);
+        let s = f.status(done, SEL0);
+        assert!(s & status::NOT_FOUND != 0);
+        assert_eq!(
+            s & status::NOT_READY,
+            0,
+            "a drive is selected, so the chip is ready"
+        );
+    }
+
+    #[test]
+    fn write_sector_puts_the_bytes_on_the_disk() {
+        let mut f = fdc();
+        let mut cycle = 0u64;
+        f.write(REG_SECTOR, 3, cycle, SEL0);
+        f.write(REG_COMMAND, 0xAC, cycle, SEL0);
+        let data: Vec<u8> = (0..256).map(|i| 0x40 ^ i as u8).collect();
+        feed(&mut f, &data, &mut cycle);
+        assert_eq!(f.status(cycle, SEL0) & status::BUSY, 0);
+        assert_eq!(f.status(cycle, SEL0) & status::LOST_DATA, 0);
+
+        let track = f.drives[0].track(0).unwrap();
+        let found = track.find(0, 3, None, Density::Single).unwrap();
+        assert_eq!(track.read_sector_data(&found).unwrap(), &data[..]);
+        assert!(!track.data_crc_error(&found), "the write left a bad CRC");
+        assert!(f.drives[0].dirty());
+    }
+
+    /// Bits 1 and 0 of the write command choose the mark, and the read reports it back.
+    #[test]
+    fn a_sector_can_be_written_already_deleted() {
+        let mut f = fdc();
+        let mut cycle = 0u64;
+        f.write(REG_SECTOR, 4, cycle, SEL0);
+        f.write(REG_COMMAND, 0xAF, cycle, SEL0); // a1 a0 = 11 -> F8
+        feed(&mut f, &[0x5A; 256], &mut cycle);
+
+        f.write(REG_SECTOR, 4, cycle, SEL0);
+        f.write(REG_COMMAND, 0x8C, cycle, SEL0);
+        let out = drain(&mut f, 256, &mut cycle);
+        assert_eq!(out[0], 0x5A);
+        assert_eq!(
+            f.status(cycle, SEL0) & status::RECORD_TYPE,
+            Dam::F8.status_bits_1771(),
+            "the deleted mark did not come back"
+        );
+    }
+
+    #[test]
+    fn a_write_protected_disk_refuses() {
+        let mut f = fdc();
+        f.drives[0].set_write_protect(true);
+        f.write(REG_SECTOR, 0, 0, SEL0);
+        f.write(REG_COMMAND, 0xAC, 0, SEL0);
+        let done = settle(&f, 0);
+        assert!(f.status(done, SEL0) & status::WRITE_PROTECT != 0);
+        assert!(!f.drives[0].dirty(), "a refused write still touched the disk");
+    }
+
+    #[test]
+    fn read_address_returns_six_bytes_and_fills_the_sector_register() {
+        let mut f = fdc();
+        f.drives[0].seek_to(9);
+        let mut cycle = 0u64;
+        f.write(REG_COMMAND, 0xC4, cycle, SEL0);
+        let six = drain(&mut f, 6, &mut cycle);
+        assert_eq!(six[0], 9, "the track the head is actually over");
+        assert_eq!(six[1], 0, "side");
+        assert_eq!(six[3], 1, "size code 1 is 256 bytes");
+        assert_eq!(f.sector(), 9, "the track number lands in the sector register");
+        assert_eq!(f.status(cycle, SEL0) & status::CRC_ERROR, 0);
+    }
+
+    #[test]
+    fn read_track_hands_over_the_whole_revolution() {
+        let mut f = fdc();
+        let want = f.drives[0].track(0).unwrap().bytes.clone();
+        let mut cycle = 0u64;
+        f.write(REG_COMMAND, 0xE4, cycle, SEL0);
+        let got = drain(&mut f, want.len(), &mut cycle);
+        assert_eq!(got, want);
+        assert_eq!(f.status(cycle, SEL0) & status::BUSY, 0);
+    }
+
+    /// Formatting, as a `FORMAT` program actually does it: `FE` for the mark and `F7` for
+    /// the CRC the CPU never computes itself.
+    #[test]
+    fn write_track_formats_from_tokens_and_the_sector_reads_back() {
+        let mut f = fdc();
+        let capacity = f.drives[0].track(0).unwrap().len();
+
+        let mut stream: Vec<u8> = Vec::new();
+        stream.extend([0xFF; 20]);
+        for sector in 0..4u8 {
+            stream.extend([0x00; 6]);
+            stream.extend([0xFE, 7, 0, sector, 1, 0xF7]); // ID field, CRC by token
+            stream.extend([0xFF; 11]);
+            stream.extend([0x00; 6]);
+            stream.push(0xFB); // data mark
+            stream.extend([0xC0 | sector; 256]);
+            stream.push(0xF7); // and its CRC
+            stream.extend([0xFF; 13]);
+        }
+        stream.resize(capacity - 2, 0xFF);
+
+        let mut cycle = 0u64;
+        f.drives[0].seek_to(7);
+        f.write(REG_COMMAND, 0xF4, cycle, SEL0);
+        feed(&mut f, &stream, &mut cycle);
+
+        let track = f.drives[0].track(0).unwrap();
+        assert_eq!(track.idams.len(), 4, "the marks were not found on the surface");
+        for sector in 0..4u8 {
+            let found = track
+                .find(0, sector, None, Density::Single)
+                .unwrap_or_else(|| panic!("sector {sector} vanished"));
+            assert!(!found.id_crc_error, "sector {sector}: the ID CRC is wrong");
+            assert!(
+                !track.data_crc_error(&found),
+                "sector {sector}: the data CRC is wrong"
+            );
+            assert_eq!(track.read_sector_data(&found).unwrap()[0], 0xC0 | sector);
+            assert_eq!(found.id.track, 7);
+        }
+    }
+
+    /// A peek must never move a transfer along, or the debugger would eat the sector.
+    #[test]
+    fn peeking_the_data_register_does_not_consume() {
+        let mut f = fdc();
+        f.write(REG_SECTOR, 0, 0, SEL0);
+        f.write(REG_COMMAND, 0x8C, 0, SEL0);
+        let at = CYCLES_PER_BYTE_FM * 2;
+        let first = f.peek(REG_DATA, at, SEL0);
+        assert_eq!(f.peek(REG_DATA, at, SEL0), first);
+        assert_eq!(f.read(REG_DATA, at, SEL0), first, "the read got a later byte");
+    }
+
+    /// Multiple-record reads walk the sector register up by themselves.
+    #[test]
+    fn a_multiple_read_carries_on_into_the_next_sector() {
+        let mut f = fdc();
+        let mut cycle = 0u64;
+        f.write(REG_SECTOR, 0, cycle, SEL0);
+        f.write(REG_COMMAND, 0x9C, cycle, SEL0);
+        drain(&mut f, 256, &mut cycle);
+        assert_eq!(f.sector(), 1, "the sector register did not advance");
+        assert!(
+            f.status(cycle, SEL0) & status::BUSY != 0,
+            "a multiple read stopped after one sector"
+        );
+        drain(&mut f, 256, &mut cycle);
+        assert_eq!(f.sector(), 2);
+    }
+
+    /// The FD1771 in an unmodified Expansion Interface cannot see double density at all.
+    #[test]
+    fn the_1771_will_not_find_a_double_density_sector() {
+        let mut f = fdc();
+        assert_eq!(f.density(), Density::Single);
+        f.set_controller(Controller::Fd1791);
+        assert_eq!(f.density(), Density::Double);
+        f.write(REG_SECTOR, 0, 0, SEL0);
+        f.write(REG_COMMAND, 0x8C, 0, SEL0);
+        let done = settle(&f, 0);
+        assert!(
+            f.status(done, SEL0) & status::NOT_FOUND != 0,
+            "an FM disk answered an MFM read"
+        );
+    }
+}

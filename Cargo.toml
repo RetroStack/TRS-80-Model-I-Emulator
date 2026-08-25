@@ -9,6 +9,7 @@ default-members = [
     "crates/trs80-z80",
     "crates/trs80-core",
     "crates/trs80-tape",
+    "crates/trs80-disk",
     "crates/trs80-basic",
     "crates/trs80-asm",
     "crates/trs80-host",
@@ -31,6 +32,7 @@ trs80-core = { path = "crates/trs80-core" }
 trs80-host = { path = "crates/trs80-host" }
 trs80-agent = { path = "crates/trs80-agent" }
 trs80-tape = { path = "crates/trs80-tape" }
+trs80-disk = { path = "crates/trs80-disk" }
 trs80-basic = { path = "crates/trs80-basic" }
 trs80-asm = { path = "crates/trs80-asm" }
 trs80-audio = { path = "crates/trs80-audio" }

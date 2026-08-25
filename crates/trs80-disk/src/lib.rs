@@ -1,0 +1,286 @@
+//! TRS-80 floppy disk images: the byte stream a head reads, and the containers that
+//! hold it.
+//!
+//! # One representation, three containers
+//!
+//! A floppy controller does not see sectors. It sees a continuous stream of bytes
+//! coming off a spinning surface — gaps, an ID address mark, four ID bytes, a CRC, more
+//! gap, a data address mark, the data, another CRC — and it hunts through that stream
+//! for the one it was asked for. So [`Track`] is that stream, plus an index of where
+//! the address marks are, and every container reduces to it: `.dmk` because that is
+//! already what it stores, `.jv1` and `.jv3` by synthesising the gaps and CRCs that
+//! their sector-oriented layouts leave out.
+//!
+//! That is more work than a sector lookup table, and it buys the things the table
+//! cannot express: deliberately bad CRCs, two sectors with the same number, an ID field
+//! that lies about its own track, mixed density on one track, and `Read Track` and
+//! `Write Track` behaving as the chip does.
+//!
+//! # No file I/O, no floating point, no machine
+//!
+//! Callers hand in bytes; reading files is the host's business. This crate knows
+//! nothing about the emulated machine — [`trs80-core`](../trs80_core/index.html)
+//! depends on it, never the other way round.
+//!
+//! # Geometry is measured, not assumed
+//!
+//! Where this crate needs to know what a track looks like, the numbers were read off
+//! real disks — a TRSDOS 2.3 single-density image and a TRSDOS 2.7 double-density one —
+//! rather than taken from the IBM specifications, for the same reason the cassette
+//! module measures pulse geometry off the ROM's own write routine.
+
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+#[cfg(test)]
+extern crate std;
+
+pub mod track;
+
+use serde::{Deserialize, Serialize};
+
+pub use track::{crc16, Idam, Track};
+
+use alloc::vec::Vec;
+
+/// How the bits are encoded on the surface, which is also how fast they go past.
+///
+/// Single density is FM at 125 kbit/s; double is MFM at 250 kbit/s, so a double-density
+/// byte occupies half the time and twice as many fit on a revolution.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum Density {
+    #[default]
+    Single,
+    Double,
+}
+
+impl Density {
+    /// Bytes per revolution at 300 RPM, which is what a track holds.
+    pub const fn bytes_per_revolution(self) -> usize {
+        match self {
+            Density::Single => 3125,
+            Density::Double => 6250,
+        }
+    }
+}
+
+/// The address mark that introduces a sector's data field.
+///
+/// The same two-bit number appears in three places, which is why one type serves all
+/// of them: the FD1771's record-type status bits 6:5, the JV3 header's `DAM` field, and
+/// the address-mark byte's low bits. Keeping them one enum is what stops the three
+/// encodings drifting apart.
+///
+/// `FA` is how a TRSDOS 2.3 disk marks its directory track — verified on a real image,
+/// where every sector of track 17 carries it and every other track carries `FB`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum Dam {
+    /// Normal data.
+    #[default]
+    Fb,
+    /// User-defined. TRSDOS 2.3 marks its directory track with this.
+    Fa,
+    /// User-defined.
+    F9,
+    /// Deleted data.
+    F8,
+}
+
+impl Dam {
+    /// The byte as it appears on the surface.
+    pub const fn byte(self) -> u8 {
+        match self {
+            Dam::Fb => 0xFB,
+            Dam::Fa => 0xFA,
+            Dam::F9 => 0xF9,
+            Dam::F8 => 0xF8,
+        }
+    }
+
+    pub const fn from_byte(b: u8) -> Option<Dam> {
+        match b {
+            0xFB => Some(Dam::Fb),
+            0xFA => Some(Dam::Fa),
+            0xF9 => Some(Dam::F9),
+            0xF8 => Some(Dam::F8),
+            _ => None,
+        }
+    }
+
+    /// Record-type bits 6:5 of the FD1771's status register after a read.
+    pub const fn status_bits_1771(self) -> u8 {
+        match self {
+            Dam::Fb => 0x00,
+            Dam::Fa => 0x20,
+            Dam::F9 => 0x40,
+            Dam::F8 => 0x60,
+        }
+    }
+
+    /// The FD1791 has one record-type bit, not two: it can only tell normal from
+    /// deleted, and it cannot write `FA` or `F9` at all.
+    pub const fn status_bits_1791(self) -> u8 {
+        match self {
+            Dam::Fb => 0x00,
+            _ => 0x20,
+        }
+    }
+
+    /// The JV3 header's `DAM` field — the same number as the 1771's status bits, which
+    /// is not a coincidence: the format was designed to store them directly.
+    pub const fn jv3_flags(self) -> u8 {
+        self.status_bits_1771()
+    }
+
+    pub const fn from_jv3_flags(f: u8) -> Dam {
+        match f & 0x60 {
+            0x00 => Dam::Fb,
+            0x20 => Dam::Fa,
+            0x40 => Dam::F9,
+            _ => Dam::F8,
+        }
+    }
+}
+
+/// What an ID address mark says about the sector that follows it.
+///
+/// Every field is what is written on the disk, which is not necessarily the truth: a
+/// sector's `track` can disagree with the track the head is actually over, and copy
+/// protection relies on exactly that.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct SectorId {
+    pub track: u8,
+    pub side: u8,
+    pub sector: u8,
+    /// `128 << size_code`. Verified against a real TRSDOS 2.3 disk, whose 256-byte
+    /// sectors all carry code 1.
+    pub size_code: u8,
+}
+
+impl SectorId {
+    pub const fn len(&self) -> usize {
+        128usize << (self.size_code & 3)
+    }
+
+    pub const fn is_empty(&self) -> bool {
+        false
+    }
+}
+
+/// A whole disk: tracks by side, and whether the write-protect tab is over the notch.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub struct DiskImage {
+    /// Indexed by track, then side.
+    tracks: Vec<[Option<Track>; 2]>,
+    write_protect: bool,
+    sides: u8,
+    id: u64,
+}
+
+impl DiskImage {
+    pub fn new(tracks: Vec<[Option<Track>; 2]>, sides: u8, write_protect: bool) -> DiskImage {
+        let mut img = DiskImage {
+            tracks,
+            write_protect,
+            sides,
+            id: 0,
+        };
+        img.id = img.compute_id();
+        img
+    }
+
+    pub fn track(&self, track: u8, side: u8) -> Option<&Track> {
+        self.tracks.get(track as usize)?.get(side as usize)?.as_ref()
+    }
+
+    pub fn track_mut(&mut self, track: u8, side: u8) -> Option<&mut Track> {
+        self.tracks
+            .get_mut(track as usize)?
+            .get_mut(side as usize)?
+            .as_mut()
+    }
+
+    pub fn tracks(&self) -> u8 {
+        self.tracks.len().min(255) as u8
+    }
+
+    pub fn sides(&self) -> u8 {
+        self.sides
+    }
+
+    pub fn write_protected(&self) -> bool {
+        self.write_protect
+    }
+
+    /// A hash of the whole image, for the same reason a tape has one: a drive records
+    /// which disk it was positioned on, so restoring a checkpoint taken before the disk
+    /// was swapped can refuse to apply one disk's writes to another.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    fn compute_id(&self) -> u64 {
+        let mut h: u64 = 0xCBF2_9CE4_8422_2325;
+        let mut eat = |b: u8| {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x0000_0100_0000_01B3);
+        };
+        eat(self.sides);
+        eat(self.write_protect as u8);
+        for side in &self.tracks {
+            for t in side.iter() {
+                match t {
+                    None => eat(0xFF),
+                    Some(t) => {
+                        eat(0x01);
+                        for b in &t.bytes {
+                            eat(*b);
+                        }
+                    }
+                }
+            }
+        }
+        h
+    }
+}
+
+/// Why an image could not be read, or could not be written in the format asked for.
+///
+/// The unrepresentable cases name what could not fit rather than truncating, because a
+/// disk that silently loses its second side is the worst outcome available.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum ImageError {
+    /// The file ended in the middle of something.
+    Truncated { at: usize },
+    /// The header is not this format's.
+    BadHeader,
+    /// A DMK file describing a real drive rather than carrying an image.
+    RealDiskSpec,
+    /// The target container cannot express the source.
+    Unrepresentable { format: &'static str, why: &'static str },
+    /// More sectors than the container can index.
+    TooManySectors { limit: usize },
+}
+
+impl core::fmt::Display for ImageError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            ImageError::Truncated { at } => write!(f, "image ends mid-structure at byte {at}"),
+            ImageError::BadHeader => f.write_str("not a disk image in this format"),
+            ImageError::RealDiskSpec => {
+                f.write_str("this DMK file describes a real drive, not a disk image")
+            }
+            ImageError::Unrepresentable { format, why } => {
+                write!(f, "{format} cannot represent {why}")
+            }
+            ImageError::TooManySectors { limit } => {
+                write!(f, "more sectors than the container can index ({limit})")
+            }
+        }
+    }
+}
+
+#[cfg(feature = "std")]
+impl std::error::Error for ImageError {}

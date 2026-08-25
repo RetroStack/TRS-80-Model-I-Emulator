@@ -2776,6 +2776,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "trs80-disk"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "trs80-gui"
 version = "0.1.0"
 dependencies = [

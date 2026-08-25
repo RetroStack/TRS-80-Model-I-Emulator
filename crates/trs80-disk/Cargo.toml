@@ -1,0 +1,19 @@
+[package]
+name = "trs80-disk"
+description = "TRS-80 floppy disk images: track streams, address marks, and the JV1/JV3/DMK containers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+# Unlike trs80-tape, this crate carries serde: the machine's write overlay is made of
+# these types and has to survive a snapshot. It still knows nothing about the machine —
+# the dependency runs trs80-core -> trs80-disk and never the other way.
+serde = { workspace = true }
+
+[features]
+default = []
+# Lets ImageError implement std::error::Error for hosts that want it. The crate is
+# no_std either way.
+std = []

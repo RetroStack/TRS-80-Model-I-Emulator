@@ -184,19 +184,15 @@ pub struct DiskImage {
     tracks: Vec<[Option<Track>; 2]>,
     write_protect: bool,
     sides: u8,
-    id: u64,
 }
 
 impl DiskImage {
     pub fn new(tracks: Vec<[Option<Track>; 2]>, sides: u8, write_protect: bool) -> DiskImage {
-        let mut img = DiskImage {
+        DiskImage {
             tracks,
             write_protect,
             sides,
-            id: 0,
-        };
-        img.id = img.compute_id();
-        img
+        }
     }
 
     pub fn track(&self, track: u8, side: u8) -> Option<&Track> {
@@ -225,11 +221,15 @@ impl DiskImage {
     /// A hash of the whole image, for the same reason a tape has one: a drive records
     /// which disk it was positioned on, so restoring a checkpoint taken before the disk
     /// was swapped can refuse to apply one disk's writes to another.
+    ///
+    /// Computed on demand rather than cached at construction, because [`track_mut`] can
+    /// change the disk afterwards and a cached hash would then name the disk this used
+    /// to be — which is exactly the case the identity check exists to catch. It is only
+    /// asked for when a disk goes in or comes back from a checkpoint, and the drive
+    /// settles the common case by pointer before it gets this far.
+    ///
+    /// [`track_mut`]: DiskImage::track_mut
     pub fn id(&self) -> u64 {
-        self.id
-    }
-
-    fn compute_id(&self) -> u64 {
         let mut h: u64 = 0xCBF2_9CE4_8422_2325;
         let mut eat = |b: u8| {
             h ^= b as u64;

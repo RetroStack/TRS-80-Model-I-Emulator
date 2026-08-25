@@ -2805,6 +2805,7 @@ dependencies = [
  "spin_sleep",
  "thiserror 2.0.19",
  "trs80-core",
+ "trs80-disk",
  "trs80-tape",
 ]
 

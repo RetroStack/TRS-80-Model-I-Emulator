@@ -27,11 +27,13 @@
 
 pub mod audio;
 pub mod cassette;
+pub mod disk;
 pub mod pacer;
 mod runner;
 
 pub use audio::{AudioBridge, AudioSink};
 pub use cassette::{Format as TapeFormat, TapeError, TapeHost};
+pub use disk::{DiskError, DiskHost, DriveState};
 
 pub use pacer::{Pacer, Speed};
 

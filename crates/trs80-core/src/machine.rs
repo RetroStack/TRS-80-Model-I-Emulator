@@ -9,6 +9,7 @@ use crate::bus::{Hardware, MachineEvent, WatchHit};
 use crate::cassette::{Cassette, TapeImage};
 use crate::config::{ConfigError, MachineConfig, Roms};
 use crate::debug::{Breakpoints, Trace, TraceEntry};
+use trs80_disk::DiskImage;
 use crate::keyboard::{expand_text, InputSource, Key, TypingTiming};
 use crate::video::{code_to_char, CellRect, TextEncoding, COLS, ROWS, VRAM_BASE};
 use crate::{CPU_HZ, CYCLES_PER_FRAME, CYCLES_PER_RTC_TICK};
@@ -147,6 +148,7 @@ pub struct Machine {
     /// Tape images, held here rather than in the snapshot for the same reason as the
     /// ROM: they are bulk immutable data and a checkpoint should stay cheap.
     tapes: [Option<Arc<TapeImage>>; 2],
+    disks: [Option<Arc<DiskImage>>; 4],
     /// Distinguishes a machine that has never run from one that has, so a snapshot
     /// cannot be restored into an incompatible configuration.
     fingerprint: u64,
@@ -167,6 +169,7 @@ impl Machine {
             poll_mark: (0, 0),
             roms,
             tapes: [None, None],
+            disks: [None, None, None, None],
             fingerprint,
         };
         m.reset();
@@ -619,6 +622,15 @@ impl Machine {
         // it was positioned on, so restoring a checkpoint taken before the tape was
         // swapped rewinds cleanly instead of seeking to a meaningless position.
         self.hw.cassette.attach(&self.tapes);
+        // And the same again for the drives, whose write overlay *is* in the snapshot:
+        // a drive records which disk its patches belong to, so restoring a checkpoint
+        // taken before the disk was swapped drops them rather than replaying one disk's
+        // writes onto another.
+        if let Some(fdc) = &mut self.hw.fdc {
+            for (d, image) in fdc.drives.iter_mut().zip(self.disks.iter()) {
+                d.attach(image.as_ref());
+            }
+        }
         self.inputs = snap.inputs.iter().copied().collect();
         self.sched = snap.sched;
         Ok(())
@@ -643,6 +655,55 @@ impl Machine {
         self.tapes[deck] = None;
         let cycle = self.cpu.cycles;
         self.hw.cassette.eject(cycle, deck);
+    }
+
+    // ---- floppy ---------------------------------------------------------------
+
+    /// Load a disk into a drive. The head stays where it is, as it does when you swap
+    /// disks on a running machine.
+    pub fn insert_disk(&mut self, drive: usize, disk: Arc<DiskImage>) {
+        if drive >= self.disks.len() {
+            return;
+        }
+        self.disks[drive] = Some(disk.clone());
+        if let Some(fdc) = &mut self.hw.fdc {
+            fdc.drives[drive].insert(disk);
+        }
+    }
+
+    pub fn eject_disk(&mut self, drive: usize) {
+        if drive >= self.disks.len() {
+            return;
+        }
+        self.disks[drive] = None;
+        if let Some(fdc) = &mut self.hw.fdc {
+            fdc.drives[drive].eject();
+        }
+    }
+
+    /// The disk as it now stands: what was mounted, plus everything written to it.
+    ///
+    /// Built on demand rather than maintained, so the mounted image is never mutated
+    /// and a checkpoint restore really does undo disk writes.
+    pub fn disk_contents(&self, drive: usize) -> Option<DiskImage> {
+        self.hw.fdc.as_ref()?.drives.get(drive)?.contents()
+    }
+
+    /// Whether anything has been written to a drive since its disk went in.
+    pub fn disk_dirty(&self, drive: usize) -> bool {
+        self.hw
+            .fdc
+            .as_ref()
+            .and_then(|f| f.drives.get(drive))
+            .is_some_and(|d| d.dirty())
+    }
+
+    pub fn set_disk_write_protect(&mut self, drive: usize, on: bool) {
+        if let Some(fdc) = &mut self.hw.fdc {
+            if let Some(d) = fdc.drives.get_mut(drive) {
+                d.set_write_protect(on);
+            }
+        }
     }
 
     pub fn rewind_tape(&mut self, deck: usize) {

@@ -122,8 +122,13 @@ impl Drive {
     /// the patches are dropped and the head rewound, which is the same choice
     /// `Cassette::attach` makes when a tape has been swapped.
     pub fn attach(&mut self, image: Option<&Arc<DiskImage>>) {
+        // Pointer identity first. A checkpoint taken and restored in this process keeps
+        // the same `Arc`, and that settles it without hashing the whole disk.
+        let same = |cur: &Option<Arc<DiskImage>>, img: &Arc<DiskImage>| {
+            cur.as_ref().is_some_and(|c| Arc::ptr_eq(c, img)) || img.id() == self.disk_id
+        };
         match image {
-            Some(img) if img.id() == self.disk_id => self.image = Some(img.clone()),
+            Some(img) if same(&self.image, img) => self.image = Some(img.clone()),
             Some(img) => {
                 self.image = Some(img.clone());
                 self.disk_id = img.id();

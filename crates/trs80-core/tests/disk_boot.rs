@@ -49,7 +49,10 @@ const BOOT_SECTOR: [u8; 25] = [
 fn disk_machine(image: DiskImage) -> Machine {
     let cfg = MachineConfig::ei_48k_disk();
     let mut m = Machine::new(cfg, Roms::embedded()).expect("valid configuration");
-    m.hw.fdc.as_mut().expect("a controller is fitted").drives[0].insert(Arc::new(image));
+    assert!(m.hw.fdc.is_some(), "a controller is fitted");
+    // Through the machine, not straight into the drive: a checkpoint restores the write
+    // overlay only onto the disk the machine knows is in there.
+    m.insert_disk(0, Arc::new(image));
     m
 }
 
@@ -171,11 +174,66 @@ fn a_disk_can_boot_from_drive_zero_only() {
     };
     let mut m = Machine::new(cfg, Roms::embedded()).expect("valid configuration");
     // The ROM writes 01 to the select latch: drive 1 is never asked.
-    m.hw.fdc.as_mut().unwrap().drives[1].insert(Arc::new(sector_disk(&BOOT_SECTOR)));
+    m.insert_disk(1, Arc::new(sector_disk(&BOOT_SECTOR)));
     let stops = StopSet::new().with(Stop::ScreenContains {
         rect: CellRect::FULL,
         needle: "BOOTED".into(),
     });
     let out = m.run_until(&stops, Machine::ms_to_cycles(3000.0));
     assert!(matches!(out.reason, StopReason::Deadline));
+}
+
+/// The write overlay is part of a checkpoint, which is what makes the agent's
+/// save-try-restore loop safe to point at a disk.
+#[test]
+fn a_written_sector_survives_a_checkpoint_and_a_restore_undoes_it() {
+    let mut m = disk_machine(sector_disk(&BOOT_SECTOR));
+
+    let scribble = |m: &mut Machine, sector: u8, byte: u8| {
+        let track = m.hw.fdc.as_mut().unwrap().drives[0].track_mut(0).unwrap();
+        let found = track.find(0, sector, None, Density::Single).unwrap();
+        track.write_sector_data(&found, &[byte; 256]);
+    };
+    let read = |m: &Machine, sector: u8| -> u8 {
+        let track = m.hw.fdc.as_ref().unwrap().drives[0].track(0).unwrap();
+        let found = track.find(0, sector, None, Density::Single).unwrap();
+        track.read_sector_data(&found).unwrap()[0]
+    };
+
+    scribble(&mut m, 4, 0x11);
+    let snap = m.snapshot();
+    scribble(&mut m, 4, 0x22);
+    scribble(&mut m, 5, 0x33);
+    assert_eq!(read(&m, 4), 0x22);
+
+    m.restore(&snap).expect("restore");
+    assert_eq!(read(&m, 4), 0x11, "the checkpoint did not carry the write");
+    assert_eq!(read(&m, 5), 0x00, "a write after the checkpoint survived it");
+    assert!(m.disk_dirty(0), "the surviving write is still a write");
+}
+
+/// A drive records which disk its patches belong to, so a checkpoint taken with one
+/// disk in the drive cannot replay its writes onto another.
+#[test]
+fn swapping_the_disk_under_a_restored_drive_drops_the_overlay() {
+    let mut m = disk_machine(sector_disk(&BOOT_SECTOR));
+    {
+        let track = m.hw.fdc.as_mut().unwrap().drives[0].track_mut(0).unwrap();
+        let found = track.find(0, 6, None, Density::Single).unwrap();
+        track.write_sector_data(&found, &[0xEE; 256]);
+    }
+    let snap = m.snapshot();
+
+    // A different disk goes in, and then the checkpoint comes back.
+    m.insert_disk(0, Arc::new(sector_disk(&[0x76])));
+    m.restore(&snap).expect("restore");
+
+    let track = m.hw.fdc.as_ref().unwrap().drives[0].track(0).unwrap();
+    let found = track.find(0, 6, None, Density::Single).unwrap();
+    assert_eq!(
+        track.read_sector_data(&found).unwrap()[0],
+        0x00,
+        "one disk's writes were replayed onto another"
+    );
+    assert!(!m.disk_dirty(0));
 }

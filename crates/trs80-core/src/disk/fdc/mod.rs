@@ -1,0 +1,573 @@
+//! The FD1771, and the FD1791 a doubler adds beside it.
+//!
+//! This module is the chip's control plane: its four registers, the status byte it
+//! assembles fresh on every read, and the head-positioning commands. The data path —
+//! everything that moves bytes between the surface and the CPU — is in [`transfer`].
+//!
+//! # Everything is answered from the cycle counter
+//!
+//! The controller schedules nothing. `BUSY` is a comparison against a deadline, the
+//! data request is arithmetic on how many byte-times have passed since a transfer
+//! began, and the index pulse is `cycle % revolution`. That is not an optimisation —
+//! it is the only arrangement that works here, because a command is armed by a CPU
+//! write *inside* the run loop's instruction batch, and the loop only looks at its
+//! schedule between batches. A data request hung off the schedule would arrive up to
+//! 29,568 T-states late against a byte time of 113.
+//!
+//! The one thing that does need a wake is `INTRQ`, so a machine sitting in a `HALT`
+//! with interrupts enabled notices a command finishing. [`Fdc::next_wake`] reports that
+//! deadline and the run loop bounds its slice on it.
+//!
+//! # Two chips, not one chip with a flag
+//!
+//! A doubler carries an FD1771 *and* an FD1791 with a 74LS157 multiplexing the drive
+//! signals, so each keeps its own registers and a density switch does not carry them
+//! across. The head position is in the [`Drive`], not in either chip, so software that
+//! switches has to seek again — which is what the hardware does.
+
+use super::drive::{Drive, DriveSpec};
+use serde::{Deserialize, Serialize};
+use trs80_disk::Density;
+
+/// Register selects, from `A1`/`A0`.
+pub const REG_COMMAND: u8 = 0;
+pub const REG_TRACK: u8 = 1;
+pub const REG_SECTOR: u8 = 2;
+pub const REG_DATA: u8 = 3;
+
+/// Status bits. The low five mean the same thing after every command; the top three
+/// depend on which kind was last issued.
+pub mod status {
+    pub const BUSY: u8 = 0x01;
+    /// Type I only: the index hole is under the sensor.
+    pub const INDEX: u8 = 0x02;
+    /// Type II and III: the controller wants a byte moved.
+    pub const DRQ: u8 = 0x02;
+    /// Type I only.
+    pub const TRACK_ZERO: u8 = 0x04;
+    /// Type II and III: the CPU was too slow and a byte went past.
+    pub const LOST_DATA: u8 = 0x04;
+    pub const CRC_ERROR: u8 = 0x08;
+    /// Type I only: the verify could not find the track it sought.
+    pub const SEEK_ERROR: u8 = 0x10;
+    /// Type II and III: no sector with that number came round.
+    pub const NOT_FOUND: u8 = 0x10;
+    /// Type I only.
+    pub const HEAD_ENGAGED: u8 = 0x20;
+    /// The record type, from the data address mark that was found.
+    pub const RECORD_TYPE: u8 = 0x60;
+    pub const WRITE_PROTECT: u8 = 0x40;
+    pub const NOT_READY: u8 = 0x80;
+}
+
+/// Head-step rates for the FD1771 at the Expansion Interface's 1 MHz clock.
+///
+/// The ROM's boot loader uses `r = 11`, the slowest, which is why a 40-track restore
+/// takes 0.8 s and still fits inside the 2.97 s motor one-shot.
+const STEP_MS: [u64; 4] = [6, 6, 10, 20];
+
+/// Settling time after a head load, when the `E` bit asks for it.
+const SETTLE_MS: u64 = 15;
+
+const fn ms(n: u64) -> u64 {
+    crate::CPU_HZ as u64 * n / 1000
+}
+
+/// Which chip is answering.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum Controller {
+    /// FM only. What the Expansion Interface ships with.
+    #[default]
+    Fd1771,
+    /// FM and MFM. What a doubler adds.
+    Fd1791,
+}
+
+/// One chip's registers.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+struct Regs {
+    command: u8,
+    track: u8,
+    sector: u8,
+    data: u8,
+    /// The settled part of the status byte. The moving parts — busy, the data request,
+    /// the index hole — are or'd in when it is read.
+    status: u8,
+    /// Whether the last command was a Type I, which decides how the top bits read.
+    type1: bool,
+    /// Which way the head last moved, for a bare `Step`.
+    stepped_in: bool,
+}
+
+/// The controller.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Fdc {
+    chips: [Regs; 2],
+    active: Controller,
+    /// Only a doubler can reach side 1 — `J5` has no side line.
+    side: u8,
+    /// When the current command ends of its own accord: a seek arriving, or a transfer
+    /// running out of revolution. `0` when idle.
+    busy_until: u64,
+    /// When `INTRQ` rises. `u64::MAX` when nothing is pending.
+    intrq_at: u64,
+    pub drives: [Drive; 4],
+}
+
+impl Fdc {
+    pub fn new(specs: [DriveSpec; 4]) -> Fdc {
+        Fdc {
+            chips: [Regs::default(); 2],
+            active: Controller::Fd1771,
+            side: 0,
+            busy_until: 0,
+            intrq_at: u64::MAX,
+            drives: specs.map(Drive::new),
+        }
+    }
+
+    fn chip(&self) -> &Regs {
+        &self.chips[self.active as usize]
+    }
+
+    fn chip_mut(&mut self) -> &mut Regs {
+        &mut self.chips[self.active as usize]
+    }
+
+    pub fn controller(&self) -> Controller {
+        self.active
+    }
+
+    /// Switch chips. A doubler's flip-flop does this; the registers do not travel.
+    pub fn set_controller(&mut self, c: Controller) {
+        self.active = c;
+    }
+
+    pub fn density(&self) -> Density {
+        match self.active {
+            Controller::Fd1771 => Density::Single,
+            Controller::Fd1791 => Density::Double,
+        }
+    }
+
+    pub fn side(&self) -> u8 {
+        self.side
+    }
+
+    pub fn set_side(&mut self, side: u8) {
+        self.side = side & 1;
+    }
+
+    /// `/MR` from `/SYSRES`. The chip resets and restores the head.
+    pub fn reset(&mut self) {
+        self.chips = [Regs::default(); 2];
+        self.active = Controller::Fd1771;
+        self.side = 0;
+        self.busy_until = 0;
+        self.intrq_at = u64::MAX;
+        for d in &mut self.drives {
+            d.seek_to(0);
+        }
+    }
+
+    /// Which drive the Expansion Interface's latch has selected, if any.
+    pub fn selected(&self, select: u8) -> Option<usize> {
+        (0..4).find(|&i| select & (1 << i) != 0)
+    }
+
+    /// `INTRQ`, which the Expansion Interface buffers onto `D6` of `37E0`.
+    #[inline]
+    pub fn intrq(&self, cycle: u64) -> bool {
+        cycle >= self.intrq_at
+    }
+
+    /// The next moment anything observable changes, for the run loop to bound on.
+    pub fn next_wake(&self) -> u64 {
+        self.intrq_at
+    }
+
+    fn busy(&self, cycle: u64) -> bool {
+        cycle < self.busy_until
+    }
+
+    pub fn sector(&self) -> u8 {
+        self.chip().sector
+    }
+
+    pub fn track_register(&self) -> u8 {
+        self.chip().track
+    }
+
+    // ---- the bus face -----------------------------------------------------------
+
+    /// Read a register without disturbing anything — for the debugger and the agent.
+    pub fn peek(&self, reg: u8, cycle: u64, select: u8) -> u8 {
+        match reg {
+            REG_COMMAND => self.status(cycle, select),
+            REG_TRACK => self.chip().track,
+            REG_SECTOR => self.chip().sector,
+            _ => self.chip().data,
+        }
+    }
+
+    /// Read a register as the CPU does.
+    pub fn read(&mut self, reg: u8, cycle: u64, select: u8) -> u8 {
+        match reg {
+            REG_COMMAND => {
+                // Reading the status register clears INTRQ. This is the WD contract and
+                // the only thing that stops a handler re-entering for ever, because the
+                // Expansion Interface's own D6 buffer is not a latch and cannot clear
+                // anything itself.
+                self.intrq_at = u64::MAX;
+                self.status(cycle, select)
+            }
+            REG_TRACK => self.chip().track,
+            REG_SECTOR => self.chip().sector,
+            _ => self.chip().data,
+        }
+    }
+
+    pub fn write(&mut self, reg: u8, value: u8, cycle: u64, select: u8) {
+        match reg {
+            REG_COMMAND => self.command(value, cycle, select),
+            REG_TRACK => self.chip_mut().track = value,
+            REG_SECTOR => self.chip_mut().sector = value,
+            _ => self.chip_mut().data = value,
+        }
+    }
+
+    /// The status byte, assembled fresh each time it is asked for.
+    pub fn status(&self, cycle: u64, select: u8) -> u8 {
+        let regs = self.chip();
+        let mut s = regs.status;
+
+        // Z46A on the Expansion Interface: READY is "any drive selected". The 34-pin bus
+        // has no ready line of its own, so with nothing selected — including after the
+        // motor one-shot has expired and cleared the latch — the chip reports NOT READY.
+        // That is also what makes the ROM's power-on probe see a controller at all:
+        // 0x80 is neither 0x00 nor 0xFF.
+        let Some(n) = self.selected(select) else {
+            return s | status::NOT_READY;
+        };
+        let drive = &self.drives[n];
+
+        if self.busy(cycle) {
+            s |= status::BUSY;
+        }
+        if regs.type1 {
+            if drive.at_track_zero() {
+                s |= status::TRACK_ZERO;
+            }
+            if drive.index(cycle) {
+                s |= status::INDEX;
+            }
+            s |= status::HEAD_ENGAGED;
+            if drive.write_protected() {
+                s |= status::WRITE_PROTECT;
+            }
+        }
+        s
+    }
+
+    // ---- commands ---------------------------------------------------------------
+
+    fn command(&mut self, cmd: u8, cycle: u64, select: u8) {
+        // Type IV terminates whatever is running, and is the only command accepted
+        // while the chip is busy.
+        if cmd & 0xF0 == 0xD0 {
+            self.busy_until = 0;
+            let regs = self.chip_mut();
+            regs.command = cmd;
+            regs.type1 = true;
+            regs.status &= !(status::BUSY | status::DRQ);
+            // The low nibble picks conditions to interrupt on; with none set the command
+            // simply stops the controller without raising anything.
+            self.intrq_at = if cmd & 0x0F != 0 { cycle } else { u64::MAX };
+            return;
+        }
+        if self.busy(cycle) {
+            return;
+        }
+        self.chip_mut().command = cmd;
+        self.intrq_at = u64::MAX;
+
+        if cmd & 0x80 == 0 {
+            self.type1(cmd, cycle, select);
+        }
+    }
+
+    /// Restore, Seek and the three Steps.
+    fn type1(&mut self, cmd: u8, cycle: u64, select: u8) {
+        let rate = ms(STEP_MS[(cmd & 3) as usize]);
+        let update = cmd & 0x10 != 0;
+        let verify = cmd & 0x04 != 0;
+
+        let Some(n) = self.selected(select) else {
+            let r = self.chip_mut();
+            r.type1 = true;
+            r.status = 0;
+            self.busy_until = 0;
+            self.intrq_at = cycle;
+            return;
+        };
+
+        let steps: u64;
+        {
+            let target = self.chips[self.active as usize].data;
+            let was_inwards = self.chips[self.active as usize].stepped_in;
+            let drive = &mut self.drives[n];
+            match cmd & 0xF0 {
+                0x00 => {
+                    // Restore: outwards until the track-zero sensor fires, however wrong
+                    // the track register happens to be.
+                    steps = drive.head() as u64;
+                    drive.seek_to(0);
+                }
+                0x10 => {
+                    steps = (target as i16 - drive.head() as i16).unsigned_abs() as u64;
+                    drive.seek_to(target);
+                }
+                0x20 | 0x30 => {
+                    steps = 1;
+                    drive.step(was_inwards);
+                }
+                0x40 | 0x50 => {
+                    steps = 1;
+                    drive.step(true);
+                }
+                _ => {
+                    steps = 1;
+                    drive.step(false);
+                }
+            }
+        }
+
+        let was_inwards = self.chips[self.active as usize].stepped_in;
+        {
+            let r = self.chip_mut();
+            r.type1 = true;
+            r.status = 0;
+            match cmd & 0xF0 {
+                0x00 => r.track = 0,
+                0x10 => r.track = r.data,
+                0x40 | 0x50 => {
+                    r.stepped_in = true;
+                    if update {
+                        r.track = r.track.wrapping_add(1);
+                    }
+                }
+                0x60 | 0x70 => {
+                    r.stepped_in = false;
+                    if update {
+                        r.track = r.track.wrapping_sub(1);
+                    }
+                }
+                _ if update => {
+                    r.track = if was_inwards {
+                        r.track.wrapping_add(1)
+                    } else {
+                        r.track.wrapping_sub(1)
+                    };
+                }
+                _ => {}
+            }
+        }
+
+        let mut elapsed = steps * rate;
+        if verify {
+            elapsed += ms(SETTLE_MS);
+            // A verify reads the next ID field and checks it names the track the register
+            // claims. An empty drive fails, which is one way software finds out there is
+            // nothing to read.
+            let want = self.chips[self.active as usize].track;
+            let side = self.side;
+            let ok = self.drives[n]
+                .track(side)
+                .and_then(|t| t.sector_at(0))
+                .is_some_and(|f| !f.id_crc_error && f.id.track == want);
+            if !ok {
+                self.chip_mut().status |= status::SEEK_ERROR;
+            }
+        }
+        self.busy_until = cycle + elapsed.max(1);
+        self.intrq_at = self.busy_until;
+    }
+}
+
+impl Default for Fdc {
+    fn default() -> Self {
+        Fdc::new([DriveSpec::NONE; 4])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::sync::Arc;
+    use trs80_disk::jv1;
+
+    pub(super) const SEL0: u8 = 0x01;
+
+    pub(super) fn fdc() -> Fdc {
+        let mut f = Fdc::new([
+            DriveSpec::FITTED,
+            DriveSpec::NONE,
+            DriveSpec::NONE,
+            DriveSpec::NONE,
+        ]);
+        f.drives[0].insert(Arc::new(jv1::blank(35)));
+        f
+    }
+
+    /// Where the command would end on its own, the way a poll loop waits it out.
+    pub(super) fn settle(f: &Fdc, cycle: u64) -> u64 {
+        f.busy_until.max(cycle)
+    }
+
+    #[test]
+    fn with_no_drive_selected_the_chip_reports_not_ready() {
+        let f = fdc();
+        assert_eq!(f.status(0, 0), status::NOT_READY);
+        // Which is exactly what makes the ROM's probe conclude a controller is present:
+        // LD A,(37EC) / INC A / CP 02 needs something that is neither 00 nor FF.
+        assert!(
+            f.status(0, 0).wrapping_add(1) >= 2,
+            "the ROM would decide there is no controller"
+        );
+    }
+
+    #[test]
+    fn restore_drives_the_head_to_track_zero() {
+        let mut f = fdc();
+        f.drives[0].seek_to(20);
+        f.write(REG_COMMAND, 0x03, 0, SEL0);
+        assert!(f.status(0, SEL0) & status::BUSY != 0, "a seek takes time");
+        let done = settle(&f, 0);
+        assert_eq!(f.drives[0].head(), 0);
+        assert_eq!(f.track_register(), 0);
+        assert!(f.status(done, SEL0) & status::TRACK_ZERO != 0);
+        assert!(f.intrq(done), "a completed command raises INTRQ");
+    }
+
+    /// Thirty-nine steps at the rate the ROM asks for, which has to fit in the one-shot.
+    #[test]
+    fn a_restore_takes_twenty_milliseconds_a_step() {
+        let mut f = fdc();
+        f.drives[0].seek_to(39);
+        f.write(REG_COMMAND, 0x03, 0, SEL0);
+        assert_eq!(f.busy_until, ms(20) * 39);
+        assert!(
+            f.busy_until < crate::CYCLES_PER_MOTOR_ONESHOT,
+            "a restore must finish inside one motor one-shot"
+        );
+    }
+
+    #[test]
+    fn reading_the_status_register_clears_intrq() {
+        let mut f = fdc();
+        f.write(REG_COMMAND, 0x03, 0, SEL0);
+        let done = settle(&f, 0);
+        assert!(f.intrq(done));
+        f.read(REG_COMMAND, done, SEL0);
+        assert!(!f.intrq(done), "the status read did not clear INTRQ");
+    }
+
+    #[test]
+    fn seek_moves_to_the_track_in_the_data_register() {
+        let mut f = fdc();
+        f.write(REG_DATA, 17, 0, SEL0);
+        f.write(REG_COMMAND, 0x13, 0, SEL0);
+        assert_eq!(f.drives[0].head(), 17);
+        assert_eq!(f.track_register(), 17);
+    }
+
+    #[test]
+    fn step_in_and_out_remember_the_direction() {
+        let mut f = fdc();
+        f.write(REG_COMMAND, 0x53, 0, SEL0); // step in, update
+        assert_eq!(f.drives[0].head(), 1);
+        assert_eq!(f.track_register(), 1);
+        let t = settle(&f, 0);
+        f.write(REG_COMMAND, 0x33, t, SEL0); // a bare step goes the same way again
+        assert_eq!(f.drives[0].head(), 2);
+        let t = settle(&f, t);
+        f.write(REG_COMMAND, 0x73, t, SEL0); // step out
+        assert_eq!(f.drives[0].head(), 1);
+    }
+
+    /// A verify on an empty drive fails, and on a real one does not.
+    #[test]
+    fn a_verified_seek_checks_the_id_field() {
+        let mut f = fdc();
+        f.write(REG_DATA, 5, 0, SEL0);
+        f.write(REG_COMMAND, 0x17, 0, SEL0);
+        let done = settle(&f, 0);
+        assert_eq!(f.status(done, SEL0) & status::SEEK_ERROR, 0);
+
+        f.drives[0].eject();
+        f.write(REG_DATA, 5, done, SEL0);
+        f.write(REG_COMMAND, 0x17, done, SEL0);
+        let done = settle(&f, done);
+        assert!(f.status(done, SEL0) & status::SEEK_ERROR != 0);
+    }
+
+    /// The index hole comes round five times a second, and the sensor sees it briefly.
+    #[test]
+    fn the_index_pulse_shows_in_the_type_one_status() {
+        let mut f = fdc();
+        f.write(REG_COMMAND, 0x03, 0, SEL0);
+        let rev = super::super::CYCLES_PER_REVOLUTION;
+        assert!(f.status(rev, SEL0) & status::INDEX != 0);
+        assert_eq!(f.status(rev / 2, SEL0) & status::INDEX, 0);
+    }
+
+    /// Type IV stops whatever is running, which is how a driver recovers.
+    #[test]
+    fn force_interrupt_terminates_a_command() {
+        let mut f = fdc();
+        f.drives[0].seek_to(30);
+        f.write(REG_COMMAND, 0x03, 0, SEL0);
+        assert!(f.status(0, SEL0) & status::BUSY != 0);
+        f.write(REG_COMMAND, 0xD8, 0, SEL0);
+        assert_eq!(f.status(0, SEL0) & status::BUSY, 0);
+        assert!(f.intrq(0), "D8 asks for an immediate interrupt");
+
+        // D0 with no condition bits stops the controller without raising anything.
+        f.write(REG_COMMAND, 0x03, 0, SEL0);
+        f.write(REG_COMMAND, 0xD0, 0, SEL0);
+        assert!(!f.intrq(0));
+    }
+
+    /// The registers belong to the chip; the head belongs to the drive.
+    #[test]
+    fn the_two_chips_keep_separate_registers() {
+        let mut f = fdc();
+        f.write(REG_TRACK, 11, 0, SEL0);
+        f.set_controller(Controller::Fd1791);
+        assert_eq!(f.track_register(), 0, "the 1791 has its own track register");
+        f.write(REG_TRACK, 22, 0, SEL0);
+        f.set_controller(Controller::Fd1771);
+        assert_eq!(f.track_register(), 11);
+        assert_eq!(f.drives[0].head(), 0);
+    }
+
+    #[test]
+    fn a_reset_restores_the_head_and_the_registers() {
+        let mut f = fdc();
+        f.drives[0].seek_to(12);
+        f.write(REG_TRACK, 12, 0, SEL0);
+        f.set_controller(Controller::Fd1791);
+        f.reset();
+        assert_eq!(f.controller(), Controller::Fd1771);
+        assert_eq!(f.track_register(), 0);
+        assert_eq!(f.drives[0].head(), 0);
+    }
+
+    #[test]
+    fn the_status_of_an_idle_chip_is_believable() {
+        let f = fdc();
+        let s = f.status(0, SEL0);
+        assert_eq!(s & status::BUSY, 0);
+        assert_ne!(s, 0xFF);
+    }
+}

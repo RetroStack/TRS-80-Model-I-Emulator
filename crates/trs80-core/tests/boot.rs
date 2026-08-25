@@ -208,6 +208,24 @@ fn machines_without_an_expansion_interface_never_take_an_interrupt() {
     assert!(m.cpu.cycles > before);
 }
 
+/// `/SYSRES` reaches the FD1771's `/MR` and the internal expansion connector, and
+/// nothing else on the Expansion Interface. `Z33B`'s clear is tied high, so a reset
+/// does not stop the drive motors — which is why a disk system re-selects its drive
+/// after a reset rather than assuming the spindle stopped.
+#[test]
+fn a_reset_does_not_stop_the_drive_motor() {
+    let mut m = machine(MachineConfig::ei_48k());
+    m.hw.poke(0x37E0, 0x01);
+    let at = m.cycles();
+    assert!(m.hw.ei.as_ref().unwrap().motor_on(at));
+
+    m.reset();
+    assert!(
+        m.hw.ei.as_ref().unwrap().motor_on(m.cycles()),
+        "a reset stopped a motor that has no reset line"
+    );
+}
+
 /// With an Expansion Interface the crystal clock ticks exactly 40 times a second.
 #[test]
 fn the_real_time_clock_ticks_at_forty_hertz() {

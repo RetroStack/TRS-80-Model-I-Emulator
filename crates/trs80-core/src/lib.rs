@@ -73,6 +73,15 @@ pub const CYCLES_PER_FRAME: u64 = CPU_HZ as u64 / 60; // 29,568
 /// clock ticks at 40 Hz (every 25 ms), and this divides exactly too.
 pub const CYCLES_PER_RTC_TICK: u64 = CPU_HZ as u64 / 40; // 44,352
 
+/// How long the Expansion Interface's drive motors run after a write to `37E0`.
+///
+/// `Z33B` is a 74LS123 with `R25` = 200k and `C62` = 33 uF, and the part's pulse width
+/// is `0.45 x R x C` — **2.97 seconds**, not the round three the emulator used to
+/// assume. It matters because the ROM's disk boot has to finish a restore and a sector
+/// read inside one pulse: `CALL 0060h` spins for about 0.96 s and a 40-track restore at
+/// the ROM's 20 ms step rate takes 0.80 s, so the margin is real but not generous.
+pub const CYCLES_PER_MOTOR_ONESHOT: u64 = CPU_HZ as u64 * 297 / 100; // 5,269,017
+
 /// Serialisation helper for the fixed-size video RAM array.
 ///
 /// serde only derives array impls up to 32 elements, and a `Vec` here would cost an

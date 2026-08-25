@@ -239,6 +239,13 @@ impl Machine {
         // The relay opens and the latch clears. Tapes stay in their decks, as they
         // would on a real machine, but stop moving.
         self.hw.cassette.reset(self.cpu.cycles);
+        // The Expansion Interface is deliberately untouched. On that board `/SYSRES`
+        // reaches exactly two places — the FD1771's `/MR` and the internal expansion
+        // connector — and neither the drive-motor one-shot (`Z33B`, whose `/Clr` is
+        // tied high), nor the drive-select latch it clears, nor the timer flip-flops
+        // (`Z26A`/`Z26B`, whose resets are tied high too) has a reset line at all. So
+        // the motors keep turning through a reset, and a pending timer interrupt
+        // survives it.
         self.inputs.clear();
         self.arm_rtc();
     }

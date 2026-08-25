@@ -133,13 +133,53 @@ pub struct Ei {
     /// that sheet is connected to `/37E0_WRITE` at all — so this is cleared by
     /// *reading* the latch, not by writing it.
     pub timer_intrq: bool,
-    /// The 74LS175 drive-select latch, bits 0–3.
-    pub drive_select: u8,
+    /// What `Z47` (74LS175) last latched from `D0`–`D3`.
+    ///
+    /// Private because it is only half the answer: the one-shot's falling edge is
+    /// wired to `Z47`'s `/Mr`, so the latch clears itself when the motor stops. Ask
+    /// [`drive_select`](Self::drive_select), which accounts for that.
+    latched_select: u8,
     /// Cassette unit 1 or 2, from `37E4` bit 0.
     pub cassette_unit: u8,
-    /// The Z29 one-shot keeps the drive motor running for ~3 s after any `37E0`
-    /// write; this is the cycle it would stop.
-    pub motor_until: u64,
+    /// The cycle at which `Z33B`'s pulse ends.
+    ///
+    /// Evaluated lazily rather than scheduled, for the same reason the cassette input
+    /// is: it is a deadline compare, so nothing has to be woken up to notice it.
+    oneshot_until: u64,
+}
+
+impl Ei {
+    /// `Z33B`'s output, which drives `MOTOR_ON` on `J5` through `Z41B`.
+    ///
+    /// Every write to `37E0` retriggers it, which is why a disk system writes the
+    /// drive-select latch before each operation rather than once at the start.
+    #[inline]
+    pub fn motor_on(&self, cycle: u64) -> bool {
+        cycle < self.oneshot_until
+    }
+
+    /// `Z47`'s outputs — which drives are selected right now.
+    ///
+    /// Zero once the one-shot has expired, because its falling edge is `Z47`'s `/Mr`.
+    #[inline]
+    pub fn drive_select(&self, cycle: u64) -> u8 {
+        if self.motor_on(cycle) {
+            self.latched_select
+        } else {
+            0
+        }
+    }
+
+    /// `Z46A` (74LS20) NANDs the four inverted latch outputs, so "any drive selected"
+    /// is what reaches the FD1771's `READY` and `HLT`.
+    ///
+    /// The 34-pin Shugart bus has no ready line, so the board synthesises one from the
+    /// latch. A controller asked to do anything with no drive selected — or more than
+    /// 2.97 s after the last `37E0` write — reports NOT READY.
+    #[inline]
+    pub fn ready(&self, cycle: u64) -> bool {
+        self.drive_select(cycle) != 0
+    }
 }
 
 /// Everything the CPU can reach.
@@ -399,12 +439,20 @@ impl Hardware {
             EI_IRQ => {
                 let cycle = self.cycle;
                 let ei = self.ei.as_mut().unwrap();
-                // `Z47` (74LS175) latches the low four bits. The write also retriggers
-                // the drive-motor one-shot — but it does *not* acknowledge anything;
-                // that is `/37E0_READ`'s job.
-                ei.drive_select = value & 0x0F;
-                ei.motor_until = cycle + 3 * crate::CPU_HZ as u64;
-                self.push_event(MachineEvent::DiskSelect(value & 0x0F));
+                // `Z47` (74LS175) latches the low four bits, and the same strobe
+                // retriggers `Z33B`. The write does *not* acknowledge anything; that is
+                // `/37E0_READ`'s job.
+                let select = value & 0x0F;
+                let changed = ei.drive_select(cycle) != select;
+                ei.latched_select = select;
+                ei.oneshot_until = cycle + crate::CYCLES_PER_MOTOR_ONESHOT;
+                // On change only. A disk system writes this latch on every operation
+                // and again just to keep the motor turning, and an unconditional event
+                // would evict everything else from the 4096-entry ring within a second
+                // of a `DIR`.
+                if changed {
+                    self.push_event(MachineEvent::DiskSelect(select));
+                }
             }
             EI_CASSETTE => {
                 let unit = value & 1;
@@ -646,12 +694,100 @@ mod tests {
         }
         // Writing the group latches drive select, and acknowledges nothing.
         h.write(0x37E2, 0x01);
-        assert_eq!(h.ei.as_ref().unwrap().drive_select, 1);
+        assert_eq!(h.ei.as_ref().unwrap().drive_select(h.cycle), 1);
         assert!(
             h.irq_asserted(),
             "a write to 37E0 must not acknowledge the timer — sheet 7 has nothing \
              connected to /37E0_WRITE"
         );
+    }
+
+    /// `Z33B`: 0.45 x 200k x 33uF. The emulator used to assume a round three seconds
+    /// and, more to the point, never looked at the answer.
+    #[test]
+    fn the_drive_motor_runs_for_two_point_nine_seven_seconds() {
+        let mut h = hw(MachineConfig::ei_48k());
+        h.write(0x37E0, 0x01);
+        let started = h.cycle;
+        let ei = h.ei.as_ref().unwrap();
+
+        assert!(ei.motor_on(started));
+        assert!(ei.motor_on(started + crate::CYCLES_PER_MOTOR_ONESHOT - 1));
+        assert!(!ei.motor_on(started + crate::CYCLES_PER_MOTOR_ONESHOT));
+
+        // 0.45 x 200_000 x 33e-6 = 2.97 s. In T-states that is 5,269,017.6, and the
+        // constant truncates, so the pulse is 2.96999 s rather than 2.97 exactly.
+        assert_eq!(crate::CYCLES_PER_MOTOR_ONESHOT, 5_269_017);
+        let us = crate::CYCLES_PER_MOTOR_ONESHOT * 1_000_000 / crate::CPU_HZ as u64;
+        assert_eq!(us, 2_969_999, "the pulse is 2.97 s to within a microsecond");
+    }
+
+    /// The one-shot's falling edge is `Z47`'s `/Mr`, so it does not merely stop the
+    /// motor — it deselects every drive, and `Z46A` drops `READY` with it.
+    #[test]
+    fn the_one_shot_clears_the_drive_select_latch_when_it_expires() {
+        let mut h = hw(MachineConfig::ei_48k());
+        h.write(0x37E0, 0x02);
+        let started = h.cycle;
+        let ei = h.ei.as_ref().unwrap();
+
+        assert_eq!(ei.drive_select(started), 0x02);
+        assert!(ei.ready(started), "a selected drive is a ready drive");
+
+        let after = started + crate::CYCLES_PER_MOTOR_ONESHOT;
+        assert_eq!(ei.drive_select(after), 0, "the latch was not cleared");
+        assert!(!ei.ready(after), "READY outlived the drive select");
+    }
+
+    /// Which is why a disk system rewrites the latch before every operation.
+    #[test]
+    fn a_second_write_retriggers_the_one_shot() {
+        let mut h = hw(MachineConfig::ei_48k());
+        h.write(0x37E0, 0x01);
+        let first = h.cycle;
+
+        h.cycle = first + crate::CYCLES_PER_MOTOR_ONESHOT / 2;
+        h.write(0x37E0, 0x01);
+
+        // The original deadline has passed and the motor is still turning.
+        let past_first = first + crate::CYCLES_PER_MOTOR_ONESHOT;
+        assert!(
+            h.ei.as_ref().unwrap().motor_on(past_first),
+            "the write did not retrigger the one-shot"
+        );
+    }
+
+    /// Deselecting every drive still retriggers the one-shot — the strobe is what
+    /// fires `Z33B`, not the value — so the motor turns with nothing selected and
+    /// `Z46A` reports NOT READY.
+    #[test]
+    fn deselecting_every_drive_leaves_the_motor_turning_but_not_ready() {
+        let mut h = hw(MachineConfig::ei_48k());
+        h.write(0x37E0, 0x00);
+        let now = h.cycle;
+        let ei = h.ei.as_ref().unwrap();
+        assert!(ei.motor_on(now));
+        assert_eq!(ei.drive_select(now), 0);
+        assert!(!ei.ready(now));
+    }
+
+    /// A disk system writes this latch constantly, including purely to keep the motor
+    /// turning. Unconditional events would evict everything else from the ring.
+    #[test]
+    fn selecting_the_same_drive_again_is_not_an_event() {
+        let mut h = hw(MachineConfig::ei_48k());
+        h.write(0x37E0, 0x01);
+        h.write(0x37E0, 0x01);
+        h.write(0x37E0, 0x02);
+        let selects: Vec<_> = h
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                MachineEvent::DiskSelect(n) => Some(*n),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(selects, vec![1, 2]);
     }
 
     /// `A4` reaches nothing on the Expansion Interface, so the 16-byte block the
@@ -667,7 +803,7 @@ mod tests {
         // And the mirror is writable too: this must reach the drive-select latch, not
         // fall through to the floppy group.
         h.write(0x37F1, 0x04);
-        assert_eq!(h.ei.as_ref().unwrap().drive_select, 4);
+        assert_eq!(h.ei.as_ref().unwrap().drive_select(h.cycle), 4);
     }
 
     /// Sheet 1: only `Z49E` and `Z49F` drive the bus during a `37E0` read, onto `D7`

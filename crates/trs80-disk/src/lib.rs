@@ -24,10 +24,11 @@
 //!
 //! # Geometry is measured, not assumed
 //!
-//! Where this crate needs to know what a track looks like, the numbers were read off
-//! real disks — a TRSDOS 2.3 single-density image and a TRSDOS 2.7 double-density one —
-//! rather than taken from the IBM specifications, for the same reason the cassette
-//! module measures pulse geometry off the ROM's own write routine.
+//! The gap sizes in [`geometry`] were read off real disks — a TRSDOS 2.3 single-density
+//! image and a TRSDOS 2.7 double-density one — rather than taken from the IBM
+//! specifications, for the same reason the cassette module measures pulse geometry off
+//! the ROM's own write routine. See [`geometry`] for the numbers and where they came
+//! from.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -37,10 +38,12 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+pub mod geometry;
 pub mod track;
 
 use serde::{Deserialize, Serialize};
 
+pub use geometry::Layout;
 pub use track::{crc16, Idam, Track};
 
 use alloc::vec::Vec;

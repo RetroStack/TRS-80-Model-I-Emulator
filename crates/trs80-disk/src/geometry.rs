@@ -1,0 +1,304 @@
+//! Standard track layouts, and how to synthesise one.
+//!
+//! # The numbers are measured
+//!
+//! Every gap size below was read off a real disk rather than taken from the IBM
+//! specifications, for the same reason `trs80-tape` measures its pulse geometry off the
+//! ROM's own write routine: the specifications describe a family of layouts and the
+//! disks describe the one TRSDOS actually writes.
+//!
+//! Single density comes from a TRSDOS 2.3 image, track 0:
+//!
+//! ```text
+//! 20 x FF | FE trk sd sec sz crc crc | 11 x FF  6 x 00 | FB | 256 data | crc crc | 13 x FF  6 x 00
+//! \--gap1-/ \--------- ID field -----/ \------ gap2 ---/       \-- data field --/  \----- gap3 ----/
+//! ```
+//!
+//! and double density from a TRSDOS 2.7 image, track 1:
+//!
+//! ```text
+//! 32 x 4E  8 x 00  3 x A1 | FE ... crc | 22 x 4E  12 x 00  3 x A1 | FB | 256 data | crc | FF  24 x 4E ...
+//! ```
+//!
+//! Sector pitch works out at 302 bytes in FM and 338 in MFM, which is what makes ten
+//! and eighteen sectors respectively fit a revolution.
+
+use crate::track::{A1, IDAM};
+use crate::{Dam, Density, SectorId, Track};
+use alloc::vec;
+use alloc::vec::Vec;
+
+/// Post-index gap, before the first ID address mark.
+const GAP1_FM: usize = 20;
+const GAP1_MFM_4E: usize = 32;
+const GAP1_MFM_ZEROS: usize = 8;
+
+/// Gap 2, between an ID field's CRC and its data address mark.
+const GAP2_FM_FF: usize = 11;
+const GAP2_FM_ZEROS: usize = 6;
+const GAP2_MFM_4E: usize = 22;
+const GAP2_MFM_ZEROS: usize = 12;
+
+/// Gap 3, between a data field's CRC and the next ID address mark.
+const GAP3_FM_FF: usize = 13;
+const GAP3_FM_ZEROS: usize = 6;
+const GAP3_MFM_FF: usize = 1;
+const GAP3_MFM_4E: usize = 24;
+const GAP3_MFM_ZEROS: usize = 7;
+
+/// The MFM gap filler. FM gaps are filled with `FF`.
+const FILL_MFM: u8 = 0x4E;
+const FILL_FM: u8 = 0xFF;
+
+/// How a whole disk is laid out.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Layout {
+    pub tracks: u8,
+    pub sides: u8,
+    pub sectors: u8,
+    /// TRSDOS 2.3 numbers its single-density sectors from 0; its double-density ones
+    /// from 1. The controller only ever matches what is in the ID field, so this is a
+    /// property of the format rather than of the hardware.
+    pub first_sector: u8,
+    pub size_code: u8,
+    pub density: Density,
+    /// How far apart consecutively numbered sectors are placed. A real TRSDOS 2.3 disk
+    /// lays track 0 out as 0, 5, 1, 6, 2, ... — an interleave of 2.
+    pub interleave: u8,
+}
+
+impl Layout {
+    /// The 35-track single-density disk a Model I formats by default: ten 256-byte
+    /// sectors a track, numbered from zero.
+    pub const TRSDOS_SD: Layout = Layout {
+        tracks: 35,
+        sides: 1,
+        sectors: 10,
+        first_sector: 0,
+        size_code: 1,
+        density: Density::Single,
+        interleave: 2,
+    };
+
+    /// What a doubler formats: eighteen sectors a track, numbered from one.
+    pub const TRSDOS_DD: Layout = Layout {
+        tracks: 35,
+        sides: 1,
+        sectors: 18,
+        first_sector: 1,
+        size_code: 1,
+        density: Density::Double,
+        interleave: 3,
+    };
+
+    pub const fn sector_len(&self) -> usize {
+        128usize << (self.size_code & 3)
+    }
+
+    /// The sector numbers in the order they are written round the track.
+    pub fn order(&self) -> Vec<u8> {
+        let n = self.sectors as usize;
+        let mut out = vec![u8::MAX; n];
+        let mut slot = 0usize;
+        for i in 0..n {
+            while out[slot] != u8::MAX {
+                slot = (slot + 1) % n;
+            }
+            out[slot] = self.first_sector + i as u8;
+            slot = (slot + self.interleave.max(1) as usize) % n;
+        }
+        out
+    }
+}
+
+/// Bytes one revolution holds at this density.
+pub const fn track_capacity(density: Density) -> usize {
+    density.bytes_per_revolution()
+}
+
+/// Write out a track: gaps, address marks, ID fields, CRCs and blank data fields.
+///
+/// `capacity` is the revolution length in bytes; anything left over after the sectors
+/// becomes trailing gap, which is where a real drive's speed variation is absorbed.
+pub fn format_track(density: Density, capacity: usize, sectors: &[(SectorId, Dam)]) -> Track {
+    let fill = match density {
+        Density::Single => FILL_FM,
+        Density::Double => FILL_MFM,
+    };
+    let mut bytes: Vec<u8> = Vec::with_capacity(capacity);
+    let mut idams = Vec::with_capacity(sectors.len());
+
+    match density {
+        Density::Single => bytes.extend(core::iter::repeat_n(FILL_FM, GAP1_FM)),
+        Density::Double => {
+            bytes.extend(core::iter::repeat_n(FILL_MFM, GAP1_MFM_4E));
+            bytes.extend(core::iter::repeat_n(0x00, GAP1_MFM_ZEROS));
+            bytes.extend(core::iter::repeat_n(A1, 3));
+        }
+    }
+
+    for (i, (id, dam)) in sectors.iter().enumerate() {
+        idams.push(crate::Idam {
+            offset: bytes.len() as u16,
+            density,
+        });
+
+        // ID field, and the CRC over the run the controller checksums.
+        let field = [IDAM, id.track, id.side, id.sector, id.size_code];
+        bytes.extend_from_slice(&field);
+        let crc = match density {
+            Density::Single => crate::crc16(&field),
+            Density::Double => {
+                let mut buf = [0u8; 8];
+                buf[..3].copy_from_slice(&[A1, A1, A1]);
+                buf[3..].copy_from_slice(&field);
+                crate::crc16(&buf)
+            }
+        };
+        bytes.extend_from_slice(&crc.to_be_bytes());
+
+        // Gap 2, ending in the sync the data address mark needs.
+        match density {
+            Density::Single => {
+                bytes.extend(core::iter::repeat_n(FILL_FM, GAP2_FM_FF));
+                bytes.extend(core::iter::repeat_n(0x00, GAP2_FM_ZEROS));
+            }
+            Density::Double => {
+                bytes.extend(core::iter::repeat_n(FILL_MFM, GAP2_MFM_4E));
+                bytes.extend(core::iter::repeat_n(0x00, GAP2_MFM_ZEROS));
+                bytes.extend(core::iter::repeat_n(A1, 3));
+            }
+        }
+
+        // Data field: the mark, blank data, and its CRC.
+        let dam_at = bytes.len();
+        bytes.push(dam.byte());
+        let len = id.len();
+        bytes.extend(core::iter::repeat_n(0x00, len));
+        let data_crc = {
+            let run = &bytes[dam_at..dam_at + 1 + len];
+            match density {
+                Density::Single => crate::crc16(run),
+                Density::Double => {
+                    let mut buf = Vec::with_capacity(3 + run.len());
+                    buf.extend_from_slice(&[A1, A1, A1]);
+                    buf.extend_from_slice(run);
+                    crate::crc16(&buf)
+                }
+            }
+        };
+        bytes.extend_from_slice(&data_crc.to_be_bytes());
+
+        // Gap 3, except after the last sector where the rest of the revolution is gap.
+        if i + 1 < sectors.len() {
+            match density {
+                Density::Single => {
+                    bytes.extend(core::iter::repeat_n(FILL_FM, GAP3_FM_FF));
+                    bytes.extend(core::iter::repeat_n(0x00, GAP3_FM_ZEROS));
+                }
+                Density::Double => {
+                    bytes.extend(core::iter::repeat_n(FILL_FM, GAP3_MFM_FF));
+                    bytes.extend(core::iter::repeat_n(FILL_MFM, GAP3_MFM_4E));
+                    bytes.extend(core::iter::repeat_n(0x00, GAP3_MFM_ZEROS));
+                    bytes.extend(core::iter::repeat_n(A1, 3));
+                }
+            }
+        }
+    }
+
+    if bytes.len() < capacity {
+        bytes.resize(capacity, fill);
+    }
+    Track::new(bytes, idams)
+}
+
+/// A blank formatted track for one position of a layout.
+pub fn blank_track(layout: &Layout, track: u8, side: u8) -> Track {
+    let dam = if track == 17 && layout.density == Density::Single {
+        // A TRSDOS 2.3 directory track. Verified on a real image: every sector of track
+        // 17 carries FA and every other track carries FB.
+        Dam::Fa
+    } else {
+        Dam::Fb
+    };
+    let sectors: Vec<_> = layout
+        .order()
+        .into_iter()
+        .map(|sector| {
+            (
+                SectorId {
+                    track,
+                    side,
+                    sector,
+                    size_code: layout.size_code,
+                },
+                dam,
+            )
+        })
+        .collect();
+    format_track(layout.density, track_capacity(layout.density), &sectors)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The pitch a real TRSDOS 2.3 disk uses between address marks. If the gaps drift,
+    /// this is what notices.
+    #[test]
+    fn single_density_matches_the_measured_trsdos_geometry() {
+        let t = blank_track(&Layout::TRSDOS_SD, 0, 0);
+        assert_eq!(t.idams[0].offset, 20, "gap 1 is 20 bytes of FF");
+        assert_eq!(
+            t.idams[1].offset - t.idams[0].offset,
+            302,
+            "sector pitch on a real disk is 302 bytes"
+        );
+        let f = t.sector_at(0).unwrap();
+        assert_eq!(
+            f.dam.unwrap().0 - t.idams[0].offset,
+            24,
+            "the data mark sits 24 bytes after the FE"
+        );
+        assert_eq!(t.len(), 3125);
+    }
+
+    #[test]
+    fn double_density_matches_the_measured_trsdos_geometry() {
+        let t = blank_track(&Layout::TRSDOS_DD, 1, 0);
+        assert_eq!(t.idams[0].offset, 43, "gap 1 is 43 bytes");
+        assert_eq!(t.idams[1].offset - t.idams[0].offset, 338);
+        assert_eq!(t.len(), 6250);
+    }
+
+    /// Ten sectors at interleave 2 gives the 0, 5, 1, 6, 2, ... order a real disk has.
+    #[test]
+    fn the_interleave_matches_a_real_disk() {
+        assert_eq!(
+            Layout::TRSDOS_SD.order(),
+            alloc::vec![0, 5, 1, 6, 2, 7, 3, 8, 4, 9]
+        );
+    }
+
+    #[test]
+    fn every_sector_of_a_blank_track_checks_out() {
+        for layout in [Layout::TRSDOS_SD, Layout::TRSDOS_DD] {
+            let t = blank_track(&layout, 3, 0);
+            assert_eq!(t.idams.len(), layout.sectors as usize);
+            for i in 0..t.idams.len() {
+                let f = t.sector_at(i).expect("sector present");
+                assert!(!f.id_crc_error, "{layout:?} sector {i} ID CRC");
+                assert!(!t.data_crc_error(&f), "{layout:?} sector {i} data CRC");
+            }
+        }
+    }
+
+    /// Track 17 is the TRSDOS directory, and its data marks say so.
+    #[test]
+    fn the_directory_track_is_marked_with_fa() {
+        let t = blank_track(&Layout::TRSDOS_SD, 17, 0);
+        assert_eq!(t.sector_at(0).unwrap().dam.unwrap().1, Dam::Fa);
+        let t = blank_track(&Layout::TRSDOS_SD, 16, 0);
+        assert_eq!(t.sector_at(0).unwrap().dam.unwrap().1, Dam::Fb);
+    }
+}

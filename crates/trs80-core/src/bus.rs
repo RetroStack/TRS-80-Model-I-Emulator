@@ -27,6 +27,7 @@
 
 use crate::cassette::Cassette;
 use crate::config::{CharGenJumper, MachineConfig, PrinterConfig, RamFill, Roms};
+use crate::disk::Fdc;
 use crate::keyboard::{Keyboard, KEYBOARD_BASE, KEYBOARD_END};
 use crate::video::{Video, VRAM_BASE, VRAM_LEN};
 use alloc::collections::VecDeque;
@@ -46,6 +47,7 @@ pub const RAM_BASE: u16 = 0x4000;
 const EI_IRQ: u8 = 0x00;
 const EI_CASSETTE: u8 = 0x04;
 const EI_PRINTER: u8 = 0x08;
+const EI_DISK: u8 = 0x0C;
 
 /// What an undriven bus reads as.
 pub const FLOATING: u8 = 0xFF;
@@ -193,6 +195,8 @@ pub struct Hardware {
     pub keyboard: Keyboard,
     pub cassette: Cassette,
     pub ei: Option<Ei>,
+    /// The FD1771 behind `37EC`, when a controller card is fitted.
+    pub fdc: Option<Fdc>,
     /// The write-only port `FF` latch. The ROM keeps its own shadow at `403D`
     /// because the hardware cannot be read back.
     pub port_ff: u8,
@@ -289,6 +293,10 @@ impl Hardware {
             keyboard: Keyboard::new(),
             cassette: Cassette::default(),
             ei: cfg.ei.map(|_| Ei::default()),
+            fdc: cfg
+                .ei
+                .filter(|e| e.disk.fitted)
+                .map(|e| Fdc::new(e.disk.drives)),
             port_ff: 0,
             events: VecDeque::new(),
             watch_hit: None,
@@ -379,16 +387,33 @@ impl Hardware {
     /// value and the side effect are different questions: the debugger asks the first
     /// without wanting the second.
     fn ei_read_acknowledging(&mut self, addr: u16) -> u8 {
-        let value = self.ei_read(addr);
-        if Self::ei_group(addr) == EI_IRQ {
-            // `/37E0_READ` is `Z26B`'s clock and its `D` is grounded, so the rising
-            // edge at the end of the read clears the request. A *write* does not:
-            // sheet 7 has nothing connected to `/37E0_WRITE` at all.
-            if let Some(ei) = &mut self.ei {
-                ei.timer_intrq = false;
+        match Self::ei_group(addr) {
+            EI_IRQ => {
+                let value = self.ei_read(addr);
+                // `/37E0_READ` is `Z26B`'s clock and its `D` is grounded, so the rising
+                // edge at the end of the read clears the request. A *write* does not:
+                // sheet 7 has nothing connected to `/37E0_WRITE` at all.
+                if let Some(ei) = &mut self.ei {
+                    ei.timer_intrq = false;
+                }
+                value
             }
+            // The FD1771's own registers: reading the status clears `INTRQ` and reading
+            // the data register takes a byte off the surface.
+            EI_DISK if self.fdc.is_some() => {
+                let (reg, cycle, select) = self.fdc_access(addr);
+                self.fdc.as_mut().unwrap().read(reg, cycle, select)
+            }
+            _ => self.ei_read(addr),
         }
-        value
+    }
+
+    /// The three things every FD1771 register access needs: which register, when, and
+    /// which drives `Z47` currently has selected.
+    fn fdc_access(&self, addr: u16) -> (u8, u64, u8) {
+        let cycle = self.cycle;
+        let select = self.ei.as_ref().map_or(0, |ei| ei.drive_select(cycle));
+        ((addr & 3) as u8, cycle, select)
     }
 
     /// Which of the four latch groups an address falls in.
@@ -412,6 +437,12 @@ impl Hardware {
                 if ei.timer_intrq {
                     v |= irq_status::TIMER;
                 }
+                // `Z49F` is a buffer, not a latch: it reports the FD1771's `INTRQ` pin
+                // as it stands right now, so nothing here can clear it. Only a read of
+                // the controller's own status register does.
+                if self.fdc.as_ref().is_some_and(|f| f.intrq(self.cycle)) {
+                    v |= irq_status::FLOPPY;
+                }
                 v
             }
             // `Z39` pin 6 goes nowhere: the cassette-select group has no read strobe.
@@ -425,9 +456,16 @@ impl Hardware {
                 PrinterConfig::Capture => 0x3F,
                 PrinterConfig::Off => FLOATING,
             },
-            // 37EC-37EF: the FD1771 registers. No controller fitted yet, so the bus
-            // floats and the ROM correctly concludes there is no disk.
-            _ => FLOATING,
+            // 37EC-37EF: the FD1771 registers, looked at without disturbing them.
+            // With no controller card the bus floats and the ROM's probe correctly
+            // concludes there is no disk.
+            _ => match &self.fdc {
+                Some(fdc) => {
+                    let (reg, cycle, select) = self.fdc_access(addr);
+                    fdc.peek(reg, cycle, select)
+                }
+                None => FLOATING,
+            },
         }
     }
 
@@ -464,6 +502,10 @@ impl Hardware {
             EI_PRINTER if self.cfg.printer == PrinterConfig::Capture => {
                 self.push_event(MachineEvent::PrinterByte(value));
             }
+            EI_DISK if self.fdc.is_some() => {
+                let (reg, cycle, select) = self.fdc_access(addr);
+                self.fdc.as_mut().unwrap().write(reg, value, cycle, select);
+            }
             _ => {}
         }
     }
@@ -477,6 +519,18 @@ impl Hardware {
     #[inline]
     pub fn irq_asserted(&self) -> bool {
         self.ei.as_ref().is_some_and(|ei| ei.timer_intrq)
+            || self.fdc.as_ref().is_some_and(|f| f.intrq(self.cycle))
+    }
+
+    /// When the controller next changes something the CPU could notice, for the run
+    /// loop to bound its slice on.
+    ///
+    /// Only `INTRQ` needs this. Everything else the FD1771 exposes is computed at the
+    /// moment it is read, so a machine that is polling sees it without being woken; a
+    /// machine sitting in a `HALT` waiting for the interrupt would not.
+    #[inline]
+    pub fn fdc_wake(&self) -> u64 {
+        self.fdc.as_ref().map_or(u64::MAX, Fdc::next_wake)
     }
 
     /// The 40 Hz tick sets `Z26B`.
@@ -635,6 +689,85 @@ fn fill_ram(ram: &mut [u8], fill: RamFill) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The FD1771's four registers, and the mirror `A4` being undecoded produces.
+    #[test]
+    fn the_controller_answers_where_the_decode_says_it_does() {
+        let mut h = hw(MachineConfig::ei_48k_disk());
+        // No drive selected: Z46A holds READY low and the chip says NOT READY. That is
+        // also what the ROM's probe at 0696 needs to see — INC A / CP 02 wants a value
+        // that is neither 00 nor FF.
+        assert_eq!(h.peek(0x37EC), 0x80);
+        assert_eq!(h.peek(0x37FC), 0x80, "A4 reaches nothing, so 37FC mirrors 37EC");
+
+        // The track, sector and data registers are the other three addresses.
+        h.poke(0x37ED, 12);
+        h.poke(0x37EE, 34);
+        assert_eq!(h.peek(0x37ED), 12);
+        assert_eq!(h.peek(0x37EE), 34);
+        assert_eq!(h.peek(0x37FE), 34, "and they mirror too");
+    }
+
+    #[test]
+    fn without_a_controller_the_disk_registers_float() {
+        let h = hw(MachineConfig::ei_48k());
+        assert_eq!(h.peek(0x37EC), FLOATING);
+        assert_eq!(h.peek(0x37EF), FLOATING);
+    }
+
+    /// `Z47` is what tells the controller a drive is there; the one-shot is what takes
+    /// it away again.
+    #[test]
+    fn selecting_a_drive_makes_the_controller_ready() {
+        let mut h = hw(MachineConfig::ei_48k_disk());
+        h.poke(0x37E0, 0x01);
+        assert_eq!(h.peek(0x37EC) & 0x80, 0, "a selected drive is a ready drive");
+        h.cycle = crate::CYCLES_PER_MOTOR_ONESHOT;
+        assert_eq!(
+            h.peek(0x37EC) & 0x80,
+            0x80,
+            "the one-shot expired, Z47 cleared, and READY went with it"
+        );
+    }
+
+    /// Sheet 1: `Z49E` puts the timer on `D7` and `Z49F` puts the FD1771 on `D6`.
+    #[test]
+    fn both_interrupt_sources_show_in_the_latch_and_on_the_int_line() {
+        let mut h = hw(MachineConfig::ei_48k_disk());
+        assert_eq!(h.peek(0x37E0), irq_status::UNDRIVEN);
+        assert!(!h.irq_asserted());
+
+        // Ask the controller for a Restore and let it finish.
+        h.poke(0x37E0, 0x01);
+        h.poke(0x37EC, 0x03);
+        h.cycle = 1_000;
+        assert_eq!(h.peek(0x37E0) & irq_status::FLOPPY, irq_status::FLOPPY);
+        assert!(h.irq_asserted(), "Z34E pulls /INT low for the floppy too");
+
+        // And the timer arrives on the other bit.
+        h.ei.as_mut().unwrap().timer_intrq = true;
+        assert_eq!(
+            h.peek(0x37E0),
+            irq_status::UNDRIVEN | irq_status::TIMER | irq_status::FLOPPY
+        );
+
+        // Reading 37E0 acknowledges the timer and nothing else: Z49F is a buffer, and
+        // only the controller's own status register can drop INTRQ.
+        h.read_bus(0x37E0);
+        assert_eq!(h.peek(0x37E0), irq_status::UNDRIVEN | irq_status::FLOPPY);
+        h.read_bus(0x37EC);
+        assert_eq!(h.peek(0x37E0), irq_status::UNDRIVEN);
+        assert!(!h.irq_asserted());
+    }
+
+    /// A machine with a controller can be interrupted even with the clock switched off.
+    #[test]
+    fn a_disk_machine_has_interrupts_without_the_clock() {
+        let mut cfg = MachineConfig::ei_48k_disk();
+        cfg.ei.as_mut().unwrap().rtc = false;
+        assert!(cfg.has_interrupts());
+        assert!(cfg.validate().is_ok());
+    }
     use crate::config::{EiConfig, RamSize, VideoConfig, CHAR_ROM_LEN};
     use crate::test_support::test_roms;
 

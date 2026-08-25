@@ -239,13 +239,15 @@ impl Machine {
         // The relay opens and the latch clears. Tapes stay in their decks, as they
         // would on a real machine, but stop moving.
         self.hw.cassette.reset(self.cpu.cycles);
-        // The Expansion Interface is deliberately untouched. On that board `/SYSRES`
-        // reaches exactly two places — the FD1771's `/MR` and the internal expansion
-        // connector — and neither the drive-motor one-shot (`Z33B`, whose `/Clr` is
-        // tied high), nor the drive-select latch it clears, nor the timer flip-flops
-        // (`Z26A`/`Z26B`, whose resets are tied high too) has a reset line at all. So
-        // the motors keep turning through a reset, and a pending timer interrupt
-        // survives it.
+        // On the Expansion Interface `/SYSRES` reaches exactly two places — the
+        // FD1771's `/MR` and the internal expansion connector. So the controller
+        // resets and restores its head, while the drive-motor one-shot (`Z33B`, whose
+        // `/Clr` is tied high), the drive-select latch it clears, and the timer
+        // flip-flops (`Z26A`/`Z26B`, resets tied high too) are all untouched: the
+        // motors keep turning through a reset and a pending timer interrupt survives it.
+        if let Some(fdc) = &mut self.hw.fdc {
+            fdc.reset();
+        }
         self.inputs.clear();
         self.arm_rtc();
     }
@@ -441,6 +443,7 @@ impl Machine {
             let boundary = deadline
                 .min(self.next_input_cycle())
                 .min(self.sched.rtc_at)
+                .min(self.hw.fdc_wake())
                 .min(self.cpu.cycles + SLICE);
 
             while self.cpu.cycles < boundary {

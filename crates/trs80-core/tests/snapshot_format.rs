@@ -23,9 +23,9 @@ use trs80_core::machine::SNAPSHOT_VERSION;
 use trs80_core::{Machine, MachineConfig, Roms};
 
 /// Byte length of the canonical snapshot below.
-const GOLDEN_LEN: usize = 17_617;
+const GOLDEN_LEN: usize = 17_618;
 /// FNV-1a of the canonical snapshot below.
-const GOLDEN_HASH: u64 = 0xED8A_5439_46E4_57F8;
+const GOLDEN_HASH: u64 = 0xBD4D_470D_4C6D_C170;
 
 fn fnv1a(bytes: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;

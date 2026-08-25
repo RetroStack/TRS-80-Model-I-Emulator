@@ -102,6 +102,23 @@ struct Regs {
     stepped_in: bool,
 }
 
+impl Regs {
+    /// How the chip comes up. Taking `/MR` low and back high makes a WD controller
+    /// execute a Restore, so its very first status read is a Type I one — which is
+    /// what the ROM's probe at `0696` is looking at.
+    const fn restored() -> Regs {
+        Regs {
+            command: 0,
+            track: 0,
+            sector: 0,
+            data: 0,
+            status: 0,
+            type1: true,
+            stepped_in: false,
+        }
+    }
+}
+
 /// The controller.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Fdc {
@@ -121,7 +138,7 @@ pub struct Fdc {
 impl Fdc {
     pub fn new(specs: [DriveSpec; 4]) -> Fdc {
         Fdc {
-            chips: [Regs::default(); 2],
+            chips: [Regs::restored(); 2],
             active: Controller::Fd1771,
             side: 0,
             busy_until: 0,
@@ -165,7 +182,7 @@ impl Fdc {
 
     /// `/MR` from `/SYSRES`. The chip resets and restores the head.
     pub fn reset(&mut self) {
-        self.chips = [Regs::default(); 2];
+        self.chips = [Regs::restored(); 2];
         self.active = Controller::Fd1771;
         self.side = 0;
         self.busy_until = 0;

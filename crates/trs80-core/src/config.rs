@@ -5,6 +5,7 @@
 //! concern, not a property of the machine — see the note on [`crate::CPU_HZ`].
 
 use alloc::vec::Vec;
+use crate::disk::DriveSpec;
 use serde::{Deserialize, Serialize};
 
 /// Installed RAM. All configurations start at `0x4000`.
@@ -62,10 +63,44 @@ impl RamSize {
 pub struct DiskConfig {
     /// Whether the controller card is fitted at all.
     pub fitted: bool,
+    /// Which double-density adapter, if any, sits between the FD1771 and `J5`.
+    pub doubler: Doubler,
+    /// The four drives `Z47`'s select lines can reach.
+    pub drives: [DriveSpec; 4],
 }
 
 impl DiskConfig {
-    pub const NONE: DiskConfig = DiskConfig { fitted: false };
+    pub const NONE: DiskConfig = DiskConfig {
+        fitted: false,
+        doubler: Doubler::None,
+        drives: [DriveSpec::NONE; 4],
+    };
+
+    /// A controller with two drives, which is what a Model I disk system usually was.
+    pub const TWO_DRIVES: DiskConfig = DiskConfig {
+        fitted: true,
+        doubler: Doubler::None,
+        drives: [
+            DriveSpec::FITTED,
+            DriveSpec::FITTED,
+            DriveSpec::NONE,
+            DriveSpec::NONE,
+        ],
+    };
+}
+
+/// The double-density adapters, which are add-on boards rather than options on the
+/// Expansion Interface: both put an FD1791 beside the FD1771 and multiplex the drive
+/// signals between them. They differ only in how software picks which chip answers.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum Doubler {
+    #[default]
+    None,
+    /// Percom: two commands the FD1771 does not define, written to `37EC`.
+    Percom,
+    /// Radio Shack 26-1143: the top bits of a write to `37EE`, which is otherwise the
+    /// sector register — and is why this one can also reach side 1.
+    RadioShack,
 }
 
 /// Which Expansion Interface features are fitted.
@@ -74,7 +109,7 @@ pub struct EiConfig {
     /// The crystal real-time clock: a 40 Hz heartbeat on the Z80 `INT` line. This is
     /// the machine's *only* interrupt source — a bare keyboard unit has none at all.
     pub rtc: bool,
-    /// The floppy subsystem. Not emulated yet; the address space still decodes.
+    /// The floppy subsystem: the FD1771 at `37EC`, its drives, and any doubler.
     pub disk: DiskConfig,
     /// Centronics parallel printer port at `37E8`. Whether the *card* is fitted —
     /// [`MachineConfig::printer`] decides what the machine does with the bytes, and
@@ -203,6 +238,19 @@ impl MachineConfig {
         }
     }
 
+    /// A disk system. Note that this machine will *hang* at power-on with no disk in
+    /// drive 0, because the ROM's boot loader polls the data register for ever — which
+    /// is exactly what the real one does, and why it is not the default.
+    pub fn ei_48k_disk() -> Self {
+        MachineConfig {
+            ei: Some(EiConfig {
+                disk: DiskConfig::TWO_DRIVES,
+                ..EiConfig::default()
+            }),
+            ..Self::ei_48k()
+        }
+    }
+
     /// Look up one of the named presets, for CLI flags and GUI menus.
     pub fn preset(name: &str) -> Option<Self> {
         Some(match name {
@@ -223,6 +271,17 @@ impl MachineConfig {
                 lowercase_mod: true,
                 ..Self::ei_48k()
             },
+            "ei-48k-disk" => Self::ei_48k_disk(),
+            "ei-48k-doubler" => MachineConfig {
+                ei: Some(EiConfig {
+                    disk: DiskConfig {
+                        doubler: Doubler::Percom,
+                        ..DiskConfig::TWO_DRIVES
+                    },
+                    ..EiConfig::default()
+                }),
+                ..Self::ei_48k()
+            },
             _ => return None,
         })
     }
@@ -234,6 +293,8 @@ impl MachineConfig {
         "ei-32k",
         "ei-48k",
         "ei-48k-lowercase",
+        "ei-48k-disk",
+        "ei-48k-doubler",
     ];
 
     pub fn has_ei(&self) -> bool {
@@ -242,12 +303,10 @@ impl MachineConfig {
 
     /// True when something can pull the Z80 `INT` line.
     ///
-    /// The clock only. A fitted floppy controller would be a second source, but there
-    /// is no FD1771 behind the decode, so nothing can raise an FDC interrupt and
-    /// counting it here reported a machine that could be woken by something that does
-    /// not exist.
+    /// Two open-collector 7416 drivers share it — `Z34F` from the 40 Hz timer and
+    /// `Z34E` from the FD1771's `INTRQ` pin — so either source counts.
     pub fn has_interrupts(&self) -> bool {
-        self.ei.is_some_and(|ei| ei.rtc)
+        self.ei.is_some_and(|ei| ei.rtc || ei.disk.fitted)
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {
@@ -256,6 +315,17 @@ impl MachineConfig {
         }
         if self.printer != PrinterConfig::Off && !self.ei.is_some_and(|e| e.printer_port) {
             return Err(ConfigError::PrinterRequiresEi);
+        }
+        if let Some(disk) = self.ei.map(|e| e.disk) {
+            if disk.doubler != Doubler::None && !disk.fitted {
+                return Err(ConfigError::DoublerRequiresController);
+            }
+            // `J5` has no side-select line. The Percom board does not add one either:
+            // only the Radio Shack doubler can reach side 1, through the spare bits of
+            // a write to the sector register.
+            if disk.drives.iter().any(|d| d.double_sided) && disk.doubler != Doubler::RadioShack {
+                return Err(ConfigError::SideSelectRequiresTandyDoubler);
+            }
         }
         Ok(())
     }
@@ -327,6 +397,8 @@ impl Roms {
 pub enum ConfigError {
     RamRequiresEi(RamSize),
     PrinterRequiresEi,
+    DoublerRequiresController,
+    SideSelectRequiresTandyDoubler,
     SystemRomSize(usize),
     CharRomSize(usize),
     RomASize(usize),
@@ -340,6 +412,15 @@ impl core::fmt::Display for ConfigError {
                 f,
                 "{} RAM requires an Expansion Interface: everything above 0x7FFF is on the EI bus",
                 r.label()
+            ),
+            ConfigError::DoublerRequiresController => write!(
+                f,
+                "a doubler needs a floppy controller to sit beside; set disk.fitted"
+            ),
+            ConfigError::SideSelectRequiresTandyDoubler => write!(
+                f,
+                "J5 has no side-select line: a double-sided drive needs the Radio Shack \
+                 doubler, which carries side select in the spare bits of 37EE"
             ),
             ConfigError::PrinterRequiresEi => {
                 write!(f, "the parallel printer port is part of the Expansion Interface")

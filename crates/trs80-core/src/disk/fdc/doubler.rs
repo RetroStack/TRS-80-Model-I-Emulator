@@ -19,14 +19,29 @@ use crate::config::Doubler;
 pub const PERCOM_1771: u8 = 0xFE;
 pub const PERCOM_1791: u8 = 0xFF;
 
-/// Written to `37EE`. A Model I sector number never exceeds `0x11`, so the channel does
-/// not collide with ordinary use, and one write carries one function.
+/// Written to `37EE`, and decoded from the top three bits only.
+///
+/// A Model I sector number never exceeds `0x12`, so anything from `0x40` up is free to
+/// carry a command: bits 7 and 6 pick the function, bit 5 its value, and bits 4 through
+/// 0 reach nothing. That last part is not a guess — TRSDOS 2.7 on a Radio Shack doubler
+/// selects the FD1791 by writing `0x81`, and a decoder that insisted on `0x80` would
+/// leave it reading double-density tracks with a single-density controller.
 pub const TANDY_SIDE0: u8 = 0x40;
 pub const TANDY_SIDE1: u8 = 0x60;
 pub const TANDY_1791: u8 = 0x80;
 pub const TANDY_1771: u8 = 0xA0;
 pub const TANDY_NO_PRECOMP: u8 = 0xC0;
 pub const TANDY_PRECOMP: u8 = 0xE0;
+
+/// The function a write to the sector register carries, or `None` for a sector number.
+const fn tandy_function(value: u8) -> Option<u8> {
+    match value >> 5 {
+        // 000 and 001 are sector numbers 0x00-0x3F, which is every number a Model I
+        // disk actually uses.
+        0b000 | 0b001 => None,
+        f => Some(f),
+    }
+}
 
 impl Fdc {
     /// A write to the command register that the Percom board takes for itself.
@@ -54,7 +69,8 @@ impl Fdc {
         if self.doubler != Doubler::RadioShack {
             return;
         }
-        match value {
+        let Some(f) = tandy_function(value) else { return };
+        match f << 5 {
             TANDY_SIDE0 => self.set_side(0),
             TANDY_SIDE1 => self.set_side(1),
             TANDY_1791 => self.set_controller(Controller::Fd1791),
@@ -160,11 +176,26 @@ mod tests {
     #[test]
     fn real_sector_numbers_pass_through_untouched() {
         let mut f = fdc_with(Doubler::RadioShack);
-        for s in 0..=0x11u8 {
+        for s in 0..0x40u8 {
             f.write(REG_SECTOR, s, 0, SEL0);
             assert_eq!(f.sector(), s);
             assert_eq!(f.controller(), Controller::Fd1771);
             assert_eq!(f.side(), 0);
         }
+    }
+
+    /// Only the top three bits are decoded. TRSDOS 2.7 writes `81` where the
+    /// documentation says `80`, and a board that insisted on the documented value would
+    /// leave it reading MFM tracks with an FM controller.
+    #[test]
+    fn the_low_bits_of_a_tandy_command_reach_nothing() {
+        let mut f = fdc_with(Doubler::RadioShack);
+        f.write(REG_SECTOR, 0x81, 0, SEL0);
+        assert_eq!(f.controller(), Controller::Fd1791);
+        assert_eq!(f.sector(), 0x81, "and the controller still latched the byte");
+        f.write(REG_SECTOR, 0xBF, 0, SEL0);
+        assert_eq!(f.controller(), Controller::Fd1771);
+        f.write(REG_SECTOR, 0x7E, 0, SEL0);
+        assert_eq!(f.side(), 1);
     }
 }

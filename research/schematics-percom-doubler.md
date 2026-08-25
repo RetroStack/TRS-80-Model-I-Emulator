@@ -85,20 +85,30 @@ Tandy's own kit — catalogue **26-1143**, the *Double-Density Adapter Kit* — 
 problem with a different control channel: writes to the **sector register at `37EE`** with the
 top three bits set carry the command, rather than writes to `37EC`.
 
-| value | meaning |
-|---|---|
-| `0x80` | select the 1791, double density |
-| `0xA0` | select the 1771, single density |
-| `0x40` / `0x60` | side 0 / side 1 |
-| `0xC0` / `0xE0` | precompensation off / on |
+| bits 7:5 | value | meaning |
+|---|---|---|
+| `100` | `0x80` | select the 1791, double density |
+| `101` | `0xA0` | select the 1771, single density |
+| `010` / `011` | `0x40` / `0x60` | side 0 / side 1 |
+| `110` / `111` | `0xC0` / `0xE0` | precompensation off / on |
+| `000` / `001` | `0x00`–`0x3F` | not a command: an ordinary sector number |
 
-Real sector numbers on a Model I disk never exceed `0x11`, so the channel does not collide
+**Only the top three bits are decoded.** Bits 4 through 0 reach nothing, which the
+documented values hide because they are all written as though the low bits mattered. They
+do not, and the difference is observable: TRSDOS 2.7 on a Radio Shack doubler selects the
+FD1791 by writing **`0x81`**, not `0x80`. A decoder that insists on the documented byte
+leaves it reading double-density tracks with a single-density controller, and the disk
+reports `DISK ERROR` before the banner. This was found by booting the real disk.
+
+Real sector numbers on a Model I disk never exceed `0x12`, so the channel does not collide
 with ordinary use, and only one function can be set per write. This is also the **only** way
 to reach side 1: `J5` on the Expansion Interface carries no side-select line, so a
 double-sided drive is unreachable without a Tandy-style doubler.
 
 No drawing of the Tandy board was available; this section is from its service manual and from
-xtrs's `TRSDISK_R1791`/`TRSDISK_R1771` constants, and is marked as such in the code.
+xtrs's `TRSDISK_R1791`/`TRSDISK_R1771` constants, and is marked as such in the code. The
+three-bit decode is not from either — xtrs matches the six values exactly — but from what
+the real disk does.
 
 ## What these drawings settle
 

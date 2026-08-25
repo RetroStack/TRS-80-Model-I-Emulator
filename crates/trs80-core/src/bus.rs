@@ -259,6 +259,25 @@ impl Hardware {
         self.events.push_back(ev);
     }
 
+    /// A read by the CPU, which is allowed to change the machine.
+    ///
+    /// Some addresses in the Expansion Interface window answer differently *because*
+    /// they were read: `37E0` acknowledges the timer interrupt, and the floppy data
+    /// register hands over the next byte. That cannot be expressed through
+    /// [`peek`](Self::peek), which is `&self` precisely so the debugger and the agent
+    /// can look at memory without disturbing it — so the two are separate calls, and
+    /// only the CPU takes this one.
+    ///
+    /// Everything outside that window is [`peek`](Self::peek) unchanged, which is why
+    /// this is a single test on the hot path rather than a second `match`.
+    #[inline]
+    pub(crate) fn read_bus(&mut self, addr: u16) -> u8 {
+        if (EI_BASE..=EI_END).contains(&addr) {
+            return self.ei_read_acknowledging(addr);
+        }
+        self.peek(addr)
+    }
+
     /// Read without any side effect: no watchpoints, no keyboard poll counting.
     /// This is what the debugger, the disassembler and the agent's memory reads use.
     pub fn peek(&self, addr: u16) -> u8 {
@@ -287,6 +306,15 @@ impl Hardware {
             a if a >= RAM_BASE && a <= self.ram_top => self.ram[(a - RAM_BASE) as usize] = value,
             _ => {}
         }
+    }
+
+    /// The Expansion Interface window, read the way the CPU reads it.
+    ///
+    /// Split from [`ei_read`](Self::ei_read) rather than folded into it because the
+    /// value and the side effect are different questions: the debugger asks the first
+    /// without wanting the second.
+    fn ei_read_acknowledging(&mut self, addr: u16) -> u8 {
+        self.ei_read(addr)
     }
 
     fn ei_read(&self, addr: u16) -> u8 {
@@ -440,16 +468,20 @@ impl Bus for Hardware {
         if (KEYBOARD_BASE..=KEYBOARD_END).contains(&addr) {
             self.keyboard_polls += 1;
         }
+        // Both branches go through `read_bus`. Reading the watched value with `peek`
+        // instead would mean a watchpoint anywhere over the Expansion Interface window
+        // silently swallowed the read's side effect — the timer would never be
+        // acknowledged and the floppy data register would never advance — so arming a
+        // watchpoint to find out why a driver was stuck would be what stopped it.
+        let value = self.read_bus(addr);
         if self.watch.armed() && Watchpoints::hits(&self.watch.reads, addr) {
-            let value = self.peek(addr);
             self.watch_hit = Some(WatchHit {
                 addr,
                 write: false,
                 value,
             });
-            return value;
         }
-        self.peek(addr)
+        value
     }
 
     #[inline]
@@ -775,6 +807,32 @@ mod tests {
     /// any range is set. It used to be maintained by hand — push a range, then
     /// remember to call `rearm()` — at three separate call sites, and forgetting the
     /// second half left a watchpoint that silently never fired.
+    /// A read by the CPU and a read by the debugger are different operations, and the
+    /// Expansion Interface window is where the difference shows. Nothing there has a
+    /// side effect yet — the timer acknowledge and the floppy data register arrive in
+    /// the next two commits — so this pins the routing while it is still cheap to get
+    /// right: whatever `Bus::read` does there, `peek` must not.
+    #[test]
+    fn a_cpu_read_and_a_peek_take_different_paths() {
+        let mut h = hw(MachineConfig::ei_48k());
+        h.raise_irq(irq_latch::RTC);
+
+        // Same answer today, by different routes. The routes are the point.
+        assert_eq!(h.read_bus(0x37E0), h.peek(0x37E0));
+
+        // And a watched read must take the CPU's route, not the debugger's. Reading
+        // the watched value with `peek` would mean arming a watchpoint over this
+        // window suppressed the very side effect you armed it to observe.
+        h.watch.watch_read(0x37E0, 0x37E0);
+        let watched = h.read(0x37E0);
+        assert!(h.watch_hit.is_some(), "the watch did not fire");
+        assert_eq!(
+            watched,
+            h.peek(0x37E0),
+            "a watched read reported a different value than the bus holds"
+        );
+    }
+
     #[test]
     fn a_watchpoint_arms_itself() {
         let mut h = hw(MachineConfig::base_16k());

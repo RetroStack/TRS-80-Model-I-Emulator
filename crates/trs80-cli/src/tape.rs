@@ -25,26 +25,34 @@ pub enum TapeOp {
 
 #[derive(Args)]
 pub struct ConvertArgs {
+    /// The tape to read. Its container follows the extension.
     pub input: PathBuf,
+    /// Where to write it. Its container follows the extension too, so this is what
+    /// decides the conversion.
     pub output: PathBuf,
+    /// Tape speed for a tape container: 500 (Model I) or 250 (Level I).
     #[arg(long, default_value = "500")]
     pub baud: u32,
 }
 
 #[derive(Args)]
 pub struct InfoArgs {
+    /// The tape to inspect.
     pub input: PathBuf,
+    /// Tape speed for a tape container: 500 (Model I) or 250 (Level I).
     #[arg(long, default_value = "500")]
     pub baud: u32,
 }
 
 #[derive(Args)]
 pub struct ExtractArgs {
+    /// The tape to pull a file off.
     pub input: PathBuf,
     /// `.bas` detokenises a BASIC program; `.bin` writes machine code at its load
     /// address. `-` is stdout.
     #[arg(short, long, value_name = "FILE")]
     pub out: PathBuf,
+    /// Tape speed for a tape container: 500 (Model I) or 250 (Level I).
     #[arg(long, default_value = "500")]
     pub baud: u32,
 }

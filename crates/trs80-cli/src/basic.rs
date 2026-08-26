@@ -52,6 +52,7 @@ pub struct TokenizeArgs {
     /// Address the program's line links are built for.
     #[arg(long, value_name = "ADDR")]
     pub txttab: Option<String>,
+    /// Tape speed for a tape container: 500 (Model I) or 250 (Level I).
     #[arg(long, default_value = "500")]
     pub baud: u32,
 }
@@ -63,8 +64,10 @@ pub struct DetokenizeArgs {
     /// Where to write the source text. `-`, or omitted, is stdout.
     #[arg(short, long, value_name = "FILE")]
     pub out: Option<PathBuf>,
+    /// Override the container the extension implies.
     #[arg(long, value_name = "FMT")]
     pub format: Option<String>,
+    /// Tape speed for a tape container: 500 (Model I) or 250 (Level I).
     #[arg(long, default_value = "500")]
     pub baud: u32,
 }

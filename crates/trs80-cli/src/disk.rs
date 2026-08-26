@@ -23,6 +23,7 @@ pub enum DiskOp {
 
 #[derive(Args)]
 pub struct InfoArgs {
+    /// The disk image to inspect.
     pub input: PathBuf,
     /// List every sector rather than summarising by track.
     #[arg(long)]
@@ -31,6 +32,7 @@ pub struct InfoArgs {
 
 #[derive(Args)]
 pub struct ConvertArgs {
+    /// The disk image to read. Its container is read from its contents, not its name.
     pub input: PathBuf,
     /// Container chosen by extension: `.jv1`, `.jv3` or `.dmk`.
     pub output: PathBuf,
@@ -41,11 +43,14 @@ pub struct ConvertArgs {
 
 #[derive(Args)]
 pub struct NewArgs {
+    /// Where to write the formatted image.
     pub output: PathBuf,
     /// `single` is the 35-track, 10-sector format a stock Model I writes; `double` is
     /// the 18-sector one a doubler writes.
     #[arg(long, default_value = "single")]
     pub density: String,
+    /// Cylinders to format. Thirty-five is what TRSDOS writes; forty is as far as a
+    /// common Model I drive can step.
     #[arg(long, default_value_t = 35)]
     pub tracks: u8,
     /// Container. Defaults to whatever the output extension says, and to DMK for a

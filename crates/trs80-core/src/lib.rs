@@ -39,14 +39,15 @@ pub mod debug;
 pub mod disk;
 pub mod keyboard;
 pub mod machine;
+pub mod roms;
 pub mod serial;
 pub mod video;
 
 pub use bus::MachineEvent;
 pub use cassette::{CasEvent, Cassette, Deck, TapeImage, LEVEL_MV, REST_MV};
 pub use config::{
-    CharGenJumper, CharSet, ConfigError, DiskConfig, Doubler, EiConfig, MachineConfig,
-    PrinterConfig, RamFill, RamSize, RomSet, Roms, VideoConfig,
+    CharGenJumper, ConfigError, DiskConfig, Doubler, EiConfig, MachineConfig, PrinterConfig,
+    RamFill, RamSize, VideoConfig,
 };
 pub use debug::{Breakpoints, Trace, TraceEntry, WatchHit, Watchpoints};
 pub use disk::{Controller, Drive, DriveSpec, Fdc};
@@ -55,6 +56,7 @@ pub use machine::{
     InputKind, Machine, RunOutcome, ScheduledInput, Snapshot, SnapshotError, Stop, StopReason,
     StopSet,
 };
+pub use roms::{CharSet, RomSet, Roms};
 pub use trs80_disk::{Density, DiskImage};
 pub use trs80_z80::{disasm, Bus, Cpu};
 pub use video::{
@@ -121,26 +123,9 @@ pub(crate) mod serde_u64_array {
     }
 }
 
-impl Roms {
-    /// The Level II v1.3 ROMs and character generator shipped with this crate.
-    ///
-    /// Having them built in means every binary and every test can construct a working
-    /// machine with no file paths to get wrong. Callers that want a different ROM set
-    /// build [`Roms`] themselves.
-    #[cfg(feature = "embedded-roms")]
-    pub fn embedded() -> Roms {
-        Roms::from_split(
-            include_bytes!("../../../roms/rom_a_L2_v13.bin"),
-            include_bytes!("../../../roms/rom_b_L2_v13.bin"),
-            include_bytes!("../../../roms/character_set_16.bin"),
-        )
-        .expect("the built-in ROM images are the right size")
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod test_support {
-    use crate::config::Roms;
+    use crate::roms::Roms;
 
     pub fn test_roms() -> Roms {
         Roms::embedded()

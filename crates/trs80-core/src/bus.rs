@@ -28,10 +28,11 @@
 //! instead and the ROM tries to boot a floppy that isn't there.
 
 use crate::cassette::Cassette;
-use crate::config::{CharGenJumper, MachineConfig, PrinterConfig, RamFill, Roms};
+use crate::config::{CharGenJumper, MachineConfig, PrinterConfig, RamFill};
 use crate::debug::{WatchHit, Watchpoints};
 use crate::disk::Fdc;
 use crate::keyboard::{Keyboard, KEYBOARD_BASE, KEYBOARD_END};
+use crate::roms::Roms;
 use crate::serial::Serial;
 use crate::video::{Video, VRAM_BASE, VRAM_LEN};
 use alloc::collections::VecDeque;
@@ -779,7 +780,8 @@ mod tests {
         assert!(cfg.has_interrupts());
         assert!(cfg.validate().is_ok());
     }
-    use crate::config::{EiConfig, RamSize, VideoConfig, CHAR_ROM_LEN};
+    use crate::config::{EiConfig, RamSize, VideoConfig};
+    use crate::roms::CHAR_ROM_LEN;
     use crate::test_support::test_roms;
 
     fn hw(cfg: MachineConfig) -> Hardware {

@@ -45,7 +45,8 @@
 //! display-code to Unicode mapping rather than a readout of whatever glyphs are
 //! installed, so the text view of a screen is the same either way.
 
-use crate::config::{CharGenJumper, Roms, VideoConfig};
+use crate::config::{CharGenJumper, VideoConfig};
+use crate::roms::Roms;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;

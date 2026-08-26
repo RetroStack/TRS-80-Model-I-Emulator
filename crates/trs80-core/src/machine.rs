@@ -7,10 +7,11 @@
 
 use crate::bus::{Hardware, MachineEvent};
 use crate::cassette::{Cassette, TapeImage};
-use crate::config::{ConfigError, MachineConfig, Roms};
+use crate::config::{ConfigError, MachineConfig};
 use crate::debug::WatchHit;
 use crate::debug::{Breakpoints, Trace, TraceEntry};
 use crate::keyboard::{expand_text, InputSource, Key, TypingTiming};
+use crate::roms::Roms;
 use crate::video::{code_to_char, CellRect, TextEncoding, COLS, ROWS, VRAM_BASE};
 use crate::{CPU_HZ, CYCLES_PER_FRAME, CYCLES_PER_RTC_TICK};
 use alloc::collections::VecDeque;

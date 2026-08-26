@@ -2,13 +2,12 @@
 
 use crate::asm::{emit, geometry};
 use crate::container::{read_tape, write_tape, Container};
-use crate::{boot, print_screen, MachineArgs};
+use crate::{print_screen, MachineArgs};
 use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
 use std::path::PathBuf;
 use trs80_agent::Request;
 use trs80_basic::Tokens;
-use trs80_host::Speed;
 
 /// Where a Level II program starts on a 16K machine with no disk system.
 ///
@@ -179,10 +178,7 @@ fn detokenize(a: DetokenizeArgs) -> Result<()> {
 fn run(a: BasicRunArgs) -> Result<()> {
     let src = std::fs::read_to_string(&a.source)
         .with_context(|| format!("reading {}", a.source.display()))?;
-    let session = a.machine.session()?;
-    session.set_speed(Speed::Unthrottled);
-    boot(&session)?;
-    let mut agent = a.machine.agent(session.clone(), &a.machine.roms()?)?;
+    let (session, mut agent) = crate::booted_agent(&a.machine, true)?;
 
     let loaded = agent.dispatch(Request::Trs80File(trs80_agent::FileReq {
         op: "load".into(),
@@ -200,11 +196,7 @@ fn run(a: BasicRunArgs) -> Result<()> {
         vec!["RUN\n".into()]
     };
     for text in typed {
-        agent.dispatch(Request::Trs80Key(trs80_agent::KeyReq {
-            text: Some(text),
-            echo: Some("none".into()),
-            ..Default::default()
-        }))?;
+        crate::type_text(&mut agent, text)?;
     }
 
     print_screen(&session, &mut std::io::stdout().lock())?;

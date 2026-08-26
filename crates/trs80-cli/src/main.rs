@@ -383,6 +383,35 @@ impl MachineArgs {
     }
 }
 
+/// A session at full speed with the machine booted, and an agent over it.
+///
+/// Four subcommands wanted exactly this and wrote it out; the only thing that varied was
+/// whether `--no-boot` skipped the boot. `serve` is not one of them — it restores the
+/// configured speed afterwards, because it goes on to run interactively.
+fn booted_agent(m: &MachineArgs, boot_it: bool) -> Result<(Session, Agent)> {
+    let session = m.session()?;
+    // Headless runs have no reason to be paced.
+    session.set_speed(Speed::Unthrottled);
+    if boot_it {
+        boot(&session)?;
+    }
+    let agent = m.agent(session.clone(), &m.roms()?)?;
+    Ok((session, agent))
+}
+
+/// Type something at the machine, through the dispatcher an agent would use.
+///
+/// Four sites spelled out the same `KeyReq`. Echo is off because the caller prints the
+/// screen when it is done, and the intermediate frames are noise.
+fn type_text(agent: &mut Agent, text: impl Into<String>) -> Result<()> {
+    agent.dispatch(trs80_agent::Request::Trs80Key(trs80_agent::KeyReq {
+        text: Some(text.into()),
+        echo: Some("none".into()),
+        ..Default::default()
+    }))?;
+    Ok(())
+}
+
 fn finish(mut cfg: MachineConfig, lowercase: bool) -> Result<MachineConfig> {
     cfg.lowercase_mod = cfg.lowercase_mod || lowercase;
     Ok(cfg)
@@ -653,14 +682,7 @@ fn load_file(
 }
 
 fn run(args: RunArgs) -> Result<()> {
-    let session = args.machine.session()?;
-    // Headless runs have no reason to be paced.
-    session.set_speed(Speed::Unthrottled);
-    if !args.no_boot {
-        boot(&session)?;
-    }
-
-    let mut agent = args.machine.agent(session.clone(), &args.machine.roms()?)?;
+    let (session, mut agent) = booted_agent(&args.machine, !args.no_boot)?;
 
     for (path, forced) in [(&args.basic, Some("bas")), (&args.load, None)] {
         let Some(path) = path else { continue };
@@ -669,20 +691,11 @@ fn run(args: RunArgs) -> Result<()> {
     if let Some(path) = &args.type_basic {
         let source = std::fs::read_to_string(path)?;
         for line in source.lines() {
-            agent.dispatch(trs80_agent::Request::Trs80Key(trs80_agent::KeyReq {
-                text: Some(format!("{line}\n")),
-                echo: Some("none".into()),
-                ..Default::default()
-            }))?;
+            type_text(&mut agent, format!("{line}\n"))?;
         }
     }
     for text in &args.r#type {
-        let text = unescape(text);
-        agent.dispatch(trs80_agent::Request::Trs80Key(trs80_agent::KeyReq {
-            text: Some(text),
-            echo: Some("none".into()),
-            ..Default::default()
-        }))?;
+        type_text(&mut agent, unescape(text))?;
     }
     if let Some(ms) = args.ms {
         session.run(RunRequest::for_cycles(trs80_core::Machine::ms_to_cycles(
@@ -859,12 +872,7 @@ fn serve(args: ServeArgs) -> Result<()> {
 }
 
 fn tool(args: ToolArgs) -> Result<()> {
-    let session = args.machine.session()?;
-    session.set_speed(Speed::Unthrottled);
-    if !args.no_boot {
-        boot(&session)?;
-    }
-    let mut agent = args.machine.agent(session.clone(), &args.machine.roms()?)?;
+    let (session, mut agent) = booted_agent(&args.machine, !args.no_boot)?;
 
     let mut failed = false;
     for call in &args.calls {

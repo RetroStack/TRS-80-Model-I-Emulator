@@ -1,12 +1,11 @@
 //! `trs80 asm` — assemble a file, write it out, or run it on a real machine.
 
 use crate::container::{write_tape, Container};
-use crate::{boot, print_screen, MachineArgs};
+use crate::{print_screen, MachineArgs};
 use anyhow::{bail, Context, Result};
 use clap::Args;
 use std::path::PathBuf;
 use trs80_agent::{Request, RunReq};
-use trs80_host::Speed;
 use trs80_tape::pulse::Geometry;
 
 #[derive(Args)]
@@ -167,10 +166,7 @@ pub fn asm(args: AsmArgs) -> Result<()> {
 
 /// Assemble into a booted machine and call the entry point.
 fn run_it(args: &AsmArgs, src: &str) -> Result<()> {
-    let session = args.machine.session()?;
-    session.set_speed(Speed::Unthrottled);
-    boot(&session)?;
-    let mut agent = args.machine.agent(session.clone(), &args.machine.roms()?)?;
+    let (session, mut agent) = crate::booted_agent(&args.machine, true)?;
 
     // Through the same dispatcher an agent uses, so this is not a second
     // implementation that can drift from the one being documented.
@@ -183,11 +179,7 @@ fn run_it(args: &AsmArgs, src: &str) -> Result<()> {
     println!("{}", loaded.to_text());
 
     for text in &args.r#type {
-        agent.dispatch(Request::Trs80Key(trs80_agent::KeyReq {
-            text: Some(crate::unescape(text)),
-            echo: Some("none".into()),
-            ..Default::default()
-        }))?;
+        crate::type_text(&mut agent, crate::unescape(text))?;
     }
 
     // Read the value rather than the sentence it was printed in. This used to split

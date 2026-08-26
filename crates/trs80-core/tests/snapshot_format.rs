@@ -19,13 +19,20 @@
 //! but it means `SNAPSHOT_VERSION` in `machine.rs` must go up, and the constants below
 //! must be updated in the same commit.
 
+use std::sync::Arc;
 use trs80_core::machine::SNAPSHOT_VERSION;
-use trs80_core::{Machine, MachineConfig, Roms};
+use trs80_core::{Doubler, Machine, MachineConfig, PrinterConfig, Roms};
+use trs80_disk::jv1;
 
 /// Byte length of the canonical snapshot below.
 const GOLDEN_LEN: usize = 17_619;
 /// FNV-1a of the canonical snapshot below.
 const GOLDEN_HASH: u64 = 0x9625_0EC0_2D35_6B9E;
+
+/// Byte length of the expanded machine below.
+const GOLDEN_EI_LEN: usize = 50_473;
+/// FNV-1a of the expanded machine below.
+const GOLDEN_EI_HASH: u64 = 0x3B80_1AC2_4F1A_E2A8;
 
 fn fnv1a(bytes: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -63,6 +70,70 @@ fn the_snapshot_wire_format_has_not_changed() {
          If the change is intended, bump SNAPSHOT_VERSION in\n\
          crates/trs80-core/src/machine.rs and set the constants at the top of this\n\
          file to len={} hash=0x{:016X}.\n",
+        bytes.len(),
+        hash
+    );
+}
+
+/// Everything the machine above leaves out.
+///
+/// `base_16k` sets `ei: None`, and a disk-less machine has `fdc: None` and
+/// `serial: None` besides. Postcard writes each of those as a single byte, so the
+/// golden above pins the CPU, the video, the keyboard, the cassette and the config —
+/// and nothing else. `Ei`, `Fdc`, its four `Drive`s and `Serial` are the larger part of
+/// the reachable format, and no test encoded them at all: a reordered field in any of
+/// them changed the wire format with nothing to notice.
+///
+/// So this is the same idea as the machine above, configured to make those three
+/// `Option`s `Some`. The enum-valued fields are set away from their defaults on
+/// purpose — a variant inserted into `Doubler` or `PrinterConfig` shifts the index this
+/// encodes, which is exactly the change that is otherwise invisible.
+fn canonical_ei() -> Machine {
+    let mut cfg = MachineConfig::ei_48k_disk();
+    let ei = cfg
+        .ei
+        .as_mut()
+        .expect("ei_48k_disk fits an Expansion Interface");
+    ei.rs232 = true;
+    ei.printer_port = true;
+    ei.disk.doubler = Doubler::Percom;
+    cfg.printer = PrinterConfig::Capture;
+    let mut m = Machine::new(cfg, Roms::embedded()).expect("a valid expanded machine");
+    m.reset();
+    // A disk in drive 0 gives that drive a non-zero `disk_id`. The image itself is
+    // `#[serde(skip)]`, so this pins the identity field rather than 109 KB of surface.
+    m.insert_disk(0, Arc::new(jv1::blank(35)));
+
+    // Then drive the latches into distinct states. This is not decoration: postcard
+    // writes integers as varints, so a zero `u8` and a zero `u64` are both the single
+    // byte 0x00 — and two adjacent zero-valued fields can be *swapped* without moving
+    // one byte of the encoding. A golden taken from a freshly reset machine is almost
+    // all zeros, which is exactly the case where it cannot see a reorder. Verified: with
+    // these writes removed, exchanging `Ei::cassette_unit` and `Ei::oneshot_until`
+    // leaves the hash identical.
+    //
+    // The Expansion Interface is memory-mapped, so this reaches it without executing a
+    // single ROM instruction — the machine stays unbooted, and the bytes stay a
+    // property of the format rather than of emulation behaviour.
+    m.poke(0x37E4, 0x01); // drive-select latch, cassette unit 2, motor one-shot armed
+    m.poke(0x37ED, 12); // FD1771 track register
+    m.poke(0x37EE, 34); // sector register
+    m
+}
+
+#[test]
+fn the_expanded_wire_format_has_not_changed() {
+    let bytes = postcard::to_allocvec(&canonical_ei().snapshot()).expect("encode");
+    let hash = fnv1a(&bytes);
+
+    assert_eq!(
+        (bytes.len(), hash),
+        (GOLDEN_EI_LEN, GOLDEN_EI_HASH),
+        "\n\
+         The wire format of the Expansion Interface, the FD1771 or the RS-232 card\n\
+         changed. The same rules as above apply: if the change is intended, bump\n\
+         SNAPSHOT_VERSION in crates/trs80-core/src/machine.rs and set the constants at\n\
+         the top of this file to len={} hash=0x{:016X}.\n",
         bytes.len(),
         hash
     );

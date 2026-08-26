@@ -35,8 +35,9 @@ const TOKEN_HEADER: &str = "x-trs80-token:";
 /// calls, which is not a property to build an access check on.
 fn mint_token() -> String {
     let mut bytes = [0u8; 16];
-    // A source this cannot read is a source this must not paper over, so fall back to
-    // refusing every non-loopback call rather than to a guessable token.
+    // Empty means "there is no token", which `may_call` treats as refusing every
+    // off-loopback call. It must never mean "the token is the empty string", or a caller
+    // sending no header at all would match it.
     if getrandom::fill(&mut bytes).is_err() {
         return String::new();
     }
@@ -99,7 +100,11 @@ impl Server {
     /// has. The `Origin` check still runs on top, to keep another page on the same host
     /// from posting here.
     fn may_call(&self, host: &str, origin: &str, token: &str) -> Result<(), &'static str> {
-        if !is_loopback(host) && token != self.token {
+        // `self.token` is empty only when the randomness source failed. An absent
+        // header is also empty, so comparing the two would make that case *allow*
+        // everything — the token has to be checked for existence separately, or the
+        // failure of the entropy source becomes the removal of the check.
+        if !is_loopback(host) && (self.token.is_empty() || token != self.token) {
             return Err("this server answers tool calls on loopback only; \
                         reach it at 127.0.0.1, or send the token it printed at startup");
         }
@@ -373,6 +378,28 @@ mod tests {
             !page.contains("{{TOKEN}}"),
             "the placeholder was not substituted"
         );
+        session.shutdown();
+    }
+
+    /// If the randomness source fails there is no token, and an absent header is also
+    /// empty — so a check written as "does the header match" would let everything
+    /// through at the moment it was most needed.
+    #[test]
+    fn a_server_with_no_token_refuses_every_off_loopback_call() {
+        let session = Session::spawn(
+            MachineConfig::base_16k(),
+            Roms::embedded(),
+            Speed::Unthrottled,
+        )
+        .unwrap();
+        let mut server = Server::new(session.clone(), &Roms::embedded()).unwrap();
+        server.token = String::new();
+
+        assert!(server.may_call("attacker.example", "", "").is_err());
+        assert!(server.may_call("attacker.example", "", "anything").is_err());
+        // Loopback still works: losing the token closes the door it guards, not the
+        // one the user is standing at.
+        assert!(server.may_call("127.0.0.1:8080", "", "").is_ok());
         session.shutdown();
     }
 

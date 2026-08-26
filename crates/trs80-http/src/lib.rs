@@ -245,9 +245,15 @@ impl Server {
 }
 
 fn reply(stream: &mut TcpStream, status: u16, mime: &str, body: &[u8]) -> std::io::Result<()> {
+    // Every status this server actually sends, by name. "Error" covered three of
+    // them — 403, 413 and 500 — and a client logging the status line learned only
+    // that something had gone wrong, not whether it was refused, too big, or broken.
     let reason = match status {
         200 => "OK",
+        403 => "Forbidden",
         404 => "Not Found",
+        413 => "Payload Too Large",
+        500 => "Internal Server Error",
         _ => "Error",
     };
     write!(

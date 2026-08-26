@@ -360,6 +360,25 @@ impl MachineArgs {
         // controller about 151,000 T-states in, which is under a millisecond of wall
         // clock unthrottled, so posting them afterwards is a race.
         let disks = self.disks();
+
+        // Checked here rather than where they are opened. Both sites below sit inside
+        // closures returning `HostError`, so `with_context` cannot reach them, and what
+        // comes back is the io::Error's own words — "No such file or directory" with no
+        // hint of which of five paths produced it. `roms` above has always named the
+        // file it could not read; this is the same shape. The open still happens, and
+        // still fails, if the file goes away in between.
+        let readable = |p: &PathBuf| -> Result<()> {
+            std::fs::metadata(p)
+                .map(|_| ())
+                .with_context(|| format!("reading {p:?}"))
+        };
+        for path in disks.iter().flatten() {
+            readable(path)?;
+        }
+        if let Some(path) = &self.tape {
+            readable(path)?;
+        }
+
         let serial = self.serial.clone();
         let session = Session::spawn_with(cfg, self.roms()?, self.speed()?, move |ctx| {
             for (drive, path) in disks.iter().enumerate() {

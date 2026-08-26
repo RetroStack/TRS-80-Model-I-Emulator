@@ -97,7 +97,7 @@ pub fn asm(args: AsmArgs) -> Result<()> {
         asm.symbols.len(),
         match entry {
             Some(e) => format!(", entry {e:04X}"),
-            None => ", no entry point (add END <label>)".into(),
+            None => ", no entry point (add END <label or address>)".into(),
         }
     );
 
@@ -143,7 +143,9 @@ pub fn asm(args: AsmArgs) -> Result<()> {
                     .map(|s| (s.org, s.bytes.clone()))
                     .collect();
                 let entry = entry.ok_or_else(|| {
-                    anyhow::anyhow!("a SYSTEM tape needs an entry point; add END <label>")
+                    anyhow::anyhow!(
+                        "a SYSTEM tape needs an entry point; add END <label or address>"
+                    )
                 })?;
                 write_tape(
                     &trs80_tape::file::system_tape(name.as_bytes(), &segs, entry),
@@ -194,7 +196,7 @@ fn run_it(args: &AsmArgs, src: &str) -> Result<()> {
             })))?;
             println!("{}", out.to_text());
         }
-        None => println!("no entry point, so nothing was called; add END <label>"),
+        None => println!("no entry point, so nothing was called; add END <label or address>"),
     }
 
     print_screen(&session, &mut std::io::stdout().lock())?;

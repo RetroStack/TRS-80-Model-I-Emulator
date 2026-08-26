@@ -69,6 +69,30 @@ impl Key {
     }
 
     /// Look up a key by the name the CLI and the agent interface accept.
+    /// The names [`from_name`](Self::from_name) accepts, one per key, so a caller
+    /// refusing a bad one can say what it wanted. Synonyms (`RETURN`, `ESC`, `BS`,
+    /// `TAB`, `HOME`, `DOT`) are deliberately left out — this is the list to print,
+    /// not everything that parses. Any single character is also accepted, and is not
+    /// listable.
+    pub const NAMES: [&'static str; 16] = [
+        "ENTER",
+        "CLEAR",
+        "BREAK",
+        "UP",
+        "DOWN",
+        "LEFT",
+        "RIGHT",
+        "SPACE",
+        "SHIFT",
+        "AT",
+        "COLON",
+        "SEMICOLON",
+        "COMMA",
+        "MINUS",
+        "PERIOD",
+        "SLASH",
+    ];
+
     pub fn from_name(name: &str) -> Option<Key> {
         use Key::*;
         Some(match name.to_ascii_uppercase().as_str() {

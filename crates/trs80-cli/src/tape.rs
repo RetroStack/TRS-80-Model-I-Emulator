@@ -219,6 +219,18 @@ fn extract(a: ExtractArgs) -> Result<()> {
             println!("  machine code based at {base:04X}, {} bytes", flat.len());
             emit(&a.out, &flat)
         }
-        _ => bail!("nothing recognisable to extract"),
+        // `info` distinguishes these two and names what it found; extract used to
+        // answer both with one sentence, so a tape that decoded perfectly but held an
+        // unknown format looked identical to one that is not a TRS-80 tape at all.
+        Some(TapeFile::Unknown(b)) => bail!(
+            "leader and sync found, but the contents are not a BASIC or SYSTEM file \
+             (first bytes {:02X?}); `trs80 tape info {}` prints what is there",
+            &b[..b.len().min(8)],
+            a.input.display()
+        ),
+        None => bail!(
+            "no leader and sync found, so there is nothing to extract; if this is a \
+             tape, check --baud — 500 is the Model I rate and 250 is Level I"
+        ),
     }
 }

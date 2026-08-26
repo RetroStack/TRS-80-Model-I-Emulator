@@ -478,7 +478,14 @@ impl Agent {
             Some(names) => Some(
                 names
                     .iter()
-                    .map(|n| Key::from_name(n).ok_or_else(|| bad(format!("unknown key {n:?}"))))
+                    .map(|n| {
+                        Key::from_name(n).ok_or_else(|| {
+                            bad(format!(
+                                "unknown key {n:?}; use a single character, or one of: {}",
+                                Key::NAMES.join(", ")
+                            ))
+                        })
+                    })
                     .collect::<Result<_, _>>()?,
             ),
             None => None,

@@ -17,7 +17,7 @@ impl core::fmt::Display for OutError {
         match self {
             OutError::Overlap { at } => write!(f, "segments overlap at {at:#06X}"),
             OutError::Empty => write!(f, "nothing was assembled"),
-            OutError::NoEntry => write!(f, "no entry point; add END <address>"),
+            OutError::NoEntry => write!(f, "no entry point; add END <label or address>"),
         }
     }
 }

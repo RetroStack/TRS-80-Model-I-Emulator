@@ -796,8 +796,9 @@ impl Agent {
         /// A key outside this set used to produce an empty body and a success header,
         /// so a caller asking for the wrong thing was told nothing at all rather than
         /// that they had asked for the wrong thing.
-        const KEYS: [&str; 10] = [
-            "all", "cpu", "basic", "screen", "kbd", "config", "audio", "tape", "disk", "events",
+        const KEYS: [&str; 11] = [
+            "all", "cpu", "basic", "screen", "kbd", "config", "audio", "tape", "disk", "serial",
+            "events",
         ];
 
         let what = r.what.unwrap_or_else(|| vec!["cpu".into()]);
@@ -937,6 +938,33 @@ impl Agent {
             }
         }
 
+        if want("serial") {
+            // Bytes could go out over `--serial tcp:…` with nothing outside the emulated
+            // machine able to read them back: the host recorded a transcript and there
+            // was no way to ask for it.
+            let line = self.session.with(|ctx| {
+                let card = ctx.machine.hw.serial.as_ref();
+                let Some(card) = card else {
+                    return "no RS-232 card fitted\n".to_string();
+                };
+                let (rx, tx) = card.baud();
+                let sent = ctx.serial.transcript();
+                let got = ctx.serial.received();
+                let dropped = ctx.serial.dropped();
+                format!(
+                    "serial {} {rx}/{tx} baud, sent {} byte(s){}, received {} byte(s)\n",
+                    ctx.serial.endpoint().label(),
+                    sent.len(),
+                    if dropped > 0 {
+                        format!(" (+{dropped} dropped off the front)")
+                    } else {
+                        String::new()
+                    },
+                    got.len(),
+                )
+            });
+            out.push_str(&line);
+        }
         if want("disk") {
             // Through the mailbox rather than off the published view: a machine idling
             // at a prompt may not run a slice for milliseconds, and a caller that has

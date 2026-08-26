@@ -185,6 +185,11 @@ impl SerialHost {
     }
 
     /// Everything the machine has sent.
+    /// What the machine is plugged into.
+    pub fn endpoint(&self) -> &Endpoint {
+        &self.endpoint
+    }
+
     pub fn transcript(&self) -> &[u8] {
         &self.transcript
     }

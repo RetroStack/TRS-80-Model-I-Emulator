@@ -266,7 +266,7 @@ pub struct StateReq {
     #[serde(default)]
     pub ms: Option<f64>,
     /// Any of `"cpu"`, `"basic"`, `"screen"`, `"kbd"`, `"config"`, `"audio"`,
-    /// `"tape"`, `"disk"`, `"events"`, or `"all"`.
+    /// `"tape"`, `"disk"`, `"serial"`, `"events"`, or `"all"`.
     #[serde(default)]
     pub what: Option<Vec<String>>,
 }

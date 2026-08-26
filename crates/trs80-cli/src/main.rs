@@ -383,6 +383,26 @@ impl MachineArgs {
     }
 }
 
+/// Write out what the machine sent over the serial line, if `--serial-log` asked.
+///
+/// The flag is on the shared machine arguments, so `run`, `gui`, `mcp`, `serve` and
+/// `tool` all advertise it — and only `run` used to read it, so on the other four it
+/// parsed, was validated, and wrote nothing.
+fn save_serial_log(m: &MachineArgs, session: &Session) -> Result<()> {
+    let Some(path) = &m.serial_log else {
+        return Ok(());
+    };
+    let path = path.clone();
+    let (n, dropped) = session.with(move |ctx| (ctx.serial.save(&path), ctx.serial.dropped()));
+    let n = n?;
+    if dropped > 0 {
+        eprintln!("wrote {n} bytes of transcript; {dropped} earlier bytes had rolled off");
+    } else {
+        eprintln!("wrote {n} bytes of transcript");
+    }
+    Ok(())
+}
+
 /// A session at full speed with the machine booted, and an agent over it.
 ///
 /// Four subcommands wanted exactly this and wrote it out; the only thing that varied was
@@ -713,16 +733,7 @@ fn run(args: RunArgs) -> Result<()> {
         println!("{}", out.to_text());
     }
 
-    if let Some(path) = &args.machine.serial_log {
-        let path = path.clone();
-        let (n, dropped) = session.with(move |ctx| (ctx.serial.save(&path), ctx.serial.dropped()));
-        let n = n?;
-        if dropped > 0 {
-            eprintln!("wrote {n} bytes of transcript; {dropped} earlier bytes had rolled off");
-        } else {
-            eprintln!("wrote {n} bytes of transcript");
-        }
-    }
+    save_serial_log(&args.machine, &session)?;
 
     let stdout = std::io::stdout();
     let mut out = BufWriter::new(stdout.lock());
@@ -800,7 +811,11 @@ fn gui(args: GuiArgs) -> Result<()> {
         session.set_speed(configured);
     }
 
-    trs80_gui::run(session, roms).map_err(|e| anyhow::anyhow!("{e}"))
+    // The window takes the session, so keep a handle for the teardown.
+    let keep = session.clone();
+    let out = trs80_gui::run(session, roms).map_err(|e| anyhow::anyhow!("{e}"));
+    save_serial_log(&args.machine, &keep)?;
+    out
 }
 
 #[cfg(not(feature = "gui"))]
@@ -836,6 +851,7 @@ fn mcp(args: McpArgs) -> Result<()> {
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     trs80_mcp::serve(&mut agent, stdin.lock(), stdout.lock())?;
+    save_serial_log(&args.machine, &session)?;
     session.shutdown();
     Ok(())
 }
@@ -852,6 +868,7 @@ fn serve(args: ServeArgs) -> Result<()> {
         .with_context(|| format!("binding {}", args.bind))?;
     let addr = listener.local_addr()?;
     println!("http://{addr} — live screen and POST /tool");
+    let keep = session.clone();
     let server = trs80_http::Server::new(session, &args.machine.roms()?)
         .context("character ROM must be 1024 bytes")?;
     // A tool call drives the machine and reaches the filesystem, so reaching this server
@@ -868,6 +885,7 @@ fn serve(args: ServeArgs) -> Result<()> {
         );
     }
     server.serve(listener)?;
+    save_serial_log(&args.machine, &keep)?;
     Ok(())
 }
 
@@ -900,6 +918,7 @@ fn tool(args: ToolArgs) -> Result<()> {
             }
         }
     }
+    save_serial_log(&args.machine, &session)?;
     session.shutdown();
     if failed {
         bail!("one or more tool calls failed");

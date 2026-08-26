@@ -104,7 +104,7 @@ pub fn tool_schemas() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "what": {"type": "array", "items": {"type": "string", "enum": ["cpu", "basic", "screen", "kbd", "config", "audio", "tape", "disk", "events", "all"]}},
+                    "what": {"type": "array", "items": {"type": "string", "enum": ["cpu", "basic", "screen", "kbd", "config", "audio", "tape", "disk", "serial", "events", "all"]}},
                     "ms": {"type": "number", "description": "how far back audio looks"}
                 }
             }

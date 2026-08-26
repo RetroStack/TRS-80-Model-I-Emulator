@@ -143,6 +143,17 @@ impl App {
     /// timings: a person really is holding the key down, and the ROM's debounce sees
     /// exactly that.
     fn handle_input(&mut self, ctx: &egui::Context) {
+        // egui hands every widget the same event queue, and a `TextEdit` reads a
+        // filtered *copy* of it — so a focused text field does not stop the machine
+        // from also receiving what is typed into it. Without this, entering an address
+        // in the debugger types that address at the BASIC prompt as well, and Backspace
+        // is mapped to `Key::Left`, which is the ROM's destructive backspace.
+        //
+        // The function keys are not affected: `hotkeys` reads them before this runs, so
+        // F10 still closes the panel a field is being typed into.
+        if ctx.wants_keyboard_input() {
+            return;
+        }
         let mut posts: Vec<(Key, bool)> = Vec::new();
 
         ctx.input(|i| {

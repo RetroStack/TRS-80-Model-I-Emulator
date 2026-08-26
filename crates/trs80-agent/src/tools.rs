@@ -2165,18 +2165,13 @@ pub fn maximal_requests() -> Vec<(&'static str, serde_json::Value)> {
 /// Reading never does this — all three formats travel as `.dsk`, so the contents
 /// decide. Writing is the other way round: the name is the instruction.
 fn disk_format_of(path: &std::path::Path) -> Result<trs80_disk::Format, ToolError> {
-    match path
-        .extension()
+    path.extension()
         .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase())
-        .as_deref()
-    {
-        Some("jv1") => Ok(trs80_disk::Format::Jv1),
-        Some("jv3") => Ok(trs80_disk::Format::Jv3),
-        Some("dmk") => Ok(trs80_disk::Format::Dmk),
-        _ => Err(bad(format!(
-            "{}: name it .jv1, .jv3 or .dmk so there is no doubt which container to write",
-            path.display()
-        ))),
-    }
+        .and_then(trs80_disk::Format::from_extension)
+        .ok_or_else(|| {
+            bad(format!(
+                "{}: name it .jv1, .jv3 or .dmk so there is no doubt which container to write",
+                path.display()
+            ))
+        })
 }

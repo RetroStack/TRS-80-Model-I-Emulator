@@ -48,6 +48,21 @@ impl Format {
         }
     }
 
+    /// The container an extension names, case-insensitively.
+    ///
+    /// The inverse of [`Format::extension`], and the one place that table lives. Two
+    /// crates had written it out privately — with the same three arms and, in one case,
+    /// the same error message — so a fourth container would have had to be added in
+    /// three places.
+    ///
+    /// Takes the extension rather than a path because this crate is `no_std` and cannot
+    /// name a `Path`; every caller has one to hand.
+    pub fn from_extension(ext: &str) -> Option<Format> {
+        Format::ALL
+            .into_iter()
+            .find(|f| f.extension().eq_ignore_ascii_case(ext))
+    }
+
     /// Whether these bytes could be this format.
     pub fn plausible(self, bytes: &[u8]) -> bool {
         match self {
@@ -99,6 +114,22 @@ mod tests {
     use super::*;
     use crate::geometry::{blank_image, Layout};
     use crate::Density;
+
+    /// The one table mapping an extension to a container. Two crates had written it out
+    /// privately, so a fourth format would have needed adding in three places.
+    #[test]
+    fn an_extension_names_its_container_either_way_round() {
+        for f in Format::ALL {
+            assert_eq!(Format::from_extension(f.extension()), Some(f));
+            assert_eq!(
+                Format::from_extension(&f.extension().to_ascii_uppercase()),
+                Some(f),
+                "the CLI accepts .JV1 on a filename, so --format JV1 should agree"
+            );
+        }
+        assert_eq!(Format::from_extension("td0"), None);
+        assert_eq!(Format::from_extension(""), None);
+    }
 
     fn sd() -> DiskImage {
         jv1::blank(35)

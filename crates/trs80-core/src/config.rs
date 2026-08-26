@@ -449,6 +449,13 @@ pub enum RomSet {
 }
 
 impl RomSet {
+    /// The eight-option bundle, built into this crate. Two 64K images of eight 8K slots
+    /// each, indexed by [`RomSet::slot`].
+    #[cfg(feature = "embedded-roms")]
+    pub const BUNDLE_A: &'static [u8] = include_bytes!("../../../roms/rom_a_8.bin");
+    #[cfg(feature = "embedded-roms")]
+    pub const BUNDLE_B: &'static [u8] = include_bytes!("../../../roms/rom_b_8.bin");
+
     pub const ALL: [RomSet; 8] = [
         RomSet::Level1,
         RomSet::Level2V10,
@@ -513,6 +520,18 @@ impl Roms {
     /// diagnostic ROM use only ROM A's lower half, so those come out four kilobytes
     /// long and everything above `0FFF` is open bus — which is how the machine is
     /// wired with a single 4 K device in the socket.
+    /// Assemble from the built-in eight-option bundle.
+    ///
+    /// The two 64K images used to be `include_bytes!`-ed by each front end, three
+    /// directory levels out of itself, so a build carrying both the CLI and the GUI
+    /// carried 128K of ROM twice — and a front end that wanted `--rom-set` had to
+    /// embed them a fourth time. `CharSet::bytes` already put its sibling asset here;
+    /// this is the other half.
+    #[cfg(feature = "embedded-roms")]
+    pub fn embedded_set(set: RomSet, charset: &[u8]) -> Result<Self, ConfigError> {
+        Roms::from_bundle(RomSet::BUNDLE_A, RomSet::BUNDLE_B, set, charset)
+    }
+
     pub fn from_bundle(
         rom_a: &[u8],
         rom_b: &[u8],
@@ -690,8 +709,9 @@ mod rom_set_tests {
     use super::*;
 
     /// The bundle RetroStack ships, sliced the way its address lines slice it.
-    const BUNDLE_A: &[u8] = include_bytes!("../../../roms/rom_a_8.bin");
-    const BUNDLE_B: &[u8] = include_bytes!("../../../roms/rom_b_8.bin");
+    use super::RomSet as R;
+    const BUNDLE_A: &[u8] = R::BUNDLE_A;
+    const BUNDLE_B: &[u8] = R::BUNDLE_B;
     const CHARSET: &[u8] = include_bytes!("../../../roms/character_set_16.bin");
 
     /// The one slot whose contents are already known: it must be the pair this crate

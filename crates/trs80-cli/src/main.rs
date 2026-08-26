@@ -15,8 +15,6 @@ use trs80_core::{
 };
 
 /// The eight-option replacement ROM, so `--rom-set` needs no files.
-const BUNDLE_A: &[u8] = include_bytes!("../../../roms/rom_a_8.bin");
-const BUNDLE_B: &[u8] = include_bytes!("../../../roms/rom_b_8.bin");
 use trs80_host::{RunRequest, Session, Speed};
 
 mod asm;
@@ -281,7 +279,7 @@ impl MachineArgs {
                     let names: Vec<&str> = RomSet::ALL.iter().map(|r| r.name()).collect();
                     format!("unknown ROM set {s:?}; the sets are {}", names.join(", "))
                 })?;
-                Roms::from_bundle(BUNDLE_A, BUNDLE_B, set, &charset)?
+                Roms::embedded_set(set, &charset)?
             }
             (None, None) => Roms {
                 system: Roms::embedded().system,

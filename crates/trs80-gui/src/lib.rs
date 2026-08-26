@@ -18,8 +18,6 @@ use trs80_core::{
 };
 
 /// The eight-option replacement ROM, so the picker needs no files.
-const BUNDLE_A: &[u8] = include_bytes!("../../../roms/rom_a_8.bin");
-const BUNDLE_B: &[u8] = include_bytes!("../../../roms/rom_b_8.bin");
 use trs80_host::{MachineView, Session, Speed};
 
 /// The horizontal squeeze of a real Model I dot.
@@ -442,9 +440,7 @@ impl App {
             None => self.roms.charset.clone(),
         };
         let mut roms = match self.pending_rom {
-            Some(set) => {
-                Roms::from_bundle(BUNDLE_A, BUNDLE_B, set, &charset).map_err(|e| e.to_string())?
-            }
+            Some(set) => Roms::embedded_set(set, &charset).map_err(|e| e.to_string())?,
             None => Roms {
                 system: self.roms.system.clone(),
                 charset,

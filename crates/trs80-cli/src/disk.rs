@@ -89,17 +89,9 @@ fn read(path: &Path) -> Result<(Format, DiskImage)> {
 /// Containers are chosen by extension here — unlike *reading*, where the format is
 /// always sniffed, because a file's name says nothing about what is in it.
 fn format_of(path: &Path) -> Option<Format> {
-    match path
-        .extension()
+    path.extension()
         .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase())
-        .as_deref()
-    {
-        Some("jv1") => Some(Format::Jv1),
-        Some("jv3") => Some(Format::Jv3),
-        Some("dmk") => Some(Format::Dmk),
-        _ => None,
-    }
+        .and_then(Format::from_extension)
 }
 
 fn info(a: InfoArgs) -> Result<()> {
@@ -220,10 +212,12 @@ fn new(a: NewArgs) -> Result<()> {
         }
     };
     let format = match a.format.as_deref() {
-        Some("jv1") => Format::Jv1,
-        Some("jv3") => Format::Jv3,
-        Some("dmk") => Format::Dmk,
-        Some(other) => bail!("unknown container {other:?}; use jv1, jv3 or dmk"),
+        // Case-insensitive, like every other container name the CLI takes: `--format JV1`
+        // was refused where `.JV1` on a filename was not.
+        Some(name) => match Format::from_extension(name) {
+            Some(f) => f,
+            None => bail!("unknown container {name:?}; use jv1, jv3 or dmk"),
+        },
         None => format_of(&a.output).unwrap_or(match density {
             Density::Single => Format::Jv1,
             Density::Double => Format::Dmk,

@@ -34,6 +34,9 @@ pub struct ConvertArgs {
     pub input: PathBuf,
     /// Container chosen by extension: `.jv1`, `.jv3` or `.dmk`.
     pub output: PathBuf,
+    /// Overwrite the output if it is already there.
+    #[arg(long)]
+    pub force: bool,
 }
 
 #[derive(Args)]
@@ -49,6 +52,25 @@ pub struct NewArgs {
     /// double-density disk, which is the only container that can hold everything.
     #[arg(long)]
     pub format: Option<String>,
+    /// Overwrite the output if it is already there.
+    #[arg(long)]
+    pub force: bool,
+}
+
+/// Refuse to write over a disk that is already there.
+///
+/// `disk new` reports success either way, so overwriting someone's work with a blank
+/// image would be silent as well as unrecoverable — there is no copy of an image this
+/// tool did not make. Naming the flag in the message is what turns the refusal into an
+/// instruction.
+fn may_write(path: &Path, force: bool) -> Result<()> {
+    if !force && path.exists() {
+        bail!(
+            "{} already exists; pass --force to overwrite it",
+            path.display()
+        );
+    }
+    Ok(())
 }
 
 pub fn disk(args: DiskArgs) -> Result<()> {
@@ -171,6 +193,7 @@ fn convert(a: ConvertArgs) -> Result<()> {
     let bytes = to
         .write(&image)
         .map_err(|e| anyhow::anyhow!("cannot write {}: {e}", to.name()))?;
+    may_write(&a.output, a.force)?;
     std::fs::write(&a.output, &bytes).with_context(|| format!("writing {}", a.output.display()))?;
     println!(
         "{} ({}) -> {} ({}), {} bytes",
@@ -210,6 +233,7 @@ fn new(a: NewArgs) -> Result<()> {
     let bytes = format
         .write(&image)
         .map_err(|e| anyhow::anyhow!("cannot write {}: {e}", format.name()))?;
+    may_write(&a.output, a.force)?;
     std::fs::write(&a.output, &bytes).with_context(|| format!("writing {}", a.output.display()))?;
     println!(
         "{}: {} tracks of {} {} sectors, {} ({} bytes)",

@@ -1,0 +1,414 @@
+//! `trs80_file`: everything that crosses between the machine and a file.
+//!
+//! Six unrelated container families in one `match (op, kind)` — checkpoints and
+//! snapshots of machine state, BASIC and assembler source, cassettes, and floppy
+//! images. It is the largest single unit in the crate and shares nothing with the other
+//! six handlers except the `Agent` it hangs off, which is why it is its own file.
+//!
+//! Everything here reads `r.path`, and every one of those paths was chosen by a
+//! language model. They are resolved against [`crate::root`] once, at the top, rather
+//! than at each of the eleven sinks below — see the note there.
+
+use super::*;
+
+impl Agent {
+    pub(super) fn file(&mut self, mut r: FileReq) -> Result<Response, ToolError> {
+        // Every filesystem sink below reads `r.path`, and the request came from a model.
+        // Resolving here rather than at each sink is deliberate: there are eleven of
+        // them, and a new one added later is confined without anyone remembering to.
+        if let Some(p) = r.path.take() {
+            let resolved = self.root.resolve(&p).map_err(|e| {
+                bad(format!(
+                    "{}: {e} — name a path inside {}",
+                    p.display(),
+                    self.root.path().display()
+                ))
+            })?;
+            r.path = Some(resolved);
+        }
+        let kind = r.kind.as_deref().unwrap_or("checkpoint");
+        let name = r.name.clone().unwrap_or_else(|| "default".into());
+        // Values an in-process caller wants, filled in by the arms that have any.
+        let mut data: Option<serde_json::Value> = None;
+
+        let text = match (r.op.as_str(), kind) {
+            ("save", "checkpoint") => {
+                let n = name.clone();
+                self.session.with(move |ctx| {
+                    let snap = ctx.machine.snapshot();
+                    ctx.checkpoints.insert(n, snap);
+                });
+                format!("checkpoint {name:?} saved")
+            }
+            ("load", "checkpoint") => {
+                let n = name.clone();
+                let ok = self
+                    .session
+                    .with(move |ctx| match ctx.checkpoints.get(&n).cloned() {
+                        Some(s) => ctx.machine.restore(&s).is_ok(),
+                        None => false,
+                    });
+                if !ok {
+                    return Err(bad(format!("no checkpoint {name:?}")));
+                }
+                self.seen = None; // its screen version no longer matches ours
+                format!("restored {name:?}")
+            }
+            ("list", _) => self.session.with(|ctx| {
+                if ctx.checkpoints.is_empty() {
+                    "no checkpoints".into()
+                } else {
+                    ctx.checkpoints
+                        .keys()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                }
+            }),
+            ("drop", _) => {
+                let n = name.clone();
+                self.session.with(move |ctx| ctx.checkpoints.remove(&n));
+                format!("dropped {name:?}")
+            }
+            ("save", "snapshot") => {
+                let path = r
+                    .path
+                    .clone()
+                    .ok_or_else(|| bad("save snapshot needs a path"))?;
+                let bytes = self.session.with(|ctx| {
+                    postcard::to_allocvec(&ctx.machine.snapshot()).map_err(|e| e.to_string())
+                });
+                std::fs::write(&path, bytes.map_err(bad)?)?;
+                format!("wrote {}", path.display())
+            }
+            ("load", "snapshot") => {
+                let path = r
+                    .path
+                    .clone()
+                    .ok_or_else(|| bad("load snapshot needs a path"))?;
+                let bytes = std::fs::read(&path)?;
+                // Read the version before the body. It is the first field, so postcard
+                // can hand it over without decoding the rest — and a file from a newer
+                // build will not decode, so checking it afterwards (as `restore` does)
+                // means the caller sees a codec error instead of the message written
+                // for exactly this case.
+                if let Ok((version, _)) = postcard::take_from_bytes::<u16>(&bytes) {
+                    if version != trs80_core::machine::SNAPSHOT_VERSION {
+                        return Err(bad(trs80_core::SnapshotError::Version(version).to_string()));
+                    }
+                }
+                let snap: trs80_core::Snapshot =
+                    postcard::from_bytes(&bytes).map_err(|e| bad(e.to_string()))?;
+                self.session
+                    .with(move |ctx| ctx.machine.restore(&snap))
+                    .map_err(|e| bad(e.to_string()))?;
+                self.seen = None;
+                format!("restored {}", path.display())
+            }
+            ("load", "bas") => {
+                let src = match (&r.source, &r.path) {
+                    (Some(s), _) => s.clone(),
+                    (None, Some(p)) => std::fs::read_to_string(p)?,
+                    _ => return Err(bad("load bas needs source or path")),
+                };
+                if r.r#type {
+                    // The old path, kept for a machine that is not at READY: type the
+                    // program in through the keyboard. Correct, but it costs about
+                    // 65 ms of emulated debounce per character.
+                    let lines = src.lines().count();
+                    for line in src.lines() {
+                        self.key(KeyReq {
+                            text: Some(format!("{line}\n")),
+                            settle: Some("idle".into()),
+                            echo: Some("none".into()),
+                            ..Default::default()
+                        })?;
+                    }
+                    format!("{lines} line(s) typed")
+                } else {
+                    self.inject_basic(&src)?
+                }
+            }
+            ("save", "bas") => {
+                let (tokens, image) = self.session.with(|ctx| {
+                    let m = &ctx.machine;
+                    let (start, end) = (m.read_u16(0x40A4), m.read_u16(0x40F9));
+                    let image: Vec<u8> = (start..end).map(|a| m.peek(a)).collect();
+                    (
+                        trs80_basic::Tokens::from_rom(&m.roms().system)
+                            .unwrap_or_else(trs80_basic::Tokens::level2),
+                        image,
+                    )
+                });
+                let program = trs80_basic::Program::from_image(&image)
+                    .map_err(|e| bad(format!("no BASIC program in memory: {e}")))?;
+                let text = trs80_basic::detokenize(&program, &tokens);
+                match &r.path {
+                    Some(p) => {
+                        std::fs::write(p, &text)?;
+                        format!("wrote {} line(s) to {}", program.lines.len(), p.display())
+                    }
+                    None => text,
+                }
+            }
+            ("load", "asm") => {
+                let src = match (&r.source, &r.path) {
+                    (Some(s), _) => s.clone(),
+                    (None, Some(p)) => std::fs::read_to_string(p)?,
+                    _ => return Err(bad("load asm needs source or path")),
+                };
+                // A source file may INCLUDE its neighbours; a `source` string has no
+                // directory to resolve against, so INCLUDE is only available when a
+                // path was given. The crate never names a filesystem itself.
+                let dir = r
+                    .path
+                    .as_ref()
+                    .and_then(|p| p.parent())
+                    .map(|p| p.to_path_buf());
+                let opts = trs80_asm::Options {
+                    origin: match &r.name {
+                        Some(s) => encode::parse_addr(s)
+                            .ok_or_else(|| bad(format!("origin {s:?}: hex needs a marker")))?
+                            as u16,
+                        None => trs80_asm::Options::default().origin,
+                    },
+                    include: dir.map(|d| -> trs80_asm::IncludeResolver {
+                        Box::new(move |name: &str| std::fs::read_to_string(d.join(name)).ok())
+                    }),
+                };
+                let asm = trs80_asm::assemble(&src, opts).map_err(|e| {
+                    bad(e
+                        .iter()
+                        .take(8)
+                        .map(|d| d.to_string())
+                        .collect::<Vec<_>>()
+                        .join("\n"))
+                })?;
+                let mut wrote = 0usize;
+                for seg in &asm.image.segments {
+                    let (org, bytes) = (seg.org, seg.bytes.clone());
+                    wrote += bytes.len();
+                    self.session
+                        .with(move |ctx| ctx.machine.write_bytes(org, &bytes));
+                }
+                // Labels for the code just written, so `trs80_mem as:"disasm"` reads
+                // the way the ROM around it already does. Replaces the previous set:
+                // assembling again means the old code is gone.
+                self.symbols.set(
+                    asm.symbols
+                        .iter()
+                        .filter(|s| s.is_address)
+                        .map(|s| (s.value as u16, s.name.clone())),
+                );
+                self.seen = None;
+                let entry = asm
+                    .image
+                    .entry
+                    .map(|e| format!(" entry={e:04X}"))
+                    .unwrap_or_default();
+                // The same facts, typed. The prose above stays: a person reading the
+                // CLI wants it, and tooling.rs asserts on it.
+                data = Some(serde_json::json!({
+                    "entry": asm.image.entry,
+                    "bytes": wrote,
+                    "segments": asm.image.segments.len(),
+                }));
+                // The names, not just how many. A caller that has just assembled
+                // something needs the addresses to call and to read.
+                let mut names: Vec<&trs80_asm::Symbol> =
+                    asm.symbols.iter().filter(|s| s.is_address).collect();
+                names.sort_by_key(|s| s.value);
+                let listed: Vec<String> = names
+                    .iter()
+                    .take(24)
+                    .map(|s| format!("{}={:04X}", s.name, s.value as u16))
+                    .collect();
+                let more = names.len().saturating_sub(listed.len());
+                format!(
+                    "assembled {wrote} bytes into {} segment(s){entry}\n{}{}",
+                    asm.image.segments.len(),
+                    listed.join(" "),
+                    if more > 0 {
+                        format!(" ... and {more} more")
+                    } else {
+                        String::new()
+                    }
+                )
+            }
+            ("save", "asm") => {
+                let addr = crate::encode::parse_addr(r.name.as_deref().unwrap_or("0x4000"))
+                    .ok_or_else(|| bad("save asm needs the start address in `name`"))?
+                    as u16;
+                // Capped so one call cannot disassemble the whole address space into a
+                // Vec of formatted strings while holding the machine lock.
+                let len = r.len.unwrap_or(64).min(8192);
+                // Collect the instruction boundaries first, so labels can be placed on
+                // the lines that are actually branch targets.
+                let insns = self.session.with(move |ctx| {
+                    crate::encode::walk(addr, len, |a| ctx.machine.peek(a))
+                        .into_iter()
+                        .map(|(pc, insn)| (pc, insn.text, insn.target))
+                        .collect::<Vec<_>>()
+                });
+
+                // Re-assemblable output: an ORG so it lands where it came from, and a
+                // label on every branch target inside the range, with the branches
+                // rewritten to name it. Without these the text disassembles fine and
+                // assembles to something else entirely, since every relative jump
+                // would be read as an absolute address.
+                let starts: std::collections::BTreeSet<u16> =
+                    insns.iter().map(|(a, _, _)| *a).collect();
+                let labels: std::collections::BTreeMap<u16, String> = insns
+                    .iter()
+                    .filter_map(|(_, _, t)| *t)
+                    .filter(|t| starts.contains(t))
+                    .map(|t| {
+                        let name = self
+                            .symbols
+                            .lookup(t)
+                            .filter(|n| !n.contains(' '))
+                            .map(|n| n.to_string())
+                            .unwrap_or_else(|| format!("L{t:04X}"));
+                        (t, name)
+                    })
+                    .collect();
+
+                let mut text = format!("        ORG {addr:04X}h\n");
+                for (pc, insn, target) in &insns {
+                    if let Some(name) = labels.get(pc) {
+                        text.push_str(&format!("{name}:\n"));
+                    }
+                    let line = match target.and_then(|t| labels.get(&t)) {
+                        // The operand is the last thing on the line in every branch
+                        // form the disassembler emits, so replacing the trailing
+                        // address is unambiguous.
+                        Some(name) => match insn.rfind([' ', ',']) {
+                            Some(i) => format!("{}{name}", &insn[..=i]),
+                            None => insn.clone(),
+                        },
+                        None => insn.clone(),
+                    };
+                    text.push_str(&format!("        {line}\n"));
+                }
+                match &r.path {
+                    Some(p) => {
+                        std::fs::write(p, &text)?;
+                        format!("wrote {}", p.display())
+                    }
+                    None => text,
+                }
+            }
+            ("load", "disk") => {
+                let path = r
+                    .path
+                    .clone()
+                    .ok_or_else(|| bad("load disk needs a path"))?;
+                let drive = check_drive(r.drive)?;
+                self.session
+                    .with(move |ctx| {
+                        let m = &mut ctx.machine;
+                        ctx.disk.insert(m, drive, &path)
+                    })
+                    .map_err(|e| bad(e.to_string()))?;
+                let view = self.session.with(|ctx| trs80_host::disk_view(ctx));
+                match &view.drives[drive] {
+                    Some(d) => format!(
+                        "drive{drive} loaded {}{}",
+                        d.label,
+                        if d.write_protect {
+                            " (write protected)"
+                        } else {
+                            ""
+                        }
+                    ),
+                    None => "loaded".into(),
+                }
+            }
+            ("save", "disk") => {
+                let path = r
+                    .path
+                    .clone()
+                    .ok_or_else(|| bad("save disk needs a path"))?;
+                let drive = check_drive(r.drive)?;
+                // Unlike reading, where the container is always sniffed, writing goes by
+                // the extension — here the name is the instruction.
+                let format = disk_format_of(&path)?;
+                let shown = path.display().to_string();
+                self.session
+                    .with(move |ctx| ctx.disk.save_as(&ctx.machine, drive, &path, format))
+                    .map_err(|e| bad(e.to_string()))?;
+                format!("wrote {shown} as {}", format.name())
+            }
+            ("eject", "disk") => {
+                let drive = check_drive(r.drive)?;
+                let wrote = self
+                    .session
+                    .with(move |ctx| {
+                        let m = &mut ctx.machine;
+                        ctx.disk.eject(m, drive)
+                    })
+                    .map_err(|e| bad(e.to_string()))?;
+                if wrote {
+                    format!("drive{drive} ejected, changes written back")
+                } else {
+                    format!("drive{drive} ejected")
+                }
+            }
+            ("load", "cas" | "wav" | "cpt" | "tape") => {
+                let path = r
+                    .path
+                    .clone()
+                    .ok_or_else(|| bad("load tape needs a path"))?;
+                let deck = check_deck(r.deck)?;
+                check_container(kind, &path)?;
+                self.session
+                    .with(move |ctx| {
+                        let m = &mut ctx.machine;
+                        ctx.tape.insert(m, deck, &path)
+                    })
+                    .map_err(|e| bad(e.to_string()))?;
+                let v = self.session.view();
+                match &v.cassette.decks[deck] {
+                    Some((name, _)) => format!("deck{deck} loaded {name}"),
+                    None => "loaded".into(),
+                }
+            }
+            ("save", "cas" | "wav" | "cpt" | "tape") => {
+                let path = r
+                    .path
+                    .clone()
+                    .ok_or_else(|| bad("save tape needs a path"))?;
+                check_container(kind, &path)?;
+                let n = self
+                    .session
+                    .with(move |ctx| ctx.tape.save(&path))
+                    .map_err(|e| bad(e.to_string()))?;
+                format!("wrote {n} bytes")
+            }
+            // Not "drop": that already means deleting a checkpoint.
+            ("eject", _) => {
+                let deck = check_deck(r.deck)?;
+                self.session.with(move |ctx| {
+                    let m = &mut ctx.machine;
+                    ctx.tape.eject(m, deck);
+                });
+                format!("deck{deck} ejected")
+            }
+            ("record", _) => {
+                let deck = check_deck(r.deck)?;
+                self.session.with(move |ctx| {
+                    let now = ctx.machine.cycles();
+                    ctx.tape.arm(deck, now);
+                });
+                format!("deck{deck} armed for recording")
+            }
+            (op, k) => return Err(bad(format!("cannot {op} a {k}"))),
+        };
+
+        Ok(Response {
+            data,
+            header: self.header(""),
+            body: Body::Text(text),
+        })
+    }
+}

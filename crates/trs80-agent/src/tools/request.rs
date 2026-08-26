@@ -1,0 +1,588 @@
+//! The wire contract: what a caller may send, and what comes back.
+//!
+//! Pure serde. Nothing here mentions `Agent`, a `Session` or a machine — it is the
+//! shape of the conversation, and it is separated from the dispatcher for that reason:
+//! working out what a tool accepts should not mean walking past sixteen hundred lines
+//! of how it is carried out.
+//!
+//! [`maximal_requests`] lives here too. It exists so `trs80-mcp` can check its
+//! hand-written JSON schemas against these types, which makes it part of the contract
+//! rather than part of the dispatcher.
+
+use crate::encode::{self, PixelStyle};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use trs80_core::CellRect;
+
+/// What a caller can ask for.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "tool", rename_all = "snake_case")]
+pub enum Request {
+    /// Reset, advance emulated time, call a routine, start a program, or run until
+    /// something happens.
+    ///
+    /// Boxed only to keep the enum from being sized by its largest variant; `Box<T>`
+    /// is transparent to serde, so the wire format is unaffected.
+    Trs80Run(Box<RunReq>),
+    /// Type text or press named keys.
+    Trs80Key(KeyReq),
+    /// Read the screen as text, block graphics, or pixels.
+    Trs80Screen(ScreenReq),
+    /// Read or write memory.
+    Trs80Mem(MemReq),
+    /// CPU registers, cursor, BASIC pointers, configuration.
+    Trs80State(StateReq),
+    /// Breakpoints, stepping, tracing.
+    Trs80Debug(DebugReq),
+    /// Programs, snapshots and checkpoints.
+    Trs80File(FileReq),
+}
+
+// ---------------------------------------------------------------------------
+// Regions
+// ---------------------------------------------------------------------------
+
+/// Where on the screen to look.
+///
+/// Character cells are the unit, because that is what the ROM, `PRINT @`, the cursor
+/// and the user's mental model all speak in. Pixel rectangles are accepted and
+/// snapped outward to whole cells; the resolved rectangle comes back in the header so
+/// the caller knows what it got.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum RegionSpec {
+    /// `"all"`, `"cursor"`, `"line"`, `"top"` or `"bottom"`.
+    Named(String),
+    /// `[col, row, width, height]` in character cells.
+    Cells([i32; 4]),
+    /// `{"px": [x, y, width, height]}` in pixels.
+    Pixels { px: [i32; 4] },
+}
+
+impl Default for RegionSpec {
+    fn default() -> Self {
+        RegionSpec::Named("all".into())
+    }
+}
+
+impl RegionSpec {
+    /// The names [`RegionSpec::Named`] accepts.
+    pub const NAMES: [&'static str; 5] = ["all", "cursor", "line", "top", "bottom"];
+
+    /// `None` if this names a region that does not exist.
+    ///
+    /// `resolve` falls back to the whole screen for anything it does not recognise,
+    /// which is the right behaviour once a region has been accepted but the wrong
+    /// answer to give a caller who asked for something else — they get a screenful of
+    /// text and no indication that the region they named was ignored.
+    pub fn validate(&self) -> Result<(), String> {
+        match self {
+            RegionSpec::Named(n) if !Self::NAMES.contains(&n.to_ascii_lowercase().as_str()) => {
+                Err(format!(
+                    "unknown region {n:?}; use one of {} , [col,row,w,h], or {{\"px\":[…]}}",
+                    Self::NAMES.join(", ")
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub fn resolve(&self, cursor: (u8, u8)) -> CellRect {
+        match self {
+            RegionSpec::Named(n) => match n.to_ascii_lowercase().as_str() {
+                // A box around the cursor: wide enough for the statement being typed
+                // and a few lines of context, which is what "what is going on right
+                // now" almost always means.
+                "cursor" => CellRect::around(cursor.0, cursor.1, 20, 5),
+                "line" => CellRect::new(0, cursor.1 as i32, 64, 1).unwrap_or(CellRect::FULL),
+                "top" => CellRect::new(0, 0, 64, 4).unwrap_or(CellRect::FULL),
+                "bottom" => CellRect::new(0, 12, 64, 4).unwrap_or(CellRect::FULL),
+                _ => CellRect::FULL,
+            },
+            RegionSpec::Cells([c, r, w, h]) => {
+                CellRect::new(*c, *r, *w, *h).unwrap_or(CellRect::FULL)
+            }
+            RegionSpec::Pixels { px: [x, y, w, h] } => {
+                CellRect::from_pixels(*x, *y, *w, *h).unwrap_or(CellRect::FULL)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Request payloads
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunReq {
+    /// `"hard"` for a power cycle, `"soft"` for the RESET button (an NMI, which warm
+    /// starts BASIC with the program intact). `"power"`/`"cold"` and `"button"`/`"nmi"`
+    /// are accepted spellings of the two. Anything else is an error rather than a
+    /// guess, because guessing wrong here costs the caller their program.
+    #[serde(default)]
+    pub reset: Option<String>,
+    /// Advance this many milliseconds of emulated time.
+    #[serde(default)]
+    pub ms: Option<f64>,
+    /// `"change"`, `"idle"`, `"halt"`, `"input"` or `"pc"`.
+    #[serde(default)]
+    pub until: Option<String>,
+    /// Run until this text appears in `region`.
+    #[serde(default)]
+    pub until_text: Option<String>,
+    #[serde(default)]
+    pub region: Option<RegionSpec>,
+    /// Screen version to compare against for `until: "change"`.
+    #[serde(default)]
+    pub since: Option<u64>,
+    /// Target address for `until: "pc"`.
+    #[serde(default)]
+    pub pc: Option<String>,
+    /// Start the program at this address and leave it running.
+    ///
+    /// The program counter (and `sp`, if given) is set, a halted CPU is woken, and
+    /// nothing is restored afterwards — which is the point, for a game loop or anything
+    /// else that never returns. The run then obeys the same `ms` / `until` /
+    /// `until_text` conditions as any other; reaching the deadline is not a timeout
+    /// here, since a program still running is the success case. IFF and IM are left as
+    /// they are, and a breakpoint at the entry fires before the first instruction. Not
+    /// combinable with `call`, `reset`, `pause`, or the register arguments, which
+    /// belong to `call`.
+    #[serde(default)]
+    pub start: Option<String>,
+    /// Call the machine-code routine at this address and report what it returned.
+    ///
+    /// Runs until the routine's own `RET`, then puts the machine back exactly as it
+    /// was, so a routine can be tried without a BASIC program underneath it and
+    /// without disturbing whatever was on screen.
+    #[serde(default)]
+    pub call: Option<String>,
+    /// Register values to pass to `call`, each an address-style number.
+    #[serde(default)]
+    pub a: Option<String>,
+    #[serde(default)]
+    pub bc: Option<String>,
+    #[serde(default)]
+    pub de: Option<String>,
+    #[serde(default)]
+    pub hl: Option<String>,
+    #[serde(default)]
+    pub ix: Option<String>,
+    #[serde(default)]
+    pub iy: Option<String>,
+    /// Stack pointer for `call` or `start`. Defaults to whatever the machine is using.
+    #[serde(default)]
+    pub sp: Option<String>,
+    /// Ceiling in emulated milliseconds. Always applied; defaults to 10 seconds.
+    #[serde(default)]
+    pub timeout_ms: Option<f64>,
+    /// `"realtime"`, `"max"`, or a multiplier such as `"0.5"`.
+    #[serde(default)]
+    pub speed: Option<String>,
+    #[serde(default)]
+    pub pause: Option<bool>,
+    /// Run at the configured speed instead of flat out, so a human can watch.
+    #[serde(default)]
+    pub watch: bool,
+    /// How much screen to echo back: `"none"`, `"tail"` (default), `"delta"`, `"full"`.
+    #[serde(default)]
+    pub echo: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeyReq {
+    /// Text to type. `\n` is ENTER, `\t` is the right arrow, `\x08` the left.
+    #[serde(default)]
+    pub text: Option<String>,
+    /// Named keys pressed together, e.g. `["BREAK"]` or `["SHIFT", "AT"]`.
+    #[serde(default)]
+    pub keys: Option<Vec<String>>,
+    #[serde(default)]
+    pub hold_ms: Option<f64>,
+    #[serde(default)]
+    pub gap_ms: Option<f64>,
+    /// `"none"`, `"idle"` (default) or `"text"` with `until_text`.
+    #[serde(default)]
+    pub settle: Option<String>,
+    #[serde(default)]
+    pub until_text: Option<String>,
+    #[serde(default)]
+    pub timeout_ms: Option<f64>,
+    #[serde(default)]
+    pub echo: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenReq {
+    #[serde(default)]
+    pub region: Option<RegionSpec>,
+    /// `"text"` (default), `"blocks"`, `"pixels"` or `"raw"`.
+    #[serde(default)]
+    pub mode: Option<String>,
+    /// Return only rows that changed since this screen version.
+    #[serde(default)]
+    pub since: Option<u64>,
+    /// Strip trailing blanks. On by default.
+    #[serde(default = "yes")]
+    pub trim: bool,
+    /// For `pixels`: `"png"` (default), `"ascii"` or `"braille"`.
+    #[serde(default)]
+    pub style: Option<PixelStyle>,
+    /// Integer upscale for PNG output, 1-4. Defaults to 4 for `blocks` (the 128x48
+    /// layer needs the magnification to be legible) and 2 for `pixels`.
+    #[serde(default)]
+    pub scale: Option<u32>,
+    /// Emit plain ASCII rather than arrows and Unicode block characters.
+    #[serde(default)]
+    pub ascii: bool,
+}
+
+pub(super) fn yes() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemReq {
+    /// Decimal, `0x3C00`, `&H3C00`, `3C00h` or `$3C00`.
+    pub addr: String,
+    #[serde(default)]
+    pub len: Option<u16>,
+    /// Hex bytes to write. Present means write, absent means read.
+    #[serde(default)]
+    pub data: Option<String>,
+    /// `"hex"` (default), `"rle"`, `"b64"`, `"u16"`, `"text"` or `"disasm"`.
+    #[serde(default, rename = "as")]
+    pub format: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StateReq {
+    /// How far back an `audio` summary should look, in emulated milliseconds.
+    #[serde(default)]
+    pub ms: Option<f64>,
+    /// Any of `"cpu"`, `"basic"`, `"screen"`, `"kbd"`, `"config"`, `"audio"`,
+    /// `"tape"`, `"disk"`, `"events"`, or `"all"`.
+    #[serde(default)]
+    pub what: Option<Vec<String>>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DebugReq {
+    /// `"break"`, `"unbreak"`, `"breaks"`, `"clear"`, `"step"`, `"over"`, `"trace"`,
+    /// `"watch"`, `"unwatch"`.
+    pub op: String,
+    #[serde(default)]
+    pub addr: Option<String>,
+    #[serde(default)]
+    pub end: Option<String>,
+    #[serde(default)]
+    pub count: Option<u32>,
+    #[serde(default)]
+    pub write: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileReq {
+    /// `"save"`, `"load"`, `"list"`, `"drop"`, `"eject"` or `"record"`.
+    pub op: String,
+    /// `"checkpoint"` (default) or `"snapshot"` for machine state; `"bas"` for a BASIC
+    /// program, tokenised and written straight into memory; `"asm"` for Z80 source,
+    /// assembled into memory at its `ORG`; `"cas"`, `"wav"` or `"cpt"` for a tape, with
+    /// `"tape"` accepted as a synonym that picks the container from the path; `"disk"`
+    /// for a floppy image, whose container is always read from its contents.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// A checkpoint name; for `save asm` the start address; for `load asm` the origin
+    /// to use when the source has no `ORG`.
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub path: Option<PathBuf>,
+    #[serde(default)]
+    pub source: Option<String>,
+    /// Which cassette deck, 0 or 1. There are only two, so anything higher is an error
+    /// rather than a silent clamp onto deck 1. Replies number them the same way, as the
+    /// floppy drives do.
+    #[serde(default)]
+    pub deck: Option<usize>,
+    /// For `save asm`: how many bytes to disassemble.
+    #[serde(default)]
+    pub len: Option<u16>,
+    /// Which floppy drive, 0 to 3. Deliberately not `deck`: a tape deck and a disk
+    /// drive are different things, and one number for both would silently put a disk in
+    /// a cassette recorder.
+    #[serde(default)]
+    pub drive: Option<usize>,
+    /// Force `load bas` to type the program in rather than injecting it, for a
+    /// machine that is not sitting at the BASIC prompt.
+    #[serde(default, rename = "type")]
+    pub r#type: bool,
+}
+
+// ---------------------------------------------------------------------------
+// Responses
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub struct Response {
+    pub header: String,
+    pub body: Body,
+    /// Values a program wants, alongside the prose a model wants.
+    ///
+    /// The body is written for an LLM to read, and in-process callers were reduced to
+    /// scraping it: the CLI recovered an assembly entry point by splitting the English
+    /// on `"entry="`, in two places, with two parsers that disagreed on failure — while
+    /// the assembler had handed over a typed `Option<u16>` a few frames earlier.
+    ///
+    /// Additive on purpose. The prose stays exactly as it was, because a human reading
+    /// the CLI wants it and a test asserts on it.
+    pub data: Option<serde_json::Value>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Body {
+    Text(String),
+    Image { mime: &'static str, base64: String },
+    Empty,
+}
+
+impl Response {
+    /// The entry point of whatever was just assembled, if there was one.
+    ///
+    /// One place that knows how the value is carried, so front-ends do not each invent
+    /// their own way of getting at it. Two of them used to scrape the prose, with
+    /// parsers that disagreed about what a missing value looked like.
+    pub fn entry(&self) -> Option<u16> {
+        self.data.as_ref()?.get("entry")?.as_u64().map(|v| v as u16)
+    }
+
+    /// Flatten to plain text, for the CLI and for clients that cannot take images.
+    pub fn to_text(&self) -> String {
+        match &self.body {
+            Body::Text(t) if t.is_empty() => self.header.clone(),
+            Body::Text(t) => format!("{}\n{}", self.header, t.trim_end_matches('\n')),
+            Body::Image { mime, base64 } => {
+                format!(
+                    "{}\n[{} image, {} base64 chars]",
+                    self.header,
+                    mime,
+                    base64.len()
+                )
+            }
+            Body::Empty => self.header.clone(),
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ToolError {
+    #[error("{0}")]
+    Bad(String),
+    #[error("{0}")]
+    Host(#[from] trs80_host::HostError),
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+}
+
+pub(super) fn bad(msg: impl Into<String>) -> ToolError {
+    ToolError::Bad(msg.into())
+}
+
+/// An address-style register value, as `call` and `start` take them.
+///
+/// Hex needs a marker. Responses print addresses bare (`entry=7D00`), so feeding one
+/// straight back is the obvious mistake to make; say what the accepted forms are
+/// rather than just refusing.
+pub(super) fn parse_reg(v: &Option<String>, what: &str) -> Result<Option<u16>, ToolError> {
+    match v {
+        None => Ok(None),
+        Some(s) => encode::parse_addr(s)
+            .map(|n| Some(n as u16))
+            .ok_or_else(|| {
+                bad(format!(
+                "{what}: hex needs a marker — 0x{s}, {s}h or ${s} — or give decimal (got {s:?})"
+            ))
+            }),
+    }
+}
+
+/// The container is decided by the path, so a `kind` that names a different one is a
+/// mistake worth reporting rather than ignoring.
+///
+/// `insert` and `save` both derive the format from the extension, which meant `kind`
+/// was accepted and then discarded: `{"kind":"wav","path":"x.cas"}` loaded a CAS file
+/// and said nothing. `"tape"` is the spelling that means "whatever the path says".
+pub(super) fn check_container(kind: &str, path: &std::path::Path) -> Result<(), ToolError> {
+    if kind == "tape" {
+        return Ok(());
+    }
+    let actual = trs80_host::TapeFormat::of_path(path);
+    let named = match kind {
+        "cas" => trs80_host::TapeFormat::Cas,
+        "wav" => trs80_host::TapeFormat::Wav,
+        "cpt" => trs80_host::TapeFormat::Cpt,
+        _ => return Ok(()),
+    };
+    if named != actual {
+        return Err(bad(format!(
+            "kind {kind:?} does not match {}, which is {actual:?}; \
+             use kind \"tape\" to take the container from the path",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+/// A machine has two cassette decks, so `deck` is 0 or 1.
+///
+/// This used to be `.min(1)`, which quietly turned every out-of-range deck into deck 1
+/// — so `{"deck": 2}` ejected a tape the caller had not named.
+pub(super) fn check_drive(drive: Option<usize>) -> Result<usize, ToolError> {
+    match drive.unwrap_or(0) {
+        d if d < 4 => Ok(d),
+        other => Err(bad(format!(
+            "drive {other} does not exist; the cable carries four, 0 to 3"
+        ))),
+    }
+}
+
+pub(super) fn check_deck(deck: Option<usize>) -> Result<usize, ToolError> {
+    match deck.unwrap_or(0) {
+        d @ (0 | 1) => Ok(d),
+        other => Err(bad(format!(
+            "deck {other} does not exist; there are two, 0 and 1"
+        ))),
+    }
+}
+
+/// One instance of every request type with every field populated, as JSON.
+///
+/// Exists so a front-end can check its own hand-written schema against the fields
+/// serde actually accepts. Serialising a maximal value is the only way to enumerate
+/// them without reflection, and it stays correct by construction: a field added to a
+/// request struct appears here the moment it is added, whether or not anyone
+/// remembered to document it.
+///
+/// The values are placeholders — this is about the key set, not about what runs.
+pub fn maximal_requests() -> Vec<(&'static str, serde_json::Value)> {
+    fn v<T: Serialize>(name: &'static str, req: T) -> (&'static str, serde_json::Value) {
+        (name, serde_json::to_value(req).expect("request serialises"))
+    }
+    let s = || Some(String::from("0"));
+    vec![
+        v(
+            "trs80_run",
+            RunReq {
+                reset: s(),
+                ms: Some(0.0),
+                until: s(),
+                until_text: s(),
+                region: Some(RegionSpec::default()),
+                since: Some(0),
+                pc: s(),
+                start: s(),
+                call: s(),
+                a: s(),
+                bc: s(),
+                de: s(),
+                hl: s(),
+                ix: s(),
+                iy: s(),
+                sp: s(),
+                timeout_ms: Some(0.0),
+                speed: s(),
+                pause: Some(false),
+                watch: false,
+                echo: s(),
+            },
+        ),
+        v(
+            "trs80_key",
+            KeyReq {
+                text: s(),
+                keys: Some(vec![String::from("BREAK")]),
+                hold_ms: Some(0.0),
+                gap_ms: Some(0.0),
+                settle: s(),
+                until_text: s(),
+                timeout_ms: Some(0.0),
+                echo: s(),
+            },
+        ),
+        v(
+            "trs80_screen",
+            ScreenReq {
+                region: Some(RegionSpec::default()),
+                mode: s(),
+                since: Some(0),
+                trim: false,
+                style: Some(PixelStyle::default()),
+                scale: Some(1),
+                ascii: false,
+            },
+        ),
+        v(
+            "trs80_mem",
+            MemReq {
+                addr: String::from("0"),
+                len: Some(0),
+                data: s(),
+                format: s(),
+            },
+        ),
+        v(
+            "trs80_state",
+            StateReq {
+                what: Some(vec![String::from("cpu")]),
+                ms: Some(0.0),
+            },
+        ),
+        v(
+            "trs80_debug",
+            DebugReq {
+                op: String::from("breaks"),
+                addr: s(),
+                end: s(),
+                count: Some(0),
+                write: Some(false),
+            },
+        ),
+        v(
+            "trs80_file",
+            FileReq {
+                op: String::from("list"),
+                kind: s(),
+                name: s(),
+                path: Some(PathBuf::from("x")),
+                source: s(),
+                deck: Some(0),
+                len: Some(0),
+                drive: Some(0),
+                r#type: false,
+            },
+        ),
+    ]
+}
+
+/// Which container to write a disk image in, from its extension.
+///
+/// Reading never does this — all three formats travel as `.dsk`, so the contents
+/// decide. Writing is the other way round: the name is the instruction.
+pub(super) fn disk_format_of(path: &std::path::Path) -> Result<trs80_disk::Format, ToolError> {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .and_then(trs80_disk::Format::from_extension)
+        .ok_or_else(|| {
+            bad(format!(
+                "{}: name it .jv1, .jv3 or .dmk so there is no doubt which container to write",
+                path.display()
+            ))
+        })
+}

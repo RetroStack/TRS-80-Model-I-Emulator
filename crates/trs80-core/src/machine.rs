@@ -5,9 +5,10 @@
 //! job. That split is what makes a run reproducible, and it is enforced structurally
 //! — this crate is `no_std`, so `Instant` and `sleep` are not even nameable here.
 
-use crate::bus::{Hardware, MachineEvent, WatchHit};
+use crate::bus::{Hardware, MachineEvent};
 use crate::cassette::{Cassette, TapeImage};
 use crate::config::{ConfigError, MachineConfig, Roms};
+use crate::debug::WatchHit;
 use crate::debug::{Breakpoints, Trace, TraceEntry};
 use crate::keyboard::{expand_text, InputSource, Key, TypingTiming};
 use crate::video::{code_to_char, CellRect, TextEncoding, COLS, ROWS, VRAM_BASE};

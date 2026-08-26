@@ -42,13 +42,13 @@ pub mod machine;
 pub mod serial;
 pub mod video;
 
-pub use bus::{MachineEvent, WatchHit, Watchpoints};
+pub use bus::MachineEvent;
 pub use cassette::{CasEvent, Cassette, Deck, TapeImage, LEVEL_MV, REST_MV};
 pub use config::{
     CharGenJumper, CharSet, ConfigError, DiskConfig, Doubler, EiConfig, MachineConfig,
     PrinterConfig, RamFill, RamSize, RomSet, Roms, VideoConfig,
 };
-pub use debug::{Breakpoints, Trace, TraceEntry};
+pub use debug::{Breakpoints, Trace, TraceEntry, WatchHit, Watchpoints};
 pub use disk::{Controller, Drive, DriveSpec, Fdc};
 pub use keyboard::{InputSource, Key, Keyboard, TypingTiming};
 pub use machine::{

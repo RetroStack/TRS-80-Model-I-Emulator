@@ -1,4 +1,5 @@
-//! Breakpoints and the execution trace.
+//! Breakpoints, memory watchpoints and the execution trace — the debugger's half
+//! of the machine.
 
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
@@ -204,5 +205,76 @@ mod tests {
             hl: 0,
         });
         assert!(t.is_empty());
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct WatchHit {
+    pub addr: u16,
+    pub write: bool,
+    pub value: u8,
+}
+
+/// Memory watch ranges for the debugger. Disarmed by default so the common case is a
+/// single boolean test per access.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub struct Watchpoints {
+    /// Whether any range is set. Checked on every bus access, so it is kept as a flag
+    /// rather than recomputed — and therefore has to be maintained, which is why the
+    /// three fields are private and every mutation goes through a method here.
+    armed: bool,
+    reads: Vec<(u16, u16)>,
+    writes: Vec<(u16, u16)>,
+}
+
+impl Watchpoints {
+    /// Watch a range for reads. Inclusive at both ends.
+    pub fn watch_read(&mut self, lo: u16, hi: u16) {
+        self.reads.push((lo, hi));
+        self.rearm();
+    }
+
+    /// Watch a range for writes. Inclusive at both ends.
+    pub fn watch_write(&mut self, lo: u16, hi: u16) {
+        self.writes.push((lo, hi));
+        self.rearm();
+    }
+
+    pub fn clear(&mut self) {
+        self.reads.clear();
+        self.writes.clear();
+        self.rearm();
+    }
+
+    pub fn is_empty(&self) -> bool {
+        !self.armed
+    }
+
+    /// Every watched range, reads first, each with whether it watches writes.
+    pub fn list(&self) -> Vec<(u16, u16, bool)> {
+        let r = self.reads.iter().map(|&(lo, hi)| (lo, hi, false));
+        let w = self.writes.iter().map(|&(lo, hi)| (lo, hi, true));
+        r.chain(w).collect()
+    }
+
+    fn rearm(&mut self) {
+        self.armed = !self.reads.is_empty() || !self.writes.is_empty();
+    }
+
+    /// Whether a read of `addr` is watched. The armed flag is tested first, so an
+    /// unwatched machine pays one boolean per bus access and nothing more.
+    #[inline]
+    pub fn watches_read(&self, addr: u16) -> bool {
+        self.armed && Watchpoints::hits(&self.reads, addr)
+    }
+
+    /// Whether a write to `addr` is watched.
+    #[inline]
+    pub fn watches_write(&self, addr: u16) -> bool {
+        self.armed && Watchpoints::hits(&self.writes, addr)
+    }
+
+    fn hits(ranges: &[(u16, u16)], addr: u16) -> bool {
+        ranges.iter().any(|&(lo, hi)| addr >= lo && addr <= hi)
     }
 }

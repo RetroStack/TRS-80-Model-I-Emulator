@@ -29,6 +29,7 @@
 
 use crate::cassette::Cassette;
 use crate::config::{CharGenJumper, MachineConfig, PrinterConfig, RamFill, Roms};
+use crate::debug::{WatchHit, Watchpoints};
 use crate::disk::Fdc;
 use crate::keyboard::{Keyboard, KEYBOARD_BASE, KEYBOARD_END};
 use crate::serial::Serial;
@@ -220,70 +221,6 @@ pub struct Hardware {
 
 fn empty_rom() -> Vec<u8> {
     Vec::new()
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub struct WatchHit {
-    pub addr: u16,
-    pub write: bool,
-    pub value: u8,
-}
-
-/// Memory watch ranges for the debugger. Disarmed by default so the common case is a
-/// single boolean test per access.
-#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
-pub struct Watchpoints {
-    /// Whether any range is set. Checked on every bus access, so it is kept as a flag
-    /// rather than recomputed — and therefore has to be maintained, which is why the
-    /// three fields are private and every mutation goes through a method here.
-    armed: bool,
-    reads: Vec<(u16, u16)>,
-    writes: Vec<(u16, u16)>,
-}
-
-impl Watchpoints {
-    /// Watch a range for reads. Inclusive at both ends.
-    pub fn watch_read(&mut self, lo: u16, hi: u16) {
-        self.reads.push((lo, hi));
-        self.rearm();
-    }
-
-    /// Watch a range for writes. Inclusive at both ends.
-    pub fn watch_write(&mut self, lo: u16, hi: u16) {
-        self.writes.push((lo, hi));
-        self.rearm();
-    }
-
-    pub fn clear(&mut self) {
-        self.reads.clear();
-        self.writes.clear();
-        self.rearm();
-    }
-
-    pub fn is_empty(&self) -> bool {
-        !self.armed
-    }
-
-    /// Every watched range, reads first, each with whether it watches writes.
-    pub fn list(&self) -> Vec<(u16, u16, bool)> {
-        let r = self.reads.iter().map(|&(lo, hi)| (lo, hi, false));
-        let w = self.writes.iter().map(|&(lo, hi)| (lo, hi, true));
-        r.chain(w).collect()
-    }
-
-    #[inline]
-    pub(crate) fn armed(&self) -> bool {
-        self.armed
-    }
-
-    fn rearm(&mut self) {
-        self.armed = !self.reads.is_empty() || !self.writes.is_empty();
-    }
-
-    #[inline]
-    fn hits(ranges: &[(u16, u16)], addr: u16) -> bool {
-        ranges.iter().any(|&(lo, hi)| addr >= lo && addr <= hi)
-    }
 }
 
 impl Hardware {
@@ -671,7 +608,7 @@ impl Bus for Hardware {
         // acknowledged and the floppy data register would never advance — so arming a
         // watchpoint to find out why a driver was stuck would be what stopped it.
         let value = self.read_bus(addr);
-        if self.watch.armed() && Watchpoints::hits(&self.watch.reads, addr) {
+        if self.watch.watches_read(addr) {
             self.watch_hit = Some(WatchHit {
                 addr,
                 write: false,
@@ -683,7 +620,7 @@ impl Bus for Hardware {
 
     #[inline]
     fn write(&mut self, addr: u16, val: u8) {
-        if self.watch.armed() && Watchpoints::hits(&self.watch.writes, addr) {
+        if self.watch.watches_write(addr) {
             self.watch_hit = Some(WatchHit {
                 addr,
                 write: true,

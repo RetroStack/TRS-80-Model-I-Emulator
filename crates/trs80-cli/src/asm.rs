@@ -5,7 +5,7 @@ use crate::{boot, print_screen, MachineArgs};
 use anyhow::{bail, Context, Result};
 use clap::Args;
 use std::path::PathBuf;
-use trs80_agent::{Agent, Request, RunReq};
+use trs80_agent::{Request, RunReq};
 use trs80_host::Speed;
 use trs80_tape::pulse::Geometry;
 
@@ -173,8 +173,7 @@ fn run_it(args: &AsmArgs, src: &str) -> Result<()> {
     let session = args.machine.session()?;
     session.set_speed(Speed::Unthrottled);
     boot(&session)?;
-    let mut agent =
-        Agent::new(session.clone(), &args.machine.roms()?).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut agent = args.machine.agent(session.clone(), &args.machine.roms()?)?;
 
     // Through the same dispatcher an agent uses, so this is not a second
     // implementation that can drift from the one being documented.

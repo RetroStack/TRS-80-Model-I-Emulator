@@ -1,0 +1,217 @@
+//! Where the file tool is allowed to read and write.
+//!
+//! Every path in a `trs80_file` request is chosen by a language model, and a model's
+//! input is not trustworthy: a fetched page, a README, or text an untrusted disk image
+//! printed to the emulated screen can each carry an instruction. Without a boundary the
+//! tool is an arbitrary file read and write running as the user — `load bas` pulls a
+//! private key into RAM where `trs80_mem` reads it straight back out, and `save` puts
+//! model-chosen bytes at any path the model names.
+//!
+//! So a request may name paths inside a root and nowhere else. The root defaults to the
+//! directory the process started in, which is what an agent working on a project already
+//! expects to reach, and `--file-root` moves it.
+//!
+//! # Why this is not just a string check
+//!
+//! Refusing `..` and absolute paths catches the obvious shapes and gives a message worth
+//! reading, but it is not sufficient on its own: a symlink inside the root can point
+//! anywhere, and no amount of inspecting the text of a path will show it. So the resolved
+//! path is canonicalised — through its parent, for a file being created — and checked
+//! against the root again afterwards. Both halves are needed. The first produces the
+//! error a caller can act on; the second is the one that actually holds.
+
+use std::path::{Component, Path, PathBuf};
+
+/// The directory a `trs80_file` request may name paths inside.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Root(PathBuf);
+
+/// Why a path was refused.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RootError {
+    /// An absolute path. Refused whether or not it happens to fall inside the root, so
+    /// that the rule is one a caller can hold in its head.
+    Absolute,
+    /// The path leaves the root — by `..`, or through a symlink that pointed out.
+    Escapes,
+    /// The directory to read from or write into is not there.
+    NoDirectory,
+}
+
+impl core::fmt::Display for RootError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            RootError::Absolute => f.write_str("absolute paths are refused"),
+            RootError::Escapes => f.write_str("that path leaves the file root"),
+            RootError::NoDirectory => f.write_str("no such directory"),
+        }
+    }
+}
+
+impl Root {
+    /// Take a directory as the root, resolving it once so every later comparison is
+    /// against a path with no symlinks or `..` left in it.
+    pub fn new(dir: impl AsRef<Path>) -> std::io::Result<Root> {
+        dir.as_ref().canonicalize().map(Root)
+    }
+
+    /// The directory the process started in.
+    pub fn current_dir() -> std::io::Result<Root> {
+        Root::new(std::env::current_dir()?)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
+    /// Resolve a request's path against the root, or say why it cannot be.
+    pub fn resolve(&self, p: &Path) -> Result<PathBuf, RootError> {
+        if p.is_absolute() {
+            return Err(RootError::Absolute);
+        }
+        if p.components().any(|c| c == Component::ParentDir) {
+            return Err(RootError::Escapes);
+        }
+        let joined = self.0.join(p);
+
+        // A file that is being written need not exist yet, but the directory holding it
+        // must — so resolve that instead and put the name back afterwards.
+        let (probe, tail) = if joined.exists() {
+            (joined.clone(), None)
+        } else {
+            let parent = joined.parent().ok_or(RootError::Escapes)?;
+            let name = joined.file_name().ok_or(RootError::Escapes)?;
+            (parent.to_path_buf(), Some(name.to_os_string()))
+        };
+
+        let real = probe.canonicalize().map_err(|_| RootError::NoDirectory)?;
+        if !real.starts_with(&self.0) {
+            return Err(RootError::Escapes);
+        }
+        Ok(match tail {
+            Some(name) => real.join(name),
+            None => real,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A root with a file in it and a subdirectory, in a directory of its own so the
+    /// tests cannot reach each other's.
+    fn sandbox() -> (tempdir::Guard, Root) {
+        let g = tempdir::make();
+        std::fs::write(g.path().join("inside.txt"), b"x").unwrap();
+        std::fs::create_dir(g.path().join("sub")).unwrap();
+        let r = Root::new(g.path()).unwrap();
+        (g, r)
+    }
+
+    #[test]
+    fn a_path_inside_the_root_resolves() {
+        let (g, r) = sandbox();
+        assert_eq!(
+            r.resolve(Path::new("inside.txt")).unwrap(),
+            g.real().join("inside.txt")
+        );
+        assert_eq!(
+            r.resolve(Path::new("sub/new.bin")).unwrap(),
+            g.real().join("sub").join("new.bin"),
+            "a file being created resolves through its parent"
+        );
+    }
+
+    #[test]
+    fn an_absolute_path_is_refused() {
+        let (_g, r) = sandbox();
+        assert_eq!(
+            r.resolve(Path::new("/etc/passwd")),
+            Err(RootError::Absolute)
+        );
+        // Even one that happens to land inside: the rule is worth more than the
+        // convenience, because a caller can state it without knowing where the root is.
+        let inside = r.path().join("inside.txt");
+        assert_eq!(r.resolve(&inside), Err(RootError::Absolute));
+    }
+
+    #[test]
+    fn climbing_out_with_dot_dot_is_refused() {
+        let (_g, r) = sandbox();
+        for p in ["../secret", "sub/../../secret", "a/b/../../../secret"] {
+            assert_eq!(r.resolve(Path::new(p)), Err(RootError::Escapes), "{p}");
+        }
+    }
+
+    /// The check that the text-level rules cannot make. A link planted inside the root
+    /// reads as an ordinary relative path and points anywhere it likes.
+    #[test]
+    #[cfg(unix)]
+    fn a_symlink_pointing_out_of_the_root_is_refused() {
+        let (g, r) = sandbox();
+        let outside = g.path().parent().unwrap().join("outside.txt");
+        std::fs::write(&outside, b"secret").unwrap();
+        std::os::unix::fs::symlink(&outside, g.path().join("link.txt")).unwrap();
+        std::os::unix::fs::symlink(g.path().parent().unwrap(), g.path().join("up")).unwrap();
+
+        assert_eq!(r.resolve(Path::new("link.txt")), Err(RootError::Escapes));
+        assert_eq!(
+            r.resolve(Path::new("up/outside.txt")),
+            Err(RootError::Escapes),
+            "a linked directory is the same hazard one level up"
+        );
+        let _ = std::fs::remove_file(outside);
+    }
+
+    #[test]
+    fn writing_into_a_directory_that_is_not_there_says_so() {
+        let (_g, r) = sandbox();
+        assert_eq!(
+            r.resolve(Path::new("nope/file.bin")),
+            Err(RootError::NoDirectory)
+        );
+    }
+
+    /// A minimal scratch directory. `std` has no temp-directory API and the crate has no
+    /// dev-dependency for one, so this is the smallest thing that serves: a unique name
+    /// under the system temp directory, removed on drop.
+    mod tempdir {
+        use std::path::{Path, PathBuf};
+        use std::sync::atomic::{AtomicU32, Ordering};
+
+        static N: AtomicU32 = AtomicU32::new(0);
+
+        pub struct Guard {
+            dir: PathBuf,
+            real: PathBuf,
+        }
+
+        impl Guard {
+            pub fn path(&self) -> &Path {
+                &self.dir
+            }
+            /// The same directory with symlinks resolved — on macOS `/tmp` is itself a
+            /// link, so a comparison against an unresolved path would never match.
+            pub fn real(&self) -> &Path {
+                &self.real
+            }
+        }
+
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.dir);
+            }
+        }
+
+        pub fn make() -> Guard {
+            let n = N.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir()
+                .join(format!("trs80-root-{}-{n}", std::process::id()))
+                .join("root");
+            std::fs::create_dir_all(&dir).expect("scratch directory");
+            let real = dir.canonicalize().expect("canonical scratch directory");
+            Guard { dir, real }
+        }
+    }
+}

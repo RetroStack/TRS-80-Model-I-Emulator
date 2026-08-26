@@ -1,5 +1,6 @@
 //! The tape, assembler, BASIC and audio surfaces, end to end through the dispatcher.
 
+use trs80_agent::root::Root;
 use trs80_agent::{Agent, FileReq, KeyReq, MemReq, Request, RunReq, StateReq};
 use trs80_core::{MachineConfig, Roms};
 use trs80_host::{Session, Speed};
@@ -11,7 +12,15 @@ fn agent() -> Agent {
         Speed::Unthrottled,
     )
     .unwrap();
-    Agent::new(s, &Roms::embedded()).unwrap()
+    rooted(s)
+}
+
+/// An agent whose file tool reaches the scratch directory and nothing else.
+///
+/// The tool refuses absolute paths, so a test that wants to write a file moves the root
+/// rather than naming one — which is also the shape a real caller uses.
+fn rooted(s: Session) -> Agent {
+    Agent::with_root(s, &Roms::embedded(), Root::new(scratch()).unwrap()).unwrap()
 }
 
 fn call(a: &mut Agent, r: Request) -> String {
@@ -43,13 +52,21 @@ fn booted() -> Agent {
     a
 }
 
-fn tmp(name: &str) -> std::path::PathBuf {
-    let mut p = std::env::temp_dir();
-    // Distinguished by pid, or two concurrent runs collide — a CI matrix testing the
-    // default and headless configurations in one container is enough to do it, and the
-    // failure would look like a decoder bug rather than a test-harness one.
-    p.push(format!("trs80-test-{}-{name}", std::process::id()));
+/// The one directory these tests write into, and the file tool's root.
+///
+/// Distinguished by pid, or two concurrent runs collide — a CI matrix testing the
+/// default and headless configurations in one container is enough to do it, and the
+/// failure would look like a decoder bug rather than a test-harness one.
+fn scratch() -> std::path::PathBuf {
+    let p = std::env::temp_dir().join(format!("trs80-test-{}", std::process::id()));
+    std::fs::create_dir_all(&p).expect("scratch directory");
     p
+}
+
+/// The absolute path of a scratch file, for a test's own filesystem assertions. What
+/// goes *into* a request is the bare name, since the root is already the directory.
+fn tmp(name: &str) -> std::path::PathBuf {
+    scratch().join(name)
 }
 
 /// A BASIC program written straight into memory rather than typed. The whole point
@@ -360,8 +377,8 @@ fn a_system_tape_this_project_wrote_loads_through_the_rom() {
     let want = segs[0].1.clone();
     let tape = trs80_tape::file::system_tape(b"DEMO", &segs, asm.image.entry.unwrap());
 
-    let path = tmp("system.cas");
-    std::fs::write(&path, &tape).unwrap();
+    let name = "system.cas";
+    std::fs::write(tmp(name), &tape).unwrap();
 
     let mut a = booted();
     call(
@@ -369,7 +386,7 @@ fn a_system_tape_this_project_wrote_loads_through_the_rom() {
         Request::Trs80File(FileReq {
             op: "load".into(),
             kind: Some("cas".into()),
-            path: Some(path.clone()),
+            path: Some(name.into()),
             ..Default::default()
         }),
     );
@@ -423,7 +440,7 @@ fn a_system_tape_this_project_wrote_loads_through_the_rom() {
         "it should have filled one row: {out}"
     );
 
-    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(tmp(name));
     a.session.shutdown();
 }
 
@@ -498,7 +515,8 @@ fn assembly_source_is_assembled_into_memory_and_executes() {
 /// A tape written by the machine, read back by the machine.
 #[test]
 fn a_program_round_trips_through_a_cassette_file() {
-    let path = tmp("roundtrip.cas");
+    let name = "roundtrip.cas";
+    let path = tmp(name);
     let _ = std::fs::remove_file(&path);
     let mut a = booted();
 
@@ -546,7 +564,7 @@ fn a_program_round_trips_through_a_cassette_file() {
         Request::Trs80File(FileReq {
             op: "save".into(),
             kind: Some("cas".into()),
-            path: Some(path.clone()),
+            path: Some(name.into()),
             name: None,
             source: None,
             deck: None,
@@ -575,7 +593,7 @@ fn a_program_round_trips_through_a_cassette_file() {
         Request::Trs80File(FileReq {
             op: "load".into(),
             kind: Some("cas".into()),
-            path: Some(path.clone()),
+            path: Some(name.into()),
             deck: Some(0),
             drive: None,
             name: None,
@@ -925,7 +943,7 @@ fn start_wakes_a_halted_cpu() {
 fn disk_agent() -> Agent {
     let cfg = MachineConfig::preset("ei-48k-disk").unwrap();
     let s = Session::spawn(cfg, Roms::embedded(), Speed::Unthrottled).unwrap();
-    Agent::new(s, &Roms::embedded()).unwrap()
+    rooted(s)
 }
 
 fn file(op: &str, kind: &str, drive: usize, path: Option<std::path::PathBuf>) -> Request {
@@ -942,12 +960,12 @@ fn file(op: &str, kind: &str, drive: usize, path: Option<std::path::PathBuf>) ->
     })
 }
 
-fn blank_disk(name: &str) -> std::path::PathBuf {
-    let mut p = std::env::temp_dir();
-    p.push(format!("trs80-agent-disk-{}-{name}", std::process::id()));
+/// A blank image in the scratch directory. Returns the bare name, which is what a
+/// request carries; `tmp` gives the absolute path for the test's own assertions.
+fn blank_disk(name: &str) -> String {
     let image = trs80_disk::jv1::blank(35);
-    std::fs::write(&p, trs80_disk::Format::Dmk.write(&image).unwrap()).unwrap();
-    p
+    std::fs::write(tmp(name), trs80_disk::Format::Dmk.write(&image).unwrap()).unwrap();
+    name.to_string()
 }
 
 #[test]
@@ -955,7 +973,7 @@ fn a_disk_can_be_put_in_a_drive_and_taken_out_again() {
     let path = blank_disk("mount.dmk");
     let mut a = disk_agent();
 
-    let loaded = call(&mut a, file("load", "disk", 1, Some(path.clone())));
+    let loaded = call(&mut a, file("load", "disk", 1, Some(path.clone().into())));
     assert!(loaded.contains("drive1"), "{loaded}");
     assert!(loaded.contains("mount.dmk"), "{loaded}");
 
@@ -973,7 +991,39 @@ fn a_disk_can_be_put_in_a_drive_and_taken_out_again() {
 
     let ejected = call(&mut a, file("eject", "disk", 1, None));
     assert!(ejected.contains("drive1 ejected"), "{ejected}");
-    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(tmp(&path));
+}
+
+/// The file tool reaches its root and nothing else.
+///
+/// Paths in a request are chosen by a language model, and a model's input is not
+/// trustworthy — a fetched page or text an untrusted disk image printed to the screen can
+/// carry an instruction. Unconfined, `load bas` reads any file into RAM where `trs80_mem`
+/// reads it straight back out, and `save` writes model-chosen bytes anywhere.
+#[test]
+fn the_file_tool_refuses_paths_outside_its_root() {
+    let mut a = disk_agent();
+    for (path, want) in [
+        ("/etc/passwd", "absolute"),
+        ("../../../etc/passwd", "leaves the file root"),
+        ("sub/../../escape.dmk", "leaves the file root"),
+    ] {
+        let err = a
+            .dispatch(file("load", "disk", 0, Some(path.into())))
+            .expect_err("must be refused")
+            .to_string();
+        assert!(err.contains(want), "{path} gave {err:?}");
+        // And the message says where the caller may write instead.
+        assert!(err.contains("name a path inside"), "{path} gave {err:?}");
+    }
+
+    // A save is refused before it writes anything, not after.
+    let escape = std::env::temp_dir().join("trs80-escape-proof.jv1");
+    let _ = std::fs::remove_file(&escape);
+    assert!(a
+        .dispatch(file("save", "disk", 0, Some(escape.clone())))
+        .is_err());
+    assert!(!escape.exists(), "a refused save still wrote the file");
 }
 
 /// A drive is not a deck, and asking for one that is not on the cable says so.
@@ -1002,7 +1052,7 @@ fn a_drive_that_does_not_exist_is_refused() {
 fn saving_a_disk_needs_a_container_in_the_name() {
     let path = blank_disk("save.dmk");
     let mut a = disk_agent();
-    call(&mut a, file("load", "disk", 0, Some(path.clone())));
+    call(&mut a, file("load", "disk", 0, Some(path.clone().into())));
 
     let err = a
         .dispatch(file("save", "disk", 0, Some("copy.dsk".into())))
@@ -1010,16 +1060,14 @@ fn saving_a_disk_needs_a_container_in_the_name() {
         .to_string();
     assert!(err.contains(".jv1"), "{err}");
 
-    let mut out = std::env::temp_dir();
-    out.push(format!("trs80-agent-disk-{}-copy.jv1", std::process::id()));
-    let ok = call(&mut a, file("save", "disk", 0, Some(out.clone())));
+    let ok = call(&mut a, file("save", "disk", 0, Some("copy.jv1".into())));
     assert!(ok.contains("JV1"), "{ok}");
     assert_eq!(
-        trs80_disk::detect::sniff(&std::fs::read(&out).unwrap()),
+        trs80_disk::detect::sniff(&std::fs::read(tmp("copy.jv1")).unwrap()),
         Some(trs80_disk::Format::Jv1)
     );
-    let _ = std::fs::remove_file(&path);
-    let _ = std::fs::remove_file(&out);
+    let _ = std::fs::remove_file(tmp(&path));
+    let _ = std::fs::remove_file(tmp("copy.jv1"));
 }
 
 /// A machine with no controller says so rather than reporting four empty drives.

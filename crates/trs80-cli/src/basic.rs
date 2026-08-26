@@ -6,7 +6,7 @@ use crate::{boot, print_screen, MachineArgs};
 use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
 use std::path::PathBuf;
-use trs80_agent::{Agent, Request};
+use trs80_agent::Request;
 use trs80_basic::Tokens;
 use trs80_host::Speed;
 
@@ -182,8 +182,7 @@ fn run(a: BasicRunArgs) -> Result<()> {
     let session = a.machine.session()?;
     session.set_speed(Speed::Unthrottled);
     boot(&session)?;
-    let mut agent =
-        Agent::new(session.clone(), &a.machine.roms()?).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut agent = a.machine.agent(session.clone(), &a.machine.roms()?)?;
 
     let loaded = agent
         .dispatch(Request::Trs80File(trs80_agent::FileReq {

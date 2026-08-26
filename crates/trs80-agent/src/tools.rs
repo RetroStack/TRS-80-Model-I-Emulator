@@ -23,6 +23,7 @@
 //! call, which is the single cheapest saving in the design.
 
 use crate::encode::{self, PixelStyle};
+use crate::root::Root;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -506,16 +507,33 @@ pub struct Agent {
     /// Labels from the last `load asm`, so a disassembly of the caller's own code
     /// reads the way the ROM around it already does.
     symbols: crate::symbols::Overlay,
+    /// The only directory `trs80_file` may name paths inside. See [`crate::root`] for
+    /// why the tool has one at all.
+    root: Root,
 }
 
 impl Agent {
+    /// An agent whose file tool reaches the directory the process started in.
     pub fn new(session: Session, roms: &Roms) -> Result<Self, ToolError> {
+        let root = Root::current_dir()
+            .map_err(|e| bad(format!("cannot resolve the working directory: {e}")))?;
+        Agent::with_root(session, roms, root)
+    }
+
+    /// An agent whose file tool reaches `root` and nothing outside it.
+    pub fn with_root(session: Session, roms: &Roms, root: Root) -> Result<Self, ToolError> {
         Ok(Agent {
             session,
             seen: None,
             symbols: crate::symbols::Overlay::default(),
             chargen: CharGen::new(roms).ok_or_else(|| bad("character ROM must be 1024 bytes"))?,
+            root,
         })
+    }
+
+    /// Where the file tool is confined to.
+    pub fn root(&self) -> &Root {
+        &self.root
     }
 
     /// `ok t=5610ms v=94 cur=14,1 idle`
@@ -1624,7 +1642,20 @@ impl Agent {
 
     // ---- trs80_file ---------------------------------------------------------
 
-    fn file(&mut self, r: FileReq) -> Result<Response, ToolError> {
+    fn file(&mut self, mut r: FileReq) -> Result<Response, ToolError> {
+        // Every filesystem sink below reads `r.path`, and the request came from a model.
+        // Resolving here rather than at each sink is deliberate: there are eleven of
+        // them, and a new one added later is confined without anyone remembering to.
+        if let Some(p) = r.path.take() {
+            let resolved = self.root.resolve(&p).map_err(|e| {
+                bad(format!(
+                    "{}: {e} — name a path inside {}",
+                    p.display(),
+                    self.root.path().display()
+                ))
+            })?;
+            r.path = Some(resolved);
+        }
         let kind = r.kind.as_deref().unwrap_or("checkpoint");
         let name = r.name.clone().unwrap_or_else(|| "default".into());
         // Values an in-process caller wants, filled in by the arms that have any.

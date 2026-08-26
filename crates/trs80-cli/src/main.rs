@@ -7,6 +7,7 @@ use anyhow::{bail, Context, Result};
 use clap::{Args, Parser, Subcommand};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
+use trs80_agent::root::Root;
 use trs80_agent::{Agent, Body};
 use trs80_core::{
     CellRect, CharGen, CharGenJumper, CharSet, Doubler, MachineConfig, RomSet, Roms, Stop, StopSet,
@@ -134,9 +135,26 @@ struct MachineArgs {
     /// Write everything the machine sent over the serial line to a file when it stops.
     #[arg(long, value_name = "FILE")]
     serial_log: Option<PathBuf>,
+    /// The only directory the `trs80_file` tool may read and write, for `mcp`, `serve`
+    /// and `tool`. Defaults to the working directory. Paths in a request are relative to
+    /// it; absolute ones, `..` and symlinks pointing out are all refused.
+    #[arg(long, value_name = "DIR")]
+    file_root: Option<PathBuf>,
 }
 
 impl MachineArgs {
+    /// Where the file tool may reach. See `trs80_agent::root` for why it is confined.
+    fn root(&self) -> Result<Root> {
+        match &self.file_root {
+            Some(d) => Root::new(d).with_context(|| format!("file root {}", d.display())),
+            None => Root::current_dir().context("resolving the working directory"),
+        }
+    }
+
+    /// An agent over this session, confined as `--file-root` asks.
+    fn agent(&self, session: Session, roms: &Roms) -> Result<Agent> {
+        Ok(Agent::with_root(session, roms, self.root()?)?)
+    }
     fn config(&self) -> Result<MachineConfig> {
         let mut cfg = MachineConfig::preset(&self.preset)
             .with_context(|| format!("unknown preset {:?}", self.preset))?;
@@ -609,8 +627,7 @@ fn run(args: RunArgs) -> Result<()> {
         boot(&session)?;
     }
 
-    let mut agent =
-        Agent::new(session.clone(), &args.machine.roms()?).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut agent = args.machine.agent(session.clone(), &args.machine.roms()?)?;
 
     for (path, forced) in [(&args.basic, Some("bas")), (&args.load, None)] {
         let Some(path) = path else { continue };
@@ -707,7 +724,7 @@ fn gui(args: GuiArgs) -> Result<()> {
         session.set_speed(Speed::Unthrottled);
         boot(&session)?;
 
-        let mut agent = Agent::new(session.clone(), &roms).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let mut agent = args.machine.agent(session.clone(), &roms)?;
         let mut entry = None;
         if let Some(path) = &args.load {
             let (out, at) = load_file(&mut agent, path, None)?;
@@ -759,7 +776,7 @@ fn mcp(args: McpArgs) -> Result<()> {
     // otherwise — because that is what it was spawned at, and each of an agent's runs is
     // turbo-paced individually. Nothing here needs to touch the speed to get that.
     let roms = args.machine.roms()?;
-    let mut agent = Agent::new(session.clone(), &roms).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut agent = args.machine.agent(session.clone(), &roms)?;
 
     if args.gui {
         // The window must own the main thread on macOS, so the protocol server runs
@@ -811,8 +828,7 @@ fn tool(args: ToolArgs) -> Result<()> {
     if !args.no_boot {
         boot(&session)?;
     }
-    let mut agent =
-        Agent::new(session.clone(), &args.machine.roms()?).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut agent = args.machine.agent(session.clone(), &args.machine.roms()?)?;
 
     let mut failed = false;
     for call in &args.calls {
@@ -905,6 +921,7 @@ mod tests {
             doubler: None,
             serial: None,
             serial_log: None,
+            file_root: None,
             rom_set: None,
             charset_set: None,
             charset_b_set: None,
@@ -935,6 +952,7 @@ mod tests {
             doubler: None,
             serial: None,
             serial_log: None,
+            file_root: None,
             rom_set: None,
             charset_set: None,
             charset_b_set: None,

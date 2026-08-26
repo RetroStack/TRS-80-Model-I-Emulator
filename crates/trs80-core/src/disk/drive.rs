@@ -30,9 +30,6 @@ pub struct DriveSpec {
     /// Cylinders the head can reach. Forty is the common Model I drive; thirty-five is
     /// what TRSDOS formats.
     pub tracks: u8,
-    /// Only reachable through a doubler's side-select channel — `J5` on the Expansion
-    /// Interface has no side line of its own.
-    pub double_sided: bool,
 }
 
 impl Default for DriveSpec {
@@ -40,7 +37,6 @@ impl Default for DriveSpec {
         DriveSpec {
             present: false,
             tracks: 40,
-            double_sided: false,
         }
     }
 }
@@ -49,13 +45,11 @@ impl DriveSpec {
     pub const NONE: DriveSpec = DriveSpec {
         present: false,
         tracks: 40,
-        double_sided: false,
     };
 
     pub const FITTED: DriveSpec = DriveSpec {
         present: true,
         tracks: 40,
-        double_sided: false,
     };
 }
 

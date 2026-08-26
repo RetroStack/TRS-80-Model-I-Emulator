@@ -180,10 +180,20 @@ impl Fdc {
         }
     }
 
+    /// Which surface the head is on.
+    ///
+    /// This is the only thing that decides it, which is what makes side 1 unreachable
+    /// without the Radio Shack doubler: `J5` on the Expansion Interface has no
+    /// side-select line, and the Percom board does not add one — so nothing else in the
+    /// machine can call [`set_side`](Self::set_side). Whether a *drive* is double-sided
+    /// is therefore not a thing worth configuring: the image either has a second side or
+    /// it does not, and the doubler either can reach it or cannot.
     pub fn side(&self) -> u8 {
         self.side
     }
 
+    /// Select a surface. Reached only from the Radio Shack doubler's decode of a write
+    /// to the sector register, which is the one channel the hardware provides.
     pub fn set_side(&mut self, side: u8) {
         self.side = side & 1;
     }

@@ -138,6 +138,11 @@ struct MachineArgs {
     /// it; absolute ones, `..` and symlinks pointing out are all refused.
     #[arg(long, value_name = "DIR")]
     file_root: Option<PathBuf>,
+    /// Attach a printer that is always ready and report what is sent to it through
+    /// `trs80_state what:["events"]`. Without it the status port never reports ready and
+    /// `LPRINT` hangs, exactly as on a real machine with nothing plugged in.
+    #[arg(long)]
+    printer: bool,
 }
 
 /// The defaults clap itself applies, so a test can name only the fields it is about.
@@ -167,6 +172,7 @@ impl Default for MachineArgs {
             serial: None,
             serial_log: None,
             file_root: None,
+            printer: false,
         }
     }
 }
@@ -206,6 +212,7 @@ impl MachineArgs {
                 (true, _) => Some("--disk0..3"),
                 (_, Some(_)) => Some("--serial"),
                 _ if self.doubler()? != Doubler::None => Some("--doubler"),
+                _ if self.printer => Some("--printer"),
                 _ => None,
             };
             if let Some(flag) = wants {
@@ -217,6 +224,13 @@ impl MachineArgs {
         // memory physically lives.
         if self.ei == Some(true) || cfg.ram.needs_ei() {
             cfg.ei.get_or_insert_with(Default::default);
+        }
+        // Fitting the card and doing something with the bytes are two settings; the
+        // flag means both, since nobody asks for a printer in order to have LPRINT hang.
+        if self.printer {
+            let ei = cfg.ei.get_or_insert_with(Default::default);
+            ei.printer_port = true;
+            cfg.printer = trs80_core::PrinterConfig::Capture;
         }
         // These run for every preset, not only for one that already has an interface.
         // Both fit an Expansion Interface when they need one, which is what makes

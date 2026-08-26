@@ -322,12 +322,6 @@ impl MachineConfig {
             if disk.doubler != Doubler::None && !disk.fitted {
                 return Err(ConfigError::DoublerRequiresController);
             }
-            // `J5` has no side-select line. The Percom board does not add one either:
-            // only the Radio Shack doubler can reach side 1, through the spare bits of
-            // a write to the sector register.
-            if disk.drives.iter().any(|d| d.double_sided) && disk.doubler != Doubler::RadioShack {
-                return Err(ConfigError::SideSelectRequiresTandyDoubler);
-            }
         }
         Ok(())
     }
@@ -338,7 +332,6 @@ pub enum ConfigError {
     RamRequiresEi(RamSize),
     PrinterRequiresEi,
     DoublerRequiresController,
-    SideSelectRequiresTandyDoubler,
     SystemRomSize(usize),
     CharRomSize(usize),
     RomASize(usize),
@@ -356,11 +349,6 @@ impl core::fmt::Display for ConfigError {
             ConfigError::DoublerRequiresController => write!(
                 f,
                 "a doubler needs a floppy controller to sit beside; set disk.fitted"
-            ),
-            ConfigError::SideSelectRequiresTandyDoubler => write!(
-                f,
-                "J5 has no side-select line: a double-sided drive needs the Radio Shack \
-                 doubler, which carries side select in the spare bits of 37EE"
             ),
             ConfigError::PrinterRequiresEi => {
                 write!(

@@ -678,6 +678,14 @@ impl Agent {
             Some(other) => return Err(bad(format!("unknown until {other:?}"))),
             None => {}
         }
+        // An armed watchpoint stops the run. Nothing in the workspace put
+        // `Stop::Watchpoint` in a `StopSet`, so `trs80_debug op:"watch"` armed the
+        // ranges, the README advertised watchpoints, and the machine ran straight past
+        // every one of them. Inferring it from the ranges rather than adding an `until`
+        // value keeps the caller from having to say the same thing twice.
+        if !self.session.with(|ctx| ctx.machine.hw.watch.is_empty()) {
+            stops = stops.with(Stop::Watchpoint);
+        }
 
         // A run with no explicit budget still gets one: nothing may wedge the thread.
         let ms = r.ms.or(r.timeout_ms).unwrap_or(10_000.0);

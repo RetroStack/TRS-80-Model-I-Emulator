@@ -994,6 +994,60 @@ fn a_disk_can_be_put_in_a_drive_and_taken_out_again() {
     let _ = std::fs::remove_file(tmp(&path));
 }
 
+/// An armed watchpoint stops the run.
+///
+/// `trs80_debug op:"watch"` armed the ranges and the README advertised the feature, but
+/// nothing in the workspace ever put `Stop::Watchpoint` into a `StopSet` — so the machine
+/// ran past every watched access and the run ended on its deadline instead.
+#[test]
+fn an_armed_watchpoint_stops_the_run() {
+    let mut a = booted();
+    // The keyboard matrix, which the ROM polls continuously at the READY prompt, so a
+    // plain run reaches it without anything having to be typed.
+    let armed = call(
+        &mut a,
+        Request::Trs80Debug(trs80_agent::DebugReq {
+            op: "watch".into(),
+            addr: Some("0x3800".into()),
+            end: Some("0x38FF".into()),
+            write: Some(false),
+            ..Default::default()
+        }),
+    );
+    assert!(armed.contains("3800"), "{armed}");
+
+    let out = call(
+        &mut a,
+        Request::Trs80Run(Box::new(RunReq {
+            ms: Some(2000.0),
+            echo: Some("none".into()),
+            ..Default::default()
+        })),
+    );
+    assert!(
+        out.contains("watch="),
+        "the run did not stop on the watchpoint: {out}"
+    );
+
+    // And with none armed, a run is not cut short by a stop nobody asked for.
+    call(
+        &mut a,
+        Request::Trs80Debug(trs80_agent::DebugReq {
+            op: "unwatch".into(),
+            ..Default::default()
+        }),
+    );
+    let out = call(
+        &mut a,
+        Request::Trs80Run(Box::new(RunReq {
+            ms: Some(50.0),
+            echo: Some("none".into()),
+            ..Default::default()
+        })),
+    );
+    assert!(!out.contains("watch="), "{out}");
+}
+
 /// The file tool reaches its root and nothing else.
 ///
 /// Paths in a request are chosen by a language model, and a model's input is not

@@ -138,6 +138,15 @@ pub fn format_track(density: Density, capacity: usize, sectors: &[(SectorId, Dam
     }
 
     for (i, (id, dam)) in sectors.iter().enumerate() {
+        // An address mark's offset is a `u16`, so a track long enough to push one past
+        // 65,535 cannot describe it. Stopping is the only honest option: truncating the
+        // offset wraps it to near the start of the track, where `sector_at` decodes gap
+        // filler as an ID field and the sector's data is written over something else —
+        // silently, and with every CRC checking out. A caller that asked for more
+        // sectors than came back has its answer in `idams.len()`.
+        if bytes.len() > u16::MAX as usize {
+            break;
+        }
         idams.push(crate::Idam {
             offset: bytes.len() as u16,
             density,
@@ -256,6 +265,44 @@ pub fn blank_track(layout: &Layout, track: u8, side: u8) -> Track {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An address-mark offset is a `u16`, and a track can be asked for more sectors than
+    /// that can describe.
+    ///
+    /// Truncating the offset is the one outcome that must not happen: at the
+    /// single-density pitch of 302 bytes, sector 217 lands at 65,554 and wraps to 18,
+    /// where `sector_at` reads gap filler as an ID field and the data is written over
+    /// something else — with every CRC checking out, because they are computed after.
+    #[test]
+    fn a_track_stops_rather_than_wrap_an_address_mark_offset() {
+        let ids: Vec<_> = (0..250u16)
+            .map(|i| {
+                (
+                    SectorId {
+                        track: 0,
+                        side: 0,
+                        sector: i as u8,
+                        size_code: 1,
+                    },
+                    Dam::Fb,
+                )
+            })
+            .collect();
+        let track = format_track(Density::Single, 1 << 17, &ids);
+        assert!(
+            track.idams.len() < ids.len(),
+            "250 sectors should not have fitted"
+        );
+        assert!(
+            track.idams.windows(2).all(|w| w[1].offset > w[0].offset),
+            "an offset wrapped: {:?}",
+            track
+                .idams
+                .iter()
+                .map(|i| i.offset)
+                .collect::<alloc::vec::Vec<_>>()
+        );
+    }
 
     /// The pitch a real TRSDOS 2.3 disk uses between address marks. If the gaps drift,
     /// this is what notices.

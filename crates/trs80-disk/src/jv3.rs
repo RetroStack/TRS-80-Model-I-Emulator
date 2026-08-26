@@ -214,6 +214,15 @@ fn build(entries: &[Entry], bytes: &[u8], write_protect: bool) -> Result<DiskIma
             let density = on_track[0].density;
             let ids: Vec<_> = on_track.iter().map(|e| (e.id, e.dam)).collect();
             let mut track = format_track(density, density.bytes_per_revolution(), &ids);
+            // A file may claim more sectors on one track than a track can hold — the
+            // per-entry bounds and the "claimed data fits" floor both pass for, say, 218
+            // sectors all naming track 0. `format_track` stops rather than wrap an
+            // offset, so a short index is how that arrives here.
+            if track.idams.len() != ids.len() {
+                return Err(ImageError::TooManySectors {
+                    limit: track.idams.len(),
+                });
+            }
 
             for (i, e) in on_track.iter().enumerate() {
                 let Some(found) = track.sector_at(i) else {

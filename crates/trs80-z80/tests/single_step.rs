@@ -1,4 +1,4 @@
-//! Runs the SingleStepTests/z80 vectors: roughly 1.5 million single-instruction
+//! Runs the SingleStepTests/z80 vectors: 1,604,000 single-instruction
 //! cases covering every opcode including the undocumented ones, each with a full
 //! before/after register and memory state plus an exact T-state count.
 //!
@@ -6,7 +6,7 @@
 //! blind to how long anything takes, and this machine derives its 40 Hz interrupt,
 //! its cassette bit cells and its keyboard debounce from the cycle counter.
 //!
-//! The fixtures are about 1 GB and are not in the repository. Fetch them with:
+//! The fixtures are about 1.5 GB and are not in the repository. Fetch them with:
 //!
 //! ```text
 //! git clone --depth 1 --filter=blob:none --sparse \
@@ -220,7 +220,7 @@ fn single_step_vectors() {
     let Some(dir) = fixture_dir() else {
         // Skipping quietly is right for a fresh clone and wrong for CI: a green run
         // that never executed a single vector reads exactly like one that executed
-        // 1.5 million of them. Anywhere the guarantee is actually wanted, set
+        // 1.6 million of them. Anywhere the guarantee is actually wanted, set
         // Z80_STRICT and a missing fixture is a failure rather than a shrug.
         assert!(
             std::env::var_os("Z80_STRICT").is_none(),

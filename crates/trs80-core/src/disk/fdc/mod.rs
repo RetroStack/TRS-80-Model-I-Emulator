@@ -2,7 +2,7 @@
 //!
 //! This module is the chip's control plane: its four registers, the status byte it
 //! assembles fresh on every read, and the head-positioning commands. The data path —
-//! everything that moves bytes between the surface and the CPU — is in [`transfer`].
+//! everything that moves bytes between the surface and the CPU — is in `transfer`.
 //!
 //! # Everything is answered from the cycle counter
 //!

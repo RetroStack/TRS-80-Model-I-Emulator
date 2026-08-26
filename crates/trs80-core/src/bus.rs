@@ -17,8 +17,10 @@
 //!
 //! The Expansion Interface block is 32 bytes, not 16: `A4` reaches nothing on that
 //! board, so `37F0–37FF` mirrors `37E0–37EF`. Within it `Z39` (74LS155) decodes only
-//! `A3` and `A2`, which makes each of the four groups a four-byte alias — the ROM's
-//! boot loader writes drive select to `37E1` and reads status from `37EC`.
+//! `A3` and `A2`, which makes each of the three *latch* groups a four-byte alias — the
+//! ROM's boot loader writes drive select to `37E1`. The controller group is the
+//! exception: the FD1771 takes `A1` and `A0` itself, so `37EC`–`37EF` are four separate
+//! registers and not one repeated four times.
 //!
 //! That is not a cosmetic detail. The ROM's own boot probe at `0696` is
 //! `LD A,(37ECh) / INC A / CP 02h / JP C,no_disk`: `FF` increments to `00`, the
@@ -436,8 +438,10 @@ impl Hardware {
     /// Which of the four latch groups an address falls in.
     ///
     /// `Z39` (74LS155) decodes `A3` and `A2` and nothing else, so `A1` and `A0` make
-    /// each group a four-byte alias, and `A4` reaches nothing on the board at all —
-    /// which is why this masks the address down to two bits rather than comparing it.
+    /// each *latch* group a four-byte alias, and `A4` reaches nothing on the board at
+    /// all — which is why this masks the address down to two bits rather than comparing
+    /// it. The controller group is not aliased: the FD1771 has `A1` and `A0` of its own
+    /// and decodes four registers from them.
     #[inline]
     const fn ei_group(addr: u16) -> u8 {
         (addr as u8) & 0x0C

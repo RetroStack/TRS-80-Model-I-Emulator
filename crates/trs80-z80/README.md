@@ -67,7 +67,7 @@ cargo run --release -p trs80-z80 --example zex -- tests/fixtures/zexall.com
 
 `tests/single_step.rs` replays the SingleStepTests/z80 vectors, which pin the whole
 machine state *and* the exact T-state count for every instruction. Its fixtures are about
-1 GB and are not in the repository, so without them the test reports what it skipped and
+1.5 GB and are not in the repository, so without them the test reports what it skipped and
 passes — CI fetches them and sets `Z80_STRICT=1`, which turns that skip into a failure.
 `examples/zex.rs` runs Frank Cringle's ZEXDOC/ZEXALL exercisers, which CRC the machine
 state after every addressing-mode variant of every instruction against values taken from

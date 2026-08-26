@@ -46,9 +46,9 @@ polymorphic over an operation field rather than split into siblings.
 | `trs80_key` | type text or press named keys; the timing satisfies the ROM's debounce automatically |
 | `trs80_screen` | text, block graphics, pixels or raw, whole screen or a region, in full or as a delta |
 | `trs80_mem` | read memory or write it, as hex, run-length encoded, or disassembled |
-| `trs80_state` | registers, BASIC pointers, screen, keyboard, config, cassette, audio, events |
+| `trs80_state` | registers, BASIC pointers, screen, keyboard, config, cassette, disks, audio, events |
 | `trs80_debug` | breakpoints, stepping with disassembly, watchpoints, tracing |
-| `trs80_file` | checkpoints and snapshots, BASIC and assembler programs, cassettes |
+| `trs80_file` | checkpoints and snapshots, BASIC and assembler programs, cassettes, floppy images |
 
 | | |
 |---|---|

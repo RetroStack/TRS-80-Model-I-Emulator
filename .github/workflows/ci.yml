@@ -127,6 +127,12 @@ jobs:
       - run: cargo clippy --workspace --all-targets --release --locked -- -D warnings
       # And with the platform crates out of the picture, where the cfgs differ.
       - run: cargo clippy --all-targets --release --locked --no-default-features -- -D warnings
+      # A broken doc link is invisible to every other check here, and this project's
+      # doc comments carry enough of its reasoning that a dead cross-reference is a
+      # real loss. Two had accumulated before anyone ran this.
+      - run: cargo doc --workspace --no-deps --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
 
   msrv:
     name: "MSRV (1.85)"

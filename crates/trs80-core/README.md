@@ -49,10 +49,12 @@ from one booted machine — is `cargo run --release -p trs80-core --example boot
 | `Fdc` / `Drive` / `DriveSpec` | the FD1771 at `37EC`, four drives with real rotation, and a copy-on-write track overlay so a checkpoint can undo what was written |
 | `Serial` | the RS-232 card's HD6402 and COM8116 on `E8`-`EB` |
 | `Breakpoints` / `Watchpoints` / `Trace` | the debugger's half of the machine |
-| `MachineEvent` | what the machine did that a host may care about: printer bytes, motor and unit changes, width and character-generator switches |
+| `MachineEvent` | what the machine did that a host may care about: printer bytes, motor and unit changes, drive selects, width and character-generator switches, and writes to ports nothing answers |
 
 Three constants set the tempo: `CPU_HZ` (1,774,080), `CYCLES_PER_FRAME` and
 `CYCLES_PER_RTC_TICK` — the Expansion Interface's 40 Hz interrupt.
+`CYCLES_PER_MOTOR_ONESHOT` sits beside them but is not one of them: it is how long the
+drive-motor one-shot on that board stays triggered, not a clock.
 
 The details that are easy to get wrong are written up where they are implemented:
 `src/bus.rs` has the memory map and why the floating bus must read `FF`, `src/video.rs`

@@ -384,7 +384,6 @@ pub enum Body {
 }
 
 impl Response {
-    /// Flatten to plain text, for the CLI and for clients that cannot take images.
     /// The entry point of whatever was just assembled, if there was one.
     ///
     /// One place that knows how the value is carried, so front-ends do not each invent
@@ -394,6 +393,7 @@ impl Response {
         self.data.as_ref()?.get("entry")?.as_u64().map(|v| v as u16)
     }
 
+    /// Flatten to plain text, for the CLI and for clients that cannot take images.
     pub fn to_text(&self) -> String {
         match &self.body {
             Body::Text(t) if t.is_empty() => self.header.clone(),

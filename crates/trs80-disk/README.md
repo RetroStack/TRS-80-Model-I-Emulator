@@ -101,3 +101,11 @@ each one, checks every CRC and round-trips it through its own container. That is
 check that says anything about files other people's tools wrote years ago; leave the
 variable unset and it skips, which is what CI does, because those images are not
 redistributable.
+
+## Where it sits
+
+A leaf. It knows nothing about the machine — no CPU, no bus, no timing — so
+[`trs80-core`](../trs80-core) depends on it and never the other way round. That is what
+lets the controller's tests build a track by hand and hold the chip to it.
+
+Part of [TRS-80 Model I](../../README.md).

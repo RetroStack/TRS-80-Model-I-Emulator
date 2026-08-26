@@ -212,7 +212,6 @@ pub fn format_track(density: Density, capacity: usize, sectors: &[(SectorId, Dam
     Track::new(bytes, idams)
 }
 
-/// A blank formatted track for one position of a layout.
 /// A whole disk formatted to a layout and otherwise empty.
 pub fn blank_image(layout: &Layout) -> DiskImage {
     let tracks: Vec<[Option<Track>; 2]> = (0..layout.tracks)
@@ -227,6 +226,7 @@ pub fn blank_image(layout: &Layout) -> DiskImage {
     DiskImage::new(tracks, layout.sides, false)
 }
 
+/// A blank formatted track for one position of a layout.
 pub fn blank_track(layout: &Layout, track: u8, side: u8) -> Track {
     let dam = if track == 17 && layout.density == Density::Single {
         // A TRSDOS 2.3 directory track. Verified on a real image: every sector of track

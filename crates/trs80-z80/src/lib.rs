@@ -120,7 +120,7 @@ pub struct Cpu {
 
     /// The value the previous instruction wrote to `F`, or zero if it did not write
     /// `F` at all. `SCF` and `CCF` derive their X and Y flags from this; see
-    /// [`Cpu::scf`].
+    /// `scf_ccf_xy` in `exec.rs`.
     pub q: u8,
 
     /// Set by `EI`, which defers interrupt acceptance until after the following

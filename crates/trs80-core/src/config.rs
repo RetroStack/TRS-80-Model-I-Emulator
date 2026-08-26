@@ -53,12 +53,12 @@ impl RamSize {
     }
 }
 
-/// The floppy controller seam.
+/// What is on the floppy side of the Expansion Interface.
 ///
-/// The address space decodes and the drive-select latch works; there is no FD1771
-/// behind it. This exists as a struct rather than a bare flag so that adding one does
-/// not change the shape of every configuration that mentions disks — which is what
-/// "the seams are cut" has to mean if it is to mean anything.
+/// A controller, which of the two double-density adapters sits beside it, and which of
+/// the four drives are on the cable. A struct rather than a bare flag, so that the two
+/// things that arrived after it — the doubler and the per-drive specs — did not change
+/// the shape of every configuration that mentions disks.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub struct DiskConfig {
     /// Whether the controller card is fitted at all.

@@ -157,8 +157,9 @@ uppercase.
 | `3C00`-`3FFF` | video RAM |
 | `4000`-… | RAM |
 
-Inside the Expansion Interface block, `Z39` decodes only `A3` and `A2`, so each
-group is a four-byte alias:
+Inside the Expansion Interface block, `Z39` decodes only `A3` and `A2`, so each latch
+group is a four-byte alias. The controller is the exception — the FD1771 has `A1` and
+`A0` of its own, so its four registers are four addresses:
 
 | group | read | write |
 |---|---|---|

@@ -851,7 +851,7 @@ mod tests {
     /// TRSDOS 2.7 writes one byte, runs a settle loop of about 1,766 T-states, and only
     /// then enters its streaming loop. On real hardware that loop overlaps the wait for
     /// the sector, because the byte was asked for at command time. Pace the first request
-    /// off the surface instead and the settle loop lands *inside* the data field, thirty
+    /// off the surface instead and the settle loop lands *inside* the data field, thirty-one
     /// byte-times deep, and `SAVE` fails with LOST DATA.
     #[test]
     fn a_driver_that_primes_then_settles_still_writes_the_whole_sector() {

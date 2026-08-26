@@ -32,7 +32,7 @@ pub mod pacer;
 mod runner;
 pub mod serial;
 
-pub use runner::disk_view;
+pub use runner::{cassette_view, disk_view};
 
 pub use audio::{AudioBridge, AudioSink};
 pub use cassette::{Format as TapeFormat, TapeError, TapeHost};

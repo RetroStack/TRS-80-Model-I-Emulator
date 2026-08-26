@@ -223,7 +223,14 @@ fn publish(ctx: &Ctx, view: &ArcSwap<MachineView>, running_job: bool) {
     view.store(Arc::new(v));
 }
 
-fn cassette_view(ctx: &Ctx) -> CassetteView {
+/// What is in the decks right now.
+///
+/// Public for the same reason [`disk_view`] is, and it is worth stating twice: a
+/// caller that has just changed something cannot use the published view to see it.
+/// The publish happens at the end of a slice, and a `with` job runs at the start of
+/// one — so a load followed by a read of `Session::view` sees the state from *before*
+/// the load, every time, unless something else happens to run a slice in between.
+pub fn cassette_view(ctx: &Ctx) -> CassetteView {
     let cas = ctx.machine.cassette();
     let now = ctx.machine.cycles();
     let deck = |i: usize| {

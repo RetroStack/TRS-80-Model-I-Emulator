@@ -367,8 +367,12 @@ impl Agent {
                         ctx.tape.insert(m, deck, &path)
                     })
                     .map_err(|e| bad(e.to_string()))?;
-                let v = self.session.view();
-                match &v.cassette.decks[deck] {
+                // Through the mailbox, not `Session::view`: the published view is
+                // written at the end of a slice and this job ran at the start of one,
+                // so reading it here reports the deck as it was *before* the load.
+                // The drive arm above has always done it this way.
+                let v = self.session.with(|ctx| trs80_host::cassette_view(ctx));
+                match &v.decks[deck] {
                     Some((name, _)) => format!("deck{deck} loaded {name}"),
                     None => "loaded".into(),
                 }

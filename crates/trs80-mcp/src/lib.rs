@@ -34,7 +34,7 @@ pub fn tool_schemas() -> Value {
                     "region": {"description": "\"all\"|\"cursor\"|\"line\"|\"top\"|\"bottom\", [col,row,w,h], or {\"px\":[x,y,w,h]}"},
                     "since": {"type": "integer", "description": "screen version, for until:change"},
                     "pc": {"type": "string", "description": "target address for until:pc"},
-                    "start": {"type": "string", "description": "set PC here (and sp) and run on; nothing is restored, so a program that never returns keeps running. Not with call/reset"},
+                    "start": {"type": "string", "description": "set PC here (and sp) and run on; nothing is restored, so a program that never returns keeps running. Not with call, reset or pause"},
                     "call": {"type": "string", "description": "call the machine-code routine at this address (hex needs 0x), run to its RET, report registers and cycles; every register is restored afterwards, so the machine is left as it was"},
                     "a": {"type": "string", "description": "register arguments for call; also bc, de, hl, ix, iy, sp"},
                     "bc": {"type": "string"},
@@ -116,10 +116,10 @@ pub fn tool_schemas() -> Value {
                 "type": "object",
                 "properties": {
                     "op": {"type": "string", "enum": ["break", "unbreak", "breaks", "clear", "step", "over", "trace", "watch", "unwatch"]},
-                    "addr": {"type": "string"},
-                    "end": {"type": "string"},
-                    "count": {"type": "integer"},
-                    "write": {"type": "boolean"}
+                    "addr": {"type": "string", "description": "break/unbreak/watch address"},
+                    "end": {"type": "string", "description": "watch: range end, default addr"},
+                    "count": {"type": "integer", "description": "step: instructions; trace: ring size, omit to dump the ring and stop tracing"},
+                    "write": {"type": "boolean", "description": "watch writes (default), or reads when false"}
                 },
                 "required": ["op"]
             }
@@ -403,12 +403,17 @@ mod tests {
     }
 
     /// The schemas are resent on every request, so their size is a standing cost.
+    ///
+    /// Raised from 6000 to 6100 when `trs80_debug`'s four parameters were finally
+    /// given descriptions: they were the only ones in the whole schema without any,
+    /// and `count` in particular means two different things and silently stops
+    /// tracing. That is worth about 250 characters of the cost this caps.
     #[test]
     fn the_tool_schemas_stay_within_budget() {
         let json = tool_schemas().to_string();
-        // Roughly four characters per token for dense JSON; the budget is ~600 tokens.
+        // Roughly four characters per token for dense JSON, so this is ~1500 tokens.
         assert!(
-            json.len() < 6000,
+            json.len() < 6100,
             "tool schemas are {} chars, over the budget",
             json.len()
         );

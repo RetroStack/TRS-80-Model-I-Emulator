@@ -93,6 +93,18 @@ impl Agent {
         &self.root
     }
 
+    /// The screen as pixels, for a caller that wants the bitmap rather than a reply.
+    ///
+    /// `Body::Image` carries base64, so a route serving a raw PNG cannot go through
+    /// `dispatch` without decoding what it has just encoded. This is the seam that lets
+    /// it use the agent's character generator instead of carrying a second one — and a
+    /// second `Session` to go with it.
+    pub fn screen_bitmap(&self, rect: trs80_core::CellRect) -> trs80_core::video::Bitmap {
+        let gen = self.chargen.clone();
+        self.session
+            .with(move |ctx| ctx.machine.hw.video.render(&gen, rect))
+    }
+
     /// `ok t=5610ms v=94 cur=14,1 idle`
     fn header(&self, extra: &str) -> String {
         let v = self.session.view();

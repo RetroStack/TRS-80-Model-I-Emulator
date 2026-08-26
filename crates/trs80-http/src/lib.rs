@@ -16,7 +16,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use trs80_agent::{encode, Agent, Body};
-use trs80_core::{CellRect, CharGen, Roms, TextEncoding};
+use trs80_core::{CellRect, Roms, TextEncoding};
 use trs80_host::Session;
 
 /// Largest request body accepted. A tool call is a few hundred bytes of JSON; a
@@ -61,9 +61,7 @@ fn is_loopback(host: &str) -> bool {
 }
 
 pub struct Server {
-    session: Session,
     agent: Arc<Mutex<Agent>>,
-    chargen: CharGen,
     /// Minted per run and handed to the page this server serves, so a caller that did
     /// not get it from us cannot drive the machine. See [`Server::may_call`].
     token: String,
@@ -71,10 +69,11 @@ pub struct Server {
 
 impl Server {
     pub fn new(session: Session, roms: &Roms) -> Option<Self> {
-        let agent = Agent::new(session.clone(), roms).ok()?;
+        // One `Agent`, and everything goes through it. The two screen routes used to
+        // rebuild the picture from a `Session` and a `CharGen` of their own, though the
+        // agent already held both and produced identical bytes.
+        let agent = Agent::new(session, roms).ok()?;
         Some(Server {
-            chargen: CharGen::new(roms)?,
-            session,
             agent: Arc::new(Mutex::new(agent)),
             token: mint_token(),
         })
@@ -176,9 +175,11 @@ impl Server {
                 PAGE.replace("{{TOKEN}}", &self.token).as_bytes(),
             ),
             ("GET", "/screen.txt") => {
-                let text = self
-                    .session
-                    .screen_text(CellRect::FULL, TextEncoding::Unicode, false);
+                let text = self.agent.lock().unwrap().session.screen_text(
+                    CellRect::FULL,
+                    TextEncoding::Unicode,
+                    false,
+                );
                 reply(
                     &mut stream,
                     200,
@@ -187,10 +188,7 @@ impl Server {
                 )
             }
             ("GET", "/screen.png") => {
-                let gen = self.chargen.clone();
-                let bmp = self
-                    .session
-                    .with(move |c| c.machine.hw.video.render(&gen, CellRect::FULL));
+                let bmp = self.agent.lock().unwrap().screen_bitmap(CellRect::FULL);
                 match encode::png(&bmp, 2) {
                     Ok(png) => reply(&mut stream, 200, "image/png", &png),
                     Err(e) => reply(&mut stream, 500, "text/plain", e.to_string().as_bytes()),

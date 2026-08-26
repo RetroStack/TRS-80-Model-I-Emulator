@@ -26,7 +26,17 @@ impl Speed {
             "authentic" | "real" | "realtime" | "1x" => Some(Speed::AUTHENTIC),
             other => {
                 let n = other.strip_suffix('x').unwrap_or(other);
-                n.parse::<f64>().ok().filter(|r| *r > 0.0).map(Speed::Ratio)
+                // Bounded at both ends, not just above zero. `sleep_until` divides by
+                // the ratio and hands the result to `Duration::from_secs_f64`, which
+                // panics on a value too large for a Duration — so `--speed 1e-300`
+                // parsed cleanly and then killed the machine thread on the first
+                // slice. The bounds are far outside anything useful: 1e-6 is a
+                // millionth of authentic speed, where one emulated second takes
+                // eleven days, and past 1e6 the sleep rounds to nothing anyway.
+                n.parse::<f64>()
+                    .ok()
+                    .filter(|r| (1e-6..=1e6).contains(r))
+                    .map(Speed::Ratio)
             }
         }
     }
@@ -184,6 +194,29 @@ mod tests {
         assert_eq!(Speed::parse("authentic"), Some(Speed::AUTHENTIC));
         assert_eq!(Speed::parse("-1"), None);
         assert_eq!(Speed::parse("fast"), None);
+    }
+
+    /// A ratio can be positive and still be unusable. `sleep_until` divides by it and
+    /// hands the result to `Duration::from_secs_f64`, which panics rather than
+    /// saturating — so a value that got past `parse` took the machine thread down on
+    /// the first slice instead of being refused at the command line.
+    #[test]
+    fn absurd_speeds_are_refused_rather_than_panicking_later() {
+        // `0` and `NaN` were already refused by the `> 0.0` test. These are the three
+        // that got through it.
+        for s in ["1e-300", "1e300", "inf"] {
+            assert_eq!(Speed::parse(s), None, "{s} should not parse");
+        }
+        // The bounds themselves stay usable, and so does everything between them.
+        for s in ["1e-6", "1e6", "0.001", "1000"] {
+            assert!(Speed::parse(s).is_some(), "{s} should parse");
+        }
+
+        // What made it fatal: this is the arithmetic `sleep_until` performs, on the
+        // value that used to reach it. The Duration does not exist, and
+        // `from_secs_f64` panics where `try_from_secs_f64` reports.
+        let emulated = 1_000_000.0 / (CPU_HZ as f64 * 1e-300);
+        assert!(Duration::try_from_secs_f64(emulated).is_err());
     }
 
     #[test]

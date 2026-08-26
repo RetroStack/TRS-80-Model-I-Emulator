@@ -521,6 +521,37 @@ mod tests {
         s.shutdown();
     }
 
+    /// `cycles_run` is the difference between where the machine ended and where the
+    /// run started — and a teardown can move the end backwards. Restoring a snapshot
+    /// rewinds `cpu.cycles` (the recorder in cassette.rs:167 guards against exactly
+    /// this), and the teardown runs *before* the subtraction, so the plain `-` here
+    /// panicked in a debug build and wrapped to something near `u64::MAX` in a release
+    /// one — a number that then went out over the wire as a cycle count.
+    #[test]
+    fn a_run_whose_teardown_rewinds_the_clock_reports_no_cycles() {
+        let s = session(Speed::Unthrottled);
+        // Take a checkpoint, run past it, then restore it on the way out.
+        s.with(|ctx| {
+            let snap = ctx.machine.snapshot();
+            ctx.checkpoints.insert("before".into(), snap);
+        });
+        let out = s
+            .run_around(
+                |_| {},
+                |ctx| {
+                    let snap = ctx.checkpoints.get("before").cloned().unwrap();
+                    ctx.machine.restore(&snap).unwrap();
+                },
+                RunRequest::for_cycles(100_000),
+            )
+            .unwrap();
+        assert_eq!(
+            out.cycles_run, 0,
+            "a rewound clock means no forward progress, not 18 quintillion cycles"
+        );
+        s.shutdown();
+    }
+
     #[test]
     fn authentic_speed_really_is_slow() {
         let s = session(Speed::AUTHENTIC);

@@ -193,8 +193,11 @@ impl CellRect {
     pub fn new(col: i32, row: i32, w: i32, h: i32) -> Option<CellRect> {
         let x0 = col.max(0);
         let y0 = row.max(0);
-        let x1 = (col + w).min(COLS as i32);
-        let y1 = (row + h).min(ROWS as i32);
+        // Saturating: these arrive from the wire as raw `i32`s, so `col + w` can
+        // overflow before `min` ever sees it — a panic in debug, a wrapped negative
+        // in release, which then reads as an empty rectangle instead of a clamped one.
+        let x1 = col.saturating_add(w).min(COLS as i32);
+        let y1 = row.saturating_add(h).min(ROWS as i32);
         (x1 > x0 && y1 > y0).then(|| CellRect {
             col: x0 as u8,
             row: y0 as u8,
@@ -222,9 +225,18 @@ impl CellRect {
     pub fn from_pixels(x: i32, y: i32, w: i32, h: i32) -> Option<CellRect> {
         let c0 = x.div_euclid(CELL_W as i32);
         let r0 = y.div_euclid(CELL_H as i32);
-        let c1 = (x + w + CELL_W as i32 - 1).div_euclid(CELL_W as i32);
-        let r1 = (y + h + CELL_H as i32 - 1).div_euclid(CELL_H as i32);
-        CellRect::new(c0, r0, c1 - c0, r1 - r0)
+        // Saturating for the same reason as `new`: `x` and `w` are wire values, and
+        // the rounding term pushes the sum further towards the edge before any
+        // clamping happens.
+        let c1 = x
+            .saturating_add(w)
+            .saturating_add(CELL_W as i32 - 1)
+            .div_euclid(CELL_W as i32);
+        let r1 = y
+            .saturating_add(h)
+            .saturating_add(CELL_H as i32 - 1)
+            .div_euclid(CELL_H as i32);
+        CellRect::new(c0, r0, c1.saturating_sub(c0), r1.saturating_sub(r0))
     }
 
     pub fn contains(&self, col: u8, row: u8) -> bool {
@@ -657,6 +669,32 @@ fn block_char(mask: u8, enc: TextEncoding) -> char {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Both constructors take raw `i32`s straight off the wire — `RegionSpec::Cells`
+    /// and `RegionSpec::Px` in the agent's request types hand them over unchecked — and
+    /// both used to add before they clamped. `i32::MAX + 1` is a panic in a debug build
+    /// and a wrapped negative in a release one, where it reads as an empty rectangle
+    /// rather than the whole screen the caller asked for.
+    #[test]
+    fn a_rectangle_that_overflows_i32_clamps_instead_of_wrapping() {
+        assert_eq!(
+            CellRect::new(1, 1, i32::MAX, i32::MAX),
+            CellRect::new(1, 1, COLS as i32, ROWS as i32),
+            "an absurdly wide rectangle clamps to the screen edge"
+        );
+        assert_eq!(
+            CellRect::new(i32::MAX, i32::MAX, 1, 1),
+            None,
+            "and one starting past the edge is nothing at all"
+        );
+        assert_eq!(
+            CellRect::from_pixels(1, 1, i32::MAX, i32::MAX),
+            CellRect::new(0, 0, COLS as i32, ROWS as i32)
+        );
+        assert_eq!(CellRect::from_pixels(i32::MIN, i32::MIN, 1, 1), None);
+        // The ordinary cases are unchanged.
+        assert_eq!(CellRect::new(-5, -5, 10, 10), CellRect::new(0, 0, 5, 5));
+    }
 
     fn rom() -> CharRom {
         CharRom::new(include_bytes!("../../../roms/character_set_16.bin")).unwrap()

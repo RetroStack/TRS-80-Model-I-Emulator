@@ -116,7 +116,7 @@ pub(crate) fn run(
                 }
                 let _ = p.reply.send(RunOutcome {
                     reason: outcome.reason.clone(),
-                    cycles_run: ctx.machine.cycles() - p.started_at,
+                    cycles_run: ctx.machine.cycles().saturating_sub(p.started_at),
                     cycles: ctx.machine.cycles(),
                 });
             }
@@ -177,7 +177,7 @@ fn start_run(
         }
         let _ = old.reply.send(RunOutcome {
             reason: StopReason::Deadline,
-            cycles_run: ctx.machine.cycles() - old.started_at,
+            cycles_run: ctx.machine.cycles().saturating_sub(old.started_at),
             cycles: ctx.machine.cycles(),
         });
     }

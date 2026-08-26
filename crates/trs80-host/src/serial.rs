@@ -81,7 +81,13 @@ impl Endpoint {
             return Ok(Endpoint::Tcp(stream));
         }
         if let Some(port) = s.strip_prefix("listen:") {
-            let listener = TcpListener::bind(("127.0.0.1", port.parse().unwrap_or(0)))?;
+            // Not `unwrap_or(0)`: port 0 means "any free port", so `listen:hhtp` used
+            // to bind something the caller could not predict and report success.
+            let port: u16 = port
+                .trim()
+                .parse()
+                .map_err(|_| SerialError::Unknown(spec.to_string()))?;
+            let listener = TcpListener::bind(("127.0.0.1", port))?;
             listener.set_nonblocking(true)?;
             return Ok(Endpoint::Listening(listener));
         }
@@ -214,6 +220,19 @@ impl SerialHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `listen:` used to `unwrap_or(0)` its port, and port 0 means "any free port" —
+    /// so a typo bound a listener on a number the caller could not predict and then
+    /// reported success. Nothing to connect to, and no error to explain why.
+    #[test]
+    fn a_listen_endpoint_with_an_unparseable_port_is_refused() {
+        for spec in ["listen:abc", "listen:", "listen:99999", "listen:-1"] {
+            assert!(
+                matches!(Endpoint::parse(spec), Err(SerialError::Unknown(_))),
+                "{spec} should be refused"
+            );
+        }
+    }
     use trs80_core::serial::{format, status};
     use trs80_core::Bus;
     use trs80_core::{EiConfig, MachineConfig, Roms};

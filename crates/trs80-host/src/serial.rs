@@ -11,6 +11,7 @@
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
+use trs80_core::serial::{control, modem};
 use trs80_core::Machine;
 
 /// How much of the conversation to keep.
@@ -134,6 +135,20 @@ impl SerialHost {
         match &mut self.endpoint {
             Endpoint::None => {}
             Endpoint::Loopback => {
+                // A loopback plug is not just TXD tied to RXD: it ties RTS to CTS and
+                // DTR to DSR and CD, which is the whole reason one is useful for
+                // testing. Without it those three read permanently deasserted, and a
+                // driver that waits for CTS before sending waits for ever — against a
+                // configuration whose entire purpose is that everything is connected.
+                let out = card.control();
+                let mut modem = 0u8;
+                if out & control::RTS != 0 {
+                    modem |= modem::CTS;
+                }
+                if out & control::DTR != 0 {
+                    modem |= modem::DSR | modem::CD;
+                }
+                card.set_modem(modem);
                 for b in sent {
                     card.receive(b, cycle);
                 }
@@ -218,6 +233,36 @@ mod tests {
         m.hw.io_write(0xEB, b);
         m.run_cycles(trs80_core::CPU_HZ as u64 / 9600 * 12);
         host.pump(m);
+    }
+
+    /// A loopback plug ties RTS to CTS and DTR to DSR and CD, not just TXD to RXD.
+    ///
+    /// The card latched the three outgoing lines and nothing ever read them, so the four
+    /// modem inputs stayed deasserted even here — and a driver that waits for CTS before
+    /// sending waits for ever, against the one configuration where everything is by
+    /// definition connected.
+    #[test]
+    fn a_loopback_plug_ties_the_modem_lines_back_too() {
+        let mut m = machine();
+        let mut host = SerialHost {
+            endpoint: Endpoint::Loopback,
+            ..Default::default()
+        };
+
+        m.hw.io_write(0xE8, control::DTR | control::RTS);
+        host.pump(&mut m);
+        let up = m.hw.io_read(0xE8);
+        assert_ne!(up & modem::CTS, 0, "RTS should come back as CTS");
+        assert_ne!(up & modem::DSR, 0, "DTR should come back as DSR");
+        assert_ne!(up & modem::CD, 0, "DTR should come back as CD");
+
+        // And they follow the outputs down again.
+        m.hw.io_write(0xE8, 0);
+        host.pump(&mut m);
+        let down = m.hw.io_read(0xE8);
+        assert_eq!(down & (modem::CTS | modem::DSR | modem::CD), 0);
+        // The three bits with no buffer behind them float high either way.
+        assert_eq!(down & modem::UNDRIVEN, modem::UNDRIVEN);
     }
 
     #[test]

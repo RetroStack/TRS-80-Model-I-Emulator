@@ -107,6 +107,8 @@ impl core::fmt::Display for BasicError {
     }
 }
 
+impl core::error::Error for BasicError {}
+
 /// One tokenised line. `body` excludes the trailing `00h`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Line {
@@ -452,6 +454,8 @@ impl core::fmt::Display for TooBig {
         )
     }
 }
+
+impl core::error::Error for TooBig {}
 
 #[cfg(test)]
 mod tests {

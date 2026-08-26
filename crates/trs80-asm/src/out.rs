@@ -22,6 +22,8 @@ impl core::fmt::Display for OutError {
     }
 }
 
+impl core::error::Error for OutError {}
+
 /// Flatten to one contiguous block, padding gaps.
 pub fn raw(image: &Image, fill: u8) -> Result<(u16, Vec<u8>), OutError> {
     let mut segs: Vec<&crate::Segment> = image

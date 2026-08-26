@@ -296,5 +296,4 @@ impl core::fmt::Display for ImageError {
     }
 }
 
-#[cfg(feature = "std")]
-impl std::error::Error for ImageError {}
+impl core::error::Error for ImageError {}

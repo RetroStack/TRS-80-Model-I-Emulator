@@ -765,6 +765,8 @@ impl core::fmt::Display for SnapshotError {
     }
 }
 
+impl core::error::Error for SnapshotError {}
+
 fn fingerprint(cfg: &MachineConfig, roms: &Roms) -> u64 {
     let mut h: u64 = 0xCBF2_9CE4_8422_2325;
     let mut eat = |b: u8| {

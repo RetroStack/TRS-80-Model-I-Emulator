@@ -13,7 +13,6 @@ serde = { workspace = true }
 
 [features]
 default = ["embedded-roms"]
-std = []
 # Build the Level II ROMs and character generator into the binary, so every consumer
 # can make a working machine without a file path.
 #

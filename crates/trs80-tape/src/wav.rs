@@ -66,6 +66,8 @@ impl core::fmt::Display for WavError {
     }
 }
 
+impl core::error::Error for WavError {}
+
 /// Decoded audio, normalised to mono `i16`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Audio {

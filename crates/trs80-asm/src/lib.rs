@@ -607,7 +607,14 @@ impl Pass {
                 Ok(bytes)
             }
             "ALIGN" => {
-                let n = p.expr(&mut ctx)?.0.max(1) as u16;
+                // Range-check before narrowing, the way DS does above. `.max(1)` on the
+                // i64 does not survive `as u16`: any multiple of 65536 lands on 0, and
+                // the remainder below then divides by zero.
+                let n = p.expr(&mut ctx)?.0;
+                if !(1..=0xFFFF).contains(&n) {
+                    return Err(format!("ALIGN {n} is not a sensible alignment"));
+                }
+                let n = n as u16;
                 let pad = (n - (self.pc % n)) % n;
                 let bytes = alloc::vec![0u8; pad as usize];
                 self.emit(&bytes);
@@ -978,6 +985,20 @@ mod tests {
         assert_eq!(asm(" DS 3"), vec![0, 0, 0]);
         assert_eq!(asm(" DS 3,0FFh"), vec![0xFF, 0xFF, 0xFF]);
         assert_eq!(asm(" ORG 0\n DB 1\n ALIGN 4\n DB 2\n"), vec![1, 0, 0, 0, 2]);
+        // 65536 survived `.max(1)` as an i64 and then narrowed to 0, so the remainder
+        // divided by zero and took the process with it. Anything that cannot be a
+        // non-zero u16 has to be refused before the cast.
+        for bad in [
+            " ORG 0\n ALIGN 65536\n",
+            " ORG 0\n ALIGN 0\n",
+            " ORG 0\n ALIGN -1\n",
+        ] {
+            assert!(
+                err(bad).contains("sensible alignment"),
+                "{bad:?} was not refused: {}",
+                err(bad)
+            );
+        }
         // The period-prefixed spellings are the same directives.
         assert_eq!(asm(" .DB 7"), vec![7]);
     }

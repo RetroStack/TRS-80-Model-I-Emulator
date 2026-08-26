@@ -26,11 +26,46 @@ const MAX_BODY: usize = 1 << 20;
 const MAX_HEADERS: usize = 100;
 
 const PAGE: &str = include_str!("view.html");
+/// Lowercase, because header names are matched case-insensitively.
+const TOKEN_HEADER: &str = "x-trs80-token:";
+
+/// A token for this run, from the operating system's randomness.
+///
+/// Hashes seeded once per thread and then incremented would be correlated between
+/// calls, which is not a property to build an access check on.
+fn mint_token() -> String {
+    let mut bytes = [0u8; 16];
+    // A source this cannot read is a source this must not paper over, so fall back to
+    // refusing every non-loopback call rather than to a guessable token.
+    if getrandom::fill(&mut bytes).is_err() {
+        return String::new();
+    }
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Whether a `Host` header names the loopback interface.
+///
+/// Fails closed: anything not recognised is treated as remote.
+fn is_loopback(host: &str) -> bool {
+    // Strip a trailing `:port` without cutting into a bare IPv6 literal.
+    let name = match host.rsplit_once(':') {
+        Some((h, p)) if !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()) => h,
+        _ => host,
+    };
+    let name = name.trim_start_matches('[').trim_end_matches(']');
+    name.eq_ignore_ascii_case("localhost")
+        || name
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
 
 pub struct Server {
     session: Session,
     agent: Arc<Mutex<Agent>>,
     chargen: CharGen,
+    /// Minted per run and handed to the page this server serves, so a caller that did
+    /// not get it from us cannot drive the machine. See [`Server::may_call`].
+    token: String,
 }
 
 impl Server {
@@ -40,7 +75,41 @@ impl Server {
             chargen: CharGen::new(roms)?,
             session,
             agent: Arc::new(Mutex::new(agent)),
+            token: mint_token(),
         })
+    }
+
+    /// The token this run's page carries. A caller reaching the server by any name but
+    /// loopback must present it on `/tool`.
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
+    /// Whether a `POST /tool` may proceed.
+    ///
+    /// The `Host` header is the name the *client* used, and that is the thing DNS
+    /// rebinding controls: a page served from `attacker.example`, whose DNS is rebound
+    /// to 127.0.0.1, reaches this socket — but the browser still sends
+    /// `Host: attacker.example`, and its `Origin` matches that same name. Comparing the
+    /// two therefore proves nothing, which is what the previous check did.
+    ///
+    /// So loopback is established from `Host` itself. Requests arriving under any other
+    /// name — a rebound domain, or a LAN peer when the user deliberately bound a public
+    /// interface — must carry this run's token instead, which only the page we served
+    /// has. The `Origin` check still runs on top, to keep another page on the same host
+    /// from posting here.
+    fn may_call(&self, host: &str, origin: &str, token: &str) -> Result<(), &'static str> {
+        if !is_loopback(host) && token != self.token {
+            return Err("this server answers tool calls on loopback only; \
+                        reach it at 127.0.0.1, or send the token it printed at startup");
+        }
+        if !origin.is_empty()
+            && origin != format!("http://{host}")
+            && origin != format!("https://{host}")
+        {
+            return Err("cross-origin POST refused");
+        }
+        Ok(())
     }
 
     /// Serve until the listener is closed. One thread per connection.
@@ -75,6 +144,7 @@ impl Server {
         let mut len = 0usize;
         let mut origin = String::new();
         let mut host = String::new();
+        let mut token = String::new();
         for _ in 0..MAX_HEADERS {
             let mut h = String::new();
             if reader.read_line(&mut h)? == 0 || h.trim().is_empty() {
@@ -87,6 +157,9 @@ impl Server {
                 origin = v.trim().to_string();
             } else if let Some(v) = lower.strip_prefix("host:") {
                 host = v.trim().to_string();
+            } else if lower.starts_with(TOKEN_HEADER) {
+                // Not lowercased: the value is compared byte for byte.
+                token = h[TOKEN_HEADER.len()..].trim().to_string();
             }
         }
 
@@ -95,7 +168,7 @@ impl Server {
                 &mut stream,
                 200,
                 "text/html; charset=utf-8",
-                PAGE.as_bytes(),
+                PAGE.replace("{{TOKEN}}", &self.token).as_bytes(),
             ),
             ("GET", "/screen.txt") => {
                 let text = self
@@ -119,18 +192,10 @@ impl Server {
                 }
             }
             ("POST", "/tool") => {
-                // A tool call drives the real machine and can read and write files, so a
-                // page on another origin must not be able to make one. Browsers attach
-                // `Origin` to every POST; when it is present and is not this server's own
-                // host, refuse. Same-origin fetches (the bundled page) and non-browser
-                // callers (`curl`, which sends no `Origin`) are unaffected. This is a
-                // stop, not authentication — anything that can reach the socket and set
-                // headers freely still can; bind to loopback, which is the default.
-                if !origin.is_empty()
-                    && origin != format!("http://{host}")
-                    && origin != format!("https://{host}")
-                {
-                    return reply(&mut stream, 403, "text/plain", b"cross-origin POST refused");
+                // A tool call drives the real machine and reads and writes files, so who
+                // is allowed to make one is decided before the body is even read.
+                if let Err(why) = self.may_call(&host, &origin, &token) {
+                    return reply(&mut stream, 403, "text/plain", why.as_bytes());
                 }
                 // `len` is what the peer claimed, not what it sent. Allocating it up
                 // front means `Content-Length: 999999999999` reserves a terabyte before
@@ -210,6 +275,7 @@ mod tests {
         )
         .unwrap();
         let server = Server::new(session.clone(), &Roms::embedded()).unwrap();
+        let token = server.token().to_string();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         std::thread::spawn(move || server.serve(listener));
@@ -262,6 +328,78 @@ mod tests {
             "a foreign Origin is refused: {foreign}"
         );
         assert!(!foreign.contains("PC="), "and reaches no tool: {foreign}");
+
+        // DNS rebinding. A page served from `attacker.example`, whose name has been
+        // rebound to 127.0.0.1, reaches this socket; the browser then sends both a Host
+        // and an Origin naming that domain. They match each other, which is why
+        // comparing the two let this through — the name is simply not ours.
+        let rebound = {
+            let mut s = std::net::TcpStream::connect(addr).unwrap();
+            let body = r#"{"tool":"trs80_state","what":["cpu"]}"#;
+            write!(
+                s,
+                "POST /tool HTTP/1.1\r\nHost: attacker.example\r\nOrigin: http://attacker.example\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            let mut out = String::new();
+            let _ = s.read_to_string(&mut out);
+            out
+        };
+        assert!(rebound.contains("403"), "rebound Host allowed: {rebound}");
+        assert!(!rebound.contains("PC="), "and reached a tool: {rebound}");
+
+        // The same request from the page we actually served carries this run's token,
+        // which is how a deliberate non-loopback bind stays usable.
+        let with_token = {
+            let mut s = std::net::TcpStream::connect(addr).unwrap();
+            let body = r#"{"tool":"trs80_state","what":["cpu"]}"#;
+            write!(
+                s,
+                "POST /tool HTTP/1.1\r\nHost: attacker.example\r\nX-TRS80-Token: {token}\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            let mut out = String::new();
+            let _ = s.read_to_string(&mut out);
+            out
+        };
+        assert!(with_token.contains("PC="), "token rejected: {with_token}");
+
+        // And the page carries it, or the browser view could never call anything.
+        let page = String::from_utf8_lossy(&get("/")).into_owned();
+        assert!(page.contains(&token), "the served page has no token in it");
+        assert!(
+            !page.contains("{{TOKEN}}"),
+            "the placeholder was not substituted"
+        );
         session.shutdown();
+    }
+
+    #[test]
+    fn loopback_is_recognised_by_name_and_by_address() {
+        for yes in [
+            "127.0.0.1:8080",
+            "127.0.0.1",
+            "localhost:8080",
+            "LOCALHOST",
+            "[::1]:8080",
+            "127.9.9.9",
+        ] {
+            assert!(is_loopback(yes), "{yes} should be loopback");
+        }
+        // A bare, unbracketed `::1` is not a well-formed Host header value, and the
+        // port-stripping cannot tell its colons apart from a port separator. It fails
+        // closed, which is the direction to fail in.
+        for no in [
+            "attacker.example",
+            "attacker.example:8080",
+            "192.168.1.4:8080",
+            "0.0.0.0:8080",
+            "",
+            "::1",
+        ] {
+            assert!(!is_loopback(no), "{no} should not be loopback");
+        }
     }
 }

@@ -32,6 +32,7 @@
     try {
       const r = await fetch('/tool', {
         method: 'POST',
+        headers: { 'X-TRS80-Token': '{{TOKEN}}' },
         body: JSON.stringify({ tool: 'trs80_state', what: ['cpu', 'config'] })
       });
       const j = await r.json();

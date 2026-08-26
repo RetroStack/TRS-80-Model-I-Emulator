@@ -812,12 +812,23 @@ fn serve(args: ServeArgs) -> Result<()> {
     }
     let listener = std::net::TcpListener::bind(&args.bind)
         .with_context(|| format!("binding {}", args.bind))?;
-    println!(
-        "http://{} — live screen and POST /tool",
-        listener.local_addr()?
-    );
+    let addr = listener.local_addr()?;
+    println!("http://{addr} — live screen and POST /tool");
     let server = trs80_http::Server::new(session, &args.machine.roms()?)
         .context("character ROM must be 1024 bytes")?;
+    // A tool call drives the machine and reaches the filesystem, so reaching this server
+    // by any name but loopback needs the token the page carries. Say so, rather than
+    // leaving someone to work out why their LAN request came back 403.
+    if !addr.ip().is_loopback() {
+        eprintln!(
+            "trs80: {} is not loopback — anyone who can reach it can drive this machine \
+             and read and write files under {}.\n\
+             trs80: tool calls from off-loopback must send `X-TRS80-Token: {}`.",
+            addr.ip(),
+            args.machine.root()?.path().display(),
+            server.token()
+        );
+    }
     server.serve(listener)?;
     Ok(())
 }

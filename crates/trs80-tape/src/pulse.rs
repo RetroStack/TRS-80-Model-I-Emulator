@@ -107,15 +107,6 @@ impl Pulses {
     pub fn end(&self) -> u64 {
         self.instants.last().copied().unwrap_or(0)
     }
-
-    /// Rescale every instant by `num/den`. This is the *only* speed correction the
-    /// crate offers, and it is applied once when a tape is repaired — never at play
-    /// time, which would put a division in the ROM's `IN A,(0FFh)` spin loop.
-    pub fn rescale(&mut self, num: u64, den: u64) {
-        for p in &mut self.instants {
-            *p = *p * num / den.max(1);
-        }
-    }
 }
 
 /// A bit stream, most-significant bit first, as the tape carries it.

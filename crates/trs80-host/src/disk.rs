@@ -175,17 +175,6 @@ impl DiskHost {
             *state = DriveState::default();
         }
     }
-
-    /// Write back every drive that has something to write back.
-    pub fn flush_all(&mut self, m: &Machine) -> Result<usize, DiskError> {
-        let mut n = 0;
-        for drive in 0..self.drives.len() {
-            if self.flush(m, drive)? {
-                n += 1;
-            }
-        }
-        Ok(n)
-    }
 }
 
 #[cfg(test)]

@@ -574,23 +574,6 @@ fn cb(base: u8, target: &Op, copy: &Op) -> EncResult {
     }
 }
 
-/// Render bytes the way the disassembler does, for listings.
-pub fn hex8(v: u8) -> String {
-    if v >= 0xA0 {
-        format!("0{v:02X}h")
-    } else {
-        format!("{v:02X}h")
-    }
-}
-
-pub fn hex16(v: u16) -> String {
-    if v >= 0xA000 {
-        format!("0{v:04X}h")
-    } else {
-        format!("{v:04X}h")
-    }
-}
-
 impl Op {
     pub fn describe(&self) -> String {
         match self {

@@ -864,6 +864,14 @@ impl eframe::App for App {
                 ui.monospace(format!("{:.1}s emulated", view.millis / 1000.0));
                 ui.separator();
                 ui.monospace(format!("PC {:04X}", view.pc));
+                // Without this a halted machine is indistinguishable from a running
+                // one: the PC stops moving, but so does an idle ROM loop, and
+                // `measured_mhz` keeps reporting a healthy clock because a halted CPU
+                // still runs M1 cycles. The agent's header has always said "halted";
+                // the window did not.
+                if view.halted {
+                    ui.colored_label(WARN, "HALTED");
+                }
                 ui.separator();
                 ui.monospace(format!(
                     "{} {}",

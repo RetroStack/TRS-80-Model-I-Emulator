@@ -1,4 +1,5 @@
 <!doctype html>
+<html lang="en">
 <meta charset="utf-8">
 <title>TRS-80 Model I</title>
 <style>
@@ -23,9 +24,17 @@
   <img id="screen" alt="TRS-80 screen">
   <footer id="status">connecting…</footer>
 </main>
+</html>
 <script>
   const img = document.getElementById('screen');
   const status = document.getElementById('status');
+
+  // A frame that fails to load leaves the previous one on screen, which is the most
+  // misleading thing this page can do: a dead server looks like a machine sitting at
+  // a prompt. Dim it so the picture itself says it is stale.
+  img.addEventListener('error', () => { img.style.opacity = '.25'; });
+  img.addEventListener('load', () => { img.style.opacity = '1'; });
+
   async function tick() {
     // Cache-bust so the browser re-fetches rather than showing a stale frame.
     img.src = '/screen.png?' + Date.now();
@@ -39,8 +48,17 @@
       status.textContent = j.header ?? j.error ?? '';
     } catch (e) {
       status.textContent = 'disconnected';
+      img.style.opacity = '.25';
     }
   }
-  tick();
-  setInterval(tick, 200);
+
+  // Self-scheduling rather than setInterval: `tick` awaits a round trip, and an
+  // interval fires whether or not the last one finished. Over a slow link that piles
+  // up requests against a server that answers them one at a time.
+  (async function loop() {
+    for (;;) {
+      await tick();
+      await new Promise(r => setTimeout(r, 200));
+    }
+  })();
 </script>

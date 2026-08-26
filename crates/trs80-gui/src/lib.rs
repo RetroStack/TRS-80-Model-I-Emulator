@@ -58,10 +58,32 @@ pub struct App {
     show_settings: bool,
     scanlines: bool,
     green: bool,
-    status: String,
+    status: Option<Status>,
     disasm_at: u16,
     mem_at: u16,
+    /// Where a recording is written, edited in the cassette panel. The window has no
+    /// file dialog, so it takes a path the way the debugger takes an address.
+    record_to: String,
 }
+
+/// The last thing the window did, and whether it worked.
+///
+/// It names an action the user has just taken, so it is transient: left up beside live
+/// readouts like the measured clock it reads as current, and a failure styled like a
+/// success reads as one. A failed eject leaves the disk *in* the drive, so "drive 0
+/// ejected" and the error it might have been are not interchangeable.
+struct Status {
+    text: String,
+    failed: bool,
+    at: std::time::Instant,
+}
+
+/// How long a message stays up. Long enough to read, short enough not to become part of
+/// the furniture.
+const STATUS_LIFETIME: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// The colour the window already uses for anything the user should look twice at.
+const WARN: Color32 = Color32::from_rgb(220, 120, 60);
 
 impl App {
     pub fn new(session: Session, roms: &Roms) -> Self {
@@ -80,7 +102,8 @@ impl App {
             show_settings: true,
             scanlines: true,
             green: false,
-            status: String::new(),
+            status: None,
+            record_to: "recording.cas".into(),
             disasm_at: 0,
             mem_at: 0x3C00,
         }
@@ -254,23 +277,23 @@ impl App {
         let pressed = |k: egui::Key| ctx.input(|i| i.key_pressed(k));
         if pressed(egui::Key::F1) {
             self.session.set_speed(Speed::Ratio(0.25));
-            self.status = "quarter speed".into();
+            self.say("quarter speed");
         }
         if pressed(egui::Key::F2) {
             self.session.set_speed(Speed::AUTHENTIC);
-            self.status = "authentic 1.774 MHz".into();
+            self.say("authentic 1.774 MHz");
         }
         if pressed(egui::Key::F3) {
             self.session.set_speed(Speed::Ratio(4.0));
-            self.status = "four times speed".into();
+            self.say("four times speed");
         }
         if pressed(egui::Key::F4) {
             self.session.set_speed(Speed::Unthrottled);
-            self.status = "unthrottled".into();
+            self.say("unthrottled");
         }
         if pressed(egui::Key::F5) {
             self.session.reset(false);
-            self.status = "RESET button (warm start)".into();
+            self.say("RESET button (warm start)");
         }
         if pressed(egui::Key::F9) {
             self.show_debugger = !self.show_debugger;
@@ -360,10 +383,29 @@ impl App {
         });
         if cas.dropped > 0 {
             ui.colored_label(
-                egui::Color32::from_rgb(220, 120, 60),
+                WARN,
                 format!("{} transitions lost — recording incomplete", cas.dropped),
             );
         }
+        // Arming a capture with no way to write it out left the recording reachable only
+        // from outside this window: eject discards it, and the warning above described a
+        // failure the user could not act on. The window has no file dialog, so the path
+        // is typed, as the debugger's addresses are.
+        ui.horizontal(|ui| {
+            ui.label("Save to");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.record_to)
+                    .desired_width(160.0)
+                    .hint_text("recording.cas"),
+            );
+            if ui.small_button("Save").clicked() {
+                let path = std::path::PathBuf::from(self.record_to.clone());
+                match self.session.with(move |ctx| ctx.tape.save(&path)) {
+                    Ok(n) => self.say(format!("wrote {n} bytes to {}", self.record_to)),
+                    Err(e) => self.fail(e.to_string()),
+                }
+            }
+        });
 
         let mut on = cas.audio_on;
         if ui
@@ -372,6 +414,24 @@ impl App {
         {
             self.set_audio(on);
         }
+    }
+
+    /// Report something that worked.
+    fn say(&mut self, text: impl Into<String>) {
+        self.status = Some(Status {
+            text: text.into(),
+            failed: false,
+            at: std::time::Instant::now(),
+        });
+    }
+
+    /// Report something that did not, which is styled differently and matters more.
+    fn fail(&mut self, text: impl Into<String>) {
+        self.status = Some(Status {
+            text: text.into(),
+            failed: true,
+            at: std::time::Instant::now(),
+        });
     }
 
     /// The ROM images a restart should use, from the pickers or from the images this
@@ -425,9 +485,9 @@ impl App {
                         let m = &mut ctx.machine;
                         ctx.disk.eject(m, drive)
                     }) {
-                        Ok(true) => self.status = format!("drive {drive} written back"),
-                        Ok(false) => self.status = format!("drive {drive} ejected"),
-                        Err(e) => self.status = e.to_string(),
+                        Ok(true) => self.say(format!("drive {drive} written back")),
+                        Ok(false) => self.say(format!("drive {drive} ejected")),
+                        Err(e) => self.fail(e.to_string()),
                     }
                 }
                 let mut protect = slot.write_protect;
@@ -464,7 +524,7 @@ impl App {
                 ctx.set_audio(Some(sink));
                 ctx.set_muted(false);
             }),
-            Err(e) => self.status = format!("no audio: {e}"),
+            Err(e) => self.fail(format!("no audio: {e}")),
         }
     }
 
@@ -472,7 +532,7 @@ impl App {
     /// tape recorder and the agent's tone summary already run on.
     #[cfg(not(feature = "audio"))]
     fn set_audio(&mut self, _on: bool) {
-        self.status = "built without audio support".into();
+        self.fail("built without audio support");
     }
 
     fn settings_panel(&mut self, ui: &mut egui::Ui, view: &MachineView) {
@@ -578,6 +638,15 @@ impl App {
                 }
             });
 
+        // The widgets above edit `pending`; the machine keeps running the config it
+        // started with, and the status bar reads *that*. Without this the panel says 48K
+        // while the bar says 16K and nothing explains the difference.
+        if self.pending != view.config
+            || self.pending_rom.is_some()
+            || self.pending_charset.is_some()
+        {
+            ui.colored_label(WARN, "changed — not applied until the machine restarts");
+        }
         if ui.button("Restart machine").clicked() {
             match self.rebuild_roms() {
                 Ok(roms) => match self.pending.validate() {
@@ -585,17 +654,25 @@ impl App {
                         let cfg = self.pending.clone();
                         self.roms = roms.clone();
                         self.chargen = CharGen::new(&roms).expect("character ROM is 1024 bytes");
-                        self.session.with(move |ctx| {
-                            if let Ok(m) = Machine::new(cfg, roms) {
+                        // The build can still fail here, and swallowing it left the user
+                        // told the machine had restarted while it went on running the
+                        // old configuration — which then contradicts the panel above.
+                        let built = self.session.with(move |ctx| match Machine::new(cfg, roms) {
+                            Ok(m) => {
                                 ctx.machine = m;
+                                Ok(())
                             }
+                            Err(e) => Err(e.to_string()),
                         });
                         self.drawn = (u64::MAX, false);
-                        self.status = "machine restarted".into();
+                        match built {
+                            Ok(()) => self.say("machine restarted"),
+                            Err(e) => self.fail(e),
+                        }
                     }
-                    Err(e) => self.status = e.to_string(),
+                    Err(e) => self.fail(e.to_string()),
                 },
-                Err(e) => self.status = e,
+                Err(e) => self.fail(e),
             }
         }
 
@@ -769,6 +846,15 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let view = (**self.session.view()).clone();
+        // A message names something the user just did. Left up, it sits beside live
+        // readouts and reads as current.
+        if self
+            .status
+            .as_ref()
+            .is_some_and(|s| s.at.elapsed() > STATUS_LIFETIME)
+        {
+            self.status = None;
+        }
         self.hotkeys(ctx);
         self.handle_input(ctx);
         self.refresh_texture(ctx, &view);
@@ -792,9 +878,13 @@ impl eframe::App for App {
                     ui.separator();
                     ui.colored_label(Color32::from_rgb(0x60, 0xC0, 0xFF), "agent running");
                 }
-                if !self.status.is_empty() {
+                if let Some(s) = &self.status {
                     ui.separator();
-                    ui.label(&self.status);
+                    if s.failed {
+                        ui.colored_label(WARN, &s.text);
+                    } else {
+                        ui.label(&s.text);
+                    }
                 }
             });
         });

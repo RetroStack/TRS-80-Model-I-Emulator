@@ -63,7 +63,7 @@ fn one_worker(worker: usize, rounds: usize) -> usize {
         let text = String::from_utf8(out).unwrap();
         let replies: Vec<&str> = text.lines().collect();
 
-        // The keystroke answering MEMORY SIZE has to have registered, which means the
+        // The keystroke answering MEM SIZE has to have registered, which means the
         // sign-on banner is on screen by the time the reply comes back.
         if replies.len() != 3 || !replies[2].contains("R/S L2 BASIC") {
             failures += 1;

@@ -35,7 +35,7 @@ fn main() {
     let until = m.type_text("\n", &TypingTiming::SAFE, InputSource::Agent);
     m.run_to_cycle(until);
     wait_for(&mut m, "READY");
-    show(&m, "after answering MEMORY SIZE");
+    show(&m, "after answering MEM SIZE");
 
     for line in [
         "10 FOR I=1 TO 8\n",

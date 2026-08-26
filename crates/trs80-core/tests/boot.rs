@@ -29,7 +29,7 @@ fn answering_memory_size_gets_to_the_basic_prompt() {
 
     let s = screen(&m);
     assert!(s.contains("R/S L2 BASIC"), "sign-on banner missing:\n{s}");
-    // MEMORY SIZE with no answer gives BASIC everything up to the top of RAM.
+    // MEM SIZE with no answer gives BASIC everything up to the top of RAM.
     assert_eq!(
         m.read_u16(0x40B1),
         0x7FFF,

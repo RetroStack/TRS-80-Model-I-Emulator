@@ -455,7 +455,7 @@ fn finish(mut cfg: MachineConfig, lowercase: bool) -> Result<MachineConfig> {
 struct RunArgs {
     #[command(flatten)]
     machine: MachineArgs,
-    /// Skip the MEMORY SIZE prompt; leave the machine at cold start.
+    /// Skip the MEM SIZE prompt; leave the machine at cold start.
     #[arg(long)]
     no_boot: bool,
     /// Type this before printing the screen. `\n` is ENTER.
@@ -526,7 +526,7 @@ struct ServeArgs {
     /// Address to listen on.
     #[arg(long, default_value = "127.0.0.1:8080")]
     bind: String,
-    /// Skip the MEMORY SIZE prompt; leave the machine at cold start.
+    /// Skip the MEM SIZE prompt; leave the machine at cold start.
     #[arg(long)]
     no_boot: bool,
 }
@@ -535,7 +535,7 @@ struct ServeArgs {
 struct ToolArgs {
     #[command(flatten)]
     machine: MachineArgs,
-    /// Skip the MEMORY SIZE prompt; leave the machine at cold start. Use this when
+    /// Skip the MEM SIZE prompt; leave the machine at cold start. Use this when
     /// the calls answer the prompt themselves, e.g. to reserve memory.
     #[arg(long)]
     no_boot: bool,

@@ -24,7 +24,8 @@ waiting costs nothing.
 {"tool":"trs80_key","text":"\n","until_text":"READY"}
 ```
 
-`MEMORY SIZE?` with an empty answer gives BASIC all of RAM.
+`MEM SIZE?` with an empty answer gives BASIC all of RAM. (Level II said
+`MEMORY SIZE?` until v1.3 shortened it; the ROM shipped here is v1.3.)
 
 ## Checking code you wrote
 

@@ -321,10 +321,10 @@ impl App {
                 match &cas.decks[deck] {
                     Some((name, pos)) => {
                         let short: String = name.chars().take(16).collect();
-                        ui.label(format!("{}. {short}  {pos:.1}s", deck + 1));
+                        ui.label(format!("{deck}. {short}  {pos:.1}s"));
                     }
                     None => {
-                        ui.label(format!("{}. (empty)", deck + 1));
+                        ui.label(format!("{deck}. (empty)"));
                     }
                 }
                 if cas.decks[deck].is_some() {

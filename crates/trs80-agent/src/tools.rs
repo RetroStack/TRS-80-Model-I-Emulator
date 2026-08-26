@@ -337,9 +337,9 @@ pub struct FileReq {
     pub path: Option<PathBuf>,
     #[serde(default)]
     pub source: Option<String>,
-    /// Which cassette deck, 0 or 1.
-    /// Cassette deck, 0 or 1. There are only two, so anything higher is an error
-    /// rather than a silent clamp onto deck 1.
+    /// Which cassette deck, 0 or 1. There are only two, so anything higher is an error
+    /// rather than a silent clamp onto deck 1. Replies number them the same way, as the
+    /// floppy drives do.
     #[serde(default)]
     pub deck: Option<usize>,
     /// For `save asm`: how many bytes to disassemble.
@@ -1410,12 +1410,12 @@ impl Agent {
                 match deck {
                     Some((name, pos)) => out.push_str(&format!(
                         "deck{} {} at {:.1}s{}\n",
-                        i + 1,
+                        i,
                         name,
                         pos,
                         if c.recording == Some(i) { " REC" } else { "" }
                     )),
-                    None => out.push_str(&format!("deck{} empty\n", i + 1)),
+                    None => out.push_str(&format!("deck{i} empty\n")),
                 }
             }
             out.push_str(&format!(
@@ -2007,7 +2007,7 @@ impl Agent {
                     .map_err(|e| bad(e.to_string()))?;
                 let v = self.session.view();
                 match &v.cassette.decks[deck] {
-                    Some((name, _)) => format!("deck{} loaded {name}", deck + 1),
+                    Some((name, _)) => format!("deck{deck} loaded {name}"),
                     None => "loaded".into(),
                 }
             }
@@ -2030,7 +2030,7 @@ impl Agent {
                     let m = &mut ctx.machine;
                     ctx.tape.eject(m, deck);
                 });
-                format!("deck{} ejected", deck + 1)
+                format!("deck{deck} ejected")
             }
             ("record", _) => {
                 let deck = check_deck(r.deck)?;
@@ -2038,7 +2038,7 @@ impl Agent {
                     let now = ctx.machine.cycles();
                     ctx.tape.arm(deck, now);
                 });
-                format!("deck{} armed for recording", deck + 1)
+                format!("deck{deck} armed for recording")
             }
             (op, k) => return Err(bad(format!("cannot {op} a {k}"))),
         };

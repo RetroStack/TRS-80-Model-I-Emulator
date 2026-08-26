@@ -635,9 +635,11 @@ fn a_program_round_trips_through_a_cassette_file() {
             ms: None,
         }),
     );
-    // The deck reports the file name it was given, whatever `tmp` made it.
+    // The deck reports the file name it was given, whatever `tmp` made it — and it is
+    // deck *0*, the number the request used. A reply that renumbered it could not be
+    // fed back in.
     let name = path.file_name().unwrap().to_str().unwrap();
-    assert!(status.contains(&format!("deck1 {name}")), "{status}");
+    assert!(status.contains(&format!("deck0 {name}")), "{status}");
     let _ = std::fs::remove_file(&path);
     a.session.shutdown();
 }
@@ -992,6 +994,53 @@ fn a_disk_can_be_put_in_a_drive_and_taken_out_again() {
     let ejected = call(&mut a, file("eject", "disk", 1, None));
     assert!(ejected.contains("drive1 ejected"), "{ejected}");
     let _ = std::fs::remove_file(tmp(&path));
+}
+
+/// A deck number in a reply is the number a request would use.
+///
+/// Input was 0-based and every reply was 1-based, so a model that read `deck2` from a
+/// reply and passed it back was told "deck 2 does not exist; there are two, 0 and 1".
+/// The floppy drives were 0-based on both sides all along; tape was the lone exception.
+#[test]
+fn cassette_decks_are_numbered_the_same_way_coming_back() {
+    let mut a = booted();
+    let name = "numbering.cas";
+    // Any CAS-shaped bytes will do; nothing here reads the tape back.
+    std::fs::write(tmp(name), [0u8; 64]).unwrap();
+
+    let loaded = call(
+        &mut a,
+        Request::Trs80File(FileReq {
+            op: "load".into(),
+            kind: Some("cas".into()),
+            path: Some(name.into()),
+            deck: Some(1),
+            ..Default::default()
+        }),
+    );
+    assert!(loaded.contains("deck1"), "{loaded}");
+
+    let state = call(
+        &mut a,
+        Request::Trs80State(StateReq {
+            what: Some(vec!["tape".into()]),
+            ms: None,
+        }),
+    );
+    assert!(state.contains("deck0 empty"), "{state}");
+    assert!(state.contains(&format!("deck1 {name}")), "{state}");
+
+    let ejected = call(
+        &mut a,
+        Request::Trs80File(FileReq {
+            op: "eject".into(),
+            kind: Some("cas".into()),
+            deck: Some(1),
+            ..Default::default()
+        }),
+    );
+    assert!(ejected.contains("deck1 ejected"), "{ejected}");
+    let _ = std::fs::remove_file(tmp(name));
 }
 
 /// An armed watchpoint stops the run.

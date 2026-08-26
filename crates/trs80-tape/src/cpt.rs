@@ -17,7 +17,7 @@
 //! bytes of delta, little-endian.
 
 use crate::pulse::{Geometry, Pulses};
-use crate::CPU_HZ;
+use crate::{TapeError, CPU_HZ};
 use alloc::vec::Vec;
 
 /// The escape marker for a delta too large for the packed form.
@@ -33,7 +33,11 @@ pub struct Step {
 }
 
 /// Parse a `.CPT` file into its steps.
-pub fn parse(bytes: &[u8]) -> Vec<Step> {
+///
+/// A file that stops in the middle of an escaped record is an error, not a shorter tape:
+/// nothing downstream can tell the difference, and the disk containers already settled
+/// this question the other way.
+pub fn parse(bytes: &[u8]) -> Result<Vec<Step>, TapeError> {
     let mut out = Vec::new();
     let mut i = 0usize;
     while i + 2 <= bytes.len() {
@@ -41,7 +45,7 @@ pub fn parse(bytes: &[u8]) -> Vec<Step> {
         i += 2;
         if code == ESCAPE {
             if i + 5 > bytes.len() {
-                break;
+                return Err(TapeError::Truncated { at: i });
             }
             let value = bytes[i] & 3;
             let delta_us =
@@ -55,7 +59,12 @@ pub fn parse(bytes: &[u8]) -> Vec<Step> {
             });
         }
     }
-    out
+    // A stray final byte is the two-byte code cut in half, and the loop above simply
+    // stops before it. Nothing at all is an empty tape; one byte is a damaged one.
+    if i < bytes.len() {
+        return Err(TapeError::Truncated { at: i });
+    }
+    Ok(out)
 }
 
 /// Serialise steps back to `.CPT` bytes.
@@ -79,18 +88,18 @@ pub fn write(steps: &[Step]) -> Vec<u8> {
 /// The DAC codes are rendered back into the same pulse-instant convention every other
 /// source uses — the `1 -> 2` transition, the large negative-going edge that
 /// dominates on tape — so there is one detector rather than one per container.
-pub fn cpt_to_pulses(bytes: &[u8], lead_in: u64) -> Pulses {
+pub fn cpt_to_pulses(bytes: &[u8], lead_in: u64) -> Result<Pulses, TapeError> {
     let mut instants = Vec::new();
     let mut t_us: u64 = 0;
     let mut prev = 0u8;
-    for s in parse(bytes) {
+    for s in parse(bytes)? {
         t_us += s.delta_us as u64;
         if prev == 1 && s.value == 2 {
             instants.push(lead_in + t_us * CPU_HZ / 1_000_000);
         }
         prev = s.value;
     }
-    Pulses::new(instants)
+    Ok(Pulses::new(instants))
 }
 
 /// Render a tape as `.CPT`, reconstructing the ROM's `1 -> 2 -> 0` pulse shape around
@@ -127,6 +136,26 @@ mod tests {
     use crate::pulse::encode_bytes;
     use alloc::vec;
 
+    /// A file that stops in the middle of an escaped record is damaged, not shorter.
+    ///
+    /// It used to `break` and return the steps read so far, so a `.CPT` that lost its
+    /// tail played back as a working tape that simply ended early — and nothing
+    /// downstream could tell the two apart.
+    #[test]
+    fn a_cpt_that_stops_mid_record_is_refused() {
+        // One ordinary step, then an escape whose five-byte body is cut short.
+        let mut bytes = alloc::vec![0x08u8, 0x00];
+        bytes.extend_from_slice(&ESCAPE.to_le_bytes());
+        bytes.extend_from_slice(&[1, 0, 0]);
+        let at = bytes.len() - 3;
+        assert_eq!(parse(&bytes), Err(TapeError::Truncated { at }));
+        assert!(cpt_to_pulses(&bytes, 0).is_err());
+
+        // Complete the record and it reads.
+        bytes.extend_from_slice(&[0, 0]);
+        assert_eq!(parse(&bytes).unwrap().len(), 2);
+    }
+
     #[test]
     fn the_packed_record_is_value_plus_delta_shifted_two() {
         let bytes = write(&[Step {
@@ -134,8 +163,8 @@ mod tests {
             value: 2,
         }]);
         assert_eq!(bytes, vec![0xA2, 0x0F]); // (1000 << 2) | 2 = 0x0FA2, little-endian
-        assert_eq!(parse(&bytes)[0].delta_us, 1000);
-        assert_eq!(parse(&bytes)[0].value, 2);
+        assert_eq!(parse(&bytes).unwrap()[0].delta_us, 1000);
+        assert_eq!(parse(&bytes).unwrap()[0].value, 2);
     }
 
     #[test]
@@ -155,7 +184,7 @@ mod tests {
         let bytes = write(&steps);
         assert_eq!(&bytes[..2], &[0xFF, 0xFF], "escape marker");
         assert_eq!(bytes.len(), 2 + 5 + 2);
-        assert_eq!(parse(&bytes), steps);
+        assert_eq!(parse(&bytes).unwrap(), steps);
     }
 
     #[test]
@@ -163,7 +192,7 @@ mod tests {
         let g = Geometry::BAUD_500;
         let original = encode_bytes(&[0x00, 0xA5, 0xD3, 0x5A, 0xFF], &g, 50_000);
         let cpt = pulses_to_cpt(&original, g);
-        let back = cpt_to_pulses(&cpt, 0);
+        let back = cpt_to_pulses(&cpt, 0).unwrap();
         assert_eq!(back.len(), original.len());
         // Microsecond quantisation costs at most a T-state or two per pulse, far
         // inside the ROM's tolerance; what matters is that the intervals survive.
@@ -176,8 +205,15 @@ mod tests {
     }
 
     #[test]
-    fn a_truncated_file_is_not_a_panic() {
-        assert!(parse(&[0xFF]).is_empty());
-        assert!(parse(&[0xFF, 0xFF, 0x01]).is_empty());
+    fn a_truncated_file_is_refused_rather_than_shortened() {
+        // A stray final byte: the two-byte code is cut in half.
+        assert_eq!(parse(&[0xFF]), Err(TapeError::Truncated { at: 0 }));
+        // An escape whose five-byte body never arrives.
+        assert_eq!(
+            parse(&[0xFF, 0xFF, 0x01]),
+            Err(TapeError::Truncated { at: 2 })
+        );
+        // Nothing at all is an empty tape, not a damaged one.
+        assert_eq!(parse(&[]), Ok(vec![]));
     }
 }

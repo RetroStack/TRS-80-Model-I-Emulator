@@ -166,6 +166,18 @@ pub fn system_tape(name: &[u8], segments: &[(u16, Vec<u8>)], entry: u16) -> Vec<
 ///
 /// Accepts a stream that starts at the sync byte (which is what a pulse decode
 /// returns) as well as a complete file.
+///
+/// # Why this returns what it read, where the containers return an error
+///
+/// [`cpt::parse`](crate::cpt::parse) and the three disk containers refuse a file that
+/// stops mid-structure, and it would be reasonable to expect the same here. It would
+/// also be wrong. Those parse a *container*, up front, and a container that ends early
+/// is damaged. This parses the bytes coming off a *tape*, and a tape that ends early is
+/// a tape that ends early: a real machine reads the records that were there and then
+/// sits waiting for the rest, which is exactly what returning them models. The test
+/// `a_truncated_tape_parses_to_what_it_has` pins that.
+///
+/// `None` therefore means only that there was nothing to read at all.
 pub fn parse_tape(bytes: &[u8]) -> Option<TapeFile> {
     let body = match bytes.iter().position(|&b| b == SYNC_BYTE) {
         Some(i) => &bytes[i + 1..],

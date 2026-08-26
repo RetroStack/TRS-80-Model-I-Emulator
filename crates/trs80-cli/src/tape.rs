@@ -105,7 +105,7 @@ fn info(a: InfoArgs) -> Result<()> {
     if fmt != Container::Cas {
         let pulses = match fmt {
             Container::Wav => trs80_tape::wav::wav_to_pulses(&raw)?,
-            _ => trs80_tape::cpt::cpt_to_pulses(&raw, 0),
+            _ => trs80_tape::cpt::cpt_to_pulses(&raw, 0)?,
         };
         let (_, report) = trs80_tape::cas::pulses_to_cas(&pulses, g);
         println!("  {} pulses, detected {:?}", pulses.len(), report);

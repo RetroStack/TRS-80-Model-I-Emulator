@@ -45,6 +45,34 @@ pub use pulse::{pulses_from_levels, Bits, Geometry, Pulses, Report};
 pub use tone::{describe, segment, Segment};
 pub use wav::{pulses_to_wav, wav_to_pulses, WavError};
 
+/// Why a tape stream could not be read.
+///
+/// The disk side of this project settled the same question first: all three of its
+/// containers return `Result<_, ImageError>` and refuse a file that ends mid-structure,
+/// each with a test pinning the error. The tape containers did not agree with each other
+/// — `wav` returned a `Result`, `cpt` returned its steps and stopped early, and
+/// `parse_tape` returned `None` for both "not a tape" and "ends mid-record". A tape that
+/// is silently short is the same failure a short disk image would be, and the reason to
+/// have a name for it is that nothing downstream can tell otherwise.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum TapeError {
+    /// The stream ends in the middle of a record.
+    Truncated { at: usize },
+    /// Nothing in the stream looks like a tape this crate knows how to frame.
+    Unrecognised,
+}
+
+impl core::fmt::Display for TapeError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            TapeError::Truncated { at } => write!(f, "tape ends mid-record at byte {at}"),
+            TapeError::Unrecognised => f.write_str("not a tape in a format this knows"),
+        }
+    }
+}
+
+impl core::error::Error for TapeError {}
+
 /// The Model I's Z80A clock. Tape position is measured in these T-states.
 pub const CPU_HZ: u64 = 1_774_080;
 

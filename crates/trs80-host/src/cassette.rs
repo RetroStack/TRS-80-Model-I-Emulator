@@ -50,6 +50,8 @@ impl Format {
 pub enum TapeError {
     Io(std::io::Error),
     Wav(wav::WavError),
+    /// A container this crate handed to `trs80-tape` and got a refusal from.
+    Codec(trs80_tape::TapeError),
     /// The capture buffer overflowed, so the recording has a hole in it. Committing
     /// it anyway would produce a file that is silently short — the worst outcome this
     /// subsystem has, and far worse than refusing.
@@ -64,6 +66,7 @@ impl std::fmt::Display for TapeError {
         match self {
             TapeError::Io(e) => write!(f, "{e}"),
             TapeError::Wav(e) => write!(f, "{e}"),
+            TapeError::Codec(e) => write!(f, "{e}"),
             TapeError::Incomplete { dropped } => write!(
                 f,
                 "recording is incomplete: {dropped} transitions were dropped, \
@@ -112,7 +115,7 @@ impl TapeHost {
         let bytes = std::fs::read(path)?;
         let pulses = match Format::of_path(path) {
             Format::Cas => cas::cas_to_pulses(&bytes, Geometry::BAUD_500, LEAD_IN),
-            Format::Cpt => cpt::cpt_to_pulses(&bytes, LEAD_IN),
+            Format::Cpt => cpt::cpt_to_pulses(&bytes, LEAD_IN).map_err(TapeError::Codec)?,
             Format::Wav => wav::wav_to_pulses(&bytes).map_err(TapeError::Wav)?,
         };
         Ok(TapeImage::from_pulses(pulses.instants, LEAD_OUT))
@@ -376,7 +379,7 @@ mod tests {
             // And what comes back must carry the same payload.
             let pulses = match format {
                 Format::Cas => cas::cas_to_pulses(&bytes, Geometry::BAUD_500, 0),
-                Format::Cpt => cpt::cpt_to_pulses(&bytes, 0),
+                Format::Cpt => cpt::cpt_to_pulses(&bytes, 0).unwrap(),
                 Format::Wav => wav::wav_to_pulses(&bytes).unwrap(),
             };
             let (bits, _) = trs80_tape::pulse::decode(&pulses, Geometry::BAUD_500);

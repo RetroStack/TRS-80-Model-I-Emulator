@@ -80,12 +80,7 @@ fn a_basic_program_is_injected_and_runs() {
             op: "load".into(),
             kind: Some("bas".into()),
             source: Some("10 FOR I=1 TO 3\n20 PRINT I*I;\n30 NEXT I\n".into()),
-            name: None,
-            path: None,
-            deck: None,
-            drive: None,
-            len: None,
-            r#type: false,
+            ..Default::default()
         }),
     );
     assert!(out.contains("injected 3 line(s)"), "{out}");
@@ -109,13 +104,7 @@ fn a_basic_program_is_injected_and_runs() {
         Request::Trs80File(FileReq {
             op: "save".into(),
             kind: Some("bas".into()),
-            name: None,
-            path: None,
-            source: None,
-            deck: None,
-            drive: None,
-            len: None,
-            r#type: false,
+            ..Default::default()
         }),
     );
     assert!(listed.contains("10 FOR I=1 TO 3"), "{listed}");
@@ -461,12 +450,7 @@ fn assembly_source_is_assembled_into_memory_and_executes() {
                          END START\n"
                     .into(),
             ),
-            name: None,
-            path: None,
-            deck: None,
-            drive: None,
-            len: None,
-            r#type: false,
+            ..Default::default()
         }),
     );
     assert!(out.contains("assembled 6 bytes"), "{out}");
@@ -501,11 +485,7 @@ fn assembly_source_is_assembled_into_memory_and_executes() {
             kind: Some("asm".into()),
             name: Some("0x7D00".into()),
             len: Some(6),
-            path: None,
-            source: None,
-            deck: None,
-            drive: None,
-            r#type: false,
+            ..Default::default()
         }),
     );
     assert!(src.contains("LD   HL,3E00h"), "{src}");
@@ -526,12 +506,7 @@ fn a_program_round_trips_through_a_cassette_file() {
             op: "load".into(),
             kind: Some("bas".into()),
             source: Some("10 PRINT\"TAPE\"\n".into()),
-            name: None,
-            path: None,
-            deck: None,
-            drive: None,
-            len: None,
-            r#type: false,
+            ..Default::default()
         }),
     );
 
@@ -540,14 +515,8 @@ fn a_program_round_trips_through_a_cassette_file() {
         &mut a,
         Request::Trs80File(FileReq {
             op: "record".into(),
-            kind: None,
-            name: None,
-            path: None,
-            source: None,
             deck: Some(0),
-            drive: None,
-            len: None,
-            r#type: false,
+            ..Default::default()
         }),
     );
     call(
@@ -565,12 +534,7 @@ fn a_program_round_trips_through_a_cassette_file() {
             op: "save".into(),
             kind: Some("cas".into()),
             path: Some(name.into()),
-            name: None,
-            source: None,
-            deck: None,
-            drive: None,
-            len: None,
-            r#type: false,
+            ..Default::default()
         }),
     );
     assert!(saved.contains("wrote"), "{saved}");
@@ -595,11 +559,7 @@ fn a_program_round_trips_through_a_cassette_file() {
             kind: Some("cas".into()),
             path: Some(name.into()),
             deck: Some(0),
-            drive: None,
-            name: None,
-            source: None,
-            len: None,
-            r#type: false,
+            ..Default::default()
         }),
     );
     call(
@@ -617,13 +577,7 @@ fn a_program_round_trips_through_a_cassette_file() {
         Request::Trs80File(FileReq {
             op: "save".into(),
             kind: Some("bas".into()),
-            name: None,
-            path: None,
-            source: None,
-            deck: None,
-            drive: None,
-            len: None,
-            r#type: false,
+            ..Default::default()
         }),
     );
     assert!(listed.contains("10 PRINT\"TAPE\""), "loaded back: {listed}");
@@ -674,12 +628,7 @@ fn an_agent_can_ask_what_the_machine_sounded_like() {
                          END TONE\n"
                     .into(),
             ),
-            name: None,
-            path: None,
-            deck: None,
-            drive: None,
-            len: None,
-            r#type: false,
+            ..Default::default()
         }),
     );
     call(
@@ -952,13 +901,9 @@ fn file(op: &str, kind: &str, drive: usize, path: Option<std::path::PathBuf>) ->
     Request::Trs80File(FileReq {
         op: op.into(),
         kind: Some(kind.into()),
-        name: None,
         path,
-        source: None,
-        deck: None,
         drive: Some(drive),
-        len: None,
-        r#type: false,
+        ..Default::default()
     })
 }
 
@@ -1137,13 +1082,9 @@ fn a_drive_that_does_not_exist_is_refused() {
         .dispatch(Request::Trs80File(FileReq {
             op: "load".into(),
             kind: Some("disk".into()),
-            name: None,
             path: Some("nowhere.dmk".into()),
-            source: None,
-            deck: None,
             drive: Some(9),
-            len: None,
-            r#type: false,
+            ..Default::default()
         }))
         .unwrap_err()
         .to_string();

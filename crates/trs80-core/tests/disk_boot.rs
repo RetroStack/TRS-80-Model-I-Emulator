@@ -7,9 +7,10 @@
 
 use std::sync::Arc;
 use trs80_core::keyboard::InputSource;
+mod common;
+use common::screen;
 use trs80_core::{
     CellRect, DiskConfig, EiConfig, Key, Machine, MachineConfig, Roms, Stop, StopReason, StopSet,
-    TextEncoding,
 };
 use trs80_disk::{jv1, Density, DiskImage};
 
@@ -54,10 +55,6 @@ fn disk_machine(image: DiskImage) -> Machine {
     // overlay only onto the disk the machine knows is in there.
     m.insert_disk(0, Arc::new(image));
     m
-}
-
-fn screen(m: &Machine) -> String {
-    m.text(CellRect::FULL, TextEncoding::Ascii, true)
 }
 
 /// The whole boot path, end to end.

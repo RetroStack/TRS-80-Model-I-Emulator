@@ -6,11 +6,9 @@
 
 use std::sync::Arc;
 use trs80_core::cassette::CasEvent;
-use trs80_core::keyboard::InputSource;
-use trs80_core::{
-    CellRect, Machine, MachineConfig, MachineEvent, PrinterConfig, Roms, Stop, StopSet, TapeImage,
-    TextEncoding, TypingTiming,
-};
+mod common;
+use common::{booted, command, screen, wait_for};
+use trs80_core::{Machine, MachineConfig, MachineEvent, PrinterConfig, Roms, TapeImage};
 use trs80_tape::{file, pulse, Geometry, TapeFile};
 
 const STUB: u16 = 0x4400;
@@ -199,45 +197,6 @@ fn the_rom_reads_the_bits_a_synthesised_tape_carries() {
 
 // ---- round trips against the real ROM -------------------------------------------
 
-fn screen(m: &Machine) -> String {
-    m.text(CellRect::FULL, TextEncoding::Ascii, true)
-}
-
-fn wait_for(m: &mut Machine, needle: &str, ms: f64) {
-    let stops = StopSet::new().with(Stop::ScreenContains {
-        rect: CellRect::FULL,
-        needle: needle.into(),
-    });
-    let out = m.run_until(&stops, m.cycles() + Machine::ms_to_cycles(ms));
-    assert!(
-        matches!(out.reason, trs80_core::StopReason::Condition(_)),
-        "never saw {needle:?} within {ms} ms.\nPC={:#06X}. Screen:\n{}",
-        m.cpu.pc,
-        screen(m)
-    );
-}
-
-/// A booted machine at the BASIC prompt.
-fn booted() -> Machine {
-    let mut m = Machine::new(MachineConfig::base_16k(), Roms::embedded()).unwrap();
-    wait_for(&mut m, "MEM SIZE", 2000.0);
-    let until = m.type_text("\n", &TypingTiming::SAFE, InputSource::Agent);
-    m.run_to_cycle(until);
-    wait_for(&mut m, "READY", 2000.0);
-    m
-}
-
-/// Type a line and run until BASIC settles. Tape operations take several emulated
-/// seconds — the leader alone is 4.1 — so the budget here is generous.
-fn command(m: &mut Machine, line: &str, ms: f64) {
-    let until = m.type_text(line, &TypingTiming::FAST, InputSource::Agent);
-    m.run_to_cycle(until);
-    let stops = StopSet::new().with(Stop::Idle {
-        quiet_cycles: trs80_core::CYCLES_PER_FRAME * 8,
-    });
-    m.run_until(&stops, m.cycles() + Machine::ms_to_cycles(ms));
-}
-
 fn program_image(m: &Machine) -> Vec<u8> {
     let (start, end) = (m.read_u16(TXTTAB), m.read_u16(VARTAB));
     (start..end).map(|a| m.peek(a)).collect()
@@ -271,7 +230,7 @@ fn recorded(m: &mut Machine) -> Vec<u8> {
 /// decoder simultaneously, and it needs no hand-computed constant anywhere.
 #[test]
 fn csave_writes_the_format_the_rom_actually_writes() {
-    let mut m = booted();
+    let mut m = booted(MachineConfig::base_16k());
     command(&mut m, "10 PRINT\"HI\"\n", 4_000.0);
     command(&mut m, "20 END\n", 4_000.0);
     let image = program_image(&m);
@@ -307,7 +266,7 @@ fn csave_writes_the_format_the_rom_actually_writes() {
 /// The leader really is 255 bytes, not the 256 every document claims.
 #[test]
 fn the_rom_writes_a_255_byte_leader() {
-    let mut m = booted();
+    let mut m = booted(MachineConfig::base_16k());
     m.cassette_mut().out.take();
     command(&mut m, "CSAVE\"L\"\n", 30_000.0);
 
@@ -325,7 +284,7 @@ fn the_rom_writes_a_255_byte_leader() {
 /// The other direction: build a tape by hand and let the ROM load it.
 #[test]
 fn cload_reads_a_synthesised_tape() {
-    let mut m = booted();
+    let mut m = booted(MachineConfig::base_16k());
     command(&mut m, "10 PRINT\"HI\"\n", 4_000.0);
     command(&mut m, "20 END\n", 4_000.0);
     let image = program_image(&m);
@@ -353,7 +312,7 @@ fn cload_reads_a_synthesised_tape() {
 /// hardware. The ROM copes because its search at `0296h` is bit-aligned.
 #[test]
 fn cload_reads_a_tape_whose_sync_is_not_byte_aligned() {
-    let mut m = booted();
+    let mut m = booted(MachineConfig::base_16k());
     command(&mut m, "10 X=42\n", 4_000.0);
     let image = program_image(&m);
     command(&mut m, "NEW\n", 4_000.0);
@@ -382,7 +341,7 @@ fn cload_reads_a_tape_whose_sync_is_not_byte_aligned() {
 /// convention against itself.
 #[test]
 fn a_tape_the_machine_wrote_is_a_tape_it_can_read() {
-    let mut m = booted();
+    let mut m = booted(MachineConfig::base_16k());
     command(&mut m, "10 FOR I=1 TO 3\n", 4_000.0);
     command(&mut m, "20 PRINT I*I;\n", 4_000.0);
     command(&mut m, "30 NEXT\n", 4_000.0);
@@ -420,7 +379,7 @@ fn a_tape_the_machine_wrote_is_a_tape_it_can_read() {
 /// checksum, `78h` transfer record.
 #[test]
 fn the_rom_loads_a_system_tape() {
-    let mut m = booted();
+    let mut m = booted(MachineConfig::base_16k());
     // LD HL,3E00h / LD (HL),'S' / RET — visible in the middle of the screen.
     let code = vec![0x21, 0x00, 0x3E, 0x36, b'S', 0xC9];
     let cas = file::system_tape(b"TEST", &[(0x7000, code.clone())], 0x7000);
@@ -442,7 +401,7 @@ fn the_rom_loads_a_system_tape() {
 /// record loop.
 #[test]
 fn a_bad_system_checksum_reports_and_continues() {
-    let mut m = booted();
+    let mut m = booted(MachineConfig::base_16k());
     let code = vec![0x21, 0x00, 0x3E, 0x36, b'S', 0xC9];
     let mut cas = file::system_tape(b"BAD", &[(0x7000, code.clone())], 0x7000);
 

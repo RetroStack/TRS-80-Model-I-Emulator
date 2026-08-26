@@ -4,36 +4,13 @@
 //! timing all work together, because the ROM exercises every one of them.
 
 use trs80_core::keyboard::InputSource;
+mod common;
+use common::{booted, command, machine, screen, wait_for};
 use trs80_core::{
-    CellRect, CharGenJumper, Machine, MachineConfig, Roms, Stop, StopReason, StopSet, TextEncoding,
-    TypingTiming, VideoConfig,
+    CharGenJumper, Machine, MachineConfig, Roms, Stop, StopReason, StopSet, TypingTiming,
+    VideoConfig,
 };
 use trs80_z80::Bus;
-
-fn machine(cfg: MachineConfig) -> Machine {
-    Machine::new(cfg, Roms::embedded()).expect("valid configuration")
-}
-
-fn screen(m: &Machine) -> String {
-    m.text(CellRect::FULL, TextEncoding::Ascii, true)
-}
-
-/// Run until `needle` appears anywhere on screen, or fail with the screen contents.
-fn wait_for(m: &mut Machine, needle: &str, ms: f64) {
-    let stops = StopSet::new().with(Stop::ScreenContains {
-        rect: CellRect::FULL,
-        needle: needle.into(),
-    });
-    let out = m.run_until(&stops, m.cycles() + Machine::ms_to_cycles(ms));
-    assert!(
-        matches!(out.reason, StopReason::Condition(_)),
-        "never saw {needle:?} within {ms} ms of emulated time.\n\
-         PC={:#06X} after {} cycles. Screen:\n{}",
-        m.cpu.pc,
-        out.cycles_run,
-        screen(m)
-    );
-}
 
 #[test]
 fn cold_start_reaches_the_memory_size_prompt() {
@@ -74,29 +51,10 @@ fn boots_the_same_with_an_expansion_interface() {
 }
 
 /// A booted machine, ready at the BASIC prompt. Most tests below start here.
-fn booted(cfg: MachineConfig) -> Machine {
-    let mut m = machine(cfg);
-    wait_for(&mut m, "MEM SIZE", 2000.0);
-    let until = m.type_text("\n", &TypingTiming::SAFE, InputSource::Agent);
-    m.run_to_cycle(until);
-    wait_for(&mut m, "READY", 2000.0);
-    m
-}
-
-/// Type a line, press ENTER, and run until BASIC is idle again.
-fn command(m: &mut Machine, line: &str) {
-    let until = m.type_text(line, &TypingTiming::FAST, InputSource::Agent);
-    m.run_to_cycle(until);
-    let stops = StopSet::new().with(Stop::Idle {
-        quiet_cycles: trs80_core::CYCLES_PER_FRAME * 6,
-    });
-    m.run_until(&stops, m.cycles() + Machine::ms_to_cycles(10_000.0));
-}
-
 #[test]
 fn basic_evaluates_an_expression() {
     let mut m = booted(MachineConfig::base_16k());
-    command(&mut m, "PRINT 2+2\n");
+    command(&mut m, "PRINT 2+2\n", 10_000.0);
     let s = screen(&m);
     assert!(s.contains(" 4"), "expected 4 on screen:\n{s}");
 }
@@ -104,10 +62,10 @@ fn basic_evaluates_an_expression() {
 #[test]
 fn a_program_runs_and_prints() {
     let mut m = booted(MachineConfig::base_16k());
-    command(&mut m, "10 FOR I=1 TO 3\n");
-    command(&mut m, "20 PRINT I;I*I\n");
-    command(&mut m, "30 NEXT\n");
-    command(&mut m, "RUN\n");
+    command(&mut m, "10 FOR I=1 TO 3\n", 10_000.0);
+    command(&mut m, "20 PRINT I;I*I\n", 10_000.0);
+    command(&mut m, "30 NEXT\n", 10_000.0);
+    command(&mut m, "RUN\n", 10_000.0);
     let s = screen(&m);
     for expect in [" 1  1", " 2  4", " 3  9"] {
         assert!(s.contains(expect), "missing {expect:?} in:\n{s}");
@@ -121,8 +79,8 @@ fn a_program_runs_and_prints() {
 fn a_long_line_with_repeated_letters_types_exactly() {
     let mut m = booted(MachineConfig::base_16k());
     let line = "10 PRINT \"AABBCCDD PROGRESS OOZES SUCCESSFULLY\"";
-    command(&mut m, &format!("{line}\n"));
-    command(&mut m, "LIST\n");
+    command(&mut m, &format!("{line}\n"), 10_000.0);
+    command(&mut m, "LIST\n", 10_000.0);
     let s = screen(&m);
     assert!(
         s.contains("AABBCCDD PROGRESS OOZES SUCCESSFULLY"),
@@ -135,11 +93,11 @@ fn peek_of_video_ram_sees_the_regenerated_bit() {
     let mut m = booted(MachineConfig::base_16k());
     // The famous consequence of the seven-bit video RAM: PRINT stores 01 for 'A',
     // yet PEEK reads back 65, because the NOR gate puts D6 back on the bus.
-    command(&mut m, "CLS:PRINT@0,\"A\";\n");
+    command(&mut m, "CLS:PRINT@0,\"A\";\n", 10_000.0);
     assert_eq!(m.hw.video.ram()[0], 0x01, "only seven bits are stored");
     assert_eq!(m.peek(0x3C00), 0x41, "but the CPU reads back a full 'A'");
 
-    command(&mut m, "POKE 15360,65:PRINT PEEK(15360)\n");
+    command(&mut m, "POKE 15360,65:PRINT PEEK(15360)\n", 10_000.0);
     let s = screen(&m);
     assert!(s.contains(" 65"), "POKE 65 should PEEK back as 65:\n{s}");
 }
@@ -148,7 +106,7 @@ fn peek_of_video_ram_sees_the_regenerated_bit() {
 fn poking_the_top_of_the_character_range_gives_block_graphics() {
     let mut m = booted(MachineConfig::base_16k());
     // C1 loses D6 on the way in and lands as 81 — a block graphic, not a space.
-    command(&mut m, "POKE 15360,193:PRINT PEEK(15360)\n");
+    command(&mut m, "POKE 15360,193:PRINT PEEK(15360)\n", 10_000.0);
     let s = screen(&m);
     assert!(s.contains(" 129"), "expected 129 (0x81):\n{s}");
 }
@@ -156,7 +114,11 @@ fn poking_the_top_of_the_character_range_gives_block_graphics() {
 #[test]
 fn set_and_point_agree_with_the_video_model() {
     let mut m = booted(MachineConfig::base_16k());
-    command(&mut m, "CLS:SET(10,20):PRINT POINT(10,20);POINT(11,20)\n");
+    command(
+        &mut m,
+        "CLS:SET(10,20):PRINT POINT(10,20);POINT(11,20)\n",
+        10_000.0,
+    );
     let s = screen(&m);
     assert!(s.contains("-1  0"), "SET/POINT disagree:\n{s}");
     assert!(m.hw.video.point(10, 20), "the emulator's own view agrees");
@@ -165,7 +127,7 @@ fn set_and_point_agree_with_the_video_model() {
 #[test]
 fn breaking_out_of_a_running_program_works() {
     let mut m = booted(MachineConfig::base_16k());
-    command(&mut m, "10 GOTO 10\n");
+    command(&mut m, "10 GOTO 10\n", 10_000.0);
     let until = m.type_text("RUN\n", &TypingTiming::FAST, InputSource::Agent);
     m.run_to_cycle(until);
     m.run_ms(200.0);
@@ -185,13 +147,13 @@ fn breaking_out_of_a_running_program_works() {
 #[test]
 fn the_reset_button_warm_starts_without_clearing_the_program() {
     let mut m = booted(MachineConfig::base_16k());
-    command(&mut m, "10 PRINT \"KEPT\"\n");
+    command(&mut m, "10 PRINT \"KEPT\"\n", 10_000.0);
 
     m.reset_button();
     m.run_ms(500.0);
     assert!(screen(&m).contains("READY"), "reset should return to BASIC");
 
-    command(&mut m, "LIST\n");
+    command(&mut m, "LIST\n", 10_000.0);
     let s = screen(&m);
     assert!(
         s.contains("KEPT"),
@@ -309,7 +271,7 @@ fn snapshots_round_trip_exactly() {
     let mut m = booted(MachineConfig::base_16k());
     let checkpoint = m.snapshot();
 
-    command(&mut m, "10 PRINT \"AFTER\"\n");
+    command(&mut m, "10 PRINT \"AFTER\"\n", 10_000.0);
     let diverged = screen(&m);
 
     m.restore(&checkpoint).expect("same machine");
@@ -317,7 +279,7 @@ fn snapshots_round_trip_exactly() {
     assert_ne!(screen(&m), diverged);
 
     // And carrying on from the restored state reproduces the same divergence.
-    command(&mut m, "10 PRINT \"AFTER\"\n");
+    command(&mut m, "10 PRINT \"AFTER\"\n", 10_000.0);
     assert_eq!(screen(&m), diverged);
 }
 
@@ -368,9 +330,9 @@ fn a_pc_stop_catches_an_address_passed_through_once() {
 fn identical_scripted_sessions_are_bit_identical() {
     let run = || {
         let mut m = booted(MachineConfig::base_16k());
-        command(&mut m, "10 FOR I=1 TO 20:S=S+I*I:NEXT\n");
-        command(&mut m, "RUN\n");
-        command(&mut m, "PRINT S\n");
+        command(&mut m, "10 FOR I=1 TO 20:S=S+I*I:NEXT\n", 10_000.0);
+        command(&mut m, "RUN\n", 10_000.0);
+        command(&mut m, "PRINT S\n", 10_000.0);
         (m.cycles(), screen(&m), m.hw.video.ram().to_vec())
     };
     assert_eq!(run(), run(), "the machine must be deterministic");
@@ -437,14 +399,14 @@ fn the_rom_undoes_a_bare_out_to_the_character_generator_bit() {
     };
 
     let mut m = boot(cfg.clone());
-    command(&mut m, "OUT 255,128\n");
+    command(&mut m, "OUT 255,128\n", 10_000.0);
     assert!(
         !m.hw.video.alt_charset,
         "the ROM's own rewrite should have put generator A back"
     );
 
     let mut m = boot(cfg);
-    command(&mut m, "POKE 16445,128:OUT 255,128\n");
+    command(&mut m, "POKE 16445,128:OUT 255,128\n", 10_000.0);
     assert!(
         m.hw.video.alt_charset,
         "with the shadow set too, the rewrite carries bit 7 and the switch holds"

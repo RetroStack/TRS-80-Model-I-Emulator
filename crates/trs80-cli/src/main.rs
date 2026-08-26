@@ -142,6 +142,37 @@ struct MachineArgs {
     file_root: Option<PathBuf>,
 }
 
+/// The defaults clap itself applies, so a test can name only the fields it is about.
+/// Keep `preset` and `speed` in step with their `#[arg(default_value)]`s above.
+impl Default for MachineArgs {
+    fn default() -> Self {
+        MachineArgs {
+            preset: "base-16k".into(),
+            speed: "1x".into(),
+            ram: None,
+            ei: None,
+            lowercase: false,
+            rom: None,
+            rom_set: None,
+            charset: None,
+            charset_set: None,
+            charset_b: None,
+            charset_b_set: None,
+            chargen: None,
+            audio: false,
+            tape: None,
+            disk0: None,
+            disk1: None,
+            disk2: None,
+            disk3: None,
+            doubler: None,
+            serial: None,
+            serial_log: None,
+            file_root: None,
+        }
+    }
+}
+
 impl MachineArgs {
     /// Where the file tool may reach. See `trs80_agent::root` for why it is confined.
     fn root(&self) -> Result<Root> {
@@ -168,22 +199,31 @@ impl MachineArgs {
                 other => bail!("unknown RAM size {other:?}; use 4k, 16k, 32k or 48k"),
             };
         }
-        match self.ei {
-            Some(true) => cfg.ei.get_or_insert_with(Default::default),
-            Some(false) => {
-                cfg.ei = None;
-                return finish(cfg, self.lowercase);
+        // `--ei false` is the one answer that settles it, and it contradicts every flag
+        // that needs an Expansion Interface to sit on. Say so rather than accepting both
+        // and honouring one.
+        if self.ei == Some(false) {
+            cfg.ei = None;
+            let wants = match (self.disks().iter().any(Option::is_some), &self.serial) {
+                (true, _) => Some("--disk0..3"),
+                (_, Some(_)) => Some("--serial"),
+                _ if self.doubler()? != Doubler::None => Some("--doubler"),
+                _ => None,
+            };
+            if let Some(flag) = wants {
+                bail!("{flag} needs an Expansion Interface to fit it to, and --ei false says there is none");
             }
-            None => {
-                // A larger RAM size implies the Expansion Interface, since that is
-                // where the memory physically lives.
-                if cfg.ram.needs_ei() {
-                    cfg.ei.get_or_insert_with(Default::default)
-                } else {
-                    return finish(cfg, self.lowercase);
-                }
-            }
-        };
+            return finish(cfg, self.lowercase);
+        }
+        // A larger RAM size implies the Expansion Interface, since that is where the
+        // memory physically lives.
+        if self.ei == Some(true) || cfg.ram.needs_ei() {
+            cfg.ei.get_or_insert_with(Default::default);
+        }
+        // These run for every preset, not only for one that already has an interface.
+        // Both fit an Expansion Interface when they need one, which is what makes
+        // `--disk0` on a 16K machine do what its help text promises rather than
+        // parsing, doing nothing, and exiting 0.
         self.fit_disks(&mut cfg)?;
         if self.serial.is_some() {
             cfg.ei.get_or_insert_with(Default::default).rs232 = true;
@@ -914,59 +954,95 @@ mod tests {
     #[test]
     fn ram_size_implies_the_expansion_interface() {
         let args = MachineArgs {
-            preset: "base-16k".into(),
             ram: Some("48k".into()),
             ei: None,
-            lowercase: false,
-            speed: "1x".into(),
-            rom: None,
-            charset: None,
-            charset_b: None,
-            chargen: None,
-            audio: false,
-            tape: None,
-            disk0: None,
-            disk1: None,
-            disk2: None,
-            disk3: None,
-            doubler: None,
-            serial: None,
-            serial_log: None,
-            file_root: None,
-            rom_set: None,
-            charset_set: None,
-            charset_b_set: None,
+            ..Default::default()
         };
         let cfg = args.config().unwrap();
         assert!(cfg.has_ei(), "48K has to be on the EI bus");
         assert!(cfg.validate().is_ok());
     }
 
+    /// The flags that imply hardware on the Expansion Interface have to work on every
+    /// preset, not only on one that already has an interface.
+    ///
+    /// Two early returns used to skip the code that fits them, so on `base-4k`,
+    /// `base-16k` and `ei-16k` these parsed, did nothing at all, and exited 0 — while
+    /// their help text promised otherwise ("Fits a floppy controller if the preset has
+    /// none", "Implies a controller", "Fit the RS-232 card").
+    #[test]
+    fn the_flags_that_imply_hardware_fit_it_on_any_preset() {
+        let disked = MachineArgs {
+            preset: "base-16k".into(),
+            disk0: Some("a.jv1".into()),
+            ..Default::default()
+        };
+        let cfg = disked.config().unwrap();
+        assert!(cfg.has_ei(), "--disk0 has to bring an interface with it");
+        assert!(cfg.ei.unwrap().disk.fitted, "--disk0 fitted no controller");
+
+        let doubled = MachineArgs {
+            preset: "base-16k".into(),
+            doubler: Some("percom".into()),
+            ..Default::default()
+        };
+        let ei = doubled
+            .config()
+            .unwrap()
+            .ei
+            .expect("--doubler implies an EI");
+        assert!(ei.disk.fitted, "--doubler fitted no controller");
+        assert_eq!(ei.disk.doubler, Doubler::Percom);
+
+        let wired = MachineArgs {
+            preset: "base-16k".into(),
+            serial: Some("loopback".into()),
+            ..Default::default()
+        };
+        let ei = wired.config().unwrap().ei.expect("--serial implies an EI");
+        assert!(ei.rs232, "--serial fitted no card");
+
+        // A 4K machine too — the smallest preset there is.
+        let tiny = MachineArgs {
+            preset: "base-4k".into(),
+            disk0: Some("a.jv1".into()),
+            ..Default::default()
+        };
+        assert!(tiny.config().unwrap().ei.unwrap().disk.fitted);
+    }
+
+    /// `--ei false` says there is no interface, and these flags need one to sit on.
+    /// Accepting both and honouring one is how the silence above happened.
+    #[test]
+    fn asking_for_disk_hardware_with_no_interface_is_refused() {
+        for args in [
+            MachineArgs {
+                ei: Some(false),
+                disk0: Some("a.jv1".into()),
+                ..Default::default()
+            },
+            MachineArgs {
+                ei: Some(false),
+                doubler: Some("percom".into()),
+                ..Default::default()
+            },
+            MachineArgs {
+                ei: Some(false),
+                serial: Some("loopback".into()),
+                ..Default::default()
+            },
+        ] {
+            let e = args.config().expect_err("must be refused").to_string();
+            assert!(e.contains("--ei false says there is none"), "{e}");
+        }
+    }
+
     #[test]
     fn asking_for_large_ram_without_an_expansion_interface_is_rejected() {
         let args = MachineArgs {
-            preset: "base-16k".into(),
             ram: Some("48k".into()),
             ei: Some(false),
-            lowercase: false,
-            speed: "1x".into(),
-            rom: None,
-            charset: None,
-            charset_b: None,
-            chargen: None,
-            audio: false,
-            tape: None,
-            disk0: None,
-            disk1: None,
-            disk2: None,
-            disk3: None,
-            doubler: None,
-            serial: None,
-            serial_log: None,
-            file_root: None,
-            rom_set: None,
-            charset_set: None,
-            charset_b_set: None,
+            ..Default::default()
         };
         assert!(args.config().unwrap().validate().is_err());
     }

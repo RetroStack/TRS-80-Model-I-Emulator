@@ -241,13 +241,23 @@ impl Track {
             return;
         };
         let start = dam_off as usize + 1;
-        let len = found.id.len().min(data.len());
+        let len = found.id.len();
+        // The whole field and its CRC have to be on the track. The guard measures the
+        // sector, not what the CPU supplied: a short write still lays down the full field
+        // and still puts a CRC at the end of it, so measuring the shorter of the two
+        // admits writes whose CRC lands past the end of the byte stream.
         if start + len + 2 > self.bytes.len() {
             return;
         }
-        self.bytes[start..start + len].copy_from_slice(&data[..len]);
-        let crc = self.data_crc(dam_off as usize, found.id.len(), found.density);
-        let at = start + found.id.len();
+        // A chip that runs out of bytes writes zeros for the rest of the field. Leaving
+        // what was there before would put a freshly valid CRC over stale data, so the
+        // sector would read back clean as its old contents — the one outcome a driver
+        // that saw LOST DATA cannot detect.
+        let taken = len.min(data.len());
+        self.bytes[start..start + taken].copy_from_slice(&data[..taken]);
+        self.bytes[start + taken..start + len].fill(0);
+        let crc = self.data_crc(dam_off as usize, len, found.density);
+        let at = start + len;
         self.bytes[at] = (crc >> 8) as u8;
         self.bytes[at + 1] = crc as u8;
     }
@@ -413,6 +423,55 @@ mod tests {
         t.write_sector_data(&f, &data);
         assert_eq!(t.read_sector_data(&f).unwrap(), &data[..]);
         assert!(!t.data_crc_error(&f), "the write left a bad CRC behind");
+    }
+
+    /// A write whose data field runs past the end of the byte stream is refused outright.
+    ///
+    /// The bounds check has to measure the sector, not the bytes the CPU managed to
+    /// supply. A controller that lost data still lays down the whole field and still puts
+    /// a CRC after it, so measuring the shorter of the two lets a one-byte write put its
+    /// CRC 256 bytes past the end of the track.
+    #[test]
+    fn a_short_write_into_a_sector_that_overruns_the_track_is_refused() {
+        let full = sd(&[(0, 0, 0)]);
+        let dam = full.sector_at(0).unwrap().dam.unwrap().0 as usize;
+        // The mark and a handful of bytes fit; the 256 the ID field claims do not.
+        let mut bytes = full.bytes.clone();
+        bytes.truncate(dam + 8);
+        let mut short = Track::new(bytes, full.idams.clone());
+
+        let f = short
+            .sector_at(0)
+            .expect("the controller still finds the sector");
+        let before = short.bytes.clone();
+        short.write_sector_data(&f, &[0xA5]);
+        assert_eq!(
+            short.bytes, before,
+            "an overrunning write must change nothing"
+        );
+    }
+
+    /// A controller that runs out of bytes mid-sector zero-fills the rest of the field.
+    ///
+    /// Leaving the old bytes would put a freshly computed, valid CRC over stale data, so
+    /// a driver that saw LOST DATA and re-read to check would be told its write landed.
+    #[test]
+    fn a_short_write_zero_fills_the_rest_of_the_sector() {
+        let mut t = sd(&[(0, 0, 0)]);
+        let f = t.sector_at(0).unwrap();
+        t.write_sector_data(&f, &[0xA5; 256]);
+        t.write_sector_data(&f, &[0x11, 0x22]);
+
+        let back = t.read_sector_data(&f).unwrap();
+        assert_eq!(&back[..2], &[0x11, 0x22]);
+        assert!(
+            back[2..].iter().all(|&b| b == 0),
+            "the bytes the CPU never supplied should be zero, not what was there before"
+        );
+        assert!(
+            !t.data_crc_error(&f),
+            "the CRC must cover what was actually written"
+        );
     }
 
     /// A corrupted data field is still readable: the controller delivers the bytes and

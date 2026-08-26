@@ -190,6 +190,28 @@ impl Drive {
         cycle % CYCLES_PER_REVOLUTION
     }
 
+    /// The address mark the head will reach next, as an index into the track's.
+    ///
+    /// A controller hunting for a sector starts from wherever the head happens to be,
+    /// not from the index hole. That is what makes a track carrying two sectors with the
+    /// same number hand them back in the order they pass underneath — the shape Model I
+    /// copy protection is built on — and what makes repeating Read Address walk the
+    /// track instead of reporting the first sector for ever.
+    pub fn next_idam(&self, side: u8, cycle: u64, byte_time: u64) -> usize {
+        let Some(track) = self.track(side) else {
+            return 0;
+        };
+        if track.idams.is_empty() || byte_time == 0 {
+            return 0;
+        }
+        let at = (self.angle(cycle) / byte_time) as usize;
+        track
+            .idams
+            .iter()
+            .position(|i| i.offset as usize >= at)
+            .unwrap_or(0)
+    }
+
     /// Whether the index hole is over the sensor right now.
     #[inline]
     pub fn index(&self, cycle: u64) -> bool {
@@ -285,6 +307,46 @@ mod tests {
         let mut d = Drive::new(DriveSpec::FITTED);
         d.insert(Arc::new(jv1::blank(35)));
         d
+    }
+
+    /// A sector hunt begins under the head, not at the index hole.
+    ///
+    /// Both callers passed a hardcoded zero, which is why Read Address returned the same
+    /// ID field for ever and why the second of two sectors sharing a number could not be
+    /// reached — `Track::find` takes a starting index for exactly that, and nothing gave
+    /// it one.
+    #[test]
+    fn the_next_address_mark_follows_the_head_round() {
+        let d = drive_with_disk();
+        let bt = CYCLES_PER_BYTE_FM;
+        let count = d.track(0).unwrap().idams.len();
+        assert!(count > 2, "a blank track should carry several sectors");
+
+        // At the index hole the next mark is the first one.
+        assert_eq!(d.next_idam(0, 0, bt), 0);
+
+        // Every mark is reached in turn as the surface goes round, and the sequence
+        // never goes backwards within a revolution.
+        let mut seen = alloc::vec::Vec::new();
+        for step in 0..count {
+            let at = step as u64 * CYCLES_PER_REVOLUTION / count as u64;
+            seen.push(d.next_idam(0, at, bt));
+        }
+        let (walk, wrapped) = seen.split_at(seen.len() - 1);
+        assert!(
+            walk.windows(2).all(|w| w[1] >= w[0]),
+            "the head went backwards: {seen:?}"
+        );
+        assert!(
+            walk.last() > walk.first(),
+            "the mark never advanced: {seen:?}"
+        );
+        // Past the final mark the next one to come round is the first, after the hole.
+        assert_eq!(
+            wrapped,
+            [0],
+            "the last sample should have wrapped: {seen:?}"
+        );
     }
 
     #[test]

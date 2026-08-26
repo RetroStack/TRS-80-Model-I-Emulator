@@ -241,9 +241,12 @@ impl Fdc {
         let sector = self.chips[self.active as usize].sector;
         let side = self.side;
 
+        // From where the head is, not from the index hole: two sectors sharing a number
+        // must come back in the order they pass under it.
+        let from = self.drives[n].next_idam(side, cycle, byte_time(density));
         let Some(found) = self.drives[n]
             .track(side)
-            .and_then(|t| t.find(0, sector, None, density))
+            .and_then(|t| t.find(from, sector, None, density))
         else {
             // Five revolutions of looking, then RECORD NOT FOUND — which is also what an
             // empty drive produces, because there is nothing to find.
@@ -324,11 +327,14 @@ impl Fdc {
         let (kind, buf, len, settled) = match cmd & 0xF0 {
             0xC0 => {
                 // Read Address hands over the next ID field to come round, and copies its
-                // track number into the sector register.
-                let Some(found) = self.drives[n]
-                    .track(side)
-                    .and_then(|t| (0..t.idams.len()).find_map(|i| t.sector_at(i)))
-                else {
+                // track number into the sector register. "Next" is the point: scanning
+                // from index zero every time returns the same sector for ever, so a
+                // driver walking a track by repeating the command learns it has one.
+                let from = self.drives[n].next_idam(side, cycle, byte_time);
+                let Some(found) = self.drives[n].track(side).and_then(|t| {
+                    let count = t.idams.len();
+                    (0..count).find_map(|k| t.sector_at((from + k) % count.max(1)))
+                }) else {
                     self.fail(
                         cycle + SEARCH_REVOLUTIONS * CYCLES_PER_REVOLUTION,
                         status::NOT_FOUND,
@@ -685,6 +691,33 @@ mod tests {
         assert!(
             !f.drives[0].dirty(),
             "a refused write still touched the disk"
+        );
+    }
+
+    /// Repeating Read Address walks the track, because "next" means next.
+    ///
+    /// The scan used to start at address-mark zero every time, so a format or verify
+    /// utility issuing the command ten times read the same sector ten times and
+    /// concluded the track held one. The sector register never changed either.
+    #[test]
+    fn repeating_read_address_walks_the_track() {
+        let mut f = fdc();
+        f.drives[0].seek_to(1);
+        let mut cycle = 0u64;
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            f.write(REG_COMMAND, 0xC4, cycle, SEL0);
+            let six = drain(&mut f, 6, &mut cycle);
+            seen.push(six[2]);
+            // Let the surface move on, as it would while the driver looked at the ID.
+            cycle += CYCLES_PER_REVOLUTION / 16;
+        }
+        assert!(
+            seen.iter()
+                .collect::<alloc::collections::BTreeSet<_>>()
+                .len()
+                > 1,
+            "every Read Address returned the same sector: {seen:?}"
         );
     }
 

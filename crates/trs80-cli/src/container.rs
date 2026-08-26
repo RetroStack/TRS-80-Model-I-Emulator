@@ -79,7 +79,7 @@ pub fn write_tape(bytes: &[u8], to: Container, g: Geometry) -> Result<Vec<u8>> {
 pub fn read_tape(bytes: &[u8], from: Container, g: Geometry) -> Result<Vec<u8>> {
     let pulses = match from {
         Container::Cas => return Ok(bytes.to_vec()),
-        Container::Wav => wav::wav_to_pulses(bytes).map_err(|e| anyhow::anyhow!("{e:?}"))?,
+        Container::Wav => wav::wav_to_pulses(bytes)?,
         Container::Cpt => cpt::cpt_to_pulses(bytes, 0),
         Container::Bin | Container::Cmd => bail!("{from:?} is not a tape container"),
     };

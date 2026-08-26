@@ -165,7 +165,7 @@ fn detokenize(a: DetokenizeArgs) -> Result<()> {
         raw
     };
 
-    let program = trs80_basic::Program::from_image(&image).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let program = trs80_basic::Program::from_image(&image)?;
     let text = trs80_basic::detokenize(&program, &tokens());
     match &a.out {
         Some(p) => emit(p, text.as_bytes()),
@@ -184,14 +184,12 @@ fn run(a: BasicRunArgs) -> Result<()> {
     boot(&session)?;
     let mut agent = a.machine.agent(session.clone(), &a.machine.roms()?)?;
 
-    let loaded = agent
-        .dispatch(Request::Trs80File(trs80_agent::FileReq {
-            op: "load".into(),
-            kind: Some("bas".into()),
-            source: Some(src),
-            ..Default::default()
-        }))
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let loaded = agent.dispatch(Request::Trs80File(trs80_agent::FileReq {
+        op: "load".into(),
+        kind: Some("bas".into()),
+        source: Some(src),
+        ..Default::default()
+    }))?;
     println!("{}", loaded.to_text());
 
     let typed: Vec<String> = if !a.r#type.is_empty() {
@@ -202,13 +200,11 @@ fn run(a: BasicRunArgs) -> Result<()> {
         vec!["RUN\n".into()]
     };
     for text in typed {
-        agent
-            .dispatch(Request::Trs80Key(trs80_agent::KeyReq {
-                text: Some(text),
-                echo: Some("none".into()),
-                ..Default::default()
-            }))
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        agent.dispatch(Request::Trs80Key(trs80_agent::KeyReq {
+            text: Some(text),
+            echo: Some("none".into()),
+            ..Default::default()
+        }))?;
     }
 
     print_screen(&session, &mut std::io::stdout().lock())?;

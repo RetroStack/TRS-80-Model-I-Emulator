@@ -274,15 +274,14 @@ impl MachineArgs {
             (Some(paths), _) => {
                 let a = read(&paths[0])?;
                 let b = read(&paths[1])?;
-                Roms::from_split(&a, &b, &charset).map_err(|e| anyhow::anyhow!("{e}"))?
+                Roms::from_split(&a, &b, &charset)?
             }
             (None, Some(s)) => {
                 let set = RomSet::parse(s).with_context(|| {
                     let names: Vec<&str> = RomSet::ALL.iter().map(|r| r.name()).collect();
                     format!("unknown ROM set {s:?}; the sets are {}", names.join(", "))
                 })?;
-                Roms::from_bundle(BUNDLE_A, BUNDLE_B, set, &charset)
-                    .map_err(|e| anyhow::anyhow!("{e}"))?
+                Roms::from_bundle(BUNDLE_A, BUNDLE_B, set, &charset)?
             }
             (None, None) => Roms {
                 system: Roms::embedded().system,
@@ -344,7 +343,7 @@ impl MachineArgs {
 
     fn session(&self) -> Result<Session> {
         let cfg = self.config()?;
-        cfg.validate().map_err(|e| anyhow::anyhow!("{e}"))?;
+        cfg.validate()?;
         // Disks go in before the machine executes anything. The ROM probes the
         // controller about 151,000 T-states in, which is under a millisecond of wall
         // clock unthrottled, so posting them afterwards is a race.
@@ -377,12 +376,10 @@ impl MachineArgs {
         }
         if let Some(path) = &self.tape {
             let path = path.clone();
-            session
-                .with(move |ctx| {
-                    let m = &mut ctx.machine;
-                    ctx.tape.insert(m, 0, &path)
-                })
-                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            session.with(move |ctx| {
+                let m = &mut ctx.machine;
+                ctx.tape.insert(m, 0, &path)
+            })?;
         }
         Ok(session)
     }
@@ -653,9 +650,7 @@ fn load_file(
     } else {
         req.path = Some(path.to_path_buf());
     }
-    let out = agent
-        .dispatch(trs80_agent::Request::Trs80File(req))
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let out = agent.dispatch(trs80_agent::Request::Trs80File(req))?;
     Ok((out.to_text(), out.entry()))
 }
 
@@ -676,24 +671,20 @@ fn run(args: RunArgs) -> Result<()> {
     if let Some(path) = &args.type_basic {
         let source = std::fs::read_to_string(path)?;
         for line in source.lines() {
-            agent
-                .dispatch(trs80_agent::Request::Trs80Key(trs80_agent::KeyReq {
-                    text: Some(format!("{line}\n")),
-                    echo: Some("none".into()),
-                    ..Default::default()
-                }))
-                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            agent.dispatch(trs80_agent::Request::Trs80Key(trs80_agent::KeyReq {
+                text: Some(format!("{line}\n")),
+                echo: Some("none".into()),
+                ..Default::default()
+            }))?;
         }
     }
     for text in &args.r#type {
         let text = unescape(text);
-        agent
-            .dispatch(trs80_agent::Request::Trs80Key(trs80_agent::KeyReq {
-                text: Some(text),
-                echo: Some("none".into()),
-                ..Default::default()
-            }))
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        agent.dispatch(trs80_agent::Request::Trs80Key(trs80_agent::KeyReq {
+            text: Some(text),
+            echo: Some("none".into()),
+            ..Default::default()
+        }))?;
     }
     if let Some(ms) = args.ms {
         session.run(RunRequest::for_cycles(trs80_core::Machine::ms_to_cycles(
@@ -701,22 +692,20 @@ fn run(args: RunArgs) -> Result<()> {
         )))?;
     }
     if let Some(addr) = &args.call {
-        let out = agent
-            .dispatch(trs80_agent::Request::Trs80Run(Box::new(
-                trs80_agent::RunReq {
-                    call: Some(addr.clone()),
-                    echo: Some("none".into()),
-                    ..Default::default()
-                },
-            )))
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let out = agent.dispatch(trs80_agent::Request::Trs80Run(Box::new(
+            trs80_agent::RunReq {
+                call: Some(addr.clone()),
+                echo: Some("none".into()),
+                ..Default::default()
+            },
+        )))?;
         println!("{}", out.to_text());
     }
 
     if let Some(path) = &args.machine.serial_log {
         let path = path.clone();
         let (n, dropped) = session.with(move |ctx| (ctx.serial.save(&path), ctx.serial.dropped()));
-        let n = n.map_err(|e| anyhow::anyhow!("{e}"))?;
+        let n = n?;
         if dropped > 0 {
             eprintln!("wrote {n} bytes of transcript; {dropped} earlier bytes had rolled off");
         } else {
@@ -787,16 +776,14 @@ fn gui(args: GuiArgs) -> Result<()> {
             };
             // Through the dispatcher, like `--load` above: the window and an agent
             // then cannot disagree about what starting a program means.
-            agent
-                .dispatch(trs80_agent::Request::Trs80Run(Box::new(
-                    trs80_agent::RunReq {
-                        start: Some(format!("0x{pc:04X}")),
-                        ms: Some(0.0),
-                        echo: Some("none".into()),
-                        ..Default::default()
-                    },
-                )))
-                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            agent.dispatch(trs80_agent::Request::Trs80Run(Box::new(
+                trs80_agent::RunReq {
+                    start: Some(format!("0x{pc:04X}")),
+                    ms: Some(0.0),
+                    echo: Some("none".into()),
+                    ..Default::default()
+                },
+            )))?;
             eprintln!("starting at {pc:04X}");
         }
         session.set_speed(configured);

@@ -131,14 +131,11 @@ pub fn asm(args: AsmArgs) -> Result<()> {
         let g = geometry(args.baud)?;
         let out = match fmt {
             Container::Bin => {
-                let (base, flat) =
-                    trs80_asm::out::raw(&asm.image, 0).map_err(|e| anyhow::anyhow!("{e}"))?;
+                let (base, flat) = trs80_asm::out::raw(&asm.image, 0)?;
                 println!("  raw image based at {base:04X}");
                 flat
             }
-            Container::Cmd => {
-                trs80_asm::out::cmd(&asm.image, &name).map_err(|e| anyhow::anyhow!("{e}"))?
-            }
+            Container::Cmd => trs80_asm::out::cmd(&asm.image, &name)?,
             _ => {
                 let segs: Vec<(u16, Vec<u8>)> = asm
                     .image
@@ -177,24 +174,20 @@ fn run_it(args: &AsmArgs, src: &str) -> Result<()> {
 
     // Through the same dispatcher an agent uses, so this is not a second
     // implementation that can drift from the one being documented.
-    let loaded = agent
-        .dispatch(Request::Trs80File(trs80_agent::FileReq {
-            op: "load".into(),
-            kind: Some("asm".into()),
-            source: Some(src.to_string()),
-            ..Default::default()
-        }))
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let loaded = agent.dispatch(Request::Trs80File(trs80_agent::FileReq {
+        op: "load".into(),
+        kind: Some("asm".into()),
+        source: Some(src.to_string()),
+        ..Default::default()
+    }))?;
     println!("{}", loaded.to_text());
 
     for text in &args.r#type {
-        agent
-            .dispatch(Request::Trs80Key(trs80_agent::KeyReq {
-                text: Some(crate::unescape(text)),
-                echo: Some("none".into()),
-                ..Default::default()
-            }))
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        agent.dispatch(Request::Trs80Key(trs80_agent::KeyReq {
+            text: Some(crate::unescape(text)),
+            echo: Some("none".into()),
+            ..Default::default()
+        }))?;
     }
 
     // Read the value rather than the sentence it was printed in. This used to split
@@ -202,13 +195,11 @@ fn run_it(args: &AsmArgs, src: &str) -> Result<()> {
     let entry = loaded.entry();
     match entry {
         Some(e) => {
-            let out = agent
-                .dispatch(Request::Trs80Run(Box::new(RunReq {
-                    call: Some(format!("0x{e:04X}")),
-                    echo: Some("none".into()),
-                    ..Default::default()
-                })))
-                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            let out = agent.dispatch(Request::Trs80Run(Box::new(RunReq {
+                call: Some(format!("0x{e:04X}")),
+                echo: Some("none".into()),
+                ..Default::default()
+            })))?;
             println!("{}", out.to_text());
         }
         None => println!("no entry point, so nothing was called; add END <label>"),

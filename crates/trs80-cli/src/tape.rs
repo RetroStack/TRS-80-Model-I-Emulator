@@ -104,9 +104,7 @@ fn info(a: InfoArgs) -> Result<()> {
     // so it is printed whether or not the file parses as a known format.
     if fmt != Container::Cas {
         let pulses = match fmt {
-            Container::Wav => {
-                trs80_tape::wav::wav_to_pulses(&raw).map_err(|e| anyhow::anyhow!("{e:?}"))?
-            }
+            Container::Wav => trs80_tape::wav::wav_to_pulses(&raw)?,
             _ => trs80_tape::cpt::cpt_to_pulses(&raw, 0),
         };
         let (_, report) = trs80_tape::cas::pulses_to_cas(&pulses, g);
@@ -182,8 +180,7 @@ fn extract(a: ExtractArgs) -> Result<()> {
             let out = if want_source {
                 let tokens = trs80_basic::Tokens::from_rom(&trs80_core::Roms::embedded().system)
                     .unwrap_or_else(trs80_basic::Tokens::level2);
-                let p = trs80_basic::Program::from_image(&payload)
-                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+                let p = trs80_basic::Program::from_image(&payload)?;
                 trs80_basic::detokenize(&p, &tokens).into_bytes()
             } else {
                 payload

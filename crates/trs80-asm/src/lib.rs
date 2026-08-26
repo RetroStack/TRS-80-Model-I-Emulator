@@ -125,6 +125,29 @@ pub struct Assembly {
 /// never has to name a filesystem.
 pub type IncludeResolver = alloc::boxed::Box<dyn FnMut(&str) -> Option<String>>;
 
+/// Whether an `INCLUDE` name is one a host may safely resolve.
+///
+/// A source file is data, and a downloaded `.asm` is data from a stranger. Every host
+/// resolves the name against the including file's own directory by joining the two — and
+/// a join discards its base when the name is absolute, so `INCLUDE "/home/me/.ssh/id_rsa"`
+/// reads that file. The diagnostics carry the offending source line, so whatever was read
+/// is then printed to the terminal, or into the context of the model that asked.
+///
+/// Checking here rather than in each host is what makes it true for all of them,
+/// including ones written later. It is string work, so the crate still names no
+/// filesystem: what a `..` or a leading separator *means* is the host's business, but
+/// that this name has one is not.
+fn include_names_a_neighbour(name: &str) -> bool {
+    if name.is_empty() || name.starts_with('/') || name.starts_with('\\') {
+        return false;
+    }
+    // A Windows drive or UNC prefix — `C:\...`, `C:/...`.
+    if name.as_bytes().get(1) == Some(&b':') {
+        return false;
+    }
+    !name.split(['/', '\\']).any(|c| c == "..")
+}
+
 /// How to assemble.
 pub struct Options {
     /// Where code starts when the source has no `ORG`.
@@ -340,6 +363,18 @@ fn flatten(
             }
             let _ = pos;
             let path = String::from_utf8_lossy(name).into_owned();
+            if !include_names_a_neighbour(&path) {
+                errors.push(Diagnostic {
+                    line: i + 1,
+                    severity: Severity::Error,
+                    message: format!(
+                        "INCLUDE {path:?} must name a file beside the source, \
+                         not an absolute or parent path"
+                    ),
+                    source: text.to_string(),
+                });
+                continue;
+            }
             let body = opts.include.as_mut().and_then(|f| f(&path));
             match body {
                 Some(body) => flatten(&body, opts, out, errors, depth + 1),
@@ -1116,5 +1151,44 @@ mod tests {
         };
         let a = assemble(" INCLUDE \"lib.asm\"\n RET\n", opts).unwrap();
         assert_eq!(a.image.segments[0].bytes, vec![0x00, 0x00, 0xC9]);
+    }
+
+    /// A downloaded source file is data from a stranger, and every host resolves INCLUDE
+    /// by joining the name onto the source's directory — a join that discards its base
+    /// when the name is absolute. The diagnostics then echo the offending line, so the
+    /// file that was read is printed to whoever ran the assembler.
+    #[test]
+    fn include_cannot_climb_out_of_the_source_directory() {
+        use alloc::rc::Rc;
+        use core::cell::RefCell;
+        let reached: Rc<RefCell<alloc::vec::Vec<String>>> = Rc::default();
+        for name in [
+            "/etc/passwd",
+            "../../../etc/passwd",
+            "sub/../../escape.asm",
+            "C:\\Windows\\win.ini",
+            "\\\\server\\share\\x.asm",
+        ] {
+            let seen = Rc::clone(&reached);
+            let opts = Options {
+                origin: 0,
+                include: Some(alloc::boxed::Box::new(move |n: &str| {
+                    seen.borrow_mut().push(n.to_string());
+                    Some(" NOP\n".to_string())
+                })),
+            };
+            let src = alloc::format!(" INCLUDE \"{name}\"\n RET\n");
+            let errs = assemble(&src, opts).expect_err("must be refused");
+            assert!(
+                errs[0].message.contains("beside the source"),
+                "{name}: {}",
+                errs[0].message
+            );
+        }
+        assert!(
+            reached.borrow().is_empty(),
+            "the host resolver was asked for {:?}",
+            reached.borrow()
+        );
     }
 }

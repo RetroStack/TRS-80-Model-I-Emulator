@@ -561,6 +561,49 @@ mod tests {
         );
     }
 
+    /// INTRQ rises when BUSY drops, never before. A multiple-record read that runs off
+    /// the end of a track is where the two came apart: the retry spends five revolutions
+    /// looking for a sector that is not there, `fail` defers INTRQ by exactly that, and
+    /// `finish_transfer` then overwrote the deferral while leaving BUSY alone.
+    ///
+    /// The chip reported status 0x11 — BUSY and RECORD NOT FOUND at once, which cannot
+    /// happen on real hardware — and held BUSY for a further second of emulated time. A
+    /// driver waiting on INTRQ read a contradictory byte; one polling BUSY spun.
+    #[test]
+    fn interrupt_and_busy_never_overlap_when_a_multiple_read_runs_out() {
+        let mut f = fdc();
+        // A blank JV1 track has ten sectors, 0..=9. Start a multiple Read Sector at the
+        // last one, so the continuation has nowhere to go.
+        f.write(REG_SECTOR, 9, 0, SEL0);
+        f.write(REG_COMMAND, 0x9C, 0, SEL0);
+
+        // Drive it the way the ROM does: poll, and take every byte the moment it is
+        // offered. Without draining, LOST DATA is set and the continuation — which is
+        // where the defect lives — never runs at all.
+        let mut at = 0u64;
+        let end = crate::disk::CYCLES_PER_REVOLUTION * 12;
+        let mut worst: Option<(u64, u8)> = None;
+        while at < end {
+            let s = f.status(at, SEL0);
+            if s & status::DRQ != 0 {
+                let _ = f.read(REG_DATA, at, SEL0);
+            }
+            if s & status::BUSY != 0 && f.intrq(at) {
+                worst = Some((at, s));
+                break;
+            }
+            at += 16;
+        }
+        assert!(
+            worst.is_none(),
+            "INTRQ rose while BUSY was still asserted: at cycle {}, status {:02X}. \
+             The chip raises one as it drops the other; a driver waiting on INTRQ then \
+             reads a status byte that says the command is still running.",
+            worst.unwrap().0,
+            worst.unwrap().1
+        );
+    }
+
     #[test]
     fn with_no_drive_selected_the_chip_reports_not_ready() {
         let f = fdc();

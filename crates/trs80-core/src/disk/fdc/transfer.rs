@@ -446,9 +446,17 @@ impl Fdc {
             self.chip_mut().sector = next;
             let cmd = self.chips[self.active as usize].command;
             self.type2(cmd, cycle, select);
-            if self.transfer.is_some() {
-                return;
-            }
+            // Return whether or not the next record started. `type2` has settled both
+            // `busy_until` and `intrq_at` either way — through `arm` if a transfer
+            // began, through `fail` if it did not, and `fail` defers INTRQ by the five
+            // revolutions it spends looking before giving up.
+            //
+            // Falling through to the assignment below overwrote that deferral and left
+            // `busy_until` alone, so a multiple-record command running off the end of a
+            // track raised INTRQ *while still reporting BUSY* — status 0x11, BUSY and
+            // RECORD NOT FOUND together — and then held BUSY for a further 1,800,704
+            // T-states. On the real chip INTRQ rises exactly when BUSY drops.
+            return;
         }
         self.intrq_at = cycle;
     }

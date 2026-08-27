@@ -119,24 +119,29 @@ impl Agent {
         // `running_job` is the one field the machine does not know: it lives in the
         // runner's own bookkeeping, not in `Ctx`. It changes at run boundaries rather
         // than continuously, so the published copy is not subject to the same drift.
-        let running_job = self.session.view().running_job;
-        let (millis, version, cursor, halted, paused) = self.session.with(|ctx| {
+        let (millis, version, cursor, halted, paused, waiting) = self.session.with(|ctx| {
             (
                 ctx.machine.millis(),
                 ctx.machine.hw.video.version(),
                 ctx.machine.cursor(),
                 ctx.machine.cpu.halted,
                 ctx.pacer.is_paused(),
+                ctx.machine.waiting_for_a_key(),
             )
         });
+        // What the *machine* is doing. This used to read `running_job` — whether an
+        // agent run was in flight — and call everything else `idle`, so a BASIC program
+        // executing flat out between two tool calls was reported as idle. That is not a
+        // stale reading but a different question: `running_job` describes the caller,
+        // and a caller deciding whether to wait needs to know about the machine.
         let state = if halted {
             "halted"
         } else if paused {
             "paused"
-        } else if running_job {
-            "running"
-        } else {
+        } else if waiting {
             "idle"
+        } else {
+            "running"
         };
         let mut h = format!(
             "ok t={millis:.0}ms v={version} cur={},{} {state}",

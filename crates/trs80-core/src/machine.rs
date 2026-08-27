@@ -146,6 +146,13 @@ pub struct Machine {
     /// Cycle and poll count at the previous slice boundary, so the polling rate over
     /// the slice just executed can be measured.
     poll_mark: (u64, u64),
+    /// `polling_hard()` for the last slice that actually executed.
+    ///
+    /// The live computation measures from `poll_mark`, which is re-marked the instant a
+    /// slice ends — so a caller asking between slices measures a zero-width window and
+    /// gets `false` whatever the machine is doing. This is the answer from the last
+    /// window that had any width.
+    last_poll_verdict: bool,
     roms: Roms,
     /// Tape images, held here rather than in the snapshot for the same reason as the
     /// ROM: they are bulk immutable data and a checkpoint should stay cheap.
@@ -169,6 +176,7 @@ impl Machine {
             inputs: VecDeque::new(),
             sched: Schedule { rtc_at: u64::MAX },
             poll_mark: (0, 0),
+            last_poll_verdict: false,
             roms,
             tapes: [None, None],
             disks: [None, None, None, None],
@@ -515,7 +523,30 @@ impl Machine {
             if let Some(i) = self.check_stops(stops, start, polls_at_start) {
                 return self.outcome(start, StopReason::Condition(i));
             }
+            // Recorded before the mark moves: after it, the window is zero wide.
+            self.last_poll_verdict = self.polling_hard();
             self.poll_mark = (self.cpu.cycles, self.hw.keyboard_polls);
+        }
+    }
+
+    /// Whether the machine is sitting in a keyboard-wait loop rather than working.
+    ///
+    /// The same signal [`Stop::Idle`] uses, and public for the same reason it exists: a
+    /// caller reporting what the machine is doing has no other way to tell a program
+    /// running from a prompt waiting. Both leave the program counter somewhere in the
+    /// ROM and both keep the clock advancing.
+    ///
+    /// It is a *rate*, so it stays meaningful even when the mark it measures from is
+    /// several slices old: the ROM's input loop reads the key matrix roughly every 112
+    /// T-states where a running BASIC program manages one read per 850, and the two are
+    /// eight times apart. Note this is only half of `Stop::Idle`, which also requires
+    /// the screen to have been quiet — that half is there to stop a run ending early
+    /// mid-output, which is not a question a status word is answering.
+    pub fn waiting_for_a_key(&self) -> bool {
+        if self.cpu.cycles > self.poll_mark.0 {
+            self.polling_hard()
+        } else {
+            self.last_poll_verdict
         }
     }
 

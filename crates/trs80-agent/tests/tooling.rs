@@ -1182,3 +1182,62 @@ fn the_header_describes_the_machine_after_the_call_not_before() {
          but the checkpoint was taken at {at_save}ms (the run reached {after_run}ms)"
     );
 }
+
+/// The header's state word describes the machine, not the caller.
+///
+/// It used to be derived from `running_job` — whether an agent run was in flight — so a
+/// BASIC program executing flat out between two tool calls was reported as `idle`. A
+/// caller deciding whether to wait was told the opposite of the truth.
+#[test]
+fn a_running_program_is_not_reported_as_idle() {
+    let mut a = booted();
+    // The header is the first line; the body below it can end in anything.
+    let state = |h: &str| {
+        h.lines()
+            .next()
+            .unwrap_or("")
+            .split_whitespace()
+            .last()
+            .unwrap_or("")
+            .to_string()
+    };
+
+    // At the prompt, the ROM sits in its keyboard-wait loop.
+    let at_prompt = call(
+        &mut a,
+        Request::Trs80State(StateReq {
+            what: Some(vec!["cpu".into()]),
+            ..Default::default()
+        }),
+    );
+    assert_eq!(state(&at_prompt), "idle", "{at_prompt}");
+
+    // A program that never returns to the prompt.
+    call(
+        &mut a,
+        Request::Trs80Key(KeyReq {
+            text: Some("10 GOTO 10\n".into()),
+            ..Default::default()
+        }),
+    );
+    call(
+        &mut a,
+        Request::Trs80Key(KeyReq {
+            text: Some("RUN\n".into()),
+            timeout_ms: Some(600.0),
+            ..Default::default()
+        }),
+    );
+    let running = call(
+        &mut a,
+        Request::Trs80State(StateReq {
+            what: Some(vec!["cpu".into()]),
+            ..Default::default()
+        }),
+    );
+    assert_eq!(
+        state(&running),
+        "running",
+        "a machine executing 10 GOTO 10 is not idle: {running}"
+    );
+}

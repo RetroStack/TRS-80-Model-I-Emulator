@@ -1127,3 +1127,58 @@ fn a_machine_with_no_controller_says_so() {
     );
     assert!(state.contains("no floppy controller"), "{state}");
 }
+
+/// The reply header is built from the machine, not from the published view.
+///
+/// The view is republished at the end of a slice and a mailbox job runs at the start of
+/// one, so a header taken from it describes the machine as it was *before* whatever the
+/// reply is about. A checkpoint restore makes that visible in one step: it rewinds the
+/// clock, so a stale header quotes the abandoned timeline instead of the restored one.
+///
+/// `v=` is the field that makes this more than cosmetic — a caller passes it straight
+/// back as `since:`, so a wrong version silently corrupts the next delta read.
+#[test]
+fn the_header_describes_the_machine_after_the_call_not_before() {
+    let mut a = booted();
+    let millis = |h: &str| -> f64 {
+        h.split_once("t=")
+            .and_then(|(_, r)| r.split_once("ms"))
+            .and_then(|(n, _)| n.parse().ok())
+            .unwrap_or_else(|| panic!("no t= in {h:?}"))
+    };
+
+    let at_save = millis(&call(
+        &mut a,
+        Request::Trs80File(FileReq {
+            op: "save".into(),
+            name: Some("mark".into()),
+            ..Default::default()
+        }),
+    ));
+
+    // Somewhere well past the checkpoint.
+    let after_run = millis(&call(
+        &mut a,
+        Request::Trs80Run(Box::new(RunReq {
+            ms: Some(3000.0),
+            echo: Some("none".into()),
+            ..Default::default()
+        })),
+    ));
+    assert!(after_run > at_save + 2000.0, "the run did not advance");
+
+    // Restoring rewinds the clock. The header must report where the machine now is.
+    let restored = millis(&call(
+        &mut a,
+        Request::Trs80File(FileReq {
+            op: "load".into(),
+            name: Some("mark".into()),
+            ..Default::default()
+        }),
+    ));
+    assert!(
+        (restored - at_save).abs() < 100.0,
+        "the header still quotes the abandoned timeline: restored to {restored}ms, \
+         but the checkpoint was taken at {at_save}ms (the run reached {after_run}ms)"
+    );
+}

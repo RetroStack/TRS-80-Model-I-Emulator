@@ -106,20 +106,41 @@ impl Agent {
     }
 
     /// `ok t=5610ms v=94 cur=14,1 idle`
+    ///
+    /// Read through the mailbox, not off the published view. The view is republished at
+    /// the *end* of a slice and a mailbox job runs at the *start* of one, so a header
+    /// built from it describes the machine as it was before whatever this reply is
+    /// about. Measured: a header reported `t=2967ms` where the very next call reported
+    /// `t=934ms` — it was quoting a timeline the machine had already left.
+    ///
+    /// That matters more here than anywhere else, because `v=` is what a caller passes
+    /// back as `since:`. A stale version silently corrupts every delta read that follows.
     fn header(&self, extra: &str) -> String {
-        let v = self.session.view();
-        let state = if v.halted {
+        // `running_job` is the one field the machine does not know: it lives in the
+        // runner's own bookkeeping, not in `Ctx`. It changes at run boundaries rather
+        // than continuously, so the published copy is not subject to the same drift.
+        let running_job = self.session.view().running_job;
+        let (millis, version, cursor, halted, paused) = self.session.with(|ctx| {
+            (
+                ctx.machine.millis(),
+                ctx.machine.hw.video.version(),
+                ctx.machine.cursor(),
+                ctx.machine.cpu.halted,
+                ctx.pacer.is_paused(),
+            )
+        });
+        let state = if halted {
             "halted"
-        } else if v.paused {
+        } else if paused {
             "paused"
-        } else if v.running_job {
+        } else if running_job {
             "running"
         } else {
             "idle"
         };
         let mut h = format!(
-            "ok t={:.0}ms v={} cur={},{} {state}",
-            v.millis, v.vram_version, v.cursor.0, v.cursor.1
+            "ok t={millis:.0}ms v={version} cur={},{} {state}",
+            cursor.0, cursor.1
         );
         if !extra.is_empty() {
             h.push(' ');
@@ -868,13 +889,21 @@ impl Agent {
             out.push('\n');
         }
         if want("screen") {
-            let v = self.session.view();
+            // The sharpest of the four: `version=` is exactly what a caller passes back
+            // as `since:`, so reading it off the lagging published view means the next
+            // delta silently starts from the wrong place.
+            let (version, cursor, wide) = self.session.with(|ctx| {
+                (
+                    ctx.machine.hw.video.version(),
+                    ctx.machine.cursor(),
+                    ctx.machine.hw.video.wide,
+                )
+            });
             out.push_str(&format!(
-                "version={} cursor={},{} width={}\n",
-                v.vram_version,
-                v.cursor.0,
-                v.cursor.1,
-                if v.wide { 32 } else { 64 }
+                "version={version} cursor={},{} width={}\n",
+                cursor.0,
+                cursor.1,
+                if wide { 32 } else { 64 }
             ));
         }
         if want("kbd") {
@@ -893,22 +922,23 @@ impl Agent {
             out.push('\n');
         }
         if want("config") {
-            let v = self.session.view();
-            let c = &v.config;
+            let (c, speed, alt) = self.session.with(|ctx| {
+                (
+                    ctx.machine.config().clone(),
+                    ctx.pacer.speed(),
+                    ctx.machine.hw.video.alt_charset,
+                )
+            });
             out.push_str(&format!(
                 "ram={} ei={} lowercase={} speed={}",
                 c.ram.label(),
                 if c.has_ei() { "yes" } else { "no" },
                 c.lowercase_mod,
-                v.speed.label()
+                speed.label()
             ));
             // Only worth a column on a machine that has a second generator fitted.
             if self.chargen.has_alt() {
-                out.push_str(if v.alt_charset {
-                    " charset=b"
-                } else {
-                    " charset=a"
-                });
+                out.push_str(if alt { " charset=b" } else { " charset=a" });
             }
             out.push('\n');
         }
@@ -1008,8 +1038,10 @@ impl Agent {
         }
 
         if want("tape") {
-            let v = self.session.view();
-            let c = &v.cassette;
+            // Like the drive arm above, and for the same reason: a deck that has just
+            // been loaded is not in the published view yet.
+            let c = self.session.with(|ctx| trs80_host::cassette_view(ctx));
+            let c = &c;
             for (i, deck) in c.decks.iter().enumerate() {
                 match deck {
                     Some((name, pos)) => out.push_str(&format!(

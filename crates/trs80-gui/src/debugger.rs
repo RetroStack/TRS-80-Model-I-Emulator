@@ -1,0 +1,91 @@
+//! The debugger window: registers, disassembly and a memory dump.
+//!
+//! Split out of `lib.rs` alongside the settings panel, and kept apart from it because
+//! the two share nothing but `App` itself.
+
+use crate::App;
+use eframe::egui;
+use trs80_agent::symbols;
+use trs80_host::MachineView;
+
+impl App {
+    pub(crate) fn debugger_window(&mut self, ctx: &egui::Context, view: &MachineView) {
+        let mut open = self.show_debugger;
+        egui::Window::new("Debugger")
+            .open(&mut open)
+            .default_width(520.0)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    if ui.button("Step").clicked() {
+                        self.session.with(|c| c.machine.step());
+                    }
+                    if ui.button("Run").clicked() {
+                        self.session.resume();
+                    }
+                    if ui.button("Pause").clicked() {
+                        self.session.pause();
+                    }
+                    if ui.button("At PC").clicked() {
+                        self.disasm_at = view.pc;
+                    }
+                });
+
+                let regs = self.session.with(|c| {
+                    let cpu = &c.machine.cpu;
+                    format!(
+                        "PC {:04X}  SP {:04X}  AF {:04X}  BC {:04X}\nDE {:04X}  HL {:04X}  IX {:04X}  IY {:04X}\nI {:02X}  R {:02X}  IM {}  IFF1 {}",
+                        cpu.pc, cpu.sp, cpu.af(), cpu.bc(), cpu.de(), cpu.hl(), cpu.ix, cpu.iy,
+                        cpu.i, cpu.r, cpu.im, cpu.iff1 as u8
+                    )
+                });
+                ui.monospace(regs);
+                if let Some((base, name, off)) = symbols::nearest(view.pc) {
+                    if off < 0x200 {
+                        ui.small(format!("{base:04X}+{off:X}  {name}"));
+                    }
+                }
+
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label("Disassemble at");
+                    let mut s = format!("{:04X}", self.disasm_at);
+                    if ui.text_edit_singleline(&mut s).changed() {
+                        if let Ok(v) = u16::from_str_radix(s.trim(), 16) {
+                            self.disasm_at = v;
+                        }
+                    }
+                });
+                let at = self.disasm_at;
+                // ROM names only: the window has no assembler of its own, so there are
+                // no user labels to overlay.
+                let listing = self.session.with(move |c| {
+                    let syms = trs80_agent::symbols::Overlay::default();
+                    trs80_agent::encode::disassemble(at, 48, |a| c.machine.peek(a), Some(&syms))
+                });
+                egui::ScrollArea::vertical()
+                    .max_height(220.0)
+                    .id_salt("disasm")
+                    .show(ui, |ui| ui.monospace(listing));
+
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label("Memory at");
+                    let mut s = format!("{:04X}", self.mem_at);
+                    if ui.text_edit_singleline(&mut s).changed() {
+                        if let Ok(v) = u16::from_str_radix(s.trim(), 16) {
+                            self.mem_at = v;
+                        }
+                    }
+                });
+                let at = self.mem_at;
+                let dump = self.session.with(move |c| {
+                    trs80_agent::encode::hex_dump(at, &c.machine.read_bytes(at, 128))
+                });
+                egui::ScrollArea::vertical()
+                    .max_height(160.0)
+                    .id_salt("mem")
+                    .show(ui, |ui| ui.monospace(dump));
+            });
+        self.show_debugger = open;
+    }
+}

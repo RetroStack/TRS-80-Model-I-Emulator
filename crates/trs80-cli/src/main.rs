@@ -900,21 +900,25 @@ fn serve(args: ServeArgs) -> Result<()> {
     let listener = std::net::TcpListener::bind(&args.bind)
         .with_context(|| format!("binding {}", args.bind))?;
     let addr = listener.local_addr()?;
-    println!("http://{addr} — live screen and POST /tool");
     let keep = session.clone();
     let server = trs80_http::Server::new(session, &args.machine.roms()?)
         .context("character ROM must be 1024 bytes")?;
-    // A tool call drives the machine and reaches the filesystem, so reaching this server
-    // by any name but loopback needs the token the page carries. Say so, rather than
-    // leaving someone to work out why their LAN request came back 403.
-    if !addr.ip().is_loopback() {
+    // Off-loopback, the token is the only way in — and the server must not hand it out
+    // itself, or the gate means nothing. So it is printed here, and the URL carries it:
+    // the operator copies a link that works, rather than being told a header to set by
+    // hand in a browser that cannot set one.
+    if addr.ip().is_loopback() {
+        println!("http://{addr} — live screen and POST /tool");
+    } else {
+        println!(
+            "http://{addr}/?token={} — live screen and POST /tool",
+            server.token()
+        );
         eprintln!(
-            "trs80: {} is not loopback — anyone who can reach it can drive this machine \
-             and read and write files under {}.\n\
-             trs80: tool calls from off-loopback must send `X-TRS80-Token: {}`.",
+            "trs80: {} is not loopback — anyone with that link can drive this machine \
+             and read and write files under {}.",
             addr.ip(),
             args.machine.root()?.path().display(),
-            server.token()
         );
     }
     server.serve(listener)?;

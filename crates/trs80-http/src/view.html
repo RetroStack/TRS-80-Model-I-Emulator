@@ -36,8 +36,10 @@
   img.addEventListener('load', () => { img.style.opacity = '1'; });
 
   async function tick() {
-    // Cache-bust so the browser re-fetches rather than showing a stale frame.
-    img.src = '/screen.png?' + Date.now();
+    // Cache-bust so the browser re-fetches rather than showing a stale frame. The
+    // token rides in the query because an <img> cannot send a header, and off-loopback
+    // every route needs it.
+    img.src = '/screen.png?token={{TOKEN}}&t=' + Date.now();
     try {
       const r = await fetch('/tool', {
         method: 'POST',

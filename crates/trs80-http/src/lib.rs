@@ -85,6 +85,31 @@ impl Server {
         &self.token
     }
 
+    /// Whether a request may see this machine at all.
+    ///
+    /// Every route is gated on this, not just `POST /tool`. `GET /` used to be open,
+    /// which defeated the whole scheme: the page it serves carries the token, so anyone
+    /// who could reach the socket could fetch it and then make tool calls with it. And
+    /// `/screen.txt` and `/screen.png` were open too, handing out a live picture of the
+    /// machine to any peer that asked.
+    ///
+    /// The token is accepted from the query string as well as the header because an
+    /// `<img>` tag cannot send a header — the page's own picture requests are plain
+    /// GETs the browser makes, so a header-only gate would refuse every frame.
+    fn may_view(&self, host: &str, token: &str) -> Result<(), &'static str> {
+        // `self.token` is empty only when the randomness source failed. An absent
+        // header is also empty, so comparing the two would make that case *allow*
+        // everything — the token has to be checked for existence separately, or the
+        // failure of the entropy source becomes the removal of the check.
+        if !is_loopback(host) && (self.token.is_empty() || token != self.token) {
+            return Err(
+                "this server answers on loopback only; reach it at 127.0.0.1, \
+                        or use the ?token= URL it printed at startup",
+            );
+        }
+        Ok(())
+    }
+
     /// Whether a `POST /tool` may proceed.
     ///
     /// The `Host` header is the name the *client* used, and that is the thing DNS
@@ -99,14 +124,7 @@ impl Server {
     /// has. The `Origin` check still runs on top, to keep another page on the same host
     /// from posting here.
     fn may_call(&self, host: &str, origin: &str, token: &str) -> Result<(), &'static str> {
-        // `self.token` is empty only when the randomness source failed. An absent
-        // header is also empty, so comparing the two would make that case *allow*
-        // everything — the token has to be checked for existence separately, or the
-        // failure of the entropy source becomes the removal of the check.
-        if !is_loopback(host) && (self.token.is_empty() || token != self.token) {
-            return Err("this server answers tool calls on loopback only; \
-                        reach it at 127.0.0.1, or send the token it printed at startup");
-        }
+        self.may_view(host, token)?;
         if !origin.is_empty()
             && origin != format!("http://{host}")
             && origin != format!("https://{host}")
@@ -139,7 +157,12 @@ impl Server {
         reader.read_line(&mut line)?;
         let mut parts = line.split_whitespace();
         let method = parts.next().unwrap_or("");
-        let path = parts.next().unwrap_or("/");
+        let target = parts.next().unwrap_or("/");
+        // The query is not part of the route. Matching the raw target meant
+        // `/screen.png?1730000000000` reached the 404 arm — and that is exactly what
+        // the bundled page requests, cache-busting every frame, so its picture had
+        // never once loaded.
+        let (path, query) = target.split_once('?').unwrap_or((target, ""));
 
         // Headers: the content length, and the Origin/Host pair that says whether a
         // browser POST came from our own page or someone else's. Bounded in count as
@@ -167,6 +190,17 @@ impl Server {
             }
         }
 
+        // A header if the caller can set one, the query string if it cannot. The header
+        // wins so that a page carrying both is not weakened by a stale URL.
+        if token.is_empty() {
+            token = query_token(query);
+        }
+
+        // Before the route: every one of these reveals or drives the machine.
+        if let Err(why) = self.may_view(&host, &token) {
+            return reply(&mut stream, 403, "text/plain", why.as_bytes());
+        }
+
         match (method, path) {
             ("GET", "/") => reply(
                 &mut stream,
@@ -174,6 +208,7 @@ impl Server {
                 "text/html; charset=utf-8",
                 PAGE.replace("{{TOKEN}}", &self.token).as_bytes(),
             ),
+            ("GET", "/favicon.ico") => reply(&mut stream, 404, "text/plain", b"not found"),
             ("GET", "/screen.txt") => {
                 let text = self.agent.lock().unwrap().session.screen_text(
                     CellRect::FULL,
@@ -244,6 +279,18 @@ impl Server {
     }
 }
 
+/// `token` from a query string, if it is there.
+///
+/// Deliberately tiny: this is not a general query parser, and the only key it knows is
+/// the one that has to survive an `<img src>` the browser builds itself.
+fn query_token(query: &str) -> String {
+    query
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("token="))
+        .unwrap_or("")
+        .to_string()
+}
+
 fn reply(stream: &mut TcpStream, status: u16, mime: &str, body: &[u8]) -> std::io::Result<()> {
     // Every status this server actually sends, by name. "Error" covered three of
     // them — 403, 413 and 500 — and a client logging the status line learned only
@@ -289,15 +336,17 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         std::thread::spawn(move || server.serve(listener));
 
-        // Bytes, not a String: a PNG body is not valid UTF-8.
-        let get = |path: &str| -> Vec<u8> {
+        // Bytes, not a String: a PNG body is not valid UTF-8. `Host` is loopback here,
+        // which is the ordinary case; the refusals are exercised below.
+        let get_as = |path: &str, host: &str| -> Vec<u8> {
             use std::net::TcpStream;
             let mut s = TcpStream::connect(addr).unwrap();
-            write!(s, "GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+            write!(s, "GET {path} HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
             let mut out = Vec::new();
             let _ = s.read_to_end(&mut out);
             out
         };
+        let get = |path: &str| get_as(path, "127.0.0.1");
         let contains =
             |hay: &[u8], needle: &str| hay.windows(needle.len()).any(|w| w == needle.as_bytes());
         assert!(contains(&get("/"), "<title>"));
@@ -306,6 +355,31 @@ mod tests {
         assert!(contains(&png, "image/png"));
         assert!(contains(&png, "PNG"), "the body should really be a PNG");
         assert!(contains(&get("/nope"), "404"));
+
+        // The query string is not part of the route. The bundled page cache-busts every
+        // frame — `img.src = '/screen.png?' + Date.now()` — so matching the raw target
+        // sent its picture to the 404 arm, and the view had never once rendered.
+        let busted = get("/screen.png?1730000000000");
+        assert!(contains(&busted, "200 OK"), "a cache-buster is not a route");
+        assert!(contains(&busted, "PNG"));
+
+        // Nothing is readable off-loopback without the token — least of all `/`, which
+        // carries the token itself. Serving that page to anyone who asked handed out the
+        // key to every other route.
+        for path in ["/", "/screen.png", "/screen.txt"] {
+            let out = get_as(path, "attacker.example");
+            assert!(contains(&out, "403"), "{path} was served off-loopback");
+            assert!(
+                !contains(&out, &token),
+                "{path} leaked this run's token off-loopback"
+            );
+        }
+        // And with the token in the query, because an <img> cannot send a header.
+        let by_query = get_as(&format!("/screen.png?token={token}"), "attacker.example");
+        assert!(
+            contains(&by_query, "200 OK"),
+            "a query token should be taken"
+        );
 
         // A tool call over HTTP is the same call the MCP server would make. Post it
         // three ways: no Origin (curl), our own Origin (the bundled page), and a

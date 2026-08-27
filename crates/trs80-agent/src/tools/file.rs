@@ -75,12 +75,12 @@ impl Agent {
                 let bytes = self.session.with(|ctx| {
                     postcard::to_allocvec(&ctx.machine.snapshot()).map_err(|e| e.to_string())
                 });
-                std::fs::write(&path, bytes.map_err(bad)?)?;
+                super::request::write_file(&path, &bytes.map_err(bad)?)?;
                 format!("wrote {}", path.display())
             }
             ("load", "snapshot") => {
                 let path = super::request::need_path(&r, "load snapshot")?;
-                let bytes = std::fs::read(&path)?;
+                let bytes = super::request::read_file(&path)?;
                 // Read the version before the body. It is the first field, so postcard
                 // can hand it over without decoding the rest — and a file from a newer
                 // build will not decode, so checking it afterwards (as `restore` does)
@@ -102,7 +102,7 @@ impl Agent {
             ("load", "bas") => {
                 let src = match (&r.source, &r.path) {
                     (Some(s), _) => s.clone(),
-                    (None, Some(p)) => std::fs::read_to_string(p)?,
+                    (None, Some(p)) => super::request::read_text(p)?,
                     _ => return Err(bad("load bas needs source or path")),
                 };
                 if r.r#type {
@@ -139,7 +139,7 @@ impl Agent {
                 let text = trs80_basic::detokenize(&program, &tokens);
                 match &r.path {
                     Some(p) => {
-                        std::fs::write(p, &text)?;
+                        super::request::write_file(p, text.as_bytes())?;
                         format!("wrote {} line(s) to {}", program.lines.len(), p.display())
                     }
                     None => text,
@@ -148,7 +148,7 @@ impl Agent {
             ("load", "asm") => {
                 let src = match (&r.source, &r.path) {
                     (Some(s), _) => s.clone(),
-                    (None, Some(p)) => std::fs::read_to_string(p)?,
+                    (None, Some(p)) => super::request::read_text(p)?,
                     _ => return Err(bad("load asm needs source or path")),
                 };
                 // A source file may INCLUDE its neighbours; a `source` string has no
@@ -286,7 +286,7 @@ impl Agent {
                 }
                 match &r.path {
                     Some(p) => {
-                        std::fs::write(p, &text)?;
+                        super::request::write_file(p, text.as_bytes())?;
                         format!("wrote {}", p.display())
                     }
                     None => text,

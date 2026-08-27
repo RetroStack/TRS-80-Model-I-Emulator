@@ -394,6 +394,24 @@ pub enum ToolError {
     Io(#[from] std::io::Error),
 }
 
+/// Read a file, naming it and the attempt if that fails.
+///
+/// `ToolError::Io` renders the `io::Error` alone, so a model was handed
+/// `No such file or directory (os error 2)` with no path and no operation — while the
+/// CLI beside it says `reading "nope.jv1"` and the root check says which root refused.
+/// Same tool, wildly uneven answers.
+pub(super) fn read_file(p: &std::path::Path) -> Result<Vec<u8>, ToolError> {
+    std::fs::read(p).map_err(|e| bad(format!("reading {}: {e}", p.display())))
+}
+
+pub(super) fn read_text(p: &std::path::Path) -> Result<String, ToolError> {
+    std::fs::read_to_string(p).map_err(|e| bad(format!("reading {}: {e}", p.display())))
+}
+
+pub(super) fn write_file(p: &std::path::Path, bytes: &[u8]) -> Result<(), ToolError> {
+    std::fs::write(p, bytes).map_err(|e| bad(format!("writing {}: {e}", p.display())))
+}
+
 pub(super) fn bad(msg: impl Into<String>) -> ToolError {
     ToolError::Bad(msg.into())
 }

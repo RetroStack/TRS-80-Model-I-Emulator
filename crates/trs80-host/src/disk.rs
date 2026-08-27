@@ -15,6 +15,8 @@ use trs80_disk::{detect, DiskImage, Format, ImageError, Layout};
 #[derive(Debug)]
 pub enum DiskError {
     Io(std::io::Error),
+    /// An io failure with the file it happened to, for the cases that know it.
+    Named(String),
     Image(ImageError),
     /// There is no such drive on this machine, or no controller at all.
     NoDrive(usize),
@@ -28,6 +30,7 @@ impl std::fmt::Display for DiskError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             DiskError::Io(e) => write!(f, "{e}"),
+            DiskError::Named(m) => f.write_str(m),
             DiskError::Image(e) => write!(f, "{e}"),
             DiskError::NoDrive(n) => write!(f, "there is no drive {n} on this machine"),
             DiskError::Empty(n) => write!(f, "drive {n} is empty"),
@@ -78,7 +81,12 @@ impl DiskHost {
     /// Decode a file, working out which container it is from its contents. Nothing here
     /// looks at the extension: all three formats travel as `.dsk`.
     pub fn read(path: &Path) -> Result<(Format, DiskImage), DiskError> {
-        let bytes = std::fs::read(path)?;
+        // Named here rather than at each caller. `DiskError::Io` renders the io error
+        // alone, so a missing image reached the agent — and a model — as bare
+        // "No such file or directory (os error 2)" with no clue which of four drives'
+        // paths was wrong.
+        let bytes = std::fs::read(path)
+            .map_err(|e| DiskError::Named(format!("reading {}: {e}", path.display())))?;
         Ok(detect::parse(&bytes)?)
     }
 

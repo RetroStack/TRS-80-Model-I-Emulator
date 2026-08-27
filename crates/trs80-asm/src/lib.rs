@@ -72,8 +72,18 @@ impl core::fmt::Display for Diagnostic {
             Severity::Warning => "warning",
         };
         write!(f, "line {}: {what}: {}", self.line, self.message)?;
-        if !self.source.trim().is_empty() {
-            write!(f, "\n  {}", self.source.trim_end())?;
+        // Bounded, because this line is echoed back to whoever asked — including a
+        // language model, through `trs80_file op:"load" kind:"asm"`. Assembling a file
+        // that is not assembly quotes its contents in the error, which turns the tool
+        // into a way of reading a file it was never asked to read. Confinement to the
+        // file root bounds *which* files; this bounds how much of one comes back.
+        const ECHO: usize = 60;
+        let src = self.source.trim_end();
+        if !src.trim().is_empty() {
+            match src.char_indices().nth(ECHO) {
+                Some((cut, _)) => write!(f, "\n  {}…", &src[..cut])?,
+                None => write!(f, "\n  {src}")?,
+            }
         }
         Ok(())
     }

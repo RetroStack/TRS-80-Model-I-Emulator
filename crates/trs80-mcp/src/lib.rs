@@ -151,9 +151,28 @@ pub fn tool_schemas() -> Value {
                     "type": {"type": "boolean", "description": "for kind bas: type the program in at the keyboard instead of injecting it"}
                 },
                 "required": ["op"]
+            },
+            // Declaring this obliges every `trs80_file` reply to carry a
+            // `structuredContent` conforming to it — not only the ops that have
+            // something to say — so nothing is required and a reply with nothing to
+            // report sends `{}`. `load asm` is the only op filling it in today; the
+            // CLI used to recover these three numbers by splitting the English prose.
+            "outputSchema": {
+                "type": "object",
+                "properties": {
+                    "entry": {"type": ["integer", "null"]},
+                    "bytes": {"type": "integer"},
+                    "segments": {"type": "integer"}
+                }
             }
         }
     ])
+}
+
+/// Tools that declare an `outputSchema`, and so must always answer with a
+/// `structuredContent` — an empty object when the call produced no typed values.
+fn has_output_schema(tool: &str) -> bool {
+    tool == "trs80_file"
 }
 
 fn resources() -> Value {
@@ -281,7 +300,18 @@ pub fn handle(agent: &mut Agent, method: &str, params: Value) -> Result<Value, (
             args["tool"] = json!(name);
 
             match agent.dispatch_json(&args.to_string()) {
-                Ok(r) => Ok(json!({"content": content_blocks(&r)})),
+                Ok(r) => {
+                    let mut out = json!({"content": content_blocks(&r)});
+                    // The prose is left exactly as it was: it is the reply a client
+                    // without structured support still reads, and it is what the
+                    // spec asks be kept alongside.
+                    if let Some(data) = r.data.clone() {
+                        out["structuredContent"] = data;
+                    } else if has_output_schema(name) {
+                        out["structuredContent"] = json!({});
+                    }
+                    Ok(out)
+                }
                 // Tool failures are reported as tool results, not protocol errors, so
                 // the model can read the message and try something else.
                 Err(e) => Ok(json!({
@@ -480,12 +510,18 @@ mod tests {
     /// given descriptions: they were the only ones in the whole schema without any,
     /// and `count` in particular means two different things and silently stops
     /// tracing. That is worth about 250 characters of the cost this caps.
+    ///
+    /// Raised again to 6300 for `trs80_file`'s `outputSchema`, which costs about 145
+    /// characters with every description already stripped out of it. Declaring it is
+    /// what makes the structured reply visible: a client that gates on the schema —
+    /// and they do — never looks at `structuredContent` from a tool that does not
+    /// publish one, which would leave the typed values reaching nobody again.
     #[test]
     fn the_tool_schemas_stay_within_budget() {
         let json = tool_schemas().to_string();
-        // Roughly four characters per token for dense JSON, so this is ~1500 tokens.
+        // Roughly four characters per token for dense JSON, so this is ~1575 tokens.
         assert!(
-            json.len() < 6100,
+            json.len() < 6300,
             "tool schemas are {} chars, over the budget",
             json.len()
         );
@@ -588,6 +624,74 @@ mod tests {
         let replies: Vec<&str> = text.lines().collect();
         assert_eq!(replies.len(), 3, "the notification takes no reply");
         assert!(replies[2].contains("R/S L2 BASIC"), "{}", replies[2]);
+        a.session.shutdown();
+    }
+
+    /// `Response::data` carried typed values that only the HTTP front end ever saw.
+    ///
+    /// Declaring an `outputSchema` is a promise about every call of that tool, not
+    /// only the ops that fill it in, so the empty case is pinned here beside the
+    /// full one.
+    #[test]
+    fn typed_values_come_back_as_structured_content() {
+        let mut a = agent();
+
+        let call = |a: &mut Agent, args: Value| {
+            handle(
+                a,
+                "tools/call",
+                json!({"name": "trs80_file", "arguments": args}),
+            )
+            .unwrap()
+        };
+
+        let r = call(
+            &mut a,
+            json!({"op": "load", "kind": "asm", "source": "\tORG 7D00h\n\tRET\n\tEND 7D00h\n"}),
+        );
+        assert_eq!(r["structuredContent"]["entry"], 0x7D00);
+        assert_eq!(r["structuredContent"]["bytes"], 1);
+        assert_eq!(r["structuredContent"]["segments"], 1);
+        // The prose is unchanged and still carries the same facts, for a client that
+        // reads only `content`.
+        assert!(
+            r["content"][1]["text"]
+                .as_str()
+                .unwrap()
+                .contains("entry=7D00"),
+            "{}",
+            r["content"][1]["text"]
+        );
+
+        // An op with nothing to report still answers the schema it declared.
+        let r = call(
+            &mut a,
+            json!({"op": "save", "kind": "checkpoint", "name": "x"}),
+        );
+        assert_eq!(r["structuredContent"], json!({}));
+
+        // A tool that declares no schema sends no structuredContent at all.
+        let r = handle(
+            &mut a,
+            "tools/call",
+            json!({"name": "trs80_state", "arguments": {"what": ["cpu"]}}),
+        )
+        .unwrap();
+        assert!(r.get("structuredContent").is_none(), "{r}");
+
+        // And the schema is actually published, or none of the above is reachable.
+        let tools = tool_schemas();
+        let file = tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "trs80_file")
+            .expect("trs80_file is listed");
+        assert_eq!(
+            file["outputSchema"]["properties"]["bytes"]["type"],
+            "integer"
+        );
+
         a.session.shutdown();
     }
 

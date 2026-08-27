@@ -987,6 +987,14 @@ fn tool(args: ToolArgs) -> Result<()> {
                     }
                     _ => {}
                 }
+                // The typed values behind the prose. Only the HTTP front end ever saw
+                // these, so a script driving `trs80 tool` had to recover an entry
+                // point by splitting English that the assembler had handed over as a
+                // number a few frames earlier. After the body, because the prose is
+                // what a person is reading and this is for whatever comes next.
+                if let Some(data) = &r.data {
+                    println!("data {data}");
+                }
             }
             // To stderr, and remembered: a script that runs `trs80 tool … && …` must see
             // a failed call as a failed command, not a success with an error printed to

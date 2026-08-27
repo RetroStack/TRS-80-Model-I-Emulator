@@ -34,7 +34,7 @@ trs80 mcp --gui                  # an agent and a person on the same machine
 |---|---|
 | `serve` | the loop: line-delimited JSON in, one reply per request out. A notification — a message with no `id` — correctly gets no reply, an unparseable line is skipped rather than fatal, and a JSON-RPC batch is refused with a null-id error rather than dropped |
 | `handle` | one method, for a caller that owns its own transport |
-| `tool_schemas` | the seven tool schemas, hand-written and deliberately terse |
+| `tool_schemas` | the seven tool schemas, hand-written and deliberately terse. `trs80_file` also carries an `outputSchema`, and is the only tool that answers with `structuredContent` |
 | `PROTOCOL_VERSION` | `2025-06-18`, the revision preferred |
 | `SUPPORTED_VERSIONS` | `2025-06-18` and `2024-11-05`. `initialize` answers with whichever the client asked for if it is one of these, and with `PROTOCOL_VERSION` otherwise |
 

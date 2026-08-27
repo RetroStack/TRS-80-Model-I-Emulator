@@ -19,6 +19,18 @@
 //! path is canonicalised — through its parent, for a file being created — and checked
 //! against the root again afterwards. Both halves are needed. The first produces the
 //! error a caller can act on; the second is the one that actually holds.
+//!
+//! Canonicalising through the parent has a gap of its own, which is why a link that does
+//! not resolve is refused outright: see [`Root::resolve`].
+//!
+//! # What this does not stop
+//!
+//! A **hard link** inside the root to a file outside it. `canonicalize` cannot see
+//! through one — there is no link to follow, only a second name for the same inode — so
+//! the resolved path is genuinely inside the root and the check passes. Closing that
+//! would mean comparing device and inode numbers against the root's subtree on every
+//! write, which is a different and much heavier design. It is recorded here rather than
+//! left for someone to discover.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -79,6 +91,17 @@ impl Root {
         let (probe, tail) = if joined.exists() {
             (joined.clone(), None)
         } else {
+            // `exists()` follows symlinks, so a link whose target does not exist reports
+            // false and lands here — where only the *parent* is canonicalised and the
+            // link's own name is put back unresolved. `fs::write` then follows it, and
+            // the bytes leave the root while the caller is told they landed inside it.
+            //
+            // A link that does resolve is not this case: it takes the branch above and
+            // `canonicalize` follows it, so a link pointing out is caught and one
+            // pointing to a real file inside the root keeps working.
+            if std::fs::symlink_metadata(&joined).is_ok() {
+                return Err(RootError::Escapes);
+            }
             let parent = joined.parent().ok_or(RootError::Escapes)?;
             let name = joined.file_name().ok_or(RootError::Escapes)?;
             (parent.to_path_buf(), Some(name.to_os_string()))
@@ -162,6 +185,47 @@ mod tests {
             "a linked directory is the same hazard one level up"
         );
         let _ = std::fs::remove_file(outside);
+    }
+
+    /// The gap the test above does not reach. That one writes the target file first, so
+    /// `exists()` is true and `canonicalize` does the work. A link whose target does not
+    /// exist yet reports `exists() == false`, and the create-a-new-file branch used to
+    /// canonicalise only the parent and hand back the link's own name unresolved — so
+    /// the write followed it out of the root while reporting a path inside it.
+    #[test]
+    #[cfg(unix)]
+    fn a_dangling_symlink_is_refused() {
+        let (g, r) = sandbox();
+        let outside = g.path().parent().unwrap().join("not-yet.txt");
+        let _ = std::fs::remove_file(&outside);
+        std::os::unix::fs::symlink(&outside, g.path().join("innocent.txt")).unwrap();
+
+        assert_eq!(
+            r.resolve(Path::new("innocent.txt")),
+            Err(RootError::Escapes),
+            "a link to a file that does not exist yet still points out of the root"
+        );
+        assert!(!outside.exists(), "and nothing was created through it");
+    }
+
+    /// The other half of the same rule: refusing every symlink would be simpler and
+    /// would break a reasonable arrangement, so a link that resolves inside the root
+    /// must keep working.
+    #[test]
+    #[cfg(unix)]
+    fn a_symlink_that_stays_inside_the_root_still_resolves() {
+        let (g, r) = sandbox();
+        std::fs::write(g.path().join("sub").join("real.bin"), b"x").unwrap();
+        std::os::unix::fs::symlink(
+            g.path().join("sub").join("real.bin"),
+            g.path().join("latest.bin"),
+        )
+        .unwrap();
+        assert_eq!(
+            r.resolve(Path::new("latest.bin")).unwrap(),
+            g.real().join("sub").join("real.bin"),
+            "a link inside the root resolves to what it points at"
+        );
     }
 
     #[test]

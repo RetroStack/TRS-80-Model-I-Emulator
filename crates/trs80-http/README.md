@@ -42,20 +42,38 @@ surface returns more than prose. A failed call is `{"error": …}` with HTTP 200
 the call reached the machine and the machine had something to say about it. Every
 response carries `Cache-Control: no-store`.
 
-There is no authentication: the endpoint trusts whoever can reach the socket, and a tool
-call can read and write any path the process can, so `serve` binds `127.0.0.1:8080` by
-default and `--bind` to another address exposes the machine to that network. A browser
-page from another origin is refused — `POST /tool` rejects a request whose `Origin` is not
-this server's own host — and no CORS header is sent, so a cross-site page cannot read a
-reply either. The bundled page is same-origin and needs neither.
+`serve` binds `127.0.0.1:8080` by default, where every route is open. Bind anywhere else
+and all four — the page, both screen endpoints, and `POST /tool` — require this run's
+token, minted from the operating system's randomness at startup and printed in the URL the
+banner shows. The token travels in an `X-TRS80-Token` header or a `token=` query
+parameter, and the query form is a necessity rather than a convenience: an `<img>` tag
+cannot send a header, so a header-only gate would refuse the page its own frames.
 
-The page itself is 45 dependency-free lines: an `<img>` re-fetching `/screen.png` five
+Loopback is established from the `Host` header, not from comparing `Host` against
+`Origin`, because that comparison proves nothing — DNS rebinding puts a page from
+`attacker.example` on this socket while the browser still sends `Host: attacker.example`
+and an `Origin` that matches it. The `Origin` check still runs on top of the token, to
+stop another page on the same host from posting here, and no CORS header is sent, so a
+cross-site page cannot read a reply either.
+
+A tool call is confined to one directory — the working directory by default, `--file-root`
+to move it. See `Root` in `trs80-agent` for what that check does, and for the one escape
+it cannot see.
+
+The page itself is 86 dependency-free lines: an `<img>` re-fetching `/screen.png` five
 times a second with `image-rendering: pixelated`, in a box that squeezes the 384x192
 raster back to the display's real 2:1 pixel aspect, over a footer that polls
-`trs80_state` and shows the status header.
+`trs80_state` and shows the status header. The footer is two elements — the header line,
+which changes too fast to announce, and an undrawn `role="status"` region that speaks only
+when the connection state flips.
 
-Connections get a 30-second read timeout, and a `Content-Length` over 1 MiB is refused
-with 413 before anything is allocated — the length is a claim, not a fact.
+Connections get a 30-second read timeout. At most 100 header lines are read, each capped
+at 8 KiB, so a peer that opens a line and never ends it cannot grow a `String` until the
+allocator aborts the process. A `Content-Length` over 1 MiB is refused with 413 before
+anything is allocated and before the access check — the length is a claim, not a fact, and
+a check that had to drain the claim in order to answer would be the worse of the two
+problems. A refusal that *is* preceded by a bounded drain gets one, because closing a
+socket with unread data sends RST and an RST discards the explanation being sent.
 
 ## How it is checked
 
@@ -63,9 +81,14 @@ with 413 before anything is allocated — the length is a claim, not a fact.
 cargo test -p trs80-http --release
 ```
 
-One inline test binds port 0, then checks that `/` really is a page, that `/screen.png`
-really returns PNG bytes with the right content type, that an unknown path is a 404, and
-that a `POST /tool` boot call comes back with `MEM SIZE` in it.
+Three inline tests, each binding port 0. The first checks that `/` really is a page and
+carries no unsubstituted token, that `/screen.png` returns PNG bytes with the right
+content type — with a query string on it, since that is how the page asks — that an
+unknown path is a 404, and that a `POST /tool` boot call comes back with `MEM SIZE` in it.
+The second empties a server's token — the state a failed randomness source leaves — and
+checks that a foreign `Host` is refused whether it presents no token or a wrong one, while
+loopback still passes. The third checks that loopback is recognised as `127.0.0.1`, as
+`localhost` in any case, and as a bracketed `[::1]`, with a port and without.
 
 ## Where it sits
 

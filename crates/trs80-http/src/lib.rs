@@ -317,8 +317,10 @@ fn query_token(query: &str) -> String {
 
 /// Reply to a request that is being turned away.
 ///
-/// Same bytes as [`reply`], named separately so the drain-before-refuse rule has one
-/// place to live and a later route cannot forget it.
+/// Same bytes as [`reply`], named separately so a refusal reads as one at the call site.
+/// It does not drain: the two callers do that themselves, because only they know how
+/// much body the request claimed and whether it is safe to read — the 413 gate runs
+/// first precisely so that an unbounded claim is refused without being read at all.
 fn refuse(stream: &mut TcpStream, status: u16, body: &[u8]) -> std::io::Result<()> {
     reply(stream, status, "text/plain", body)
 }

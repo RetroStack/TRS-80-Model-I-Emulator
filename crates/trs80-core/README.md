@@ -91,9 +91,6 @@ working machine with no file path to get wrong. The library alone compiles witho
 (CI checks that), but this crate's tests, examples and doctests do not, and neither does
 `trs80-cli`.
 
-`std` — one thing only: `impl std::error::Error for ConfigError`. Nothing in the
-workspace turns it on.
-
 ## Where it sits
 
 Depends on `trs80-z80` (with `serde`, so the CPU can be snapshotted) and `serde`.

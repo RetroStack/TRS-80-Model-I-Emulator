@@ -59,12 +59,61 @@ no_such_asset() {
 }
 
 if command -v curl >/dev/null 2>&1; then
-    curl -fSL --progress-bar "$URL" -o "$TMP/trs80.tar.gz" || no_such_asset
+    FETCH="curl"
 elif command -v wget >/dev/null 2>&1; then
-    wget -q --show-progress -O "$TMP/trs80.tar.gz" "$URL" || no_such_asset
+    FETCH="wget"
 else
     echo "install-binary.sh: neither curl nor wget is available." >&2
     exit 1
+fi
+
+# $1 url, $2 destination. Returns non-zero rather than exiting, because one caller
+# treats a missing file as fatal and the other does not.
+fetch() {
+    if [ "$FETCH" = "curl" ]; then
+        curl -fSL --progress-bar "$1" -o "$2"
+    else
+        wget -q --show-progress -O "$2" "$1"
+    fi
+}
+
+fetch "$URL" "$TMP/trs80.tar.gz" || no_such_asset
+
+# Check the archive against the release's own SHA256SUMS before unpacking it. HTTPS
+# already authenticates the transfer, so this is not about the network: it is about
+# the asset itself, which is a separate thing that can be replaced after the fact.
+#
+# A release published before this file existed has none, and installing from one is
+# still allowed — with a warning that says exactly what was not checked. A *present*
+# file that disagrees is fatal, and so is one that does not mention this archive at
+# all, since that is what a swapped-in name looks like.
+if command -v sha256sum >/dev/null 2>&1; then
+    sha256_of() { sha256sum "$1" | cut -d' ' -f1; }
+elif command -v shasum >/dev/null 2>&1; then
+    sha256_of() { shasum -a 256 "$1" | cut -d' ' -f1; }
+else
+    sha256_of() { echo ""; }
+fi
+
+SUMS_URL="${URL%/*}/SHA256SUMS"
+if ! fetch "$SUMS_URL" "$TMP/SHA256SUMS" 2>/dev/null; then
+    echo "Warning: this release publishes no SHA256SUMS; the download was not verified." >&2
+elif [ -z "$(sha256_of "$TMP/trs80.tar.gz")" ]; then
+    echo "Warning: no sha256sum or shasum on this system; the download was not verified." >&2
+else
+    WANT=$(grep " trs80-$TARGET\.tar\.gz\$" "$TMP/SHA256SUMS" | cut -d' ' -f1)
+    GOT=$(sha256_of "$TMP/trs80.tar.gz")
+    if [ -z "$WANT" ]; then
+        echo "install-binary.sh: SHA256SUMS does not list trs80-$TARGET.tar.gz." >&2
+        exit 1
+    fi
+    if [ "$WANT" != "$GOT" ]; then
+        echo "install-binary.sh: checksum mismatch — refusing to install." >&2
+        echo "  expected $WANT" >&2
+        echo "  got      $GOT" >&2
+        exit 1
+    fi
+    echo "Checksum OK"
 fi
 
 tar -xzf "$TMP/trs80.tar.gz" -C "$TMP"

@@ -40,6 +40,40 @@ try {
     Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
     $ProgressPreference = $prior
 
+    # Check the archive against the release's own SHA256SUMS before unpacking it, for
+    # the reasons the shell script gives at the same point. A release published before
+    # that file existed has none, and installing from one is still allowed with a
+    # warning; a file that is present and disagrees is fatal.
+    $sumsUrl = ($url -replace '/[^/]+$', '/SHA256SUMS')
+    $sums = Join-Path $tmp 'SHA256SUMS'
+    $haveSums = $true
+    $ProgressPreference = 'SilentlyContinue'
+    try {
+        Invoke-WebRequest -Uri $sumsUrl -OutFile $sums -UseBasicParsing
+    } catch {
+        $haveSums = $false
+        Write-Warning 'This release publishes no SHA256SUMS; the download was not verified.'
+    }
+    $ProgressPreference = $prior
+    if ($haveSums) {
+        # Each line is "<hex>  <name>". Split on whitespace and match the name exactly
+        # rather than with a regex, so nothing in the target string needs escaping.
+        $asset = "trs80-$target.zip"
+        $want = $null
+        foreach ($line in Get-Content $sums) {
+            $parts = $line -split '\s+' | Where-Object { $_ -ne '' }
+            if ($parts.Count -ge 2 -and $parts[-1] -eq $asset) { $want = $parts[0]; break }
+        }
+        if (-not $want) { throw "SHA256SUMS does not list $asset." }
+        # sha256sum writes lowercase and Get-FileHash returns uppercase, so both sides
+        # are folded rather than trusting -ne to be the case-insensitive operator.
+        $got = (Get-FileHash -Path $zip -Algorithm SHA256).Hash
+        if ($want.ToLowerInvariant() -ne $got.ToLowerInvariant()) {
+            throw "Checksum mismatch - refusing to install.`n  expected $want`n  got      $got"
+        }
+        Write-Host 'Checksum OK'
+    }
+
     Expand-Archive -Path $zip -DestinationPath $tmp -Force
     $bin = Get-ChildItem -Path $tmp -Filter 'trs80.exe' -Recurse | Select-Object -First 1
     if (-not $bin) { throw 'No trs80.exe in the archive.' }

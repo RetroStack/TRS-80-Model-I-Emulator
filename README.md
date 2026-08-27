@@ -31,7 +31,8 @@ $ cargo run --release -p trs80-cli -- run --type '10 FOR I=1 TO 5\n' \
 ## Getting it
 
 **A binary, no Rust needed** — `scripts/install-binary.sh` on macOS and Linux,
-`scripts/install-binary.ps1` on Windows. Both fetch the right release asset into `bin/`.
+`scripts/install-binary.ps1` on Windows. Both fetch the right release asset into `bin/`,
+and check it against the release's `SHA256SUMS` before unpacking it.
 
 **With Claude** — [RetroStack/TRS-80-Model-I-Claude](https://github.com/RetroStack/TRS-80-Model-I-Claude)
 wraps this emulator so Claude can drive a Model I, and installs the right binary for your

@@ -75,7 +75,7 @@ const STEP_MS: [u64; 4] = [6, 6, 10, 20];
 const SETTLE_MS: u64 = 15;
 
 const fn ms(n: u64) -> u64 {
-    crate::CPU_HZ as u64 * n / 1000
+    crate::CPU_HZ * n / 1000
 }
 
 /// Which chip is answering.

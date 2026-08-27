@@ -131,7 +131,7 @@ impl Serial {
     /// Cycles one bit takes at a divisor's rate.
     fn bit_cycles(divisor: u8) -> u64 {
         let baud = BAUD[(divisor & 0x0F) as usize] as u64;
-        crate::CPU_HZ as u64 / baud
+        crate::CPU_HZ / baud
     }
 
     /// Bits on the wire for one character, from the frame format.
@@ -357,7 +357,7 @@ mod tests {
 
         s.write(0xEB, b'A', 0);
         assert_eq!(s.read(0xEA, 0) & status::TX_BUFFER_EMPTY, 0, "busy");
-        let one_char = crate::CPU_HZ as u64 / 9600 * 10;
+        let one_char = crate::CPU_HZ / 9600 * 10;
         assert_eq!(
             s.read(0xEA, one_char - 1) & status::TX_BUFFER_EMPTY,
             0,
@@ -373,7 +373,7 @@ mod tests {
         let mut s = card();
         s.receive(b'Z', 0);
         assert_eq!(s.read(0xEA, 0) & status::DATA_RECEIVED, 0, "not yet");
-        let one_char = crate::CPU_HZ as u64 / 9600 * 10;
+        let one_char = crate::CPU_HZ / 9600 * 10;
         assert!(s.read(0xEA, one_char) & status::DATA_RECEIVED != 0);
         assert_eq!(s.read(0xEB, one_char), b'Z');
         assert_eq!(
@@ -389,7 +389,7 @@ mod tests {
         let mut s = card();
         s.receive(b'1', 0);
         s.receive(b'2', 0);
-        let two = crate::CPU_HZ as u64 / 9600 * 20;
+        let two = crate::CPU_HZ / 9600 * 20;
         let st = s.read(0xEA, two);
         assert!(st & status::OVERRUN != 0);
         assert_eq!(s.read(0xEB, two), b'2', "the newer byte is the one held");
@@ -402,7 +402,7 @@ mod tests {
         s.write(0xE9, 0x0E, 0); // receive 9600, transmit 50
         assert_eq!(s.baud(), (9600, 50));
         s.write(0xEB, b'x', 0);
-        let slow = crate::CPU_HZ as u64 / 50 * 10;
+        let slow = crate::CPU_HZ / 50 * 10;
         assert_eq!(s.read(0xEA, slow - 2) & status::TX_BUFFER_EMPTY, 0);
         assert!(s.read(0xEA, slow) & status::TX_BUFFER_EMPTY != 0);
     }
@@ -420,7 +420,7 @@ mod tests {
     fn peeking_does_not_take_the_received_byte() {
         let mut s = card();
         s.receive(b'Q', 0);
-        let one_char = crate::CPU_HZ as u64 / 9600 * 10;
+        let one_char = crate::CPU_HZ / 9600 * 10;
         assert_eq!(s.peek(0xEB, one_char), b'Q');
         assert_eq!(s.peek(0xEB, one_char), b'Q');
         assert_eq!(s.read(0xEB, one_char), b'Q');

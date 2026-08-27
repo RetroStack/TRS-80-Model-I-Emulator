@@ -13,7 +13,7 @@
 #[test]
 fn the_two_crates_agree_about_the_machine() {
     assert_eq!(
-        trs80_core::CPU_HZ as u64,
+        trs80_core::CPU_HZ,
         trs80_tape::CPU_HZ,
         "the Z80A clock differs between trs80-core and trs80-tape"
     );

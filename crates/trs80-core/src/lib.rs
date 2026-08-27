@@ -70,14 +70,14 @@ pub use video::{
 /// ratio: if "4x speed" were implemented by changing this, the real-time clock
 /// divisor and the cassette bit cell would move with it, and a tape saved at 4x would
 /// be unreadable at 1x.
-pub const CPU_HZ: u32 = 1_774_080;
+pub const CPU_HZ: u64 = 1_774_080;
 
 /// T-states per video frame at 60 Hz. Divides exactly.
-pub const CYCLES_PER_FRAME: u64 = CPU_HZ as u64 / 60; // 29,568
+pub const CYCLES_PER_FRAME: u64 = CPU_HZ / 60; // 29,568
 
 /// T-states between real-time clock heartbeats. The Expansion Interface's crystal
 /// clock ticks at 40 Hz (every 25 ms), and this divides exactly too.
-pub const CYCLES_PER_RTC_TICK: u64 = CPU_HZ as u64 / 40; // 44,352
+pub const CYCLES_PER_RTC_TICK: u64 = CPU_HZ / 40; // 44,352
 
 /// How long the Expansion Interface's drive motors run after a write to `37E0`.
 ///
@@ -86,7 +86,7 @@ pub const CYCLES_PER_RTC_TICK: u64 = CPU_HZ as u64 / 40; // 44,352
 /// assume. It matters because the ROM's disk boot has to finish a restore and a sector
 /// read inside one pulse: `CALL 0060h` spins for about 0.96 s and a 40-track restore at
 /// the ROM's 20 ms step rate takes 0.80 s, so the margin is real but not generous.
-pub const CYCLES_PER_MOTOR_ONESHOT: u64 = CPU_HZ as u64 * 297 / 100; // 5,269,017
+pub const CYCLES_PER_MOTOR_ONESHOT: u64 = CPU_HZ * 297 / 100; // 5,269,017
 
 /// Serialisation helper for the fixed-size video RAM array.
 ///

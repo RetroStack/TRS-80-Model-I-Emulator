@@ -639,7 +639,7 @@ mod tests {
         let s = session(Speed::AUTHENTIC);
         let start = Instant::now();
         // A quarter second of emulated time, paced, should take about that long.
-        s.run(RunRequest::for_cycles(trs80_core::CPU_HZ as u64 / 4).paced())
+        s.run(RunRequest::for_cycles(trs80_core::CPU_HZ / 4).paced())
             .unwrap();
         let elapsed = start.elapsed();
         assert!(
@@ -654,8 +654,7 @@ mod tests {
         let s = session(Speed::AUTHENTIC);
         let start = Instant::now();
         // One whole emulated second, but paced as turbo.
-        s.run(RunRequest::for_cycles(trs80_core::CPU_HZ as u64))
-            .unwrap();
+        s.run(RunRequest::for_cycles(trs80_core::CPU_HZ)).unwrap();
         assert!(
             start.elapsed() < Duration::from_millis(300),
             "turbo took {:?}",
@@ -686,7 +685,7 @@ mod tests {
         let bg = s.clone();
         // Two seconds of paced emulated time on another thread.
         let handle = std::thread::spawn(move || {
-            bg.run(RunRequest::for_cycles(trs80_core::CPU_HZ as u64 * 2).paced())
+            bg.run(RunRequest::for_cycles(trs80_core::CPU_HZ * 2).paced())
         });
         std::thread::sleep(Duration::from_millis(50));
 

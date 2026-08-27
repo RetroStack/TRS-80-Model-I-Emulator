@@ -7,12 +7,12 @@ use trs80_disk::{DiskImage, Track};
 
 /// T-states in one revolution. Every Model I drive turns at 300 RPM, so a revolution is
 /// a fifth of a second: `1_774_080 / 5`.
-pub const CYCLES_PER_REVOLUTION: u64 = crate::CPU_HZ as u64 / 5;
+pub const CYCLES_PER_REVOLUTION: u64 = crate::CPU_HZ / 5;
 
 /// How long the index hole stays over the sensor. Real drives give 1.5 to 5 ms; this is
 /// the middle of that, and nothing observable depends on the exact figure — only that
 /// the pulse is short next to a revolution and that software polling for it sees it.
-pub const INDEX_PULSE_CYCLES: u64 = crate::CPU_HZ as u64 * 3 / 1000;
+pub const INDEX_PULSE_CYCLES: u64 = crate::CPU_HZ * 3 / 1000;
 
 /// How long one byte takes to pass the head.
 ///
@@ -20,8 +20,8 @@ pub const INDEX_PULSE_CYCLES: u64 = crate::CPU_HZ as u64 * 3 / 1000;
 /// the rate. In T-states that is 113 and 56 — small next to the run loop's 29,568-cycle
 /// slice, which is why the data request is answered by arithmetic on the cycle counter
 /// rather than by scheduling something.
-pub const CYCLES_PER_BYTE_FM: u64 = crate::CPU_HZ as u64 * 64 / 1_000_000;
-pub const CYCLES_PER_BYTE_MFM: u64 = crate::CPU_HZ as u64 * 32 / 1_000_000;
+pub const CYCLES_PER_BYTE_FM: u64 = crate::CPU_HZ * 64 / 1_000_000;
+pub const CYCLES_PER_BYTE_MFM: u64 = crate::CPU_HZ * 32 / 1_000_000;
 
 /// How a drive is fitted.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -346,7 +346,7 @@ mod tests {
     #[test]
     fn a_revolution_is_a_fifth_of_a_second() {
         assert_eq!(CYCLES_PER_REVOLUTION, 354_816);
-        let ms = CYCLES_PER_REVOLUTION * 1000 / crate::CPU_HZ as u64;
+        let ms = CYCLES_PER_REVOLUTION * 1000 / crate::CPU_HZ;
         assert_eq!(ms, 200, "300 RPM is 200 ms a turn");
     }
 
@@ -359,7 +359,7 @@ mod tests {
         assert_eq!(CYCLES_PER_BYTE_FM, 113);
         assert_eq!(CYCLES_PER_BYTE_MFM, 56);
         // A 256-byte sector: 16.4 ms in FM, 8.2 in MFM, against 200 ms a revolution.
-        let sector_us = CYCLES_PER_BYTE_FM * 256 * 1_000_000 / crate::CPU_HZ as u64;
+        let sector_us = CYCLES_PER_BYTE_FM * 256 * 1_000_000 / crate::CPU_HZ;
         assert_eq!(sector_us, 16_305);
         // Ten sectors of data occupy well under a revolution, leaving room for gaps.
         const { assert!(CYCLES_PER_BYTE_FM * 256 * 10 < CYCLES_PER_REVOLUTION * 6) };

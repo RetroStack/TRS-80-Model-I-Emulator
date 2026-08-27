@@ -869,7 +869,7 @@ mod tests {
             assert_eq!(Machine::ms_to_cycles(ms), max, "{ms}");
         }
         // A deadline built from the clamp still fits, from anywhere in a session.
-        assert!(u64::MAX - max > CPU_HZ as u64 * 60 * 60 * 24);
+        assert!(u64::MAX - max > CPU_HZ * 60 * 60 * 24);
 
         // Negative is nothing; NaN is not a duration, so it becomes the maximum
         // rather than silently meaning "do not run".
@@ -877,6 +877,6 @@ mod tests {
         assert_eq!(Machine::ms_to_cycles(f64::NAN), max);
 
         // Ordinary values are untouched.
-        assert_eq!(Machine::ms_to_cycles(1000.0), CPU_HZ as u64);
+        assert_eq!(Machine::ms_to_cycles(1000.0), CPU_HZ);
     }
 }

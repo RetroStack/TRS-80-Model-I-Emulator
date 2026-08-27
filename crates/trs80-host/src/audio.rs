@@ -126,8 +126,8 @@ impl AudioBridge {
     }
 
     fn next_sample_len(&mut self) {
-        let whole = CPU_HZ as u64 / self.den;
-        let rem = CPU_HZ as u64 % self.den;
+        let whole = CPU_HZ / self.den;
+        let rem = CPU_HZ % self.den;
         self.err += rem;
         if self.err >= self.den {
             self.err -= self.den;
@@ -265,8 +265,8 @@ mod tests {
     fn a_transition_mid_sample_yields_the_mean_of_both_levels() {
         let (mut b, out) = bridge(44_100);
         b.dc_y = 0.0;
-        let step = CPU_HZ as u64 / 44_100; // 40 cycles per sample
-                                           // Sit at rest, then switch to level 1 exactly halfway through sample 2.
+        let step = CPU_HZ / 44_100; // 40 cycles per sample
+                                    // Sit at rest, then switch to level 1 exactly halfway through sample 2.
         let half = step / 2;
         b.feed(
             &[CasEvent::Level {
@@ -296,7 +296,7 @@ mod tests {
     #[test]
     fn silence_at_rest_is_exactly_zero() {
         let (mut b, out) = bridge(44_100);
-        b.feed(&[], CPU_HZ as u64 / 100, Speed::Ratio(1.0));
+        b.feed(&[], CPU_HZ / 100, Speed::Ratio(1.0));
         let frames = &out.lock().unwrap().frames;
         assert!(!frames.is_empty());
         assert!(
@@ -309,7 +309,7 @@ mod tests {
     #[test]
     fn the_frame_rate_closes_over_a_second() {
         let (mut b, out) = bridge(44_100);
-        b.feed(&[], CPU_HZ as u64, Speed::Ratio(1.0));
+        b.feed(&[], CPU_HZ, Speed::Ratio(1.0));
         let n = out.lock().unwrap().frames.len();
         assert!(n.abs_diff(44_100) <= 2, "produced {n} frames");
     }
@@ -319,7 +319,7 @@ mod tests {
     #[test]
     fn a_faster_machine_produces_proportionally_fewer_frames() {
         let (mut b, out) = bridge(44_100);
-        b.feed(&[], CPU_HZ as u64, Speed::Ratio(4.0));
+        b.feed(&[], CPU_HZ, Speed::Ratio(4.0));
         let n = out.lock().unwrap().frames.len();
         assert!(n.abs_diff(11_025) <= 4, "produced {n} frames");
     }
@@ -328,7 +328,7 @@ mod tests {
     fn unthrottled_and_paused_produce_nothing() {
         for speed in [Speed::Unthrottled, Speed::Paused, Speed::Ratio(50.0)] {
             let (mut b, out) = bridge(44_100);
-            b.feed(&[], CPU_HZ as u64, speed);
+            b.feed(&[], CPU_HZ, speed);
             assert!(
                 out.lock().unwrap().frames.is_empty(),
                 "{speed:?} should be silent"
@@ -340,10 +340,10 @@ mod tests {
     fn muting_stops_output_without_losing_the_clock() {
         let (mut b, out) = bridge(44_100);
         b.muted = true;
-        b.feed(&[], CPU_HZ as u64, Speed::Ratio(1.0));
+        b.feed(&[], CPU_HZ, Speed::Ratio(1.0));
         assert!(out.lock().unwrap().frames.is_empty());
         b.muted = false;
-        b.feed(&[], CPU_HZ as u64 * 2, Speed::Ratio(1.0));
+        b.feed(&[], CPU_HZ * 2, Speed::Ratio(1.0));
         let n = out.lock().unwrap().frames.len();
         assert!(n.abs_diff(44_100) <= 2, "resumed cleanly: {n} frames");
     }
@@ -353,7 +353,7 @@ mod tests {
     fn a_square_wave_survives_at_its_own_frequency() {
         let (mut b, out) = bridge(44_100);
         let hz = 1000u64;
-        let half = CPU_HZ as u64 / (hz * 2);
+        let half = CPU_HZ / (hz * 2);
         let mut evs = Vec::new();
         let mut t = 0u64;
         for _ in 0..200 {
@@ -386,16 +386,16 @@ mod tests {
 
         // Queue running dry: produce slightly faster to refill it.
         let (mut lean, out_lean) = bridge_with(44_100, target / 2);
-        lean.feed(&[], CPU_HZ as u64, Speed::Ratio(1.0));
+        lean.feed(&[], CPU_HZ, Speed::Ratio(1.0));
         let dry = out_lean.lock().unwrap().frames.len();
 
         let (mut level, out_level) = bridge_with(44_100, target);
-        level.feed(&[], CPU_HZ as u64, Speed::Ratio(1.0));
+        level.feed(&[], CPU_HZ, Speed::Ratio(1.0));
         let balanced = out_level.lock().unwrap().frames.len();
 
         // Queue backing up: produce slightly slower to drain it.
         let (mut full, out_full) = bridge_with(44_100, target * 2);
-        full.feed(&[], CPU_HZ as u64, Speed::Ratio(1.0));
+        full.feed(&[], CPU_HZ, Speed::Ratio(1.0));
         let backed_up = out_full.lock().unwrap().frames.len();
 
         assert!(
@@ -409,7 +409,7 @@ mod tests {
     #[test]
     fn rewinding_the_clock_does_not_produce_a_burst() {
         let (mut b, out) = bridge(44_100);
-        b.feed(&[], CPU_HZ as u64, Speed::Ratio(1.0));
+        b.feed(&[], CPU_HZ, Speed::Ratio(1.0));
         let before = out.lock().unwrap().frames.len();
         // A snapshot restore puts the machine back at cycle 1000.
         b.feed(&[], 1_000, Speed::Ratio(1.0));

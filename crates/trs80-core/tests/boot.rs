@@ -197,7 +197,7 @@ fn the_real_time_clock_ticks_at_forty_hertz() {
     // which is what clears `Z26B`. Acknowledging with a write counts 1,723 instead of
     // 40, because it never clears anything and every sample sees the same request.
     let mut ticks = 0;
-    let end = m.cycles() + trs80_core::CPU_HZ as u64;
+    let end = m.cycles() + trs80_core::CPU_HZ;
     while m.cycles() < end {
         m.run_cycles(1000);
         if m.hw.irq_asserted() {
@@ -257,7 +257,7 @@ fn a_handler_that_reads_37e0_is_entered_forty_times_a_second() {
     }
 
     m.cpu.pc = 0x4400;
-    m.run_cycles(trs80_core::CPU_HZ as u64);
+    m.run_cycles(trs80_core::CPU_HZ);
 
     let count = u16::from_le_bytes([m.hw.peek(0x4320), m.hw.peek(0x4321)]);
     assert_eq!(

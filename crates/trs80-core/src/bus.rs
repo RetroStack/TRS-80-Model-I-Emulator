@@ -864,7 +864,7 @@ mod tests {
         // 0.45 x 200_000 x 33e-6 = 2.97 s. In T-states that is 5,269,017.6, and the
         // constant truncates, so the pulse is 2.96999 s rather than 2.97 exactly.
         assert_eq!(crate::CYCLES_PER_MOTOR_ONESHOT, 5_269_017);
-        let us = crate::CYCLES_PER_MOTOR_ONESHOT * 1_000_000 / crate::CPU_HZ as u64;
+        let us = crate::CYCLES_PER_MOTOR_ONESHOT * 1_000_000 / crate::CPU_HZ;
         assert_eq!(us, 2_969_999, "the pulse is 2.97 s to within a microsecond");
     }
 

@@ -255,7 +255,7 @@ mod tests {
     /// Send a byte and let the wire carry it.
     fn send(m: &mut Machine, b: u8, host: &mut SerialHost) {
         m.hw.io_write(0xEB, b);
-        m.run_cycles(trs80_core::CPU_HZ as u64 / 9600 * 12);
+        m.run_cycles(trs80_core::CPU_HZ / 9600 * 12);
         host.pump(m);
     }
 
@@ -297,7 +297,7 @@ mod tests {
             ..Default::default()
         };
         send(&mut m, b'H', &mut host);
-        m.run_cycles(trs80_core::CPU_HZ as u64 / 9600 * 12);
+        m.run_cycles(trs80_core::CPU_HZ / 9600 * 12);
         assert!(m.hw.io_read(0xEA) & status::DATA_RECEIVED != 0);
         assert_eq!(m.hw.io_read(0xEB), b'H');
         assert_eq!(host.transcript(), b"H");
@@ -308,7 +308,7 @@ mod tests {
         let mut m = machine();
         let mut host = SerialHost::default();
         send(&mut m, b'?', &mut host);
-        m.run_cycles(trs80_core::CPU_HZ as u64);
+        m.run_cycles(trs80_core::CPU_HZ);
         assert_eq!(m.hw.io_read(0xEA) & status::DATA_RECEIVED, 0);
         // But it is still on the record.
         assert_eq!(host.transcript(), b"?");

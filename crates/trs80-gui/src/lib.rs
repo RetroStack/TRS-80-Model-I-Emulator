@@ -164,7 +164,8 @@ impl App {
     /// Key state is posted as it happens rather than synthesised with the typing
     /// timings: a person really is holding the key down, and the ROM's debounce sees
     /// exactly that.
-    fn handle_input(&mut self, ctx: &egui::Context) {
+    fn handle_input(&mut self, ctx: &egui::Context, view: &MachineView) {
+        let lowercase = view.config.lowercase_mod;
         // egui hands every widget the same event queue, and a `TextEdit` reads a
         // filtered *copy* of it — so a focused text field does not stop the machine
         // from also receiving what is typed into it. Without this, entering an address
@@ -216,7 +217,11 @@ impl App {
                     egui::Event::Text(t) if self.key_mode == KeyMode::Symbolic => {
                         for ch in t.chars() {
                             if let Some((k, shift)) =
-                                trs80_core::keyboard::ascii_to_key(ch, self.pending.lowercase_mod)
+                                // The *running* machine's setting, not `pending`, which
+                                // is what the user has typed into the settings panel and
+                                // has not restarted into yet. Reading it here decoded
+                                // live keystrokes against a machine that does not exist.
+                                trs80_core::keyboard::ascii_to_key(ch, lowercase)
                             {
                                 posts.push((Key::Shift, shift));
                                 posts.push((k, true));
@@ -315,7 +320,11 @@ impl App {
         );
         ui.centered_and_justified(|ui| {
             if let Some(tex) = &self.texture {
-                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::click());
+                // `Sense::CLICK`, not `Sense::click()` — the latter is `CLICK |
+                // FOCUSABLE`, so Tab could park focus on the screen itself, after which
+                // `wants_keyboard_input()` reported true and the guard in `handle_input`
+                // silenced the machine with no widget on screen to show why.
+                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::CLICK);
                 ui.painter().rect_filled(rect, 2.0, Color32::BLACK);
                 ui.painter().image(
                     tex.id(),
@@ -546,11 +555,25 @@ impl eframe::App for App {
             self.status = None;
         }
         self.hotkeys(ctx);
-        self.handle_input(ctx);
+        self.handle_input(ctx, &view);
         self.refresh_texture(ctx, &view);
+
+        // Whether the keyboard reaches the machine or a widget. Nothing showed this, and
+        // the printed legend ("Esc = BREAK") is wrong while a field has focus, because
+        // egui consumes Escape to clear focus rather than passing it on. The cue that
+        // did exist — a focus ring on a small widget — can be scrolled out of the side
+        // panel or hidden behind the debugger window.
+        let typing_into_widget = ctx.wants_keyboard_input();
 
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.horizontal(|ui| {
+                if typing_into_widget {
+                    ui.colored_label(WARN, "⌨ panel")
+                        .on_hover_text("keystrokes go to the focused field; click the screen to type into the machine");
+                } else {
+                    ui.monospace("⌨ machine");
+                }
+                ui.separator();
                 ui.monospace(format!("{:.2} MHz", view.measured_mhz));
                 ui.separator();
                 ui.monospace(view.speed.label());

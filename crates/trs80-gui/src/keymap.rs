@@ -27,7 +27,9 @@ pub fn special(key: EKey) -> Option<Key> {
         EKey::Escape => Key::Break,
         EKey::Home => Key::Clear,
         EKey::Backspace => Key::Left,
-        EKey::Tab => Key::Right,
+        // Tab is deliberately absent. egui uses it for focus traversal, so mapping it
+        // here made one press both type a right-arrow *and* move focus off the machine.
+        // `ArrowRight` below already reaches `Key::Right`, so nothing is lost.
         EKey::ArrowUp => Key::Up,
         EKey::ArrowDown => Key::Down,
         EKey::ArrowLeft => Key::Left,

@@ -901,8 +901,11 @@ fn serve(args: ServeArgs) -> Result<()> {
         .with_context(|| format!("binding {}", args.bind))?;
     let addr = listener.local_addr()?;
     let keep = session.clone();
-    let server = trs80_http::Server::new(session, &args.machine.roms()?)
-        .context("character ROM must be 1024 bytes")?;
+    // The agent is built here, not inside the server, because this is where
+    // `--file-root` is known. The server used to build its own and reach the working
+    // directory instead — while the banner below printed the root the user asked for.
+    let server =
+        trs80_http::Server::with_agent(args.machine.agent(session, &args.machine.roms()?)?);
     // Off-loopback, the token is the only way in — and the server must not hand it out
     // itself, or the gate means nothing. So it is printed here, and the URL carries it:
     // the operator copies a link that works, rather than being told a header to set by

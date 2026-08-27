@@ -74,15 +74,24 @@ pub struct Server {
 }
 
 impl Server {
-    pub fn new(session: Session, roms: &Roms) -> Option<Self> {
+    /// A server over an agent the caller has already configured.
+    ///
+    /// The caller builds the agent because the caller is the only one that knows where
+    /// the file tool may reach. Building one here meant `trs80 serve` silently used the
+    /// working directory and ignored `--file-root` — the one front end that did.
+    pub fn with_agent(agent: Agent) -> Self {
         // One `Agent`, and everything goes through it. The two screen routes used to
         // rebuild the picture from a `Session` and a `CharGen` of their own, though the
         // agent already held both and produced identical bytes.
-        let agent = Agent::new(session, roms).ok()?;
-        Some(Server {
+        Server {
             agent: Arc::new(Mutex::new(agent)),
             token: mint_token(),
-        })
+        }
+    }
+
+    /// A server over the working directory, for a caller with no opinion.
+    pub fn new(session: Session, roms: &Roms) -> Result<Self, trs80_agent::ToolError> {
+        Ok(Server::with_agent(Agent::new(session, roms)?))
     }
 
     /// The token this run's page carries. A caller reaching the server by any name but

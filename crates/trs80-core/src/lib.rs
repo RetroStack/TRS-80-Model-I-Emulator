@@ -57,6 +57,7 @@ pub use machine::{
     StopSet,
 };
 pub use roms::{CharSet, RomSet, Roms};
+pub use serial::Serial;
 pub use trs80_disk::{Density, DiskImage};
 pub use trs80_z80::{disasm, Bus, Cpu};
 pub use video::{

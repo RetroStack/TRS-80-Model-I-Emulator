@@ -23,6 +23,7 @@ pub mod symbols;
 pub mod tools;
 
 pub use encode::PixelStyle;
+pub use root::{Root, RootError};
 pub use tools::{
     maximal_requests, Agent, Body, DebugReq, FileReq, KeyReq, MemReq, RegionSpec, Request,
     Response, RunReq, ScreenReq, StateReq, ToolError,

@@ -529,7 +529,7 @@ impl Pass {
         match syms.map.get_mut(&key) {
             Some(existing) if self.lenient => {
                 return Err(format!(
-                    "{name} is defined twice (first as {:#X})",
+                    "{name} is defined twice (first as {:#06X})",
                     existing.value
                 ));
             }

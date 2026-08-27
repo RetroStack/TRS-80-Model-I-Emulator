@@ -71,10 +71,7 @@ impl Agent {
                 format!("dropped {name:?}")
             }
             ("save", "snapshot") => {
-                let path = r
-                    .path
-                    .clone()
-                    .ok_or_else(|| bad("save snapshot needs a path"))?;
+                let path = super::request::need_path(&r, "save snapshot")?;
                 let bytes = self.session.with(|ctx| {
                     postcard::to_allocvec(&ctx.machine.snapshot()).map_err(|e| e.to_string())
                 });
@@ -82,10 +79,7 @@ impl Agent {
                 format!("wrote {}", path.display())
             }
             ("load", "snapshot") => {
-                let path = r
-                    .path
-                    .clone()
-                    .ok_or_else(|| bad("load snapshot needs a path"))?;
+                let path = super::request::need_path(&r, "load snapshot")?;
                 let bytes = std::fs::read(&path)?;
                 // Read the version before the body. It is the first field, so postcard
                 // can hand it over without decoding the rest — and a file from a newer
@@ -299,10 +293,7 @@ impl Agent {
                 }
             }
             ("load", "disk") => {
-                let path = r
-                    .path
-                    .clone()
-                    .ok_or_else(|| bad("load disk needs a path"))?;
+                let path = super::request::need_path(&r, "load disk")?;
                 let drive = check_drive(r.drive)?;
                 self.session
                     .with(move |ctx| {
@@ -325,10 +316,7 @@ impl Agent {
                 }
             }
             ("save", "disk") => {
-                let path = r
-                    .path
-                    .clone()
-                    .ok_or_else(|| bad("save disk needs a path"))?;
+                let path = super::request::need_path(&r, "save disk")?;
                 let drive = check_drive(r.drive)?;
                 // Unlike reading, where the container is always sniffed, writing goes by
                 // the extension — here the name is the instruction.
@@ -355,10 +343,7 @@ impl Agent {
                 }
             }
             ("load", "cas" | "wav" | "cpt" | "tape") => {
-                let path = r
-                    .path
-                    .clone()
-                    .ok_or_else(|| bad("load tape needs a path"))?;
+                let path = super::request::need_path(&r, "load tape")?;
                 let deck = check_deck(r.deck)?;
                 check_container(kind, &path)?;
                 self.session
@@ -378,10 +363,7 @@ impl Agent {
                 }
             }
             ("save", "cas" | "wav" | "cpt" | "tape") => {
-                let path = r
-                    .path
-                    .clone()
-                    .ok_or_else(|| bad("save tape needs a path"))?;
+                let path = super::request::need_path(&r, "save tape")?;
                 check_container(kind, &path)?;
                 let n = self
                     .session

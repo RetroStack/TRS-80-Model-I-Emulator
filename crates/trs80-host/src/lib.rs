@@ -38,7 +38,6 @@ pub use audio::{AudioBridge, AudioSink};
 pub use cassette::{Format as TapeFormat, TapeError, TapeHost};
 pub use disk::{DiskError, DiskHost, DriveState};
 pub use serial::{Endpoint, SerialError, SerialHost};
-pub use trs80_disk::Format as DiskFormat;
 
 pub use pacer::{Pacer, Speed};
 

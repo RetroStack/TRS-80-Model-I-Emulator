@@ -242,7 +242,7 @@ impl Agent {
         };
 
         let spec = r.region.clone().unwrap_or_default();
-        spec.validate().map_err(bad)?;
+        spec.validate()?;
         let region = spec.resolve(self.cursor());
         let mut stops = StopSet::new();
         if let Some(t) = &r.until_text {
@@ -708,7 +708,7 @@ impl Agent {
 
     fn screen(&mut self, r: ScreenReq) -> Result<Response, ToolError> {
         let spec = r.region.clone().unwrap_or_default();
-        spec.validate().map_err(bad)?;
+        spec.validate()?;
         let rect = spec.resolve(self.cursor());
         let note = format!("region={},{},{},{}", rect.col, rect.row, rect.w, rect.h);
 

@@ -75,13 +75,16 @@ impl RegionSpec {
     /// which is the right behaviour once a region has been accepted but the wrong
     /// answer to give a caller who asked for something else — they get a screenful of
     /// text and no indication that the region they named was ignored.
-    pub fn validate(&self) -> Result<(), String> {
+    /// `ToolError`, like the fifty-eight other refusals in this crate. It was the lone
+    /// `Result<_, String>`, and both call sites papered over that with `.map_err(bad)?`
+    /// — while `parse_reg` in this same file already returns a `ToolError`.
+    pub fn validate(&self) -> Result<(), ToolError> {
         match self {
             RegionSpec::Named(n) if !Self::NAMES.contains(&n.to_ascii_lowercase().as_str()) => {
-                Err(format!(
-                    "unknown region {n:?}; use one of {} , [col,row,w,h], or {{\"px\":[…]}}",
+                Err(bad(format!(
+                    "unknown region {n:?}; use one of {}, [col,row,w,h], or {{\"px\":[…]}}",
                     Self::NAMES.join(", ")
-                ))
+                )))
             }
             _ => Ok(()),
         }
@@ -451,6 +454,17 @@ pub(super) fn check_drive(drive: Option<usize>) -> Result<usize, ToolError> {
             "drive {other} does not exist; the cable carries four, 0 to 3"
         ))),
     }
+}
+
+/// The path a file request names, or a message saying which request wanted one.
+///
+/// Six arms of the file dispatcher opened with the same four lines and the same
+/// `"{what} needs a path"` wording; this is those, once, beside the other request-field
+/// validators.
+pub(super) fn need_path(r: &FileReq, what: &str) -> Result<std::path::PathBuf, ToolError> {
+    r.path
+        .clone()
+        .ok_or_else(|| bad(format!("{what} needs a path")))
 }
 
 pub(super) fn check_deck(deck: Option<usize>) -> Result<usize, ToolError> {

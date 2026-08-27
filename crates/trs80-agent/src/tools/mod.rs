@@ -282,8 +282,17 @@ impl Agent {
             stops = stops.with(Stop::Watchpoint);
         }
 
+        // Both, not either. `timeout_ms` is documented as "always applied", and `.or()`
+        // discarded it whenever `ms` was given — so `{"ms":3000,"timeout_ms":100}` ran
+        // for 3000. `call` used the opposite precedence for the same pair, so the same
+        // request meant two different things depending on an unrelated field.
         // A run with no explicit budget still gets one: nothing may wedge the thread.
-        let ms = r.ms.or(r.timeout_ms).unwrap_or(10_000.0);
+        let ms = match (r.ms, r.timeout_ms) {
+            (Some(a), Some(b)) => a.min(b),
+            (Some(a), None) | (None, Some(a)) => a,
+            (None, None) => 10_000.0,
+        };
+        let cut_short = r.ms.is_some_and(|want| ms < want);
         let mut req = RunRequest::until(stops, Machine::ms_to_cycles(ms));
         if r.watch {
             req.pace = Pace::AsConfigured;
@@ -310,6 +319,9 @@ impl Agent {
         let mut note = match &outcome.reason {
             // A deadline is the expected end of a run that asked for `ms`, and of a
             // started program: one that is still running is the success case.
+            // ...unless `timeout_ms` was the tighter of the two, in which case the run
+            // did not finish what it was asked to do and saying nothing reads as success.
+            StopReason::Deadline if cut_short => "timeout".into(),
             StopReason::Deadline if r.ms.is_some() || start.is_some() => String::new(),
             StopReason::Deadline => "timeout".into(),
             StopReason::Condition(_) => "matched".into(),
@@ -376,10 +388,15 @@ impl Agent {
         let outcome = self.session.run_around(
             move |ctx| {
                 let m = &mut ctx.machine;
-                setup.lock().unwrap().0 = Some(m.cpu.clone());
                 if let Some(v) = sp {
                     m.cpu.sp = v;
                 }
+                // Saved after the override, not before. The teardown compares the SP the
+                // routine came back with against this one, so recording the machine's
+                // own SP while the routine ran on a caller-supplied one made every such
+                // call report an unbalanced stack — a bare RET at `sp:0x7F00` was
+                // reported as "SP is -191 from where it started".
+                setup.lock().unwrap().0 = Some(m.cpu.clone());
                 // Push the sentinel the routine's own RET will return to.
                 let sp = m.cpu.sp.wrapping_sub(2);
                 m.write_bytes(sp, &CALL_RETURN.to_le_bytes());
@@ -846,28 +863,37 @@ impl Agent {
 
         let mut out = String::new();
         if want("cpu") {
-            let s = self.session.with(|ctx| {
+            // The registers and the program counter come back from one mailbox turn.
+            // Asking for the PC separately took a second, and the machine runs between
+            // the two — so the symbol annotation regularly named a different routine
+            // than the PC printed directly above it.
+            let (s, pc) = self.session.with(|ctx| {
                 let c = &ctx.machine.cpu;
-                format!(
-                    "PC={:04X} SP={:04X} AF={:04X} BC={:04X} DE={:04X} HL={:04X} \
-                     IX={:04X} IY={:04X} I={:02X} R={:02X} IM={} IFF1={} halted={}",
+                (
+                    format!(
+                        "PC={:04X} SP={:04X} AF={:04X} BC={:04X} DE={:04X} HL={:04X} \
+                         IX={:04X} IY={:04X} I={:02X} R={:02X} IM={} IFF1={} halted={}",
+                        c.pc,
+                        c.sp,
+                        c.af(),
+                        c.bc(),
+                        c.de(),
+                        c.hl(),
+                        c.ix,
+                        c.iy,
+                        c.i,
+                        c.r,
+                        c.im,
+                        c.iff1 as u8,
+                        c.halted as u8
+                    ),
                     c.pc,
-                    c.sp,
-                    c.af(),
-                    c.bc(),
-                    c.de(),
-                    c.hl(),
-                    c.ix,
-                    c.iy,
-                    c.i,
-                    c.r,
-                    c.im,
-                    c.iff1 as u8,
-                    c.halted as u8
                 )
             });
             out.push_str(&s);
-            let pc = self.session.with(|ctx| ctx.machine.cpu.pc);
+            // The same PC the registers above were read with. Asking again took a
+            // second mailbox turn, and the machine runs between the two — so the
+            // annotation regularly named a different routine than the PC it sat under.
             if let Some((base, name, off)) = self.symbols.nearest(pc) {
                 if off < 0x200 {
                     out.push_str(&format!("\n  at {base:04X}+{off:X}  {name}"));
@@ -1206,25 +1232,47 @@ impl Agent {
             "over" => {
                 // Step one instruction, but if it is a CALL, run to the return
                 // address instead of descending into the subroutine.
-                let target = self.session.with(|ctx| {
+                // The step and the program counter it produced come back together. Two
+                // turns would let the machine run between them, and this reply is
+                // entirely about where the machine now is.
+                let (target, stepped_to) = self.session.with(|ctx| {
                     let pc = ctx.machine.cpu.pc;
                     let insn = trs80_core::disasm::disassemble(pc, |a| ctx.machine.peek(a));
                     if insn.text.starts_with("CALL") || insn.text.starts_with("RST") {
-                        Some(pc.wrapping_add(insn.len as u16))
+                        (Some(pc.wrapping_add(insn.len as u16)), pc)
                     } else {
                         ctx.machine.step();
-                        None
+                        (None, ctx.machine.cpu.pc)
                     }
                 });
                 match target {
                     Some(t) => {
-                        self.session.run(RunRequest::until(
+                        // The outcome was discarded, so a run that hit its deadline — or
+                        // a breakpoint sitting on the very PC being stepped from — still
+                        // reported "stepped over to", naming an address never reached.
+                        let out = self.session.run(RunRequest::until(
                             StopSet::new().with(Stop::Pc(t)),
                             Machine::ms_to_cycles(5_000.0),
                         ))?;
-                        format!("stepped over to {t:04X}")
+                        let now = self.session.with(|ctx| ctx.machine.cpu.pc);
+                        match out.reason {
+                            StopReason::Condition(_) => format!("stepped over to {t:04X}"),
+                            StopReason::Breakpoint(a) => {
+                                format!("did not step over {t:04X}: stopped at breakpoint {a:04X}")
+                            }
+                            other => format!(
+                                "did not step over {t:04X}: {} at PC={now:04X}",
+                                match other {
+                                    StopReason::Deadline => "ran out of time",
+                                    StopReason::Halted => "executed HALT",
+                                    _ => "stopped",
+                                }
+                            ),
+                        }
                     }
-                    None => "stepped".into(),
+                    // `step` reports the instruction it ran; this said only "stepped",
+                    // so a caller lost the PC on every non-CALL.
+                    None => format!("stepped to {stepped_to:04X}"),
                 }
             }
             "trace" => {

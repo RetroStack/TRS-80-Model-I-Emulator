@@ -1241,3 +1241,37 @@ fn a_running_program_is_not_reported_as_idle() {
         "a machine executing 10 GOTO 10 is not idle: {running}"
     );
 }
+
+/// `call` with an explicit `sp` must not invent an unbalanced stack.
+///
+/// The entry CPU was saved before the `sp` override was applied, so the teardown
+/// compared the SP the routine came back with against the machine's *old* one. A bare
+/// `RET` — the most balanced routine there is — was reported as off by whatever the
+/// caller had moved SP by. The warning is advertised in the guide as the tool's headline
+/// check, so a false one sends the reader hunting a bug that is not there.
+#[test]
+fn a_balanced_call_with_a_supplied_sp_reports_no_warning() {
+    let mut a = booted();
+    call(
+        &mut a,
+        Request::Trs80Mem(MemReq {
+            addr: "0x7D00".into(),
+            data: Some("C9".into()), // RET
+            ..Default::default()
+        }),
+    );
+    let out = call(
+        &mut a,
+        Request::Trs80Run(Box::new(RunReq {
+            call: Some("0x7D00".into()),
+            sp: Some("0x7F00".into()),
+            echo: Some("none".into()),
+            ..Default::default()
+        })),
+    );
+    assert!(out.contains("SP=7F00"), "the override did not take: {out}");
+    assert!(
+        !out.contains("unbalanced"),
+        "a bare RET is balanced, whatever SP it ran on: {out}"
+    );
+}

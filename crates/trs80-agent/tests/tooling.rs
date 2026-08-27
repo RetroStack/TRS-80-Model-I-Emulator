@@ -1176,10 +1176,21 @@ fn the_header_describes_the_machine_after_the_call_not_before() {
             ..Default::default()
         }),
     ));
+    // Against the abandoned timeline rather than against `at_save`, because these
+    // sessions run `Speed::Unthrottled` and the machine keeps going between mailbox
+    // turns: the snapshot is taken in one turn and the header read in the next, so
+    // `at_save` is always somewhat *later* than the moment the checkpoint holds, by a
+    // margin that grows with how loaded the machine is. Requiring the two to match
+    // within 100 ms passed on an idle box and failed 17 runs in 20 under a full
+    // `cargo test --workspace`, which is a property of the clock and not of the bug.
+    //
+    // The bug is unambiguous either way: a header taken from the published view quotes
+    // the timeline that was just thrown away, so `restored` would come back at roughly
+    // `after_run` instead of undoing the 3000 ms run.
     assert!(
-        (restored - at_save).abs() < 100.0,
+        after_run - restored > 2000.0,
         "the header still quotes the abandoned timeline: restored to {restored}ms, \
-         but the checkpoint was taken at {at_save}ms (the run reached {after_run}ms)"
+         with the run at {after_run}ms and the checkpoint taken around {at_save}ms"
     );
 }
 

@@ -67,6 +67,13 @@ instead of typing it, which removes about 65 ms of emulated debounce per charact
 `trs80_state what:["audio"]` answers what the machine *sounded* like in about thirty
 tokens of segmented tones, because an agent cannot listen to a waveform.
 
+The eleven selectors are `all`, `cpu`, `basic`, `screen`, `kbd`, `config`, `audio`,
+`tape`, `disk`, `serial` and `events`. The last two are the ones with no other way in:
+bytes the machine sends over `--serial tcp:…` have left the emulator, so `serial`
+reports the host's transcript of them, and `events` *drains* what the machine has
+reported since the previous call — printer output above all — which makes it a report
+on the interval rather than on the whole run.
+
 ## How it is checked
 
 ```sh
@@ -86,7 +93,7 @@ evidence, and it exercises the same path an agent takes.
 
 ## Where it sits
 
-Depends on `trs80-core`, `trs80-host` and all three codecs (`trs80-tape`,
+Depends on `trs80-core`, `trs80-host` and all four codecs (`trs80-tape`, `trs80-disk`,
 `trs80-basic`, `trs80-asm`), plus `serde`, `serde_json`, `png`, `postcard` and
 `thiserror`. Used by `trs80-mcp`, `trs80-http`, `trs80-gui` (the debugger panel) and
 `trs80-cli`.

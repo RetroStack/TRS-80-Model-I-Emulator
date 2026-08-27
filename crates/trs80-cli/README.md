@@ -54,9 +54,10 @@ breakout.cas — Cas, 2447 bytes on disk
 The machine flags are shared by every subcommand that boots one: `--preset`, `--ram`,
 `--ei`, `--lowercase`, `--speed`, `--rom`, `--rom-set`, `--charset`, `--charset-set`,
 `--charset-b`, `--charset-b-set`, `--chargen`, `--tape`, `--disk0` through `--disk3`,
-`--doubler`, `--serial`, `--serial-log` and `--audio`. Tape and program containers are
+`--doubler`, `--serial`, `--serial-log`, `--printer`, `--file-root` and `--audio`. Tape
+and program containers are
 chosen by extension throughout — `.bin`, `.cmd`, `.cas`, `.wav`, `.cpt` — and `--load`
-will assemble a `.asm`, tokenise a `.bas` or put a tape in deck 1 as appropriate. A disk
+will assemble a `.asm`, tokenise a `.bas` or put a tape in deck 0 as appropriate. A disk
 image is the exception: JV1, JV3 and DMK all travel as `.dsk`, so a disk being *read* is
 identified by its contents and only a disk being *written* goes by its name.
 
@@ -97,7 +98,7 @@ headers. Without them, `trs80 gui` and `trs80 mcp --gui` refuse with an explanat
 ## Where it sits
 
 The leaf. Nothing depends on it. It depends on `trs80-core`, `trs80-host`, `trs80-agent`,
-`trs80-mcp`, `trs80-http`, all three codecs, and optionally `trs80-gui` and `trs80-audio`,
+`trs80-mcp`, `trs80-http`, all four codecs, and optionally `trs80-gui` and `trs80-audio`,
 plus `clap` and `anyhow`.
 
 Part of [TRS-80 Model I](../../README.md).

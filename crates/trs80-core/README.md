@@ -93,7 +93,8 @@ working machine with no file path to get wrong. The library alone compiles witho
 
 ## Where it sits
 
-Depends on `trs80-z80` (with `serde`, so the CPU can be snapshotted) and `serde`.
+Depends on `trs80-z80` (with `serde`, so the CPU can be snapshotted), `trs80-disk` — the
+floppy controller reads tracks, and the track is that crate's type — and `serde`.
 `trs80-tape` is a dev-dependency only — the tape codecs are what turn captured port `FF`
 output back into bytes for the cassette tests, and the dependency does not run the other
 way. Everything above the machine uses this crate: `trs80-host`, `trs80-agent`,

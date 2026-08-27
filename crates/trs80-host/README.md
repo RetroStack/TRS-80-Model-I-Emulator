@@ -70,7 +70,7 @@ near-certainty is exactly what made relying on it a bad idea.
 
 ## Where it sits
 
-Depends on `trs80-core` and `trs80-tape`, plus `crossbeam-channel`, `arc-swap`,
+Depends on `trs80-core`, `trs80-tape` and `trs80-disk`, plus `crossbeam-channel`, `arc-swap`,
 `spin_sleep`, `serde` and `thiserror`. It deliberately links no platform library:
 `AudioSink` is defined here and implemented in `trs80-audio`, which is what keeps
 `cargo test --workspace` runnable on a machine with no sound card.

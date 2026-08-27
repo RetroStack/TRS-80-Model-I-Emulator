@@ -14,7 +14,6 @@ use trs80_core::{
     TextEncoding, TypingTiming,
 };
 
-/// The eight-option replacement ROM, so `--rom-set` needs no files.
 use trs80_host::{RunRequest, Session, Speed};
 
 mod asm;
@@ -106,7 +105,7 @@ struct MachineArgs {
     /// it. Capture runs regardless, so `trs80_state what:["audio"]` works either way.
     #[arg(long)]
     audio: bool,
-    /// Put a tape in deck 1. Container chosen by extension: .cas, .wav or .cpt.
+    /// Put a tape in deck 0. Container chosen by extension: .cas, .wav or .cpt.
     #[arg(long, value_name = "FILE")]
     tape: Option<PathBuf>,
     /// Put a disk in drive 0. Fits a floppy controller if the preset has none, and the
@@ -512,7 +511,7 @@ struct RunArgs {
     #[arg(long)]
     type_basic: Option<PathBuf>,
     /// Load a file into memory before running. `.asm` is assembled, `.bas` tokenised,
-    /// `.cas`/`.wav`/`.cpt` put in deck 1 for the machine to CLOAD itself.
+    /// `.cas`/`.wav`/`.cpt` put in deck 0 for the machine to CLOAD itself.
     #[arg(long, value_name = "FILE")]
     load: Option<PathBuf>,
     /// Call the machine-code routine at this address and report the registers.
@@ -540,7 +539,7 @@ struct GuiArgs {
     #[command(flatten)]
     machine: MachineArgs,
     /// Load a file into memory before the window opens. `.asm` is assembled,
-    /// `.bas` tokenised, `.cas`/`.wav`/`.cpt` put in deck 1 to be CLOADed. This
+    /// `.bas` tokenised, `.cas`/`.wav`/`.cpt` put in deck 0 to be CLOADed. This
     /// is the quick way to try a program: injecting it costs no emulated time,
     /// against the minute a tape takes to play in at 500 baud.
     #[arg(long, value_name = "FILE")]

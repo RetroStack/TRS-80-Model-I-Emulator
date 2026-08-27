@@ -192,6 +192,37 @@ skip the disk and reach BASIC.
 `trs80_mem` formats: `hex` (default), `rle` (collapses runs — use it for large
 reads of mostly-empty RAM), `b64`, `u16`, `text`, `disasm`.
 
+## The serial line and the printer
+
+Both are optional cards, and both report through `trs80_state` rather than by
+handing you a stream to read.
+
+`trs80_state what:["serial"]` says what the RS-232-C card is plugged into, the two
+baud rates (they are set independently, so they can differ), and how many bytes have
+gone each way:
+
+```
+serial loopback 50/50 baud, sent 0 byte(s), received 0 byte(s)
+```
+
+Without a card fitted it says so instead. The count is of a transcript the host keeps,
+which matters when the other end is a socket: bytes the machine sent over
+`--serial tcp:HOST:PORT` have left the emulator, and this is the only way to see what
+they were. The transcript is bounded, and says how many it dropped off the front.
+
+`trs80_state what:["events"]` drains everything the machine has reported since the last
+time you asked — `events none` when there is nothing. Printer output is the common case
+and comes back as one quoted string rather than as byte events:
+
+```
+printer "HELLO\r"
+```
+
+Draining is the point: ask twice and the second reply is empty, so this reports what
+happened *between* two calls rather than everything since boot. Without `--printer` the
+status port never reports ready and `LPRINT` hangs, which is what a real machine with
+nothing plugged in does.
+
 ## Getting unstuck
 
 - A program that will not stop: `{"tool":"trs80_key","keys":["BREAK"]}` (BASIC; for

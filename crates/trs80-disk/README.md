@@ -106,6 +106,8 @@ redistributable.
 
 A leaf. It knows nothing about the machine — no CPU, no bus, no timing — so
 [`trs80-core`](../trs80-core) depends on it and never the other way round. That is what
-lets the controller's tests build a track by hand and hold the chip to it.
+lets the controller's tests build a track by hand and hold the chip to it. `trs80-host`,
+`trs80-agent` and `trs80-cli` depend on it too, for the containers rather than the
+tracks: reading a `.dsk` off disk and writing one back is their side of the line.
 
 Part of [TRS-80 Model I](../../README.md).

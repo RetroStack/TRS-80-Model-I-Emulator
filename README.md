@@ -60,7 +60,7 @@ container wants. macOS and Windows need no system packages either way.
 ./target/release/trs80 mcp --gui              # an agent and a person, one machine
 ./target/release/trs80 presets
 
-./target/release/trs80 gui --tape game.cas --audio   # a tape in deck 1, sound on
+./target/release/trs80 gui --tape game.cas --audio   # a tape in deck 0, sound on
 ./target/release/trs80 run --preset ei-48k --disk0 trsdos23.dsk    # boots to DOS READY
 ./target/release/trs80 gui --doubler percom --disk0 trsdos27.dsk   # double density
 ./target/release/trs80 run --rom-set level1 --ram 4k               # Level I BASIC
@@ -191,7 +191,8 @@ schema budget is unchanged. Two are worth calling out:
 - **The RS-232-C card**: an HD6402 and a COM8116 on `E8`–`EB`, with the Expansion
   Interface decoding eight ports and the card claiming four. Both directions run at
   their own baud rate, the frame format changes how long a character takes, and
-  `--serial loopback` or `tcp:HOST:PORT` says what is on the other end.
+  `--serial` says what is on the other end: `loopback`, `tcp:HOST:PORT` to dial out,
+  `listen:PORT` to wait for a connection, or `none` for a card with nothing attached.
 - **The cassette**, in `.CAS`, `.WAV` and `.CPT`, at 500 baud and Level I's 250, with
   two decks and a recorder. Port `FF` bit 7 is modelled as what it is — a flip-flop
   that a tape pulse sets and *any* `OUT` to the port clears — which is the fact the

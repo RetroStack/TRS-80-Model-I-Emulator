@@ -177,6 +177,26 @@ impl Default for MachineArgs {
     }
 }
 
+/// Turn a value the user typed into one of a fixed set, naming the set when it is not.
+///
+/// Every `--flag` that takes a word wants this, and each used to write its own — so the
+/// lists drifted from what the parser accepted. `--doubler` said "use percom or tandy"
+/// while accepting four spellings, and the character-generator message named three of
+/// its own. Built from the enum's `ALL` table, so it cannot say anything the parser will
+/// not take.
+fn pick<T: Copy>(
+    what: &str,
+    given: &str,
+    all: &[T],
+    parse: impl Fn(&str) -> Option<T>,
+    name: impl Fn(T) -> &'static str,
+) -> Result<T> {
+    parse(given).ok_or_else(|| {
+        let list: Vec<&str> = all.iter().map(|v| name(*v)).collect();
+        anyhow::anyhow!("unknown {what} {given:?}; use one of {}", list.join(", "))
+    })
+}
+
 impl MachineArgs {
     /// Where the file tool may reach. See `trs80_agent::root` for why it is confined.
     fn root(&self) -> Result<Root> {
@@ -195,13 +215,13 @@ impl MachineArgs {
             .with_context(|| format!("unknown preset {:?}", self.preset))?;
         cfg.video.chargen = self.chargen()?;
         if let Some(r) = &self.ram {
-            cfg.ram = match r.to_ascii_lowercase().as_str() {
-                "4k" => trs80_core::RamSize::K4,
-                "16k" => trs80_core::RamSize::K16,
-                "32k" => trs80_core::RamSize::K32,
-                "48k" => trs80_core::RamSize::K48,
-                other => bail!("unknown RAM size {other:?}; use 4k, 16k, 32k or 48k"),
-            };
+            cfg.ram = pick(
+                "RAM size",
+                r,
+                &trs80_core::RamSize::ALL,
+                trs80_core::RamSize::parse,
+                trs80_core::RamSize::label,
+            )?;
         }
         // `--ei false` is the one answer that settles it, and it contradicts every flag
         // that needs an Expansion Interface to sit on. Say so rather than accepting both
@@ -314,12 +334,13 @@ impl MachineArgs {
     /// makes fitting one interesting.
     fn chargen(&self) -> Result<CharGenJumper> {
         match self.chargen.as_deref() {
-            Some(s) => match s.to_ascii_lowercase().as_str() {
-                "a" => Ok(CharGenJumper::GeneratorA),
-                "b" => Ok(CharGenJumper::GeneratorB),
-                "switchable" => Ok(CharGenJumper::Switchable),
-                other => bail!("unknown character generator {other:?}; use a, b or switchable"),
-            },
+            Some(s) => pick(
+                "character generator",
+                s,
+                &CharGenJumper::ALL,
+                CharGenJumper::parse,
+                CharGenJumper::name,
+            ),
             None if self.charset_b.is_some() || self.charset_b_set.is_some() => {
                 Ok(CharGenJumper::Switchable)
             }
@@ -340,12 +361,7 @@ impl MachineArgs {
     fn doubler(&self) -> Result<Doubler> {
         match self.doubler.as_deref() {
             None => Ok(Doubler::None),
-            Some(s) => match s.to_ascii_lowercase().as_str() {
-                "none" => Ok(Doubler::None),
-                "percom" => Ok(Doubler::Percom),
-                "tandy" | "radioshack" | "radio-shack" | "26-1143" => Ok(Doubler::RadioShack),
-                other => bail!("unknown doubler {other:?}; use percom or tandy"),
-            },
+            Some(s) => pick("doubler", s, &Doubler::ALL, Doubler::parse, Doubler::name),
         }
     }
 

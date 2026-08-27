@@ -44,6 +44,18 @@ impl RamSize {
         matches!(self, RamSize::K32 | RamSize::K48)
     }
 
+    /// Every size, in order, so a front end can offer them without writing its own
+    /// list. The GUI hard-coded the four variants and the CLI hard-coded four spellings.
+    pub const ALL: [RamSize; 4] = [RamSize::K4, RamSize::K16, RamSize::K32, RamSize::K48];
+
+    /// The spelling `--ram` takes, which is what `label` prints.
+    pub fn parse(s: &str) -> Option<RamSize> {
+        let want = s.trim();
+        RamSize::ALL
+            .into_iter()
+            .find(|r| r.label().eq_ignore_ascii_case(want))
+    }
+
     pub const fn label(self) -> &'static str {
         match self {
             RamSize::K4 => "4K",
@@ -102,6 +114,44 @@ pub enum Doubler {
     /// Radio Shack 26-1143: the top bits of a write to `37EE`, which is otherwise the
     /// sector register — and is why this one can also reach side 1.
     RadioShack,
+}
+
+impl Doubler {
+    pub const ALL: [Doubler; 3] = [Doubler::None, Doubler::Percom, Doubler::RadioShack];
+
+    /// The name `--doubler` takes and a menu shows.
+    ///
+    /// Owned here for the reason `RomSet::name` is: the CLI and the GUI each wrote their
+    /// own list and the two had drifted — one combo box read "Radio Shack" collapsed and
+    /// "Radio Shack (26-1143)" twelve lines later in its own menu, while the CLI's error
+    /// advertised `tandy`, a spelling that appeared nowhere else.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Doubler::None => "none",
+            Doubler::Percom => "percom",
+            Doubler::RadioShack => "radioshack",
+        }
+    }
+
+    /// What the part is called on the box, for a menu with room for it.
+    pub const fn describe(self) -> &'static str {
+        match self {
+            Doubler::None => "none",
+            Doubler::Percom => "Percom Doubler",
+            Doubler::RadioShack => "Radio Shack 26-1143",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Doubler> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "none" => Some(Doubler::None),
+            "percom" => Some(Doubler::Percom),
+            // `tandy` and the part number are long-standing spellings and stay accepted;
+            // `name` is what gets printed.
+            "tandy" | "radioshack" | "radio-shack" | "26-1143" => Some(Doubler::RadioShack),
+            _ => None,
+        }
+    }
 }
 
 /// Which Expansion Interface features are fitted.
@@ -186,6 +236,31 @@ impl Default for VideoConfig {
             allow_wide: true,
             glyph_first_line: 0,
             chargen: CharGenJumper::GeneratorA,
+        }
+    }
+}
+
+impl CharGenJumper {
+    pub const ALL: [CharGenJumper; 3] = [
+        CharGenJumper::GeneratorA,
+        CharGenJumper::GeneratorB,
+        CharGenJumper::Switchable,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            CharGenJumper::GeneratorA => "a",
+            CharGenJumper::GeneratorB => "b",
+            CharGenJumper::Switchable => "switchable",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<CharGenJumper> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "a" | "generator-a" => Some(CharGenJumper::GeneratorA),
+            "b" | "generator-b" => Some(CharGenJumper::GeneratorB),
+            "switchable" | "port-ff" | "portff" => Some(CharGenJumper::Switchable),
+            _ => None,
         }
     }
 }

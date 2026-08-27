@@ -19,7 +19,7 @@ impl App {
         egui::ComboBox::from_label("RAM")
             .selected_text(self.pending.ram.label())
             .show_ui(ui, |ui| {
-                for r in [RamSize::K4, RamSize::K16, RamSize::K32, RamSize::K48] {
+                for r in RamSize::ALL {
                     ui.selectable_value(&mut self.pending.ram, r, r.label());
                 }
             });
@@ -35,24 +35,16 @@ impl App {
                 ui.checkbox(&mut cfg.disk.fitted, "Floppy controller");
                 if cfg.disk.fitted {
                     ui.indent("disk", |ui| {
+                        // One table, from the type. These were two hand-written lists
+                        // and they had already drifted: the collapsed box said "Radio
+                        // Shack" and the menu twelve lines below it said "Radio Shack
+                        // (26-1143)" for the same value.
                         egui::ComboBox::from_label("Doubler")
-                            .selected_text(match cfg.disk.doubler {
-                                Doubler::None => "none",
-                                Doubler::Percom => "Percom",
-                                Doubler::RadioShack => "Radio Shack",
-                            })
+                            .selected_text(cfg.disk.doubler.describe())
                             .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut cfg.disk.doubler, Doubler::None, "none");
-                                ui.selectable_value(
-                                    &mut cfg.disk.doubler,
-                                    Doubler::Percom,
-                                    "Percom",
-                                );
-                                ui.selectable_value(
-                                    &mut cfg.disk.doubler,
-                                    Doubler::RadioShack,
-                                    "Radio Shack (26-1143)",
-                                );
+                                for d in Doubler::ALL {
+                                    ui.selectable_value(&mut cfg.disk.doubler, d, d.describe());
+                                }
                             });
                         let mut n = cfg.disk.drives.iter().filter(|d| d.present).count();
                         if ui

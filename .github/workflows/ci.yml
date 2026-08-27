@@ -109,10 +109,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
         with:
           key: lint
+      # Cheapest check here and the only one with no build: it needs no dependencies
+      # resolved, so it fails in seconds rather than after the clippy compile.
+      - run: cargo fmt --all --check
       - name: System packages
         run: |
           sudo apt-get update

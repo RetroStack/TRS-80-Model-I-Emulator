@@ -194,7 +194,7 @@ impl App {
         self.cassette_panel(ui);
 
         ui.separator();
-        self.disk_panel(ui);
+        self.disk_panel(ui, view);
 
         ui.separator();
         ui.heading("Display");

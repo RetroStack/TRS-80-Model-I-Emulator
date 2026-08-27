@@ -468,14 +468,32 @@ impl App {
     /// There is no file picker here for the same reason there is none for tapes: disks
     /// go in with `--disk0` and come out here, and the interesting question at the
     /// window is what the machine is doing to them.
-    fn disk_panel(&mut self, ui: &mut egui::Ui) {
+    fn disk_panel(&mut self, ui: &mut egui::Ui, view: &MachineView) {
         let disk = self.session.with(|ctx| trs80_host::disk_view(ctx));
         if !disk.fitted {
             return;
         }
         ui.heading("Disk");
+        // `DiskView` says what is *in* a drive, not which drives exist, so an empty one
+        // used to be skipped entirely — a fitted controller with no disk rendered a
+        // heading and a motor line with nothing between them. That is the newcomer's
+        // worst moment: the machine polls the data register for ever waiting for a boot
+        // sector, exactly as real hardware does, and the screen stays blank. The panel
+        // said least at the moment it needed to say most.
+        let fitted: Vec<bool> = view
+            .config
+            .ei
+            .map(|e| e.disk.drives.iter().map(|d| d.present).collect())
+            .unwrap_or_default();
+        if disk.drives.iter().all(|d| d.is_none()) {
+            ui.colored_label(WARN, "no disk in any drive");
+            ui.small("The ROM waits for a boot sector for ever with drive 0 empty — that is what the real machine does. Put an image in drive 0 and reset.");
+        }
         for drive in 0..4usize {
             let Some(slot) = disk.drives[drive].clone() else {
+                if fitted.get(drive).copied().unwrap_or(false) {
+                    ui.label(format!("{drive}. (empty)"));
+                }
                 continue;
             };
             ui.horizontal(|ui| {
@@ -572,6 +590,24 @@ impl eframe::App for App {
                         .on_hover_text("keystrokes go to the focused field; click the screen to type into the machine");
                 } else {
                     ui.monospace("⌨ machine");
+                }
+                ui.separator();
+                // Always visible, because the hotkeys that toggle these are documented
+                // *inside* the settings panel — so closing it took the only instructions
+                // for reopening it with it. F9 and F10 still work as accelerators.
+                if ui
+                    .selectable_label(self.show_settings, "Settings")
+                    .on_hover_text("F10")
+                    .clicked()
+                {
+                    self.show_settings = !self.show_settings;
+                }
+                if ui
+                    .selectable_label(self.show_debugger, "Debugger")
+                    .on_hover_text("F9")
+                    .clicked()
+                {
+                    self.show_debugger = !self.show_debugger;
                 }
                 ui.separator();
                 ui.monospace(format!("{:.2} MHz", view.measured_mhz));

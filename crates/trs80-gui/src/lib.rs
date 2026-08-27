@@ -63,6 +63,10 @@ pub struct App {
     /// Where a recording is written, edited in the cassette panel. The window has no
     /// file dialog, so it takes a path the way the debugger takes an address.
     record_to: String,
+    /// Set when "Restart machine" is pressed with unwritten disk changes, so the button
+    /// asks before discarding them. One flag rather than a modal: the panel is already
+    /// on screen, and a modal over a live emulator is worse than a second button.
+    pub(crate) confirm_restart: bool,
 }
 
 /// The last thing the window did, and whether it worked.
@@ -103,6 +107,7 @@ impl App {
             green: false,
             status: None,
             record_to: "recording.cas".into(),
+            confirm_restart: false,
             disasm_at: 0,
             mem_at: 0x3C00,
         }
@@ -406,6 +411,13 @@ impl App {
                     .desired_width(160.0)
                     .hint_text("recording.cas"),
             );
+            // The window has no file dialog, so the path is typed — which makes an
+            // accidental overwrite easy and silent. Say so before the click rather than
+            // after it; there is nothing to undo afterwards.
+            let exists = std::path::Path::new(&self.record_to).exists();
+            if exists {
+                ui.colored_label(WARN, "that file exists and will be overwritten");
+            }
             if ui.small_button("Save").clicked() {
                 let path = std::path::PathBuf::from(self.record_to.clone());
                 match self.session.with(move |ctx| ctx.tape.save(&path)) {
@@ -504,15 +516,38 @@ impl App {
                     slot.track,
                     if selected { "  *" } else { "" }
                 ));
-                if ui.small_button("Eject").clicked() {
+                if ui
+                    .small_button("Eject")
+                    .on_hover_text("writes changes back to the file it came from")
+                    .clicked()
+                {
                     match self.session.with(move |ctx| {
                         let m = &mut ctx.machine;
                         ctx.disk.eject(m, drive)
                     }) {
-                        Ok(true) => self.say(format!("drive {drive} written back")),
+                        // "written back" alone never said the disk came out, so the
+                        // one action the user asked for went unconfirmed.
+                        Ok(true) => {
+                            self.say(format!("drive {drive} ejected, changes written back"))
+                        }
                         Ok(false) => self.say(format!("drive {drive} ejected")),
                         Err(e) => self.fail(e.to_string()),
                     }
+                }
+                // `DiskHost::discard` has always existed and nothing called it, so the
+                // window could only ever eject *through* a write-back — there was no way
+                // to take a disk out and leave the file as it was.
+                if slot.dirty
+                    && ui
+                        .small_button("Discard")
+                        .on_hover_text("take the disk out and throw away what was written to it")
+                        .clicked()
+                {
+                    self.session.with(move |ctx| {
+                        let m = &mut ctx.machine;
+                        ctx.disk.discard(m, drive)
+                    });
+                    self.say(format!("drive {drive} ejected, changes discarded"));
                 }
                 let mut protect = slot.write_protect;
                 if ui.checkbox(&mut protect, "protect").changed() {

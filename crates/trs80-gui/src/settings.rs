@@ -126,7 +126,51 @@ impl App {
         {
             ui.colored_label(WARN, "changed — not applied until the machine restarts");
         }
-        if ui.button("Restart machine").clicked() {
+        // A restart replaces the machine wholesale, so every disk and tape comes out and
+        // anything written to a disk and not yet flushed is gone — `DiskHost` keeps the
+        // path but `disk_view` gates each slot on the drive still holding the image, so
+        // the write-back can no longer find it. The "modified" badge warning about
+        // exactly that disappears with the drive row.
+        let dirty: Vec<usize> = {
+            let d = self.session.with(|ctx| trs80_host::disk_view(ctx));
+            (0..4)
+                .filter(|i| d.drives[*i].as_ref().is_some_and(|s| s.dirty))
+                .collect()
+        };
+        let restart = if self.confirm_restart {
+            let list: Vec<String> = dirty.iter().map(|d| d.to_string()).collect();
+            ui.colored_label(
+                WARN,
+                format!(
+                    "Drive {} {} unwritten changes. Restarting discards them.",
+                    list.join(", "),
+                    if dirty.len() == 1 { "has" } else { "have" }
+                ),
+            );
+            let mut go = false;
+            ui.horizontal(|ui| {
+                if ui.button("Discard and restart").clicked() {
+                    go = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    self.confirm_restart = false;
+                }
+            });
+            if go {
+                self.confirm_restart = false;
+            }
+            go
+        } else if ui.button("Restart machine").clicked() {
+            if dirty.is_empty() {
+                true
+            } else {
+                self.confirm_restart = true;
+                false
+            }
+        } else {
+            false
+        };
+        if restart {
             match self.rebuild_roms() {
                 Ok(roms) => match self.pending.validate() {
                     Ok(()) => {

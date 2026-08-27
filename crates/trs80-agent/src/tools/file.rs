@@ -218,8 +218,19 @@ impl Agent {
                     .map(|s| format!("{}={:04X}", s.name, s.value as u16))
                     .collect();
                 let more = names.len().saturating_sub(listed.len());
+                // Warnings first, because they change what the rest of the reply means:
+                // the byte count below is still right, but some of those bytes covered
+                // others. A model is the one caller that cannot glance at the source to
+                // notice, so dropping these — as this arm did — left it with no signal
+                // at all. Bounded like the error path above it.
+                let warned: String = asm
+                    .warnings
+                    .iter()
+                    .take(8)
+                    .map(|w| format!("{w}\n"))
+                    .collect();
                 format!(
-                    "assembled {wrote} bytes into {} segment(s){entry}\n{}{}",
+                    "{warned}assembled {wrote} bytes into {} segment(s){entry}\n{}{}",
                     asm.image.segments.len(),
                     listed.join(" "),
                     if more > 0 {

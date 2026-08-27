@@ -95,7 +95,7 @@ pub fn asm(args: AsmArgs) -> Result<()> {
     };
 
     for w in &asm.warnings {
-        eprintln!("warning: {w}");
+        eprintln!("{w}");
     }
 
     let bytes: usize = asm.image.segments.iter().map(|s| s.bytes.len()).sum();

@@ -312,6 +312,61 @@ pub fn assemble(src: &str, mut opts: Options) -> Result<Assembly, Vec<Diagnostic
     let mut symbols: Vec<Symbol> = syms.map.into_values().collect();
     symbols.sort_by(|a, b| a.name.cmp(&b.name));
 
+    // The first thing the warning channel has ever carried.
+    //
+    // `Assembly::warnings` has existed since the crate was written, `Severity::Warning`
+    // has a `Display` arm, and the CLI loops over the vector and prints each one — but
+    // nothing ever pushed to it, so the variant was never constructed, the arm was
+    // unreachable, and the loop iterated an always-empty vector while the README
+    // documented the field.
+    //
+    // Overlapping segments earn it. A second `ORG` that lands inside a range already
+    // emitted means the later bytes cover the earlier ones, silently — the assembler
+    // held both ranges and said nothing. It is a warning rather than an error because
+    // deliberately patching over a region is a real technique and the source is not
+    // wrong, only surprising. `out::raw` separately refuses to *write* one, because a
+    // flat binary is a single span and has nowhere to put the second copy — but `.cmd`
+    // carries both happily, so that refusal is one format's limit rather than a fact
+    // about the image, and the warning is what covers the rest.
+    let mut warnings = pass2.warnings;
+    // Sorted by address, carrying the first line that emits into each segment, so the
+    // warning points at the bytes themselves rather than at a bare address. That line
+    // rather than the `ORG` above it: `line_pc` records where a line's own output
+    // starts, and an `ORG` emits nothing.
+    let mut spans: Vec<(u16, u32, Option<usize>)> = pass2
+        .segments
+        .iter()
+        .filter(|s| !s.bytes.is_empty())
+        .map(|s| {
+            let at = lines
+                .iter()
+                .position(|l| pass2.line_pc.get(&l.number) == Some(&s.org));
+            (s.org, s.org as u32 + s.bytes.len() as u32, at)
+        })
+        .collect();
+    spans.sort_unstable();
+    for w in spans.windows(2) {
+        let (earlier, later) = (w[0], w[1]);
+        if (later.0 as u32) < earlier.1 {
+            let message = format!(
+                "these bytes start at {:04X}, inside the {:04X}-{:04X} written earlier; \
+                 where the two overlap these cover those",
+                later.0,
+                earlier.0,
+                earlier.1 - 1
+            );
+            warnings.push(match later.2.map(|i| &lines[i]) {
+                Some(l) => diag(l, Severity::Warning, message),
+                None => Diagnostic {
+                    line: 0,
+                    severity: Severity::Warning,
+                    message,
+                    source: String::new(),
+                },
+            });
+        }
+    }
+
     Ok(Assembly {
         image: Image {
             segments: pass2.segments,
@@ -319,7 +374,7 @@ pub fn assemble(src: &str, mut opts: Options) -> Result<Assembly, Vec<Diagnostic
         },
         symbols,
         listing: pass2.listing,
-        warnings: pass2.warnings,
+        warnings,
     })
 }
 
@@ -881,6 +936,7 @@ fn is_mnemonic(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
     use alloc::vec;
 
@@ -895,6 +951,40 @@ mod tests {
 
     fn err(src: &str) -> String {
         format!("{}", assemble(src, Options::default()).unwrap_err()[0])
+    }
+
+    /// The first thing the warning channel ever carried. Before this the vector was
+    /// always empty, so `Severity::Warning` was never constructed, its `Display` arm was
+    /// unreachable, and the CLI's `for w in &asm.warnings` loop could not run.
+    #[test]
+    fn overlapping_segments_are_warned_about() {
+        let src = "\tORG 5000h\n\tDEFB 1,2,3,4\n\tORG 5002h\n\tDEFB 9\n";
+        let a = assemble(src, Options::default()).expect("an overlap still assembles");
+        assert_eq!(a.warnings.len(), 1, "{:?}", a.warnings);
+        assert_eq!(a.warnings[0].severity, Severity::Warning);
+        assert!(
+            a.warnings[0].message.contains("5002") && a.warnings[0].message.contains("5000-5003"),
+            "{}",
+            a.warnings[0].message
+        );
+        assert_eq!(
+            a.warnings[0].line, 4,
+            "the warning points at the line that emits the covering bytes, not at line 0"
+        );
+
+        // Adjacent is not overlapping: 5000-5001 then 5002 share no byte.
+        let touching = "\tORG 5000h\n\tDEFB 1,2\n\tORG 5002h\n\tDEFB 9\n";
+        assert!(assemble(touching, Options::default())
+            .unwrap()
+            .warnings
+            .is_empty());
+
+        // Nor is a gap between them.
+        let apart = "\tORG 5000h\n\tDEFB 1,2\n\tORG 6000h\n\tDEFB 9\n";
+        assert!(assemble(apart, Options::default())
+            .unwrap()
+            .warnings
+            .is_empty());
     }
 
     #[test]

@@ -202,7 +202,7 @@ impl<'a> Parser<'a> {
                     None => Err(format!("{name} is not defined")),
                 }
             }
-            other => Err(format!("{other:?} cannot start an expression")),
+            other => Err(format!("{other} cannot start an expression")),
         }
     }
 }

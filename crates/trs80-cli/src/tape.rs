@@ -116,7 +116,7 @@ fn info(a: InfoArgs) -> Result<()> {
             _ => trs80_tape::cpt::cpt_to_pulses(&raw, 0)?,
         };
         let (_, report) = trs80_tape::cas::pulses_to_cas(&pulses, g);
-        println!("  {} pulses, detected {:?}", pulses.len(), report);
+        println!("  {} pulses, {report}", pulses.len());
     }
 
     match trs80_tape::file::parse_tape(&bytes) {

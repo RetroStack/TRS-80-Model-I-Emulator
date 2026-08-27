@@ -497,7 +497,10 @@ impl Pass {
         }
 
         let Some(Tok::Ident(word)) = p.peek().cloned() else {
-            return Err(format!("expected an instruction, found {:?}", p.peek()));
+            return Err(match p.peek() {
+                Some(t) => format!("expected an instruction, found {t}"),
+                None => "expected an instruction".into(),
+            });
         };
         p.pos += 1;
 

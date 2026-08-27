@@ -29,9 +29,11 @@ pub enum BasicOp {
     /// A tokenised program back to source text.
     Detokenize(DetokenizeArgs),
     /// Write the program into a booted machine's memory and RUN it.
-    ///
-    /// Boxed because it carries a whole `MachineArgs` and the other two carry a path:
-    /// without the indirection every `BasicOp` is as large as the largest one.
+    // Boxed because it carries a whole `MachineArgs` where the other two carry a path:
+    // without the indirection every `BasicOp` is as large as the largest one. A `//`
+    // comment, not `///` — as rustdoc it became this subcommand's long help, which both
+    // told the user about an enum layout and, by being a second paragraph, switched
+    // `basic run --help` alone into clap's verbose layout.
     Run(Box<BasicRunArgs>),
 }
 

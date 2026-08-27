@@ -27,6 +27,21 @@ pub enum Tok {
     Here,
 }
 
+impl core::fmt::Display for Tok {
+    /// What the user typed, not what the lexer called it. These reach the terminal and,
+    /// through `trs80_file op:"load" kind:"asm"`, a language model — which was being
+    /// handed `Punct(')')` and `Num(5)` and expected to make sense of them.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Tok::Ident(s) => write!(f, "`{s}`"),
+            Tok::Num(n) => write!(f, "`{n}`"),
+            Tok::Str(b) => write!(f, "the string \"{}\"", String::from_utf8_lossy(b)),
+            Tok::Punct(c) => write!(f, "`{c}`"),
+            Tok::Here => f.write_str("`$`"),
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Spanned {
     pub tok: Tok,

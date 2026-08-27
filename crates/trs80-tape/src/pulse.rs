@@ -218,6 +218,24 @@ pub struct Report {
     pub dropouts: Vec<(u64, u64)>,
 }
 
+impl core::fmt::Display for Report {
+    /// `tape info` prints this as its answer to "how healthy is the signal", and it was
+    /// printing the `Debug` derive — field names, a duplicated pulse count, and
+    /// `dropouts: []` where an empty state belongs.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "{} bits at {} baud (cell {} T-states), ",
+            self.bits, self.baud, self.cell_cycles
+        )?;
+        match self.dropouts.len() {
+            0 => f.write_str("no dropouts"),
+            1 => write!(f, "1 dropout at {}", self.dropouts[0].0),
+            n => write!(f, "{n} dropouts"),
+        }
+    }
+}
+
 impl Report {
     /// A dropout inside the payload is worth warning about specifically: three
     /// consecutive `00h` bytes terminate `CLOAD`, so a run of zeros inserted by a

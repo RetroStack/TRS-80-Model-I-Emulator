@@ -12,7 +12,17 @@ use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use trs80_agent::{Agent, Body};
 
-pub const PROTOCOL_VERSION: &str = "2024-11-05";
+/// The revision this server prefers, and what it names when it has no better answer.
+pub const PROTOCOL_VERSION: &str = "2025-06-18";
+
+/// Every revision this server can speak, newest first.
+///
+/// `initialize` is a negotiation: the client names the version it wants, and the
+/// server answers with that one if it speaks it and with its own otherwise, leaving
+/// the client to decide whether to go on. Answering with a constant regardless — which
+/// is what this did — tells a client asking for a revision we have never heard of that
+/// we agreed to it, and the disagreement then surfaces as a malformed message later.
+pub const SUPPORTED_VERSIONS: &[&str] = &[PROTOCOL_VERSION, "2024-11-05"];
 
 /// The tool schemas, kept deliberately terse.
 ///
@@ -169,6 +179,28 @@ pub fn serve(
         let Ok(msg) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
+        // A JSON-RPC batch is a top-level array and so has no `id`, which meant it fell
+        // into the notification case below and was dropped without a word. 2025-06-18
+        // removes batching from MCP, so refusing one is now the correct behaviour —
+        // but refusing it in silence is not, and a client would see its request simply
+        // never answered. JSON-RPC's own rule for rejecting a batch is a single error
+        // with a null id.
+        if msg.is_array() {
+            let reply = json!({
+                "jsonrpc": "2.0",
+                "id": Value::Null,
+                "error": {
+                    "code": -32600,
+                    "message": format!(
+                        "batched requests were removed in MCP {PROTOCOL_VERSION}; \
+                         send one request per line"
+                    )
+                }
+            });
+            writeln!(output, "{reply}")?;
+            output.flush()?;
+            continue;
+        }
         // Notifications carry no id and take no reply.
         let Some(id) = msg.get("id").cloned() else {
             continue;
@@ -188,11 +220,28 @@ pub fn serve(
     Ok(())
 }
 
+/// Settle on a protocol revision with the client.
+///
+/// A client that names one we speak gets it back. Anything else — a revision we do not
+/// know, or no `protocolVersion` at all, which is what a `params`-less `initialize`
+/// sends — gets ours, which is the spec's instruction to offer the latest we support
+/// and let the client walk away.
+fn negotiate(asked: Option<&str>) -> &'static str {
+    match asked {
+        Some(v) => SUPPORTED_VERSIONS
+            .iter()
+            .find(|s| **s == v)
+            .copied()
+            .unwrap_or(PROTOCOL_VERSION),
+        None => PROTOCOL_VERSION,
+    }
+}
+
 /// Dispatch one JSON-RPC method. Errors are `(code, message)` JSON-RPC pairs.
 pub fn handle(agent: &mut Agent, method: &str, params: Value) -> Result<Value, (i32, String)> {
     match method {
         "initialize" => Ok(json!({
-            "protocolVersion": PROTOCOL_VERSION,
+            "protocolVersion": negotiate(params.get("protocolVersion").and_then(Value::as_str)),
             "capabilities": {"tools": {}, "resources": {}},
             "serverInfo": {"name": "trs80", "version": env!("CARGO_PKG_VERSION")},
             // Surfaced to the model at session start by clients that honour it (Claude
@@ -297,6 +346,29 @@ mod tests {
         let init = handle(&mut a, "initialize", json!({})).unwrap();
         assert_eq!(init["protocolVersion"], PROTOCOL_VERSION);
         assert_eq!(init["serverInfo"]["name"], "trs80");
+
+        // A client that names a revision we speak is answered with that one — including
+        // the older one, which is the assertion a constant reply cannot satisfy.
+        assert!(
+            SUPPORTED_VERSIONS.len() > 1,
+            "negotiation between one option is not negotiation"
+        );
+        for v in SUPPORTED_VERSIONS {
+            let r = handle(&mut a, "initialize", json!({"protocolVersion": v})).unwrap();
+            assert_eq!(r["protocolVersion"], *v, "asked for {v}");
+        }
+        // ...and one that names anything else is told what we do speak, rather than
+        // being agreed with. This is the case the old constant reply got wrong.
+        let future = handle(
+            &mut a,
+            "initialize",
+            json!({"protocolVersion": "2099-01-01"}),
+        )
+        .unwrap();
+        assert_eq!(
+            future["protocolVersion"], PROTOCOL_VERSION,
+            "an unknown revision must not be echoed back as agreed"
+        );
 
         // The rules of engagement arrive unasked, and point at the guide for the rest.
         // A resource is only read on request, so this is the one place the model is
@@ -516,6 +588,54 @@ mod tests {
         let replies: Vec<&str> = text.lines().collect();
         assert_eq!(replies.len(), 3, "the notification takes no reply");
         assert!(replies[2].contains("R/S L2 BASIC"), "{}", replies[2]);
+        a.session.shutdown();
+    }
+
+    /// A batch has no top-level `id`, so it used to take the notification path and
+    /// vanish — the client waited for a reply that was never going to come. 2025-06-18
+    /// removes batching, so the answer is a refusal; the point is that there is one.
+    #[test]
+    fn a_batch_is_refused_rather_than_silently_dropped() {
+        let mut a = agent();
+        let input = concat!(
+            r#"[{"jsonrpc":"2.0","id":1,"method":"ping"},"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"ping"}]"#,
+            "
+",
+        );
+        let mut out = Vec::new();
+        serve(&mut a, std::io::Cursor::new(input), &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        let replies: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            replies.len(),
+            1,
+            "one error for the batch, not one per member"
+        );
+
+        let r: Value = serde_json::from_str(replies[0]).expect("a JSON-RPC reply");
+        assert_eq!(r["error"]["code"], -32600);
+        assert!(r["id"].is_null(), "a rejected batch answers with a null id");
+        assert!(
+            r["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("one request per line"),
+            "{}",
+            r["error"]["message"]
+        );
+
+        // And a plain notification still takes no reply at all.
+        let mut out = Vec::new();
+        serve(
+            &mut a,
+            std::io::Cursor::new(
+                "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
+            ),
+            &mut out,
+        )
+        .unwrap();
+        assert!(out.is_empty(), "{}", String::from_utf8_lossy(&out));
         a.session.shutdown();
     }
 }

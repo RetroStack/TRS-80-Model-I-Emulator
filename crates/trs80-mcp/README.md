@@ -24,7 +24,7 @@ trs80 mcp --gui                  # an agent and a person on the same machine
 ```
 
 ```text
-{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"resources":{},"tools":{}},"instructions":"You are driving a TRS-80 Model I: …","protocolVersion":"2024-11-05","serverInfo":{"name":"trs80","version":"0.1.0"}}}
+{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"resources":{},"tools":{}},"instructions":"You are driving a TRS-80 Model I: …","protocolVersion":"2025-06-18","serverInfo":{"name":"trs80","version":"0.1.0"}}}
 {"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"ok t=141ms v=1034 cur=10,0 idle matched","type":"text"},{"text":"MEM SIZE? _","type":"text"}]}}
 ```
 
@@ -32,10 +32,11 @@ trs80 mcp --gui                  # an agent and a person on the same machine
 
 | | |
 |---|---|
-| `serve` | the loop: line-delimited JSON in, one reply per request out. A notification — a message with no `id` — correctly gets no reply, and an unparseable line is skipped rather than fatal |
+| `serve` | the loop: line-delimited JSON in, one reply per request out. A notification — a message with no `id` — correctly gets no reply, an unparseable line is skipped rather than fatal, and a JSON-RPC batch is refused with a null-id error rather than dropped |
 | `handle` | one method, for a caller that owns its own transport |
 | `tool_schemas` | the seven tool schemas, hand-written and deliberately terse |
-| `PROTOCOL_VERSION` | `2024-11-05` |
+| `PROTOCOL_VERSION` | `2025-06-18`, the revision preferred |
+| `SUPPORTED_VERSIONS` | `2025-06-18` and `2024-11-05`. `initialize` answers with whichever the client asked for if it is one of these, and with `PROTOCOL_VERSION` otherwise |
 
 One resource, `trs80://guide` — the reference material an agent needs occasionally
 (character set, memory map, block-graphics layout, keyboard, and how to check code it

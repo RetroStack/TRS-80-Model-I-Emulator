@@ -1,0 +1,54 @@
+name: Audit
+
+# The dependency tree, checked against the RustSec advisory database.
+#
+# Separate from CI rather than a job inside it, because the interesting run is the
+# one nobody triggered: an advisory is published against code that has not changed,
+# so a check that only fires on a commit misses the case it exists for. A schedule
+# in ci.yml would drag the whole four-platform matrix along with it.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "**/Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/audit.yml"
+  pull_request:
+    paths:
+      - "**/Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/audit.yml"
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  audit:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          key: audit
+
+      # From crates.io rather than through an action, so this workflow depends on
+      # nothing that is not already pinned above. `--locked` builds it from its own
+      # lockfile, so the tool cannot change under a rerun either.
+      - name: Install cargo-audit
+        run: cargo install --locked cargo-audit
+
+      # A vulnerability fails the job; unmaintained and yanked crates are printed but
+      # do not, which is `cargo audit`'s own default and the right split here. Most
+      # such warnings land on a transitive dependency of eframe or cpal, where the fix
+      # is upstream and blocking every pull request on it would only teach people to
+      # ignore a red mark.
+      - run: cargo audit

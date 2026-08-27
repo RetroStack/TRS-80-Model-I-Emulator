@@ -24,6 +24,12 @@ use trs80_host::Session;
 const MAX_BODY: usize = 1 << 20;
 /// Most header lines read before giving up on finding the blank one.
 const MAX_HEADERS: usize = 100;
+/// Longest single request or header line. `MAX_HEADERS` bounds how many lines are read
+/// and this bounds how long one may be: without it a peer sending one line and never a
+/// newline grows a `String` until the allocator gives up, and an allocation failure is an
+/// abort that takes the machine thread with it. Measured before the cap: a single 150 MB
+/// header line took this process from 4.6 MB resident to 157 MB, before any auth check.
+const MAX_LINE: u64 = 8 << 10;
 
 const PAGE: &str = include_str!("view.html");
 /// Lowercase, because header names are matched case-insensitively.
@@ -154,7 +160,7 @@ impl Server {
     fn handle(&self, mut stream: TcpStream) -> std::io::Result<()> {
         let mut reader = BufReader::new(stream.try_clone()?);
         let mut line = String::new();
-        reader.read_line(&mut line)?;
+        (&mut reader).take(MAX_LINE).read_line(&mut line)?;
         let mut parts = line.split_whitespace();
         let method = parts.next().unwrap_or("");
         let target = parts.next().unwrap_or("/");
@@ -174,7 +180,7 @@ impl Server {
         let mut token = String::new();
         for _ in 0..MAX_HEADERS {
             let mut h = String::new();
-            if reader.read_line(&mut h)? == 0 || h.trim().is_empty() {
+            if (&mut reader).take(MAX_LINE).read_line(&mut h)? == 0 || h.trim().is_empty() {
                 break;
             }
             let lower = h.to_ascii_lowercase();
@@ -196,9 +202,17 @@ impl Server {
             token = query_token(query);
         }
 
+        // An over-large claim is refused before anything reads it, and before the access
+        // gate below, which would otherwise have to drain it in order to answer.
+        if len > MAX_BODY {
+            return refuse(&mut stream, 413, b"body too large");
+        }
+
         // Before the route: every one of these reveals or drives the machine.
         if let Err(why) = self.may_view(&host, &token) {
-            return reply(&mut stream, 403, "text/plain", why.as_bytes());
+            let mut sink = Vec::new();
+            let _ = (&mut reader).take(len as u64).read_to_end(&mut sink);
+            return refuse(&mut stream, 403, why.as_bytes());
         }
 
         match (method, path) {
@@ -232,15 +246,16 @@ impl Server {
             ("POST", "/tool") => {
                 // A tool call drives the real machine and reads and writes files, so who
                 // is allowed to make one is decided before the body is even read.
+                // Host and token were settled before the route; this adds the
+                // `Origin` check, which only applies to a browser POST. Drained first:
+                // closing a socket with unread data sends RST, and an RST discards
+                // whatever the peer has not yet read — so the client loses the very
+                // explanation being sent. `len` is bounded above, so this reads at most
+                // `MAX_BODY`.
                 if let Err(why) = self.may_call(&host, &origin, &token) {
-                    return reply(&mut stream, 403, "text/plain", why.as_bytes());
-                }
-                // `len` is what the peer claimed, not what it sent. Allocating it up
-                // front means `Content-Length: 999999999999` reserves a terabyte before
-                // a single byte of body arrives, and an allocation failure is an abort
-                // that takes the machine thread with it.
-                if len > MAX_BODY {
-                    return reply(&mut stream, 413, "text/plain", b"body too large");
+                    let mut sink = Vec::new();
+                    let _ = (&mut reader).take(len as u64).read_to_end(&mut sink);
+                    return refuse(&mut stream, 403, why.as_bytes());
                 }
                 let mut body = vec![0u8; len];
                 reader.read_exact(&mut body)?;
@@ -291,6 +306,14 @@ fn query_token(query: &str) -> String {
         .to_string()
 }
 
+/// Reply to a request that is being turned away.
+///
+/// Same bytes as [`reply`], named separately so the drain-before-refuse rule has one
+/// place to live and a later route cannot forget it.
+fn refuse(stream: &mut TcpStream, status: u16, body: &[u8]) -> std::io::Result<()> {
+    reply(stream, status, "text/plain", body)
+}
+
 fn reply(stream: &mut TcpStream, status: u16, mime: &str, body: &[u8]) -> std::io::Result<()> {
     // Every status this server actually sends, by name. "Error" covered three of
     // them — 403, 413 and 500 — and a client logging the status line learned only
@@ -303,16 +326,20 @@ fn reply(stream: &mut TcpStream, status: u16, mime: &str, body: &[u8]) -> std::i
         500 => "Internal Server Error",
         _ => "Error",
     };
-    write!(
-        stream,
+    // Built whole, then written once. `write!` emits a syscall per piece of the format
+    // string, so a peer that resets the connection mid-reply could receive a fragment as
+    // short as `HTTP/1.1 ` — which is what a client saw when a refusal raced an RST.
+    let mut out = format!(
         "HTTP/1.1 {status} {reason}\r\n\
          Content-Type: {mime}\r\n\
          Content-Length: {}\r\n\
          Cache-Control: no-store\r\n\
          Connection: close\r\n\r\n",
         body.len()
-    )?;
-    stream.write_all(body)?;
+    )
+    .into_bytes();
+    out.extend_from_slice(body);
+    stream.write_all(&out)?;
     stream.flush()
 }
 

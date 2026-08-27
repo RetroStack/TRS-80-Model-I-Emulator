@@ -60,6 +60,8 @@ impl core::fmt::Display for RootError {
     }
 }
 
+impl core::error::Error for RootError {}
+
 impl Root {
     /// Take a directory as the root, resolving it once so every later comparison is
     /// against a path with no symlinks or `..` left in it.

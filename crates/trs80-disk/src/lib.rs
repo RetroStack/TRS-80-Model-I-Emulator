@@ -167,13 +167,15 @@ pub struct SectorId {
     pub size_code: u8,
 }
 
+#[allow(
+    clippy::len_without_is_empty,
+    reason = "`len` here is the sector's size on the surface, not a count of elements. \
+              An `is_empty` would have to answer `false` always, which is what it did \
+              before this: a method that existed only to satisfy the lint."
+)]
 impl SectorId {
     pub const fn len(&self) -> usize {
         128usize << (self.size_code & 3)
-    }
-
-    pub const fn is_empty(&self) -> bool {
-        false
     }
 }
 

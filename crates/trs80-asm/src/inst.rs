@@ -40,8 +40,6 @@ pub enum Op {
     MemIdx(u8, Value),
     /// `(C)`
     PortC,
-    /// `(n)`
-    PortN(Value),
     /// The interrupt or refresh register.
     I,
     R,
@@ -364,13 +362,13 @@ pub fn encode(mnemonic: &str, a: &Op, b: &Op, c: &Op, pc: u16, resolved: bool) -
         "IN" => match (a, b) {
             (Op::R8(r), Op::PortC) => ok(&[0xED, 0x40 | r << 3]),
             (Op::PortC, Op::None) => ok(&[0xED, 0x70]),
-            (Op::R8(7), Op::PortN(v) | Op::Mem(v)) => ok(&[0xDB, imm8(*v)?]),
+            (Op::R8(7), Op::Mem(v)) => ok(&[0xDB, imm8(*v)?]),
             _ => bad("IN takes A,(n) / r,(C) / (C)"),
         },
         "OUT" => match (a, b) {
             (Op::PortC, Op::R8(r)) => ok(&[0xED, 0x41 | r << 3]),
             (Op::PortC, Op::Imm(v)) if v.0 == 0 => ok(&[0xED, 0x71]),
-            (Op::PortN(v) | Op::Mem(v), Op::R8(7)) => ok(&[0xD3, imm8(*v)?]),
+            (Op::Mem(v), Op::R8(7)) => ok(&[0xD3, imm8(*v)?]),
             _ => bad("OUT takes (n),A / (C),r / (C),0"),
         },
         "IM" => {
@@ -591,7 +589,6 @@ impl Op {
             Op::MemR16(r) => format!("({})", format!("{r:?}").to_uppercase()),
             Op::MemIdx(px, d) => format!("({}{:+})", if *px == 0xDD { "IX" } else { "IY" }, d.0),
             Op::PortC => "(C)".to_string(),
-            Op::PortN(v) => format!("({})", v.0),
             Op::I => "I".to_string(),
             Op::R => "R".to_string(),
         }

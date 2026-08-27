@@ -54,6 +54,14 @@ pub struct LexError {
     pub message: String,
 }
 
+impl core::fmt::Display for LexError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "column {}: {}", self.col, self.message)
+    }
+}
+
+impl core::error::Error for LexError {}
+
 fn err(col: usize, message: &str) -> LexError {
     LexError {
         col,

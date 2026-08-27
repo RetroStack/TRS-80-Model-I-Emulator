@@ -378,6 +378,8 @@ pub fn assemble(src: &str, mut opts: Options) -> Result<Assembly, Vec<Diagnostic
     })
 }
 
+impl core::error::Error for Diagnostic {}
+
 fn diag(l: &SrcLine, severity: Severity, message: impl Into<String>) -> Diagnostic {
     Diagnostic {
         line: l.number,

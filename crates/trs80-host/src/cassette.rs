@@ -5,7 +5,7 @@
 //! rolling capture of the machine's own output that both the recorder and the audio
 //! summary read from.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use trs80_core::cassette::CasEvent;
 use trs80_core::{Machine, TapeImage};
 use trs80_tape::{cas, cpt, wav, Geometry, Pulses};
@@ -88,7 +88,6 @@ impl From<std::io::Error> for TapeError {
 /// What is loaded in one deck.
 #[derive(Clone, Debug, Default)]
 pub struct DeckState {
-    pub path: Option<PathBuf>,
     pub label: String,
     pub write_protect: bool,
 }
@@ -131,7 +130,6 @@ impl TapeHost {
                 .and_then(|n| n.to_str())
                 .unwrap_or("tape")
                 .to_string();
-            d.path = Some(path.to_path_buf());
         }
         Ok(())
     }

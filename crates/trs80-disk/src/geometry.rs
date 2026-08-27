@@ -91,10 +91,6 @@ impl Layout {
         interleave: 3,
     };
 
-    pub const fn sector_len(&self) -> usize {
-        128usize << (self.size_code & 3)
-    }
-
     /// The sector numbers in the order they are written round the track.
     pub fn order(&self) -> Vec<u8> {
         let n = self.sectors as usize;

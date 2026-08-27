@@ -211,8 +211,13 @@ impl MachineArgs {
         Ok(Agent::with_root(session, roms, self.root()?)?)
     }
     fn config(&self) -> Result<MachineConfig> {
-        let mut cfg = MachineConfig::preset(&self.preset)
-            .with_context(|| format!("unknown preset {:?}", self.preset))?;
+        let mut cfg = MachineConfig::preset(&self.preset).with_context(|| {
+            format!(
+                "unknown preset {:?}; use one of {}",
+                self.preset,
+                MachineConfig::PRESETS.join(", ")
+            )
+        })?;
         cfg.video.chargen = self.chargen()?;
         if let Some(r) = &self.ram {
             cfg.ram = pick(
@@ -366,7 +371,8 @@ impl MachineArgs {
     }
 
     fn speed(&self) -> Result<Speed> {
-        Speed::parse(&self.speed).with_context(|| format!("unknown speed {:?}", self.speed))
+        Speed::parse(&self.speed)
+            .with_context(|| format!("unknown speed {:?}; use {}", self.speed, Speed::ACCEPTS))
     }
 
     fn session(&self) -> Result<Session> {

@@ -388,7 +388,29 @@ impl Agent {
                 });
                 format!("deck{deck} armed for recording")
             }
-            (op, k) => return Err(bad(format!("cannot {op} a {k}"))),
+            // Which half is wrong decides the message. `cannot nope a checkpoint` pasted
+            // an unknown *op* into a verb slot and named no ops at all, and `cannot save
+            // a bogus` blamed the operation when it was the kind that was not recognised.
+            (op, k) => {
+                const OPS: [&str; 6] = ["save", "load", "list", "drop", "eject", "record"];
+                const KINDS: [&str; 8] = [
+                    "checkpoint",
+                    "snapshot",
+                    "bas",
+                    "asm",
+                    "cas",
+                    "wav",
+                    "cpt",
+                    "disk",
+                ];
+                return Err(bad(if !OPS.contains(&op) {
+                    format!("unknown op {op:?}; use one of {}", OPS.join(", "))
+                } else if !KINDS.contains(&k) {
+                    format!("unknown kind {k:?}; use one of {}", KINDS.join(", "))
+                } else {
+                    format!("{op} is not something that can be done to a {k}")
+                }));
+            }
         };
 
         Ok(Response {

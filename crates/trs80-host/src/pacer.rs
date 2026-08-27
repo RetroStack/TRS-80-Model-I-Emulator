@@ -19,6 +19,11 @@ pub enum Speed {
 impl Speed {
     pub const AUTHENTIC: Speed = Speed::Ratio(1.0);
 
+    /// What `parse` accepts, for a caller refusing something else. Kept beside the
+    /// parser so the two cannot drift.
+    pub const ACCEPTS: &'static str =
+        "max, pause, authentic, or a multiple such as 0.5 or 4x (1e-6 to 1e6)";
+
     pub fn parse(s: &str) -> Option<Speed> {
         match s.trim().to_ascii_lowercase().as_str() {
             "max" | "unthrottled" | "turbo" | "full" => Some(Speed::Unthrottled),

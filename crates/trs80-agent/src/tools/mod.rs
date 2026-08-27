@@ -218,7 +218,8 @@ impl Agent {
             self.session.reset(hard);
         }
         if let Some(s) = &r.speed {
-            let speed = Speed::parse(s).ok_or_else(|| bad(format!("unknown speed {s:?}")))?;
+            let speed = Speed::parse(s)
+                .ok_or_else(|| bad(format!("unknown speed {s:?}; use {}", Speed::ACCEPTS)))?;
             self.session.set_speed(speed);
         }
         if r.pause == Some(true) {
@@ -270,7 +271,11 @@ impl Agent {
                         .ok_or_else(|| bad("until:\"pc\" needs a pc address"))?;
                 stops = stops.with(Stop::Pc(a as u16));
             }
-            Some(other) => return Err(bad(format!("unknown until {other:?}"))),
+            Some(other) => {
+                return Err(bad(format!(
+                    "unknown until {other:?}; use one of change, idle, halt, input, pc"
+                )))
+            }
             None => {}
         }
         // An armed watchpoint stops the run. Nothing in the workspace put
@@ -755,7 +760,11 @@ impl Agent {
                     PixelStyle::Braille => Body::Text(encode::braille(&bmp)),
                 }
             }
-            other => return Err(bad(format!("unknown mode {other:?}"))),
+            other => {
+                return Err(bad(format!(
+                    "unknown mode {other:?}; use one of text, blocks, pixels"
+                )))
+            }
         };
 
         Ok(Response {
@@ -824,7 +833,11 @@ impl Agent {
                     Some(&self.symbols),
                 )
             }
-            other => return Err(bad(format!("unknown format {other:?}"))),
+            other => {
+                return Err(bad(format!(
+                    "unknown format {other:?}; use one of hex, rle, b64, u16, text, disasm"
+                )))
+            }
         };
 
         let note = self
@@ -1327,7 +1340,12 @@ impl Agent {
                 self.session.with(|ctx| ctx.machine.hw.watch.clear());
                 "watchpoints cleared".into()
             }
-            other => return Err(bad(format!("unknown debug op {other:?}"))),
+            other => {
+                return Err(bad(format!(
+                    "unknown debug op {other:?}; use one of break, unbreak, breaks, clear, \
+                     step, over, trace, watch, unwatch"
+                )))
+            }
         };
 
         Ok(Response {

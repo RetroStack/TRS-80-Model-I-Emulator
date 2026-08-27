@@ -52,7 +52,8 @@ impl Container {
             "cpt" => Container::Cpt,
             "bin" | "raw" => Container::Bin,
             "cmd" => Container::Cmd,
-            other => bail!("unknown format {other:?}; try cas, wav, cpt, bin or cmd"),
+            // `raw` was accepted and never advertised.
+            other => bail!("unknown format {other:?}; try cas, wav, cpt, bin, cmd or raw"),
         })
     }
 

@@ -27,6 +27,10 @@ impl App {
                     }
                     if ui.button("At PC").clicked() {
                         self.disasm_at = view.pc;
+                        // The field is the user's text now, so a button that moves the
+                        // address has to write it — otherwise the box goes on showing
+                        // where the view used to be.
+                        self.disasm_text = format!("{:04X}", view.pc);
                     }
                 });
 
@@ -48,11 +52,20 @@ impl App {
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.label("Disassemble at");
-                    let mut s = format!("{:04X}", self.disasm_at);
-                    if ui.text_edit_singleline(&mut s).changed() {
-                        if let Ok(v) = u16::from_str_radix(s.trim(), 16) {
+                    if self.disasm_text.is_empty() {
+                        self.disasm_text = format!("{:04X}", self.disasm_at);
+                    }
+                    let edit = ui.text_edit_singleline(&mut self.disasm_text);
+                    if edit.changed() {
+                        // Anything that does not parse is left as typed rather than
+                        // snapped back, so a half-finished entry survives the next
+                        // repaint. The view keeps showing the last address that did.
+                        if let Ok(v) = u16::from_str_radix(self.disasm_text.trim(), 16) {
                             self.disasm_at = v;
                         }
+                    }
+                    if u16::from_str_radix(self.disasm_text.trim(), 16).is_err() {
+                        ui.colored_label(crate::WARN, "?");
                     }
                 });
                 let at = self.disasm_at;
@@ -70,11 +83,20 @@ impl App {
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.label("Memory at");
-                    let mut s = format!("{:04X}", self.mem_at);
-                    if ui.text_edit_singleline(&mut s).changed() {
-                        if let Ok(v) = u16::from_str_radix(s.trim(), 16) {
+                    if self.mem_text.is_empty() {
+                        self.mem_text = format!("{:04X}", self.mem_at);
+                    }
+                    let edit = ui.text_edit_singleline(&mut self.mem_text);
+                    if edit.changed() {
+                        // Anything that does not parse is left as typed rather than
+                        // snapped back, so a half-finished entry survives the next
+                        // repaint. The view keeps showing the last address that did.
+                        if let Ok(v) = u16::from_str_radix(self.mem_text.trim(), 16) {
                             self.mem_at = v;
                         }
+                    }
+                    if u16::from_str_radix(self.mem_text.trim(), 16).is_err() {
+                        ui.colored_label(crate::WARN, "?");
                     }
                 });
                 let at = self.mem_at;

@@ -67,6 +67,14 @@ pub struct App {
     /// asks before discarding them. One flag rather than a modal: the panel is already
     /// on screen, and a modal over a live emulator is worse than a second button.
     pub(crate) confirm_restart: bool,
+    /// What is actually in the debugger's two address fields.
+    ///
+    /// Held here rather than rebuilt from the parsed value each frame. Rebuilding meant
+    /// the text was overwritten under the caret on every repaint: selecting all and
+    /// retyping was impossible, clearing the field refilled it immediately, and a
+    /// half-typed or invalid entry silently reverted with nothing said.
+    pub(crate) disasm_text: String,
+    pub(crate) mem_text: String,
 }
 
 /// The last thing the window did, and whether it worked.
@@ -108,6 +116,8 @@ impl App {
             status: None,
             record_to: "recording.cas".into(),
             confirm_restart: false,
+            disasm_text: String::new(),
+            mem_text: String::new(),
             disasm_at: 0,
             mem_at: 0x3C00,
         }

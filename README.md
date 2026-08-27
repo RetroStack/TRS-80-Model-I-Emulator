@@ -172,7 +172,7 @@ schema budget is unchanged. Two are worth calling out:
   `OUT` to port `FF` selects between them on bit 7, with the board's own jumper able to
   pin either one instead. `--charset-b` fits the second image.
 - **Eight system ROMs and six character generators**, built in. Level I, Level II v1.0
-  through v1.3, the patched v1.3 and the Radio Shack diagnostic ROM; the four Model I
+  through v1.3, the patched v1.3 and the community test ROM; the four Model I
   character sets plus the Japanese Kana generator. `--rom-set` and `--charset-set`, and
   `trs80 presets` lists them.
 - **The keyboard matrix**, wire-OR'd across input sources so an agent and a person can
@@ -325,7 +325,7 @@ generators, so `--rom-set` and `--charset-set` need no files either:
 | `level2-v1.0` … `level2-v1.2` | the earlier Level II builds, which ask `MEMORY SIZE?` |
 | `level2-v1.3` | the default, and what is embedded |
 | `level2-v1.3-patched` | the keyboard-bounce patch, which is ROM A only |
-| `diagnostic` | the Radio Shack test ROM. Four kilobytes |
+| `diagnostic` | the community test ROM by Frank IZ8DWF, Dave KI3V and Adrian Black. Four kilobytes |
 
 | `--charset-set` | |
 |---|---|

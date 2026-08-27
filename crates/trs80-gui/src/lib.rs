@@ -391,7 +391,10 @@ impl App {
             ui.label(if cas.motor { "motor ON" } else { "motor off" });
             let armed = cas.recording.is_some();
             if ui
-                .small_button(if armed { "Recording" } else { "Record" })
+                // A verb, like Eject, Rewind and Save beside it — "Recording" was the
+                // one state label in a row of actions, so it read as a readout rather
+                // than the button that stops the thing it names.
+                .small_button(if armed { "Stop" } else { "Record" })
                 .clicked()
             {
                 self.session.with(move |ctx| {

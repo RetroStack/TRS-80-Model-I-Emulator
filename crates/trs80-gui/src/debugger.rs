@@ -19,7 +19,9 @@ impl App {
                     if ui.button("Step").clicked() {
                         self.session.with(|c| c.machine.step());
                     }
-                    if ui.button("Run").clicked() {
+                    // "Resume", matching the speed panel: both call `session.resume()`,
+                    // and one action with two names in one window is a puzzle.
+                    if ui.button("Resume").clicked() {
                         self.session.resume();
                     }
                     if ui.button("Pause").clicked() {

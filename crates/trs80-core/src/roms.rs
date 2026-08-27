@@ -126,7 +126,13 @@ pub enum RomSet {
     Level2V13,
     /// v1.3 with the keyboard-bounce patch, which is ROM A only.
     Level2V13Patched,
-    /// The Radio Shack diagnostic ROM. Four kilobytes, like Level I.
+    /// The community test ROM. Four kilobytes, like Level I.
+    ///
+    /// Not a Radio Shack product, though it was called one here and in two README
+    /// tables. Booting it prints its own attribution:
+    /// `TRS-80 M1/M3 TEST ROM -- FRANK IZ8DWF / DAVE KI3V / ADRIAN BLACK`. The
+    /// `--rom-set` value stays `diagnostic`, which is what it does rather than who
+    /// wrote it.
     Diagnostic,
 }
 

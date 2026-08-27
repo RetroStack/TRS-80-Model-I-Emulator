@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TRS-80 Model I</title>
 <style>
   :root { color-scheme: dark; }
@@ -18,16 +19,33 @@
     image-rendering: pixelated;
     box-shadow: 0 0 60px #1a2a1a inset, 0 4px 30px #0006;
   }
-  footer { letter-spacing: .04em; opacity: .7 }
+  footer { letter-spacing: .04em }
+  /* Announced but not drawn: see the two-element status below. */
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap;
+  }
 </style>
 <main>
   <img id="screen" alt="TRS-80 screen">
-  <footer id="status">connecting…</footer>
+  <footer>
+    <span id="status" aria-hidden="true">connecting…</span>
+    <span id="live" class="sr-only" role="status"></span>
+  </footer>
 </main>
 </html>
 <script>
   const img = document.getElementById('screen');
   const status = document.getElementById('status');
+  const live = document.getElementById('live');
+
+  // Only on a change, so the live region stays quiet while the machine ticks.
+  let connected = null;
+  function announce(ok, detail) {
+    if (ok === connected) return;
+    connected = ok;
+    live.textContent = ok ? 'connected to the emulator' : detail;
+  }
 
   // A frame that fails to load leaves the previous one on screen, which is the most
   // misleading thing this page can do: a dead server looks like a machine sitting at
@@ -48,8 +66,10 @@
       });
       const j = await r.json();
       status.textContent = j.header ?? j.error ?? '';
+      announce(!j.error, 'the emulator returned an error');
     } catch (e) {
       status.textContent = 'disconnected';
+      announce(false, 'disconnected from the emulator');
       img.style.opacity = '.25';
     }
   }

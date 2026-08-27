@@ -406,6 +406,10 @@ impl Fdc {
     fn settle_status(&mut self, bits: u8) {
         let r: &mut Regs = self.chip_mut();
         r.type1 = false;
+        // A Type II or III command cannot read or write with the head lifted, so it
+        // loads it whatever the last Type I asked for. `HLD` stays asserted afterwards,
+        // which is what the next Type I status read should see.
+        r.head_loaded = true;
         r.status = bits;
     }
 

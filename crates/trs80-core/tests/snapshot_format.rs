@@ -27,12 +27,12 @@ use trs80_disk::jv1;
 /// Byte length of the canonical snapshot below.
 const GOLDEN_LEN: usize = 17_619;
 /// FNV-1a of the canonical snapshot below.
-const GOLDEN_HASH: u64 = 0x9625_0EC0_2D35_6B9E;
+const GOLDEN_HASH: u64 = 0xCDB0_06B1_7D5C_759D;
 
 /// Byte length of the expanded machine below.
-const GOLDEN_EI_LEN: usize = 50_473;
+const GOLDEN_EI_LEN: usize = 50_475;
 /// FNV-1a of the expanded machine below.
-const GOLDEN_EI_HASH: u64 = 0x3B80_1AC2_4F1A_E2A8;
+const GOLDEN_EI_HASH: u64 = 0x1F54_CEDA_204A_2A99;
 
 fn fnv1a(bytes: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;

@@ -102,6 +102,15 @@ struct Regs {
     type1: bool,
     /// Which way the head last moved, for a bare `Step`.
     stepped_in: bool,
+    /// `HLD`, the chip's own head-load output.
+    ///
+    /// Set by the `h` flag of a Type I command, and by a verify — which cannot read
+    /// anything with the head lifted. Type I status bit 5 is `HLD` **and** `HLT`, and
+    /// the two come from different places: `HLT` is an input, wired on this board to
+    /// "any drive is selected" (sheet 5, `Z46A`), while `HLD` is the chip's. Reporting
+    /// the input alone made the bit say "a drive is selected", which it already says
+    /// through `READY`.
+    head_loaded: bool,
 }
 
 impl Regs {
@@ -117,6 +126,8 @@ impl Regs {
             status: 0,
             type1: true,
             stepped_in: false,
+            // `/MR` low and back high runs a Restore with the head loaded.
+            head_loaded: true,
         }
     }
 }
@@ -320,7 +331,14 @@ impl Fdc {
             if drive.index(cycle) {
                 s |= status::INDEX;
             }
-            s |= status::HEAD_ENGAGED;
+            // Bit 5 is `HLD` AND `HLT`. Reaching here means a drive is selected, which
+            // is `HLT` on this board (sheet 5: `Z46A` drives `HLT` and `READY` from the
+            // same "any drive selected" term). `HLD` is the chip's own, set by the `h`
+            // flag or a verify — so a `Step` with the head lifted now reads as lifted
+            // instead of engaged.
+            if regs.head_loaded {
+                s |= status::HEAD_ENGAGED;
+            }
             if drive.write_protected() {
                 s |= status::WRITE_PROTECT;
             }
@@ -368,10 +386,16 @@ impl Fdc {
         let rate = ms(STEP_MS[(cmd & 3) as usize]);
         let update = cmd & 0x10 != 0;
         let verify = cmd & 0x04 != 0;
+        // `h` (bit 3) asks for the head at the start of the command; a verify needs it
+        // too, because it has to read an ID field to check where it landed. A Type I
+        // with neither leaves the head lifted, which is the whole point of the flag —
+        // stepping with the head up is quieter and does not wear the surface.
+        let head = cmd & 0x08 != 0 || verify;
 
         let Some(n) = self.selected(select) else {
             let r = self.chip_mut();
             r.type1 = true;
+            r.head_loaded = head;
             r.status = 0;
             self.busy_until = 0;
             self.intrq_at = cycle;
@@ -413,6 +437,7 @@ impl Fdc {
         {
             let r = self.chip_mut();
             r.type1 = true;
+            r.head_loaded = head;
             r.status = 0;
             match cmd & 0xF0 {
                 0x00 => r.track = 0,
@@ -496,6 +521,44 @@ mod tests {
     /// Where the command would end on its own, the way a poll loop waits it out.
     pub(super) fn settle(f: &Fdc, cycle: u64) -> u64 {
         f.busy_until.max(cycle)
+    }
+
+    /// Type I status bit 5 is `HLD` AND `HLT`, and only `HLT` was modelled — so the bit
+    /// said "a drive is selected", which `READY` already says, and a `Step` issued with
+    /// the head deliberately lifted read as though it were down.
+    ///
+    /// `HLT` on this board is "any drive is selected" (sheet 5: `Z46A` drives `HLT` and
+    /// `READY` from the same term), so the drive-select half was right; the chip's own
+    /// `HLD` was missing.
+    #[test]
+    fn the_head_load_bit_follows_the_command_that_asked_for_it() {
+        let mut f = fdc();
+        // Seek with h clear and no verify: step with the head lifted.
+        f.write(REG_COMMAND, 0x10, 0, SEL0);
+        let at = settle(&f, 0);
+        assert_eq!(
+            f.status(at, SEL0) & status::HEAD_ENGAGED,
+            0,
+            "a Type I with h clear leaves the head up"
+        );
+
+        // The same seek with h set loads it.
+        f.write(REG_COMMAND, 0x18, at, SEL0);
+        let at = settle(&f, at);
+        assert_eq!(
+            f.status(at, SEL0) & status::HEAD_ENGAGED,
+            status::HEAD_ENGAGED,
+            "h asks for the head and the bit should say so"
+        );
+
+        // And a verify needs the head whatever h says, because it has to read an ID.
+        f.write(REG_COMMAND, 0x14, at, SEL0);
+        let at = settle(&f, at);
+        assert_eq!(
+            f.status(at, SEL0) & status::HEAD_ENGAGED,
+            status::HEAD_ENGAGED,
+            "a verify cannot read with the head lifted"
+        );
     }
 
     #[test]

@@ -70,19 +70,29 @@ pub fn asm(args: AsmArgs) -> Result<()> {
         std::fs::read_to_string(dir.join(name)).ok()
     }));
 
-    let asm = trs80_asm::assemble(&src, opts).map_err(|errs| {
-        let shown: Vec<String> = errs.iter().take(20).map(|d| d.to_string()).collect();
-        let more = errs.len().saturating_sub(shown.len());
-        anyhow::anyhow!(
-            "{}{}",
-            shown.join("\n"),
-            if more > 0 {
-                format!("\n... and {more} more")
-            } else {
-                String::new()
+    // Printed here rather than returned, so anyhow does not add its own `Error:` in
+    // front of a diagnostic that already says `error:` — `Error: line 1: error: …` read
+    // as though something had gone wrong twice. A file with twenty errors is also not
+    // one error, and a list of them is not the shape anyhow's single-line-plus-causes
+    // rendering is for.
+    let asm = match trs80_asm::assemble(&src, opts) {
+        Ok(a) => a,
+        Err(errs) => {
+            for d in errs.iter().take(20) {
+                eprintln!("{d}");
             }
-        )
-    })?;
+            let more = errs.len().saturating_sub(20);
+            if more > 0 {
+                eprintln!("... and {more} more");
+            }
+            bail!(
+                "{} did not assemble ({} error{})",
+                args.source.display(),
+                errs.len(),
+                if errs.len() == 1 { "" } else { "s" }
+            );
+        }
+    };
 
     for w in &asm.warnings {
         eprintln!("warning: {w}");

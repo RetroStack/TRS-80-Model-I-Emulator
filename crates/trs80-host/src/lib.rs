@@ -53,13 +53,17 @@ use trs80_core::{
 
 #[derive(Debug, thiserror::Error)]
 pub enum HostError {
-    #[error("{0}")]
+    // `transparent`, not `"{0}"`. Both render the inner error, but `"{0}"` also leaves
+    // `source()` pointing at it — so anyhow prints the message, then "Caused by:", then
+    // the identical message again. `transparent` forwards both `Display` and `source`,
+    // which is what a wrapper that adds no words of its own should do.
+    #[error(transparent)]
     Config(ConfigError),
     #[error("the emulator thread has stopped")]
     Disconnected,
-    #[error("{0}")]
+    #[error(transparent)]
     Disk(#[from] crate::disk::DiskError),
-    #[error("{0}")]
+    #[error(transparent)]
     Serial(#[from] crate::serial::SerialError),
 }
 

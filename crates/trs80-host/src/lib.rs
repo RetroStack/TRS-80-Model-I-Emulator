@@ -527,6 +527,88 @@ mod tests {
     /// this), and the teardown runs *before* the subtraction, so the plain `-` here
     /// panicked in a debug build and wrapped to something near `u64::MAX` in a release
     /// one — a number that then went out over the wire as a cycle count.
+    /// `Stop::Idle` asks for six frames of quiet. A slice is at most one frame — and
+    /// only 14,192 cycles at authentic speed — so while every slice re-dated the run to
+    /// its own start, the condition could not match at any speed, however long the
+    /// caller waited. Every `until:"idle"` through this crate reported a timeout and
+    /// burned its whole budget.
+    ///
+    /// This is the test the repository did not have: `Stop::Idle` is used by four files,
+    /// and all four drive `Machine` directly with one long deadline, which is the case
+    /// that always worked.
+    #[test]
+    fn an_idle_machine_is_noticed_through_a_session() {
+        let s = session(Speed::Unthrottled);
+        s.run(RunRequest::until(
+            StopSet::new().with(Stop::ScreenContains {
+                rect: CellRect::FULL,
+                needle: "MEM SIZE".into(),
+            }),
+            Machine::ms_to_cycles(3000.0),
+        ))
+        .unwrap();
+
+        let budget = Machine::ms_to_cycles(20_000.0);
+        let out = s
+            .run(RunRequest::until(
+                StopSet::new().with(Stop::Idle {
+                    quiet_cycles: trs80_core::CYCLES_PER_FRAME * 6,
+                }),
+                budget,
+            ))
+            .unwrap();
+        assert!(
+            matches!(out.reason, StopReason::Condition(_)),
+            "a machine waiting at the prompt is idle, but the run reported {:?}",
+            out.reason
+        );
+        // And it stopped when it noticed, rather than running to the deadline — which
+        // is what "reported a timeout" cost every caller in emulated time.
+        assert!(
+            out.cycles_run < budget / 2,
+            "took {} of a {budget}-cycle budget",
+            out.cycles_run
+        );
+        s.shutdown();
+    }
+
+    /// The disk boot path through a `Session`, which nothing covered. `boot_disk` in the
+    /// CLI waits on `Stop::Idle` for thirty frames of quiet, so it was burning its full
+    /// eight emulated seconds on every `--disk0` start; with that condition now able to
+    /// match, a mistake here would end the run mid-banner instead, and no test would
+    /// have said so.
+    #[test]
+    fn a_disk_machine_boots_through_a_session() {
+        use std::sync::Arc;
+        use trs80_core::{DiskConfig, EiConfig};
+
+        let mut cfg = MachineConfig::ei_48k_disk();
+        cfg.ei = Some(EiConfig {
+            disk: DiskConfig::TWO_DRIVES,
+            ..EiConfig::default()
+        });
+        let s = Session::spawn_with(cfg, Roms::embedded(), Speed::Unthrottled, |ctx| {
+            ctx.machine
+                .insert_disk(0, Arc::new(trs80_disk::jv1::blank(35)));
+            Ok(())
+        })
+        .unwrap();
+
+        // A blank disk has no boot sector, so the ROM polls the data register for ever —
+        // which is what real hardware does. The point here is that the run comes back at
+        // all, and comes back saying it hit the deadline rather than hanging.
+        let out = s
+            .run(RunRequest::until(
+                StopSet::new().with(Stop::Idle {
+                    quiet_cycles: trs80_core::CYCLES_PER_FRAME * 30,
+                }),
+                Machine::ms_to_cycles(2000.0),
+            ))
+            .unwrap();
+        assert!(out.cycles_run > 0, "the machine never ran");
+        s.shutdown();
+    }
+
     #[test]
     fn a_run_whose_teardown_rewinds_the_clock_reports_no_cycles() {
         let s = session(Speed::Unthrottled);

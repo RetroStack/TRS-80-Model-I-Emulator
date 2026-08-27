@@ -24,6 +24,10 @@ struct PendingRun {
     deadline: u64,
     reply: Sender<RunOutcome>,
     started_at: u64,
+    /// Keyboard polls at the moment the run began. Carried for the same reason
+    /// `started_at` is: `Stop::KeyboardPolled` counts from the start of the *run*, and
+    /// this loop hands the machine one slice at a time.
+    polls_at_start: u64,
     /// Speed to put back when the run finishes, if it overrode the setting.
     restore_speed: Option<Speed>,
     /// Work to do the moment the run finishes, before another slice can execute.
@@ -93,9 +97,14 @@ pub(crate) fn run(
         if let Some(p) = &pending {
             target = target.min(p.deadline);
         }
-        let stops = pending.as_ref().map(|p| &p.stops);
-        let outcome = match stops {
-            Some(s) => ctx.machine.run_until(s, target),
+        // `run_slice`, not `run_until`: the run began when the request arrived, and
+        // this is one slice of it. `run_until` would re-date it to now, which makes
+        // every "quiet for this long" condition measure against a single slice.
+        let outcome = match pending.as_ref() {
+            Some(p) => {
+                let (stops, from, polls) = (&p.stops, p.started_at, p.polls_at_start);
+                ctx.machine.run_slice(stops, target, from, polls)
+            }
             None => ctx.machine.run_to_cycle(target),
         };
 
@@ -189,6 +198,7 @@ fn start_run(
     }
 
     let started_at = ctx.machine.cycles();
+    let polls_at_start = ctx.machine.hw.keyboard_polls;
     let restore_speed = match req.pace {
         Pace::Turbo if ctx.pacer.speed() != Speed::Unthrottled => {
             let old = ctx.pacer.speed();
@@ -211,6 +221,7 @@ fn start_run(
         deadline: started_at.saturating_add(req.max_cycles),
         reply,
         started_at,
+        polls_at_start,
         restore_speed,
         after: jobs.after,
     });

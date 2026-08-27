@@ -428,9 +428,35 @@ impl Machine {
     /// checked every instruction; the rest are checked at slice boundaries, so they
     /// are observed within one frame of emulated time.
     pub fn run_until(&mut self, stops: &StopSet, deadline: u64) -> RunOutcome {
-        let start = self.cpu.cycles;
-        let polls_at_start = self.hw.keyboard_polls;
-        self.poll_mark = (start, polls_at_start);
+        self.run_slice(stops, deadline, self.cpu.cycles, self.hw.keyboard_polls)
+    }
+
+    /// One slice of a longer run, measured from where that run began.
+    ///
+    /// [`run_until`](Self::run_until) is this with the origin taken as "now", which is
+    /// right when a caller drives the machine straight through to a deadline. A host
+    /// that slices — as `trs80-host`'s runner does, to stay responsive and to pace —
+    /// calls `run_until` repeatedly, and each call would otherwise re-date the run to
+    /// the start of the current slice.
+    ///
+    /// That is not a subtlety. Conditions phrased as "for this long" are then measured
+    /// against a window one slice wide instead of the whole run, and a slice is at most
+    /// `CYCLES_PER_FRAME` — 29,568 cycles, and 14,192 at authentic speed. `Stop::Idle`
+    /// asks for six frames of quiet, so through a `Session` it could never match, at any
+    /// speed, however long the caller waited. `Stop::KeyboardPolled` counted from the
+    /// wrong place the same way.
+    ///
+    /// So the origin is a parameter. The runner remembers where its run began and hands
+    /// the same pair to every slice.
+    pub fn run_slice(
+        &mut self,
+        stops: &StopSet,
+        deadline: u64,
+        run_start: u64,
+        polls_at_start: u64,
+    ) -> RunOutcome {
+        let start = run_start;
+        self.poll_mark = (self.cpu.cycles, self.hw.keyboard_polls);
         let check_halt = stops.wants_halt();
         let check_watch = stops.wants_watchpoint();
         let has_bp = !self.breakpoints.is_empty();

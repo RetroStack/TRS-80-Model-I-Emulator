@@ -333,8 +333,9 @@ impl Agent {
                 // the extension — here the name is the instruction.
                 let format = disk_format_of(&path)?;
                 let shown = path.display().to_string();
+                let force = r.force;
                 self.session
-                    .with(move |ctx| ctx.disk.save_as(&ctx.machine, drive, &path, format))
+                    .with(move |ctx| ctx.disk.save_as(&ctx.machine, drive, &path, format, force))
                     .map_err(|e| bad(e.to_string()))?;
                 format!("wrote {shown} as {}", format.name())
             }

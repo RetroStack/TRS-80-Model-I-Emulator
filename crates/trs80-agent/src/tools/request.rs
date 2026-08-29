@@ -327,6 +327,10 @@ pub struct FileReq {
     /// machine that is not sitting at the BASIC prompt.
     #[serde(default, rename = "type")]
     pub r#type: bool,
+    /// Overwrite a file that is already there. Off by default: `save disk` writes a
+    /// whole image, and there is no copy of one this tool did not make.
+    #[serde(default)]
+    pub force: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -598,6 +602,7 @@ pub fn maximal_requests() -> Vec<(&'static str, serde_json::Value)> {
                 len: Some(0),
                 drive: Some(0),
                 r#type: false,
+                force: false,
             },
         ),
     ]

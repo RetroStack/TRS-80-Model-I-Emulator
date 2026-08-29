@@ -24,6 +24,8 @@ pub enum DiskError {
     Empty(usize),
     /// The disk was written but the file it came from cannot be written back.
     ReadOnlyFile(PathBuf),
+    /// Something is already there, and this call was not told it could replace it.
+    Exists(PathBuf),
 }
 
 impl std::fmt::Display for DiskError {
@@ -37,6 +39,11 @@ impl std::fmt::Display for DiskError {
             DiskError::ReadOnlyFile(p) => {
                 write!(f, "{} cannot be written back to", p.display())
             }
+            DiskError::Exists(p) => write!(
+                f,
+                "{} already exists; pass force to overwrite it",
+                p.display()
+            ),
         }
     }
 }
@@ -75,6 +82,34 @@ impl DriveState {
 #[derive(Default)]
 pub struct DiskHost {
     pub drives: [DriveState; 4],
+}
+
+/// Refuse to write over an image that is already there.
+///
+/// There is no copy of a disk this tool did not make, so overwriting one is both silent
+/// and unrecoverable. `trs80 disk new` has guarded its own writes this way since it was
+/// written; the two host-side writers that produce a *whole new image* — `insert_blank`
+/// and `save_as` — did not, and `save_as` is reachable from an agent.
+///
+/// Not the same job as [`replace_file`], which is about a write that fails half way. A
+/// rename over an existing file is exactly what that function is for.
+fn may_write(path: &Path, force: bool) -> Result<(), DiskError> {
+    if !force && path.exists() {
+        return Err(DiskError::Exists(path.to_path_buf()));
+    }
+    Ok(())
+}
+
+/// Make sure the directory a new image is going into exists.
+///
+/// A plausible path into a directory that is not there came back as a bare
+/// `os error 2`, which names neither the file nor the directory.
+fn make_room(path: &Path) -> Result<(), DiskError> {
+    let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) else {
+        return Ok(());
+    };
+    std::fs::create_dir_all(parent)
+        .map_err(|e| DiskError::Named(format!("creating {}: {e}", parent.display())))
 }
 
 /// Replace a file's contents without truncating it if the write fails part way.
@@ -156,6 +191,10 @@ impl DiskHost {
     }
 
     /// Put a freshly formatted blank disk in a drive, and write it out.
+    ///
+    /// `force` replaces an image that is already there. Without it an existing path is
+    /// refused: this writes a *blank* disk, so overwriting a system disk by typing its
+    /// name is unrecoverable, and the window is about to put a button on this.
     pub fn insert_blank(
         &mut self,
         m: &mut Machine,
@@ -163,9 +202,13 @@ impl DiskHost {
         path: &Path,
         layout: &Layout,
         format: Format,
+        force: bool,
     ) -> Result<(), DiskError> {
+        may_write(path, force)?;
         let image = trs80_disk::geometry::blank_image(layout);
-        std::fs::write(path, format.write(&image)?)?;
+        let bytes = format.write(&image)?;
+        make_room(path)?;
+        replace_file(path, &bytes)?;
         self.insert(m, drive, path)
     }
 
@@ -204,16 +247,23 @@ impl DiskHost {
     }
 
     /// Write the drive's contents somewhere else, in whatever container is asked for.
+    ///
+    /// `force` replaces an image that is already there. This is the one of the two that
+    /// an agent can already reach, through `trs80_file op:"save" kind:"disk"`, so until
+    /// now a tool call could overwrite any image the file root allowed, silently.
     pub fn save_as(
         &self,
         m: &Machine,
         drive: usize,
         path: &Path,
         format: Format,
+        force: bool,
     ) -> Result<(), DiskError> {
+        may_write(path, force)?;
         let image = m.disk_contents(drive).ok_or(DiskError::Empty(drive))?;
-        std::fs::write(path, format.write(&image)?)?;
-        Ok(())
+        let bytes = format.write(&image)?;
+        make_room(path)?;
+        replace_file(path, &bytes)
     }
 
     /// Take the disk out, saving anything written to it first.
@@ -392,6 +442,77 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    /// Making a blank disk must not be able to destroy a real one.
+    ///
+    /// There is no copy of an image this tool did not make, so this is unrecoverable
+    /// rather than merely annoying — and the window is about to put a button on it,
+    /// beside a free-text path field.
+    #[test]
+    fn a_blank_disk_refuses_to_overwrite_an_existing_image() {
+        let path = temp("nooverwrite.jv1");
+        write_blank(&path, Format::Jv1);
+        let before = std::fs::read(&path).unwrap();
+
+        let mut m = machine();
+        let mut host = DiskHost::default();
+        let err = host
+            .insert_blank(&mut m, 0, &path, &Layout::TRSDOS_SD, Format::Jv1, false)
+            .expect_err("an existing image must not be blanked");
+        assert!(matches!(err, DiskError::Exists(_)), "{err:?}");
+        assert!(
+            err.to_string().contains("force"),
+            "the refusal must name the way through: {err}"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), before, "the image changed");
+
+        // And `force` is that way through.
+        host.insert_blank(&mut m, 0, &path, &Layout::TRSDOS_SD, Format::Jv1, true)
+            .expect("force overwrites");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// `save_as` is the one an agent can already reach, through
+    /// `trs80_file op:"save" kind:"disk"`. Until now a tool call could overwrite any
+    /// image inside the file root without saying so.
+    #[test]
+    fn saving_a_disk_elsewhere_refuses_to_overwrite_it() {
+        let source = temp("saveas-src.jv1");
+        let target = temp("saveas-dst.jv1");
+        write_blank(&source, Format::Jv1);
+        write_blank(&target, Format::Jv1);
+
+        let mut m = machine();
+        let mut host = DiskHost::default();
+        host.insert(&mut m, 0, &source).unwrap();
+        dirty_drive(&mut m, 0);
+
+        let err = host
+            .save_as(&m, 0, &target, Format::Jv1, false)
+            .expect_err("an existing image must not be replaced silently");
+        assert!(matches!(err, DiskError::Exists(_)), "{err:?}");
+
+        host.save_as(&m, 0, &target, Format::Jv1, true)
+            .expect("force overwrites");
+        let _ = std::fs::remove_file(&source);
+        let _ = std::fs::remove_file(&target);
+    }
+
+    /// A path into a directory that does not exist yet is made to work, rather than
+    /// coming back as a bare `os error 2` that names neither file nor directory.
+    #[test]
+    fn a_new_disk_makes_the_directory_it_is_going_into() {
+        let dir = temp("makeroom.d");
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("nested").join("fresh.jv1");
+
+        let mut m = machine();
+        let mut host = DiskHost::default();
+        host.insert_blank(&mut m, 0, &path, &Layout::TRSDOS_SD, Format::Jv1, false)
+            .expect("the directory should be created");
+        assert!(path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_clean_disk_is_not_rewritten() {
         let path = temp("clean.dmk");
@@ -487,7 +608,7 @@ mod tests {
         let path = temp("new.dmk");
         let mut m = machine();
         let mut host = DiskHost::default();
-        host.insert_blank(&mut m, 1, &path, &Layout::TRSDOS_DD, Format::Dmk)
+        host.insert_blank(&mut m, 1, &path, &Layout::TRSDOS_DD, Format::Dmk, true)
             .unwrap();
         assert_eq!(host.drives[1].format, Some(Format::Dmk));
 

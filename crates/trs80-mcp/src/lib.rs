@@ -148,7 +148,8 @@ pub fn tool_schemas() -> Value {
                     "deck": {"type": "integer", "description": "cassette deck 0 or 1"},
                     "drive": {"type": "integer", "description": "floppy drive 0-3"},
                     "len": {"type": "integer"},
-                    "type": {"type": "boolean", "description": "for kind bas: type the program in at the keyboard instead of injecting it"}
+                    "type": {"type": "boolean", "description": "for kind bas: type the program in at the keyboard instead of injecting it"},
+                    "force": {"type": "boolean", "description": "for save disk: overwrite a file that is already there"}
                 },
                 "required": ["op"]
             },

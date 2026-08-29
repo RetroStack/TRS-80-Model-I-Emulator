@@ -307,7 +307,16 @@ because the specifications turned out to be wrong:
   one bit too strictly. Point `TRS80_TEST_DISKS` at a directory of images and the suite
   boots each one and requires an operating system prompt rather than an error message;
   leave it unset and it skips, which is what CI does, because those images are not
-  redistributable.
+  redistributable. `real_system_disks_take_a_write` in that file is the one that boots a
+  DOS, saves a program, reloads it and requires no error — so if a disk write is
+  suspected, that is the test to run:
+
+  ```sh
+  TRS80_TEST_DISKS=~/disks cargo test -p trs80-core --test real_disks -- --nocapture
+  ```
+
+  A disk from `trs80 disk new` cannot stand in for one: it is a formatted surface with
+  no filesystem on it, and a DOS refusing to write to it is correct rather than a bug.
 - **Contention.** A stress harness runs whole MCP sessions across more threads than the
   machine has cores. Repeating a test never catches a scheduling-dependent bug;
   oversubscribing does. It found one here: a hard reset that left the previous screen up

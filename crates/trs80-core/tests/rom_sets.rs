@@ -316,6 +316,87 @@ fn leader_bytes(m: &mut trs80_core::Machine) -> usize {
     (sync_end - 8) / 8
 }
 
+/// Level I writes a 128-byte leader, where Level II writes 255.
+///
+/// `LEADER_LEN` was the only leader length this codebase had, and a review flagged that
+/// as wrong for Level I. It was right. The loop at `0F4Bh` is `LD A,80h` counting down
+/// with `DEC A` — 128 — against Level II's `LD B,0FFh`/`DJNZ` at `0284h`.
+///
+/// Level I also runs at half speed, so this decodes at `BAUD_250`.
+#[test]
+fn the_level_one_rom_writes_a_128_byte_leader() {
+    let mut m = machine_with_set(MachineConfig::base_16k(), RomSet::Level1);
+    // Level I has no memory-size prompt; it goes straight to BASIC.
+    wait_for(&mut m, "READY", 4000.0);
+    command(&mut m, "10 X=42\n", 4_000.0);
+    m.cassette_mut().out.take();
+    // Level I's CSAVE takes no file name — that arrived with Level II.
+    command(&mut m, "CSAVE\n", 60_000.0);
+
+    let (evs, dropped) = m.cassette_mut().out.take();
+    assert_eq!(dropped, 0, "the output log overflowed");
+    let pulses = pulse::pulses_from_levels(evs.iter().filter_map(|e| match e {
+        CasEvent::Level { cycle, level } => Some((*cycle, *level)),
+        _ => None,
+    }));
+    let (bits, _) = pulse::decode(&pulses, Geometry::BAUD_250);
+    let sync_end = bits.find_sync(0).expect("a sync byte");
+    assert_eq!(
+        (sync_end - 8) / 8,
+        trs80_tape::LEADER_LEN_LEVEL1,
+        "Level I leader"
+    );
+    assert_ne!(
+        trs80_tape::LEADER_LEN_LEVEL1,
+        trs80_tape::LEADER_LEN,
+        "the whole point is that they differ"
+    );
+}
+
+/// `BAUD_250` is measured from the Level I ROM, not guessed by doubling `BAUD_500`.
+///
+/// It used to be exactly `BAUD_500` doubled, under a comment admitting it was not
+/// ROM-verified because "there is no Level I ROM in this project to check against".
+/// There is one, in slot 0. It writes a 6775 T cell, not 7140 — the period is 1.898
+/// times Level II's, not twice it.
+///
+/// Measuring the leader is what makes this exact: the leader is all zero bits, so every
+/// gap between consecutive pulses in it is one `cell_zero`.
+#[test]
+fn the_level_one_rom_writes_the_geometry_we_claim_it_does() {
+    let mut m = machine_with_set(MachineConfig::base_16k(), RomSet::Level1);
+    wait_for(&mut m, "READY", 4000.0);
+    command(&mut m, "10 X=42\n", 4_000.0);
+    m.cassette_mut().out.take();
+    command(&mut m, "CSAVE\n", 60_000.0);
+
+    let (evs, _) = m.cassette_mut().out.take();
+    let pulses = pulse::pulses_from_levels(evs.iter().filter_map(|e| match e {
+        CasEvent::Level { cycle, level } => Some((*cycle, *level)),
+        _ => None,
+    }));
+
+    // The most common gap across the leader is the zero-cell period. The ROM does a
+    // little extra work once per byte, so a minority of gaps are longer; the mode is
+    // the cell itself.
+    let gaps: Vec<u64> = pulses.instants[..200]
+        .windows(2)
+        .map(|w| w[1] - w[0])
+        .collect();
+    let mode = *gaps
+        .iter()
+        .max_by_key(|g| gaps.iter().filter(|x| x == g).count())
+        .expect("pulses in the leader");
+
+    assert_eq!(
+        mode,
+        Geometry::BAUD_250.cell_zero,
+        "Level I zero-cell period"
+    );
+    // And it is emphatically not the old doubled-from-Level-II figure.
+    assert_ne!(mode, Geometry::BAUD_500.cell_zero * 2, "not a doubling");
+}
+
 /// Every Level II ROM writes the same 255-byte leader.
 ///
 /// `the_rom_writes_a_255_byte_leader` in `cassette.rs` establishes this for v1.3. The

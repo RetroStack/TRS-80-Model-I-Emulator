@@ -97,11 +97,23 @@ fn leader(out: &mut Vec<u8>) {
 /// So anything turning a decoded stream back into a file has to restore it, and this
 /// is the one place that knows how.
 pub fn with_leader(bytes: &[u8]) -> Vec<u8> {
+    with_leader_of(bytes, LEADER_LEN)
+}
+
+/// The same, for a machine that writes a leader of some other length.
+///
+/// Level I writes [`crate::LEADER_LEN_LEVEL1`] bytes where Level II writes
+/// [`LEADER_LEN`]. Nothing in this crate produces a Level I tape yet — its framing is a
+/// different shape entirely, with no `D3` markers and a `NEG` checksum — so nothing
+/// calls this with that value. It exists so the length is a parameter rather than a
+/// constant baked into the one function that knows about leaders, which is what made
+/// the 255 look like the only answer there was.
+pub fn with_leader_of(bytes: &[u8], leader_len: usize) -> Vec<u8> {
     if bytes.first() != Some(&SYNC_BYTE) {
         return bytes.to_vec();
     }
-    let mut out = Vec::with_capacity(LEADER_LEN + bytes.len());
-    out.extend(core::iter::repeat_n(LEADER_BYTE, LEADER_LEN));
+    let mut out = Vec::with_capacity(leader_len + bytes.len());
+    out.extend(core::iter::repeat_n(LEADER_BYTE, leader_len));
     out.extend_from_slice(bytes);
     out
 }

@@ -45,16 +45,29 @@ impl Geometry {
         pulse_width: 454,
     };
 
-    /// Level I at 250 baud.
+    /// Level I, nominally 250 baud.
     ///
-    /// The pulse geometry is the same and only the cell period doubles. **This is not
-    /// ROM-verified**: Level II's timing constants pin the 500-baud windows, and there
-    /// is no Level I ROM in this project to check against. It round-trips through the
-    /// codec, and that is all that is claimed for it.
+    /// Measured from the ROM, like `BAUD_500`. These used to be `BAUD_500` doubled —
+    /// 7140/7114/3560 — under a comment saying that only the cell period changes and
+    /// that there was no Level I ROM in this project to check it against. Both halves
+    /// were wrong. Level I is slot 0 of the eight-option bundle, and letting it `CSAVE`
+    /// gives a leader whose clock pulses are **6775** T apart, not 7140: the period is
+    /// 1.898 times Level II's, not twice it.
+    ///
+    /// Note the relationship between the two cells inverts. On Level II a `1` cell is
+    /// thirteen T shorter than a `0` cell; here it is fifty T **longer**. The data pulse
+    /// still sits at almost exactly half the cell (3412 of 6825, 49.99%), which is the
+    /// one thing that did carry over.
+    ///
+    /// The measured rate is therefore ~261 baud, not the nominal 250 the name and the
+    /// `--baud 250` flag use. 250 is what the documentation calls it; 6775 T is what the
+    /// ROM writes. `the_level_one_rom_writes_the_geometry_we_claim_it_does` in
+    /// `trs80-core/tests/rom_sets.rs` is the measurement, and it will fail if either
+    /// ever stops being true.
     pub const BAUD_250: Geometry = Geometry {
-        cell_zero: 7140,
-        cell_one: 7114,
-        data_offset: 3560,
+        cell_zero: 6775,
+        cell_one: 6825,
+        data_offset: 3412,
         pulse_width: 454,
     };
 

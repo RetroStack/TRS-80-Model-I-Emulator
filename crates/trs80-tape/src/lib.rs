@@ -85,6 +85,14 @@ pub const REST_MV: i16 = LEVEL_MV[0];
 pub const LEADER_BYTE: u8 = 0x00;
 /// How many of them `0284h` writes. **255, not the 256 every document claims** —
 /// the ROM's loop is `LD B,0FFh` with the `XOR A` outside it.
+///
+/// This is the Level II figure, and it is the default everything here writes. Level I
+/// writes [`LEADER_LEN_LEVEL1`].
 pub const LEADER_LEN: usize = 255;
+/// How many Level I writes, at `0F4Bh`: `LD A,80h` counting down with `DEC A`.
+///
+/// A different loop shape from Level II's `DJNZ`, and a different answer — 128 against
+/// 255. Both are read off the ROM images in `roms/`, not taken from documentation.
+pub const LEADER_LEN_LEVEL1: usize = 128;
 /// The sync byte that ends a leader, found by a **bit-aligned** search at `0296h`.
 pub const SYNC_BYTE: u8 = 0xA5;

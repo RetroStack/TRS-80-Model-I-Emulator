@@ -65,7 +65,30 @@ container wants. macOS and Windows need no system packages either way.
 ./target/release/trs80 run --preset ei-48k --disk0 trsdos23.dsk    # boots to DOS READY
 ./target/release/trs80 gui --doubler percom --disk0 trsdos27.dsk   # double density
 ./target/release/trs80 run --rom-set level1 --ram 4k               # Level I BASIC
+./target/release/trs80 dos fetch ldos && ./target/release/trs80 run --dos ldos
 ```
+
+Operating systems, by name rather than by path:
+
+```sh
+trs80 dos list                        # what exists, which are here, where the rest are
+trs80 dos fetch ldos                  # download one into the disks directory
+trs80 dos add trsdos23 mydisk.dsk     # or take one you already have
+trs80 run --dos ldos                  # boots to LDOS READY
+```
+
+The images are **not** shipped with this emulator — they are other people's operating
+systems. What is shipped is knowing which exist, what hardware each needs, and where each
+is archived, so `--dos` either works or says exactly what to do next. `--dos` fits the
+machine the system expects: the doubler it needs, and the lowercase modification for one
+that assumes it, which is why LDOS's banner reads `Copyright 1991 MISOSYS` this way and
+`C/092)'(4 1991 MISOSYS` on a stock machine.
+
+Images are looked for in `--disk-dir`, then `$TRS80_DISK_DIR`, then `./disks`; `trs80 dos
+where` prints that path and what it found in each. `dos fetch` uses whatever downloader
+the machine already has — curl, wget, or PowerShell — so no build of this emulator links
+a TLS stack; without one it prints the URL, the expected size and digest, and the `dos
+add` command to finish by hand.
 
 Disks:
 
@@ -74,7 +97,15 @@ trs80 disk info trsdos23.dsk          # container, geometry, sectors, bad CRCs
 trs80 disk info trsdos23.dsk --sectors
 trs80 disk convert old.jv1 new.dmk    # or it says what the target cannot hold
 trs80 disk new blank.dmk --density double
+trs80 disk new odd.dmk --tracks 40 --sides 2 --sectors 18 --interleave 3
 ```
+
+`disk new` takes every axis of a layout — `--tracks`, `--sides`, `--sectors`,
+`--first-sector`, `--interleave`, `--density` — each defaulting to what TRSDOS writes at
+that density, and refuses a geometry that will not fit a revolution rather than writing
+sectors on top of one another. Two sides makes a valid container that no stock Model I
+DOS can read, which is useful for exercising JV3 and DMK and not for making a disk to
+use.
 
 A disk goes in with `--disk0` through `--disk3` and its container is worked out from
 its contents, not its name — JV1, JV3 and DMK all travel as `.dsk`. What the machine
@@ -371,3 +402,7 @@ own repository.
 ## Licence
 
 MIT — see [LICENSE](LICENSE).
+
+The ROM images that travel with this repository, and the operating systems the catalogue
+names but does not ship, are other people's work. [NOTICE.md](NOTICE.md) says what and
+whose.

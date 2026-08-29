@@ -2754,6 +2754,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "flate2",
  "trs80-agent",
  "trs80-asm",
  "trs80-audio",

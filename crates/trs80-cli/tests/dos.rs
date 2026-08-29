@@ -204,6 +204,55 @@ fn a_system_needs_somewhere_to_put_the_controller() {
     assert!(out.contains("Expansion Interface"), "{out}");
 }
 
+/// With no downloader on PATH, `dos fetch` becomes the instructions for doing it by hand.
+///
+/// This is also how the test suite stays offline: CI never reaches the network, and the
+/// interesting behaviour — that a machine without curl is redirected rather than left
+/// with an error — is the one worth pinning anyway.
+#[test]
+fn fetch_without_a_downloader_says_how_to_do_it_by_hand() {
+    let s = Scratch::new("nofetch");
+    let out = Command::new(binary())
+        .args(["dos", "fetch", "ldos"])
+        .env("TRS80_DISK_DIR", s.dir())
+        // Nothing findable, so curl, wget and PowerShell are all absent.
+        .env("PATH", "")
+        .output()
+        .expect("the trs80 binary runs");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    assert!(!out.status.success(), "{text}");
+    // The URL, the digest and the command that finishes the job.
+    assert!(text.contains("tim-mann.org"), "{text}");
+    assert!(text.contains("89600"), "{text}");
+    assert!(text.contains("dos add ldos"), "{text}");
+    // And it says which member to take out, because this one arrives zipped.
+    assert!(text.contains("ld1-531.dsk"), "{text}");
+}
+
+/// An unknown name is refused before anything is downloaded.
+#[test]
+fn fetch_refuses_a_name_it_does_not_know() {
+    let s = Scratch::new("fetchunknown");
+    let (out, ok) = trs80(s.dir(), &["dos", "fetch", "cpm"]);
+    assert!(!ok, "{out}");
+    assert!(out.contains("unknown operating system"), "{out}");
+}
+
+/// `dos fetch` will not quietly replace an image that is already there.
+#[test]
+fn fetch_refuses_to_replace_an_image_without_being_told() {
+    let s = Scratch::new("fetchexists");
+    place(&s, "ldos-5.3.1.dsk");
+    let (out, ok) = trs80(s.dir(), &["dos", "fetch", "ldos"]);
+    assert!(!ok, "{out}");
+    assert!(out.contains("--force"), "{out}");
+}
+
 /// `--disk-dir` is tried before the environment, so a one-off run can point elsewhere.
 #[test]
 fn an_explicit_directory_comes_first() {

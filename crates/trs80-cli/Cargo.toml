@@ -29,6 +29,10 @@ trs80-gui = { workspace = true, optional = true, default-features = false }
 trs80-audio = { workspace = true, optional = true }
 clap = { workspace = true }
 anyhow = { workspace = true }
+# The zip reader for `trs80 dos fetch`. Already in the tree - `png` pulls it in for the
+# screenshot encoder, non-optionally - so this is a direct edge on an existing crate
+# rather than a new dependency.
+flate2 = { workspace = true }
 
 # The two features exist for one reason: `--no-default-features` must produce a binary
 # with no native dependencies at all. cpal links ALSA through pkg-config on Linux and

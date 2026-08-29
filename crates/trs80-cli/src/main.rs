@@ -21,7 +21,9 @@ mod basic;
 mod container;
 mod disk;
 mod dos;
+mod sha256;
 mod tape;
+mod zip;
 
 #[derive(Parser)]
 #[command(name = "trs80", version, about = "A TRS-80 Model I emulator")]

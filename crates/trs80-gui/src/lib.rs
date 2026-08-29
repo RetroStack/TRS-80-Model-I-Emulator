@@ -609,6 +609,50 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// Say what is being thrown away when the window goes.
+    ///
+    /// `run_and_return` is on, so closing the window normally returns from
+    /// `run_native` and the CLI's own teardown runs. **Cmd-Q on macOS does not**: eframe
+    /// says so itself, and `run_app_on_demand` never comes back — so without this hook
+    /// an hour of TRSDOS work leaves no trace at all. `trs80 mcp --gui` has no teardown
+    /// on any path, which makes this its only one.
+    ///
+    /// It warns rather than writes. Write-back here is the Eject button's job, right
+    /// beside a Discard button that exists precisely so a disk can be taken out and the
+    /// file left alone; quietly overwriting on exit would make that choice meaningless.
+    /// The same reasoning as `--save-disks` on the command line.
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        let view = self.session.view();
+        let dirty: Vec<String> = view
+            .disk
+            .drives
+            .iter()
+            .enumerate()
+            .filter_map(|(d, slot)| {
+                slot.as_ref()
+                    .filter(|s| s.dirty)
+                    .map(|_| format!("drive {d}"))
+            })
+            .collect();
+        if !dirty.is_empty() {
+            eprintln!(
+                "trs80: {} was written to and has not been saved; \
+                 Eject writes a disk back to the file it came from",
+                dirty.join(", ")
+            );
+        }
+        // An armed recording is the same loss in another container: the capture buffer
+        // is memory, and the Save button beside the arm is the only thing that empties
+        // it into a file.
+        if view.cassette.recording.is_some() {
+            eprintln!(
+                "trs80: a recording is still armed and has not been saved; \
+                 Save writes the capture to {}",
+                self.record_to
+            );
+        }
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let view = (**self.session.view()).clone();
         // A message names something the user just did. Left up, it sits beside live

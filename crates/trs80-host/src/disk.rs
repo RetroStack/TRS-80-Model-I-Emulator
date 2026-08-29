@@ -77,6 +77,40 @@ pub struct DiskHost {
     pub drives: [DriveState; 4],
 }
 
+/// Replace a file's contents without truncating it if the write fails part way.
+///
+/// `std::fs::write` is `File::create` followed by `write_all`: a full disk or an io
+/// error half way through leaves the image truncated, and the original is gone. Writing
+/// beside it and renaming means the source survives anything short of a completed
+/// write. Write-back re-encodes the whole image, so there is a lot to lose here.
+fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), DiskError> {
+    // A read-only source stays read-only. `rename` over one succeeds on Unix whenever
+    // the *directory* is writable, which is not what "cannot be written back to" has
+    // meant here, and not what someone who chmodded an image expects.
+    if let Ok(meta) = std::fs::metadata(path) {
+        if meta.permissions().readonly() {
+            return Err(DiskError::ReadOnlyFile(path.to_path_buf()));
+        }
+    }
+
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".trs80-tmp");
+    let tmp = path.with_file_name(name);
+
+    // Errors here used to be flattened into `ReadOnlyFile`, so a full disk, a deleted
+    // parent directory and an unwritable file all said the same wrong thing.
+    let named = |e: std::io::Error| DiskError::Named(format!("{}: {e}", path.display()));
+    if let Err(e) = std::fs::write(&tmp, bytes) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(named(e));
+    }
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(named(e));
+    }
+    Ok(())
+}
+
 impl DiskHost {
     /// Decode a file, working out which container it is from its contents. Nothing here
     /// looks at the extension: all three formats travel as `.dsk`.
@@ -152,8 +186,21 @@ impl DiskHost {
         // The container it came from is the container it goes back to — a DMK does not
         // become a JV1 because the disk happens to fit in one.
         let bytes = format.write(&image)?;
-        std::fs::write(path, bytes).map_err(|_| DiskError::ReadOnlyFile(path.clone()))?;
+        let path = path.clone();
+        replace_file(&path, &bytes)?;
         Ok(true)
+    }
+
+    /// Write every drive back, and report what happened to each one.
+    ///
+    /// Returns one entry per drive that had anything to say: `Ok(true)` for written,
+    /// `Ok(false)` for a clean or empty drive, and the error for a drive that could not
+    /// be saved. Deliberately not a `Result`: one drive's failure must not abandon the
+    /// other three, which is exactly what `?` over a loop would do.
+    pub fn flush_all(&mut self, m: &Machine) -> Vec<(usize, Result<bool, DiskError>)> {
+        (0..self.drives.len())
+            .map(|drive| (drive, self.flush(m, drive)))
+            .collect()
     }
 
     /// Write the drive's contents somewhere else, in whatever container is asked for.
@@ -246,6 +293,102 @@ mod tests {
         let track = again.track(3, 0).unwrap();
         let found = track.find(0, 2, None, Density::Single).unwrap();
         assert_eq!(track.read_sector_data(&found).unwrap(), &[0xA5; 256]);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Scribble on a mounted disk, the way `a_write_reaches_the_file_only_on_a_flush`
+    /// does.
+    fn dirty_drive(m: &mut Machine, drive: usize) {
+        let fdc = m.hw.fdc.as_mut().unwrap();
+        fdc.drives[drive].seek_to(3);
+        let track = fdc.drives[drive].track_mut(0).unwrap();
+        let found = track.find(0, 2, None, Density::Single).unwrap();
+        track.write_sector_data(&found, &[0xA5; 256]);
+    }
+
+    /// One unsaveable drive must not cost the others their contents.
+    ///
+    /// This is why `flush_all` reports per drive instead of returning a `Result`: a `?`
+    /// inside the loop would abandon drives 1-3 on a failure at drive 0, which is the
+    /// data loss it exists to prevent, only narrower.
+    #[test]
+    fn one_drive_that_cannot_be_saved_does_not_abandon_the_others() {
+        let zero = temp("flushall0.jv1");
+        let one = temp("flushall1.jv1");
+        write_blank(&zero, Format::Jv1);
+        write_blank(&one, Format::Jv1);
+
+        let mut m = machine();
+        let mut host = DiskHost::default();
+        host.insert(&mut m, 0, &zero).unwrap();
+        host.insert(&mut m, 1, &one).unwrap();
+        dirty_drive(&mut m, 0);
+        dirty_drive(&mut m, 1);
+
+        // Drive 0's file becomes unwritable after the disk went in, so the drive is not
+        // write-protected and the flush is genuinely attempted.
+        let mut perms = std::fs::metadata(&zero).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&zero, perms).unwrap();
+
+        let results = host.flush_all(&m);
+        assert!(
+            matches!(results[0], (0, Err(DiskError::ReadOnlyFile(_)))),
+            "drive 0: {:?}",
+            results[0]
+        );
+        assert!(
+            matches!(results[1], (1, Ok(true))),
+            "drive 1 was abandoned: {:?}",
+            results[1]
+        );
+
+        // And drive 1 really did reach the file.
+        let (_, again) = DiskHost::read(&one).unwrap();
+        let track = again.track(3, 0).unwrap();
+        let found = track.find(0, 2, None, Density::Single).unwrap();
+        assert_eq!(track.read_sector_data(&found).unwrap(), &[0xA5; 256]);
+
+        // Unlinking does not need write permission on the file itself, only on the
+        // directory, so the read-only image needs no chmod back.
+        let _ = std::fs::remove_file(&zero);
+        let _ = std::fs::remove_file(&one);
+    }
+
+    /// A refused write-back leaves the original image exactly as it was.
+    ///
+    /// Write-back re-encodes the whole image, so a partial write is not a partial
+    /// update — it is a truncated container that no longer parses. The write goes to a
+    /// temp file and is renamed into place, and this pins that the source survives a
+    /// failure and that no temp file is left lying beside it.
+    #[test]
+    fn a_failed_write_back_leaves_the_image_alone() {
+        let path = temp("atomic.jv1");
+        write_blank(&path, Format::Jv1);
+        let before = std::fs::read(&path).unwrap();
+
+        let mut m = machine();
+        let mut host = DiskHost::default();
+        host.insert(&mut m, 0, &path).unwrap();
+        dirty_drive(&mut m, 0);
+
+        let mut perms = std::fs::metadata(&path).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&path, perms).unwrap();
+
+        assert!(host.flush(&m, 0).is_err());
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            before,
+            "the image was damaged by a write that failed"
+        );
+        let mut tmp = path.file_name().unwrap().to_os_string();
+        tmp.push(".trs80-tmp");
+        assert!(
+            !path.with_file_name(tmp).exists(),
+            "a temp file was left behind"
+        );
+
         let _ = std::fs::remove_file(&path);
     }
 

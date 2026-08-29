@@ -54,12 +54,20 @@ breakout.cas — Cas, 2447 bytes on disk
 The machine flags are shared by every subcommand that boots one: `--preset`, `--ram`,
 `--ei`, `--lowercase`, `--speed`, `--rom`, `--rom-set`, `--charset`, `--charset-set`,
 `--charset-b`, `--charset-b-set`, `--chargen`, `--tape`, `--disk0` through `--disk3`,
-`--doubler`, `--serial`, `--serial-log`, `--printer`, `--file-root` and `--audio`. Tape
+`--save-disks`, `--doubler`, `--serial`, `--serial-log`, `--printer`, `--file-root` and
+`--audio`. Tape
 and program containers are
 chosen by extension throughout — `.bin`, `.cmd`, `.cas`, `.wav`, `.cpt` — and `--load`
 will assemble a `.asm`, tokenise a `.bas` or put a tape in deck 0 as appropriate. A disk
 image is the exception: JV1, JV3 and DMK all travel as `.dsk`, so a disk being *read* is
 identified by its contents and only a disk being *written* goes by its name.
+
+What the machine writes to a disk stays in a write overlay and is **discarded when the
+session ends**, which is what a checkpoint restore relies on and what keeps a mounted
+image from being modified behind your back. `--save-disks` writes each dirty drive back
+to the file it came from instead. Either way you are told which drives were written to,
+so work is never dropped silently. Write-back re-encodes the whole image rather than
+patching changed sectors, so a DMK can come back a different size than it went in.
 
 Disks go in before the machine executes anything. The ROM probes the floppy controller
 about 151,000 T-states into the boot, which an unthrottled machine reaches in well under

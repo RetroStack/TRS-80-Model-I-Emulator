@@ -14,7 +14,7 @@ use trs80_core::{
     TextEncoding, TypingTiming,
 };
 
-use trs80_host::{RunRequest, Session, Speed};
+use trs80_host::{Ctx, RunRequest, Session, Speed};
 
 mod asm;
 mod basic;
@@ -113,6 +113,16 @@ struct MachineArgs {
     /// out from the file's contents, not its name.
     #[arg(long, value_name = "FILE")]
     disk0: Option<PathBuf>,
+    /// Write each mounted disk's changes back to the file it came from when the session
+    /// ends. Without it the machine's writes are discarded, which is what a checkpoint
+    /// restore relies on — you are told which drives were dirty either way.
+    ///
+    /// Write-back re-encodes the whole image rather than patching the sectors that
+    /// changed, so a DMK can come back a different size than it went in: the writer
+    /// picks single- or double-byte track encoding from the content, and does not carry
+    /// over the "ignore density" flag or the reserved header bytes.
+    #[arg(long)]
+    save_disks: bool,
     /// Put a disk in drive 1.
     #[arg(long, value_name = "FILE")]
     disk1: Option<PathBuf>,
@@ -163,6 +173,7 @@ impl Default for MachineArgs {
             chargen: None,
             audio: false,
             tape: None,
+            save_disks: false,
             disk0: None,
             disk1: None,
             disk2: None,
@@ -455,6 +466,73 @@ fn save_serial_log(m: &MachineArgs, session: &Session) -> Result<()> {
         eprintln!("wrote {n} bytes of transcript");
     }
     Ok(())
+}
+
+/// Everything that has to happen before a session goes away.
+///
+/// There used to be no such place. `run`, `mcp` and `tool` each ended with their own
+/// `save_serial_log` then `shutdown`, `serve` called neither, and nothing anywhere wrote
+/// a disk back — so `trs80 run --disk0 d.dmk` discarded every sector the machine wrote,
+/// silently. Collecting it here is what makes "the session ended" mean one thing.
+///
+/// Nothing in here returns `Err` for a failure to save. The run itself already
+/// succeeded, and turning a completed emulation into a failed command because a
+/// transcript could not be written helps nobody; the failures are printed instead.
+fn teardown(m: &MachineArgs, session: &Session) {
+    if let Err(e) = save_serial_log(m, session) {
+        eprintln!("trs80: {e}");
+    }
+    save_or_warn_about_disks(m, session);
+}
+
+/// Write the disks back if asked, and say what was left unsaved if not.
+///
+/// The warning is not conditional on the flag. Losing an hour of TRSDOS work is the
+/// complaint this exists to answer, and a flag nobody knows about does not answer it —
+/// being told the work is about to be dropped does.
+fn save_or_warn_about_disks(m: &MachineArgs, session: &Session) {
+    // `try_with`, not `with`: this runs at teardown and on the GUI's exit path, where a
+    // machine thread that has already stopped is an ordinary outcome, not a panic.
+    if m.save_disks {
+        let Ok(results) = session.try_with(|ctx| {
+            let Ctx { disk, machine, .. } = ctx;
+            disk.flush_all(machine)
+                // The error is rendered here: `DiskError` is not `Send`-friendly to
+                // carry back out, and the drive number is what the message needs.
+                .into_iter()
+                .map(|(drive, r)| (drive, r.map_err(|e| e.to_string())))
+                .collect::<Vec<_>>()
+        }) else {
+            return;
+        };
+        for (drive, r) in results {
+            match r {
+                Ok(true) => eprintln!("trs80: drive{drive} written back"),
+                Ok(false) => {}
+                Err(e) => eprintln!("trs80: drive{drive} could not be saved: {e}"),
+            }
+        }
+        return;
+    }
+
+    // No flag: name what is being dropped, and how to keep it next time.
+    let view = session.view();
+    let dirty: Vec<usize> = view
+        .disk
+        .drives
+        .iter()
+        .enumerate()
+        .filter_map(|(d, slot)| slot.as_ref().filter(|s| s.dirty).map(|_| d))
+        .collect();
+    if dirty.is_empty() {
+        return;
+    }
+    let which: Vec<String> = dirty.iter().map(|d| format!("drive{d}")).collect();
+    eprintln!(
+        "trs80: {} was written to and is being discarded; pass --save-disks to write it \
+         back to the file it came from",
+        which.join(", ")
+    );
 }
 
 /// A session at full speed with the machine booted, and an agent over it.
@@ -805,8 +883,6 @@ fn run(args: RunArgs) -> Result<()> {
         println!("{}", out.to_text());
     }
 
-    save_serial_log(&args.machine, &session)?;
-
     let stdout = std::io::stdout();
     let mut out = BufWriter::new(stdout.lock());
     if !args.no_screen {
@@ -829,6 +905,7 @@ fn run(args: RunArgs) -> Result<()> {
         }
     }
     out.flush()?;
+    teardown(&args.machine, &session);
     session.shutdown();
     Ok(())
 }
@@ -886,7 +963,8 @@ fn gui(args: GuiArgs) -> Result<()> {
     // The window takes the session, so keep a handle for the teardown.
     let keep = session.clone();
     let out = trs80_gui::run(session, roms).map_err(|e| anyhow::anyhow!("{e}"));
-    save_serial_log(&args.machine, &keep)?;
+    teardown(&args.machine, &keep);
+    keep.shutdown();
     out
 }
 
@@ -922,9 +1000,10 @@ fn mcp(args: McpArgs) -> Result<()> {
 
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
-    trs80_mcp::serve(&mut agent, stdin.lock(), stdout.lock())?;
-    save_serial_log(&args.machine, &session)?;
+    let served = trs80_mcp::serve(&mut agent, stdin.lock(), stdout.lock());
+    teardown(&args.machine, &session);
     session.shutdown();
+    served?;
     Ok(())
 }
 
@@ -963,8 +1042,10 @@ fn serve(args: ServeArgs) -> Result<()> {
             args.machine.root()?.path().display(),
         );
     }
-    server.serve(listener)?;
-    save_serial_log(&args.machine, &keep)?;
+    let served = server.serve(listener);
+    teardown(&args.machine, &keep);
+    keep.shutdown();
+    served?;
     Ok(())
 }
 
@@ -1005,7 +1086,7 @@ fn tool(args: ToolArgs) -> Result<()> {
             }
         }
     }
-    save_serial_log(&args.machine, &session)?;
+    teardown(&args.machine, &session);
     session.shutdown();
     if failed {
         bail!("one or more tool calls failed");

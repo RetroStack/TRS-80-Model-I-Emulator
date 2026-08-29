@@ -20,6 +20,7 @@ mod asm;
 mod basic;
 mod container;
 mod disk;
+mod dos;
 mod tape;
 
 #[derive(Parser)]
@@ -51,6 +52,8 @@ enum Command {
     Tape(tape::TapeArgs),
     /// Inspect, convert, or format a floppy disk image.
     Disk(disk::DiskArgs),
+    /// List the operating systems this build knows, and manage their disk images.
+    Dos(dos::DosArgs),
     /// List the machine presets.
     Presets,
 }
@@ -119,6 +122,16 @@ struct MachineArgs {
     /// have a hole in it and is refused outright rather than written silently short.
     #[arg(long, value_name = "FILE")]
     record: Option<PathBuf>,
+    /// Boot an operating system by name rather than by path: see `trs80 dos list`.
+    ///
+    /// Goes in drive 0 and fits whatever hardware that system needs — the doubler, and
+    /// the lowercase modification for one that assumes it. The image itself is not
+    /// shipped with this emulator; `trs80 dos fetch <name>` gets it.
+    #[arg(long, value_name = "NAME")]
+    dos: Option<String>,
+    /// Where to look for operating-system images, before $TRS80_DISK_DIR and ./disks.
+    #[arg(long, value_name = "DIR")]
+    disk_dir: Option<PathBuf>,
     /// Put a disk in drive 0. Fits a floppy controller if the preset has none, and the
     /// machine then boots from it instead of going to BASIC. The container is worked
     /// out from the file's contents, not its name.
@@ -185,6 +198,8 @@ impl Default for MachineArgs {
             audio: false,
             tape: None,
             record: None,
+            dos: None,
+            disk_dir: None,
             save_disks: false,
             disk0: None,
             disk1: None,
@@ -255,7 +270,11 @@ impl MachineArgs {
         // and honouring one.
         if self.ei == Some(false) {
             cfg.ei = None;
-            let wants = match (self.disks().iter().any(Option::is_some), &self.serial) {
+            let wants = match (self.disks()?.iter().any(Option::is_some), &self.serial) {
+                // Name the flag the user actually typed: `--dos` resolves into drive 0,
+                // so blaming `--disk0..3` for it would send them looking for a flag they
+                // never passed.
+                (true, _) if self.dos.is_some() => Some("--dos"),
                 (true, _) => Some("--disk0..3"),
                 (_, Some(_)) => Some("--serial"),
                 _ if self.doubler()? != Doubler::None => Some("--doubler"),
@@ -287,7 +306,15 @@ impl MachineArgs {
         if self.serial.is_some() {
             cfg.ei.get_or_insert_with(Default::default).rs232 = true;
         }
-        finish(cfg, self.lowercase)
+        // A named system brings its own hardware requirements. The lowercase
+        // modification is the one that shows: without it LDOS renders its own copyright
+        // line as mojibake, which is what a real machine does and not what someone who
+        // typed a name was asking about.
+        let lowercase = match self.dos()? {
+            Some((dos, _)) => self.lowercase || dos.lowercase(),
+            None => self.lowercase,
+        };
+        finish(cfg, lowercase)
     }
 
     /// Fit a controller when the command line implies one.
@@ -296,8 +323,12 @@ impl MachineArgs {
     /// of literal-minded, and the Expansion Interface has to be there too — the
     /// controller lives on it.
     fn fit_disks(&self, cfg: &mut MachineConfig) -> Result<()> {
-        let doubler = self.doubler()?;
-        let disks = self.disks();
+        // An explicit `--doubler` wins; otherwise a named system asks for what it needs.
+        let doubler = match (self.doubler()?, self.dos()?) {
+            (Doubler::None, Some((dos, _))) => dos.doubler(),
+            (explicit, _) => explicit,
+        };
+        let disks = self.disks()?;
         if disks.iter().all(|d| d.is_none()) && doubler == Doubler::None {
             return Ok(());
         }
@@ -375,14 +406,52 @@ impl MachineArgs {
         }
     }
 
+    /// The catalogue search path this command line implies.
+    fn dos_library(&self) -> trs80_host::DosLibrary {
+        let lib = trs80_host::DosLibrary::from_env();
+        match &self.disk_dir {
+            Some(d) => lib.with_dir(d.clone()),
+            None => lib,
+        }
+    }
+
+    /// Which operating system was asked for, if any.
+    fn dos(&self) -> Result<Option<(trs80_core::Dos, PathBuf)>> {
+        let Some(name) = &self.dos else {
+            return Ok(None);
+        };
+        // Both would be drive 0, and quietly honouring one is how you boot something
+        // other than what you named.
+        if self.disk0.is_some() {
+            bail!("--dos and --disk0 both fill drive 0; pass one of them");
+        }
+        let dos = trs80_core::Dos::parse(name)
+            .ok_or_else(|| anyhow::anyhow!("{}", self.dos_library().resolve(name).unwrap_err()))?;
+        let path = self
+            .dos_library()
+            .resolve(name)
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        Ok(Some((dos, path)))
+    }
+
     /// The disks asked for, by drive.
-    fn disks(&self) -> [Option<PathBuf>; 4] {
-        [
-            self.disk0.clone(),
+    ///
+    /// `--dos` resolves to a path here rather than anywhere else, because everything
+    /// disk-shaped reads this one accessor: fitting the controller, refusing `--ei
+    /// false`, the readability pre-check, and the choice between booting a disk and
+    /// booting BASIC. A parallel field would have been invisible to all four, and the
+    /// machine would have come up at a BASIC prompt holding a DOS it never read.
+    fn disks(&self) -> Result<[Option<PathBuf>; 4]> {
+        let drive0 = match self.dos()? {
+            Some((_, path)) => Some(path),
+            None => self.disk0.clone(),
+        };
+        Ok([
+            drive0,
             self.disk1.clone(),
             self.disk2.clone(),
             self.disk3.clone(),
-        ]
+        ])
     }
 
     fn doubler(&self) -> Result<Doubler> {
@@ -403,7 +472,7 @@ impl MachineArgs {
         // Disks go in before the machine executes anything. The ROM probes the
         // controller about 151,000 T-states in, which is under a millisecond of wall
         // clock unthrottled, so posting them afterwards is a race.
-        let disks = self.disks();
+        let disks = self.disks()?;
 
         // Checked here rather than where they are opened. Both sites below sit inside
         // closures returning `HostError`, so `with_context` cannot reach them, and what
@@ -717,6 +786,7 @@ fn main() -> Result<()> {
         Command::Basic(a) => basic::basic(a),
         Command::Tape(a) => tape::tape(a),
         Command::Disk(a) => disk::disk(a),
+        Command::Dos(a) => dos::dos(a),
         Command::Presets => {
             println!("System ROMs (--rom-set):");
             for set in RomSet::ALL {

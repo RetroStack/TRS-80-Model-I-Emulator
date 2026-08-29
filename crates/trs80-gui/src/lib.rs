@@ -14,7 +14,7 @@ use egui::{Color32, ColorImage, TextureHandle, TextureOptions};
 use keymap::KeyMode;
 use trs80_core::video::{CELL_H, SCREEN_H, SCREEN_W};
 use trs80_core::{
-    CellRect, CharGen, CharSet, InputKind, InputSource, Key, MachineConfig, RomSet, Roms,
+    CellRect, CharGen, CharSet, Dos, InputKind, InputSource, Key, MachineConfig, RomSet, Roms,
     TypingTiming,
 };
 
@@ -63,6 +63,11 @@ pub struct App {
     /// Where a recording is written, edited in the cassette panel. The window has no
     /// file dialog, so it takes a path the way the debugger takes an address.
     record_to: String,
+    /// The path each drive's Insert button reads, and the New button writes. Per drive,
+    /// so typing one does not disturb another.
+    disk_path: [String; 4],
+    /// Which catalogued operating system the Mount button would put in drive 0.
+    pending_dos: Dos,
     /// Set when "Restart machine" is pressed with unwritten disk changes, so the button
     /// asks before discarding them. One flag rather than a modal: the panel is already
     /// on screen, and a modal over a live emulator is worse than a second button.
@@ -115,6 +120,8 @@ impl App {
             green: false,
             status: None,
             record_to: "recording.cas".into(),
+            disk_path: Default::default(),
+            pending_dos: Dos::default(),
             confirm_restart: false,
             disasm_text: String::new(),
             mem_text: String::new(),
@@ -488,17 +495,93 @@ impl App {
         Ok(roms)
     }
 
-    /// The four drives, the head position, and what is waiting to be written back.
+    /// Put a disk in a drive and say so.
     ///
-    /// There is no file picker here for the same reason there is none for tapes: disks
-    /// go in with `--disk0` and come out here, and the interesting question at the
-    /// window is what the machine is doing to them.
+    /// A disk inserted into a running machine is not booted by it: the ROM reads track 0
+    /// sector 0 once, about 151,000 T-states into power-on, and never looks again. So the
+    /// message names the reset, and it is the *hard* reset — "Restart machine" replaces
+    /// the machine wholesale and takes every disk out with it, which would undo the
+    /// insert that had just happened.
+    fn insert_disk(&mut self, drive: usize, path: std::path::PathBuf) {
+        let shown = path.display().to_string();
+        match self
+            .session
+            .with(move |ctx| ctx.disk.insert(&mut ctx.machine, drive, &path))
+        {
+            Ok(()) => self.say(format!("drive {drive}: {shown} — press F5 to boot it")),
+            Err(e) => self.fail(e.to_string()),
+        }
+    }
+
+    /// The path field and its two buttons, shown under an empty drive.
+    fn mount_row(&mut self, ui: &mut egui::Ui, drive: usize) {
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.disk_path[drive])
+                    .hint_text("path to a .dsk")
+                    .desired_width(180.0),
+            );
+            let typed = self.disk_path[drive].trim().to_string();
+            let empty = typed.is_empty();
+            let path = std::path::PathBuf::from(&typed);
+            let exists = !empty && path.exists();
+
+            if ui
+                .add_enabled(exists, egui::Button::new("Insert"))
+                .on_hover_text("put this image in the drive")
+                .clicked()
+            {
+                self.insert_disk(drive, path.clone());
+            }
+            // A blank goes over nothing: `insert_blank` refuses an existing path unless
+            // told otherwise, and this button never tells it otherwise. Overwriting a
+            // system disk by mistyping its name is not recoverable.
+            if ui
+                .add_enabled(!empty && !exists, egui::Button::new("New blank"))
+                .on_hover_text("format a 35-track single-density disk here")
+                .clicked()
+            {
+                let p = path.clone();
+                match self.session.with(move |ctx| {
+                    ctx.disk.insert_blank(
+                        &mut ctx.machine,
+                        drive,
+                        &p,
+                        &trs80_host::DiskLayout::TRSDOS_SD,
+                        trs80_host::DiskFormat::Jv1,
+                        false,
+                    )
+                }) {
+                    Ok(()) => self.say(format!("drive {drive}: blank disk at {typed}")),
+                    Err(e) => self.fail(e.to_string()),
+                }
+            }
+            if !empty && exists {
+                ui.colored_label(WARN, "exists");
+            }
+        });
+    }
+
+    /// The four drives, the head position, and what is waiting to be written back —
+    /// plus, now, a way to put something in one.
+    ///
+    /// There is still no file picker, for the same reason there is none for tapes: the
+    /// path is typed, as the debugger's addresses are. What has changed is that disks no
+    /// longer arrive only from `--disk0` before the window opened, which meant a user who
+    /// did not think about disks in advance had to close the window and start again.
     fn disk_panel(&mut self, ui: &mut egui::Ui, view: &MachineView) {
         let disk = self.session.with(|ctx| trs80_host::disk_view(ctx));
+        ui.heading("Disk");
+        // The panel used to return here, so on a preset with no controller the whole
+        // section was invisible — to exactly the person who most needed it. Say what is
+        // missing and where the switch is instead.
         if !disk.fitted {
+            ui.colored_label(WARN, "no floppy controller fitted");
+            ui.small(
+                "Tick \"Floppy controller\" under Machine and press Restart machine.                  The controller lives on the Expansion Interface, so that comes too.",
+            );
             return;
         }
-        ui.heading("Disk");
         // `DiskView` says what is *in* a drive, not which drives exist, so an empty one
         // used to be skipped entirely — a fitted controller with no disk rendered a
         // heading and a motor line with nothing between them. That is the newcomer's
@@ -512,12 +595,57 @@ impl App {
             .unwrap_or_default();
         if disk.drives.iter().all(|d| d.is_none()) {
             ui.colored_label(WARN, "no disk in any drive");
-            ui.small("The ROM waits for a boot sector for ever with drive 0 empty — that is what the real machine does. Put an image in drive 0 and reset.");
+            ui.small(
+                "The ROM waits for a boot sector for ever with drive 0 empty — that is \
+                 what the real machine does. Mount something in drive 0 below, then \
+                 press F5. Not \"Restart machine\": that builds a new machine and takes \
+                 every disk out of it.",
+            );
         }
+        // Mounting a catalogued system, which is the shortest path from an empty machine
+        // to a running one. Only drive 0, because that is the one the ROM boots from.
+        let library = trs80_host::DosLibrary::from_env();
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("dos")
+                .selected_text(self.pending_dos.name())
+                .show_ui(ui, |ui| {
+                    for dos in Dos::ALL {
+                        let here = library.find(dos).is_some();
+                        ui.selectable_value(
+                            &mut self.pending_dos,
+                            dos,
+                            // Say which are actually here, so a disabled-looking choice
+                            // is explained rather than mysterious.
+                            format!("{} {}", dos.name(), if here { "" } else { "(missing)" }),
+                        );
+                    }
+                });
+            let dos = self.pending_dos;
+            let found = library.find(dos);
+            let button = ui.add_enabled(found.is_some(), egui::Button::new("Mount in 0"));
+            if button
+                .on_hover_text(format!("{} — {}", dos.title(), dos.describe()))
+                .clicked()
+            {
+                if let Some(path) = found {
+                    self.insert_disk(0, path);
+                }
+            }
+        });
+        if library.find(self.pending_dos).is_none() {
+            ui.small(format!(
+                "Not here yet. Run `trs80 dos fetch {}`, or `trs80 dos add {} <file>`.",
+                self.pending_dos.name(),
+                self.pending_dos.name()
+            ));
+        }
+        ui.separator();
+
         for drive in 0..4usize {
             let Some(slot) = disk.drives[drive].clone() else {
                 if fitted.get(drive).copied().unwrap_or(false) {
                     ui.label(format!("{drive}. (empty)"));
+                    self.mount_row(ui, drive);
                 }
                 continue;
             };

@@ -14,8 +14,8 @@
 #![allow(dead_code)] // Not every test file needs every helper.
 
 use trs80_core::{
-    CellRect, InputSource, Machine, MachineConfig, Roms, Stop, StopReason, StopSet, TextEncoding,
-    TypingTiming,
+    CellRect, CharSet, InputSource, Machine, MachineConfig, RomSet, Roms, Stop, StopReason,
+    StopSet, TextEncoding, TypingTiming,
 };
 
 /// How long BASIC must be quiet before a command counts as finished.
@@ -26,6 +26,13 @@ const QUIET: u64 = trs80_core::CYCLES_PER_FRAME * 8;
 
 pub fn machine(cfg: MachineConfig) -> Machine {
     Machine::new(cfg, Roms::embedded()).expect("valid configuration")
+}
+
+/// The same, on any of the eight ROMs in the bundle rather than the embedded v1.3.
+pub fn machine_with_set(cfg: MachineConfig, set: RomSet) -> Machine {
+    let roms = Roms::embedded_set(set, CharSet::Cg2.bytes())
+        .unwrap_or_else(|e| panic!("{}: {e}", set.name()));
+    Machine::new(cfg, roms).unwrap_or_else(|e| panic!("{}: {e}", set.name()))
 }
 
 pub fn screen(m: &Machine) -> String {
@@ -56,6 +63,42 @@ pub fn booted(cfg: MachineConfig) -> Machine {
     let until = m.type_text("\n", &TypingTiming::SAFE, InputSource::Agent);
     m.run_to_cycle(until);
     wait_for(&mut m, "READY", 2000.0);
+    m
+}
+
+/// The same, on any ROM that reaches BASIC at all.
+///
+/// The prompt is not the same on every ROM: Level II said `MEMORY SIZE?` until v1.3
+/// shortened it to `MEM SIZE?`, and Level I has no prompt at all. Waiting on `SIZE?`
+/// covers the ones that ask and racing it against `READY` covers the one that does
+/// not — the same shape as `boot_basic` in the CLI, which had this right long before
+/// any test exercised a ROM other than v1.3.
+///
+/// The diagnostic ROM never reaches BASIC and must not be passed here.
+pub fn booted_with_set(cfg: MachineConfig, set: RomSet) -> Machine {
+    let mut m = machine_with_set(cfg, set);
+    let stops = StopSet::new()
+        .with(Stop::ScreenContains {
+            rect: CellRect::FULL,
+            needle: "SIZE?".into(),
+        })
+        .with(Stop::ScreenContains {
+            rect: CellRect::FULL,
+            needle: "READY".into(),
+        });
+    let out = m.run_until(&stops, m.cycles() + Machine::ms_to_cycles(4000.0));
+    assert!(
+        matches!(out.reason, StopReason::Condition(_)),
+        "{}: reached neither a memory-size prompt nor READY. Screen:\n{}",
+        set.name(),
+        screen(&m)
+    );
+
+    if screen(&m).contains("SIZE?") {
+        let until = m.type_text("\n", &TypingTiming::SAFE, InputSource::Agent);
+        m.run_to_cycle(until);
+    }
+    wait_for(&mut m, "READY", 4000.0);
     m
 }
 

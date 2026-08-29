@@ -105,24 +105,150 @@ impl Layout {
     };
 
     /// The sector numbers in the order they are written round the track.
+    ///
+    /// The empty slot is `None` rather than `u8::MAX`. It used to be the sentinel, so a
+    /// layout that legitimately contained sector 255 — reachable the moment
+    /// `first_sector` became a flag — read a filled slot as free, overwrote it, and lost
+    /// one sector while duplicating another with nothing said.
     pub fn order(&self) -> Vec<u8> {
         let n = self.sectors as usize;
-        let mut out = vec![u8::MAX; n];
+        let mut out: Vec<Option<u8>> = vec![None; n];
         let mut slot = 0usize;
         for i in 0..n {
-            while out[slot] != u8::MAX {
+            while out[slot].is_some() {
                 slot = (slot + 1) % n;
             }
-            out[slot] = self.first_sector + i as u8;
+            // `validate` keeps this inside a byte. Saturating rather than wrapping means
+            // a caller that skipped it gets a visible duplicate, not a silent sector 0.
+            out[slot] = Some(self.first_sector.saturating_add(i as u8));
             slot = (slot + self.interleave.max(1) as usize) % n;
         }
-        out
+        out.into_iter().flatten().collect()
+    }
+
+    /// Whether this describes a disk that can actually be written.
+    ///
+    /// `format_track` uses the track capacity **only to pad**, never to refuse, and its
+    /// one guard is a `u16` overflow check two orders of magnitude past the point a
+    /// track stops being physical. That was harmless while the only layouts were the two
+    /// constants below; it is not once a front end can name every field.
+    pub fn validate(&self) -> Result<(), LayoutError> {
+        if self.tracks == 0 {
+            return Err(LayoutError::NoTracks);
+        }
+        if self.sides == 0 || self.sides > 2 {
+            return Err(LayoutError::Sides(self.sides));
+        }
+        if self.sectors == 0 {
+            return Err(LayoutError::NoSectors);
+        }
+        // The last sector's number has to fit in the ID field's byte.
+        if self.first_sector as u16 + self.sectors as u16 > 256 {
+            return Err(LayoutError::SectorNumbers {
+                first: self.first_sector,
+                sectors: self.sectors,
+            });
+        }
+        let data_len = 128usize << (self.size_code & 3);
+        let needs =
+            gap1_len(self.density) + self.sectors as usize * sector_pitch(self.density, data_len);
+        let holds = track_capacity(self.density);
+        if needs > holds {
+            return Err(LayoutError::TooLong {
+                sectors: self.sectors,
+                needs,
+                holds,
+            });
+        }
+        Ok(())
     }
 }
 
 /// Bytes one revolution holds at this density.
 pub const fn track_capacity(density: Density) -> usize {
     density.bytes_per_revolution()
+}
+
+/// The post-index gap, written once before the first address mark.
+const fn gap1_len(density: Density) -> usize {
+    match density {
+        Density::Single => GAP1_FM,
+        // The three `A1` sync bytes belong to the first ID address mark, and are written
+        // as part of the gap run.
+        Density::Double => GAP1_MFM_4E + GAP1_MFM_ZEROS + 3,
+    }
+}
+
+/// What one sector costs on the track, end to end.
+///
+/// Derived from the gap constants above rather than restated, so the two cannot drift.
+/// Works out at 302 bytes in FM and 338 in MFM for the usual 256-byte sector, which is
+/// the pitch this module's header records off real media.
+pub const fn sector_pitch(density: Density, data_len: usize) -> usize {
+    // ID address mark and its field, then its CRC.
+    let id = 5 + 2;
+    match density {
+        Density::Single => {
+            id + GAP2_FM_FF + GAP2_FM_ZEROS + 1 + data_len + 2 + GAP3_FM_FF + GAP3_FM_ZEROS
+        }
+        Density::Double => {
+            3 + id
+                + GAP2_MFM_4E
+                + GAP2_MFM_ZEROS
+                + 3
+                + 1
+                + data_len
+                + 2
+                + GAP3_MFM_FF
+                + GAP3_MFM_4E
+                + GAP3_MFM_ZEROS
+        }
+    }
+}
+
+/// Why a layout cannot be written.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LayoutError {
+    NoTracks,
+    /// A drive has one head or two. There is no third side to write.
+    Sides(u8),
+    NoSectors,
+    /// Sector numbers are a byte in the ID field, so the last one has to fit in one.
+    SectorNumbers {
+        first: u8,
+        sectors: u8,
+    },
+    /// More sectors than a revolution holds.
+    TooLong {
+        sectors: u8,
+        needs: usize,
+        holds: usize,
+    },
+}
+
+impl core::fmt::Display for LayoutError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            LayoutError::NoTracks => f.write_str("a disk needs at least one track"),
+            LayoutError::Sides(n) => {
+                write!(f, "a drive has one head or two, not {n}")
+            }
+            LayoutError::NoSectors => f.write_str("a track needs at least one sector"),
+            LayoutError::SectorNumbers { first, sectors } => write!(
+                f,
+                "numbering {sectors} sectors from {first} runs past 255, and a sector \
+                 number is one byte in the ID field"
+            ),
+            LayoutError::TooLong {
+                sectors,
+                needs,
+                holds,
+            } => write!(
+                f,
+                "{sectors} sectors need {needs} bytes and a revolution holds {holds}"
+            ),
+        }
+    }
 }
 
 /// Write out a track: gaps, address marks, ID fields, CRCs and blank data fields.
@@ -236,7 +362,15 @@ pub fn format_track(
 }
 
 /// A whole disk formatted to a layout and otherwise empty.
+///
+/// The layout must be one [`Layout::validate`] accepts; both constants here are, and
+/// every front end that builds one from user input checks it first.
 pub fn blank_image(layout: &Layout) -> DiskImage {
+    debug_assert!(
+        layout.validate().is_ok(),
+        "blank_image on an invalid layout: {:?}",
+        layout.validate()
+    );
     let tracks: Vec<[Option<Track>; 2]> = (0..layout.tracks)
         .map(|t| {
             let mut sides = [None, None];
@@ -308,6 +442,82 @@ pub fn blank_track(layout: &Layout, track: u8, side: u8) -> Track {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The two shipped layouts are valid, and the pitch matches what the header records.
+    #[test]
+    fn the_standard_layouts_fit_a_revolution() {
+        for layout in [Layout::TRSDOS_SD, Layout::TRSDOS_DD] {
+            layout
+                .validate()
+                .expect("a shipped layout must be writable");
+        }
+        // The figures this module's header records off real media.
+        assert_eq!(sector_pitch(Density::Single, 256), 302);
+        assert_eq!(sector_pitch(Density::Double, 256), 338);
+    }
+
+    /// Each way of asking for an impossible disk is refused, and says which.
+    ///
+    /// Before this, `format_track` padded to capacity and never checked it: eleven
+    /// single-density sectors need 3322 bytes on a 3125-byte revolution and were written
+    /// without complaint, with the surplus sectors landing on top of the earlier ones.
+    #[test]
+    fn a_layout_that_cannot_be_written_says_why() {
+        let bad = |f: fn(&mut Layout)| {
+            let mut l = Layout::TRSDOS_SD;
+            f(&mut l);
+            l.validate().expect_err("should be refused")
+        };
+
+        assert_eq!(bad(|l| l.tracks = 0), LayoutError::NoTracks);
+        assert_eq!(bad(|l| l.sides = 0), LayoutError::Sides(0));
+        assert_eq!(bad(|l| l.sides = 3), LayoutError::Sides(3));
+        assert_eq!(bad(|l| l.sectors = 0), LayoutError::NoSectors);
+
+        // One more sector than a single-density revolution holds.
+        assert!(matches!(
+            bad(|l| l.sectors = 11),
+            LayoutError::TooLong { sectors: 11, .. }
+        ));
+        // And one more than a double-density one.
+        let mut dd = Layout::TRSDOS_DD;
+        dd.sectors = 19;
+        assert!(matches!(
+            dd.validate(),
+            Err(LayoutError::TooLong { sectors: 19, .. })
+        ));
+
+        // Numbering that runs off the end of the ID field's byte.
+        assert!(matches!(
+            bad(|l| {
+                l.first_sector = 250;
+                l.sectors = 10;
+            }),
+            LayoutError::SectorNumbers { .. }
+        ));
+    }
+
+    /// Sector 255 is a real sector number, not an empty slot.
+    ///
+    /// `order()` used `u8::MAX` as its "nothing here yet" marker, so a layout containing
+    /// 255 read a filled slot as free: one sector lost, one duplicated, no error. Only
+    /// reachable once `first_sector` became a flag, which is why it survived this long.
+    #[test]
+    fn a_layout_containing_sector_255_keeps_all_of_them() {
+        let layout = Layout {
+            first_sector: 246,
+            sectors: 10,
+            ..Layout::TRSDOS_SD
+        };
+        layout.validate().expect("246 + 10 == 256, which fits");
+
+        let mut order = layout.order();
+        assert_eq!(order.len(), 10);
+        assert!(order.contains(&255), "sector 255 went missing: {order:?}");
+        order.sort_unstable();
+        order.dedup();
+        assert_eq!(order.len(), 10, "a sector was duplicated");
+    }
 
     /// A double-density blank mixes densities, because a real one has to.
     ///

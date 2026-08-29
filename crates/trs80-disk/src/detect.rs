@@ -166,7 +166,8 @@ mod tests {
     #[test]
     fn a_container_that_cannot_hold_a_disk_names_what_it_could_not_express() {
         let image = dd();
-        assert_eq!(image.track(0, 0).unwrap().density(), Density::Double);
+        // Track 1, not 0: a double-density disk keeps track 0 in FM so it can boot.
+        assert_eq!(image.track(1, 0).unwrap().density(), Density::Double);
         match jv1::write(&image) {
             Err(ImageError::Unrepresentable { format, why }) => {
                 assert_eq!(format, "JV1");

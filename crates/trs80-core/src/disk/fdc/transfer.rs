@@ -522,7 +522,15 @@ mod tests {
     use trs80_disk::geometry::{blank_track, Layout};
     use trs80_disk::{DiskImage, Track};
 
-    /// A machine with a doubler and a blank double-density disk in drive 0.
+    /// A machine with a doubler and a blank double-density disk in drive 0, parked on a
+    /// double-density track.
+    ///
+    /// **Not track 0.** A double-density TRSDOS disk keeps track 0 in FM so the FD1771
+    /// can read the boot sector at power-on, and `blank_track` writes it that way. The
+    /// head starts on track 0, so a test that wants an MFM track has to seek off it
+    /// first — otherwise it is measuring the one track on the disk that is deliberately
+    /// single-density, and the sector numbering differs there too (ten from zero rather
+    /// than eighteen from one).
     fn dd_fdc() -> Fdc {
         let mut f = fdc_with(crate::config::Doubler::Percom);
         let layout = Layout {
@@ -534,6 +542,7 @@ mod tests {
             .collect();
         f.drives[0].insert(Arc::new(DiskImage::new(tracks, 1, false)));
         f.set_controller(Controller::Fd1791);
+        f.drives[0].seek_to(1);
         f
     }
 

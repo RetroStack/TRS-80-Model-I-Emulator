@@ -231,8 +231,32 @@ pub fn blank_image(layout: &Layout) -> DiskImage {
     DiskImage::new(tracks, layout.sides, false)
 }
 
+/// The layout a given track is really written in.
+///
+/// A double-density TRSDOS disk **mixes densities**: track 0 stays FM, because the boot
+/// sector lives there and the FD1771 that reads it at power-on cannot read MFM. `Idam`
+/// carries a per-sector density for exactly this reason — "a double-density TRSDOS disk
+/// always does [mix them], because track 0 has to stay readable by the FD1771 that boots
+/// it", as `track.rs` puts it — and `blank_track` was the one place that ignored it.
+///
+/// So `disk new --density double` produced a disk whose track 0 no machine could read,
+/// which is to say one that could never be made bootable. Track 0 takes the
+/// single-density plan with it: ten sectors numbered from zero, not eighteen from one.
+fn track_layout(layout: &Layout, track: u8) -> Layout {
+    if track == 0 && layout.density == Density::Double {
+        Layout {
+            tracks: layout.tracks,
+            sides: layout.sides,
+            ..Layout::TRSDOS_SD
+        }
+    } else {
+        *layout
+    }
+}
+
 /// A blank formatted track for one position of a layout.
 pub fn blank_track(layout: &Layout, track: u8, side: u8) -> Track {
+    let layout = &track_layout(layout, track);
     let dam = if track == 17 && layout.density == Density::Single {
         // A TRSDOS 2.3 directory track. Verified on a real image: every sector of track
         // 17 carries FA and every other track carries FB.
@@ -261,6 +285,47 @@ pub fn blank_track(layout: &Layout, track: u8, side: u8) -> Track {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A double-density blank mixes densities, because a real one has to.
+    ///
+    /// `blank_image` applied `layout.density` to every track, so
+    /// `trs80 disk new --density double` wrote track 0 in MFM — which the FD1771 that
+    /// reads the boot sector at power-on cannot read at all. The disk was unbootable by
+    /// construction, and nothing said so.
+    ///
+    /// Track 0 takes the single-density sector plan with it: ten sectors numbered from
+    /// zero, not eighteen from one.
+    #[test]
+    fn a_double_density_blank_keeps_track_zero_in_fm() {
+        let image = blank_image(&Layout::TRSDOS_DD);
+
+        let zero = image.track(0, 0).expect("track 0");
+        assert_eq!(zero.density(), Density::Single, "track 0 must stay FM");
+        assert_eq!(zero.idams.len(), Layout::TRSDOS_SD.sectors as usize);
+        assert!(
+            zero.find(0, 0, None, Density::Single).is_some(),
+            "track 0 numbers its sectors from zero"
+        );
+
+        // And it really is only track 0.
+        for t in [1u8, 2, 17, 34] {
+            let track = image.track(t, 0).unwrap_or_else(|| panic!("track {t}"));
+            assert_eq!(track.density(), Density::Double, "track {t}");
+            assert_eq!(track.idams.len(), Layout::TRSDOS_DD.sectors as usize);
+        }
+    }
+
+    /// A single-density disk is single density everywhere, track 0 included — there is
+    /// nothing to mix.
+    #[test]
+    fn a_single_density_blank_is_unchanged() {
+        let image = blank_image(&Layout::TRSDOS_SD);
+        for t in [0u8, 1, 34] {
+            let track = image.track(t, 0).unwrap();
+            assert_eq!(track.density(), Density::Single, "track {t}");
+            assert_eq!(track.idams.len(), Layout::TRSDOS_SD.sectors as usize);
+        }
+    }
 
     /// An address-mark offset is a `u16`, and a track can be asked for more sectors than
     /// that can describe.

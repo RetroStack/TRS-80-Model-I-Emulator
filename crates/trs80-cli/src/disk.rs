@@ -246,7 +246,21 @@ fn new(a: NewArgs) -> Result<()> {
         format.name(),
         bytes.len()
     );
-    // A blank disk has no operating system on it, and nothing will boot from it.
-    println!("  (formatted but empty: nothing will boot from this)");
+    // The summary above describes the disk, and on a double-density one it describes
+    // all but a track of it: track 0 is written in FM so the FD1771 can read the boot
+    // sector at power-on, which is what a real doubler does too.
+    if density == Density::Double {
+        println!(
+            "  track 0 is single-density with {} sectors, so a boot ROM can read it",
+            trs80_disk::geometry::Layout::TRSDOS_SD.sectors
+        );
+    }
+    // A blank disk is a surface, not a filesystem. The old wording only mentioned
+    // booting, while the thing people actually hit is a DOS refusing to *write* to it.
+    println!(
+        "  (formatted but empty: no directory and no operating system. Nothing will \
+         boot from it, and a DOS will refuse to write to it until you FORMAT it from \
+         inside the machine.)"
+    );
     Ok(())
 }

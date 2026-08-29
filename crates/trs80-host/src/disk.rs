@@ -490,8 +490,22 @@ mod tests {
         host.insert_blank(&mut m, 1, &path, &Layout::TRSDOS_DD, Format::Dmk)
             .unwrap();
         assert_eq!(host.drives[1].format, Some(Format::Dmk));
-        let track = m.hw.fdc.as_ref().unwrap().drives[1].track(0).unwrap();
-        assert_eq!(track.density(), Density::Double);
+
+        // Track 0 stays FM even on a double-density disk, because the FD1771 that reads
+        // the boot sector at power-on cannot read MFM. This assertion used to say
+        // `Double`, which is the bug: a blank made that way could never be booted.
+        let fdc = m.hw.fdc.as_mut().unwrap();
+        assert_eq!(
+            fdc.drives[1].track(0).unwrap().density(),
+            Density::Single,
+            "track 0 of a double-density blank must stay readable by the FD1771"
+        );
+        fdc.drives[1].seek_to(1);
+        assert_eq!(
+            fdc.drives[1].track(0).unwrap().density(),
+            Density::Double,
+            "every track but 0 is double density"
+        );
         let _ = std::fs::remove_file(&path);
     }
 }

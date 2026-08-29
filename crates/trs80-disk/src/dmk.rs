@@ -335,12 +335,17 @@ mod tests {
     }
 
     /// The density bit lives in the pointer, and its absence is what says "halve this".
+    ///
+    /// Read off **track 1**. Track 0 of a double-density TRSDOS disk is deliberately FM
+    /// — the FD1771 has to be able to boot it — so it is the one track on the disk whose
+    /// pointers correctly have this bit clear.
     #[test]
     fn the_idam_pointers_carry_the_density_bit() {
         let d = disk(Density::Double, 2, 1);
         let bytes = write(&d).unwrap();
         let track_len = u16::from_le_bytes([bytes[2], bytes[3]]) as usize;
-        let first = u16::from_le_bytes([bytes[HEADER_LEN], bytes[HEADER_LEN + 1]]);
+        let track_one = HEADER_LEN + track_len;
+        let first = u16::from_le_bytes([bytes[track_one], bytes[track_one + 1]]);
         assert_ne!(first & IDAM_DOUBLE, 0, "a double-density sector says so");
         assert!(
             first & IDAM_OFFSET >= IDAM_TABLE_LEN as u16,

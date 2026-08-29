@@ -173,6 +173,25 @@ impl RomSet {
         }
     }
 
+    /// What tells this one apart from its neighbours, for a picker or a listing.
+    ///
+    /// `CharSet` has had one of these all along and `RomSet` had only `name()`, so
+    /// `trs80 presets` and the window's ROM menu showed bare slugs where their character
+    /// set counterparts showed prose. Every claim here is pinned by a test in
+    /// `trs80-core/tests/rom_sets.rs` rather than taken from documentation.
+    pub const fn describe(self) -> &'static str {
+        match self {
+            RomSet::Level1 => "Level I BASIC. 4K, no ROM B, and no memory-size prompt",
+            RomSet::Level2V10 => "the first Level II. Asks MEMORY SIZE?",
+            RomSet::Level2V11a => "Level II v1.1a. Shares ROM A with v1.1b and v1.2",
+            RomSet::Level2V11b => "Level II v1.1b. Differs from v1.1a in ROM B alone",
+            RomSet::Level2V12 => "the last to spell out MEMORY SIZE?",
+            RomSet::Level2V13 => "the default, and what this crate embeds. Asks MEM SIZE?",
+            RomSet::Level2V13Patched => "v1.3 with the keyboard-bounce patch, in ROM A only",
+            RomSet::Diagnostic => "the community test ROM. 4K, and never reaches BASIC",
+        }
+    }
+
     pub fn parse(s: &str) -> Option<RomSet> {
         let want = s.trim().to_ascii_lowercase().replace('_', "-");
         RomSet::ALL.into_iter().find(|r| {

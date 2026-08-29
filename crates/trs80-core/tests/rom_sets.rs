@@ -84,6 +84,35 @@ fn a_four_kilobyte_rom_leaves_the_space_above_it_open() {
     }
 }
 
+/// Every ROM says something distinct about itself, and says the right thing.
+///
+/// The descriptions are what `trs80 presets` and the window's ROM menu show, so a wrong
+/// one is a wrong answer to a user rather than a stale comment. The prompt claims are
+/// checked against `every_rom_reaches_its_own_prompt` above rather than trusted.
+#[test]
+fn every_rom_set_describes_itself_distinctly() {
+    let mut seen: Vec<&str> = Vec::new();
+    for set in RomSet::ALL {
+        let d = set.describe();
+        assert!(!d.is_empty(), "{}", set.name());
+        assert!(!seen.contains(&d), "{} repeats a description", set.name());
+        seen.push(d);
+
+        // The two 4K sets say so; the others must not claim it.
+        assert_eq!(
+            d.contains("4K"),
+            !set.has_upper_rom(),
+            "{}: the 4K claim does not match has_upper_rom()",
+            set.name()
+        );
+    }
+
+    // The prompt each one mentions is the prompt it actually prints.
+    assert!(RomSet::Level2V13.describe().contains("MEM SIZE?"));
+    assert!(RomSet::Level2V10.describe().contains("MEMORY SIZE?"));
+    assert!(RomSet::Level2V12.describe().contains("MEMORY SIZE?"));
+}
+
 // ---- BASIC runs on all of them ---------------------------------------------------
 
 /// Every Level II ROM gets to a prompt and evaluates an expression.

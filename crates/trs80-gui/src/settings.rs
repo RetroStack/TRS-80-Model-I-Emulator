@@ -90,12 +90,18 @@ impl App {
             .show_ui(ui, |ui| {
                 ui.selectable_value(&mut self.pending_rom, None, "(as started)");
                 for set in RomSet::ALL {
-                    ui.selectable_value(&mut self.pending_rom, Some(set), set.name());
+                    ui.selectable_value(
+                        &mut self.pending_rom,
+                        Some(set),
+                        format!("{} — {}", set.name(), set.describe()),
+                    );
                 }
             });
         let cs_label = self
             .pending_charset
-            .map_or("(as started)".to_string(), |c| c.number().to_string());
+            .map_or("(as started)".to_string(), |c| {
+                format!("{} — {}", c.number(), c.describe())
+            });
         egui::ComboBox::from_label("Characters")
             .selected_text(cs_label)
             .show_ui(ui, |ui| {

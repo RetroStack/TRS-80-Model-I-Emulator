@@ -720,15 +720,13 @@ fn main() -> Result<()> {
         Command::Presets => {
             println!("System ROMs (--rom-set):");
             for set in RomSet::ALL {
+                // The slot number is how the eight-option device addresses it, and is
+                // accepted by `--rom-set` in place of the name.
                 println!(
-                    "  {:<22} slot {}{}",
+                    "  {:<22} slot {}  {}",
                     set.name(),
                     set.slot(),
-                    if set.has_upper_rom() {
-                        ""
-                    } else {
-                        "  (4K, no ROM B)"
-                    }
+                    set.describe()
                 );
             }
             println!("\nCharacter generators (--charset-set):");

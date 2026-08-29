@@ -213,7 +213,15 @@ fn build(entries: &[Entry], bytes: &[u8], write_protect: bool) -> Result<DiskIma
             }
             let density = on_track[0].density;
             let ids: Vec<_> = on_track.iter().map(|e| (e.id, e.dam)).collect();
-            let mut track = format_track(density, density.bytes_per_revolution(), &ids);
+            // Scaffolding: every sector the file supplies is overwritten below. The
+            // fill only shows through for a sector the container declares and does not
+            // supply, where `E5` is the more faithful answer than zeros.
+            let mut track = format_track(
+                density,
+                density.bytes_per_revolution(),
+                &ids,
+                crate::geometry::FORMAT_FILL,
+            );
             // A file may claim more sectors on one track than a track can hold — the
             // per-entry bounds and the "claimed data fits" floor both pass for, say, 218
             // sectors all naming track 0. `format_track` stops rather than wrap an

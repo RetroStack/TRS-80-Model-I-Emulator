@@ -14,6 +14,24 @@
 //!
 //! Nothing here touches the files on disk. Writes land in the drive's overlay, which is
 //! discarded when the machine is dropped.
+//!
+//! # What this has actually established
+//!
+//! Run against real media, both tests pass on NEWDOS/80 v2.0 for the Model I: it boots,
+//! and `real_system_disks_take_a_write` saves a program, reloads it and lists it back.
+//! That is the emulator's disk *write* path proven end to end against a real DOS, which
+//! is what a report of "SAVE answers DISK I/O ERROR" needs disproving with.
+//!
+//! A TRSDOS 2.3 image boots to `DOS READY` and then answers `HIT READ ERROR` on a save.
+//! Before reading that as an emulator bug, check how full the disk is: the image this
+//! was seen on was 97% occupied, against 50% free on the NEWDOS disk that saves fine.
+//! Every drive holds a whole 35- or 80-track image, so a system disk with no room left
+//! is the ordinary case rather than the odd one, and a roomier image is the first thing
+//! to try.
+//!
+//! Put only *bootable* images in the directory. `real_system_disks_boot` requires every
+//! file it finds to reach an operating system prompt, so a data or program disk in there
+//! fails the test for the wrong reason.
 
 use std::sync::Arc;
 use trs80_core::{

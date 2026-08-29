@@ -199,12 +199,20 @@ mod tests {
         }
     }
 
+    /// A blank image is formatted and empty — and empty means `E5`, not zero.
+    ///
+    /// This asserted all-zero, which is what the code did rather than what a disk does.
+    /// A real freshly formatted Model I disk carries `E5` in every data field; JV1 stores
+    /// bare sector data, so the whole image is that byte.
     #[test]
     fn a_blank_image_is_formatted_and_empty() {
         let img = blank(35);
         assert_eq!(img.tracks(), 35);
         let out = write(&img).unwrap();
         assert_eq!(out.len(), 35 * TRACK_LEN);
-        assert!(out.iter().all(|&b| b == 0));
+        assert!(
+            out.iter().all(|&b| b == crate::geometry::FORMAT_FILL),
+            "a blank disk is filled with the byte a real format writes"
+        );
     }
 }

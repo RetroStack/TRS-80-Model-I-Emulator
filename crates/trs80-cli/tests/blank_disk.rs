@@ -55,46 +55,48 @@ fn trs80(args: &[&str]) -> String {
     )
 }
 
-/// A machine with a blank disk in drive 0 still reaches BASIC.
+/// A blank disk is not bootable, and the machine does not quietly recover.
 ///
-/// The blank has no boot sector, so the ROM's loader gives up and falls through to
-/// cassette BASIC rather than hanging. Worth pinning: it is what makes the next test
-/// reachable at all.
+/// The Model I boot ROM reads track 0 sector 0 into `4200h` and jumps to it. There is no
+/// signature check and no fallback — whatever is in that sector is executed. On a disk
+/// that has been formatted and never had an operating system written to it, that is
+/// 256 bytes of format filler, and the machine goes off into the weeds exactly as a real
+/// one would.
+///
+/// This test used to assert the opposite, that the machine reached `MEM SIZE?`. That was
+/// an artifact of filling formatted sectors with `00`, which the Z80 executes as 256
+/// NOPs and falls out of the far end of. Filling with the byte a real format actually
+/// writes removed the accident. `disk new` says "nothing will boot from this", and now
+/// it means it.
 #[test]
-fn a_blank_disk_does_not_stop_the_machine_reaching_basic() {
+fn a_blank_disk_is_not_bootable() {
     let disk = scratch("boot");
     trs80(&["disk", "new", disk.to_str().unwrap()]);
 
     let screen = trs80(&["run", "--disk0", disk.to_str().unwrap(), "--ms", "5000"]);
 
     assert!(
-        screen.contains("MEM SIZE"),
-        "a blank disk stopped the machine reaching BASIC:\n{screen}"
+        !screen.contains("MEM SIZE") && !screen.contains("READY"),
+        "a blank disk reached BASIC, which means its boot sector was benign:\n{screen}"
     );
     let _ = std::fs::remove_file(&disk);
 }
 
-/// `SAVE` on a stock Level II machine is `?L3 ERROR`, whatever is in the drive.
+/// `SAVE` on a stock Level II machine is `?L3 ERROR`, not a disk error.
 ///
-/// **This is the answer to the DISK I/O ERROR report.** `SAVE` is a Disk BASIC command;
-/// Level II does not have it and says so with "Level 3 required", which is correct and
-/// has nothing to do with the disk. Mounting a disk does not add the command — only
-/// booting a DOS from one does, and a blank surface has no DOS to boot.
+/// **This is the answer to the DISK I/O ERROR report.** `SAVE` is a Disk BASIC command.
+/// Level II does not have it and says so with "Level 3 required" — a language error,
+/// nothing to do with any disk. Only booting a DOS adds the command, and a blank surface
+/// has no DOS to boot, so the configuration in the report cannot produce the error it
+/// reports.
 ///
-/// So the reported error cannot be produced this way. Anyone chasing it needs a real
-/// system disk and `TRS80_TEST_DISKS`; see this file's header.
+/// No disk is mounted here, because fitting a controller commits the machine to booting
+/// from a disk and a blank one is not bootable. That does not weaken the test: the point
+/// is that the command does not exist in this BASIC, which is a property of the ROM.
 #[test]
 fn save_on_level_two_is_a_language_error_not_a_disk_error() {
-    let disk = scratch("save");
-    trs80(&["disk", "new", disk.to_str().unwrap()]);
-
     let screen = trs80(&[
         "run",
-        "--disk0",
-        disk.to_str().unwrap(),
-        // Answer MEM SIZE?, type a program, then try to save it to the disk.
-        "--type",
-        "\n",
         "--type",
         "10 X=42\n",
         "--type",
@@ -109,9 +111,8 @@ fn save_on_level_two_is_a_language_error_not_a_disk_error() {
     );
     assert!(
         !screen.contains("DISK I/O"),
-        "a blank disk produced a disk error after all, which would be worth chasing:\n{screen}"
+        "a disk error appeared with no disk in the machine:\n{screen}"
     );
-    let _ = std::fs::remove_file(&disk);
 }
 
 /// `disk new` says a blank disk has no filesystem, in the terms people hit it in.

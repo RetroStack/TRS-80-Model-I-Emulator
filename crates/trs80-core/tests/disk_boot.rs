@@ -207,7 +207,7 @@ fn a_written_sector_survives_a_checkpoint_and_a_restore_undoes_it() {
     assert_eq!(read(&m, 4), 0x11, "the checkpoint did not carry the write");
     assert_eq!(
         read(&m, 5),
-        0x00,
+        trs80_disk::geometry::FORMAT_FILL,
         "a write after the checkpoint survived it"
     );
     assert!(m.disk_dirty(0), "the surviving write is still a write");
@@ -233,7 +233,7 @@ fn swapping_the_disk_under_a_restored_drive_drops_the_overlay() {
     let found = track.find(0, 6, None, Density::Single).unwrap();
     assert_eq!(
         track.read_sector_data(&found).unwrap()[0],
-        0x00,
+        trs80_disk::geometry::FORMAT_FILL,
         "one disk's writes were replayed onto another"
     );
     assert!(!m.disk_dirty(0));

@@ -408,10 +408,10 @@ mod tests {
         // The drive reports the new bytes...
         let seen = d.track(0).unwrap();
         assert_eq!(seen.read_sector_data(&f).unwrap()[0], 0xA5);
-        // ...and the mounted image still holds the old ones.
+        // ...and the mounted image still holds what a blank format left there.
         assert_eq!(
             pristine.track(3, 0).unwrap().read_sector_data(&f).unwrap()[0],
-            0x00
+            trs80_disk::geometry::FORMAT_FILL
         );
     }
 
@@ -429,10 +429,10 @@ mod tests {
             merged.track(9, 0).unwrap().read_sector_data(&f).unwrap()[0],
             0x5A
         );
-        // An untouched track is unchanged.
+        // An untouched track is unchanged, so still carries the format fill.
         assert_eq!(
             merged.track(8, 0).unwrap().read_sector_data(&f).unwrap()[0],
-            0x00
+            trs80_disk::geometry::FORMAT_FILL
         );
     }
 

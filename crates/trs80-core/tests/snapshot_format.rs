@@ -30,9 +30,16 @@ const GOLDEN_LEN: usize = 17_619;
 const GOLDEN_HASH: u64 = 0xCDB0_06B1_7D5C_759D;
 
 /// Byte length of the expanded machine below.
-const GOLDEN_EI_LEN: usize = 50_475;
+///
+/// Changed once without a `SNAPSHOT_VERSION` bump, deliberately: the format fill of a
+/// blank disk went from `00` to the `E5` a real format writes, and the drive's
+/// content-derived `disk_id` moved with it. The *encoding* is untouched, so snapshots
+/// written by older builds still decode correctly — what changed is one field's value,
+/// not where or how it is written. A genuine format change still needs the version bump
+/// the header describes.
+const GOLDEN_EI_LEN: usize = 50_476;
 /// FNV-1a of the expanded machine below.
-const GOLDEN_EI_HASH: u64 = 0x1F54_CEDA_204A_2A99;
+const GOLDEN_EI_HASH: u64 = 0xE4DB_B22C_1182_0ADD;
 
 fn fnv1a(bytes: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;

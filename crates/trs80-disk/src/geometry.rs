@@ -22,6 +22,12 @@
 //!
 //! Sector pitch works out at 302 bytes in FM and 338 in MFM, which is what makes ten
 //! and eighteen sectors respectively fit a revolution.
+//!
+//! The data fill is measured the same way. A freshly formatted, unused Model I disk is
+//! `E5` in every data field — 98.3% of a blank JV1 image is that one byte, the
+//! remainder being the directory the DOS wrote. A disk in use keeps it in every sector
+//! nothing has been written to yet. The FD1771 writes whatever the CPU streams at it
+//! during a Write Track, and what TRSDOS streams is `E5`.
 
 use crate::track::{A1, IDAM};
 use crate::{Dam, Density, DiskImage, SectorId, Track};
@@ -49,6 +55,13 @@ const GAP3_MFM_ZEROS: usize = 7;
 /// The MFM gap filler. FM gaps are filled with `FF`.
 const FILL_MFM: u8 = 0x4E;
 const FILL_FM: u8 = 0xFF;
+
+/// What a formatted but unwritten data field contains.
+///
+/// Distinct from the gap fillers above: gaps are what the controller needs to find its
+/// way round the track, this is what a *sector* holds before anything is stored in it.
+/// Measured off a real blank Model I disk, where it is 98.3% of the image.
+pub const FORMAT_FILL: u8 = 0xE5;
 
 /// How a whole disk is laid out.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -116,7 +129,12 @@ pub const fn track_capacity(density: Density) -> usize {
 ///
 /// `capacity` is the revolution length in bytes; anything left over after the sectors
 /// becomes trailing gap, which is where a real drive's speed variation is absorbed.
-pub fn format_track(density: Density, capacity: usize, sectors: &[(SectorId, Dam)]) -> Track {
+pub fn format_track(
+    density: Density,
+    capacity: usize,
+    sectors: &[(SectorId, Dam)],
+    data_fill: u8,
+) -> Track {
     let fill = match density {
         Density::Single => FILL_FM,
         Density::Double => FILL_MFM,
@@ -179,7 +197,7 @@ pub fn format_track(density: Density, capacity: usize, sectors: &[(SectorId, Dam
         let dam_at = bytes.len();
         bytes.push(dam.byte());
         let len = id.len();
-        bytes.extend(core::iter::repeat_n(0x00, len));
+        bytes.extend(core::iter::repeat_n(data_fill, len));
         let data_crc = {
             let run = &bytes[dam_at..dam_at + 1 + len];
             match density {
@@ -279,7 +297,12 @@ pub fn blank_track(layout: &Layout, track: u8, side: u8) -> Track {
             )
         })
         .collect();
-    format_track(layout.density, track_capacity(layout.density), &sectors)
+    format_track(
+        layout.density,
+        track_capacity(layout.density),
+        &sectors,
+        FORMAT_FILL,
+    )
 }
 
 #[cfg(test)]
@@ -312,6 +335,37 @@ mod tests {
             let track = image.track(t, 0).unwrap_or_else(|| panic!("track {t}"));
             assert_eq!(track.density(), Density::Double, "track {t}");
             assert_eq!(track.idams.len(), Layout::TRSDOS_DD.sectors as usize);
+        }
+    }
+
+    /// A formatted sector holds the byte a real format writes.
+    ///
+    /// `E5` is measured, not conventional: a blank Model I JV1 image is 98.3% this one
+    /// byte, and a disk in use keeps it in every sector nothing has been stored in yet.
+    /// It used to be `00`, which is the one value that cannot be told apart from a
+    /// sector someone deliberately zeroed.
+    #[test]
+    fn a_blank_sector_holds_the_fill_a_real_format_writes() {
+        assert_eq!(FORMAT_FILL, 0xE5);
+        for layout in [Layout::TRSDOS_SD, Layout::TRSDOS_DD] {
+            let image = blank_image(&layout);
+            // Track 3 rather than 0 or 17: neither the FM boot track nor the directory.
+            let track = image.track(3, 0).expect("track 3");
+            let density = layout.density;
+            for sector in layout.order() {
+                let found = track
+                    .find(3, sector, None, density)
+                    .unwrap_or_else(|| panic!("sector {sector}"));
+                assert!(
+                    track
+                        .read_sector_data(&found)
+                        .unwrap()
+                        .iter()
+                        .all(|&b| b == FORMAT_FILL),
+                    "sector {sector} is not filled with E5"
+                );
+                assert!(!track.data_crc_error(&found), "sector {sector}: bad CRC");
+            }
         }
     }
 
@@ -349,7 +403,7 @@ mod tests {
                 )
             })
             .collect();
-        let track = format_track(Density::Single, 1 << 17, &ids);
+        let track = format_track(Density::Single, 1 << 17, &ids, FORMAT_FILL);
         assert!(
             track.idams.len() < ids.len(),
             "250 sectors should not have fitted"

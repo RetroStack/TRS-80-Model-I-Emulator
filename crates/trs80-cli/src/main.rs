@@ -105,9 +105,20 @@ struct MachineArgs {
     /// it. Capture runs regardless, so `trs80_state what:["audio"]` works either way.
     #[arg(long)]
     audio: bool,
-    /// Put a tape in deck 0. Container chosen by extension: .cas, .wav or .cpt.
+    /// Put a tape in deck 0, to play. Container chosen by extension: .cas, .wav or .cpt.
+    ///
+    /// Play only — a deck holds no path to write back to, and a real one cannot read and
+    /// record at once. Use `--record` to capture what the machine writes.
     #[arg(long, value_name = "FILE")]
     tape: Option<PathBuf>,
+    /// Record what the machine sends to the cassette port, and write it here when the
+    /// session ends. Container chosen by extension, as `--tape`.
+    ///
+    /// The deck is armed as the machine starts, so everything it writes is captured. The
+    /// capture buffer holds about two million transitions; past that the recording would
+    /// have a hole in it and is refused outright rather than written silently short.
+    #[arg(long, value_name = "FILE")]
+    record: Option<PathBuf>,
     /// Put a disk in drive 0. Fits a floppy controller if the preset has none, and the
     /// machine then boots from it instead of going to BASIC. The container is worked
     /// out from the file's contents, not its name.
@@ -173,6 +184,7 @@ impl Default for MachineArgs {
             chargen: None,
             audio: false,
             tape: None,
+            record: None,
             save_disks: false,
             disk0: None,
             disk1: None,
@@ -444,6 +456,14 @@ impl MachineArgs {
                 ctx.tape.insert(m, 0, &path)
             })?;
         }
+        // Armed here rather than at the first write, so a program that starts writing
+        // immediately does not lose its opening pulses.
+        if self.record.is_some() {
+            session.with(|ctx| {
+                let now = ctx.machine.cycles();
+                ctx.tape.arm(0, now)
+            });
+        }
         Ok(session)
     }
 }
@@ -482,7 +502,32 @@ fn teardown(m: &MachineArgs, session: &Session) {
     if let Err(e) = save_serial_log(m, session) {
         eprintln!("trs80: {e}");
     }
+    save_recording(m, session);
     save_or_warn_about_disks(m, session);
+}
+
+/// Write out what `--record` captured.
+///
+/// An empty capture is a warning, not a failure. `trs80 run --record out.cas` where the
+/// program never touched the cassette port is a run that worked; turning it into a
+/// failed command would make the flag unusable in any script that does not know in
+/// advance whether the machine will write.
+fn save_recording(m: &MachineArgs, session: &Session) {
+    let Some(path) = &m.record else {
+        return;
+    };
+    let path = path.clone();
+    let Ok(result) = session.try_with(move |ctx| ctx.tape.save(&path).map_err(|e| e.to_string()))
+    else {
+        return;
+    };
+    match result {
+        Ok(n) => eprintln!(
+            "trs80: wrote {n} bytes to {}",
+            m.record.as_ref().unwrap().display()
+        ),
+        Err(e) => eprintln!("trs80: nothing recorded: {e}"),
+    }
 }
 
 /// Write the disks back if asked, and say what was left unsaved if not.

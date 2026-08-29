@@ -53,14 +53,19 @@ breakout.cas — Cas, 2447 bytes on disk
 
 The machine flags are shared by every subcommand that boots one: `--preset`, `--ram`,
 `--ei`, `--lowercase`, `--speed`, `--rom`, `--rom-set`, `--charset`, `--charset-set`,
-`--charset-b`, `--charset-b-set`, `--chargen`, `--tape`, `--disk0` through `--disk3`,
-`--save-disks`, `--doubler`, `--serial`, `--serial-log`, `--printer`, `--file-root` and
+`--charset-b`, `--charset-b-set`, `--chargen`, `--tape`, `--record`, `--disk0` through
+`--disk3`, `--save-disks`, `--doubler`, `--serial`, `--serial-log`, `--printer`, `--file-root` and
 `--audio`. Tape
 and program containers are
 chosen by extension throughout — `.bin`, `.cmd`, `.cas`, `.wav`, `.cpt` — and `--load`
 will assemble a `.asm`, tokenise a `.bas` or put a tape in deck 0 as appropriate. A disk
 image is the exception: JV1, JV3 and DMK all travel as `.dsk`, so a disk being *read* is
 identified by its contents and only a disk being *written* goes by its name.
+
+`--tape` plays a cassette and `--record` captures one: a deck carries no path to write
+back to, and a real machine cannot read and record at once, so the two are separate
+flags rather than one read-write one. A run that records nothing says so and still
+succeeds.
 
 What the machine writes to a disk stays in a write overlay and is **discarded when the
 session ends**, which is what a checkpoint restore relies on and what keeps a mounted

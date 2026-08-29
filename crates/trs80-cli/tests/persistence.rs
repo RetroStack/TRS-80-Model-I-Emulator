@@ -165,6 +165,75 @@ fn save_disks_writes_the_image_back() {
     );
 }
 
+/// `--record` captures a CSAVE, and the result is a tape the tooling can read.
+///
+/// The CLI was the only front end with no way to reach the recorder at all: the GUI has
+/// an arm button and the agent has `op:"record"`, and `trs80 run` had neither. `--tape`
+/// is not the other half of this — a deck holds no path to write back to, so playing and
+/// recording are genuinely different things here, as they are on a real machine.
+#[test]
+fn record_captures_what_the_machine_writes() {
+    let s = Scratch::new("record");
+    let out = s.path("out.cas");
+
+    let (stderr, ok) = run(&[
+        "run",
+        "--record",
+        out.to_str().unwrap(),
+        // `--type` does not add newlines, so the program and the command carry their own.
+        "--type",
+        "10 X=42\n",
+        "--type",
+        "CSAVE\"A\"\n",
+        "--ms",
+        "30000",
+        "--no-screen",
+    ]);
+    assert!(ok, "the run failed. stderr:\n{stderr}");
+    assert!(out.exists(), "no recording was written. stderr:\n{stderr}");
+
+    // The strongest check available without decoding it here: hand it back to the tape
+    // tooling and see the program come out.
+    let info = Command::new(binary())
+        .args(["tape", "info", out.to_str().unwrap()])
+        .output()
+        .expect("tape info runs");
+    let text = String::from_utf8_lossy(&info.stdout);
+    assert!(
+        text.contains("BASIC program \"A\""),
+        "the recording is not a readable tape:\n{text}"
+    );
+}
+
+/// A run that records nothing still succeeds.
+///
+/// `commit` refuses an empty capture, and letting that refusal out as an error would
+/// mean `--record` turns any run where the machine happened not to touch the cassette
+/// port into a failed command — unusable in a script that cannot know in advance.
+#[test]
+fn recording_nothing_is_a_warning_not_a_failure() {
+    let s = Scratch::new("norecord");
+    let out = s.path("empty.cas");
+
+    let (stderr, ok) = run(&[
+        "run",
+        "--record",
+        out.to_str().unwrap(),
+        "--type",
+        "PRINT 1\n",
+        "--ms",
+        "3000",
+        "--no-screen",
+    ]);
+
+    assert!(ok, "an empty recording failed the run. stderr:\n{stderr}");
+    assert!(
+        stderr.contains("nothing recorded"),
+        "the empty recording went unmentioned. stderr:\n{stderr}"
+    );
+    assert!(!out.exists(), "an empty recording wrote a file");
+}
+
 /// A disk nobody wrote to is neither rewritten nor complained about.
 ///
 /// Re-encoding an untouched image would change its timestamp, and for a container that

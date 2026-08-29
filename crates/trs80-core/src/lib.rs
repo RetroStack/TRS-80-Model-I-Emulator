@@ -37,6 +37,7 @@ pub mod cassette;
 pub mod config;
 pub mod debug;
 pub mod disk;
+pub mod dos;
 pub mod keyboard;
 pub mod machine;
 pub mod roms;
@@ -51,6 +52,7 @@ pub use config::{
 };
 pub use debug::{Breakpoints, Trace, TraceEntry, WatchHit, Watchpoints};
 pub use disk::{Controller, Drive, DriveSpec, Fdc};
+pub use dos::Dos;
 pub use keyboard::{InputSource, Key, Keyboard, TypingTiming};
 pub use machine::{
     InputKind, Machine, RunOutcome, ScheduledInput, Snapshot, SnapshotError, Stop, StopReason,

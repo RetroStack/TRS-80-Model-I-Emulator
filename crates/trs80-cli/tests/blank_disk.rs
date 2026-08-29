@@ -115,6 +115,54 @@ fn save_on_level_two_is_a_language_error_not_a_disk_error() {
     );
 }
 
+/// Every axis of a layout is reachable, and what comes back is what was asked for.
+#[test]
+fn disk_new_can_name_the_whole_geometry() {
+    let disk = scratch("geometry");
+    let out = trs80(&[
+        "disk",
+        "new",
+        disk.to_str().unwrap(),
+        "--tracks",
+        "40",
+        "--sides",
+        "2",
+        "--format",
+        "dmk",
+    ]);
+    assert!(out.contains("40 tracks"), "{out}");
+    assert!(out.contains("2 sides"), "{out}");
+
+    let info = trs80(&["disk", "info", disk.to_str().unwrap()]);
+    assert!(info.contains("tracks       40"), "{info}");
+    assert!(info.contains("sides        2"), "{info}");
+    // 40 tracks x 2 sides x 10 sectors, and none of them lost to a short track.
+    assert!(info.contains("sectors      800"), "{info}");
+    let _ = std::fs::remove_file(&disk);
+}
+
+/// A disk that cannot physically exist is refused, and the refusal says what it found.
+///
+/// `format_track` pads to the track capacity and never checks it, so before this each of
+/// these wrote an image with sectors landing on top of one another and every CRC
+/// checking out.
+#[test]
+fn disk_new_refuses_a_geometry_that_cannot_be_written() {
+    let disk = scratch("refuse");
+    let bad = |extra: &[&str]| -> String {
+        let mut args = vec!["disk", "new", disk.to_str().unwrap()];
+        args.extend_from_slice(extra);
+        trs80(&args)
+    };
+
+    assert!(bad(&["--sectors", "11"]).contains("a revolution holds"));
+    assert!(bad(&["--sides", "3"]).contains("one head or two"));
+    assert!(bad(&["--tracks", "0"]).contains("at least one track"));
+    assert!(bad(&["--first-sector", "250", "--sectors", "10"]).contains("runs past 255"));
+
+    assert!(!disk.exists(), "a refused geometry still wrote a file");
+}
+
 /// `disk new` says a blank disk has no filesystem, in the terms people hit it in.
 ///
 /// The note used to talk only about booting, while the complaint that brings people

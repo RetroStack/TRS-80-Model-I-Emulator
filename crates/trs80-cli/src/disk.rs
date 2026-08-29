@@ -53,6 +53,25 @@ pub struct NewArgs {
     /// common Model I drive can step.
     #[arg(long, default_value_t = 35)]
     pub tracks: u8,
+    /// Heads. A Model I with a stock DOS cannot reach side 1 at all, so two sides makes
+    /// a valid container that no emulated software can read — useful for exercising JV3
+    /// and DMK, not for making a disk to use.
+    #[arg(long)]
+    pub sides: Option<u8>,
+    /// Sectors a track. Ten fits a single-density revolution and eighteen a
+    /// double-density one; more than that is refused rather than silently written over
+    /// the sectors already there.
+    #[arg(long)]
+    pub sectors: Option<u8>,
+    /// The number the first sector carries in its ID field. TRSDOS numbers single
+    /// density from 0 and double density from 1, which is a property of the format
+    /// rather than the hardware.
+    #[arg(long)]
+    pub first_sector: Option<u8>,
+    /// How far apart consecutively numbered sectors sit. A real TRSDOS 2.3 disk lays
+    /// track 0 out as 0, 5, 1, 6, 2 … — an interleave of 2.
+    #[arg(long)]
+    pub interleave: Option<u8>,
     /// Container. Defaults to whatever the output extension says, and to DMK for a
     /// double-density disk, which is the only container that can hold everything.
     #[arg(long)]
@@ -209,13 +228,26 @@ fn new(a: NewArgs) -> Result<()> {
         "double" | "dd" | "mfm" => Density::Double,
         other => bail!("unknown density {other:?}; use single or double"),
     };
+    // Every field defaults to the TRSDOS plan for the chosen density, so the common
+    // case stays `trs80 disk new blank.dsk` and each flag overrides one axis.
+    let base = match density {
+        Density::Single => Layout::TRSDOS_SD,
+        Density::Double => Layout::TRSDOS_DD,
+    };
     let layout = Layout {
         tracks: a.tracks,
-        ..match density {
-            Density::Single => Layout::TRSDOS_SD,
-            Density::Double => Layout::TRSDOS_DD,
-        }
+        sides: a.sides.unwrap_or(base.sides),
+        sectors: a.sectors.unwrap_or(base.sectors),
+        first_sector: a.first_sector.unwrap_or(base.first_sector),
+        interleave: a.interleave.unwrap_or(base.interleave),
+        ..base
     };
+    // Before anything is written. `format_track` pads to the track capacity and never
+    // refuses, so an over-long track used to be written with its surplus sectors landing
+    // on the ones already there and every CRC checking out.
+    layout
+        .validate()
+        .map_err(|e| anyhow::anyhow!("cannot format that disk: {e}"))?;
     let format = match a.format.as_deref() {
         // Case-insensitive, like every other container name the CLI takes: `--format JV1`
         // was refused where `.JV1` on a filename was not.
@@ -235,9 +267,14 @@ fn new(a: NewArgs) -> Result<()> {
     may_write(&a.output, a.force)?;
     std::fs::write(&a.output, &bytes).with_context(|| format!("writing {}", a.output.display()))?;
     println!(
-        "{}: {} tracks of {} {} sectors, {} ({} bytes)",
+        "{}: {} tracks{} of {} {} sectors, {} ({} bytes)",
         a.output.display(),
         layout.tracks,
+        if layout.sides > 1 {
+            format!(" x {} sides", layout.sides)
+        } else {
+            String::new()
+        },
         layout.sectors,
         match density {
             Density::Single => "single-density",

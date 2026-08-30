@@ -16,28 +16,31 @@ these sheets rather than by the ROM; they are listed at the end.
 |---|---|---|
 | 1 | `TRS80_Model_I_G_E1` | Top level. The global net names every other sheet uses. |
 | 2 | `Clock` | The master oscillator, buffered through `Z42` (74LS04). |
-| 3 | `CPU` | The Z80A, its reset and wait logic. `Z23`, `Z37`, `Z40`, `Z52`, `Z53`, `Z56`, `Z69`, `Z72`–`Z74`. |
-| 4 | `CPUGating` | Address and data buffering onto the internal buses — seven 74LS367 hex three-state buffers (`Z22`, `Z38`, `Z39`, `Z55`, `Z75`, `Z76`). |
-| 5 | `AddressDecoder` | A **74LS156** dual 2-to-4 decoder (`Z3`) plus gates, producing `/ROMA`, `/ROMB`, `/RAM`, `/KYBD`, `/VID`. |
-| 6 | `RAM` | Eight 4116 16Kx1 DRAMs (`Z13`–`Z20`), address multiplexers `Z35`/`Z51` (74LS157), `/RAS` and `/CAS`. |
-| 7 | `RAM_ROM_Interface` | `Z67`/`Z68` (74LS367) gating `RAMD0-7` and `ROMD0-7` onto the CPU data bus. |
-| 8 | `ROM` | `Z33`/`Z34`, mask ROM (MM2316) or EPROM, selected by `/ROMA` and `/ROMB`. |
+| 3 | `CPU` | The Z80 (`Z40`), its reset and wait logic. `Z23`, `Z37`, `Z52`, `Z53`, `Z56`, `Z69`, `Z70`, `Z72`–`Z74`. |
+| 4 | `CPUGating` | Address and data buffering onto the internal buses — **six** 74LS367 hex three-state buffers (`Z22`, `Z38`, `Z39`, `Z55`, `Z75`, `Z76`). |
+| 5 | `AddressDecoder` | A **74LS156** dual 2-to-4 decoder — **`Z21`**, not `Z3` — plus `Z36` (74LS32), producing `/ROMA`, `/ROMB`, `/RAM`, `/KYBD`, `/VID`. `Z3` is the strapping block that wires the decoder's open-collector outputs to those names. |
+| 6 | `RAM` | Eight 4116 16Kx1 DRAMs (`Z13`–`Z20`), address multiplexers `Z35`/`Z51` (74LS157), the `Z71` strapping block, and `Z67`/`Z68` (74LS367). `/RAS` and `/CAS`. |
+| 7 | `RAM_ROM_Interface` | Where `RAMD0-7` and `ROMD0-7` meet the CPU data bus. **No components sit on this sheet** — the buffers `Z67`/`Z68` are drawn on `RAM`. This is also the sheet carrying the `D2`/`D6` defect. |
+| 8 | `ROM` | `Z33` and `Z34`, selected by `/ROMA` and `/ROMB`. The symbols are `2364_20L` and `2332_20L_21L` — an 8K and a 4K mask ROM, differing in chip-select polarity. |
 | 9 | `Keyboard` | Connector `J100` and `/KYBD`. The matrix itself is off-board. |
 | 10 | `Cassette` | **"Cassette Interface with Video Mode Select"** — the whole of port `FF`. See below. |
 | 11 | `Video` | Container sheet; the global video nets. |
-| 12 | `VideoCounter` | The dot/character/line counter chain: 74LS92, 74LS93, 74LS157, 74LS74, 74LS11, 74LS132. Produces `SHIFT`, `/LATCH`, `HDRV`, `VDRV`. |
+| 12 | `VideoCounter` | The dot/character/line counter chain: `Z58` (74LS92), `Z12`/`Z32`/`Z50`/`Z65` (74LS93), `Z43` (74LS157), `Z66` (74LS11). Produces `SHIFT`, `/LATCH`, `HDRV`, `VDRV`. |
 | 13 | `VideoAccessMultiplexer` | 74LS157s (`Z31`, `Z49`, `Z64`) arbitrating CPU vs. display access to video RAM. |
-| 14 | `VideoRAM` | The 1K screen, `Z45`–`Z48` and `Z60`–`Z63`, with `Z30` (74LS02) and `Z44` (74LS367). |
-| 15 | `Video Latch` | `Z7`/`Z27`/`Z28` (74LS174/175/74) latching the fetched byte; `CHARGAP`, `GRAPHICS`, `/BLANK`, `/VCLR`. |
-| 16 | `VideoGen` | The **MCM6670** character generator (`Z29`), the 74LS166 shift register, and the 74LS153 block-graphics synthesiser. |
+| 14 | `VideoRAM` | The 1K screen: **seven** 2102s — `Z45`–`Z48` and `Z61`–`Z63` — with `Z30` (74LS02) deriving bit 6 and `Z60` (74LS367) buffering. `Z44` is on the cassette sheet, not this one. |
+| 15 | `Video Latch` | `Z7` (74LS74), `Z27` (74LS175) and `Z28` (74LS174) latching the fetched byte; `CHARGAP`, `GRAPHICS`, `/BLANK`, `/VCLR`. |
+| 16 | `VideoGen` | The **MCM6670** character generator (`Z29`), `Z10`/`Z11` (74LS166) shift registers, `Z8` (74LS153) block-graphics synthesiser, `Z9` (74LS04) and `Z26` (74LS20). |
 | 17 | `VideoSync` | Composite sync from `HDRV`/`VDRV`. |
 | 18 | `VideoMixer` | `Z41` (75452) combining `PIXEL` and `SYNC` onto the video output. |
 | 19 | `CardEdgeInterface` | The 40-pin Expansion Interface bus. |
 | 20 | `Power` | LM723C regulator, MJE34/TIP29A pass transistors, MDA202 bridge. |
 | 21 | `Capacitors` | Decoupling only. |
 
-There are **no jumpers anywhere on this board**. Every option the Japanese board offers
-is hard-wired here.
+**This board does have strapping positions**, contrary to what an earlier version of this
+document said. `Z3` and `Z71` carry no value in the schematic and appear in the bill of
+materials as *"Z3, Z71 │ 2 │ Jumper │ 8-Bit DIP Switch │ Replacement"*. What is true is that
+there are no `JPn` designators and the drawings never use the word "jumper", which is how the
+claim came to be made. See [`revisions.md`](revisions.md).
 
 ## Port FF, in full (sheet 10)
 
@@ -47,9 +50,11 @@ lives in the cassette circuit.
 
 ### Address decode
 
-`Z36` (74LS30, 8-input NAND) tests `A0`–`A7` all high, i.e. port `FFh`. Its output is
-combined with `/IN` and `/OUT` in `Z40` (74LS32) to give **`/INSIG`** and **`/OUTSIG`**,
-the read and write strobes. `A8`–`A15` are not decoded at all, which is why
+`Z54` (74LS30, 8-input NAND) tests `A1`–`A7` all high — `A7` twice, to fill its eight inputs —
+and `A0` arrives inverted through `Z52C`, the pair combining in `Z36A` (74LS32). That result is
+combined with `/IN` and `/OUT` in **`Z25`** (74LS32) to give **`/INSIG`** on pin 6 and
+**`/OUTSIG`** on pin 8, the read and write strobes. `Z40` is the Z80 itself, and `Z36` is a
+74LS32, not the 74LS30 — an earlier version of this document had both wrong. `A8`–`A15` are not decoded at all, which is why
 `IN A,(0FFh)` works no matter what `A` holds — the Z80 puts `A` on the high address byte
 and nothing here looks at it.
 
@@ -109,9 +114,12 @@ The same 74LS367 supplies `D5` from the Expansion Interface presence line (inver
 clear bit means fitted) and `D7` from the cassette input flip-flop. Bits 0–4 are not
 driven by anything and float high.
 
-The cassette input path is `Z25` (LM3900 quad amplifier: inverter/2x amplifier, then a
-level detector against a reference built from `CR7`/`CR8`) feeding an **RS flip-flop
-made from two 74LS132 gates** (`Z31B`/`Z31C`). The sheet's own annotation next to the
+The cassette input path is **`Z4`** (LM3900 quad Norton amplifier), whose four sections are
+clamped between stages by `CR4`, `CR5` and `CR6`, with the reference divider built from
+`R33`–`R38`, `R41`, `R42` and `R45`. Its pin 10 output feeds an **RS flip-flop made from two
+74LS132 gates** — **`Z24C`/`Z24D`**, cross-coupled, with `/OUTSIG` on pin 13 as the reset.
+(`Z25` is a 74LS32 and `Z31` is a 74LS157 on the video multiplexer; the earlier version of this
+paragraph named both wrongly.) The sheet's own annotation next to the
 write strobe reads *"Any write to port ... will reset flip-flop"*. That is the behaviour
 the emulator's cassette input models — derivable from the ROM's `0241h` read-bit routine,
 and stated here directly in the circuit.
@@ -127,8 +135,8 @@ socket `J3`.
 One **MCM6670** (`Z29`), outside the CPU's address space, with `/CS` tied active. It
 takes the latched display code and a 3-bit row count and returns five dots, which
 `Z10`/`Z11` (74LS166) shift out serially as `PIXEL`. Block graphics never reach it: the
-74LS153 (`Z8`/`Z9`) synthesises those from the stored bits directly, selected by the
-`GRAPHICS` line the latch sheet derives from `D7`.
+74LS153 — **`Z8`** alone — synthesises those from the stored bits directly, selected by the
+`GRAPHICS` line the latch sheet derives from `D7`. `Z9` is a 74LS04 and is not the multiplexer.
 
 This is the circuit-level statement of what `crates/trs80-core/src/video.rs` documents:
 1024 bytes, 128 glyphs of 8 rows, 5 dots wide, and codes `80–BF` bypassing the chip
@@ -151,3 +159,24 @@ RetroStack numbers parts `Zn` following the original Radio Shack drawings, but t
 numbering is **not stable between board revisions**. On this board `Z59` is the port-FF
 latch and `Z44` the read buffer; on the Japanese board those roles fall to `Z4` and
 `Z59`. Always name the part and the sheet, not just the designator.
+
+## How the claims here are checked
+
+The sheet inventory and the designators above are asserted in
+[`verify/claims.py`](verify/claims.py), run by:
+
+```sh
+TRS80_SCHEMATICS=~/schematics python3 research/verify/run.py --self-test
+```
+
+- `revg-sheet-map`
+- `z21-is-the-address-decoder`
+- `z3-z71-are-jumpers`
+- `us-video-ram-is-7-bit`
+- `port-ff-decode-ignores-high-address`
+
+This document was written before that harness existed and carried a dozen wrong designators —
+`Z3` for the 74LS156, `Z40` for a 74LS32 when it is the Z80, `Z25` for the LM3900, `Z31B`/`Z31C`
+for the cassette flip-flop, `Z44` on the wrong sheet, and "no jumpers anywhere on this board".
+All are corrected above and the sheet map is now asserted in full, so the inventory cannot drift
+from the schematic again.

@@ -169,7 +169,8 @@ and no ready line** — single sided, single density, as shipped.
 `Z48` (74LS273) latches the data byte on `/37E8_WRITE` and drives `DATA1`–`DATA8` on `J4`.
 `Z33A` (74LS123, 20k × 200 pF ≈ 1.8 µs) turns the same strobe into `DATA_STROBE`.
 
-Reads go through four 74LS367 buffers enabled by `/37E8_READ`:
+Reads go through four sections of a **single** 74LS367 — `Z49`, the only one on the board —
+enabled by `/37E8_READ` on pin 1:
 
 | buffer | signal | bit |
 |---|---|---|
@@ -178,7 +179,11 @@ Reads go through four 74LS367 buffers enabled by `/37E8_READ`:
 | `Z49B` | `/UNIT_SELECT` | D5 |
 | `Z49A` | `/FAULT` | D4 |
 
-`D3`–`D0` have no buffer and float high. The ROM's printer routine at `05D1` is
+`D3`–`D0` have no buffer and float high.
+
+`Z49`'s remaining two sections are on the *other* enable, pin 15 (`/37E0_READ`), and both carry
+`/INTRQ` — onto `D6` and `D7` at once. One hex buffer therefore serves both the printer status
+port and the disk interrupt status port. The ROM's printer routine at `05D1` is
 `LD A,(37E8) / AND F0 / CP 30`, so a ready printer must present `0011` in the top nibble — and
 the emulator's `3F` is that pattern plus the four floating bits. With nothing plugged in every
 input floats high and the port reads `FF`, so `LPRINT` hangs, which is what a real machine
@@ -250,3 +255,13 @@ RetroStack numbers parts `Zn` following the original Radio Shack drawings, and a
 board the numbering is **not stable between boards**. `Z34` here is a 7416 hex inverter; on
 the Rev G main board `Z34` is a mask ROM. Always name the part and the sheet, not just the
 designator.
+
+## How the claims here are checked
+
+```sh
+TRS80_SCHEMATICS=~/schematics python3 research/verify/run.py --self-test
+```
+
+- `ei-sheet-map`
+
+If a claim above and its assertion disagree, one of them is wrong and the run says so.

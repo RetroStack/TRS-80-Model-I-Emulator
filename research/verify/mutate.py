@@ -362,7 +362,10 @@ def _(ctx):
 def _(ctx):
     p = ctx.HERE_README
     ctx._docs.setdefault(p, p.read_bytes())
-    p.write_text(p.read_text().replace("Fifty-one mutations", "Twelve mutations"))
+    import re
+
+    p.write_text(re.sub(r"\*\*[A-Za-z-]+ mutations, [A-Za-z-]+ caught\.\*\*",
+                        "**Twelve mutations, twelve caught.**", p.read_text()))
 
 
 @mutation("erc-quotes-match-the-tool", "quote a partner the tool never names")
@@ -370,6 +373,28 @@ def _(ctx):
     p = ctx.RESEARCH / "netlists" / "README.md"
     ctx._docs.setdefault(p, p.read_bytes())
     p.write_text(p.read_text().replace("Both D2 and D6 are attached", "Both D2 and D5 are attached"))
+
+
+@mutation("revg-sheet-map", "move a part to another sheet")
+def _(ctx):
+    ctx.board("revg").comps["Z44"]["sheet"] = "Video RAM"
+
+
+@mutation("revg-sheet-map", "make Z3 the 74LS156 again")
+def _(ctx):
+    g = ctx.board("revg")
+    g.comps["Z3"]["value"] = "74LS156"
+
+
+@mutation("ei-sheet-map", "add a second 74LS367 to the Expansion Interface")
+def _(ctx):
+    ctx.board("ei").comps["Z52"] = {"value": "74LS367", "sheet": "Line Printer",
+                                    "libsource": None}
+
+
+@mutation("japanese-sheet-map", "make the two Japanese boards differ by sheet")
+def _(ctx):
+    ctx.board("jap20").comps["Z53"]["sheet"] = "Elsewhere"
 
 
 class MutCtx(runner.Ctx):

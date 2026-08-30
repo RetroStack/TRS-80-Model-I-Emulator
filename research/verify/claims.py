@@ -1115,6 +1115,9 @@ def _(ctx):
         "keyboard.md": ("alps", "kbadapter", "reva", "revd", "reve", "revg",
                         "jap20", "jap50"),
         "netlists/README.md": tuple(__import__("netlist").BOARDS),
+        "schematics-model-1-rev-g.md": ("revg",),
+        "schematics-japanese-model-1.md": ("jap20", "jap50"),
+        "schematics-model-1-ei-rev-d.md": ("ei",),
         # verify/README.md is deliberately absent: it describes the harness, not
         # a board, and quotes designators as examples - including a `Z999` that
         # exists nowhere on purpose. It was in this list for one commit, and the
@@ -1123,6 +1126,10 @@ def _(ctx):
     # `Q0`/`Q3` are flip-flop outputs and `D0`-`D7`/`A0`-`A15` are bus lines, so
     # those prefixes are not designators here.
     pat = re.compile(r"`(Z|R|C|CR|SW|J|CN|K|TP|RP)(\d+)([A-H])?`")
+    # A few signal names look exactly like designators. Each is allowed only
+    # because it is a real net on the board in question, checked below, not
+    # because it was inconvenient.
+    signals = {"C0"}
     root = pathlib.Path(__file__).resolve().parent.parent
     bad = {}
     for doc, boards in scope.items():
@@ -1132,11 +1139,13 @@ def _(ctx):
         known = set()
         for b in boards:
             known |= set(ctx.board(b).comps)
-        missing = sorted({
-            m.group(1) + m.group(2)
-            for m in pat.finditer(f.read_text())
-            if m.group(1) + m.group(2) not in known
-        })
+        text = f.read_text()
+        candidates = {m.group(1) + m.group(2) for m in pat.finditer(text)}
+        for s in candidates & signals:
+            assert any(ctx.board(b).pins_on(s) for b in boards), (
+                f"{doc} names {s}, which is neither a part nor a net"
+            )
+        missing = sorted(candidates - known - signals)
         if missing:
             bad[doc] = missing
     assert not bad, f"references naming no part on the documented boards: {bad}"
@@ -1498,12 +1507,19 @@ def _(ctx):
 def _(ctx):
     import pathlib
 
-    words = {
-        "twelve": 12, "twenty-seven": 27, "thirty-three": 33, "thirty-five": 35,
-        "thirty-seven": 37, "forty-one": 41, "forty-six": 46, "forty-eight": 48,
-        "forty-nine": 49, "fifty": 50, "fifty-one": 51, "fifty-two": 52,
-        "fifty-three": 53, "fifty-four": 54, "fifty-five": 55, "sixty": 60,
-    }
+    # Generated, not listed: a hand-maintained list of number words is the same
+    # stale-data trap this claim exists to catch, and it went stale immediately.
+    ones = ["zero", "one", "two", "three", "four", "five", "six", "seven",
+            "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen",
+            "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"]
+    tens = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy",
+            "eighty", "ninety"]
+    words = {w: i for i, w in enumerate(ones)}
+    for d in range(2, 10):
+        words[tens[d]] = d * 10
+        for u in range(1, 10):
+            words[f"{tens[d]}-{ones[u]}"] = d * 10 + u
+
     try:
         import mutate
     except Exception as e:                       # pragma: no cover
@@ -1597,3 +1613,134 @@ def _(ctx):
     assert slots == {f"S{i}" for i in range(16)}, sorted(slots)
     for _s, _t, d in ei:
         assert "<NO NET>" in d, d
+
+
+@claim(
+    "revg-sheet-map",
+    "schematics-model-1-rev-g.md",
+    "The complete Rev G sheet-to-IC map. Z21 is the 74LS156 on Address Decoder, "
+    "Z54 the 74LS30 and Z25 the 74LS32 on Cassette Interface, Z44 is on the "
+    "cassette sheet and not Video RAM, Z7/Z27/Z28 are 74LS74/175/174, and the "
+    "Video Counter has no 74LS74 or 74LS132.",
+)
+def _(ctx):
+    g = ctx.board("revg")
+    want = {
+        "": {"Z42": "74LS04"},
+        "Address Decoder": {"Z3": "~", "Z21": "74LS156", "Z36": "74LS32"},
+        "CPU": {"Z23": "74LS32", "Z37": "74LS02", "Z40": "Z80CPU", "Z52": "74LS04",
+                "Z53": "74LS132", "Z56": "74LS92", "Z69": "74LS74", "Z70": "74LS74",
+                "Z72": "74LS367", "Z73": "74LS32", "Z74": "74LS00"},
+        "CPU Gating": {r: "74LS367" for r in
+                       ("Z22", "Z38", "Z39", "Z55", "Z75", "Z76")},
+        "Cassette Interface": {"Z4": "LM3900", "Z24": "74LS132", "Z25": "74LS32",
+                               "Z41": "75452", "Z44": "74LS367", "Z54": "74LS30",
+                               "Z59": "74LS175"},
+        "Power": {"Z1": "LM723C", "Z2": "LM723C"},
+        "RAM": dict({f"Z{i}": "4116" for i in range(13, 21)},
+                    Z35="74LS157", Z51="74LS157", Z67="74LS367", Z68="74LS367",
+                    Z71="~"),
+        "ROM": {"Z33": "2364_20L", "Z34": "2332_20L_21L"},
+        "Video Access Multiplexer": {"Z31": "74LS157", "Z49": "74LS157",
+                                     "Z64": "74LS157"},
+        "Video Counter": {"Z12": "74LS93", "Z32": "74LS93", "Z43": "74LS157",
+                          "Z50": "74LS93", "Z58": "74LS92", "Z65": "74LS93",
+                          "Z66": "74LS11"},
+        "Video Generator": {"Z8": "74LS153", "Z9": "74LS04", "Z10": "74LS166",
+                            "Z11": "74LS166", "Z26": "74LS20", "Z29": "MCM6670"},
+        "Video Latch": {"Z7": "74LS74", "Z27": "74LS175", "Z28": "74LS174"},
+        "Video RAM": {"Z30": "74LS02", "Z45": "2102", "Z46": "2102", "Z47": "2102",
+                      "Z48": "2102", "Z60": "74LS367", "Z61": "2102",
+                      "Z62": "2102", "Z63": "2102"},
+        "Video Sync": {"Z5": "74C00", "Z6": "74C04", "Z57": "74C04"},
+    }
+    got = {}
+    for ref, c in g.comps.items():
+        if ref.startswith("Z"):
+            got.setdefault(c["sheet"], {})[ref] = c["value"]
+    assert got == want, {
+        s: {"expected": want.get(s), "got": got.get(s)}
+        for s in set(want) | set(got) if want.get(s) != got.get(s)
+    }
+    # The RAM-ROM Interface sheet carries no components at all.
+    assert "RAM-ROM Interface" not in got and "RAM_ROM_Interface" not in got
+    # The cassette read strobes come from Z25, not Z40.
+    assert g.net_named("Z25", "6") == "~{INSIG}"
+    assert g.net_named("Z25", "8") == "~{OUTSIG}"
+    # The cassette input flip-flop: Z24C/Z24D cross-coupled, reset by /OUTSIG.
+    assert g.net_of("Z24", "8") == g.net_of("Z24", "12")
+    assert g.net_of("Z24", "11") == g.net_of("Z24", "10")
+    assert g.net_named("Z24", "13") == "~{OUTSIG}"
+    assert g.net_of("Z4", "10") == g.net_of("Z24", "9")
+
+
+@claim(
+    "ei-sheet-map",
+    "schematics-model-1-ei-rev-d.md",
+    "The complete Expansion Interface sheet-to-IC map, including that Z49 is the "
+    "only 74LS367 on the board and serves both 37E8 and 37E0 reads.",
+)
+def _(ctx):
+    e = ctx.board("ei")
+    want = {
+        "": {"Z34": "7416", "Z49": "74LS367"},
+        "Address Decoder": {"Z32": "74LS04", "Z39": "74LS155", "Z40": "74LS139",
+                            "Z43": "74LS30"},
+        "Card-Edge Interface": {"Z30": "74LS243", "Z37": "DDU-4-7835",
+                                "Z38": "74LS243", "Z44": "74LS244",
+                                "Z45": "74LS244"},
+        "Cassette Interface": {"Z17": "74LS00", "Z18": "75452"},
+        "Clock": {"Z19": "4049B", "Z22": "74LS90", "Z25": "74LS74"},
+        "Floppy Controller": {"Z42": "FD1771", "Z47": "74LS175",
+                              "Z50": "74LS240_Split", "Z51": "74LS240_Split"},
+        "Internal Expansion": {"Z28": "74LS00", "Z41": "7416", "Z46": "74LS20"},
+        "Line Printer": {"Z33": "74LS123", "Z48": "74LS273"},
+        "Memory Management": {"Z27": "74LS32", "Z29": "74LS244_Split",
+                              "Z31": "74LS244_Split", "Z35": "74LS157",
+                              "Z36": "74LS157"},
+        "Power": {"Z20": "LM723C", "Z21": "LM723C"},
+        "RAM": {f"Z{i}": "MK4116" for i in range(1, 17)},
+        "Timer": {"Z23": "4518", "Z24": "4518", "Z26": "74LS74"},
+    }
+    got = {}
+    for ref, c in e.comps.items():
+        if ref.startswith("Z"):
+            got.setdefault(c["sheet"], {})[ref] = c["value"]
+    assert got == want, {
+        s: {"expected": want.get(s), "got": got.get(s)}
+        for s in set(want) | set(got) if want.get(s) != got.get(s)
+    }
+    assert [r for r in e.comps if e.value(r) == "74LS367"] == ["Z49"]
+    # Four printer-status sections on the 37E8 enable, two /INTRQ on the 37E0 one.
+    assert e.net_named("Z49", "1") == "~{37E8_READ}"
+    assert e.net_named("Z49", "15") == "~{37E0_READ}"
+    for a, y, bit in (("2", "3", "D4"), ("4", "5", "D5"),
+                      ("6", "7", "D6"), ("10", "9", "D7")):
+        assert e.net_named("Z49", y) == bit, (y, e.net_named("Z49", y))
+    assert e.net_named("Z49", "12") == e.net_named("Z49", "14") == "~{INTRQ}"
+    assert {e.net_named("Z49", "11"), e.net_named("Z49", "13")} == {"D6", "D7"}
+
+
+@claim(
+    "japanese-sheet-map",
+    "schematics-japanese-model-1.md",
+    "The complete Japanese board sheet-to-IC map, identical on Jap20 and Jap50.",
+)
+def _(ctx):
+    maps = {}
+    for board in ("jap20", "jap50"):
+        n = ctx.board(board)
+        m = {}
+        for ref, c in n.comps.items():
+            if ref.startswith("Z"):
+                m.setdefault(c["sheet"], {})[ref] = c["value"]
+        maps[board] = m
+    assert maps["jap20"] == maps["jap50"], "the two Japanese boards differ by sheet"
+    j = maps["jap50"]
+    # The parts the document leans on, in the places it puts them.
+    flat = {r: v for sheet in j.values() for r, v in sheet.items()}
+    assert flat["Z53"] == "74LS74", flat["Z53"]
+    assert flat["Z37"] == "MCM6670" and flat["Z38"] == "MCM6670"
+    assert flat["Z40"] == "74LS32" and flat["Z48"] == "Z80CPU"
+    assert flat["Z24"] == "74LS367"
+    assert sorted(r for r, v in flat.items() if v == "SRAM_2114") == ["Z10", "Z9"]

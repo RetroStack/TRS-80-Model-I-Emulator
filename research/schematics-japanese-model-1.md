@@ -196,3 +196,13 @@ itself is `port_ff::CHARGEN` in `crates/trs80-core/src/bus.rs`.
 Not modelled: PAL timing, the ROM-select jumpers, and the off-board keyboard ROM
 selector. None of them change what a program observes on a machine running the stock
 Level II ROM at 60 Hz.
+
+## How the claims here are checked
+
+```sh
+TRS80_SCHEMATICS=~/schematics python3 research/verify/run.py --self-test
+```
+
+- `japanese-sheet-map`
+
+If a claim above and its assertion disagree, one of them is wrong and the run says so.

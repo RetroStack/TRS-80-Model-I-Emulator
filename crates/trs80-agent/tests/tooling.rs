@@ -69,6 +69,53 @@ fn tmp(name: &str) -> std::path::PathBuf {
     scratch().join(name)
 }
 
+/// Injecting over a running program is refused instead of corrupting it.
+///
+/// `inject_basic` types `NEW\n` with `settle:"idle"`, and `settle_idle` returns `Ok`
+/// when its budget runs out just as readily as when the machine goes quiet. So on a
+/// machine that is running, the keystrokes go nowhere, the settle times out silently,
+/// and everything downstream used to carry on — writing the new program over the
+/// running one's text area and moving VARTAB, ARYTAB and STREND underneath the
+/// interpreter. `Injection::prepare` only checks that it fits under MEMSIZ, so nothing
+/// could tell. The result was a crash or garbage with no error anywhere.
+#[test]
+fn injecting_over_a_running_program_is_refused() {
+    let mut a = booted();
+    call(
+        &mut a,
+        Request::Trs80File(FileReq {
+            op: "load".into(),
+            kind: Some("bas".into()),
+            source: Some("10 GOTO 10\n".into()),
+            ..Default::default()
+        }),
+    );
+    // Start it and leave it running.
+    call(
+        &mut a,
+        Request::Trs80Key(KeyReq {
+            text: Some("RUN\n".into()),
+            settle: Some("none".into()),
+            echo: Some("none".into()),
+            ..Default::default()
+        }),
+    );
+
+    let err = a
+        .dispatch(Request::Trs80File(FileReq {
+            op: "load".into(),
+            kind: Some("bas".into()),
+            source: Some("10 PRINT 1\n".into()),
+            ..Default::default()
+        }))
+        .expect_err("injecting into a running machine should be refused");
+    let msg = format!("{err}");
+    assert!(msg.contains("BASIC prompt"), "{msg}");
+    assert!(msg.contains("type:true"), "{msg}");
+
+    a.session.shutdown();
+}
+
 /// A BASIC program written straight into memory rather than typed. The whole point
 /// is that it costs no emulated time per character.
 #[test]

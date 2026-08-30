@@ -42,14 +42,22 @@ impl Agent {
             }
             ("load", "checkpoint") => {
                 let n = name.clone();
-                let ok = self
-                    .session
-                    .with(move |ctx| match ctx.checkpoints.get(&n).cloned() {
-                        Some(s) => ctx.machine.restore(&s).is_ok(),
-                        None => false,
-                    });
-                if !ok {
-                    return Err(bad(format!("no checkpoint {name:?}")));
+                // Two different failures, and they used to collapse into one `bool` and
+                // come back as `no checkpoint "x"`. A `ConfigMismatch` means the
+                // checkpoint is right there and the *machine* has changed underneath it
+                // — telling someone their checkpoint does not exist sends them looking
+                // for the wrong thing entirely. `SnapshotError` already words both
+                // cases, so this returns what it says.
+                let outcome =
+                    self.session
+                        .with(move |ctx| match ctx.checkpoints.get(&n).cloned() {
+                            Some(s) => Some(ctx.machine.restore(&s)),
+                            None => None,
+                        });
+                match outcome {
+                    None => return Err(bad(format!("no checkpoint {name:?}"))),
+                    Some(Err(e)) => return Err(bad(format!("checkpoint {name:?}: {e}"))),
+                    Some(Ok(())) => {}
                 }
                 self.seen = None; // its screen version no longer matches ours
                 format!("restored {name:?}")

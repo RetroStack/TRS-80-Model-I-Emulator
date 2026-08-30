@@ -1142,9 +1142,34 @@ impl Agent {
             ..Default::default()
         })?;
 
-        let (txttab, memsiz) = self
-            .session
-            .with(|ctx| (ctx.machine.read_u16(0x40A4), ctx.machine.read_u16(0x40B1)));
+        let (txttab, memsiz, first) = self.session.with(|ctx| {
+            let txttab = ctx.machine.read_u16(0x40A4);
+            (
+                txttab,
+                ctx.machine.read_u16(0x40B1),
+                ctx.machine.read_u16(txttab),
+            )
+        });
+        // Did `NEW` actually run? It is typed above with `settle:"idle"`, and
+        // `settle_idle` returns `Ok(())` when its budget runs out as readily as when
+        // the machine goes quiet — so on a machine that is *running* a program the
+        // keystrokes are swallowed, the settle times out, and everything below used to
+        // carry on: writing a tokenised program over the running one's text area and
+        // moving VARTAB, ARYTAB and STREND underneath the interpreter. `prepare` only
+        // checks that it fits under MEMSIZ, so nothing downstream could tell either.
+        // The result was a crash or garbage with no error anywhere.
+        //
+        // An empty program is two zero bytes at TXTTAB — the end-of-program marker —
+        // so this asks the machine whether `NEW` took, rather than trusting that it
+        // was delivered.
+        if first != 0 {
+            return Err(bad(
+                "the machine did not reach a BASIC prompt: NEW was typed and the \
+                 program area is still occupied. Injecting here would overwrite \
+                 whatever is running. Stop the program first, or pass type:true to \
+                 type the source in instead.",
+            ));
+        }
         let inj = trs80_basic::Injection::prepare(&program, txttab, memsiz, 512)
             .map_err(|e| bad(e.to_string()))?;
         let vartab = inj.vartab();

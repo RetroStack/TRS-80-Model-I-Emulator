@@ -343,9 +343,13 @@ pub fn tip(which: Which, cfg: &MachineConfig, disk: &DiskView, cas: &CassetteVie
 /// 3:1 floor in both themes.
 pub fn color(level: Level, v: &Visuals) -> Color32 {
     match level {
-        // Deliberately the lowest contrast here: "not fitted" is the one state that
-        // should recede.
-        Level::Absent => v.weak_text_color(),
+        // Ghosted much harder than `weak_text_color`, and for a reason a screenshot made
+        // obvious: these glyphs have wildly different ink densities. `📼` and `🔊` are
+        // solid shapes, `💾 📄 🔌 🕐` are line art, so at `weak`'s 0.6 alpha a solid
+        // absent lamp still looked darker than a line-art idle one — the colour said one
+        // thing and the glyph said another. At 0.3 the fitted/not-fitted split reads
+        // regardless of which glyph carries it.
+        Level::Absent => v.text_color().gamma_multiply(0.3),
         Level::Idle => v.text_color(),
         Level::Live => {
             if v.dark_mode {

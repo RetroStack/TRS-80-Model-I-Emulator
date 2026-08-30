@@ -1269,6 +1269,56 @@ impl App {
         }
     }
 
+    /// Six lamps saying what this machine has and what is in it.
+    ///
+    /// In their own `horizontal` inside the bar's `horizontal_wrapped`, so the six wrap
+    /// as one group. Six independent labels would happily break 4/2 at some window
+    /// widths and stop reading as a row.
+    ///
+    /// `+EI` stays beside them. It answers a different question — whether there is an
+    /// Expansion Interface at all — and a machine with one fitted but nothing on it
+    /// would otherwise show four dim lamps and no way to tell that case from a bare
+    /// keyboard unit.
+    fn lamp_row(&mut self, ui: &mut egui::Ui, view: &MachineView) {
+        // Where a click goes, resolved after the loop: the closure below borrows `ui`,
+        // and `self.tab` cannot be assigned from inside it.
+        let mut open: Option<settings::setup::Tab> = None;
+        ui.horizontal(|ui| {
+            for which in lamps::Which::ALL {
+                let level = lamps::level(which, &view.config, &view.disk, &view.cassette);
+                let colour = lamps::color(level, ui.visuals());
+                // A uniform box per lamp, because the glyphs are not uniform: `📼` is a
+                // landscape frame with about half the ink height of `💾`. Fixing the box
+                // keeps the spacing even even where the ink is not.
+                //
+                // `Sense::CLICK`, not `Sense::click()` — the latter is `CLICK |
+                // FOCUSABLE`, and the screen widget above already carries that scar: a
+                // focusable widget lets Tab park focus on it, after which
+                // `wants_keyboard_input()` is true and `handle_input` silences the
+                // machine with nothing on screen to show why.
+                let label = egui::Label::new(egui::RichText::new(which.icon()).color(colour))
+                    .sense(egui::Sense::CLICK);
+                let size = egui::vec2(22.0, ui.spacing().interact_size.y);
+                let hit = ui
+                    .add_sized(size, label)
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    // `on_hover_ui`, so the tooltip is formatted only while someone is
+                    // reading it. The bar redraws every 16 ms and six freshly built
+                    // strings a frame would be pure garbage.
+                    .on_hover_ui(|ui| {
+                        ui.label(lamps::tip(which, &view.config, &view.disk, &view.cassette));
+                    });
+                if hit.clicked() {
+                    open = Some(which.tab());
+                }
+            }
+        });
+        if let Some(tab) = open {
+            self.tab = tab;
+            self.show_setup = true;
+        }
+    }
+
     /// The four drives, the head position, and what is waiting to be written back —
     /// plus, now, a way to put something in one.
     ///
@@ -1734,6 +1784,8 @@ impl eframe::App for App {
                     view.config.ram.label(),
                     if view.config.has_ei() { "+EI" } else { "" }
                 ));
+                ui.separator();
+                self.lamp_row(ui, &view);
                 if view.running_job {
                     ui.separator();
                     ui.colored_label(Color32::from_rgb(0x60, 0xC0, 0xFF), "agent running");

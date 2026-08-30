@@ -78,7 +78,7 @@ TRS80_SCHEMATICS=~/schematics python3 research/verify/mutate.py
 ```
 
 Each mutation corrupts the parsed data in exactly the way one claim denies, and that claim is
-then required to fail. **Fifty mutations, fifty caught.** A mutation the claim
+then required to fail. **Fifty-one mutations, fifty-one caught.** A mutation the claim
 survives is printed as `SURVIVED`, and that is a defect in the claim.
 
 Writing it down as a script immediately paid for itself. The first run reported **ten
@@ -116,11 +116,12 @@ ones that can:
 
 ## Claims about the documents themselves
 
-Three assertions police the prose rather than the hardware, and both belong to this file:
+Four assertions police the prose rather than the hardware, and both belong to this file:
 
 - `claims-and-docs-do-not-drift`
 - `documents-invent-no-designators`
 - `documents-have-no-dangling-links`
+- `harness-counts-are-not-stale`
 
 The second sweeps every netlist-backed document for `Z`/`R`/`C`/`CR`/`SW`/`J`/`CN`/`K`/`TP`/`RP`
 references and requires each to name a real part on a board that document is about. It exists

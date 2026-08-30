@@ -358,10 +358,18 @@ def _(ctx):
     p.write_text(p.read_text().replace("Rev E, ", ""))
 
 
+@mutation("harness-counts-are-not-stale", "let the README's mutation count go stale")
+def _(ctx):
+    p = ctx.HERE_README
+    ctx._docs.setdefault(p, p.read_bytes())
+    p.write_text(p.read_text().replace("Fifty-one mutations", "Twelve mutations"))
+
+
 class MutCtx(runner.Ctx):
     """A Ctx whose data can be corrupted, and restored between mutations."""
 
     RESEARCH = HERE.parent
+    HERE_README = HERE / "README.md"
 
     def __init__(self, root):
         super().__init__(root)

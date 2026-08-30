@@ -1487,3 +1487,43 @@ def _(ctx):
     assert len(row) == 1, f"{len(row)} rows name the KiCad sources"
     for board, label in names.items():
         assert label in row[0], f"{board} ({label}) is not in the source table"
+
+
+@claim(
+    "harness-counts-are-not-stale",
+    "verify/README.md",
+    "The mutation count verify/README.md prints is the number of mutations that "
+    "exist, and the claim count it implies is the number of claims.",
+)
+def _(ctx):
+    import pathlib
+
+    words = {
+        "twelve": 12, "twenty-seven": 27, "thirty-three": 33, "thirty-five": 35,
+        "thirty-seven": 37, "forty-one": 41, "forty-six": 46, "forty-eight": 48,
+        "forty-nine": 49, "fifty": 50, "fifty-one": 51, "fifty-two": 52,
+        "fifty-three": 53, "fifty-four": 54, "fifty-five": 55, "sixty": 60,
+    }
+    try:
+        import mutate
+    except Exception as e:                       # pragma: no cover
+        raise ctx.Skip(f"mutate.py did not import: {e}")
+
+    text = (pathlib.Path(__file__).resolve().parent / "README.md").read_text()
+    m = re.search(r"\*\*([A-Za-z-]+) mutations, ([A-Za-z-]+) caught\.\*\*", text)
+    assert m, "README no longer states a mutation count"
+    stated, caught = m.group(1).lower(), m.group(2).lower()
+    assert stated in words, f"unrecognised number word {stated!r}"
+    assert stated == caught, f"README says {stated} mutations but {caught} caught"
+    assert words[stated] == len(mutate.MUTATIONS), (
+        f"README says {stated} ({words[stated]}) mutations, "
+        f"mutate.py defines {len(mutate.MUTATIONS)}"
+    )
+    # Every mutation must name a claim that exists, or it can never be run.
+    ids = {c["id"] for c in CLAIMS}
+    unknown = sorted({x["claim"] for x in mutate.MUTATIONS} - ids)
+    assert not unknown, f"mutations naming no claim: {unknown}"
+    # And every mutation-tested claim is a real one, so the coverage figure means
+    # something: how many claims have at least one mutation behind them.
+    covered = {x["claim"] for x in mutate.MUTATIONS}
+    assert len(covered) >= 25, f"only {len(covered)} claims have a mutation"

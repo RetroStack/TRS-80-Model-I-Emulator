@@ -1549,7 +1549,14 @@ impl eframe::App for App {
         let typing_into_widget = ctx.wants_keyboard_input();
 
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
-            ui.horizontal(|ui| {
+            // Wrapped, not a single row. The bar has always been wider than the window
+            // it defaults to, and a plain `horizontal` clips whatever runs past the
+            // right edge — silently, with no scrollbar and no hint that anything is
+            // there. Which end fell off was pure luck of ordering: promoting the two
+            // time readouts to the speed group pushed Reset and Power over the edge,
+            // and a button you cannot reach is worse than a reading you cannot see.
+            // Wrapping puts the overflow on a second row instead of into the void.
+            ui.horizontal_wrapped(|ui| {
                 // What a drop would do, while the file is still over the window.
                 let hovering: Vec<String> = ctx.input(|i| {
                     i.raw
@@ -1659,6 +1666,22 @@ impl eframe::App for App {
                 if ui.small_button("Max").clicked() {
                     self.session.set_speed(Speed::Unthrottled);
                 }
+                // What the setting beside them actually produces: the rate the machine
+                // is managing, and the clock that rate drives. They were at the far end
+                // of the bar among the machine's state, so checking whether 5x was
+                // really being reached meant reading one end against the other.
+                //
+                // Both are padded for the same reason the setting is, and more urgently:
+                // the emulated clock reprints ten times a second and grows a column at
+                // every power of ten, so unpadded it shoved everything to its right a
+                // few pixels sideways, continuously, for as long as the window was open.
+                // The number is right-aligned so the decimal point holds still and only
+                // the space in front of it shrinks.
+                ui.separator();
+                ui.monospace(format!("{:>5.2} MHz", view.measured_mhz))
+                    .on_hover_text("what the machine is really managing, against the setting beside it");
+                ui.monospace(format!("{:>7.1}s emulated", view.millis / 1000.0))
+                    .on_hover_text("time as the machine experiences it, which runs at the speed on the left rather than at the clock on the wall");
                 // Three groups, not one run of six. Speed changes how fast the machine
                 // you have runs; Pause stops it; Reset and Power throw away what is in
                 // it. Pause sat directly against Reset, which is a bad place for the
@@ -1689,10 +1712,6 @@ impl eframe::App for App {
                 {
                     self.session.reset(true);
                 }
-                ui.separator();
-                ui.monospace(format!("{:.2} MHz", view.measured_mhz));
-                ui.separator();
-                ui.monospace(format!("{:.1}s emulated", view.millis / 1000.0));
                 ui.separator();
                 ui.monospace(format!("PC {:04X}", view.pc));
                 // Without this a halted machine is indistinguishable from a running

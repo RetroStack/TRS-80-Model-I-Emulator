@@ -5,7 +5,7 @@
 //! rolling capture of the machine's own output that both the recorder and the audio
 //! summary read from.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use trs80_core::cassette::CasEvent;
 use trs80_core::{Machine, TapeImage};
 use trs80_tape::{cas, cpt, wav, Geometry, Pulses};
@@ -88,8 +88,18 @@ impl From<std::io::Error> for TapeError {
 /// What is loaded in one deck.
 #[derive(Clone, Debug, Default)]
 pub struct DeckState {
+    /// The file it came from, so it can be put back after the machine is rebuilt.
+    /// `DriveState` has carried one since it was written; this did not, which is why
+    /// restarting the window silently emptied both decks.
+    pub path: Option<PathBuf>,
     pub label: String,
     pub write_protect: bool,
+}
+
+impl DeckState {
+    pub fn loaded(&self) -> bool {
+        self.path.is_some() || !self.label.is_empty()
+    }
 }
 
 /// Decks, the capture buffer, and the record arm.
@@ -125,6 +135,7 @@ impl TapeHost {
         let image = Self::read(path)?;
         m.insert_tape(deck, std::sync::Arc::new(image));
         if let Some(d) = self.decks.get_mut(deck) {
+            d.path = Some(path.to_path_buf());
             d.label = path
                 .file_name()
                 .and_then(|n| n.to_str())

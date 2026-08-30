@@ -14,11 +14,13 @@ use egui::{Color32, ColorImage, TextureHandle, TextureOptions};
 use keymap::KeyMode;
 use trs80_core::video::{Bitmap, SCREEN_H, SCREEN_W};
 use trs80_core::{
-    CellRect, CharGen, CharSet, Dos, InputKind, InputSource, Key, MachineConfig, RomSet, Roms,
-    TypingTiming,
+    CellRect, CharGen, CharSet, Dos, InputKind, InputSource, Key, Machine, MachineConfig, RomSet,
+    Roms, TypingTiming,
 };
 
 /// The eight-option replacement ROM, so the picker needs no files.
+use settings::restart::RestartPlan;
+use std::path::PathBuf;
 use trs80_host::{MachineView, Session, Speed};
 
 /// The horizontal squeeze of a real Model I dot.
@@ -99,8 +101,18 @@ fn shade(bmp: &Bitmap, fg: Color32, scanlines: bool) -> Vec<Color32> {
     pixels
 }
 
+/// Something a panel asked for, carried out after the frame has drawn.
+///
+/// A panel is inside a paint closure and has the `Ui` borrowed; doing the work there is
+/// how the restart ended up three `match`es deep inside `show_ui`. Panels set this and
+/// `update` drains it.
+pub(crate) enum Request {
+    Restart { flush: bool },
+}
+
 pub struct App {
     session: Session,
+    request: Option<Request>,
     chargen: CharGen,
     /// The images this window was started with, so "restart machine" rebuilds the
     /// machine it was actually asked for rather than the built-in set.
@@ -174,6 +186,7 @@ impl App {
             session,
             texture: None,
             drawn: None,
+            request: None,
             key_mode: KeyMode::default(),
             pending,
             pending_rom: None,
@@ -545,6 +558,118 @@ impl App {
             roms = roms.with_alt_charset(alt);
         }
         Ok(roms)
+    }
+
+    /// What the panel asked for, carried out after every panel has drawn.
+    ///
+    /// A restart used to run inside the paint closure, three `match`es deep, which is why
+    /// its failure paths were easy to get wrong and why it could not be given a
+    /// confirmation step without tangling the two. The panel now only ever *sets* this.
+    pub(crate) fn take_request(&mut self) {
+        let Some(request) = self.request.take() else {
+            return;
+        };
+        match request {
+            Request::Restart { flush } => self.apply_pending(flush),
+        }
+    }
+
+    /// Rebuild the machine, and put back what was in it.
+    ///
+    /// The media lives on the machine, so swapping it empties every drive and deck. The
+    /// paths survive on the host side, so most of it can go back — `RestartPlan` works
+    /// out which, before anything is torn down.
+    fn apply_pending(&mut self, flush: bool) {
+        let roms = match self.rebuild_roms() {
+            Ok(r) => r,
+            Err(e) => return self.fail(e),
+        };
+        if let Err(e) = self.pending.validate() {
+            return self.fail(e.to_string());
+        }
+        let plan = self.restart_plan();
+
+        if flush {
+            // `flush_all` reports per drive rather than failing as a whole, because one
+            // unwritable image should not stop the other three from being saved. But a
+            // restart discards whatever did not get written, so any failure here stops
+            // the restart rather than being reported after the disk is gone.
+            let failed: Vec<String> = self.session.with(|ctx| {
+                ctx.disk
+                    .flush_all(&ctx.machine)
+                    .into_iter()
+                    .filter_map(|(n, r)| r.err().map(|e| format!("drive {n}: {e}")))
+                    .collect()
+            });
+            if !failed.is_empty() {
+                return self.fail(format!("nothing was restarted — {}", failed.join("; ")));
+            }
+        }
+
+        // Read the images *before* the swap. `session.with` runs on the machine thread,
+        // and re-reading four floppies inside it would stop emulation for the length of
+        // four file reads.
+        let disks: Vec<(usize, PathBuf)> = plan.remount_disks.clone();
+        let tapes: Vec<(usize, PathBuf)> = plan.remount_tapes.clone();
+
+        let cfg = self.pending.clone();
+        self.roms = roms.clone();
+        self.chargen = CharGen::new(&roms).expect("character ROM is 1024 bytes");
+
+        // One closure, because the ROM probes the controller for a boot sector about
+        // 151,000 T-states in and an unthrottled machine is past that in well under a
+        // millisecond. A second mailbox turn to put the disks back would be too late.
+        let outcome = self.session.with(move |ctx| {
+            let m = Machine::new(cfg, roms).map_err(|e| e.to_string())?;
+            ctx.machine = m;
+            let mut back = 0;
+            for (n, path) in &disks {
+                if ctx.disk.insert(&mut ctx.machine, *n, path).is_ok() {
+                    back += 1;
+                }
+            }
+            for (n, path) in &tapes {
+                if ctx.tape.insert(&mut ctx.machine, *n, path).is_ok() {
+                    back += 1;
+                }
+            }
+            Ok::<usize, String>(back)
+        });
+        self.drawn = None;
+
+        match outcome {
+            Ok(0) => self.say("machine restarted"),
+            Ok(n) => self.say(format!("machine restarted, {n} back in place")),
+            Err(e) => self.fail(e),
+        }
+    }
+
+    /// What a restart would do to whatever is loaded.
+    pub(crate) fn restart_plan(&self) -> RestartPlan {
+        let (drives, dirty, decks, recording, serial) = self.session.with(|ctx| {
+            let view = trs80_host::disk_view(ctx);
+            let mut dirty = [false; 4];
+            for (i, slot) in view.drives.iter().enumerate() {
+                dirty[i] = slot.as_ref().is_some_and(|s| s.dirty);
+            }
+            (
+                ctx.disk.drives.clone(),
+                dirty,
+                ctx.tape.decks.clone(),
+                ctx.tape.recording,
+                !matches!(ctx.serial.endpoint, trs80_host::serial::Endpoint::None),
+            )
+        });
+        RestartPlan::of(
+            &drives,
+            &dirty,
+            &decks,
+            recording,
+            &self.pending,
+            0,
+            self.pending != self.session.view().config,
+            serial,
+        )
     }
 
     /// Put a disk in a drive and say so.
@@ -933,6 +1058,10 @@ impl eframe::App for App {
         if self.show_debugger {
             self.debugger_window(ctx, &view);
         }
+
+        // After every panel has drawn, so the work is not done with a `Ui` borrowed and
+        // three closures deep. A panel only ever sets the request.
+        self.take_request();
 
         // The machine runs on its own thread, so the window only has to keep up with
         // the eye rather than with the emulation.

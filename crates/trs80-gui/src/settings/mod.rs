@@ -7,12 +7,13 @@
 //! code that draws it.
 
 pub mod model;
+pub mod restart;
 
 use crate::keymap::KeyMode;
-use crate::{App, WARN};
+use crate::{App, Request, WARN};
 use eframe::egui;
 use egui::Color32;
-use trs80_core::{CharGen, CharSet, Doubler, Machine, RamSize, RomSet};
+use trs80_core::{CharSet, Doubler, RamSize, RomSet};
 use trs80_host::{MachineView, Speed};
 
 impl App {
@@ -126,77 +127,53 @@ impl App {
         {
             ui.colored_label(WARN, "changed — not applied until the machine restarts");
         }
-        // A restart replaces the machine wholesale, so every disk and tape comes out and
-        // anything written to a disk and not yet flushed is gone — `DiskHost` keeps the
-        // path but `disk_view` gates each slot on the drive still holding the image, so
-        // the write-back can no longer find it. The "modified" badge warning about
-        // exactly that disappears with the drive row.
-        let dirty: Vec<usize> = {
-            let d = self.session.with(|ctx| trs80_host::disk_view(ctx));
-            (0..4)
-                .filter(|i| d.drives[*i].as_ref().is_some_and(|s| s.dirty))
-                .collect()
-        };
-        let restart = if self.confirm_restart {
-            let list: Vec<String> = dirty.iter().map(|d| d.to_string()).collect();
-            ui.colored_label(
-                WARN,
-                format!(
-                    "Drive {} {} unwritten changes. Restarting discards them.",
-                    list.join(", "),
-                    if dirty.len() == 1 { "has" } else { "have" }
-                ),
-            );
-            let mut go = false;
+        // A restart replaces the machine wholesale, so every disk and tape comes out.
+        // Most of it can go back — `RestartPlan` works out which, before anything is torn
+        // down — and what cannot is named here rather than discovered afterwards.
+        let plan = self.restart_plan();
+        if self.confirm_restart {
+            if let Some(warning) = plan.warning() {
+                ui.colored_label(WARN, warning);
+            }
+            for lost in &plan.lost {
+                ui.small(lost.describe());
+            }
             ui.horizontal(|ui| {
+                // `flush_all` exists and nothing in this window called it: the only way
+                // to write a disk back was to eject it, which a restart does not do.
+                if !plan.dirty.is_empty() && ui.button("Write disks back, then restart").clicked() {
+                    self.request = Some(Request::Restart { flush: true });
+                    self.confirm_restart = false;
+                }
                 if ui.button("Discard and restart").clicked() {
-                    go = true;
+                    self.request = Some(Request::Restart { flush: false });
+                    self.confirm_restart = false;
                 }
                 if ui.button("Cancel").clicked() {
                     self.confirm_restart = false;
                 }
             });
-            if go {
-                self.confirm_restart = false;
-            }
-            go
         } else if ui.button("Restart machine").clicked() {
-            if dirty.is_empty() {
-                true
-            } else {
+            if plan.needs_confirmation() {
                 self.confirm_restart = true;
-                false
+            } else {
+                self.request = Some(Request::Restart { flush: false });
             }
-        } else {
-            false
-        };
-        if restart {
-            match self.rebuild_roms() {
-                Ok(roms) => match self.pending.validate() {
-                    Ok(()) => {
-                        let cfg = self.pending.clone();
-                        self.roms = roms.clone();
-                        self.chargen = CharGen::new(&roms).expect("character ROM is 1024 bytes");
-                        // The build can still fail here, and swallowing it left the user
-                        // told the machine had restarted while it went on running the
-                        // old configuration — which then contradicts the panel above.
-                        let built = self.session.with(move |ctx| match Machine::new(cfg, roms) {
-                            Ok(m) => {
-                                ctx.machine = m;
-                                Ok(())
-                            }
-                            Err(e) => Err(e.to_string()),
-                        });
-                        self.drawn = None;
-                        match built {
-                            Ok(()) => self.say("machine restarted"),
-                            Err(e) => self.fail(e),
-                        }
-                    }
-                    Err(e) => self.fail(e.to_string()),
-                },
-                Err(e) => self.fail(e),
-            }
+        }
+        if plan.checkpoints_invalidated > 0 {
+            ui.small(format!(
+                "{} saved state{} will no longer restore: a snapshot carries a \
+                 fingerprint of the machine it was taken on.",
+                plan.checkpoints_invalidated,
+                if plan.checkpoints_invalidated == 1 {
+                    ""
+                } else {
+                    "s"
+                }
+            ));
+        }
+        if plan.serial_orphaned {
+            ui.small("the serial endpoint stays connected to a machine with no RS-232 card");
         }
 
         ui.separator();

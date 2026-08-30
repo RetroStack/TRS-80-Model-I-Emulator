@@ -101,3 +101,17 @@ business.
 5. **The Model I serial port cannot report itself in the `37E0` interrupt buffers.** `/INT` is
    on `J10`, so a card can pull the line, but sheet 1 of the Expansion Interface buffers only
    the timer and the floppy onto `D7`/`D6` — which is why Model I serial software polls.
+
+## How the claims here are checked
+
+This board has no KiCad source, so its connectivity cannot be re-derived. What *can* be checked
+is that the values stated here are the values the emulator uses, and that is asserted:
+
+```sh
+python3 research/verify/run.py
+```
+
+- `rs232-ports-and-bits-match-the-code`
+
+Everything else here is a reading of a scan with no extractable text — a single, unverifiable
+source, as [`sources.md`](sources.md) ranks it.

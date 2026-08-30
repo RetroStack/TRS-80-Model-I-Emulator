@@ -120,3 +120,17 @@ the real disk does.
 3. **`/SYSRES` returns the board to the 1771 and single density.**
 4. Everything on the Expansion Interface's floppy sheet is unaffected: the doubler sits in the
    1771's socket and inherits the drive-select latch, the one-shot and `READY`.
+
+## How the claims here are checked
+
+This board has no KiCad source, so its connectivity cannot be re-derived. What *can* be checked
+is that the values stated here are the values the emulator uses, and that is asserted:
+
+```sh
+python3 research/verify/run.py
+```
+
+- `doubler-values-match-the-code`
+
+Everything else here is a reading of a scan with no extractable text — a single, unverifiable
+source, as [`sources.md`](sources.md) ranks it.

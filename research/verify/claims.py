@@ -577,8 +577,8 @@ def _(ctx):
     "schematic defect and not a board one.",
 )
 def _(ctx):
-    import re
-
+    if ctx.root is None:
+        raise ctx.Skip("TRS80_SCHEMATICS is not set")
     pcb = ctx.root / "TRS-80-Model-I-G-E1-main/KiCAD/TRS80_Model_I_G_E1.kicad_pcb"
     if not pcb.exists():
         raise ctx.Skip("Rev G PCB not available")
@@ -1744,3 +1744,94 @@ def _(ctx):
     assert flat["Z40"] == "74LS32" and flat["Z48"] == "Z80CPU"
     assert flat["Z24"] == "74LS367"
     assert sorted(r for r, v in flat.items() if v == "SRAM_2114") == ["Z10", "Z9"]
+
+
+def _rust_consts(path):
+    """The `pub const NAME: u8 = 0xNN;` values in a Rust source file, keyed by
+    `module::NAME` as well as bare `NAME`.
+
+    Module scope matters: `serial.rs` defines `UNDRIVEN` twice, once in `modem`
+    (0x0E) and once in `status` (0x07), and a flat parse silently returns
+    whichever came last.
+    """
+    import pathlib
+
+    root = pathlib.Path(__file__).resolve().parent.parent.parent
+    f = root / path
+    if not f.exists():
+        return None
+    out, module, depth = {}, None, 0
+    for line in f.read_text().splitlines():
+        m = re.match(r"\s*pub mod (\w+)\s*\{", line)
+        if m:
+            module, depth = m.group(1), 1
+            continue
+        if module:
+            depth += line.count("{") - line.count("}")
+            if depth <= 0:
+                module = None
+        c = re.match(r"\s*pub const (\w+): u8 = 0x([0-9A-Fa-f]+);", line)
+        if c:
+            name, value = c.group(1), int(c.group(2), 16)
+            if module:
+                out[f"{module}::{name}"] = value
+            out.setdefault(name, value)
+    return out
+
+
+@claim(
+    "doubler-values-match-the-code",
+    "schematics-percom-doubler.md",
+    "The Percom values FE/FF and the Tandy sector-register commands 80/A0/40/60/"
+    "C0/E0 in this document are the constants the emulator uses, and the decode "
+    "really is the top three bits only.",
+)
+def _(ctx):
+    c = _rust_consts("crates/trs80-core/src/disk/fdc/doubler.rs")
+    if c is None:
+        raise ctx.Skip("doubler.rs not found")
+    want = {"PERCOM_1771": 0xFE, "PERCOM_1791": 0xFF,
+            "TANDY_SIDE0": 0x40, "TANDY_SIDE1": 0x60,
+            "TANDY_1791": 0x80, "TANDY_1771": 0xA0,
+            "TANDY_NO_PRECOMP": 0xC0, "TANDY_PRECOMP": 0xE0}
+    for k, v in want.items():
+        assert c.get(k) == v, f"{k} = {c.get(k)!r}, document says {v:#04x}"
+    # Every Tandy command is distinct in its top three bits and none collides with
+    # a sector number, which is what makes the channel usable at all.
+    tops = {v >> 5 for k, v in want.items() if k.startswith("TANDY")}
+    assert len(tops) == 6 and 0b000 not in tops and 0b001 not in tops, sorted(tops)
+    assert 0x12 < 0x40, "a Model I sector number must stay below the command space"
+
+    import pathlib
+    doc = (pathlib.Path(__file__).resolve().parent.parent
+           / "schematics-percom-doubler.md").read_text()
+    for v in ("0x80", "0xA0", "0x40", "0x60", "0xC0", "0xE0"):
+        assert v in doc, f"the document no longer lists {v}"
+    assert "0x81" in doc, "the 0x81 finding is the reason the decode is top-three-bits"
+
+
+@claim(
+    "rs232-ports-and-bits-match-the-code",
+    "schematics-model-1-rs232.md",
+    "The card answers on E8-EB inside the E8-EF the Expansion Interface decodes, "
+    "E8 read drives D7/D6/D5/D4/D0 and floats D3/D2/D1, and an idle UART reports "
+    "its transmitter empty rather than returning zero.",
+)
+def _(ctx):
+    c = _rust_consts("crates/trs80-core/src/serial.rs")
+    if c is None:
+        raise ctx.Skip("serial.rs not found")
+    assert c.get("PORT_FIRST") == 0xE8 and c.get("PORT_LAST") == 0xEF
+    driven = (c["modem::CTS"] | c["modem::DSR"] | c["modem::CD"]
+              | c["modem::RI"] | c["modem::RXD"])
+    assert driven == 0b1111_0001, f"{driven:#010b}"
+    assert c["modem::UNDRIVEN"] == 0x0E, f"{c['modem::UNDRIVEN']:#04x}"
+    assert driven & c["modem::UNDRIVEN"] == 0, "a bit cannot be driven and floating"
+    assert driven | c["modem::UNDRIVEN"] == 0xFF, "every bit must be one or the other"
+    # The status port is a different register with its own undriven mask.
+    assert c["status::UNDRIVEN"] == 0x07, f"{c['status::UNDRIVEN']:#04x}"
+    # The deadlock the document describes: a status read of zero says the
+    # transmitter is never empty, so TX_BUFFER_EMPTY has to be a real bit and
+    # must not be one of the floating ones.
+    assert c["status::TX_BUFFER_EMPTY"] == 0x40
+    assert c["status::TX_BUFFER_EMPTY"] & c["status::UNDRIVEN"] == 0

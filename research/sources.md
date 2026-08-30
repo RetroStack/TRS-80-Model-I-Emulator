@@ -60,6 +60,27 @@ A caution that came out of doing this: **all four US main-board sources short `D
 which their own PCBs, the 1978 manual, the ROM and the keyboard adapter all contradict. A
 machine-readable source is not an infallible one; it is one whose errors can be found.
 
+### Comparing two boards is harder than it looks
+
+A netlist makes "what is this pin connected to" exact. It does **not** make "what is different
+between these two boards" exact, and this document's own first attempt at that got it wrong
+twice. Three methods, three answers, all defensible and all misleading:
+
+- **Compare each part's `Value`.** Blind to any part with no value. `Z3` is a 14-pin strapping
+  block on Rev A and a 16-pin one on Rev D/E/G, and its `Value` is `~` on both — so this method
+  reports them identical.
+- **Compare each pin's net *name*.** Counts a rename as a change. When one `/ROM` select becomes
+  `/ROMA` and `/ROMB`, this reports both ROM sockets as changed, when in fact 23 of their 24
+  pins are wired identically and the change is in the decode that feeds them.
+- **Compare net *membership*, ignoring names.** One extra pin on `+5V` makes the entire power
+  net differ, which drags in every component connected to it — 176 references on a board with
+  230.
+
+The rule this leaves: **never claim "X is the only difference" from a comparison that could not
+have found the others**, and prefer describing what changed to counting it. A count needs a
+definition of "different" stated alongside it, and usually the definition is the interesting
+part.
+
 ### TRS-80 Technical Manual (1978, Radio Shack)
 
 *"For Radio Shack Service Centers"*, 42 pages: an introduction, a memory map, a full theory of

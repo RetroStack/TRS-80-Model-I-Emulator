@@ -23,11 +23,23 @@ component for component, net for net and pin for pin gives **no differences at a
 **Any statement about Rev D holds for Rev E verbatim**, and this folder treats them as one
 board.
 
-### The component complement barely changes at all
+### A note on counting differences
 
-Comparing every reference designator across Rev A, Rev D and Rev G, **exactly two parts
-differ** — the two ROM sockets. Everything else, all ~220 references, is the same part in the
-same position on all three boards.
+An earlier version of this document claimed "exactly two parts differ — the two ROM sockets".
+That was wrong twice over, and how it was wrong is worth recording, because the same trap is
+waiting for anyone comparing these boards.
+
+Three comparisons, three different answers:
+
+| method | says | why it is wrong |
+|---|---|---|
+| compare each part's `Value` | 2 differ | blind to a part with no value — `Z3` is a **14-pin** block on Rev A and a **16-pin** block on the others, and its `Value` is `~` on both |
+| compare each pin's net **name** | 34 differ | counts a rename as a change; `/ROM` becoming `/ROMA` is one signal split in two, not 24 pins moving |
+| compare net **membership**, names ignored | 176 refs "touched" | one extra pin on `+5V` makes the whole power net differ, dragging in everything connected to it |
+
+So this document does not give a count. **"How many parts differ" is not a well-posed question**
+until you say what counts as a difference, and every answer above is defensible under some
+definition and misleading under the others. What follows describes what changed instead.
 
 ### What is identical across A, D, E and G
 
@@ -48,32 +60,45 @@ This is the important half, because it is what lets the rest of the documentatio
 
 | # | Difference | A | D / E | G | evidence |
 |---|---|---|---|---|---|
-| 1 | `Z33` ROM socket | `2332` 4K | `2332` 4K | **`2364` 8K** | netlist |
-| 2 | `Z34` ROM socket | `2332_20L_21H` | `2332_20L_21H` | **`2332_20L_21L`** | netlist |
-| 3 | `MUX` buffer tri-states on `/TEST` | **no** | yes | yes | `Z72` pin 1 |
-| 4 | Card-edge `J4` pin 39 | `+5V` | `+5V` | **`GND`** | netlist |
-| 5 | RAM strapping options at `Z71` | 4K / 16K | 4K / 8K / 16K | 4K / 8K / 16K | sheet annotation |
+| 1 | The ROM select | one `/ROM` net | one `/ROM` net | **`/ROMA` + `/ROMB`** | netlist |
+| 2 | `Z3` strapping block | **14-pin** | 16-pin | 16-pin, all used | netlist |
+| 3 | `Z71` strapping block | **14-pin** | 16-pin | 16-pin | netlist |
+| 4 | `MUX` buffer tri-states on `/TEST` | **no** | yes | yes | `Z72` pin 1 |
+| 5 | Card-edge `J4` pin 39 | `+5V` | `+5V` | **`GND`** | netlist |
 | 6 | Cassette clamp `CR9`/`CR10` | absent | present | present | sheet 10 |
 
-**(1) and (2) are the same change, and it is the one that matters.** The two ROM positions go
-from a pair of 4K devices to an 8K plus a 4K, and the netlist shows exactly how:
+### The ROM sockets themselves do not change
 
-| `Z33` pin | Rev A / D | Rev G |
+This is worth stating plainly because it is easy to get wrong. `Z33` and `Z34` are 24-pin
+sockets wired **identically on all three boards on 23 of their 24 pins** — same `A0`–`A11` on
+the same pins, same `ROMD0`–`ROMD7`, same `A12` on pin 21, same power and ground.
+
+Only **pin 20** differs, and only in which net reaches it:
+
+| | Rev A / D / E | Rev G |
 |---|---|---|
-| 20 | `/CE1` ← `/ROM` | **`/OE`** ← `/ROMA` |
-| 21 | `/CE2` ← `A12` | **`A12`** |
+| `Z33` pin 20 | `/ROM` | `/ROMA` |
+| `Z34` pin 20 | `/ROM` | `/ROMB` |
 
-On Rev A, `A12` is a *chip select* choosing between two 4K parts. On Rev G it is an *address
-line* reaching into one 8K part, and the single `/ROM` select splits into `/ROMA` and `/ROMB`.
-Software cannot tell: `0000`–`2FFF` is 12K of ROM either way. But any claim about *where the
-ROM physically lives* has to name the revision, and on Rev A/D/E a Level II machine gets its
-upper ROM from a piggyback board rather than from these sockets at all.
+On Rev A and D **one select feeds both sockets**, and the two devices are told apart by
+`A12` on pin 21 — because the two 2332s are mask-programmed with *opposite chip-select
+polarity*. The part names record it: `2332_20L_21L` in `Z33`, `2332_20L_21`**`H`** in `Z34`.
+Pin 20 active low on both, pin 21 active low on one and active high on the other. So `A12`
+low selects the lower ROM and `A12` high selects the upper, from a single wire.
 
-**(3)** `Z72` pin 1 — the output enable of the `ZMUX`→`MUX` buffer — is hard-wired to `GND` on
+On Rev G that trick is not available, because `Z33` becomes a **2364** — an 8K device for
+which `A12` is a real address input rather than a chip select. The decode therefore has to
+supply two separate selects, and `/ROM` splits into `/ROMA` and `/ROMB`.
+
+Software cannot tell the difference: `0000`–`2FFF` is 12K of ROM either way. And note that the
+change lives in the **decode**, not in the sockets — which is why `Z3`, `Z21`, `Z73` and `Z74`
+are the references that actually move.
+
+**(4)** `Z72` pin 1 — the output enable of the `ZMUX`→`MUX` buffer — is hard-wired to `GND` on
 Rev A, so that buffer keeps driving during `/TEST`; from Rev D onward it joins the common
 enable spine. Visible only to a device taking over the bus, never to Z80 code.
 
-**(4)** is a real electrical difference at the Expansion Interface connector.
+**(5)** is a real electrical difference at the Expansion Interface connector.
 
 ### Two things that are not jumpers, and one claim that was wrong
 
@@ -202,8 +227,9 @@ and joins the ROM/RAM data bus instead, reaching the CPU through a 74LS367.
 
 1. **Rev D and Rev E need one description, not two**, and neither do Jap20 and Jap50 — both
    pairs are electrically identical.
-2. **Only two components change across the whole US family**, and they are the two ROM
-   sockets.
+2. **The ROM sockets are wired identically on every US board** except for pin 20's select. What
+   changes between revisions is the address decode — `Z3`, `Z21`, `Z73`, `Z74` — and it changes
+   at both steps, A→D and D→G.
 3. **Port `FF` is revision-invariant** across A, D, E and G, so the most consequential
    software-visible fact about the machine can be stated without qualification.
 4. **The seven-bit video RAM is a US-only feature.** The Japanese boards store eight bits.

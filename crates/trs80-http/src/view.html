@@ -11,16 +11,41 @@
     font: 13px ui-monospace, SFMono-Regular, Menlo, monospace;
   }
   main { display: grid; gap: 12px; justify-items: center; }
+  #frame { position: relative; border-radius: 8px; }
+  /* `outline`, never `box-shadow`: the screen spends its shadow on the CRT glow
+     below, and a focus rule setting `box-shadow` would replace it rather than add
+     to it. An outline also follows the border radius and costs no layout. */
+  #frame:focus-within { outline: 2px solid #6f9a6f; outline-offset: 5px }
   /* The active raster is very nearly square and each dot is about half as wide as
      it is tall, so the 384x192 image is drawn into a square box. */
   #screen {
+    display: block;
     width: min(90vw, 76vh); aspect-ratio: 1 / 1;
     background: #000; border-radius: 6px;
     image-rendering: pixelated;
     box-shadow: 0 0 60px #1a2a1a inset, 0 4px 30px #0006;
   }
+  /* The real keyboard. It covers the screen so that a click — or a tap, which is
+     the whole point on a phone — lands on an editable element and opens the soft
+     keyboard. Transparent rather than hidden: `display:none` and `visibility:hidden`
+     cannot hold focus, and a screen reader should still find it. */
+  #kbd {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    margin: 0; padding: 0; border: 0; resize: none; outline: none;
+    background: transparent; color: transparent; caret-color: transparent;
+    font: inherit; cursor: default; opacity: 0;
+  }
+  #keys { display: flex; gap: 8px }
+  #keys button {
+    font: inherit; letter-spacing: .1em; color: #9aa094;
+    background: #16180f; border: 1px solid #2a2e22; border-radius: 5px;
+    padding: 5px 14px; cursor: pointer;
+  }
+  #keys button:hover { background: #1e2115 }
   footer { display: grid; gap: 6px; justify-items: center; letter-spacing: .04em }
-  /* Announced but not drawn: see the two-element status below. */
+  #pill { color: #6f9a6f }
+  #note { color: #b0a06a; min-height: 1em }
+  /* Announced but not drawn: see the two status regions below. */
   .sr-only {
     position: absolute; width: 1px; height: 1px; overflow: hidden;
     clip-path: inset(50%); white-space: nowrap;
@@ -33,19 +58,40 @@
   details dd { margin: 0 }
 </style>
 <main>
-  <img id="screen" alt="TRS-80 screen">
+  <div id="frame">
+    <img id="screen" alt="TRS-80 screen">
+    <textarea id="kbd" aria-label="TRS-80 keyboard" aria-describedby="help"
+      autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false"
+      wrap="off"></textarea>
+  </div>
+  <div id="keys">
+    <button type="button" id="break">BREAK</button>
+    <button type="button" id="clear">CLEAR</button>
+  </div>
   <footer>
     <span id="status" aria-hidden="true">connecting…</span>
+    <span id="pill" aria-hidden="true"></span>
+    <span id="note" aria-hidden="true"></span>
     <span id="live" class="sr-only" role="status"></span>
-    <details>
+    <span id="typing" class="sr-only" role="status"></span>
+    <details id="help">
       <summary>What am I looking at?</summary>
+      <p>
+        <b>Click or tap the screen to type.</b> Escape releases the keyboard again, and so
+        does Tab. Shift+Escape is BREAK, Home is CLEAR, and both are on the buttons above
+        for keyboards that have neither. Pasting works, one character at a time at the
+        speed the machine's own keyboard driver accepts. A Model I has no
+        <code>\ ] _ { } | ~</code> and no accented letters, so those are dropped and
+        counted rather than silently lost.
+      </p>
       <p>
         The line above is this emulator's own status header, rewritten to read. The raw
         form is in the tooltip, and is what <code>POST /tool</code> returns to a program.
       </p>
       <dl>
         <dt>t</dt><dd>emulated time since power-on. The machine is paced at 1x by
-          default, so this tracks the clock — but a tool call may fast-forward it.</dd>
+          default, so this tracks the clock — but each keystroke fast-forwards it about
+          a tenth of a second per character, which is how long the ROM needs to see one.</dd>
         <dt>v</dt><dd>a counter bumped whenever the screen changes. Pass it back as
           <code>since:</code> to read only what moved.</dd>
         <dt>cur</dt><dd>where the cursor is, column then row, counting from zero.</dd>
@@ -57,9 +103,27 @@
 </main>
 </html>
 <script>
+  const TOKEN = '{{TOKEN}}';
   const img = document.getElementById('screen');
+  const kbd = document.getElementById('kbd');
+  const frame = document.getElementById('frame');
   const status = document.getElementById('status');
+  const pill = document.getElementById('pill');
+  const note = document.getElementById('note');
   const live = document.getElementById('live');
+  const typing = document.getElementById('typing');
+
+  // One place that knows the route, the token and the shape of a call. No
+  // `Content-Type`: the server reads `Content-Length` and nothing else about the body,
+  // and the request already carries a non-safelisted header.
+  async function tool(body) {
+    const r = await fetch('/tool', {
+      method: 'POST',
+      headers: { 'X-TRS80-Token': TOKEN },
+      body: JSON.stringify(body)
+    });
+    return r.json();
+  }
 
   // Only on a change, so the live region stays quiet while the machine ticks.
   let connected = null;
@@ -97,24 +161,242 @@
     status.title = header;
   }
 
+  let noteTimer = 0;
+  function say(text) {
+    note.textContent = text;
+    typing.textContent = text;
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(() => { note.textContent = ''; }, 4000);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Sending keys
+  // ---------------------------------------------------------------------------
+
+  // Exactly the set `Key::from_ascii` maps, in crates/trs80-core/src/keyboard.rs.
+  // Anything else is discarded server-side with no error, so it is filtered here,
+  // where it can at least be counted. `\n` is ENTER, `\t` the right arrow, `\x08` the
+  // left, and `[` really is what the up-arrow key produces.
+  const TYPEABLE = new Set(
+    ('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789' +
+     ' @`:;,-./!"#$%&\'()*+<=>?[^\n\t\x08').split('')
+  );
+
+  const CHUNK = 64;
+  const MIN_GAP_MS = 50;
+  const queue = [];
+  let sending = false;
+  let lastSent = 0;
+
+  // Coalescing is not an optimisation. `trs80_key` lays a whole string out with the
+  // inter-key gap the ROM's debounce needs, whereas two back-to-back single-character
+  // calls leave only about a third of it between one release and the next press — and
+  // a release the driver never scans swallows the next press of the *same* key. That
+  // is the classic dropped second `P` of `PRINT`. Chunking at 64 keeps a long paste
+  // from becoming one enormous call, so the picture fills in as it types and BREAK can
+  // still cut it short.
+  function pushText(s) {
+    for (const ch of s) {
+      const tail = queue[queue.length - 1];
+      if (tail && tail.text !== undefined && tail.text.length < CHUNK) tail.text += ch;
+      else queue.push({ text: ch });
+    }
+  }
+
+  // Named keys travel alone: `text` and `keys` in one request are scheduled from the
+  // same cycle and would overlap in the machine.
+  function pushKey(name) {
+    queue.push({ keys: [name] });
+  }
+
+  function send(fn) {
+    fn();
+    bump();
+    pump();
+  }
+
+  async function pump() {
+    if (sending || !queue.length) return;
+    sending = true;
+    try {
+      while (queue.length) {
+        // One request in flight, and never two in the same breath: the server takes
+        // one lock for every route, so concurrent posts would arrive in whatever order
+        // they won it.
+        const wait = MIN_GAP_MS - (Date.now() - lastSent);
+        if (wait > 0) await new Promise(r => setTimeout(r, wait));
+        const item = queue.shift();
+        try {
+          // `settle:"none"` because the default waits for the machine to go quiet, for
+          // up to ten emulated seconds, holding the lock the screen is fetched through
+          // — type Enter on a `RUN` that never returns and the picture would freeze.
+          // The keystroke still lands: the call schedules it and runs past it in one
+          // turn before returning. `echo:"none"` because the poll shows the result.
+          const j = await tool({ tool: 'trs80_key', settle: 'none', echo: 'none', ...item });
+          if (j.error) say(j.error);
+          else if (j.header) show(j.header);
+          announce(!j.error, 'the emulator returned an error');
+        } catch (e) {
+          announce(false, 'disconnected from the emulator');
+        }
+        lastSent = Date.now();
+      }
+    } finally {
+      sending = false;
+    }
+  }
+
+  function type(s) {
+    s = s.replace(/\r\n?/g, '\n');
+    let kept = '';
+    let dropped = 0;
+    for (const ch of s) {
+      if (TYPEABLE.has(ch)) kept += ch;
+      else dropped++;
+    }
+    if (dropped) {
+      say(dropped + (dropped === 1 ? ' character has' : ' characters have') +
+          ' no key on a Model I and were left out');
+    }
+    if (kept) send(() => pushText(kept));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Taking keys
+  // ---------------------------------------------------------------------------
+
+  // The textarea holds a fixed run of spaces with the caret at the end, and every
+  // edit is cancelled, so its value never changes. That is deliberate: a phone's
+  // keyboard only emits `deleteContentBackward` when there is something behind the
+  // caret to delete, so an empty field would have no backspace at all.
+  const SEED = ' '.repeat(16);
+  function reseed() {
+    if (kbd.value !== SEED) kbd.value = SEED;
+    kbd.setSelectionRange(SEED.length, SEED.length);
+  }
+  reseed();
+  kbd.addEventListener('input', reseed);
+
+  // Composition (an IME, and a phone's word suggestions) does not arrive as cancelable
+  // edits, so it is let through and collected when it finishes.
+  let composing = false;
+  kbd.addEventListener('compositionstart', () => { composing = true; });
+  kbd.addEventListener('compositionend', e => {
+    composing = false;
+    reseed();
+    if (e.data) type(e.data);
+  });
+
+  // Everything with a character comes from here, and only from here — printable keys,
+  // Enter, Backspace and paste alike — so nothing can be sent twice. `keydown` below
+  // handles exactly the keys that produce no edit.
+  kbd.addEventListener('beforeinput', e => {
+    e.preventDefault();
+    if (composing) return;
+    switch (e.inputType) {
+      case 'insertText':
+        if (e.data) type(e.data);
+        break;
+      case 'insertFromPaste':
+      case 'insertFromPasteAsQuotation':
+      case 'insertFromDrop': {
+        const text = e.dataTransfer ? e.dataTransfer.getData('text/plain') : e.data;
+        if (text) type(text);
+        break;
+      }
+      case 'insertLineBreak':
+      case 'insertParagraph':
+        type('\n');
+        break;
+      case 'deleteContentBackward':
+        type('\x08');
+        break;
+    }
+  });
+
+  kbd.addEventListener('keydown', e => {
+    // Cmd-R, Ctrl-V, devtools, copy. `e.key` for Cmd+C is plain "c", so without this
+    // every shortcut would be typed into BASIC instead of doing its job.
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    // The Model I keyboard driver reports a held key exactly once — it XORs each row
+    // against the copy it saved last scan — so there is no auto-repeat to emulate.
+    if (e.repeat) return;
+
+    switch (e.key) {
+      // Three of the four arrows have characters of their own, which keeps them in
+      // order with the text around them in a single request. DOWN has none.
+      case 'ArrowUp': type('['); break;
+      case 'ArrowRight': type('\t'); break;
+      case 'ArrowLeft': type('\x08'); break;
+      case 'ArrowDown': send(() => pushKey('DOWN')); break;
+      case 'Home': send(() => pushKey('CLEAR')); break;
+      case 'Escape':
+        // The desktop window maps Escape to BREAK. A browser is not a window: Escape
+        // is how anyone expects to get out of something they clicked into, and a page
+        // that swallows it strands a keyboard user inside the screen. BREAK keeps
+        // Shift+Escape, the button, and Tab-then-Enter.
+        if (e.shiftKey) send(() => pushKey('BREAK'));
+        else kbd.blur();
+        break;
+      // Tab is deliberately not consumed, exactly as in the desktop keymap: it is the
+      // second way out, and the right arrow is already reachable.
+      default: return;
+    }
+    e.preventDefault();
+  });
+
+  // Clicks land on the textarea itself, since it covers the screen; this is for the
+  // frame's own few pixels of outline.
+  frame.addEventListener('mousedown', () => kbd.focus());
+
+  let captured = false;
+  function setCaptured(on) {
+    if (on === captured) return;
+    captured = on;
+    pill.textContent = on ? 'typing — Esc to release' : 'click the screen to type';
+    typing.textContent = on ? 'keyboard connected to the machine' : 'keyboard released';
+  }
+  kbd.addEventListener('focus', () => setCaptured(true));
+  kbd.addEventListener('blur', () => setCaptured(false));
+  setCaptured(false);
+  pill.textContent = 'click the screen to type';
+
+  for (const [id, name] of [['break', 'BREAK'], ['clear', 'CLEAR']]) {
+    const button = document.getElementById(id);
+    // Without this the click moves focus off the machine and typing stops, silently.
+    button.addEventListener('mousedown', e => e.preventDefault());
+    button.addEventListener('click', () => {
+      // BREAK is the stop button, so it drops whatever is still queued first —
+      // otherwise the rest of a long paste keeps typing after you asked it not to.
+      if (name === 'BREAK') queue.length = 0;
+      send(() => pushKey(name));
+      if (captured) kbd.focus();
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Showing the screen
+  // ---------------------------------------------------------------------------
+
   // A frame that fails to load leaves the previous one on screen, which is the most
   // misleading thing this page can do: a dead server looks like a machine sitting at
   // a prompt. Dim it so the picture itself says it is stale.
   img.addEventListener('error', () => { img.style.opacity = '.25'; });
   img.addEventListener('load', () => { img.style.opacity = '1'; });
 
+  // A keystroke is answered in about a millisecond; the wait is the poll. Ask more
+  // often for a second afterwards rather than firing an extra frame, which keeps the
+  // no-pile-up property below and bounds the extra PNG encodes.
+  let fastUntil = 0;
+  function bump() { fastUntil = Date.now() + 1000; }
+
   async function tick() {
     // Cache-bust so the browser re-fetches rather than showing a stale frame. The
     // token rides in the query because an <img> cannot send a header, and off-loopback
     // every route needs it.
-    img.src = '/screen.png?token={{TOKEN}}&t=' + Date.now();
+    img.src = '/screen.png?token=' + TOKEN + '&t=' + Date.now();
     try {
-      const r = await fetch('/tool', {
-        method: 'POST',
-        headers: { 'X-TRS80-Token': '{{TOKEN}}' },
-        body: JSON.stringify({ tool: 'trs80_state', what: ['cpu', 'config'] })
-      });
-      const j = await r.json();
+      const j = await tool({ tool: 'trs80_state', what: ['cpu', 'config'] });
       show(j.header ?? j.error ?? '');
       announce(!j.error, 'the emulator returned an error');
     } catch (e) {
@@ -131,7 +413,7 @@
   (async function loop() {
     for (;;) {
       await tick();
-      await new Promise(r => setTimeout(r, 200));
+      await new Promise(r => setTimeout(r, Date.now() < fastUntil ? 80 : 200));
     }
   })();
 </script>

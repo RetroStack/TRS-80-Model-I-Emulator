@@ -497,6 +497,91 @@ mod tests {
         session.shutdown();
     }
 
+    /// The page's own keystrokes reach the machine.
+    ///
+    /// The payload here is copied from `view.html`, not composed for the test: the page
+    /// is the only caller that sends `settle:"none"`, and it sends it because the
+    /// default waits for the machine to go quiet — up to ten emulated seconds — while
+    /// holding the one lock `/screen.png` is fetched through. What has to be pinned is
+    /// that the keystroke still lands *without* that wait, which it does because
+    /// `trs80_key` schedules the presses and runs past them in a single mailbox turn.
+    #[test]
+    fn keystrokes_from_the_page_reach_the_machine() {
+        let session = Session::spawn(
+            MachineConfig::base_16k(),
+            Roms::embedded(),
+            Speed::Unthrottled,
+        )
+        .unwrap();
+        let server = Server::new(session.clone(), &Roms::embedded()).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || server.serve(listener));
+
+        let call = |body: &str| -> String {
+            let mut s = std::net::TcpStream::connect(addr).unwrap();
+            write!(
+                s,
+                "POST /tool HTTP/1.1\r\nHost: {addr}\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            let mut out = String::new();
+            let _ = s.read_to_string(&mut out);
+            out
+        };
+
+        call(r#"{"tool":"trs80_run","reset":"hard","until_text":"MEM SIZE"}"#);
+        call(r#"{"tool":"trs80_key","text":"\n","until_text":"READY"}"#);
+
+        // Verbatim from the page.
+        let typed =
+            call(r#"{"tool":"trs80_key","text":"PRINT 2+2\n","settle":"none","echo":"none"}"#);
+        assert!(typed.contains("200 OK"), "{typed}");
+        assert!(
+            !typed.contains("\\\"text\\\""),
+            "echo:\"none\" still returned a body: {typed}"
+        );
+
+        // Nothing was waited for, so wait now — this is the 200 ms poll's job on the
+        // real page.
+        call(r#"{"tool":"trs80_run","until":"idle"}"#);
+
+        let mut s = std::net::TcpStream::connect(addr).unwrap();
+        write!(s, "GET /screen.txt HTTP/1.1\r\nHost: {addr}\r\n\r\n").unwrap();
+        let mut screen = String::new();
+        let _ = s.read_to_string(&mut screen);
+        assert!(screen.contains("PRINT 2+2"), "not typed:\n{screen}");
+        assert!(screen.contains(" 4"), "not evaluated:\n{screen}");
+
+        // A named key travels on its own. `text` and `keys` in one request are
+        // scheduled from the same cycle and would overlap, which is why the page keeps
+        // them in separate queue items.
+        let broke = call(r#"{"tool":"trs80_key","keys":["BREAK"],"settle":"none","echo":"none"}"#);
+        assert!(broke.contains("200 OK"), "{broke}");
+        assert!(!broke.contains("error"), "{broke}");
+
+        session.shutdown();
+    }
+
+    /// The two literals in the page that decide whether typing is usable at all.
+    ///
+    /// Brittle on purpose and kept to the minimum: dropping `settle` back to its
+    /// default would freeze the picture for up to ten emulated seconds per keystroke,
+    /// and the failure would look like a slow emulator rather than a wrong flag.
+    #[test]
+    fn the_page_types_without_settling() {
+        assert!(PAGE.contains("trs80_key"), "the page cannot send a key");
+        assert!(
+            PAGE.contains("settle: 'none'"),
+            "the page would wait for the machine on every keystroke"
+        );
+        assert!(
+            PAGE.contains("echo: 'none'"),
+            "the page echoes the screen per key"
+        );
+    }
+
     /// If the randomness source fails there is no token, and an absent header is also
     /// empty — so a check written as "does the header match" would let everything
     /// through at the moment it was most needed.

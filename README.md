@@ -57,7 +57,7 @@ container wants. macOS and Windows need no system packages either way.
 ```sh
 ./target/release/trs80 gui --preset ei-48k    # the desktop window
 ./target/release/trs80 run --type 'PRINT 2+2\n'
-./target/release/trs80 serve                  # live screen at http://127.0.0.1:8080
+./target/release/trs80 serve                  # live screen you can type into, http://127.0.0.1:8080
 ./target/release/trs80 mcp --gui              # an agent and a person, one machine
 ./target/release/trs80 presets
 
@@ -208,7 +208,9 @@ schema budget is unchanged. Two are worth calling out:
   character sets plus the Japanese Kana generator. `--rom-set` and `--charset-set`, and
   `trs80 presets` lists them.
 - **The keyboard matrix**, wire-OR'd across input sources so an agent and a person can
-  type at once, with typing timings derived from the ROM's own debounce loops.
+  type at once, with typing timings derived from the ROM's own debounce loops. Reachable
+  from the desktop window, from `--type`, from the agent's `trs80_key`, and from the
+  browser view `trs80 serve` puts up — click the screen there and type, paste included.
 - **The Expansion Interface**, read from the Rev D schematics sheet by sheet: RAM
   expansion to 32K or 48K, the 40 Hz real-time clock on the `INT` line — acknowledged by
   *reading* `37E0`, not writing it — the printer port, the drive-select latch, and the

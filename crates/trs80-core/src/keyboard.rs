@@ -464,6 +464,24 @@ mod tests {
         assert_eq!(Key::from_name("DOWN"), Some(Key::Down));
     }
 
+    /// Four characters carry keys that are not characters, and callers depend on it.
+    ///
+    /// The browser view sends arrows and Enter and Backspace *inside* `text` rather
+    /// than as named keys, because a single string keeps them in order with the
+    /// letters around them and gets the ROM's inter-key gap laid out for free. That
+    /// only works while these four map where they map, so this is the contract rather
+    /// than an incidental convenience.
+    #[test]
+    fn four_characters_stand_in_for_keys_that_have_none() {
+        assert_eq!(Key::from_ascii(b'\n'), Some((Key::Enter, false)));
+        assert_eq!(Key::from_ascii(b'\t'), Some((Key::Right, false)));
+        assert_eq!(Key::from_ascii(0x08), Some((Key::Left, false)));
+        assert_eq!(Key::from_ascii(b'['), Some((Key::Up, false)));
+        // Down is the one that has to be named, which is why a caller needs both paths.
+        assert!(!(0..=0x7F).any(|c| Key::from_ascii(c) == Some((Key::Down, false))));
+        assert_eq!(Key::from_name("DOWN"), Some(Key::Down));
+    }
+
     #[test]
     fn lowercase_folds_to_uppercase_without_the_mod() {
         assert_eq!(ascii_to_key('p', false), Some((Key::P, false)));

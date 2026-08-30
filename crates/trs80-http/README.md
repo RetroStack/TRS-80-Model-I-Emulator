@@ -31,7 +31,7 @@ server.serve(std::net::TcpListener::bind("127.0.0.1:8080").unwrap()).unwrap();
 
 | route | |
 |---|---|
-| `GET /` | a page that polls the screen and renders it, embedded from `src/view.html` |
+| `GET /` | a page that polls the screen, renders it, and types into it, embedded from `src/view.html` |
 | `GET /screen.png` | the current screen as a PNG |
 | `GET /screen.txt` | the current screen as text |
 | `POST /tool` | one tool call, JSON in and JSON out |
@@ -74,6 +74,48 @@ for a key, not doing nothing. The status line itself is `aria-hidden` — it cha
 times a second — and beside it sits an undrawn `role="status"` region that speaks only
 when the connection state flips.
 
+## Typing
+
+Click or tap the screen and the keyboard is connected to the machine; Escape or Tab
+releases it. The focus target is a transparent `<textarea>` laid over the picture rather
+than the picture itself, which is what makes a tap on a phone open the soft keyboard and
+what makes paste land on an element that really accepts it. It holds a fixed run of
+spaces with the caret at the end and cancels every edit, so its value never changes —
+a phone's keyboard only emits a backspace when there is something behind the caret.
+
+Characters, Enter, Backspace and paste all arrive as `beforeinput`, and `keydown` handles
+only the keys that produce no edit: the arrows, Home, and Escape. Nothing is on both
+paths, so nothing is sent twice. Three of the four arrows travel as characters inside
+`text` — `\t` is RIGHT, `\x08` is LEFT and `[` is UP, because that is the byte the key
+really produces — which keeps them in order with the letters around them. Only DOWN,
+CLEAR and BREAK have no character and go as `keys`, in a request of their own: `text` and
+`keys` are scheduled from the same cycle and would overlap. Ctrl, Cmd and Alt
+combinations are left to the browser, and `keydown` repeats are ignored, because the
+Model I driver reports a held key exactly once.
+
+Every keystroke is `POST /tool` with `trs80_key`, `settle:"none"` and `echo:"none"`.
+Both are mandatory. `settle` defaults to `"idle"`, which waits for the machine to reach
+its input loop for up to ten emulated seconds while holding the lock `/screen.png` is
+fetched through — press Enter on a `RUN` that never returns and the picture would freeze
+with it. The keystroke lands anyway, because `trs80_key` schedules the presses and runs
+past them in one mailbox turn before `settle` is even consulted; the 200 ms poll is what
+shows the result, and it drops to 80 ms for a second after a key.
+
+The page keeps one request in flight and merges pending characters into a single `text`,
+in chunks of 64. That is correctness, not throughput: one call lays a whole string out
+with the gap the ROM's debounce needs, where two back-to-back single-character calls
+leave about a third of it, and a release the driver never scans swallows the next press
+of the same key. BREAK empties the queue before it sends, so it can cut a long paste
+short. Characters a Model I has no key for — `\ ] _ { } | ~` and anything non-ASCII —
+are filtered against `Key::from_ascii` and counted, rather than being discarded silently
+by the server.
+
+Two limitations worth knowing. There are **no held keys**: a game scanning the matrix for
+a held direction sees a 33 ms tap. And each key **fast-forwards the machine** about a
+tenth of a second per character, because `trs80_key` runs its own typing window at full
+speed regardless of the session's pacing. Invisible at a `READY` prompt, visible in a
+running program.
+
 Connections get a 30-second read timeout. At most 100 header lines are read, each capped
 at 8 KiB, so a peer that opens a line and never ends it cannot grow a `String` until the
 allocator aborts the process. A `Content-Length` over 1 MiB is refused with 413 before
@@ -88,14 +130,17 @@ socket with unread data sends RST and an RST discards the explanation being sent
 cargo test -p trs80-http --release
 ```
 
-Three inline tests, each binding port 0. The first checks that `/` really is a page and
+Five inline tests, each binding port 0. The first checks that `/` really is a page and
 carries no unsubstituted token, that `/screen.png` returns PNG bytes with the right
 content type — with a query string on it, since that is how the page asks — that an
 unknown path is a 404, and that a `POST /tool` boot call comes back with `MEM SIZE` in it.
 The second empties a server's token — the state a failed randomness source leaves — and
 checks that a foreign `Host` is refused whether it presents no token or a wrong one, while
 loopback still passes. The third checks that loopback is recognised as `127.0.0.1`, as
-`localhost` in any case, and as a bracketed `[::1]`, with a port and without.
+`localhost` in any case, and as a bracketed `[::1]`, with a port and without. The fourth
+boots a machine over HTTP and posts the page's own keystroke payload, verbatim, then reads
+`/screen.txt` back to prove that `settle:"none"` still types. The fifth is a two-line
+guard over the embedded page for the flags that decide it.
 
 ## Where it sits
 

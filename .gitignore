@@ -12,6 +12,17 @@
 /bin/trs80
 /bin/trs80.exe
 
+# The default disk library. `--disk-dir`, then $TRS80_DISK_DIR, then here — so this is
+# where `trs80 dos fetch` puts an operating system and where `dos add` copies one in.
+# None of TRSDOS, NEWDOS/80 or LDOS is ours to redistribute, and a disk written back by
+# the emulator is someone's work rather than source, so the whole directory stays out.
+/disks/
+
+# Screenshots and tape recordings written next to the binary by `--png` and `--record`,
+# whose defaults are bare relative filenames.
+/recording.cas
+/screenshot.png
+
 # Claude Code's per-machine settings: which MCP servers this checkout enables.
 # Local to whoever cloned it, never shared.
 .claude/settings.local.json

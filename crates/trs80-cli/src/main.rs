@@ -818,33 +818,7 @@ fn main() -> Result<()> {
             println!("\nMachines (--preset):");
             for name in MachineConfig::PRESETS {
                 let cfg = MachineConfig::preset(name).unwrap();
-                // The disk controller and the doubler are what tell `ei-48k`,
-                // `ei-48k-disk` and `ei-48k-doubler` apart, and they were not printed —
-                // so all three rendered as "48K RAM, Expansion Interface" in the very
-                // list `--preset`'s help sends people to.
-                let disk = cfg
-                    .ei
-                    .map(|e| e.disk)
-                    .unwrap_or(trs80_core::DiskConfig::NONE);
-                let drives = disk.drives.iter().filter(|d| d.present).count();
-                println!(
-                    "{name:<18} {} RAM{}{}{}",
-                    cfg.ram.label(),
-                    if cfg.has_ei() {
-                        ", Expansion Interface"
-                    } else {
-                        ", no Expansion Interface (and so no interrupts)"
-                    },
-                    match drives {
-                        0 => String::new(),
-                        1 => ", floppy controller and 1 drive".into(),
-                        n => format!(", floppy controller and {n} drives"),
-                    },
-                    match disk.doubler {
-                        Doubler::None => String::new(),
-                        d => format!(", {}", d.describe()),
-                    }
-                );
+                println!("{name:<18} {}", cfg.describe());
             }
             // A preset is a machine. Everything that was fitted to a machine rather
             // than built into one is a flag, and the flags are not discoverable from a

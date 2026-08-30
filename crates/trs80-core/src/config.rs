@@ -7,6 +7,8 @@
 
 use crate::disk::DriveSpec;
 use crate::roms::{CHAR_ROM_LEN, SHORT_ROM_LEN, SYSTEM_ROM_LEN};
+use alloc::format;
+use alloc::string::String;
 use serde::{Deserialize, Serialize};
 
 /// Installed RAM. All configurations start at `0x4000`.
@@ -374,6 +376,38 @@ impl MachineConfig {
         "ei-48k-doubler",
     ];
 
+    /// This machine in one line: what a picker or a listing shows beside its name.
+    ///
+    /// Derived from the config rather than written per preset, because the two would
+    /// drift the moment a preset changed — and because a machine someone has edited by
+    /// hand matches no preset at all and still has to describe itself.
+    ///
+    /// The controller and the doubler are in here because without them `ei-48k`,
+    /// `ei-48k-disk` and `ei-48k-doubler` all rendered as "48K RAM, Expansion
+    /// Interface" in the very list `--preset`'s help sends people to.
+    pub fn describe(&self) -> String {
+        let disk = self.ei.map(|e| e.disk).unwrap_or(DiskConfig::NONE);
+        let drives = disk.drives.iter().filter(|d| d.present).count();
+        format!(
+            "{} RAM{}{}{}",
+            self.ram.label(),
+            if self.has_ei() {
+                ", Expansion Interface"
+            } else {
+                ", no Expansion Interface (and so no interrupts)"
+            },
+            match drives {
+                0 => String::new(),
+                1 => ", floppy controller and 1 drive".into(),
+                n => format!(", floppy controller and {n} drives"),
+            },
+            match disk.doubler {
+                Doubler::None => String::new(),
+                d => format!(", {}", d.describe()),
+            }
+        )
+    }
+
     pub fn has_ei(&self) -> bool {
         self.ei.is_some()
     }
@@ -487,6 +521,53 @@ mod tests {
             let cfg = MachineConfig::preset(name).expect(name);
             assert!(cfg.validate().is_ok(), "{name}: {:?}", cfg.validate());
         }
+    }
+
+    /// Every machine says what it is, and no two say the same thing.
+    ///
+    /// The description is derived rather than written per name so it cannot drift from
+    /// the config, and so that a machine edited by hand — which matches no preset —
+    /// still describes itself. Distinctness is the property that matters: `ei-48k`,
+    /// `ei-48k-disk` and `ei-48k-doubler` differ only below the RAM line, and all three
+    /// once rendered identically in the listing `--preset`'s own help points at.
+    #[test]
+    fn every_machine_describes_itself_distinctly() {
+        let mut seen: alloc::vec::Vec<String> = alloc::vec::Vec::new();
+        for name in MachineConfig::PRESETS {
+            let text = MachineConfig::preset(name).expect(name).describe();
+            assert!(!text.is_empty(), "{name} describes itself as nothing");
+            assert!(
+                !seen.contains(&text),
+                "{name} says the same as another machine: {text}"
+            );
+            seen.push(text);
+        }
+    }
+
+    /// A machine nobody named still has a description.
+    #[test]
+    fn a_hand_built_machine_describes_itself_too() {
+        let odd = MachineConfig {
+            ram: RamSize::K4,
+            ei: Some(EiConfig {
+                disk: DiskConfig {
+                    fitted: true,
+                    doubler: Doubler::RadioShack,
+                    drives: [
+                        DriveSpec::FITTED,
+                        DriveSpec::NONE,
+                        DriveSpec::FITTED,
+                        DriveSpec::NONE,
+                    ],
+                },
+                ..EiConfig::default()
+            }),
+            ..Default::default()
+        };
+        let text = odd.describe();
+        assert!(text.contains("4K"), "{text}");
+        assert!(text.contains("2 drives"), "{text}");
+        assert!(text.contains("26-1143"), "{text}");
     }
 
     /// The lowercase modification is a switch, not a machine.

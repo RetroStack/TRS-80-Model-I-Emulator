@@ -1638,6 +1638,21 @@ impl eframe::App for App {
                 {
                     self.session.set_speed(Speed::Ratio(ratio));
                 }
+                // The slider is `show_value(false)`, so this *is* its value display —
+                // and it also covers the two states a slider cannot show, `max` and
+                // `paused`. It used to sit four separators away among the measurements,
+                // which meant reading what the speed was set to and changing it happened
+                // at opposite ends of the bar.
+                //
+                // Padded to a fixed width in a monospace font: the label changes width as
+                // it goes 1x (authentic) → 5.8x → max, and an unpadded one would shove
+                // the two buttons after it sideways while the slider is being dragged.
+                ui.monospace(format!("{:<14}", view.speed.label()))
+                    .on_hover_text("what the speed is set to — the MHz further along is what it is actually managing");
+                // The readout's widest value is "1x (authentic)", which is exactly the
+                // padding, so at its widest it would touch the button after it and the
+                // two would read as one control.
+                ui.add_space(8.0);
                 if ui.small_button("1x").clicked() {
                     self.session.set_speed(Speed::AUTHENTIC);
                 }
@@ -1676,8 +1691,6 @@ impl eframe::App for App {
                 }
                 ui.separator();
                 ui.monospace(format!("{:.2} MHz", view.measured_mhz));
-                ui.separator();
-                ui.monospace(view.speed.label());
                 ui.separator();
                 ui.monospace(format!("{:.1}s emulated", view.millis / 1000.0));
                 ui.separator();

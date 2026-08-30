@@ -701,20 +701,24 @@ impl App {
             .on_hover_text(
                 "a whole number of host pixels per dot. Sharper, at the cost of a border when the window is not a multiple of the raster.",
             );
+        // Reads the window's own state rather than a remembered flag, so it still says
+        // the right thing after the green button or the window menu has been used.
+        let full = crate::is_fullscreen(ui.ctx());
         if ui
-            .button(if self.fullscreen {
+            .button(if full {
                 "Leave full screen"
             } else {
                 "Full screen"
             })
-            .on_hover_text("Esc will not leave it — Esc is BREAK on this machine")
+            .on_hover_text(
+                "the ⛶ button on the status bar does this too, and is the one to use: \
+                 macOS puts a full-screen window on a Space of its own, so this window \
+                 is on a different Space and out of reach from inside it. Esc will not \
+                 leave it either — Esc is BREAK on this machine.",
+            )
             .clicked()
         {
-            self.fullscreen = !self.fullscreen;
-            ui.ctx().send_viewport_cmd_to(
-                egui::ViewportId::ROOT,
-                egui::ViewportCommand::Fullscreen(self.fullscreen),
-            );
+            crate::set_fullscreen(ui.ctx(), !full);
         }
 
         Self::group(ui, "Capture");

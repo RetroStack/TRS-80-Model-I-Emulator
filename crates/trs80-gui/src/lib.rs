@@ -66,35 +66,80 @@ struct TextureKey {
     green: bool,
 }
 
-/// Whether a raster line is one of the dimmed ones.
+/// Whether the machine's window is full screen — asked of the window, not remembered.
 ///
-/// Alternate lines, which is what a scanline effect is and what the toggle's name
-/// promises. Two earlier attempts at "the gap between character rows" do not work and
-/// are worth recording so nobody tries them again: rows 8 to 11 of each twelve-row cell
-/// are blank by construction — `cell_pixel` returns false outside the eight-row glyph
-/// band — and the *last* glyph row is blank too for every character without a
-/// descender, because the font draws its body on rows 0 to 6 and keeps row 7 for the
-/// tails of `g`, `j`, `p`, `q` and `y`. Dimming either one recolours nothing, which is
-/// how this shipped invisible. The inter-row gap a photograph shows is already there:
-/// the emulator renders those four blank rows black for free.
-fn is_dim_row(y: usize) -> bool {
-    y % 2 == 1
+/// A remembered `bool` desynchronises the moment the window goes full screen by any
+/// other route: the green button, the window menu, or the system's own shortcut. Then
+/// the button says "Full screen" while the window already is one, and pressing it sends
+/// a command that changes nothing.
+///
+/// Always `ViewportId::ROOT`: the settings window is a viewport of its own, so asking
+/// the current one from there reports the settings window instead of the machine.
+pub(crate) fn is_fullscreen(ctx: &egui::Context) -> bool {
+    ctx.input_for(egui::ViewportId::ROOT, |i| i.viewport().fullscreen)
+        .unwrap_or(false)
 }
 
-/// Colour a rendered bitmap, dimming the scanline row when asked.
+pub(crate) fn set_fullscreen(ctx: &egui::Context, on: bool) {
+    ctx.send_viewport_cmd_to(
+        egui::ViewportId::ROOT,
+        egui::ViewportCommand::Fullscreen(on),
+    );
+}
+
+/// Host rows per emulated dot in the screen texture.
+///
+/// Two, so a scanline can be half a dot tall. At one row per dot the toggle could only
+/// ever dim a *whole* dot row, and at the window's usual four-or-so host pixels per dot
+/// that is a four-pixel black bar under every four-pixel dot — half the picture, in
+/// stripes. A photograph of the real tube shows a thin gap between scans, not a fence.
+/// The texture costs 590 KB either way and is rebuilt only when the screen changes.
+const ROWS_PER_DOT: usize = 2;
+
+/// Whether a sub-row inside a dot is the dimmed one: the lower half of the dot.
+///
+/// Dimming *within* the dot rather than choosing whole dot rows is also what makes the
+/// effect impossible to render invisible, which two earlier attempts managed and are
+/// worth recording so nobody tries them again. Rows 8 to 11 of each twelve-row cell are
+/// blank by construction — `cell_pixel` returns false outside the eight-row glyph band —
+/// and the *last* glyph row is blank too for every character without a descender,
+/// because the font draws its body on rows 0 to 6 and keeps row 7 for the tails of `g`,
+/// `j`, `p`, `q` and `y`. Dimming either recoloured nothing. Every lit dot has both a
+/// bright half and a dim half, so there is no glyph that can hide the toggle.
+///
+/// The gap a photograph shows between character rows is a different thing and is already
+/// there: the emulator renders those four blank cell rows black for free.
+fn is_dim_row(sub: usize) -> bool {
+    sub == ROWS_PER_DOT - 1
+}
+
+/// Colour a rendered bitmap, dimming the lower half of each dot when asked.
 ///
 /// Split out of the texture build so it can be tested: it needs no GL context, no
 /// `Session` and no window — only the bitmap the core already knows how to render.
+/// Returns `bmp.h * ROWS_PER_DOT` rows, unconditionally, so the texture is one size and
+/// the toggle changes only its colours.
 fn shade(bmp: &Bitmap, fg: Color32, scanlines: bool) -> Vec<Color32> {
-    // Half brightness rather than a third: at every other line, a third reads as a
-    // dirty screen instead of a scanned one.
-    let dim = Color32::from_rgba_premultiplied(fg.r() / 2, fg.g() / 2, fg.b() / 2, 255);
-    let mut pixels = vec![Color32::BLACK; bmp.w * bmp.h];
+    // Two thirds rather than half. Halved was chosen when the dim band was a whole dot
+    // tall and needed to read as a scan rather than as dirt; at half a dot the same
+    // contrast reads as a fence, and the tube's gap is a softening, not a black bar.
+    // `u16` on the way through: `0xE8 * 2` does not fit in the `u8` these come back as.
+    let two_thirds = |c: u8| (c as u16 * 2 / 3) as u8;
+    let dim = Color32::from_rgba_premultiplied(
+        two_thirds(fg.r()),
+        two_thirds(fg.g()),
+        two_thirds(fg.b()),
+        255,
+    );
+    let mut pixels = vec![Color32::BLACK; bmp.w * bmp.h * ROWS_PER_DOT];
     for y in 0..bmp.h {
-        let faint = scanlines && is_dim_row(y);
-        for x in 0..bmp.w {
-            if bmp.get(x, y) {
-                pixels[y * bmp.w + x] = if faint { dim } else { fg };
+        for sub in 0..ROWS_PER_DOT {
+            let faint = scanlines && is_dim_row(sub);
+            let row = (y * ROWS_PER_DOT + sub) * bmp.w;
+            for x in 0..bmp.w {
+                if bmp.get(x, y) {
+                    pixels[row + x] = if faint { dim } else { fg };
+                }
             }
         }
     }
@@ -131,7 +176,6 @@ pub struct App {
     state_path: String,
     /// Draw the raster at a whole number of host pixels per dot.
     integer_scale: bool,
-    fullscreen: bool,
     chargen: CharGen,
     /// The images this window was started with, so "restart machine" rebuilds the
     /// machine it was actually asked for rather than the built-in set.
@@ -227,7 +271,6 @@ impl App {
             slot_name: "quick".into(),
             state_path: String::new(),
             integer_scale: false,
-            fullscreen: false,
             show_debugger: false,
             scanlines: true,
             green: false,
@@ -271,8 +314,11 @@ impl App {
         );
         let pixels = shade(&bmp, phosphor(key.green), key.scanlines);
         let image = ColorImage {
-            size: [SCREEN_W, SCREEN_H],
+            size: [SCREEN_W, SCREEN_H * ROWS_PER_DOT],
             pixels,
+            // The *logical* size stays one unit per dot: `screen_panel` lays the picture
+            // out from `SCREEN_W`/`SCREEN_H` and paints it over the full 0..1 UV range,
+            // so the extra rows are resolution, not geometry.
             source_size: egui::Vec2::new(SCREEN_W as f32, SCREEN_H as f32),
         };
         match &mut self.texture {
@@ -1517,13 +1563,18 @@ impl eframe::App for App {
                     ui.colored_label(WARN, format!("drop: {}", hovering.join(", ")));
                     ui.separator();
                 }
+                // Only when it has something to say. It used to render a permanent
+                // "⌨ machine", which is the state the window is in essentially always
+                // — the settings moved to a window of their own, so the main window has
+                // almost nothing focusable left — so the indicator spent its life
+                // reporting that nothing was wrong, in the first slot on the bar, next
+                // to an icon nobody could place. An indicator that is always lit is not
+                // an indicator.
                 if typing_into_widget {
-                    ui.colored_label(WARN, "⌨ panel")
-                        .on_hover_text("keystrokes go to the focused field; click the screen to type into the machine");
-                } else {
-                    ui.monospace("⌨ machine");
+                    ui.colored_label(WARN, "⌨ goes to the panel")
+                        .on_hover_text("a field has keyboard focus, so the machine is not seeing these keys; click the screen to type into the machine again");
+                    ui.separator();
                 }
-                ui.separator();
                 // Always visible, because the hotkeys that toggle these are documented
                 // *inside* the settings panel — so closing it took the only instructions
                 // for reopening it with it. F9 and F10 still work as accelerators.
@@ -1545,6 +1596,26 @@ impl eframe::App for App {
                     .clicked()
                 {
                     self.show_debugger = !self.show_debugger;
+                }
+                // The way out of full screen, and it has to live here. The Display tab's
+                // button is in the settings window, and macOS puts a full-screen window
+                // on a Space of its own — so the settings window is on a different Space
+                // and cannot be reached from inside the one you are trying to leave. The
+                // status bar is inside the window that goes full screen, so it goes with
+                // it. A hotkey would not have helped: `App::hotkeys` runs with the root
+                // viewport current, so a key pressed in the settings window never
+                // reaches it, and on macOS F11 is already Show Desktop.
+                let full = is_fullscreen(ctx);
+                if ui
+                    .selectable_label(full, "⛶")
+                    .on_hover_text(if full {
+                        "leave full screen — Esc will not, because Esc is BREAK on this machine"
+                    } else {
+                        "fill the screen"
+                    })
+                    .clicked()
+                {
+                    set_fullscreen(ctx, !full);
                 }
                 ui.separator();
                 // Speed, pause and reset stay in the main window rather than moving into
@@ -1573,6 +1644,11 @@ impl eframe::App for App {
                 if ui.small_button("Max").clicked() {
                     self.session.set_speed(Speed::Unthrottled);
                 }
+                // Three groups, not one run of six. Speed changes how fast the machine
+                // you have runs; Pause stops it; Reset and Power throw away what is in
+                // it. Pause sat directly against Reset, which is a bad place for the
+                // boundary between "carry on in a moment" and "lose everything".
+                ui.separator();
                 if ui
                     .small_button(if view.paused { "Resume" } else { "Pause" })
                     .clicked()
@@ -1583,6 +1659,7 @@ impl eframe::App for App {
                         self.session.pause();
                     }
                 }
+                ui.separator();
                 if ui
                     .small_button("Reset")
                     .on_hover_text("F5 — the RESET button, a warm start")
@@ -1711,43 +1788,90 @@ mod tests {
         let striped = shade(&bmp, PHOSPHOR, true);
         assert_ne!(plain, striped, "the scanline toggle changed nothing");
 
-        // Only lit pixels on a dimmed line differ, and there is at least one.
+        // Only lit pixels on a dimmed sub-row differ, and there is at least one.
         let mut dimmed = 0;
         for y in 0..bmp.h {
-            for x in 0..bmp.w {
-                let i = y * bmp.w + x;
-                if is_dim_row(y) && bmp.get(x, y) {
-                    assert_ne!(plain[i], striped[i], "{x},{y} should be dimmed");
-                    dimmed += 1;
-                } else {
-                    assert_eq!(plain[i], striped[i], "{x},{y} should be untouched");
-                }
-            }
-        }
-        assert!(dimmed > 0, "no lit pixel fell on a dimmed line");
-    }
-
-    /// Every glyph row is reachable, which the two earlier rules were not.
-    ///
-    /// `READY` alone has to put lit pixels on both a dimmed line and an undimmed one.
-    /// Dimming row 11 of the cell, or the last row of the glyph band, satisfied neither.
-    #[test]
-    fn text_lands_on_both_kinds_of_line() {
-        let bmp = a_screen_of_text();
-        let mut on_dim = false;
-        let mut on_bright = false;
-        for y in 0..bmp.h {
-            for x in 0..bmp.w {
-                if bmp.get(x, y) {
-                    if is_dim_row(y) {
-                        on_dim = true;
+            for sub in 0..ROWS_PER_DOT {
+                for x in 0..bmp.w {
+                    let i = (y * ROWS_PER_DOT + sub) * bmp.w + x;
+                    if is_dim_row(sub) && bmp.get(x, y) {
+                        assert_ne!(plain[i], striped[i], "{x},{y}.{sub} should be dimmed");
+                        dimmed += 1;
                     } else {
-                        on_bright = true;
+                        assert_eq!(plain[i], striped[i], "{x},{y}.{sub} should be untouched");
                     }
                 }
             }
         }
-        assert!(on_dim && on_bright, "dim={on_dim} bright={on_bright}");
+        assert!(dimmed > 0, "no lit pixel fell on a dimmed sub-row");
+    }
+
+    /// Every lit dot is half bright and half dim, which is what "thinner" means.
+    ///
+    /// This replaces a test that asked whether text lands on both kinds of *line*. That
+    /// question mattered while the dimming picked whole dot rows and could therefore
+    /// land entirely on rows no glyph ever lights — the bug that shipped the effect
+    /// invisible, twice. Splitting each dot in half retires the question by
+    /// construction, and this is the property that retires it: exactly half of every
+    /// lit dot's rows are dimmed, so no glyph can hide the toggle and the dark band is
+    /// half a dot rather than a whole one.
+    #[test]
+    fn every_lit_dot_is_half_bright_and_half_dim() {
+        let bmp = a_screen_of_text();
+        let striped = shade(&bmp, PHOSPHOR, true);
+        let two_thirds = |c: u8| (c as u16 * 2 / 3) as u8;
+        let dim = Color32::from_rgba_premultiplied(
+            two_thirds(PHOSPHOR.r()),
+            two_thirds(PHOSPHOR.g()),
+            two_thirds(PHOSPHOR.b()),
+            255,
+        );
+        assert_eq!(striped.len(), bmp.w * bmp.h * ROWS_PER_DOT);
+
+        let mut lit = 0;
+        for y in 0..bmp.h {
+            for x in 0..bmp.w {
+                if !bmp.get(x, y) {
+                    continue;
+                }
+                lit += 1;
+                let rows: Vec<Color32> = (0..ROWS_PER_DOT)
+                    .map(|sub| striped[(y * ROWS_PER_DOT + sub) * bmp.w + x])
+                    .collect();
+                assert_eq!(
+                    rows.iter().filter(|c| **c == PHOSPHOR).count(),
+                    ROWS_PER_DOT / 2,
+                    "{x},{y} is not half bright"
+                );
+                assert_eq!(
+                    rows.iter().filter(|c| **c == dim).count(),
+                    ROWS_PER_DOT / 2,
+                    "{x},{y} is not half dim"
+                );
+            }
+        }
+        assert!(lit > 0, "the fixture drew nothing");
+    }
+
+    /// And the dimming is a softening rather than a blanking.
+    ///
+    /// A thin line at half brightness reads as a fence. This pins that the dim colour
+    /// keeps most of the phosphor rather than most of the black, so nobody "simplifies"
+    /// it back to `/ 2` now that the band is half as tall.
+    #[test]
+    fn the_dimmed_half_is_still_clearly_lit() {
+        let bmp = a_screen_of_text();
+        let striped = shade(&bmp, PHOSPHOR, true);
+        let lit = (0..bmp.h * ROWS_PER_DOT)
+            .flat_map(|r| (0..bmp.w).map(move |x| (r, x)))
+            .find(|(r, x)| bmp.get(*x, r / ROWS_PER_DOT) && is_dim_row(r % ROWS_PER_DOT))
+            .map(|(r, x)| striped[r * bmp.w + x])
+            .expect("no lit pixel on a dimmed sub-row");
+        assert!(
+            lit.r() as u32 * 2 > PHOSPHOR.r() as u32,
+            "the dimmed half lost more than half its brightness: {lit:?}"
+        );
+        assert!(lit.r() < PHOSPHOR.r(), "the dimmed half was not dimmed");
     }
 
     /// Green is a different picture too, and was dead for the same reason.

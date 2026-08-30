@@ -259,6 +259,20 @@ def _(ctx):
     _set(ctx.board("revg"), "Z59", "99", "GND")
 
 
+@mutation("documents-invent-no-designators", "delete a part only one in-scope board has")
+def _(ctx):
+    # Has to be unique to a single board. Deleting `R2` from the keyboard does
+    # not fail the claim, because the main boards have an `R2` too and the claim
+    # checks the union of the boards a document is about. That is what the claim
+    # says, and it is weaker than it first reads.
+    ctx.board("alps").comps.pop("SW65")
+
+
+@mutation("rom-sockets-same-wiring", "make a second socket pin differ")
+def _(ctx):
+    _set(ctx.board("reva"), "Z33", "18", "GND")
+
+
 class MutCtx(runner.Ctx):
     """A Ctx whose data can be corrupted, and restored between mutations."""
 

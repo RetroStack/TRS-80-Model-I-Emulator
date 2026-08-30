@@ -72,7 +72,7 @@ TRS80_SCHEMATICS=~/schematics python3 research/verify/mutate.py
 ```
 
 Each mutation corrupts the parsed data in exactly the way one claim denies, and that claim is
-then required to fail. **Thirty-three mutations, thirty-three caught.** A mutation the claim
+then required to fail. **Thirty-five mutations, thirty-five caught.** A mutation the claim
 survives is printed as `SURVIVED`, and that is a defect in the claim.
 
 Writing it down as a script immediately paid for itself. The first run reported **ten
@@ -107,6 +107,25 @@ ones that can:
 | `DOC` | a period document says it | quoted with a page number; not mechanisable |
 | `DERIVED` | arithmetic over the above | assertion recomputing it |
 | `UNRESOLVED` | sources conflict | carries the conflict table; never stated as fact |
+
+## Claims about the documents themselves
+
+Two assertions police the prose rather than the hardware, and both belong to this file:
+
+- `claims-and-docs-do-not-drift`
+- `documents-invent-no-designators`
+
+The second sweeps every netlist-backed document for `Z`/`R`/`C`/`CR`/`SW`/`J`/`CN`/`K`/`TP`/`RP`
+references and requires each to name a real part on a board that document is about. It exists
+because `keyboard.md` once credited the keyboard's LED to an `R9` that has never been on that
+board. Documents about boards with no KiCad source — the RS-232 card, the Percom Doubler — are
+out of its scope and say so in the assertion, rather than being silently exempt.
+
+It checks the *union* of a document's boards, which is weaker than it first reads: `keyboard.md`
+is about the keyboard and the main boards, so a reference is accepted if any one of them has it.
+Deleting the keyboard's `R2` does not fail the claim, because the main boards have an `R2` too.
+It catches a designator that exists nowhere — which is the mistake that has actually happened —
+and not one attributed to the wrong board.
 
 ## Verified, not yet documented
 

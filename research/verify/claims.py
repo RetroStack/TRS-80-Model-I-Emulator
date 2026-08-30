@@ -48,7 +48,7 @@ def _(ctx):
     "only pin 20 differs.",
 )
 def _(ctx):
-    boards = {b: ctx.board(b) for b in ("reva", "revd", "revg")}
+    boards = {b: ctx.board(b) for b in ("reva", "revd", "reve", "revg")}
     for z in ("Z33", "Z34"):
         pins = sorted(
             {p for n in boards.values() for (r, p) in n._pin2net if r == z}, key=int
@@ -1070,3 +1070,45 @@ def _(ctx):
         if seen != len(n._pin2net):
             problems.append(f"{name}: {seen} nodes but {len(n._pin2net)} indexed")
     assert not problems, problems[:10]
+
+
+@claim(
+    "documents-invent-no-designators",
+    "verify/README.md",
+    "Every component reference a netlist-backed document names exists on a board "
+    "that document is about.",
+)
+def _(ctx):
+    import pathlib
+
+    # Each document, and the boards it is allowed to name parts from. A document
+    # not listed here is about boards with no KiCad source, so there is nothing
+    # to check it against - the RS-232 card and the Percom Doubler are drawings
+    # only, and their U1-U13 are real parts this harness simply cannot see.
+    scope = {
+        "revisions.md": ("reva", "revd", "reve", "revg", "jap20", "jap50"),
+        "keyboard.md": ("alps", "kbadapter", "reva", "revd", "reve", "revg",
+                        "jap20", "jap50"),
+        "netlists/README.md": tuple(__import__("netlist").BOARDS),
+        "verify/README.md": tuple(__import__("netlist").BOARDS),
+    }
+    # `Q0`/`Q3` are flip-flop outputs and `D0`-`D7`/`A0`-`A15` are bus lines, so
+    # those prefixes are not designators here.
+    pat = re.compile(r"`(Z|R|C|CR|SW|J|CN|K|TP|RP)(\d+)([A-H])?`")
+    root = pathlib.Path(__file__).resolve().parent.parent
+    bad = {}
+    for doc, boards in scope.items():
+        f = root / doc
+        if not f.exists():
+            raise ctx.Skip(f"{doc} missing")
+        known = set()
+        for b in boards:
+            known |= set(ctx.board(b).comps)
+        missing = sorted({
+            m.group(1) + m.group(2)
+            for m in pat.finditer(f.read_text())
+            if m.group(1) + m.group(2) not in known
+        })
+        if missing:
+            bad[doc] = missing
+    assert not bad, f"references naming no part on the documented boards: {bad}"

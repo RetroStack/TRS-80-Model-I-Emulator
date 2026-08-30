@@ -44,6 +44,16 @@ restores every register, so the same call can be made again after an edit — th
 lasting change is what the routine itself wrote (the `41h`, an `A`, is still at `3C00`).
 Pass arguments as `a`, `bc`, `de`, `hl`, `ix`, `iy`, `sp`; hex needs a `0x`.
 
+A program someone else assembled arrives as a `/CMD`, which carries a load address per
+block and a transfer address at the end:
+
+```json
+{"tool":"trs80_file","op":"load","kind":"cmd","path":"game.cmd"}
+```
+
+It replies with the bytes, the segment count and `entry=` when the file has one, which is
+the address to `start` at. Binary, so it takes `path` and not `source`.
+
 ```json
 {"tool":"trs80_run","start":"0x7D00","until_text":"SCORE"}
 ```

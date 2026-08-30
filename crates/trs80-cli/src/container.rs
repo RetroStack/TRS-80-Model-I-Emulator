@@ -99,9 +99,11 @@ mod tests {
     /// answer three different questions: which agent `kind` loads a file
     /// (`main.rs::load_file`), which container is written out (here), and which tape
     /// codec the deck uses (`trs80_host::TapeFormat`). They are not redundant — the
-    /// CLI deliberately refuses to *load* a `.bin` or `.cmd` that it will happily
-    /// *write* — but where they overlap they must agree, or a tape written as one
-    /// thing is read back as another.
+    /// CLI deliberately refuses to *load* a `.bin` that it will happily *write*,
+    /// because a raw image carries no address to load it at — but where they overlap
+    /// they must agree, or a tape written as one thing is read back as another.
+    /// `.cmd` used to be in that sentence too, until `trs80_asm::out::read_cmd` gave
+    /// it a reader.
     #[test]
     fn the_tape_extensions_mean_the_same_thing_everywhere() {
         use trs80_host::TapeFormat;

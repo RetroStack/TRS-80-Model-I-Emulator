@@ -145,6 +145,38 @@ impl Agent {
                     None => text,
                 }
             }
+            // The container the assembler writes, read back. A `/CMD` is binary, so
+            // unlike `bas` and `asm` it can only arrive as a path — `source` is a
+            // `String`.
+            ("load", "cmd") => {
+                let Some(path) = &r.path else {
+                    return Err(bad("load cmd needs a path"));
+                };
+                let bytes = super::request::read_file(path)?;
+                let image = trs80_asm::out::read_cmd(&bytes)
+                    .map_err(|e| bad(format!("{}: {e}", path.display())))?;
+                let mut wrote = 0usize;
+                for seg in &image.segments {
+                    let (org, bytes) = (seg.org, seg.bytes.clone());
+                    wrote += bytes.len();
+                    self.session
+                        .with(move |ctx| ctx.machine.write_bytes(org, &bytes));
+                }
+                self.seen = None;
+                data = Some(serde_json::json!({
+                    "entry": image.entry,
+                    "bytes": wrote,
+                    "segments": image.segments.len(),
+                }));
+                let entry = image
+                    .entry
+                    .map(|e| format!(" entry={e:04X}"))
+                    .unwrap_or_default();
+                format!(
+                    "loaded {wrote} bytes in {} segment(s){entry}",
+                    image.segments.len()
+                )
+            }
             ("load", "asm") => {
                 let src = match (&r.source, &r.path) {
                     (Some(s), _) => s.clone(),
@@ -405,11 +437,12 @@ impl Agent {
             // a bogus` blamed the operation when it was the kind that was not recognised.
             (op, k) => {
                 const OPS: [&str; 6] = ["save", "load", "list", "drop", "eject", "record"];
-                const KINDS: [&str; 8] = [
+                const KINDS: [&str; 9] = [
                     "checkpoint",
                     "snapshot",
                     "bas",
                     "asm",
+                    "cmd",
                     "cas",
                     "wav",
                     "cpt",

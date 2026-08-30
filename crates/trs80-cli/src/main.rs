@@ -922,15 +922,15 @@ fn load_file(
             Some(e) if e.eq_ignore_ascii_case("wav") => "wav",
             Some(e) if e.eq_ignore_ascii_case("cpt") => "cpt",
             Some(e) if e.eq_ignore_ascii_case("cas") => "cas",
-            // Anything else used to be treated as a tape, which meant `.bin`
-            // and `.cmd` were put in the deck and reported as "loaded" while
-            // doing nothing at all. Neither can be loaded here: a raw image
-            // carries no address to load it at, and a Model I has no disk
-            // system to read a /CMD.
+            Some(e) if e.eq_ignore_ascii_case("cmd") => "cmd",
+            // Anything else used to be treated as a tape, which meant `.bin` was put
+            // in the deck and reported as "loaded" while doing nothing at all. A raw
+            // image still cannot be loaded, because it carries no address to load it
+            // at — unlike a `/CMD`, which carries one per block.
             Some(e) => bail!(
                 "{}: no loader for a .{e} file. Tapes are .cas, .wav and .cpt; \
-                 source is .asm or .bas. A .bin has no load address in it and a \
-                 .cmd needs a disk system, so assemble the source instead",
+                 source is .asm or .bas; a program is .cmd. A .bin has no load \
+                 address in it, so assemble the source instead",
                 path.display()
             ),
             None => bail!(

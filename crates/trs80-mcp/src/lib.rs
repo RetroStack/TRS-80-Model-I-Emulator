@@ -141,7 +141,7 @@ pub fn tool_schemas() -> Value {
                 "type": "object",
                 "properties": {
                     "op": {"type": "string", "enum": ["save", "load", "list", "drop", "eject", "record"]},
-                    "kind": {"type": "string", "enum": ["checkpoint", "snapshot", "bas", "asm", "cas", "wav", "cpt", "tape", "disk"], "description": "tape picks the container from the path; a disk's is read from its contents"},
+                    "kind": {"type": "string", "enum": ["checkpoint", "snapshot", "bas", "asm", "cmd", "cas", "wav", "cpt", "tape", "disk"], "description": "tape picks the container from the path; a disk's is read from its contents"},
                     "name": {"type": "string", "description": "checkpoint name, or start address for save:asm"},
                     "path": {"type": "string"},
                     "source": {"type": "string", "description": "program text, for kind bas or asm"},
@@ -462,6 +462,15 @@ mod tests {
                     if name == "trs80_debug" && field == "op" {
                         args["addr"] = json!("0x4000");
                     }
+                    // And a file kind needs an op, or the request never deserialises:
+                    // `FileReq::op` has no serde default, so the call failed at
+                    // "missing field `op`" — which contains no "unknown", so every
+                    // assertion below passed without the dispatcher being reached at
+                    // all. The `kind` list was therefore untested, and would have
+                    // stayed untested while advertising a value the code rejected.
+                    if name == "trs80_file" && field == "kind" {
+                        args["op"] = json!("load");
+                    }
                     if let Err(e) = a.dispatch_json(&args.to_string()) {
                         let msg = format!("{e}");
                         assert!(
@@ -517,12 +526,17 @@ mod tests {
     /// what makes the structured reply visible: a client that gates on the schema —
     /// and they do — never looks at `structuredContent` from a tool that does not
     /// publish one, which would leave the typed values reaching nobody again.
+    ///
+    /// Raised to 6350 for `"cmd"` in `trs80_file`'s `kind`. Seven characters, and it
+    /// put the total at 6301 — which is the budget working: a container the assembler
+    /// had always written and nothing could read is worth seven characters, and the
+    /// test made that a decision rather than a drift.
     #[test]
     fn the_tool_schemas_stay_within_budget() {
         let json = tool_schemas().to_string();
         // Roughly four characters per token for dense JSON, so this is ~1575 tokens.
         assert!(
-            json.len() < 6300,
+            json.len() < 6350,
             "tool schemas are {} chars, over the budget",
             json.len()
         );

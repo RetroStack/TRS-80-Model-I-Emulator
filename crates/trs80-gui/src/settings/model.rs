@@ -73,7 +73,11 @@ impl Printer {
     pub fn describe(self) -> &'static str {
         match self {
             Printer::None => "no printer card",
-            Printer::Fitted => "card fitted, nothing attached — LPRINT waits for ever",
+            // The stock machine, and the reason `LPRINT` hangs on one: the status port
+            // never goes ready. True of every default Expansion Interface, so it belongs
+            // on the control rather than in the warning list, where it would sit
+            // permanently.
+            Printer::Fitted => "card fitted, nothing listening (LPRINT waits for ever)",
             Printer::Capturing => "card fitted, bytes captured",
         }
     }
@@ -561,9 +565,6 @@ impl Model {
                  exactly as the real one does",
             );
         }
-        if self.printer() == Printer::Fitted {
-            out.push("with nothing attached to the printer card, LPRINT waits for ever");
-        }
         if !self.pending.config.has_ei() {
             out.push("without the Expansion Interface there is no interrupt source at all");
         }
@@ -769,8 +770,11 @@ mod tests {
         assert!(ei(&m).printer_port);
         assert_eq!(m.config().printer, PrinterConfig::Off);
         assert_eq!(m.printer(), Printer::Fitted);
-        // Which is a real machine with the printer switched off, and it hangs LPRINT.
-        assert!(m.warnings().iter().any(|w| w.contains("LPRINT")));
+        // Which is a real machine with nothing plugged into the port, and the control
+        // says so — the status port never goes ready, so `LPRINT` waits for ever. It is
+        // on the control rather than in `warnings`, because it is true of every stock
+        // Expansion Interface and would otherwise sit in the footer permanently.
+        assert!(Printer::Fitted.describe().contains("LPRINT"));
 
         m.set(Edit::Printer(Printer::Capturing));
         assert_eq!(m.config().printer, PrinterConfig::Capture);

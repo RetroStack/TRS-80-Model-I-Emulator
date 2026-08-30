@@ -8,173 +8,35 @@
 
 pub mod model;
 pub mod restart;
+pub mod setup;
 
 use crate::keymap::KeyMode;
-use crate::{App, Request, WARN};
+use crate::{App, WARN};
 use eframe::egui;
-use egui::Color32;
-use trs80_core::{CharSet, Doubler, RamSize, RomSet};
 use trs80_host::{MachineView, Speed};
 
 impl App {
     pub(crate) fn settings_panel(&mut self, ui: &mut egui::Ui, view: &MachineView) {
-        ui.heading("Machine");
-        egui::ComboBox::from_label("RAM")
-            .selected_text(self.pending.ram.label())
-            .show_ui(ui, |ui| {
-                for r in RamSize::ALL {
-                    ui.selectable_value(&mut self.pending.ram, r, r.label());
-                }
-            });
-
-        let mut ei = self.pending.ei.is_some();
-        if ui.checkbox(&mut ei, "Expansion Interface").changed() {
-            self.pending.ei = ei.then(trs80_core::EiConfig::default);
-        }
-        if let Some(cfg) = &mut self.pending.ei {
-            ui.indent("ei", |ui| {
-                ui.checkbox(&mut cfg.rtc, "Real-time clock (40 Hz interrupt)");
-                ui.checkbox(&mut cfg.printer_port, "Parallel printer");
-                ui.checkbox(&mut cfg.disk.fitted, "Floppy controller");
-                if cfg.disk.fitted {
-                    ui.indent("disk", |ui| {
-                        // One table, from the type. These were two hand-written lists
-                        // and they had already drifted: the collapsed box said "Radio
-                        // Shack" and the menu twelve lines below it said "Radio Shack
-                        // (26-1143)" for the same value.
-                        egui::ComboBox::from_label("Doubler")
-                            .selected_text(cfg.disk.doubler.describe())
-                            .show_ui(ui, |ui| {
-                                for d in Doubler::ALL {
-                                    ui.selectable_value(&mut cfg.disk.doubler, d, d.describe());
-                                }
-                            });
-                        let mut n = cfg.disk.drives.iter().filter(|d| d.present).count();
-                        if ui
-                            .add(egui::Slider::new(&mut n, 0..=4).text("drives"))
-                            .changed()
-                        {
-                            for (i, d) in cfg.disk.drives.iter_mut().enumerate() {
-                                d.present = i < n;
-                            }
-                        }
-                        // A machine with a controller and no bootable disk polls the
-                        // data register for ever, which is what the real one does.
-                        ui.label("(a disk system with no system disk hangs at power-on)");
-                    });
-                } else {
-                    cfg.disk.doubler = Doubler::None;
-                }
-            });
-            // Fitting the card and doing something with the bytes are two settings,
-            // and the checkbox above is only the first. Without this the machine
-            // reports the printer permanently busy and LPRINT hangs — which is not
-            // what someone who just ticked "Parallel printer" is asking for.
-            self.pending.printer = if self.pending.ei.is_some_and(|e| e.printer_port) {
-                trs80_core::PrinterConfig::Capture
-            } else {
-                trs80_core::PrinterConfig::Off
-            };
-        } else if self.pending.ram.needs_ei() {
-            ui.colored_label(
-                Color32::from_rgb(0xD0, 0x80, 0x40),
-                "32K and 48K live on the Expansion Interface bus",
-            );
-        }
-        ui.checkbox(&mut self.pending.lowercase_mod, "Lowercase modification");
-
-        ui.separator();
-        ui.heading("ROMs");
-        // `None` keeps whatever the window was started with, which may have come from
-        // files that no picker here can name.
-        let rom_label = self.pending_rom.map_or("(as started)", RomSet::name);
-        egui::ComboBox::from_label("System")
-            .selected_text(rom_label)
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut self.pending_rom, None, "(as started)");
-                for set in RomSet::ALL {
-                    ui.selectable_value(
-                        &mut self.pending_rom,
-                        Some(set),
-                        format!("{} — {}", set.name(), set.describe()),
-                    );
-                }
-            });
-        let cs_label = self
-            .pending_charset
-            .map_or("(as started)".to_string(), |c| {
-                format!("{} — {}", c.number(), c.describe())
-            });
-        egui::ComboBox::from_label("Characters")
-            .selected_text(cs_label)
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut self.pending_charset, None, "(as started)");
-                for c in CharSet::ALL {
-                    ui.selectable_value(
-                        &mut self.pending_charset,
-                        Some(c),
-                        format!("{} — {}", c.number(), c.describe()),
-                    );
-                }
-            });
-
-        // The widgets above edit `pending`; the machine keeps running the config it
-        // started with, and the status bar reads *that*. Without this the panel says 48K
-        // while the bar says 16K and nothing explains the difference.
-        if self.pending != view.config
-            || self.pending_rom.is_some()
-            || self.pending_charset.is_some()
-        {
-            ui.colored_label(WARN, "changed — not applied until the machine restarts");
-        }
-        // A restart replaces the machine wholesale, so every disk and tape comes out.
-        // Most of it can go back — `RestartPlan` works out which, before anything is torn
-        // down — and what cannot is named here rather than discovered afterwards.
-        let plan = self.restart_plan();
-        if self.confirm_restart {
-            if let Some(warning) = plan.warning() {
-                ui.colored_label(WARN, warning);
+        // What the machine *is* is set in the setup window, because changing any of it
+        // means building a new machine. What the machine is *doing* is here, so it can be
+        // watched against the screen rather than through a window sitting over it.
+        ui.horizontal(|ui| {
+            if ui
+                .button("Machine setup…")
+                .on_hover_text(
+                    "RAM, the Expansion Interface, drives, ROMs — anything that needs a restart",
+                )
+                .clicked()
+            {
+                self.show_setup = true;
             }
-            for lost in &plan.lost {
-                ui.small(lost.describe());
+            let pending = self.model.changes().len();
+            if pending > 0 {
+                ui.colored_label(WARN, format!("● {pending}"))
+                    .on_hover_text("changes waiting for a restart");
             }
-            ui.horizontal(|ui| {
-                // `flush_all` exists and nothing in this window called it: the only way
-                // to write a disk back was to eject it, which a restart does not do.
-                if !plan.dirty.is_empty() && ui.button("Write disks back, then restart").clicked() {
-                    self.request = Some(Request::Restart { flush: true });
-                    self.confirm_restart = false;
-                }
-                if ui.button("Discard and restart").clicked() {
-                    self.request = Some(Request::Restart { flush: false });
-                    self.confirm_restart = false;
-                }
-                if ui.button("Cancel").clicked() {
-                    self.confirm_restart = false;
-                }
-            });
-        } else if ui.button("Restart machine").clicked() {
-            if plan.needs_confirmation() {
-                self.confirm_restart = true;
-            } else {
-                self.request = Some(Request::Restart { flush: false });
-            }
-        }
-        if plan.checkpoints_invalidated > 0 {
-            ui.small(format!(
-                "{} saved state{} will no longer restore: a snapshot carries a \
-                 fingerprint of the machine it was taken on.",
-                plan.checkpoints_invalidated,
-                if plan.checkpoints_invalidated == 1 {
-                    ""
-                } else {
-                    "s"
-                }
-            ));
-        }
-        if plan.serial_orphaned {
-            ui.small("the serial endpoint stays connected to a machine with no RS-232 card");
-        }
+        });
+        ui.small(self.model.config().describe());
 
         ui.separator();
         ui.heading("Speed");

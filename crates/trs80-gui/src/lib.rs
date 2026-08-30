@@ -14,8 +14,7 @@ use egui::{Color32, ColorImage, TextureHandle, TextureOptions};
 use keymap::KeyMode;
 use trs80_core::video::{Bitmap, SCREEN_H, SCREEN_W};
 use trs80_core::{
-    CellRect, CharGen, CharSet, Dos, InputKind, InputSource, Key, Machine, MachineConfig, RomSet,
-    Roms, TypingTiming,
+    CellRect, CharGen, Dos, InputKind, InputSource, Key, Machine, Roms, TypingTiming,
 };
 
 /// The eight-option replacement ROM, so the picker needs no files.
@@ -113,6 +112,10 @@ pub(crate) enum Request {
 pub struct App {
     session: Session,
     request: Option<Request>,
+    /// The machine being built, and the rules that keep it buildable.
+    model: settings::model::Model,
+    show_setup: bool,
+    tab: settings::setup::Tab,
     chargen: CharGen,
     /// The images this window was started with, so "restart machine" rebuilds the
     /// machine it was actually asked for rather than the built-in set.
@@ -124,11 +127,8 @@ pub struct App {
     drawn: Option<TextureKey>,
     key_mode: KeyMode,
     /// Pending configuration edits, applied on "restart machine".
-    pending: MachineConfig,
     /// A built-in ROM chosen at the window, applied on "restart machine". `None` means
     /// keep whatever this window was started with, which may have come from files.
-    pending_rom: Option<RomSet>,
-    pending_charset: Option<CharSet>,
     show_debugger: bool,
     show_settings: bool,
     scanlines: bool,
@@ -179,7 +179,10 @@ const WARN: Color32 = Color32::from_rgb(220, 120, 60);
 
 impl App {
     pub fn new(session: Session, roms: &Roms) -> Self {
-        let pending = session.view().config.clone();
+        let running = settings::model::Build {
+            config: session.view().config.clone(),
+            ..Default::default()
+        };
         App {
             chargen: CharGen::new(roms).expect("character ROM is 1024 bytes"),
             roms: roms.clone(),
@@ -188,9 +191,9 @@ impl App {
             drawn: None,
             request: None,
             key_mode: KeyMode::default(),
-            pending,
-            pending_rom: None,
-            pending_charset: None,
+            model: settings::model::Model::new(running),
+            show_setup: false,
+            tab: settings::setup::Tab::default(),
             show_debugger: false,
             show_settings: true,
             scanlines: true,
@@ -542,20 +545,29 @@ impl App {
     /// The ROM images a restart should use, from the pickers or from the images this
     /// window was started with.
     fn rebuild_roms(&self) -> Result<Roms, String> {
-        let charset = match self.pending_charset {
-            Some(c) => c.bytes().to_vec(),
-            None => self.roms.charset.clone(),
+        use settings::model::{CharSource, RomSource};
+        let charset = match &self.model.pending().charset {
+            CharSource::Builtin(c) => c.bytes().to_vec(),
+            _ => self.roms.charset.clone(),
         };
-        let mut roms = match self.pending_rom {
-            Some(set) => Roms::embedded_set(set, &charset).map_err(|e| e.to_string())?,
-            None => Roms {
+        let mut roms = match &self.model.pending().rom {
+            RomSource::Builtin(set) => {
+                Roms::embedded_set(*set, &charset).map_err(|e| e.to_string())?
+            }
+            _ => Roms {
                 system: self.roms.system.clone(),
                 charset,
                 charset_alt: None,
             },
         };
-        if let Some(alt) = &self.roms.charset_alt {
-            roms = roms.with_alt_charset(alt);
+        // The second socket, which nothing could fill from the window before.
+        let alt = match &self.model.pending().charset_b {
+            CharSource::Builtin(c) => Some(c.bytes().to_vec()),
+            CharSource::Empty => None,
+            _ => self.roms.charset_alt.clone(),
+        };
+        if let Some(bytes) = alt {
+            roms = roms.with_alt_charset(&bytes);
         }
         Ok(roms)
     }
@@ -584,7 +596,7 @@ impl App {
             Ok(r) => r,
             Err(e) => return self.fail(e),
         };
-        if let Err(e) = self.pending.validate() {
+        if let Err(e) = self.model.can_apply() {
             return self.fail(e.to_string());
         }
         let plan = self.restart_plan();
@@ -612,7 +624,7 @@ impl App {
         let disks: Vec<(usize, PathBuf)> = plan.remount_disks.clone();
         let tapes: Vec<(usize, PathBuf)> = plan.remount_tapes.clone();
 
-        let cfg = self.pending.clone();
+        let cfg = self.model.config().clone();
         self.roms = roms.clone();
         self.chargen = CharGen::new(&roms).expect("character ROM is 1024 bytes");
 
@@ -665,9 +677,9 @@ impl App {
             &dirty,
             &decks,
             recording,
-            &self.pending,
+            self.model.config(),
             0,
-            self.pending != self.session.view().config,
+            *self.model.config() != self.session.view().config,
             serial,
         )
     }
@@ -992,6 +1004,18 @@ impl eframe::App for App {
                 // Always visible, because the hotkeys that toggle these are documented
                 // *inside* the settings panel — so closing it took the only instructions
                 // for reopening it with it. F9 and F10 still work as accelerators.
+                let pending = self.model.changes().len();
+                if ui
+                    .selectable_label(self.show_setup, "Setup")
+                    .on_hover_text("the machine itself: RAM, the Expansion Interface, drives, ROMs")
+                    .clicked()
+                {
+                    self.show_setup = !self.show_setup;
+                }
+                if pending > 0 {
+                    ui.colored_label(WARN, format!("● {pending}"))
+                        .on_hover_text("changes waiting for a restart");
+                }
                 if ui
                     .selectable_label(self.show_settings, "Settings")
                     .on_hover_text("F10")
@@ -1058,6 +1082,7 @@ impl eframe::App for App {
         if self.show_debugger {
             self.debugger_window(ctx, &view);
         }
+        self.setup_window(ctx);
 
         // After every panel has drawn, so the work is not done with a `Ui` borrowed and
         // three closures deep. A panel only ever sets the request.

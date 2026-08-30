@@ -26,6 +26,7 @@ pub enum Tab {
     #[default]
     Machine,
     Storage,
+    Program,
     Roms,
     Display,
     Input,
@@ -33,9 +34,10 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 6] = [
+    pub const ALL: [Tab; 7] = [
         Tab::Machine,
         Tab::Storage,
+        Tab::Program,
         Tab::Roms,
         Tab::Display,
         Tab::Input,
@@ -46,6 +48,7 @@ impl Tab {
         match self {
             Tab::Machine => "Machine",
             Tab::Storage => "Storage",
+            Tab::Program => "Program",
             Tab::Roms => "ROMs",
             Tab::Display => "Display",
             Tab::Input => "Input",
@@ -95,6 +98,7 @@ impl App {
         egui::ScrollArea::vertical().show(ui, |ui| match self.tab {
             Tab::Machine => self.machine_tab(ui),
             Tab::Storage => self.storage_tab(ui, view),
+            Tab::Program => self.program_tab(ui, view),
             Tab::Roms => self.roms_tab(ui),
             Tab::Display => self.display_tab(ui, view),
             Tab::Input => self.input_tab(ui),
@@ -358,6 +362,150 @@ impl App {
         self.cassette_panel(ui);
     }
 
+    /// What is in the machine's memory: a program to put there, and the state of it.
+    ///
+    /// Nothing here needs a restart, so it takes no part in the footer's change list.
+    fn program_tab(&mut self, ui: &mut egui::Ui, view: &MachineView) {
+        ui.heading("Load a program");
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.program_path)
+                    .desired_width(280.0)
+                    .hint_text("path to a .bas, .asm or .cmd"),
+            );
+            if ui.small_button("Browse…").clicked() {
+                if let Some(p) = App::browse("Program", "program", &["cmd", "bas", "asm", "z80"]) {
+                    self.program_path = p.display().to_string();
+                }
+            }
+            let path = std::path::PathBuf::from(self.program_path.trim());
+            let ready = !self.program_path.trim().is_empty() && path.is_file();
+            if ui
+                .add_enabled(ready, egui::Button::new("Load"))
+                .on_hover_text(
+                    "straight into memory, through the same loader `--load` and an \
+                     agent use",
+                )
+                .clicked()
+            {
+                self.load_program(&path);
+            }
+        });
+        ui.small(
+            "A .bas is tokenised and injected, which needs the machine at READY and \
+             costs no typing time. A .asm is assembled, and can INCLUDE its neighbours. \
+             A .cmd is the container the assembler writes, loaded at the addresses it \
+             carries.",
+        );
+
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label("Run from");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.run_from)
+                    .desired_width(80.0)
+                    .hint_text("7D00"),
+            );
+            let addr = self.run_from.trim().to_string();
+            if ui
+                .add_enabled(!addr.is_empty(), egui::Button::new("Go"))
+                .on_hover_text(
+                    "a jump, not a call: nothing is pushed and nothing is restored, so \
+                     the program is left running",
+                )
+                .clicked()
+            {
+                let addr = if addr.starts_with("0x") || addr.starts_with("0X") {
+                    addr
+                } else {
+                    format!("0x{addr}")
+                };
+                self.run_from_address(&addr);
+            }
+            if view.halted {
+                ui.colored_label(WARN, "halted");
+            }
+        });
+        ui.small("Filled in for you by a .asm or .cmd that carries an entry point. A BASIC program is started by typing RUN.");
+
+        ui.separator();
+        self.state_section(ui);
+    }
+
+    /// Saved states, in two durabilities.
+    fn state_section(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Saved states");
+        ui.horizontal(|ui| {
+            ui.label("Slot");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.slot_name)
+                    .desired_width(100.0)
+                    .hint_text("quick"),
+            );
+            let name = self.slot_name.trim().to_string();
+            let named = !name.is_empty();
+            if ui
+                .add_enabled(named, egui::Button::new("Save"))
+                .on_hover_text("F6 — in memory, and gone when the emulator closes")
+                .clicked()
+            {
+                self.save_slot(&name);
+            }
+            let wanted = name.clone();
+            let exists = self
+                .session
+                .with(move |ctx| ctx.checkpoints.contains_key(&wanted));
+            if ui
+                .add_enabled(named && exists, egui::Button::new("Restore"))
+                .on_hover_text("F7")
+                .clicked()
+            {
+                self.load_slot(&name);
+            }
+        });
+        let slots: Vec<String> = self
+            .session
+            .with(|ctx| ctx.checkpoints.keys().cloned().collect());
+        if slots.is_empty() {
+            ui.small("No states saved yet. A slot is the undo you take before trying something.");
+        } else {
+            ui.small(format!("In memory: {}", slots.join(", ")));
+        }
+
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.state_path)
+                    .desired_width(240.0)
+                    .hint_text("path to a .state"),
+            );
+            if ui.small_button("Browse…").clicked() {
+                if let Some(p) = App::browse("Saved state", "state", &["state"]) {
+                    self.state_path = p.display().to_string();
+                }
+            }
+            let typed = self.state_path.trim().to_string();
+            let path = std::path::PathBuf::from(&typed);
+            if ui
+                .add_enabled(!typed.is_empty(), egui::Button::new("Save to file"))
+                .clicked()
+            {
+                self.save_state_file(&path);
+            }
+            if ui
+                .add_enabled(path.is_file(), egui::Button::new("Load file"))
+                .clicked()
+            {
+                self.load_state_file(&path);
+            }
+        });
+        ui.small(
+            "A file outlives the run. It records the machine it was taken on, so it \
+             will not load into a different one — changing RAM, the Expansion Interface \
+             or a ROM makes an old state unusable.",
+        );
+    }
+
     fn roms_tab(&mut self, ui: &mut egui::Ui) {
         egui::Grid::new("roms")
             .num_columns(2)
@@ -552,6 +700,10 @@ impl App {
                         "quarter speed, authentic, four times, unthrottled",
                     ),
                     ("F5", "RESET button — a warm start, not a power cycle"),
+                    (
+                        "F6 / F7",
+                        "save and restore the state slot named on the Program tab",
+                    ),
                     ("F9", "debugger"),
                     ("F10", "this window"),
                 ] {
@@ -560,6 +712,10 @@ impl App {
                     ui.end_row();
                 }
             });
+        ui.small(
+            "On macOS the function keys are brightness and volume unless \"use F1, F2, \
+             etc. as standard function keys\" is on, or you hold fn.",
+        );
     }
 
     fn advanced_tab(&mut self, ui: &mut egui::Ui) {

@@ -121,6 +121,14 @@ pub struct App {
     tape_path: [String; 2],
     /// Searched before $TRS80_DISK_DIR and ./disks, the way `--disk-dir` is.
     disk_dir: String,
+    /// The program to load, and where to jump once it is in.
+    program_path: String,
+    run_from: String,
+    /// What was mounted when each slot was saved, so a restore can say if it moved.
+    slot_media: std::collections::BTreeMap<String, settings::state::Mounted>,
+    /// The name the state controls act on.
+    slot_name: String,
+    state_path: String,
     /// Draw the raster at a whole number of host pixels per dot.
     integer_scale: bool,
     fullscreen: bool,
@@ -203,6 +211,11 @@ impl App {
             tab: settings::setup::Tab::default(),
             tape_path: Default::default(),
             disk_dir: String::new(),
+            program_path: String::new(),
+            run_from: String::new(),
+            slot_media: Default::default(),
+            slot_name: "quick".into(),
+            state_path: String::new(),
             integer_scale: false,
             fullscreen: false,
             show_debugger: false,
@@ -296,6 +309,8 @@ impl App {
                                 | egui::Key::F3
                                 | egui::Key::F4
                                 | egui::Key::F5
+                                | egui::Key::F6
+                                | egui::Key::F7
                                 | egui::Key::F9
                                 | egui::Key::F10
                         ) {
@@ -404,6 +419,18 @@ impl App {
         }
         if pressed(egui::Key::F10) {
             self.show_setup = !self.show_setup;
+        }
+        // Quick save and quick restore, which is the whole point of a slot. The name is
+        // whatever the Program tab's field says, so the keys and the buttons act on the
+        // same thing.
+        let slot = self.slot_name.trim().to_string();
+        if !slot.is_empty() {
+            if pressed(egui::Key::F6) {
+                self.save_slot(&slot);
+            }
+            if pressed(egui::Key::F7) {
+                self.load_slot(&slot);
+            }
         }
     }
 
@@ -668,6 +695,203 @@ impl App {
             .pick_file()
     }
 
+    /// Write the machine to a file, through the agent's own snapshot arm.
+    ///
+    /// Rooted at the file's directory for the same reason `load_program` is: `Root`
+    /// refuses absolute paths and a dialog returns nothing else. Going through the arm
+    /// rather than reaching for `postcard` here keeps the wire format — and the version
+    /// peek that reads it back — in one place.
+    fn state_file(&mut self, path: &std::path::Path, op: &str) -> Result<String, String> {
+        let (Some(dir), Some(file)) = (path.parent(), path.file_name()) else {
+            return Err(format!("{}: no directory to write to", path.display()));
+        };
+        let root =
+            trs80_agent::root::Root::new(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut agent = trs80_agent::Agent::with_root(self.session.clone(), &self.roms, root)
+            .map_err(|e| e.to_string())?;
+        agent
+            .dispatch(trs80_agent::Request::Trs80File(trs80_agent::FileReq {
+                op: op.into(),
+                kind: Some("snapshot".into()),
+                path: Some(file.into()),
+                ..Default::default()
+            }))
+            .map(|r| r.to_text().trim().to_string())
+            .map_err(|e| e.to_string())
+    }
+
+    fn save_state_file(&mut self, path: &std::path::Path) {
+        match self.state_file(path, "save") {
+            Ok(_) => {
+                let mounted = self.mounted();
+                self.slot_media.insert(path.display().to_string(), mounted);
+                self.say(format!("wrote {}", path.display()));
+            }
+            Err(e) => self.fail(e),
+        }
+    }
+
+    fn load_state_file(&mut self, path: &std::path::Path) {
+        let armed = self.session.with(|ctx| ctx.tape.recording.is_some());
+        let name = path.display().to_string();
+        match self.state_file(path, "load") {
+            Ok(_) => self.after_restore(format!("restored {name}"), &name, armed),
+            Err(e) => self.fail(e),
+        }
+    }
+
+    /// What is in the drives and decks right now.
+    fn mounted(&self) -> settings::state::Mounted {
+        self.session
+            .with(|ctx| settings::state::Mounted::of(&ctx.disk.drives, &ctx.tape.decks))
+    }
+
+    /// Save the machine into a named slot, and remember what was mounted at the time.
+    fn save_slot(&mut self, name: &str) {
+        let mut agent = match trs80_agent::Agent::new(self.session.clone(), &self.roms) {
+            Ok(a) => a,
+            Err(e) => return self.fail(e.to_string()),
+        };
+        match agent.dispatch(trs80_agent::Request::Trs80File(trs80_agent::FileReq {
+            op: "save".into(),
+            kind: Some("checkpoint".into()),
+            name: Some(name.to_string()),
+            ..Default::default()
+        })) {
+            Ok(_) => {
+                self.slot_media.insert(name.to_string(), self.mounted());
+                self.say(format!("saved state {name:?}"));
+            }
+            Err(e) => self.fail(e.to_string()),
+        }
+    }
+
+    /// Put a slot back, and say what the restore could not put back with it.
+    fn load_slot(&mut self, name: &str) {
+        let armed = self.session.with(|ctx| ctx.tape.recording.is_some());
+        let mut agent = match trs80_agent::Agent::new(self.session.clone(), &self.roms) {
+            Ok(a) => a,
+            Err(e) => return self.fail(e.to_string()),
+        };
+        match agent.dispatch(trs80_agent::Request::Trs80File(trs80_agent::FileReq {
+            op: "load".into(),
+            kind: Some("checkpoint".into()),
+            name: Some(name.to_string()),
+            ..Default::default()
+        })) {
+            Ok(_) => self.after_restore(format!("restored state {name:?}"), name, armed),
+            Err(e) => self.fail(e.to_string()),
+        }
+    }
+
+    /// Everything a restore has to do besides putting the bytes back.
+    ///
+    /// The texture cache is keyed on the video version, and a restored screen can carry
+    /// a *lower* one than the picture on display — so it is dropped, the same way a
+    /// rebuild drops it. No pause or resume around any of this: a `session.with` job
+    /// runs to completion with no slice between it and the next, so the restore is
+    /// already atomic, and resuming unconditionally would start a machine somebody had
+    /// deliberately stopped.
+    fn after_restore(&mut self, what: String, name: &str, was_recording: bool) {
+        self.drawn = None;
+        let mut notes: Vec<String> = Vec::new();
+        if let Some(then) = self.slot_media.get(name) {
+            notes.extend(self.mounted().differences(then));
+        }
+        // The swap rewinds the emulated clock, which the tape host reads as a rewind and
+        // answers by clearing the capture.
+        if was_recording {
+            notes.push("the recording in progress was lost".into());
+        }
+        if notes.is_empty() {
+            self.say(what);
+        } else {
+            // Not a failure — the machine restored. But the write overlay for a disk
+            // that has been swapped out is gone, and nothing else would have said so.
+            self.fail(format!("{what}, but {}", notes.join("; ")));
+        }
+    }
+
+    /// Put a program into the machine's memory.
+    ///
+    /// Everything goes through the same dispatcher an agent uses, so what the window
+    /// means by "load" cannot drift from what `trs80 gui --load` and `trs80_file` mean.
+    /// The agent is built per action and **rooted at the file's own directory**, with
+    /// the bare filename passed in: `Root` refuses absolute paths, which is all a file
+    /// dialog ever returns, and rooting it here is what lets an `.asm` reach the
+    /// neighbours it `INCLUDE`s — `Options::include` is only wired up when a path was
+    /// given, so reading the file here and passing `source` would have failed on an
+    /// include with a missing-symbol error rather than a missing file.
+    fn load_program(&mut self, path: &std::path::Path) {
+        let Some(kind) = settings::drop::program_kind(path) else {
+            return self.fail(format!(
+                "{}: not a program this machine can load. Source is .asm or .bas; a \
+                 built program is .cmd",
+                path.display()
+            ));
+        };
+        if self.session.view().paused {
+            return self.fail("the machine is paused — resume it first");
+        }
+        let (Some(dir), Some(file)) = (path.parent(), path.file_name()) else {
+            return self.fail(format!("{}: no directory to load from", path.display()));
+        };
+        let root = match trs80_agent::root::Root::new(dir) {
+            Ok(r) => r,
+            Err(e) => return self.fail(format!("{}: {e}", dir.display())),
+        };
+        let mut agent = match trs80_agent::Agent::with_root(self.session.clone(), &self.roms, root)
+        {
+            Ok(a) => a,
+            Err(e) => return self.fail(e.to_string()),
+        };
+        let outcome = agent.dispatch(trs80_agent::Request::Trs80File(trs80_agent::FileReq {
+            op: "load".into(),
+            kind: Some(kind.into()),
+            path: Some(file.into()),
+            ..Default::default()
+        }));
+        match outcome {
+            Ok(reply) => {
+                // A `.asm` or a `/CMD` reports where to start, which is the next thing
+                // anyone wants; a `.bas` does not, because `RUN` is how you start one.
+                if let Some(entry) = reply.entry() {
+                    self.run_from = format!("{entry:04X}");
+                }
+                self.drawn = None;
+                self.say(reply.to_text().trim().to_string());
+            }
+            Err(e) => self.fail(e.to_string()),
+        }
+    }
+
+    /// Jump to an address and leave the machine running there.
+    ///
+    /// A jump, not a call: PC is set and `halted` cleared in the same mailbox turn as
+    /// the run, nothing is pushed and nothing is restored. That is what `--start` does,
+    /// and it is what a game loop needs.
+    fn run_from_address(&mut self, addr: &str) {
+        let mut agent = match trs80_agent::Agent::new(self.session.clone(), &self.roms) {
+            Ok(a) => a,
+            Err(e) => return self.fail(e.to_string()),
+        };
+        let outcome = agent.dispatch(trs80_agent::Request::Trs80Run(Box::new(
+            trs80_agent::RunReq {
+                start: Some(addr.to_string()),
+                ms: Some(0.0),
+                echo: Some("none".into()),
+                ..Default::default()
+            },
+        )));
+        match outcome {
+            Ok(_) => {
+                self.drawn = None;
+                self.say(format!("started at {addr}"));
+            }
+            Err(e) => self.fail(e.to_string()),
+        }
+    }
+
     /// Take whatever was dropped on the window.
     ///
     /// Routing is deliberately dull: a disk goes to the first drive that can take it, a
@@ -711,6 +935,7 @@ impl App {
                         None => self.fail("both decks are full — eject one first"),
                     }
                 }
+                Dropped::Program(_) => self.load_program(&path),
                 other => self.fail(format!(
                     "{} is {}",
                     path.file_name()
@@ -808,7 +1033,7 @@ impl App {
 
     /// What a restart would do to whatever is loaded.
     pub(crate) fn restart_plan(&self) -> RestartPlan {
-        let (drives, dirty, decks, recording, serial) = self.session.with(|ctx| {
+        let (drives, dirty, decks, recording, serial, checkpoints) = self.session.with(|ctx| {
             let view = trs80_host::disk_view(ctx);
             let mut dirty = [false; 4];
             for (i, slot) in view.drives.iter().enumerate() {
@@ -820,6 +1045,7 @@ impl App {
                 ctx.tape.decks.clone(),
                 ctx.tape.recording,
                 !matches!(ctx.serial.endpoint, trs80_host::serial::Endpoint::None),
+                ctx.checkpoints.len(),
             )
         });
         RestartPlan::of(
@@ -828,7 +1054,7 @@ impl App {
             &decks,
             recording,
             self.model.config(),
-            0,
+            checkpoints,
             *self.model.config() != self.session.view().config,
             serial,
         )

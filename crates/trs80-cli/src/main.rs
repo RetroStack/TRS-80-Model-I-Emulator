@@ -251,6 +251,16 @@ impl MachineArgs {
     }
     fn config(&self) -> Result<MachineConfig> {
         let mut cfg = MachineConfig::preset(&self.preset).with_context(|| {
+            // A name that was documented and is now gone needs to say so. Listing the
+            // survivors leaves someone with a script that used to work staring at a
+            // list that no longer holds the name they typed, with nothing saying why.
+            if let Some(machine) = self.preset.strip_suffix("-lowercase") {
+                return format!(
+                    "the preset {:?} was retired: the lowercase modification fits any \
+                     machine, so it is a flag. Use `--preset {machine} --lowercase`.",
+                    self.preset
+                );
+            }
             format!(
                 "unknown preset {:?}; use one of {}",
                 self.preset,
@@ -818,17 +828,12 @@ fn main() -> Result<()> {
                     .unwrap_or(trs80_core::DiskConfig::NONE);
                 let drives = disk.drives.iter().filter(|d| d.present).count();
                 println!(
-                    "{name:<18} {} RAM{}{}{}{}",
+                    "{name:<18} {} RAM{}{}{}",
                     cfg.ram.label(),
                     if cfg.has_ei() {
                         ", Expansion Interface"
                     } else {
                         ", no Expansion Interface (and so no interrupts)"
-                    },
-                    if cfg.lowercase_mod {
-                        ", lowercase mod"
-                    } else {
-                        ""
                     },
                     match drives {
                         0 => String::new(),
@@ -841,6 +846,16 @@ fn main() -> Result<()> {
                     }
                 );
             }
+            // A preset is a machine. Everything that was fitted to a machine rather
+            // than built into one is a flag, and the flags are not discoverable from a
+            // list of machine names — which is why `ei-48k-lowercase` existed at all.
+            println!(
+                "\nModifications fit any of them, and are flags rather than presets:\n  \
+                 --lowercase   the lowercase modification: a seventh bit of video RAM \
+                 and the\n                character generator to show it. \
+                 `--dos` turns it on by itself for\n                a system that \
+                 assumes it."
+            );
             Ok(())
         }
     }
@@ -1304,6 +1319,40 @@ mod tests {
             ..Default::default()
         };
         assert!(tiny.config().unwrap().ei.unwrap().disk.fitted);
+    }
+
+    /// `--lowercase` is what `--preset ei-48k-lowercase` used to be, on any machine.
+    ///
+    /// The preset was retired because it named a modification, not a machine: it said
+    /// exactly what the flag says, and only for 48K. This is the proof the flag is a
+    /// replacement rather than a near-miss — and that someone who types the retired
+    /// name is told where it went instead of being handed a list without it.
+    #[test]
+    fn the_lowercase_flag_replaces_the_preset_it_retired() {
+        let modded = MachineArgs {
+            preset: "ei-48k".into(),
+            lowercase: true,
+            ..Default::default()
+        };
+        let cfg = modded.config().unwrap();
+        assert!(cfg.lowercase_mod);
+        assert_eq!(cfg.ram, trs80_core::RamSize::K48);
+        assert!(cfg.has_ei());
+
+        // And on a machine the preset could never describe.
+        let small = MachineArgs {
+            preset: "base-16k".into(),
+            lowercase: true,
+            ..Default::default()
+        };
+        assert!(small.config().unwrap().lowercase_mod);
+
+        let retired = MachineArgs {
+            preset: "ei-48k-lowercase".into(),
+            ..Default::default()
+        };
+        let err = format!("{:#}", retired.config().unwrap_err());
+        assert!(err.contains("--preset ei-48k --lowercase"), "{err}");
     }
 
     /// `--ei false` says there is no interface, and these flags need one to sit on.

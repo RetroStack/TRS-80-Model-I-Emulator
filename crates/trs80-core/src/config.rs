@@ -329,6 +329,11 @@ impl MachineConfig {
     }
 
     /// Look up one of the named presets, for CLI flags and GUI menus.
+    ///
+    /// A preset is a *machine*: how much RAM, whether the Expansion Interface is there,
+    /// what is plugged into it. Modifications that fit any of them are flags, not
+    /// presets — which is why `ei-48k-lowercase` is not here. It said exactly what
+    /// `lowercase_mod` says, on one arbitrary machine out of seven.
     pub fn preset(name: &str) -> Option<Self> {
         Some(match name {
             "base-4k" => MachineConfig {
@@ -344,10 +349,6 @@ impl MachineConfig {
             },
             "ei-32k" => Self::ei_32k(),
             "ei-48k" => Self::ei_48k(),
-            "ei-48k-lowercase" => MachineConfig {
-                lowercase_mod: true,
-                ..Self::ei_48k()
-            },
             "ei-48k-disk" => Self::ei_48k_disk(),
             "ei-48k-doubler" => MachineConfig {
                 ei: Some(EiConfig {
@@ -369,7 +370,6 @@ impl MachineConfig {
         "ei-16k",
         "ei-32k",
         "ei-48k",
-        "ei-48k-lowercase",
         "ei-48k-disk",
         "ei-48k-doubler",
     ];
@@ -487,5 +487,27 @@ mod tests {
             let cfg = MachineConfig::preset(name).expect(name);
             assert!(cfg.validate().is_ok(), "{name}: {:?}", cfg.validate());
         }
+    }
+
+    /// The lowercase modification is a switch, not a machine.
+    ///
+    /// `ei-48k-lowercase` was a preset that differed from `ei-48k` by one boolean the
+    /// CLI already exposes as `--lowercase`, and only on that one machine — you could
+    /// not have a 16K keyboard unit with the mod, though plenty of them had it. Setting
+    /// the field directly still gives what the preset gave.
+    #[test]
+    fn the_lowercase_preset_is_retired_in_favour_of_the_flag() {
+        assert!(MachineConfig::preset("ei-48k-lowercase").is_none());
+        assert!(!MachineConfig::PRESETS.contains(&"ei-48k-lowercase"));
+
+        let by_flag = MachineConfig {
+            lowercase_mod: true,
+            ..MachineConfig::preset("ei-48k").unwrap()
+        };
+        assert!(by_flag.validate().is_ok());
+        assert!(by_flag.lowercase_mod);
+        assert!(MachineConfig::PRESETS
+            .iter()
+            .all(|n| !MachineConfig::preset(n).unwrap().lowercase_mod));
     }
 }

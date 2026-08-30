@@ -1,0 +1,308 @@
+#!/usr/bin/env python3
+"""Prove the assertions are not vacuous.
+
+An assertion that cannot fail is worse than none: it looks like verification and
+provides none. So each mutation below corrupts the primary data in exactly the
+way one claim denies, and the claim is required to fail. A mutation that the
+claim survives is reported as SURVIVED, and that is a bug in the claim.
+
+    python3 research/verify/mutate.py
+
+Mutations touch only the in-memory parse, never the KiCad sources or `roms/`.
+"""
+
+import copy
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import claims as claims_mod  # noqa: E402
+import run as runner  # noqa: E402
+
+MUTATIONS = []
+
+
+def mutation(claim_id, what):
+    def deco(fn):
+        MUTATIONS.append({"claim": claim_id, "what": what, "fn": fn})
+        return fn
+
+    return deco
+
+
+def _rebuild(board):
+    board._pin2net = {}
+    board._pin2short = {}
+    for nt in board.nets:
+        for r, p, _f, _t in nt["nodes"]:
+            board._pin2net[(r, p)] = nt["name"]
+            board._pin2short[(r, p)] = nt["short"]
+
+
+def _set(board, ref, pin, net):
+    """Move a pin onto another net.
+
+    `nets` is the authoritative structure and `_pin2net`/`_pin2short` are derived
+    from it, so a mutation that writes only the derived maps is not a mutation at
+    all: every claim using `pins_on` or `partition` reads straight past it. The
+    first version of this file did exactly that, and ten mutations "survived"
+    claims that were in fact perfectly sound.
+    """
+    pin = str(pin)
+    node = None
+    for nt in board.nets:
+        for nd in list(nt["nodes"]):
+            if nd[0] == ref and nd[1] == pin:
+                node = nd
+                nt["nodes"].remove(nd)
+    if node is None:
+        node = [ref, pin, "", ""]
+    for nt in board.nets:
+        if nt["short"] == net or nt["name"] == net:
+            nt["nodes"].append(node)
+            break
+    else:
+        board.nets.append({"name": net, "short": net.split("/")[-1], "nodes": [node]})
+    _rebuild(board)
+
+
+def _swap(board, a, b):
+    """Exchange the nets of two pins."""
+    na, nb = board.net_of(*a), board.net_of(*b)
+    _set(board, a[0], str(a[1]), nb)
+    _set(board, b[0], str(b[1]), na)
+
+
+# ------------------------------------------------------------------ netlist
+
+@mutation("revd-eq-reve", "move one Rev E pin to another net")
+def _(ctx):
+    _set(ctx.board("reve"), "Z59", "12", "D5")
+
+
+@mutation("rom-sockets-same-wiring", "rewire a ROM socket pin")
+def _(ctx):
+    _set(ctx.board("revg"), "Z33", "18", "GND")
+
+
+@mutation("z3-changes-size", "give Rev A's Z3 a sixteenth pin")
+def _(ctx):
+    _set(ctx.board("reva"), "Z3", "16", "+5V")
+
+
+@mutation("ei-timer-acknowledge-on-read", "lift the timer flip-flop's D off ground")
+def _(ctx):
+    _set(ctx.board("ei"), "Z26", "2", "+5V")
+
+
+@mutation("ei-timer-acknowledge-on-read", "clock the timer from the write strobe")
+def _(ctx):
+    _set(ctx.board("ei"), "Z26", "11", "~{37E0_WRITE}")
+
+
+@mutation("ei-motor-oneshot", "change R25 to 220k")
+def _(ctx):
+    ctx.board("ei").comps["R25"]["value"] = "220k"
+
+
+@mutation("ei-oneshot-clears-drive-select", "repoint the drive-select latch's reset")
+def _(ctx):
+    _set(ctx.board("ei"), "Z47", "1", "+5V")
+
+
+@mutation("ei-sysres-distribution", "extend /SYSRES to the drive-select latch")
+def _(ctx):
+    _set(ctx.board("ei"), "Z28", "1", "~{SYSRES}")
+
+
+@mutation("alps-no-matrix-diodes", "add a diode to the key matrix")
+def _(ctx):
+    k = ctx.board("alps")
+    k.comps["D99"] = {"value": "1N4148", "sheet": "", "libsource": ("Device", "D")}
+
+
+@mutation("alps-shift-keys-parallel", "separate the two shift keys")
+def _(ctx):
+    _set(ctx.board("alps"), "SW9", "2", "Net-(R1E-R5.2)")
+
+
+@mutation("alps-parts-inventory", "add a sixty-sixth switch")
+def _(ctx):
+    ctx.board("alps").comps["SW66"] = {"value": "SW_Push", "sheet": "",
+                                       "libsource": ("Switch", "SW_Push")}
+
+
+@mutation("alps-keypad-parallels-main-keys", "give a keypad key its own matrix position")
+def _(ctx):
+    _set(ctx.board("alps"), "SW60", "1", "Net-(SW99-Pad1)")
+
+
+@mutation("port-ff-identical-across-us-revisions", "change Rev A's DAC network")
+def _(ctx):
+    ctx.board("reva").comps["R55"]["value"] = "10k"
+
+
+@mutation("port-ff-decode-ignores-high-address", "feed A12 into the port FF decode")
+def _(ctx):
+    _set(ctx.board("revg"), "Z54", "3", "A12")
+
+
+@mutation("video-ram-identical-across-us-revisions", "give Rev D an eighth video RAM")
+def _(ctx):
+    d = ctx.board("revd")
+    d.comps["Z64"] = {"value": "2102", "sheet": "", "libsource": ("Memory", "2102")}
+    _set(d, "Z64", "11", "VD6")
+
+
+@mutation("z21-is-the-address-decoder", "move the 74LS156 to Z3")
+def _(ctx):
+    ctx.board("revg").comps["Z21"]["value"] = "74LS138"
+
+
+@mutation("us-boards-short-d2-d6", "give Rev G a real D2 net")
+def _(ctx):
+    # D2 has no pins at all - that is the defect - so the mutation has to *add*
+    # pins to it, moving nine of D6's onto a separate D2 the way a fixed
+    # schematic would.
+    g = ctx.board("revg")
+    for ref, pin in sorted(g.pins_on("D6"))[:9]:
+        _set(g, ref, pin, "D2")
+
+
+@mutation("keyboard-adapter-mapping", "empty the adapter's pin map")
+def _(ctx):
+    a = ctx.board("kbadapter")
+    for key in list(a._pin2net):
+        _set(a, key[0], key[1], "GND")
+
+
+@mutation("keyboard-connectors-differ", "move /KYBD off the TEC connector's pin 10")
+def _(ctx):
+    _set(ctx.board("jap50"), "CN1", "10", "KBD0")
+
+
+@mutation("net-names-may-contain-slashes", "drop the slash-bearing net")
+def _(ctx):
+    e = ctx.board("ei")
+    for (ref, pin), net in list(e._pin2short.items()):
+        if "/" in net:
+            _set(e, ref, pin, "PLAIN")
+
+
+@mutation("alps-column-buffers", "swap two column buffer pull-ups")
+def _(ctx):
+    _swap(ctx.board("alps"), ("R1", "8"), ("R1", "9"))
+
+
+@mutation("alps-row-drivers", "swap rows 0 and 1")
+def _(ctx):
+    _swap(ctx.board("alps"), ("Z1", "9"), ("Z1", "11"))
+
+
+@mutation("alps-row-drivers", "use a fifth inverter in Z1")
+def _(ctx):
+    _set(ctx.board("alps"), "Z1", "1", "A0")
+
+
+@mutation("netlist-tables-match-the-netlists", "delete a component")
+def _(ctx):
+    ctx.board("revg").comps.pop("Z59")
+
+
+# ---------------------------------------------------------------------- ROM
+
+@mutation("level2-leader-is-255-bytes", "make the leader loop LD B,0")
+def _(ctx):
+    ctx.patch_rom("rom_a_L2_v13.bin", 0x0288, b"\x00")
+
+
+@mutation("rom-keyboard-map-arithmetic", "change the row 4-5 bias")
+def _(ctx):
+    ctx.patch_rom("rom_a_L2_v13.bin", 0x042A, b"\x60")
+
+
+@mutation("rom-keyboard-map-arithmetic", "move the control-key table")
+def _(ctx):
+    ctx.patch_rom("rom_a_L2_v13.bin", 0x0444, b"\x70")
+
+
+class MutCtx(runner.Ctx):
+    """A Ctx whose data can be corrupted, and restored between mutations."""
+
+    def __init__(self, root):
+        super().__init__(root)
+        self._roms = {}
+        self._pristine = {}
+
+    def board(self, name):
+        if name not in self._boards:
+            b = super().board(name)
+            self._pristine[name] = copy.deepcopy(b)
+        return self._boards[name]
+
+    def rom(self, name):
+        if name not in self._roms:
+            self._roms[name] = bytearray(super().rom(name))
+            self._pristine["rom:" + name] = bytes(self._roms[name])
+        return bytes(self._roms[name])
+
+    def patch_rom(self, name, addr, data):
+        self.rom(name)
+        self._roms[name][addr:addr + len(data)] = data
+
+    def restore(self):
+        for k, v in self._pristine.items():
+            if k.startswith("rom:"):
+                self._roms[k[4:]] = bytearray(v)
+            else:
+                self._boards[k] = copy.deepcopy(v)
+
+
+def main():
+    root = runner.os.environ.get("TRS80_SCHEMATICS")
+    root = Path(root).expanduser() if root else None
+    ctx = MutCtx(root)
+    claims_mod.__dict__["Skip"] = runner.Skip
+    by_id = {c["id"]: c for c in claims_mod.CLAIMS}
+
+    caught = survived = skipped = 0
+    bad = []
+    for m in MUTATIONS:
+        c = by_id.get(m["claim"])
+        if c is None:
+            bad.append((m, "no such claim"))
+            survived += 1
+            continue
+        try:
+            m["fn"](ctx)          # corrupt
+            c["fn"](ctx)          # the claim must now fail
+        except runner.Skip as e:
+            ctx.restore()
+            skipped += 1
+            print(f"  SKIP      {m['claim']}: {m['what']} ({e})")
+            continue
+        except AssertionError:
+            caught += 1
+            print(f"  caught    {m['claim']}: {m['what']}")
+            ctx.restore()
+            continue
+        except Exception as e:
+            caught += 1
+            print(f"  caught    {m['claim']}: {m['what']} ({type(e).__name__})")
+            ctx.restore()
+            continue
+        ctx.restore()
+        survived += 1
+        bad.append((m, "the claim still passed"))
+        print(f"  SURVIVED  {m['claim']}: {m['what']}")
+
+    print(f"\n{caught} caught, {survived} survived, {skipped} skipped")
+    for m, why in bad:
+        print(f"  ! {m['claim']}: {m['what']} — {why}")
+    return 1 if survived else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

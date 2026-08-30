@@ -269,4 +269,10 @@ which also validates the netlist parser against KiCad's own XML export before te
 - `rom-portff-rewrites-unchanged`
 - `chargen-row-census`
 
+- `port-ff-identical-across-us-revisions`
+- `port-ff-decode-ignores-high-address`
+- `video-ram-identical-across-us-revisions`
+- `rev-g-bom-calls-z3-z71-jumpers`
+- `z21-is-the-address-decoder`
+
 If a claim below and its assertion disagree, one of them is wrong and the run says so. See [`verify/README.md`](verify/README.md) for why this exists.

@@ -163,4 +163,7 @@ which also validates the netlist parser against KiCad's own XML export before te
 - `net-names-may-contain-slashes`
 - `no-kicad-escapes-leak-into-docs`
 
+- `netlist-tables-match-the-netlists`
+- `bom-references-all-appear-in-netlist`
+
 If a claim below and its assertion disagree, one of them is wrong and the run says so. See [`../verify/README.md`](../verify/README.md) for why this exists.

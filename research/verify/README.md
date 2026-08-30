@@ -35,6 +35,7 @@ That is the failure mode this folder guards against. The rule it produced:
 | `claims.py` | one assertion per documented claim, each carrying the sentence it defends |
 | `run.py` | runs them, prints a report, exits non-zero on any failure |
 | `emit.py` | regenerates `research/netlists/*.md` using the same parser |
+| `mutate.py` | corrupts the data one claim at a time and requires that claim to fail |
 
 `emit.py` sharing `netlist.py` with `claims.py` is deliberate: the published tables and the
 assertions cannot disagree about what the netlist says, because they read it the same way.
@@ -62,13 +63,35 @@ unescaping. Both are now regression claims.
 
 ## The assertions are not vacuous
 
-An assertion that cannot fail is worse than none, so the harness is mutation-tested: corrupt the
-data in exactly the way a claim denies, and confirm the claim fails. Twelve mutations, twelve
-caught — a ROM select rewired, a socket pin moved, `Z3` given a sixteenth pin, the timer's `D`
-input lifted off ground, its clock moved to the write strobe, `R25` changed to 220k, the
-one-shot's reset repointed, `/SYSRES` extended to the drive-select latch, a diode added to the
-key matrix, the two shift keys separated, a character generator swapped, and the keyboard
-adapter's map emptied.
+An assertion that cannot fail is worse than none: it looks like verification and provides none.
+So the harness is mutation-tested, and the mutations are a committed script rather than
+something done once by hand:
+
+```sh
+TRS80_SCHEMATICS=~/schematics python3 research/verify/mutate.py
+```
+
+Each mutation corrupts the parsed data in exactly the way one claim denies, and that claim is
+then required to fail. **Twenty-seven mutations, twenty-seven caught.** A mutation the claim
+survives is printed as `SURVIVED`, and that is a defect in the claim.
+
+Writing it down as a script immediately paid for itself. The first run reported **ten
+survivors**, against claims that a hand-run had previously "confirmed":
+
+- **Six were the harness's own fault.** `nets` is the authoritative structure and
+  `_pin2net`/`_pin2short` are derived from it, so a mutation that wrote only the derived maps
+  was not a mutation at all — every claim using `pins_on` or `partition` read straight past it.
+  Three more aimed at the wrong pin, and one tried to rename a net that has no pins on it, which
+  is precisely the defect that claim exists to describe.
+- **Four were real.** `alps-row-drivers` and `alps-column-buffers` each checked that the *set*
+  `A0`–`A7` (or `D0`–`D7`) appeared somewhere on the two packages, while the document prints the
+  full row-by-row and element-by-element table. Swapping two rows left the set intact and the
+  claim passed. `port-ff-identical-across-us-revisions` checked the DAC resistor values on Rev G
+  only, so changing Rev A's `R55` went unnoticed. Both now assert the whole table on every
+  board.
+
+The tables turned out to be correct — but nothing in the harness had been checking them, and a
+count of passing assertions had said otherwise.
 
 ## Evidence classes
 
@@ -84,6 +107,15 @@ ones that can:
 | `DOC` | a period document says it | quoted with a page number; not mechanisable |
 | `DERIVED` | arithmetic over the above | assertion recomputing it |
 | `UNRESOLVED` | sources conflict | carries the conflict table; never stated as fact |
+
+## Verified, not yet documented
+
+A claim may declare no document. That means the fact is verified and the assertion runs, but no
+prose has been written for it yet — the remaining documents are still being written. The drift
+check requires every such claim to appear in this list, so nothing verified can be quietly
+forgotten:
+
+- `level2-leader-is-255-bytes` — awaiting `cassette.md`.
 
 ## Adding a claim
 

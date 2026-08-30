@@ -8,6 +8,8 @@ form "X is the only Y" must enumerate every Y and assert the complement is
 empty. A comparison that cannot produce the complement cannot support the claim.
 """
 
+import re
+
 CLAIMS = []
 
 
@@ -256,22 +258,34 @@ def _(ctx):
 @claim(
     "alps-row-drivers",
     "keyboard.md",
-    "Eight rows are driven by A0-A7 through the two 74LS05s, and A7 drives the "
-    "row carrying LSHIFT.",
+    "Eight rows are driven by A0-A7 through the two 74LS05s - the whole table, "
+    "row by row - and A7 drives the row carrying LSHIFT. Two inverters in each "
+    "package are unused.",
 )
 def _(ctx):
+    # The document prints this table, so the assertion checks the table, not
+    # merely that the set {A0..A7} appears somewhere on the two packages.
+    rows = [
+        (0, "A0", "Z1", "9", "8", "SW1"),
+        (1, "A1", "Z1", "11", "10", "SW11"),
+        (2, "A2", "Z2", "5", "6", "SW12"),
+        (3, "A3", "Z2", "9", "8", "SW13"),
+        (4, "A4", "Z1", "5", "6", "SW14"),
+        (5, "A5", "Z1", "3", "4", "SW15"),
+        (6, "A6", "Z2", "3", "4", "SW16"),
+        (7, "A7", "Z2", "11", "10", "SW8"),
+    ]
     k = ctx.board("alps")
-    pairs = [("1", "2"), ("3", "4"), ("5", "6"), ("9", "8"), ("11", "10"), ("13", "12")]
-    seen = {}
-    for z in ("Z1", "Z2"):
-        for i, o in pairs:
-            a = k.net_named(z, i)
-            if a and a.startswith("A") and a[1:].isdigit():
-                seen[a] = (z, i, o)
-    assert sorted(seen, key=lambda x: int(x[1:])) == [f"A{i}" for i in range(8)], sorted(seen)
-    z, i, o = seen["A7"]
-    out_net = k.net_of(z, o)
-    assert "SW8" in out_net, f"A7 output net is {out_net}, expected the SW8 row"
+    assert k.value("Z1") == "74LS05" and k.value("Z2") == "74LS05"
+    for row, addr, z, i, o, sw in rows:
+        assert k.net_named(z, i) == addr, f"row {row}: {z}.{i} = {k.net_named(z, i)}"
+        out = k.net_of(z, o)
+        assert sw in out, f"row {row}: {z}.{o} = {out}, expected the {sw} row"
+    assert len({(z, i) for _, _, z, i, _, _ in rows}) == 8
+    for z, i, o in (("Z1", "1", "2"), ("Z1", "13", "12"),
+                    ("Z2", "1", "2"), ("Z2", "13", "12")):
+        assert "unconnected" in k.net_named(z, i), f"{z}.{i} is used"
+        assert "unconnected" in k.net_named(z, o), f"{z}.{o} is used"
 
 
 @claim(
@@ -290,18 +304,32 @@ def _(ctx):
 @claim(
     "alps-column-buffers",
     "keyboard.md",
-    "Both 74LS368s are enabled by /KYBD, and their eight outputs cover D0-D7.",
+    "Both 74LS368s are enabled by /KYBD, and each of the eight R1 pull-up "
+    "elements reaches one named buffer input and one named data bit.",
 )
 def _(ctx):
+    cols = [
+        ("A", "2", "Z4", "10", "9", "D4"),
+        ("B", "3", "Z4", "6", "7", "D7"),
+        ("C", "4", "Z4", "4", "5", "D1"),
+        ("D", "5", "Z4", "2", "3", "D6"),
+        ("E", "6", "Z3", "10", "9", "D3"),
+        ("F", "7", "Z3", "6", "7", "D5"),
+        ("G", "8", "Z3", "4", "5", "D0"),
+        ("H", "9", "Z3", "2", "3", "D2"),
+    ]
     k = ctx.board("alps")
     for z in ("Z3", "Z4"):
+        assert k.value(z) == "74LS368"
         assert k.net_named(z, 1) == "~{KYBD}", (z, k.net_named(z, 1))
-    outs = set()
-    for z in ("Z3", "Z4"):
-        for (r, p), n in k._pin2net.items():
-            if r == z and n.split("/")[-1].startswith("D") and n.split("/")[-1][1:].isdigit():
-                outs.add(n.split("/")[-1])
-    assert outs == {f"D{i}" for i in range(8)}, outs
+    for elem, rpin, z, i, o, bit in cols:
+        assert k.net_of("R1", rpin) == k.net_of(z, i), (
+            f"R1{elem} (pin {rpin}) does not reach {z}.{i}"
+        )
+        assert k.net_named(z, o) == bit, f"{z}.{o} = {k.net_named(z, o)}, want {bit}"
+    assert {c[5] for c in cols} == {f"D{i}" for i in range(8)}
+    # SHIFT returns on D0, through R1G and Z3 - the document says so in two places.
+    assert k.net_of("SW8", "1") == k.net_of("R1", "8")
 
 
 @claim(
@@ -632,15 +660,325 @@ def _(ctx):
 )
 def _(ctx):
     import pathlib
-    import re
 
     root = pathlib.Path(__file__).resolve().parent.parent
     ids = {c["id"] for c in CLAIMS}
-    cited = set()
+    self_id = "claims-and-docs-do-not-drift"
+
+    # What each document cites, as `- \`id\`` bullets under its checking section.
+    cited = {}
     for f in list(root.glob("*.md")) + list(root.glob("*/*.md")):
+        rel = str(f.relative_to(root))
         for m in re.finditer(r"^- `([a-z0-9-]+)`$", f.read_text(), re.M):
-            if m.group(1) in ids or "-" in m.group(1):
-                cited.add(m.group(1))
-    cited &= ids | {i for i in cited if i in ids}
-    missing = ids - cited - {"claims-and-docs-do-not-drift"}
-    assert not missing, f"claims cited by no document: {sorted(missing)}"
+            cited.setdefault(m.group(1), set()).add(rel)
+
+    # 1. Every cited id exists. A typo in a document is a broken citation, and
+    #    the previous version of this check could not see one.
+    unknown = {i: sorted(v) for i, v in cited.items() if i not in ids}
+    assert not unknown, f"documents cite ids that do not exist: {unknown}"
+
+    # 2. Every claim is cited by *the document it names*, not merely somewhere.
+    wrong = {}
+    for c in CLAIMS:
+        if c["id"] == self_id or c["doc"] is None:
+            continue
+        where = cited.get(c["id"], set())
+        if c["doc"] not in where:
+            wrong[c["id"]] = {"declares": c["doc"], "cited by": sorted(where)}
+    assert not wrong, f"claims not cited by their own document: {wrong}"
+
+    # 3. A claim with no document is a finding nobody has written up yet. It is
+    #    allowed, but it has to be listed, so it cannot be quietly forgotten.
+    pending = (root / "verify" / "README.md").read_text()
+    section = pending.split("## Verified, not yet documented")[-1]
+    for c in CLAIMS:
+        if c["doc"] is None:
+            assert f"`{c['id']}`" in section, (
+                f"{c['id']} has no document and is not listed as pending"
+            )
+
+
+# ------------------------------------------------- round 2: prose coverage
+
+def _same_across(ctx, boards, refs, label):
+    """Assert a set of references has identical pin->net mapping on every board."""
+    base = None
+    for b in boards:
+        n = ctx.board(b)
+        sig = {}
+        for ref in refs:
+            for (r, p), net in n._pin2net.items():
+                if r == ref:
+                    sig[(r, p)] = n._pin2short[(r, p)]
+        if base is None:
+            base, bname = sig, b
+        else:
+            diff = {k for k in set(base) | set(sig) if base.get(k) != sig.get(k)}
+            assert not diff, f"{label}: {bname} vs {b} differ at {sorted(diff)}"
+
+
+@claim(
+    "port-ff-identical-across-us-revisions",
+    "revisions.md",
+    "Port FF is bit-for-bit identical across Rev A, D, E and G: the same latch, "
+    "the same read buffers, the same decode and the same DAC network.",
+)
+def _(ctx):
+    refs = ["Z59", "Z44", "Z54", "Z52", "Z36", "Z25", "Z41", "Z24", "Z4",
+            "R53", "R54", "R55", "R56"]
+    _same_across(ctx, ("reva", "revd", "reve", "revg"), refs, "port FF")
+    want = {"Z59": "74LS175", "Z44": "74LS367", "Z54": "74LS30", "Z4": "LM3900",
+            "Z24": "74LS132", "Z41": "75452",
+            "R53": "1.2k", "R54": "7.5k", "R55": "7.5k", "R56": "220k"}
+    for b in ("reva", "revd", "reve", "revg"):
+        n = ctx.board(b)
+        got = {r: n.value(r) for r in want}
+        assert got == want, f"{b}: {got}"
+
+
+@claim(
+    "port-ff-decode-ignores-high-address",
+    "revisions.md",
+    "The port FF decode - Z54A, Z52C, Z36A - uses only A0-A7. A8-A15 reach none "
+    "of those three gates, which is why port FF answers to every port.",
+)
+def _(ctx):
+    # Gate pins, not package pins: Z52 and Z36 are shared packages whose other
+    # gates do unrelated work, and A10 does reach two of those. Naming the gate
+    # is the whole point of the claim.
+    gate_pins = {
+        "Z54": ["1", "2", "3", "4", "5", "6", "11", "12", "8"],   # the 74LS30, one gate
+        "Z52": ["5", "6"],                                        # inverter C
+        "Z36": ["1", "2", "3"],                                   # OR gate A
+    }
+    for b in ("reva", "revd", "reve", "revg"):
+        n = ctx.board(b)
+        seen = set()
+        for ref, pins in gate_pins.items():
+            for pin in pins:
+                seen.add(n.net_named(ref, pin))
+        high = {s for s in seen
+                if re.fullmatch(r"A(\d+)", s) and int(s[1:]) > 7}
+        assert not high, f"{b}: port FF decode gates touch {sorted(high)}"
+        low = {s for s in seen if re.fullmatch(r"A[0-7]", s)}
+        assert low == {f"A{i}" for i in range(8)}, f"{b}: decode sees {sorted(low)}"
+
+
+@claim(
+    "video-ram-identical-across-us-revisions",
+    "revisions.md",
+    "The video RAM is identical on all four US boards: the same seven 2102s, the "
+    "same Z30 NOR deriving bit 6, the same read buffers.",
+)
+def _(ctx):
+    refs = ["Z45", "Z46", "Z47", "Z48", "Z61", "Z62", "Z63", "Z30", "Z60"]
+    _same_across(ctx, ("reva", "revd", "reve", "revg"), refs, "video RAM")
+    for b in ("reva", "revd", "reve", "revg"):
+        n = ctx.board(b)
+        assert len([r for r in n.comps if n.value(r) == "2102"]) == 7, b
+        assert not [r for r, p in n.pins_on("VD6") if n.value(r) == "2102"], b
+
+
+@claim(
+    "netlist-tables-match-the-netlists",
+    "netlists/README.md",
+    "The component, net and connection counts in the index table are the counts "
+    "the netlists actually have.",
+)
+def _(ctx):
+    import pathlib
+    import re
+
+    idx = pathlib.Path(__file__).resolve().parent.parent / "netlists" / "README.md"
+    if not idx.exists():
+        raise ctx.Skip("netlists/README.md missing")
+    rows = {}
+    for m in re.finditer(r"\[`(\w+)\.md`\]\(\1\.md\)[^|]*\|[^|]*\|\s*(\d+)\s*\|\s*(\d+)\s*\|\s*(\d+)\s*\|",
+                         idx.read_text()):
+        rows[m.group(1)] = (int(m.group(2)), int(m.group(3)), int(m.group(4)))
+    assert len(rows) == 11, f"parsed {len(rows)} rows from the index table"
+    for board, (c, nets, conns) in rows.items():
+        n = ctx.board(board)
+        got = (len(n.comps), len(n.nets), sum(len(x["nodes"]) for x in n.nets))
+        assert got == (c, nets, conns), f"{board}: table says {(c,nets,conns)}, netlist has {got}"
+
+
+@claim(
+    "bom-references-all-appear-in-netlist",
+    "netlists/README.md",
+    "Every reference in a board's bill of materials appears in its netlist.",
+)
+def _(ctx):
+    import csv
+    import re
+
+    if ctx.root is None:
+        raise ctx.Skip("TRS80_SCHEMATICS is not set")
+    dirs = {
+        "revg": "TRS-80-Model-I-G-E1-main",
+        "jap20": "TRS-80-Model-I-Jap20-E1-main",
+        "jap50": "TRS-80-Model-I-Jap50-E1-main",
+        "ei": "TRS-80-Model-I-Expansion-Interface-Rev-D-main",
+    }
+    checked = 0
+    for board, d in dirs.items():
+        csvs = list((ctx.root / d / "Latest").glob("*BOM*.csv"))
+        if not csvs:
+            continue
+        refs = set()
+        for row in csv.reader(csvs[0].open()):
+            if not row or row[0].lower().startswith("ref"):
+                continue
+            for r in re.split(r"[,\s]+", row[0].strip()):
+                if re.match(r"^[A-Za-z]+\d", r):
+                    refs.add(r)
+        missing = refs - set(ctx.board(board).comps)
+        assert not missing, f"{board}: in BOM but not netlist: {sorted(missing)}"
+        checked += 1
+    if not checked:
+        raise ctx.Skip("no BOM csv found")
+
+
+@claim(
+    "rev-g-bom-calls-z3-z71-jumpers",
+    "revisions.md",
+    "The Rev G bill of materials lists Z3 and Z71 together as a jumper / 8-bit "
+    "DIP switch.",
+)
+def _(ctx):
+    if ctx.root is None:
+        raise ctx.Skip("TRS80_SCHEMATICS is not set")
+    csvs = list((ctx.root / "TRS-80-Model-I-G-E1-main" / "Latest").glob("*BOM*.csv"))
+    if not csvs:
+        raise ctx.Skip("Rev G BOM not found")
+    line = [l for l in csvs[0].read_text().splitlines() if "Z3," in l or '"Z3, Z71"' in l]
+    assert line, "no BOM row naming Z3"
+    t = line[0]
+    assert "Z71" in t, t
+    assert "Jumper" in t or "DIP" in t, t
+
+
+@claim(
+    "z21-is-the-address-decoder",
+    "revisions.md",
+    "The 74LS156 address decoder is Z21, not Z3 - on every US revision.",
+)
+def _(ctx):
+    for b in ("reva", "revd", "reve", "revg"):
+        n = ctx.board(b)
+        assert n.value("Z21") == "74LS156", f"{b} Z21 = {n.value('Z21')}"
+        assert n.value("Z3") != "74LS156", f"{b} Z3 = {n.value('Z3')}"
+
+
+@claim(
+    "alps-parts-inventory",
+    "keyboard.md",
+    "The keyboard is 65 switch positions, four ICs, one eight-element pull-up "
+    "pack, one LED resistor, two decoupling capacitors, the LED and the "
+    "connector - ten references and nothing else.",
+)
+def _(ctx):
+    k = ctx.board("alps")
+    assert len([r for r in k.comps if r.startswith("SW")]) == 65
+    assert {r: k.value(r) for r in k.comps if not r.startswith("SW")} == {
+        "Z1": "74LS05", "Z2": "74LS05", "Z3": "74LS368", "Z4": "74LS368",
+        "R1": "4.7k", "R2": "330", "C1": "0.1uF", "C2": "0.1uF",
+        "CR1": "RED 5mm", "J1": "Connection Keyboad Side",
+    }
+    # R1 is one pack: pin 1 common to +5V, pins 2-9 the eight elements.
+    assert k.net_named("R1", "1") == "+5V"
+    assert len({k.net_named("R1", str(i)) for i in range(2, 10)}) == 8
+
+
+@claim(
+    "alps-keypad-parallels-main-keys",
+    "keyboard.md",
+    "SW54-SW65, the numeric keypad, are each wired in parallel with one of "
+    "SW1-SW53, so the keypad occupies no matrix position of its own.",
+)
+def _(ctx):
+    k = ctx.board("alps")
+    pos = {}
+    for ref in (r for r in k.comps if r.startswith("SW")):
+        pins = [k.net_named(ref, p) for (r, p) in k._pin2short if r == ref]
+        pos[ref] = tuple(sorted(pins))
+    main = {r: v for r, v in pos.items() if int(r[2:]) <= 53}
+    pad = {r: v for r, v in pos.items() if int(r[2:]) > 53}
+    assert len(main) == 53 and len(pad) == 12
+    for r, v in pad.items():
+        assert v in set(main.values()), f"{r} is not parallel with any main key"
+    # ... and the claim's real content: no *new* position is introduced.
+    assert set(pos.values()) == set(main.values())
+    # SW8/SW9 are the only pair inside the main keyboard that share a position.
+    dup = [v for v in set(main.values()) if list(main.values()).count(v) > 1]
+    assert len(dup) == 1 and sorted(r for r, v in main.items() if v == dup[0]) == [
+        "SW8", "SW9"
+    ]
+    assert len(set(main.values())) == 52
+
+
+@claim(
+    "rom-keyboard-map-arithmetic",
+    "keyboard.md",
+    "The ROM turns a row and column into a character by row*8+col+40h, with "
+    "-70h+40h for rows 4-5, an XOR 10h above 3Ch, and a table at 0050h for row 6.",
+)
+def _(ctx):
+    d = ctx.rom("rom_a_L2_v13.bin")
+    # The instruction bytes that implement it, at the addresses the claim names.
+    for addr, want in (
+        (0x03FE, b"\x07\x57\x0e\x01"),          # RLCA / LD D,A / LD C,1
+        (0x0410, b"\xc6\x40\xfe\x60"),          # ADD A,40h / CP 60h
+        (0x0429, b"\xd6\x70"),                    # SUB 70h
+        (0x042D, b"\xc6\x40\xfe\x3c"),          # ADD A,40h / CP 3Ch
+        (0x0433, b"\xee\x10"),                    # XOR 10h
+        (0x0443, b"\x21\x50\x00"),               # LD HL,0050h
+    ):
+        assert d[addr:addr + len(want)] == want, f"{addr:04X}: {d[addr:addr+len(want)].hex()}"
+
+    def decode(row, col, shift=0):
+        a = row * 8 + col + 0x40
+        if a < 0x60:                       # rows 0-3
+            return a
+        t = a - 0x70
+        if t < 0:                          # rows 4-5
+            a = t + 0x40
+            return a ^ 0x10 if a >= 0x3C else a
+        return d[0x0050 + t * 2 + shift]   # rows 6-7, via the table
+
+    # The twelve keypad positions, and what the ROM returns for them. These four
+    # were confirmed by calling 03FEh on the machine itself.
+    assert decode(4, 0) == 0x30 and decode(4, 7) == 0x37
+    assert decode(5, 0) == 0x38 and decode(5, 1) == 0x39
+    assert decode(5, 6) == 0x2E
+    assert decode(6, 0) == 0x0D
+    assert [decode(0, c) for c in range(8)] == list(b"@ABCDEFG")
+    assert [decode(2, c) for c in range(8)] == list(b"PQRSTUVW")
+
+
+@claim(
+    "keyboard-designators-collide-with-mainboard",
+    "keyboard.md",
+    "The keyboard PCB has its own Z1-Z4, unrelated to the main board's Z1-Z4 - "
+    "so a designator must always be cited with its board.",
+)
+def _(ctx):
+    k, g = ctx.board("alps"), ctx.board("revg")
+    for ref in ("Z1", "Z2", "Z3", "Z4"):
+        assert k.value(ref) != g.value(ref), (
+            f"{ref}: keyboard {k.value(ref)!r} vs main board {g.value(ref)!r}"
+        )
+
+
+@claim(
+    "level2-leader-is-255-bytes",
+    None,  # awaiting cassette.md
+    "The Level II tape leader loop is LD B,0FFh with the XOR A outside it, so it "
+    "writes 255 zero bytes and not 256.",
+)
+def _(ctx):
+    d = ctx.rom("rom_a_L2_v13.bin")
+    assert d[0x0287:0x0289] == bytes([0x06, 0xFF]), d[0x0287:0x0289].hex()
+    assert d[0x0289] == 0xAF, "expected XOR A before the loop"
+    assert d[0x028A:0x028D] == bytes([0xCD, 0x64, 0x02]), "expected CALL 0264h"
+    assert d[0x028D:0x028F] == bytes([0x10, 0xFB]), "expected DJNZ back to the CALL"

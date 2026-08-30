@@ -1,8 +1,8 @@
 # The keyboard
 
 There is no keyboard controller. There is no encoder, no debounce circuit, no diode matrix
-and no interrupt. There are 53 switches, four ICs and eight resistors, and everything else is
-done by the ROM.
+and no interrupt. There are 65 switch positions, four ICs and two resistor references, and
+everything else is done by the ROM.
 
 That is not a simplification for an emulator's benefit — it is what the schematic shows, and
 it is why keyboard handling is the part of Model I emulation that most often goes subtly
@@ -76,9 +76,20 @@ block a sneak path, so ghosting is real hardware behaviour rather than something
 must suppress.
 
 There is no debounce hardware either — no capacitors on any matrix line, no monostable, no
-Schmitt trigger. The complete parts list is the four ICs, the `R1` pull-up pack, `R9` for the
-LED, two decoupling capacitors, the switches and the connector. Debouncing is the ROM's
-job, and how it does it is the reason emulated typing drops characters.
+Schmitt trigger. The complete parts list is ten references and nothing else:
+
+| ref | value | what |
+|---|---|---|
+| `Z1`, `Z2` | 74LS05 | row drivers, open collector |
+| `Z3`, `Z4` | 74LS368 | column buffers, inverting tri-state |
+| `R1` | 4.7 k | one eight-element pull-up pack, common pin 1 to `+5V` |
+| `R2` | 330 | the LED's series resistor |
+| `C1`, `C2` | 0.1 uF | decoupling |
+| `CR1` | RED 5mm | the power LED |
+| `J1` | - | the connector to the main board |
+
+Debouncing is the ROM's job, and how it does it is the reason emulated typing drops
+characters.
 
 ## Both shift keys are one switch
 
@@ -86,6 +97,57 @@ job, and how it does it is the reason emulated typing drops characters.
 are electrically indistinguishable, which is why the matrix has one SHIFT bit and not two.
 
 SHIFT returns on **`D0`** through `R1G` and `Z3`.
+
+## The numeric keypad is twelve keys the machine cannot see
+
+`SW1`–`SW53` are the main keyboard. `SW54`–`SW65` are a numeric keypad — and **every one of
+the twelve is wired in parallel with a main key.** There is no thirteenth row, no spare column
+and no extra data bit: the keypad occupies matrix positions the main keyboard already uses.
+
+| keypad | parallel with | row | bit | character |
+|---|---|---|---|---|
+| `SW54` | `SW5` | 4 | `D0` | `0` |
+| `SW57` | `SW14` | 4 | `D1` | `1` |
+| `SW59` | `SW21` | 4 | `D2` | `2` |
+| `SW60` | `SW27` | 4 | `D3` | `3` |
+| `SW61` | `SW33` | 4 | `D4` | `4` |
+| `SW62` | `SW39` | 4 | `D5` | `5` |
+| `SW63` | `SW45` | 4 | `D6` | `6` |
+| `SW65` | `SW51` | 4 | `D7` | `7` |
+| `SW55` | `SW6` | 5 | `D0` | `8` |
+| `SW58` | `SW15` | 5 | `D1` | `9` |
+| `SW64` | `SW46` | 5 | `D6` | `.` |
+| `SW56` | `SW7` | 6 | `D0` | ENTER |
+
+The set is its own confirmation. Nothing about the netlist knows what a keypad is — the twelve
+duplicated positions were found by comparing switch net-pairs — and they come out as exactly
+`0`–`9`, `.` and ENTER, which is precisely the twelve keys a numeric keypad has and no others.
+A random dozen duplicates would not do that.
+
+**So the keypad is invisible to software.** Keypad `7` and main-row `7` are the same bit of the
+same row; no program can distinguish them, and no emulator needs a separate keypad matrix. It
+also means the keypad inherits the main keyboard's ghosting rather than being isolated from it.
+
+The characters in that table are not read off a key-cap drawing. They are what the ROM's own
+decoder returns for those coordinates: calling `03FE` with `A` = row x 4 and `E` = the column
+mask gives `30h` for row 4 bit 0, `37h` for row 4 bit 7, `2Eh` for row 5 bit 6, and `0Dh` for
+row 6 bit 0 — the last arriving via the control-key table at `0050h`, with `HL` left pointing
+at it.
+
+## The map the ROM computes
+
+Worth stating once, because every keyboard claim above resolves to it. After the scan the ROM
+holds a row index and a column mask, converts the mask to a column index, and computes:
+
+| rows | arithmetic | result |
+|---|---|---|
+| 0-3 | `row*8 + col + 40h` | `@`, `A`-`G`, `H`-`O`, `P`-`W`, `X`-`Z` |
+| 4-5 | `row*8 + col + 40h - 70h + 40h` | `0`-`9`, then `:;,-./` after an `XOR 10h` for codes `3Ch` and up |
+| 6 | index `col*2 + shift` into the table at `0050h` | ENTER, CLEAR, BREAK, the four arrows, space |
+| 7 | not decoded as a key | SHIFT, sampled separately |
+
+Row 7 is never reached by that arithmetic because the scan loop stops before it; SHIFT is read
+directly from `3880h` after a key has been found, which is why SHIFT has to be down *first*.
 
 ## The ROM's scan, and why typing needs timing
 
@@ -173,5 +235,10 @@ which also validates the netlist parser against KiCad's own XML export before te
 - `alps-no-debounce`
 - `keyboard-adapter-mapping`
 - `keyboard-connectors-differ`
+
+- `alps-parts-inventory`
+- `alps-keypad-parallels-main-keys`
+- `rom-keyboard-map-arithmetic`
+- `keyboard-designators-collide-with-mainboard`
 
 If a claim below and its assertion disagree, one of them is wrong and the run says so. See [`verify/README.md`](verify/README.md) for why this exists.

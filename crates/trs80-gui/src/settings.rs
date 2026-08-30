@@ -185,7 +185,7 @@ impl App {
                             }
                             Err(e) => Err(e.to_string()),
                         });
-                        self.drawn = (u64::MAX, false);
+                        self.drawn = None;
                         match built {
                             Ok(()) => self.say("machine restarted"),
                             Err(e) => self.fail(e),

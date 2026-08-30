@@ -12,7 +12,7 @@ mod settings;
 use eframe::egui;
 use egui::{Color32, ColorImage, TextureHandle, TextureOptions};
 use keymap::KeyMode;
-use trs80_core::video::{CELL_H, SCREEN_H, SCREEN_W};
+use trs80_core::video::{Bitmap, SCREEN_H, SCREEN_W};
 use trs80_core::{
     CellRect, CharGen, CharSet, Dos, InputKind, InputSource, Key, MachineConfig, RomSet, Roms,
     TypingTiming,
@@ -35,6 +35,70 @@ const PIXEL_ASPECT: f32 = 0.52;
 /// The visible phosphor colour. A P4 white-ish tube, warmed very slightly.
 const PHOSPHOR: Color32 = Color32::from_rgb(0xE8, 0xEC, 0xE4);
 
+/// The green-screen conversion, for anyone who had a monitor rather than a television.
+const GREEN: Color32 = Color32::from_rgb(0x66, 0xFF, 0x88);
+
+fn phosphor(green: bool) -> Color32 {
+    if green {
+        GREEN
+    } else {
+        PHOSPHOR
+    }
+}
+
+/// Everything the screen texture is built from.
+///
+/// The picture used to be cached on `(vram_version, alt_charset)` alone, and the two
+/// display toggles changed how it was *built* without saying so — so neither took
+/// effect until the machine next wrote to video RAM. At a `READY` prompt that is never:
+/// the Level II cursor does not blink, and `Video::write` only bumps the version on a
+/// real byte change. Both checkboxes were therefore dead exactly when someone would be
+/// looking at them. `wide` was missing for the same reason: switching to 32 columns is
+/// a write to port `FF`, which touches no video RAM at all.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct TextureKey {
+    vram_version: u64,
+    alt_charset: bool,
+    wide: bool,
+    scanlines: bool,
+    green: bool,
+}
+
+/// Whether a raster line is one of the dimmed ones.
+///
+/// Alternate lines, which is what a scanline effect is and what the toggle's name
+/// promises. Two earlier attempts at "the gap between character rows" do not work and
+/// are worth recording so nobody tries them again: rows 8 to 11 of each twelve-row cell
+/// are blank by construction — `cell_pixel` returns false outside the eight-row glyph
+/// band — and the *last* glyph row is blank too for every character without a
+/// descender, because the font draws its body on rows 0 to 6 and keeps row 7 for the
+/// tails of `g`, `j`, `p`, `q` and `y`. Dimming either one recolours nothing, which is
+/// how this shipped invisible. The inter-row gap a photograph shows is already there:
+/// the emulator renders those four blank rows black for free.
+fn is_dim_row(y: usize) -> bool {
+    y % 2 == 1
+}
+
+/// Colour a rendered bitmap, dimming the scanline row when asked.
+///
+/// Split out of the texture build so it can be tested: it needs no GL context, no
+/// `Session` and no window — only the bitmap the core already knows how to render.
+fn shade(bmp: &Bitmap, fg: Color32, scanlines: bool) -> Vec<Color32> {
+    // Half brightness rather than a third: at every other line, a third reads as a
+    // dirty screen instead of a scanned one.
+    let dim = Color32::from_rgba_premultiplied(fg.r() / 2, fg.g() / 2, fg.b() / 2, 255);
+    let mut pixels = vec![Color32::BLACK; bmp.w * bmp.h];
+    for y in 0..bmp.h {
+        let faint = scanlines && is_dim_row(y);
+        for x in 0..bmp.w {
+            if bmp.get(x, y) {
+                pixels[y * bmp.w + x] = if faint { dim } else { fg };
+            }
+        }
+    }
+    pixels
+}
+
 pub struct App {
     session: Session,
     chargen: CharGen,
@@ -45,7 +109,7 @@ pub struct App {
     /// Screen version and generator the texture was built from, so it is only rebuilt
     /// on a change. The generator has to be part of it: switching fonts repaints every
     /// cell without touching video RAM, so the version alone would miss it.
-    drawn: (u64, bool),
+    drawn: Option<TextureKey>,
     key_mode: KeyMode,
     /// Pending configuration edits, applied on "restart machine".
     pending: MachineConfig,
@@ -109,7 +173,7 @@ impl App {
             roms: roms.clone(),
             session,
             texture: None,
-            drawn: (u64::MAX, false),
+            drawn: None,
             key_mode: KeyMode::default(),
             pending,
             pending_rom: None,
@@ -132,17 +196,18 @@ impl App {
 
     /// Rebuild the screen texture from the published video RAM.
     fn refresh_texture(&mut self, ctx: &egui::Context, view: &MachineView) {
-        if self.texture.is_some() && self.drawn == (view.vram_version, view.alt_charset) {
+        let key = TextureKey {
+            vram_version: view.vram_version,
+            alt_charset: view.alt_charset,
+            wide: view.wide,
+            scanlines: self.scanlines,
+            green: self.green,
+        };
+        if self.texture.is_some() && self.drawn == Some(key) {
             return;
         }
-        self.drawn = (view.vram_version, view.alt_charset);
+        self.drawn = Some(key);
 
-        let fg = if self.green {
-            Color32::from_rgb(0x66, 0xFF, 0x88)
-        } else {
-            PHOSPHOR
-        };
-        let mut pixels = vec![Color32::BLACK; SCREEN_W * SCREEN_H];
         // Render through the core so the window and the agent cannot disagree about
         // what the screen looks like.
         let bmp = trs80_core::render_ram(
@@ -153,20 +218,7 @@ impl App {
             self.chargen.select(view.alt_charset),
             CellRect::FULL,
         );
-        for y in 0..SCREEN_H {
-            // A faint scanline gap, which is most of what makes a photograph of the
-            // real display look the way it does.
-            let dim = self.scanlines && y % CELL_H >= CELL_H - 1;
-            for x in 0..SCREEN_W {
-                if bmp.get(x, y) {
-                    pixels[y * SCREEN_W + x] = if dim {
-                        Color32::from_rgba_premultiplied(fg.r() / 3, fg.g() / 3, fg.b() / 3, 255)
-                    } else {
-                        fg
-                    };
-                }
-            }
-        }
+        let pixels = shade(&bmp, phosphor(key.green), key.scanlines);
         let image = ColorImage {
             size: [SCREEN_W, SCREEN_H],
             pixels,
@@ -904,4 +956,126 @@ pub fn run(session: Session, roms: Roms) -> eframe::Result<()> {
         options,
         Box::new(move |_cc| Ok(Box::new(App::new(session, &roms)))),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trs80_core::video::VRAM_LEN;
+
+    /// A screen with `READY` on it, rendered the way the window renders one.
+    fn a_screen_of_text() -> Bitmap {
+        let mut ram = [b' '; VRAM_LEN];
+        for (i, c) in b"READY".iter().enumerate() {
+            ram[i] = *c;
+        }
+        let roms = Roms::embedded();
+        let chargen = CharGen::new(&roms).expect("the embedded character generator");
+        trs80_core::render_ram(
+            &ram,
+            false,
+            false,
+            &trs80_core::VideoConfig::default(),
+            chargen.select(false),
+            CellRect::FULL,
+        )
+    }
+
+    /// The toggle has to change pixels, not just a flag.
+    ///
+    /// Asserting that the cache key moved would pass while the screen stayed identical,
+    /// which is exactly the state this crate shipped in. So this renders a real line of
+    /// text through the core and compares the two pictures.
+    #[test]
+    fn scanlines_change_what_a_screen_of_text_looks_like() {
+        let bmp = a_screen_of_text();
+        let plain = shade(&bmp, PHOSPHOR, false);
+        let striped = shade(&bmp, PHOSPHOR, true);
+        assert_ne!(plain, striped, "the scanline toggle changed nothing");
+
+        // Only lit pixels on a dimmed line differ, and there is at least one.
+        let mut dimmed = 0;
+        for y in 0..bmp.h {
+            for x in 0..bmp.w {
+                let i = y * bmp.w + x;
+                if is_dim_row(y) && bmp.get(x, y) {
+                    assert_ne!(plain[i], striped[i], "{x},{y} should be dimmed");
+                    dimmed += 1;
+                } else {
+                    assert_eq!(plain[i], striped[i], "{x},{y} should be untouched");
+                }
+            }
+        }
+        assert!(dimmed > 0, "no lit pixel fell on a dimmed line");
+    }
+
+    /// Every glyph row is reachable, which the two earlier rules were not.
+    ///
+    /// `READY` alone has to put lit pixels on both a dimmed line and an undimmed one.
+    /// Dimming row 11 of the cell, or the last row of the glyph band, satisfied neither.
+    #[test]
+    fn text_lands_on_both_kinds_of_line() {
+        let bmp = a_screen_of_text();
+        let mut on_dim = false;
+        let mut on_bright = false;
+        for y in 0..bmp.h {
+            for x in 0..bmp.w {
+                if bmp.get(x, y) {
+                    if is_dim_row(y) {
+                        on_dim = true;
+                    } else {
+                        on_bright = true;
+                    }
+                }
+            }
+        }
+        assert!(on_dim && on_bright, "dim={on_dim} bright={on_bright}");
+    }
+
+    /// Green is a different picture too, and was dead for the same reason.
+    #[test]
+    fn green_phosphor_changes_what_a_screen_of_text_looks_like() {
+        let bmp = a_screen_of_text();
+        assert_ne!(
+            shade(&bmp, phosphor(false), false),
+            shade(&bmp, phosphor(true), false)
+        );
+    }
+
+    /// Every input the picture is built from has to be in the cache key.
+    ///
+    /// `wide` is the one that is easy to miss: switching to 32 double-width columns is
+    /// a write to port `FF`, which never touches video RAM, so the version does not
+    /// move and the old key could not tell the two pictures apart.
+    #[test]
+    fn the_cache_key_covers_everything_that_changes_the_picture() {
+        let base = TextureKey {
+            vram_version: 7,
+            alt_charset: false,
+            wide: false,
+            scanlines: false,
+            green: false,
+        };
+        for other in [
+            TextureKey {
+                vram_version: 8,
+                ..base
+            },
+            TextureKey {
+                alt_charset: true,
+                ..base
+            },
+            TextureKey { wide: true, ..base },
+            TextureKey {
+                scanlines: true,
+                ..base
+            },
+            TextureKey {
+                green: true,
+                ..base
+            },
+        ] {
+            assert_ne!(base, other, "this change would not repaint");
+        }
+    }
 }

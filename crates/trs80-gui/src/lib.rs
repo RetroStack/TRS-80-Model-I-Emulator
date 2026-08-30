@@ -121,6 +121,9 @@ pub struct App {
     tape_path: [String; 2],
     /// Searched before $TRS80_DISK_DIR and ./disks, the way `--disk-dir` is.
     disk_dir: String,
+    /// Draw the raster at a whole number of host pixels per dot.
+    integer_scale: bool,
+    fullscreen: bool,
     chargen: CharGen,
     /// The images this window was started with, so "restart machine" rebuilds the
     /// machine it was actually asked for rather than the built-in set.
@@ -200,6 +203,8 @@ impl App {
             tab: settings::setup::Tab::default(),
             tape_path: Default::default(),
             disk_dir: String::new(),
+            integer_scale: false,
+            fullscreen: false,
             show_debugger: false,
             scanlines: true,
             green: false,
@@ -406,9 +411,15 @@ impl App {
         let avail = ui.available_size();
         // Integer scaling keeps dots crisp; the aspect factor squeezes them
         // horizontally the way the real raster does.
-        let scale = (avail.x / (SCREEN_W as f32 * PIXEL_ASPECT))
+        let mut scale = (avail.x / (SCREEN_W as f32 * PIXEL_ASPECT))
             .min(avail.y / SCREEN_H as f32)
             .max(0.5);
+        // The comment above has always claimed integer scaling and the arithmetic has
+        // never done it, so a dot could be 2.97 host pixels and the scanline dimming
+        // landed unevenly. Now it is a choice, because flooring costs a border.
+        if self.integer_scale && scale >= 1.0 {
+            scale = scale.floor();
+        }
         let size = egui::vec2(
             SCREEN_W as f32 * PIXEL_ASPECT * scale,
             SCREEN_H as f32 * scale,
@@ -610,6 +621,38 @@ impl App {
             roms = roms.with_alt_charset(&bytes);
         }
         Ok(roms)
+    }
+
+    /// The screen as a PNG, through the same encoder the agent uses.
+    ///
+    /// Rendered from video RAM rather than grabbed from the framebuffer, so what is
+    /// saved is the machine's screen — no scanline dimming, no green tint, no window
+    /// scaling — and it matches what `trs80_screen` would hand an agent.
+    pub(crate) fn save_screenshot(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Save screenshot")
+            .add_filter("PNG", &["png"])
+            .set_file_name("trs80.png")
+            .save_file()
+        else {
+            return;
+        };
+        let view = self.session.view();
+        let bmp = trs80_core::render_ram(
+            &view.vram,
+            view.wide,
+            view.config.lowercase_mod,
+            &view.config.video,
+            self.chargen.select(view.alt_charset),
+            CellRect::FULL,
+        );
+        match trs80_agent::encode::png(&bmp, 4) {
+            Ok(bytes) => match std::fs::write(&path, bytes) {
+                Ok(()) => self.say(format!("wrote {}", path.display())),
+                Err(e) => self.fail(e.to_string()),
+            },
+            Err(e) => self.fail(e.to_string()),
+        }
     }
 
     /// A native Open dialog, filtered to what the machine can read.

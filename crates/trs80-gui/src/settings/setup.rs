@@ -483,6 +483,36 @@ impl App {
         ui.small(
             "Which generator is fitted, and whether the machine can switch, is on the ROMs tab.",
         );
+
+        ui.separator();
+        ui.checkbox(&mut self.integer_scale, "Crisp scaling")
+            .on_hover_text(
+                "a whole number of host pixels per dot. Sharper, at the cost of a border when the window is not a multiple of the raster.",
+            );
+        if ui
+            .button(if self.fullscreen {
+                "Leave full screen"
+            } else {
+                "Full screen"
+            })
+            .on_hover_text("Esc will not leave it — Esc is BREAK on this machine")
+            .clicked()
+        {
+            self.fullscreen = !self.fullscreen;
+            ui.ctx().send_viewport_cmd_to(
+                egui::ViewportId::ROOT,
+                egui::ViewportCommand::Fullscreen(self.fullscreen),
+            );
+        }
+
+        ui.separator();
+        if ui
+            .button("Save screenshot…")
+            .on_hover_text("the machine's screen as a PNG, at four pixels per dot")
+            .clicked()
+        {
+            self.save_screenshot();
+        }
     }
 
     /// How the host keyboard reaches the matrix.

@@ -1,6 +1,6 @@
 //! Output containers: raw bytes and the disk `/CMD` file.
 
-use crate::{Image, Symbol};
+use crate::{Image, Segment, Symbol};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -94,6 +94,116 @@ pub fn cmd(image: &Image, name: &str) -> Result<Vec<u8>, OutError> {
     Ok(out)
 }
 
+/// Why a `/CMD` file could not be read.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum CmdError {
+    /// A record claims more bytes than the file holds.
+    Truncated { at: usize },
+    /// A record type this reader does not know. Named rather than skipped: see
+    /// [`read_cmd`].
+    UnknownRecord { kind: u8, at: usize },
+    /// No load block anywhere, so there is nothing to put in memory.
+    Empty,
+}
+
+impl core::fmt::Display for CmdError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            CmdError::Truncated { at } => {
+                write!(f, "the file ends inside the record at byte {at}")
+            }
+            CmdError::UnknownRecord { kind, at } => write!(
+                f,
+                "record type {kind:#04X} at byte {at} is not one this reader knows"
+            ),
+            CmdError::Empty => write!(f, "no load records: nothing to put in memory"),
+        }
+    }
+}
+
+impl core::error::Error for CmdError {}
+
+/// Read a `/CMD` back into an [`Image`].
+///
+/// The inverse of [`cmd`], and held to the same cited loader arithmetic — with one
+/// distinction that matters more than it looks. **The length wrap belongs to the load
+/// record alone.** A `01` counts its two address bytes in the length and wraps, so a
+/// full 254-byte chunk emits `0` and `len < 3` means `len += 256`. Every other record's
+/// length byte is literal: [`cmd`] writes the transfer address as `02 02 lo hi`, and a
+/// title as `05 <n>` where `n` can be as low as 1 — the CLI derives it from the source
+/// file's stem, so `a.asm` gives a one-character name. A reader that wrapped everywhere
+/// would read those two as 258 and 257, run off the end, and refuse files this project
+/// had just written.
+///
+/// An unrecognised record type is an error naming the type, not a skip. Skipping by the
+/// length byte is what several loaders do, but it is a rule this project has not
+/// verified against anything, and quietly consuming an unknown record is exactly the
+/// mis-decoding the module above refuses to do elsewhere.
+///
+/// Address-contiguous load blocks are joined, because [`cmd`] splits at 254 — without
+/// that, a 300-byte segment would come back as two and the round trip would not close.
+pub fn read_cmd(bytes: &[u8]) -> Result<Image, CmdError> {
+    const LOAD: u8 = 0x01;
+    const TRANSFER: u8 = 0x02;
+    const TITLE: u8 = 0x05;
+
+    let mut image = Image::default();
+    let mut at = 0usize;
+
+    let take = |at: usize, n: usize| -> Result<&[u8], CmdError> {
+        bytes.get(at..at + n).ok_or(CmdError::Truncated { at })
+    };
+
+    while at < bytes.len() {
+        let start = at;
+        let kind = bytes[at];
+        let len = *bytes.get(at + 1).ok_or(CmdError::Truncated { at: start })? as usize;
+        at += 2;
+
+        match kind {
+            LOAD => {
+                // The length counts the address, and wraps: 0, 1 and 2 mean 256, 257
+                // and 258.
+                let len = if len < 3 { len + 256 } else { len };
+                let addr = take(at, 2)?;
+                let addr = u16::from_le_bytes([addr[0], addr[1]]);
+                let data = take(at + 2, len - 2)?;
+                at += len;
+
+                // Join a block that continues where the last one stopped.
+                match image.segments.last_mut() {
+                    Some(seg) if seg.org.wrapping_add(seg.bytes.len() as u16) == addr => {
+                        seg.bytes.extend_from_slice(data)
+                    }
+                    _ => image.segments.push(Segment {
+                        org: addr,
+                        bytes: data.to_vec(),
+                    }),
+                }
+            }
+            TRANSFER => {
+                let entry = take(at, len)?;
+                if len >= 2 {
+                    image.entry = Some(u16::from_le_bytes([entry[0], entry[1]]));
+                }
+                // The transfer address ends the file: a real loader jumps and never
+                // comes back, so anything after it is not ours to interpret.
+                break;
+            }
+            TITLE => {
+                take(at, len)?;
+                at += len;
+            }
+            kind => return Err(CmdError::UnknownRecord { kind, at: start }),
+        }
+    }
+
+    if image.is_empty() {
+        return Err(CmdError::Empty);
+    }
+    Ok(image)
+}
+
 // SYSTEM tape records deliberately live in `trs80-tape`, not here.
 //
 // This module used to frame them too, which meant the record layout — `3Ch`, the
@@ -136,10 +246,130 @@ fn row(s: &Symbol, entry: Option<u16>) -> String {
 mod tests {
     use super::*;
     use crate::{assemble, Options};
+    use alloc::format;
+    use alloc::string::{String, ToString};
     use alloc::vec;
 
     fn build(src: &str) -> Image {
         assemble(src, Options::default()).unwrap().image
+    }
+
+    /// A flat list of what actually lands in memory, so a round trip can be asserted
+    /// without caring how the writer chose to chunk it.
+    fn flat(img: &Image) -> Vec<(u16, u8)> {
+        let mut out: Vec<(u16, u8)> = Vec::new();
+        for seg in &img.segments {
+            for (i, b) in seg.bytes.iter().enumerate() {
+                out.push((seg.org.wrapping_add(i as u16), *b));
+            }
+        }
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn a_cmd_round_trips_through_its_own_reader() {
+        let img = build(" ORG 7D00h\n DB 41h\n END 7D00h\n");
+        let back = read_cmd(&cmd(&img, "PROG").unwrap()).unwrap();
+        assert_eq!(flat(&back), flat(&img));
+        assert_eq!(back.entry, Some(0x7D00));
+    }
+
+    /// The writer splits at 254, so without joining contiguous blocks a single segment
+    /// would come back as two and nothing could assert the round trip closed.
+    #[test]
+    fn a_segment_longer_than_one_record_comes_back_as_one() {
+        let mut src = String::from(" ORG 7000h\n");
+        for i in 0..300 {
+            src.push_str(&format!(" DB {}\n", i % 256));
+        }
+        src.push_str(" END 7000h\n");
+        let img = build(&src);
+        let back = read_cmd(&cmd(&img, "BIG").unwrap()).unwrap();
+        assert_eq!(back.segments.len(), 1, "the two records did not join");
+        assert_eq!(back.segments[0].bytes.len(), 300);
+        assert_eq!(flat(&back), flat(&img));
+    }
+
+    #[test]
+    fn two_separate_segments_stay_separate() {
+        let img = build(" ORG 4000h\n DB 1\n ORG 5000h\n DB 2\n END 4000h\n");
+        let back = read_cmd(&cmd(&img, "TWO").unwrap()).unwrap();
+        assert_eq!(back.segments.len(), 2);
+        assert_eq!(flat(&back), flat(&img));
+    }
+
+    /// A one-character title, which is what the CLI produces from `a.asm`.
+    ///
+    /// The length wrap belongs to the load record alone. A reader that applied it to
+    /// every record would read this `05 01` as 257 and refuse a file this project
+    /// writes routinely — and round-tripping the four- and three-character names above
+    /// would never have shown it.
+    #[test]
+    fn a_one_character_title_is_not_a_length_of_257() {
+        let img = build(" ORG 7D00h\n DB 41h\n END 7D00h\n");
+        let bytes = cmd(&img, "A").unwrap();
+        assert_eq!(&bytes[..3], &[0x05, 0x01, b'A']);
+        assert_eq!(read_cmd(&bytes).unwrap().entry, Some(0x7D00));
+    }
+
+    /// Held to the format rather than to our own writer.
+    ///
+    /// Every test above builds its input with `cmd`, so all of them would still pass if
+    /// both halves drifted together — which is exactly the failure recorded above for
+    /// the SYSTEM tape records. These bytes are written out by hand.
+    #[test]
+    fn a_handwritten_file_reads_as_the_format_says() {
+        let mut file: Vec<u8> = vec![0x05, 0x02, b'H', b'I'];
+        // A load record whose length byte is 0, which the loader reads as 256 and turns
+        // into 254 data bytes.
+        file.extend_from_slice(&[0x01, 0x00, 0x00, 0x40]);
+        file.extend((0..254u32).map(|i| i as u8));
+        // And a second, contiguous with it: 4000h + 254 = 40FEh.
+        file.extend_from_slice(&[0x01, 0x04, 0xFE, 0x40, 0xAA, 0xBB]);
+        file.extend_from_slice(&[0x02, 0x02, 0x00, 0x40]);
+
+        let img = read_cmd(&file).unwrap();
+        assert_eq!(img.entry, Some(0x4000));
+        assert_eq!(img.segments.len(), 1, "contiguous records did not join");
+        assert_eq!(img.segments[0].org, 0x4000);
+        assert_eq!(img.segments[0].bytes.len(), 256);
+        assert_eq!(img.segments[0].bytes[253], 253);
+        assert_eq!(&img.segments[0].bytes[254..], &[0xAA, 0xBB]);
+    }
+
+    /// Named, not skipped. Consuming an unknown record by its length byte is a rule
+    /// this project has not verified against anything.
+    #[test]
+    fn an_unknown_record_type_says_which_one() {
+        let file = [0x01, 0x03, 0x00, 0x40, 0x99, 0x07, 0x02, 0x00, 0x00];
+        let e = read_cmd(&file).unwrap_err();
+        assert_eq!(e, CmdError::UnknownRecord { kind: 0x07, at: 5 });
+        assert!(e.to_string().contains("0x07"), "{e}");
+    }
+
+    #[test]
+    fn a_truncated_file_is_refused() {
+        let img = build(" ORG 7D00h\n DB 41h,42h,43h\n END 7D00h\n");
+        let bytes = cmd(&img, "PROG").unwrap();
+        for cut in [bytes.len() - 1, bytes.len() / 2, 3] {
+            assert!(
+                read_cmd(&bytes[..cut]).is_err(),
+                "cut at {cut} was accepted"
+            );
+        }
+        // And a file with nothing in it at all.
+        assert_eq!(read_cmd(&[]).unwrap_err(), CmdError::Empty);
+        assert_eq!(read_cmd(&[0x05, 0x01, b'A']).unwrap_err(), CmdError::Empty);
+    }
+
+    /// A file with no transfer address loads but has nowhere to start.
+    #[test]
+    fn a_file_with_no_entry_still_loads() {
+        let file = [0x01, 0x03, 0x00, 0x40, 0x41];
+        let img = read_cmd(&file).unwrap();
+        assert_eq!(img.entry, None);
+        assert_eq!(img.segments[0].bytes, vec![0x41]);
     }
 
     #[test]

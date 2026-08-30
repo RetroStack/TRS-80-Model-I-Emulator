@@ -65,6 +65,26 @@ selected row. So:
 - **A multi-row address genuinely aliases.** `3803` returns row 0 OR row 1. There is nothing to
   prevent it, because there are no diodes.
 
+Measured, rather than argued. `A` is row 0 bit 1; `H` is row 1 bit 0:
+
+| key held | `3800` | `3801` | `3802` | `3803` | `38FF` |
+|---|---|---|---|---|---|
+| none | 0 | 0 | 0 | 0 | 0 |
+| `A` | 0 | **2** | 0 | **2** | **2** |
+| `H` | 0 | 0 | **1** | **1** | **1** |
+
+`3803` follows whichever of the two rows has the key, which is what an OR does and what a
+per-row decode could not. Reproduce it with:
+
+```basic
+10 IF PEEK(14591)=0 THEN 10
+20 A=PEEK(14336):B=PEEK(14337):C=PEEK(14338):D=PEEK(14339):E=PEEK(14591)
+30 PRINT"3800=";A;"3801=";B;"3802=";C;"3803=";D;"38FF=";E
+40 END
+```
+
+then `RUN` and hold a key.
+
 `A8` and `A9` are not decoded, so the 256-byte window repeats four times across
 `3800`–`3BFF` `[manual p.10]`: *"instead of using two hex digits, which is eight binary lines,
 we can ignore two bits and use only six binary lines."*
@@ -153,8 +173,27 @@ directly from `3880h` after a key has been found, which is why SHIFT has to be d
 
 The driver at `03E3` is **edge-triggered**. It XORs each row against a saved copy at
 `4036`–`403C` and ANDs with the current reading, so it reports only *newly* pressed keys. Having
-accepted one it spends roughly **17 ms** re-reading the row to debounce, then about **47 ms**
-more before returning — **~65 ms in which it is not scanning at all**.
+accepted one it stops scanning twice, and both waits are the same delay routine at `0060h`:
+
+```
+0060  DEC BC / LD A,B / OR C / JR NZ,0060 / RET      26 T-states per iteration
+```
+
+| where | constant | iterations | T-states | at 1.77408 MHz |
+|---|---|---|---|---|
+| `011Dh`, before re-reading the row to debounce | `LD BC,0500h` | 1280 | 33,285 | **18.8 ms** |
+| `044Ch`, after the character is decoded | `LD BC,0DACh` | 3500 | 91,005 | **51.3 ms** |
+| | | | 124,290 | **70.1 ms not scanning** |
+
+Those cycle counts are measured, not estimated: calling `0060h` on the machine with `BC` set to
+each constant returns after exactly 33,285 and 91,005 T-states. The loop is `26n + 5` — twenty-six
+per iteration, less five for the untaken jump, plus ten for the `RET`.
+
+> An earlier version of this document said 17 ms, 47 ms and ~65 ms. Those came from assuming
+> 13.5 µs per iteration, which is the figure in this emulator's own symbol annotation
+> (`crates/trs80-agent/src/symbols.rs`) and is wrong: 26 T-states at 1.77408 MHz is 14.66 µs.
+> The annotation is a debugging label and does not affect emulation, but it is the reason the
+> numbers here were about 10 % low.
 
 Two consequences, and both bite:
 
@@ -240,5 +279,8 @@ which also validates the netlist parser against KiCad's own XML export before te
 - `alps-keypad-parallels-main-keys`
 - `rom-keyboard-map-arithmetic`
 - `keyboard-designators-collide-with-mainboard`
+
+- `rom-keyboard-scan-delays`
+- `keyboard-address-is-the-row-select`
 
 If a claim below and its assertion disagree, one of them is wrong and the run says so. See [`verify/README.md`](verify/README.md) for why this exists.

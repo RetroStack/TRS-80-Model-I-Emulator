@@ -982,3 +982,91 @@ def _(ctx):
     assert d[0x0289] == 0xAF, "expected XOR A before the loop"
     assert d[0x028A:0x028D] == bytes([0xCD, 0x64, 0x02]), "expected CALL 0264h"
     assert d[0x028D:0x028F] == bytes([0x10, 0xFB]), "expected DJNZ back to the CALL"
+
+
+# ------------------------------------------------- round 3: measured timing
+
+@claim(
+    "rom-keyboard-scan-delays",
+    "keyboard.md",
+    "The scan stops twice on the delay at 0060h: LD BC,0500h before the debounce "
+    "re-read and LD BC,0DACh after decoding - 33,285 and 91,005 T-states, 18.8 ms "
+    "and 51.3 ms, 70.1 ms in which it is not scanning.",
+)
+def _(ctx):
+    d = ctx.rom("rom_a_L2_v13.bin")
+    # The delay routine itself: DEC BC / LD A,B / OR C / JR NZ,-5 / RET.
+    assert d[0x0060:0x0066] == b"\x0b\x78\xb1\x20\xfb\xc9", d[0x0060:0x0066].hex()
+    # 6 + 4 + 4 + 12 taken; the last pass takes 7, and the RET is 10.
+    per, tail = 6 + 4 + 4 + 12, 10 - 5
+
+    def cycles(n):
+        return per * n + tail
+
+    assert d[0x011C] == 0xC5 and d[0x011D] == 0x01          # PUSH BC / LD BC,nn
+    assert d[0x044B] == 0x57 and d[0x044C] == 0x01          # LD D,A  / LD BC,nn
+    debounce = int.from_bytes(d[0x011E:0x0120], "little")
+    settle = int.from_bytes(d[0x044D:0x044F], "little")
+    assert (debounce, settle) == (0x0500, 0x0DAC), (hex(debounce), hex(settle))
+    for addr in (0x0120, 0x044F):                            # both CALL 0060h
+        assert d[addr:addr + 3] == b"\xcd\x60\x00", f"{addr:04X}"
+
+    # Measured on the machine: call 0060h with each constant.
+    assert cycles(debounce) == 33285, cycles(debounce)
+    assert cycles(settle) == 91005, cycles(settle)
+
+    clock = 1_774_080
+    ms = lambda c: c / clock * 1000
+    assert round(ms(cycles(debounce)), 1) == 18.8
+    assert round(ms(cycles(settle)), 1) == 51.3
+    assert round(ms(cycles(debounce) + cycles(settle)), 1) == 70.1
+
+
+@claim(
+    "keyboard-address-is-the-row-select",
+    "keyboard.md",
+    "Every row driver input is one of A0-A7 and nothing else drives a row, so "
+    "3800 selects no row and 38FF selects all eight.",
+)
+def _(ctx):
+    k = ctx.board("alps")
+    rows = {}
+    for z, i, o in (("Z1", "9", "8"), ("Z1", "11", "10"), ("Z2", "5", "6"),
+                    ("Z2", "9", "8"), ("Z1", "5", "6"), ("Z1", "3", "4"),
+                    ("Z2", "3", "4"), ("Z2", "11", "10")):
+        rows[k.net_named(z, i)] = k.net_of(z, o)
+    assert set(rows) == {f"A{i}" for i in range(8)}, sorted(rows)
+    # The complement: nothing outside those eight inverters drives a row net.
+    for addr, net in rows.items():
+        drivers = {(r, p) for r, p in k.pins_on(net.split("/")[-1])
+                   if r in ("Z1", "Z2")}
+        assert len(drivers) == 1, f"{addr}'s row has drivers {sorted(drivers)}"
+    # And no address line reaches the board other than through them.
+    reach = {(r, p) for a in rows for r, p in k.pins_on(a)}
+    assert all(r in ("Z1", "Z2", "J1") for r, p in reach), sorted(reach)
+
+
+@claim(
+    "netlists-are-internally-consistent",
+    "netlists/README.md",
+    "On all eleven boards every node names a component that exists, every pin "
+    "number is valid for that component's symbol, and the net view and the pin "
+    "index agree on the connection count. Zero problems.",
+)
+def _(ctx):
+    problems = []
+    for name in __import__("netlist").BOARDS:
+        n = ctx.board(name)
+        seen = 0
+        for nt in n.nets:
+            for ref, pin, _f, _t in nt["nodes"]:
+                seen += 1
+                if ref not in n.comps:
+                    problems.append(f"{name}: node {ref}.{pin} has no component")
+                    continue
+                lib = n.comps[ref]["lib"]
+                if lib in n.libparts and pin not in n.libparts[lib]:
+                    problems.append(f"{name}: {ref} pin {pin} not in {lib[1]}")
+        if seen != len(n._pin2net):
+            problems.append(f"{name}: {seen} nodes but {len(n._pin2net)} indexed")
+    assert not problems, problems[:10]

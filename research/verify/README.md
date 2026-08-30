@@ -72,7 +72,7 @@ TRS80_SCHEMATICS=~/schematics python3 research/verify/mutate.py
 ```
 
 Each mutation corrupts the parsed data in exactly the way one claim denies, and that claim is
-then required to fail. **Twenty-seven mutations, twenty-seven caught.** A mutation the claim
+then required to fail. **Thirty-three mutations, thirty-three caught.** A mutation the claim
 survives is printed as `SURVIVED`, and that is a defect in the claim.
 
 Writing it down as a script immediately paid for itself. The first run reported **ten
@@ -103,7 +103,7 @@ ones that can:
 | `NET` | connectivity | assertion against the exported netlists |
 | `BOM` | a part's identity | assertion against the bill of materials |
 | `ROM` | a byte in a ROM image | assertion against `roms/*.bin` |
-| `RUN` | machine behaviour | running the emulator |
+| `RUN` | machine behaviour | running the emulator; `run.py` cannot do this, so the document carries the steps to reproduce it |
 | `DOC` | a period document says it | quoted with a page number; not mechanisable |
 | `DERIVED` | arithmetic over the above | assertion recomputing it |
 | `UNRESOLVED` | sources conflict | carries the conflict table; never stated as fact |

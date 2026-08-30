@@ -228,6 +228,37 @@ def _(ctx):
     ctx.patch_rom("rom_a_L2_v13.bin", 0x0444, b"\x70")
 
 
+@mutation("rom-keyboard-scan-delays", "halve the debounce constant")
+def _(ctx):
+    ctx.patch_rom("rom_a_L2_v13.bin", 0x011E, b"\x80\x02")
+
+
+@mutation("rom-keyboard-scan-delays", "make the delay loop one instruction shorter")
+def _(ctx):
+    ctx.patch_rom("rom_a_L2_v13.bin", 0x0061, b"\x00")
+
+
+@mutation("keyboard-address-is-the-row-select", "drive a row from something else")
+def _(ctx):
+    _set(ctx.board("alps"), "Z2", "12", ctx.board("alps").net_of("Z1", "8"))
+
+
+@mutation("keyboard-address-is-the-row-select", "take a row off its address line")
+def _(ctx):
+    _set(ctx.board("alps"), "Z1", "9", "A9")
+
+
+@mutation("netlists-are-internally-consistent", "invent a node with no component")
+def _(ctx):
+    ctx.board("revg").nets[0]["nodes"].append(["Z999", "1", "", ""])
+    _rebuild(ctx.board("revg"))
+
+
+@mutation("netlists-are-internally-consistent", "give a component an impossible pin")
+def _(ctx):
+    _set(ctx.board("revg"), "Z59", "99", "GND")
+
+
 class MutCtx(runner.Ctx):
     """A Ctx whose data can be corrupted, and restored between mutations."""
 

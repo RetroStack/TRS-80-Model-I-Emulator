@@ -19,18 +19,40 @@
     image-rendering: pixelated;
     box-shadow: 0 0 60px #1a2a1a inset, 0 4px 30px #0006;
   }
-  footer { letter-spacing: .04em }
+  footer { display: grid; gap: 6px; justify-items: center; letter-spacing: .04em }
   /* Announced but not drawn: see the two-element status below. */
   .sr-only {
     position: absolute; width: 1px; height: 1px; overflow: hidden;
     clip-path: inset(50%); white-space: nowrap;
   }
+  details { max-width: min(90vw, 76vh); color: #6f7568 }
+  summary { cursor: pointer }
+  details p { margin: 8px 0 0; line-height: 1.6 }
+  details dl { margin: 8px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 12px }
+  details dt { color: #9aa094 }
+  details dd { margin: 0 }
 </style>
 <main>
   <img id="screen" alt="TRS-80 screen">
   <footer>
     <span id="status" aria-hidden="true">connecting…</span>
     <span id="live" class="sr-only" role="status"></span>
+    <details>
+      <summary>What am I looking at?</summary>
+      <p>
+        The line above is this emulator's own status header, rewritten to read. The raw
+        form is in the tooltip, and is what <code>POST /tool</code> returns to a program.
+      </p>
+      <dl>
+        <dt>t</dt><dd>emulated time since power-on. The machine is paced at 1x by
+          default, so this tracks the clock — but a tool call may fast-forward it.</dd>
+        <dt>v</dt><dd>a counter bumped whenever the screen changes. Pass it back as
+          <code>since:</code> to read only what moved.</dd>
+        <dt>cur</dt><dd>where the cursor is, column then row, counting from zero.</dd>
+        <dt>state</dt><dd><b>idle</b> means waiting for a key, not doing nothing.
+          The others are <b>running</b>, <b>paused</b> and <b>halted</b>.</dd>
+      </dl>
+    </details>
   </footer>
 </main>
 </html>
@@ -45,6 +67,34 @@
     if (ok === connected) return;
     connected = ok;
     live.textContent = ok ? 'connected to the emulator' : detail;
+  }
+
+  // `ok t=6049ms v=1093 cur=1,6 idle` is a good header and a bad sentence. Rewrite it,
+  // and keep the original in the tooltip — the format is not a contract, so anything
+  // that does not match falls through to the raw string rather than blanking the line.
+  const HEADER = /^ok t=(\d+)ms v=(\d+) cur=(\d+),(\d+) (\w+)(.*)$/;
+  const STATE = {
+    idle: 'waiting for a key',
+    running: 'running',
+    paused: 'paused',
+    halted: 'halted',
+  };
+  function explain(header) {
+    const m = HEADER.exec(header);
+    if (!m) return header;
+    const [, ms, version, col, row, state, extra] = m;
+    const seconds = (Number(ms) / 1000).toFixed(1);
+    return [
+      STATE[state] ?? state,
+      seconds + ' s emulated',
+      'cursor col ' + col + ', row ' + row,
+      'screen v' + version,
+    ].join(' · ') + extra;
+  }
+
+  function show(header) {
+    status.textContent = explain(header);
+    status.title = header;
   }
 
   // A frame that fails to load leaves the previous one on screen, which is the most
@@ -65,10 +115,11 @@
         body: JSON.stringify({ tool: 'trs80_state', what: ['cpu', 'config'] })
       });
       const j = await r.json();
-      status.textContent = j.header ?? j.error ?? '';
+      show(j.header ?? j.error ?? '');
       announce(!j.error, 'the emulator returned an error');
     } catch (e) {
       status.textContent = 'disconnected';
+      status.title = '';
       announce(false, 'disconnected from the emulator');
       img.style.opacity = '.25';
     }

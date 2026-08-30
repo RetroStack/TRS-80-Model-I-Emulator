@@ -60,11 +60,18 @@ A tool call is confined to one directory — the working directory by default, `
 to move it. See `Root` in `trs80-agent` for what that check does, and for the one escape
 it cannot see.
 
-The page itself is 86 dependency-free lines: an `<img>` re-fetching `/screen.png` five
-times a second with `image-rendering: pixelated`, in a box that squeezes the 384x192
-raster back to the display's real 2:1 pixel aspect, over a footer that polls
-`trs80_state` and shows the status header. The footer is two elements — the header line,
-which changes too fast to announce, and an undrawn `role="status"` region that speaks only
+The page itself is dependency-free: an `<img>` re-fetching `/screen.png` five times a
+second with `image-rendering: pixelated`, in a box that squeezes the 384x192 raster back
+to the display's real 2:1 pixel aspect, over a footer that polls `trs80_state`.
+
+The footer shows the status header rewritten to read — `waiting for a key · 6.0 s
+emulated · cursor col 1, row 6 · screen v1093` rather than `ok t=6049ms v=1093 cur=1,6
+idle`. The raw header stays in the element's `title`, and any header the pattern does not
+match is shown verbatim, because the format is not a contract and a page that blanks its
+own status line on an unexpected field is worse than one that shows something cryptic.
+Under it a `<details>` block explains the fields, `idle` in particular: it means waiting
+for a key, not doing nothing. The status line itself is `aria-hidden` — it changes five
+times a second — and beside it sits an undrawn `role="status"` region that speaks only
 when the connection state flips.
 
 Connections get a 30-second read timeout. At most 100 header lines are read, each capped

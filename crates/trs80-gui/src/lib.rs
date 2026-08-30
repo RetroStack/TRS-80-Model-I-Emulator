@@ -18,6 +18,7 @@ use trs80_core::{
 };
 
 /// The eight-option replacement ROM, so the picker needs no files.
+use settings::drop::Dropped;
 use settings::restart::RestartPlan;
 use std::path::PathBuf;
 use trs80_host::{MachineView, Session, Speed};
@@ -604,6 +605,60 @@ impl App {
         Ok(roms)
     }
 
+    /// Take whatever was dropped on the window.
+    ///
+    /// Routing is deliberately dull: a disk goes to the first drive that can take it, a
+    /// tape to the first empty deck. Anything else is named rather than guessed at —
+    /// dropping a `.bas` into a drive would produce a disk that is not a disk, and
+    /// finding that out at a blank screen is worse than being told now.
+    fn take_dropped(&mut self, ctx: &egui::Context) {
+        let dropped: Vec<std::path::PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .filter_map(|f| f.path.clone())
+                .collect()
+        });
+        for path in dropped {
+            match settings::drop::classify(&path) {
+                Dropped::Disk => {
+                    let disk = self.session.with(|c| trs80_host::disk_view(c));
+                    if !disk.fitted {
+                        self.fail("no floppy controller fitted — see the Machine tab");
+                        continue;
+                    }
+                    match disk.drives.iter().position(|d| d.is_none()) {
+                        Some(drive) => self.insert_disk(drive, path),
+                        None => self.fail("every drive is full — eject one first"),
+                    }
+                }
+                Dropped::Tape => {
+                    let decks = self.session.view().cassette.decks.clone();
+                    match decks.iter().position(|d| d.is_none()) {
+                        Some(deck) => {
+                            let p = path.clone();
+                            let outcome = self
+                                .session
+                                .with(move |c| c.tape.insert(&mut c.machine, deck, &p));
+                            match outcome {
+                                Ok(()) => self.say(format!("tape in deck {deck}")),
+                                Err(e) => self.fail(e.to_string()),
+                            }
+                        }
+                        None => self.fail("both decks are full — eject one first"),
+                    }
+                }
+                other => self.fail(format!(
+                    "{} is {}",
+                    path.file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("that file"),
+                    other.describe()
+                )),
+            }
+        }
+    }
+
     /// What the panel asked for, carried out after every panel has drawn.
     ///
     /// A restart used to run inside the paint closure, three `match`es deep, which is why
@@ -1035,6 +1090,19 @@ impl eframe::App for App {
 
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.horizontal(|ui| {
+                // What a drop would do, while the file is still over the window.
+                let hovering: Vec<String> = ctx.input(|i| {
+                    i.raw
+                        .hovered_files
+                        .iter()
+                        .filter_map(|f| f.path.as_ref())
+                        .map(|p| settings::drop::classify(p).describe())
+                        .collect()
+                });
+                if !hovering.is_empty() {
+                    ui.colored_label(WARN, format!("drop: {}", hovering.join(", ")));
+                    ui.separator();
+                }
                 if typing_into_widget {
                     ui.colored_label(WARN, "⌨ panel")
                         .on_hover_text("keystrokes go to the focused field; click the screen to type into the machine");
@@ -1163,6 +1231,7 @@ impl eframe::App for App {
 
         // After every panel has drawn, so the work is not done with a `Ui` borrowed and
         // three closures deep. A panel only ever sets the request.
+        self.take_dropped(ctx);
         self.take_request();
 
         // The machine runs on its own thread, so the window only has to keep up with

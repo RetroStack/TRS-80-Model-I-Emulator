@@ -64,7 +64,7 @@ impl CharSet {
             CharSet::Set02 => "no floating a, no arrows or pound, no descenders",
             CharSet::Set04 => "arrows and pound, no descenders",
             CharSet::Set08 => "arrows and pound, with descenders",
-            CharSet::Cg2 => "CG2: the last one, and the default here",
+            CharSet::Cg2 => "the last one, and the default here",
             CharSet::Kana => "Japanese Kana, for the second socket",
         }
     }

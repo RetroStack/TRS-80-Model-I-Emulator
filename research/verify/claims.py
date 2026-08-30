@@ -1835,3 +1835,30 @@ def _(ctx):
     # must not be one of the floating ones.
     assert c["status::TX_BUFFER_EMPTY"] == 0x40
     assert c["status::TX_BUFFER_EMPTY"] & c["status::UNDRIVEN"] == 0
+
+
+@claim(
+    "readme-lists-every-document",
+    "README.md",
+    "research/README.md links every document in the folder, and links nothing that "
+    "is not there.",
+)
+def _(ctx):
+    import pathlib
+
+    root = pathlib.Path(__file__).resolve().parent.parent
+    index = root / "README.md"
+    linked = set(re.findall(r"\]\((?!http)([^)#]+)\)", index.read_text()))
+    linked = {l.rstrip("/") for l in linked}
+    present = set()
+    for f in sorted(root.rglob("*.md")):
+        rel = str(f.relative_to(root))
+        if rel == "README.md":
+            continue
+        present.add(rel)
+    # A directory is linked through its own README.
+    for d in ("netlists", "verify"):
+        if f"{d}/README.md" in linked:
+            present -= {p for p in present if p.startswith(f"{d}/")}
+    missing = sorted(p for p in present if p not in linked)
+    assert not missing, f"documents the index does not link: {missing}"

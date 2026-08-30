@@ -397,6 +397,11 @@ def _(ctx):
     ctx.board("jap20").comps["Z53"]["sheet"] = "Elsewhere"
 
 
+@mutation("readme-lists-every-document", "add a document the index does not list")
+def _(ctx):
+    ctx.tempfile("unlisted.md", "# Not in the index\n")
+
+
 class MutCtx(runner.Ctx):
     """A Ctx whose data can be corrupted, and restored between mutations."""
 

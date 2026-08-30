@@ -365,6 +365,13 @@ def _(ctx):
     p.write_text(p.read_text().replace("Fifty-one mutations", "Twelve mutations"))
 
 
+@mutation("erc-quotes-match-the-tool", "quote a partner the tool never names")
+def _(ctx):
+    p = ctx.RESEARCH / "netlists" / "README.md"
+    ctx._docs.setdefault(p, p.read_bytes())
+    p.write_text(p.read_text().replace("Both D2 and D6 are attached", "Both D2 and D5 are attached"))
+
+
 class MutCtx(runner.Ctx):
     """A Ctx whose data can be corrupted, and restored between mutations."""
 

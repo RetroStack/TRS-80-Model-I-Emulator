@@ -129,6 +129,24 @@ On that sheet the label ladder is regular and its `y` coordinate encodes the bit
 sheet pairs `RAMDn` with `ROMDn` at the same `y`, which is intentional: that sheet is where RAM
 data and ROM data meet on the CPU bus. This one pairs bit 2 with bit 6, four rungs apart.
 
+**A third label is on that net, and the ERC does not always name the same pair.** Running the
+same `kicad-cli sch erc` on the same file repeatedly, the violation usually reads `Both D2 and
+D6`, but it also comes back as:
+
+```
+[multiple_net_names]: Both D2 and ~{MEM} are attached to the same items; D2 will be used
+    @(261.62 mm, 100.33 mm): Label 'D2'
+    @( 27.305 mm, 42.545 mm): Hierarchical Label '~{MEM}'
+```
+
+Both are true statements about the same defect: `D2`, `D6` and the hierarchical label `~{MEM}`
+are all attached to the same items, and KiCad's report names one *pair* of them. On Rev A the
+`~{MEM}` form is what came back; on Rev G, five runs out of six gave the `D6` form.
+
+That is worth knowing before quoting this tool. **A single ERC run tells you a pair, not the
+set**, and a quote from one run is not the whole violation. Reading one run and concluding the
+other form was wrong is a mistake this document has already made once.
+
 **The physical board is fine.** Three independent sources say so:
 
 - The **Rev G PCB** has `/D2` as net 76 with 10 pads and `/D6` as net 69 with 9 — properly
@@ -192,5 +210,7 @@ which also validates the netlist parser against KiCad's own XML export before te
 - `netlists-are-internally-consistent`
 
 - `revg-duplicate-silkscreen-designators`
+
+- `erc-quotes-match-the-tool`
 
 If a claim below and its assertion disagree, one of them is wrong and the run says so. See [`../verify/README.md`](../verify/README.md) for why this exists.

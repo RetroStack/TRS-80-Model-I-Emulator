@@ -1527,3 +1527,73 @@ def _(ctx):
     # something: how many claims have at least one mutation behind them.
     covered = {x["claim"] for x in mutate.MUTATIONS}
     assert len(covered) >= 25, f"only {len(covered)} claims have a mutation"
+
+
+@claim(
+    "erc-quotes-match-the-tool",
+    "netlists/README.md",
+    "The ERC violation quoted for the D2/D6 short is one KiCad actually emits, and "
+    "the D2 net carries a third label: the partner it names is D6 or ~{MEM}, never "
+    "anything else, and the eight RAMDn/ROMDn pairs are the rest.",
+)
+def _(ctx):
+    if ctx.root is None:
+        raise ctx.Skip("TRS80_SCHEMATICS is not set")
+    nlmod = __import__("netlist")
+    for board in ("reva", "revd", "reve", "revg"):
+        report = nlmod.erc(ctx.root, ctx._erc_cache, board)
+        if report is None:
+            raise ctx.Skip("kicad-cli could not run the ERC")
+        found = nlmod.violations(report, "multiple_net_names")
+        assert len(found) == 9, f"{board}: {len(found)} multiple_net_names, expected 9"
+        rom = [d for _s, _t, d in found if re.search(r"Both RAMD(\d) and ROMD\1", d)]
+        assert len(rom) == 8, f"{board}: {len(rom)} RAMDn/ROMDn pairs, expected 8"
+        rest = [d for _s, _t, d in found if d not in rom]
+        assert len(rest) == 1, f"{board}: {rest}"
+        # The partner is not stable between runs - both forms are real, and the
+        # document quotes one of them. Reading a single run and calling the other
+        # form wrong is a mistake this claim exists to prevent.
+        m = re.match(r"Both D2 and (\S+) are attached to the same items", rest[0])
+        assert m, f"{board}: unexpected violation {rest[0]!r}"
+        assert m.group(1) in ("D6", "~{MEM}"), f"{board}: partner {m.group(1)!r}"
+
+    # And the quoted block in the document must be a form the tool emits.
+    import pathlib
+
+    doc = (pathlib.Path(__file__).resolve().parent.parent
+           / "netlists" / "README.md").read_text()
+    for quoted in re.findall(r"Both D2 and (\S+) are attached to the same items", doc):
+        assert quoted in ("D6", "~{MEM}"), f"document quotes partner {quoted!r}"
+    assert "Both D2 and D6 are attached" in doc
+    assert "Both D2 and ~{MEM} are attached" in doc
+
+
+@claim(
+    "erc-violation-counts",
+    "revisions.md",
+    "Counting multiple_net_names and net_not_bus_member: every US board reports 9 "
+    "and 4, the Japanese boards 0 and 0, and the Expansion Interface 0 and 16 - "
+    "the sixteen being S0-S15 on an unnamed bus.",
+)
+def _(ctx):
+    if ctx.root is None:
+        raise ctx.Skip("TRS80_SCHEMATICS is not set")
+    nlmod = __import__("netlist")
+    want = {
+        "reva": (9, 4), "revd": (9, 4), "reve": (9, 4), "revg": (9, 4),
+        "jap20": (0, 0), "jap50": (0, 0), "ei": (0, 16),
+    }
+    for board, expected in want.items():
+        report = nlmod.erc(ctx.root, ctx._erc_cache, board)
+        if report is None:
+            raise ctx.Skip("kicad-cli could not run the ERC")
+        got = (len(nlmod.violations(report, "multiple_net_names")),
+               len(nlmod.violations(report, "net_not_bus_member")))
+        assert got == expected, f"{board}: {got}, expected {expected}"
+
+    ei = nlmod.violations(nlmod.erc(ctx.root, ctx._erc_cache, "ei"), "net_not_bus_member")
+    slots = {re.search(r"Net /Internal Expansion/(S\d+) ", d).group(1)
+             for _s, _t, d in ei if re.search(r"Net /Internal Expansion/(S\d+) ", d)}
+    assert slots == {f"S{i}" for i in range(16)}, sorted(slots)
+    for _s, _t, d in ei:
+        assert "<NO NET>" in d, d

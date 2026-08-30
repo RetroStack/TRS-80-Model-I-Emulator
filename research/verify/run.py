@@ -33,6 +33,8 @@ class Skip(Exception):
 class Ctx:
     Skip = Skip
 
+    _erc_cache = CACHE
+
     def __init__(self, root):
         self.root = root
         self._boards = {}

@@ -305,9 +305,21 @@ One reconstruction is available, **Rev D**. A Radio Shack service manual exists 
 calls the **"Redesigned PCB"**, and whether that is the same board is not yet established; until
 it is, claims are attributed to whichever source carried them.
 
-The Expansion Interface's own connectivity is clean: KiCad's electrical rule check reports
-**zero** net-naming or bus-membership violations on it, and zero on the Japanese board. The Rev
-G main board reports thirteen, twelve of which are the intended RAM/ROM data merge on one sheet.
+What KiCad's electrical rule check says about each, counting only the two classes that bear on
+connectivity — `multiple_net_names` and `net_not_bus_member`:
+
+| board | net-naming | bus-membership | what they are |
+|---|---|---|---|
+| Rev A / D / E / G | 9 | 4 | 12 are the intended RAM/ROM data merge; the 13th is the `D2`/`D6` defect |
+| Jap20 / Jap50 | **0** | **0** | clean |
+| Expansion Interface | **0** | **16** | `S0`–`S15` on the `Internal Expansion` sheet, drawn onto an unnamed bus |
+
+So the Expansion Interface has no net-*naming* problem at all, which is what matters for reading
+signals off it. It does have sixteen bus-membership warnings: the sixteen slot lines `S0`–`S15`
+are graphically connected to a bus that carries no net name, so KiCad cannot confirm they belong
+to it. That is a drafting style issue rather than a short — the nets themselves come out
+correctly named and separate in the netlist — but it is not "zero violations", which is what an
+earlier version of this document claimed.
 
 ## Everything else
 
@@ -388,5 +400,7 @@ which also validates the netlist parser against KiCad's own XML export before te
 - `revg-clk-en-and-pullups`
 
 - `us-revision-differences-are-complete`
+
+- `erc-violation-counts`
 
 If a claim below and its assertion disagree, one of them is wrong and the run says so. See [`verify/README.md`](verify/README.md) for why this exists.

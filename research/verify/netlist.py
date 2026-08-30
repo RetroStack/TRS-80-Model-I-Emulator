@@ -184,3 +184,42 @@ def export(root: Path, cache: Path, board: str, fmt="kicadsexpr"):
 def load(root: Path, cache: Path, board: str):
     p = export(root, cache, board)
     return None if p is None else Netlist(p.read_text())
+
+
+def erc(root: Path, cache: Path, board: str):
+    """Run KiCad's electrical rule check and return the parsed JSON report.
+
+    Quoting a rule-check violation is quoting a tool's output, and a quote is only
+    worth anything if the tool actually said it. `research/netlists/README.md`
+    once carried an ERC violation that KiCad has never emitted, so the ERC is now
+    run rather than remembered.
+    """
+    import json
+
+    src = root / BOARDS[board]
+    if not src.exists():
+        return None
+    cache.mkdir(parents=True, exist_ok=True)
+    out = cache / f"{board}.erc.json"
+    if not out.exists():
+        cli = kicad_cli()
+        if cli is None:
+            return None
+        subprocess.run(
+            [cli, "sch", "erc", "--severity-all", "--format", "json",
+             "-o", str(out), str(src)],
+            capture_output=True, text=True,
+        )
+        if not out.exists():
+            return None
+    return json.loads(out.read_text())
+
+
+def violations(report, kind=None):
+    """Flatten an ERC report to (sheet, type, description) triples."""
+    out = []
+    for sheet in report.get("sheets", []):
+        for v in sheet.get("violations", []):
+            if kind is None or v.get("type") == kind:
+                out.append((sheet.get("path"), v.get("type"), v.get("description")))
+    return out

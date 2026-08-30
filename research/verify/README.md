@@ -72,7 +72,7 @@ TRS80_SCHEMATICS=~/schematics python3 research/verify/mutate.py
 ```
 
 Each mutation corrupts the parsed data in exactly the way one claim denies, and that claim is
-then required to fail. **Thirty-five mutations, thirty-five caught.** A mutation the claim
+then required to fail. **Thirty-seven mutations, thirty-seven caught.** A mutation the claim
 survives is printed as `SURVIVED`, and that is a defect in the claim.
 
 Writing it down as a script immediately paid for itself. The first run reported **ten
@@ -110,10 +110,11 @@ ones that can:
 
 ## Claims about the documents themselves
 
-Two assertions police the prose rather than the hardware, and both belong to this file:
+Three assertions police the prose rather than the hardware, and both belong to this file:
 
 - `claims-and-docs-do-not-drift`
 - `documents-invent-no-designators`
+- `documents-have-no-dangling-links`
 
 The second sweeps every netlist-backed document for `Z`/`R`/`C`/`CR`/`SW`/`J`/`CN`/`K`/`TP`/`RP`
 references and requires each to name a real part on a board that document is about. It exists
@@ -126,6 +127,15 @@ is about the keyboard and the main boards, so a reference is accepted if any one
 Deleting the keyboard's `R2` does not fail the claim, because the main boards have an `R2` too.
 It catches a designator that exists nowhere — which is the mistake that has actually happened —
 and not one attributed to the wrong board.
+
+`documents-have-no-dangling-links` requires every relative link in `research/` to resolve. The
+documents still being written are referred to as `` `video.md` *(planned)* `` rather than linked,
+so the folder has no dead link at any commit and the check will catch a planned document that
+lands under a different name.
+
+Both are mutation-tested by writing into `research/` — a probe file with a link to nothing, and a
+stray `Z999` appended to `revisions.md` — and `restore()` puts the folder back from the original
+bytes.
 
 ## Verified, not yet documented
 

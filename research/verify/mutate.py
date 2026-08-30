@@ -8,7 +8,10 @@ claim survives is reported as SURVIVED, and that is a bug in the claim.
 
     python3 research/verify/mutate.py
 
-Mutations touch only the in-memory parse, never the KiCad sources or `roms/`.
+Mutations touch only the in-memory parse, never the KiCad sources or `roms/`. Two
+claims read `research/*.md` rather than a netlist, so the mutations for those write
+a probe file or append to a document, and `restore()` puts the folder back exactly
+as it was - by byte comparison, checked at the end of the run.
 """
 
 import copy
@@ -273,13 +276,42 @@ def _(ctx):
     _set(ctx.board("reva"), "Z33", "18", "GND")
 
 
+@mutation("documents-have-no-dangling-links", "add a document with a link to nothing")
+def _(ctx):
+    ctx.tempfile("mutation-probe.md", "See [nothing](no-such-file.md).\n")
+
+
+@mutation("documents-invent-no-designators", "add a document naming a part that does not exist")
+def _(ctx):
+    # The claim only reads the documents it scopes, so the probe has to be one of
+    # them. revisions.md is restored from its original bytes afterwards.
+    ctx.append_doc("revisions.md", "\nA stray reference to `Z999`.\n")
+
+
 class MutCtx(runner.Ctx):
     """A Ctx whose data can be corrupted, and restored between mutations."""
+
+    RESEARCH = HERE.parent
 
     def __init__(self, root):
         super().__init__(root)
         self._roms = {}
         self._pristine = {}
+        self._temp = []
+        self._docs = {}
+
+    def tempfile(self, name, text):
+        """Create a file under research/ that restore() removes."""
+        p = self.RESEARCH / name
+        assert not p.exists(), f"{name} already exists; refusing to overwrite"
+        p.write_text(text)
+        self._temp.append(p)
+
+    def append_doc(self, name, text):
+        """Append to a real document, remembering its original bytes."""
+        p = self.RESEARCH / name
+        self._docs.setdefault(p, p.read_bytes())
+        p.write_text(p.read_text() + text)
 
     def board(self, name):
         if name not in self._boards:
@@ -298,6 +330,12 @@ class MutCtx(runner.Ctx):
         self._roms[name][addr:addr + len(data)] = data
 
     def restore(self):
+        for p in self._temp:
+            p.unlink(missing_ok=True)
+        self._temp.clear()
+        for p, original in self._docs.items():
+            p.write_bytes(original)
+        self._docs.clear()
         for k, v in self._pristine.items():
             if k.startswith("rom:"):
                 self._roms[k[4:]] = bytearray(v)
@@ -343,6 +381,7 @@ def main():
         bad.append((m, "the claim still passed"))
         print(f"  SURVIVED  {m['claim']}: {m['what']}")
 
+    ctx.restore()
     print(f"\n{caught} caught, {survived} survived, {skipped} skipped")
     for m, why in bad:
         print(f"  ! {m['claim']}: {m['what']} — {why}")

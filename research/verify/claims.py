@@ -1090,7 +1090,10 @@ def _(ctx):
         "keyboard.md": ("alps", "kbadapter", "reva", "revd", "reve", "revg",
                         "jap20", "jap50"),
         "netlists/README.md": tuple(__import__("netlist").BOARDS),
-        "verify/README.md": tuple(__import__("netlist").BOARDS),
+        # verify/README.md is deliberately absent: it describes the harness, not
+        # a board, and quotes designators as examples - including a `Z999` that
+        # exists nowhere on purpose. It was in this list for one commit, and the
+        # claim failed on it, which is the check working.
     }
     # `Q0`/`Q3` are flip-flop outputs and `D0`-`D7`/`A0`-`A15` are bus lines, so
     # those prefixes are not designators here.
@@ -1112,3 +1115,23 @@ def _(ctx):
         if missing:
             bad[doc] = missing
     assert not bad, f"references naming no part on the documented boards: {bad}"
+
+
+@claim(
+    "documents-have-no-dangling-links",
+    "verify/README.md",
+    "Every relative link in research/ resolves to a file that exists.",
+)
+def _(ctx):
+    import pathlib
+
+    root = pathlib.Path(__file__).resolve().parent.parent
+    bad = {}
+    for f in sorted(root.rglob("*.md")):
+        for m in re.finditer(r"\[[^\]]*\]\(([^)#][^)]*)\)", f.read_text()):
+            target = m.group(1).split("#")[0]
+            if target.startswith(("http", "mailto")):
+                continue
+            if not (f.parent / target).resolve().exists():
+                bad.setdefault(str(f.relative_to(root)), []).append(target)
+    assert not bad, f"links to files that do not exist: {bad}"

@@ -115,7 +115,7 @@ list calls that position `X3` and lists no IC in it.
 So the assertion that **"there are no jumpers anywhere on this board"** is wrong, and was wrong
 for every revision. It is easy to see how it happened: the drawings print no `JPn` designators
 and never use the word "jumper", so the only way to find these is the bill of materials or the
-symbol's empty `Value`. See [`corrections.md`](corrections.md).
+symbol's empty `Value`. See `corrections.md` *(planned)*.
 
 ## The Japanese boards
 
@@ -156,7 +156,7 @@ subtitle drops the US board's *"& bit-6 recovery"* wording accordingly.
 
 So the most famous quirk of Model I video — that `POKE 15360,193` reads back as 129, that
 lowercase needs a modification, that the reachable text codes are only `20`–`5F` — **does not
-apply to the Japanese machine at all.** See [`video.md`](video.md).
+apply to the Japanese machine at all.** See `video.md` *(planned)*.
 
 ### Otherwise it is a Model I
 
@@ -190,7 +190,7 @@ The flip-flop has no reset line that any reset reaches, so nothing but another `
 it. And the ROM rewrites port `FF` from its own shadow at `403Dh`, so a bare `OUT 255,128` is
 undone the moment the ROM next sets the display width. Software that wants the second generator
 has to `POKE 16445,128` first. This is ROM behaviour rather than a board quirk, and it is the
-first thing anyone driving this machine trips over — see [`video.md`](video.md).
+first thing anyone driving this machine trips over — see `video.md` *(planned)*.
 
 ## The Expansion Interface
 
@@ -206,11 +206,11 @@ G main board reports thirteen, twelve of which are the intended RAM/ROM data mer
 
 | Thing | Status here |
 |---|---|
-| Percom Doubler | two hand-drawn boards, 1982 and 1986 — see [`floppy.md`](floppy.md) |
+| Percom Doubler | two hand-drawn boards, 1982 and 1986 — see `floppy.md` *(planned)* |
 | Radio Shack doubler (26-1143) | **no drawing available**; behaviour established from software |
-| RS-232-C card | a modern rebuild of the 26-1145 — see [`rs232.md`](rs232.md) |
+| RS-232-C card | a modern rebuild of the 26-1145 — see `rs232.md` *(planned)* |
 | ALPS keyboard | its own PCB, its own `Z1`–`Z4` — see [`keyboard.md`](keyboard.md) |
-| The lowercase modification | a wire and an eighth RAM — see [`video.md`](video.md) |
+| The lowercase modification | a wire and an eighth RAM — see `video.md` *(planned)* |
 
 ### The keyboard interface is incompatible
 

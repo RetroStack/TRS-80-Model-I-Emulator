@@ -6,7 +6,7 @@ been caught being wrong.
 
 No source here is treated as infallible. Radio Shack's own manuals contain errors; so do modern
 reconstructions; so did this project's earlier notes, in seven places that are catalogued in
-[`corrections.md`](corrections.md). What makes a claim trustworthy is not its pedigree but the
+`corrections.md` *(planned)*. What makes a claim trustworthy is not its pedigree but the
 number of independent things that agree with it.
 
 ## How claims are ranked
@@ -169,7 +169,7 @@ Two traps remain:
   designator alone will merge them.
 
 Seven claims in this project's earlier notes named the wrong part, and both sources agree against
-all seven. They are listed in [`corrections.md`](corrections.md).
+all seven. They are listed in `corrections.md` *(planned)*.
 
 ### Model I RS-232 (Roger Murley / BYTESHiFT, Rev 2.1)
 

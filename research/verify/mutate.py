@@ -351,6 +351,13 @@ def _(ctx):
     _set(ctx.board("revg"), "Z33", "21", "A13")
 
 
+@mutation("sources-table-lists-every-board", "drop a board from the source table")
+def _(ctx):
+    p = ctx.RESEARCH / "sources.md"
+    ctx._docs.setdefault(p, p.read_bytes())
+    p.write_text(p.read_text().replace("Rev E, ", ""))
+
+
 class MutCtx(runner.Ctx):
     """A Ctx whose data can be corrupted, and restored between mutations."""
 

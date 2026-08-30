@@ -1460,3 +1460,30 @@ def _(ctx):
 
     # Rev E is Rev D, so it needs no row of its own.
     assert ctx.board("reve").partition() == ctx.board("revd").partition()
+
+
+@claim(
+    "sources-table-lists-every-board",
+    "sources.md",
+    "The source table's list of KiCad boards is exactly the eleven the harness "
+    "parses - no board named that cannot be checked, and none checked that is "
+    "not named.",
+)
+def _(ctx):
+    import pathlib
+
+    names = {
+        "reva": "Rev A", "revd": "Rev D", "reve": "Rev E", "revg": "Rev G",
+        "jap20": "Jap20", "jap50": "Jap50",
+        "ei": "Expansion Interface Rev D", "alps": "ALPS keyboard",
+        "kbadapter": "keyboard adapter", "psu": "power supply", "xrx3": "XRX III",
+    }
+    assert set(names) == set(__import__("netlist").BOARDS), (
+        "this claim and BOARDS disagree about which boards exist"
+    )
+    root = pathlib.Path(__file__).resolve().parent.parent
+    row = [l for l in (root / "sources.md").read_text().splitlines()
+           if "RetroStack KiCad sources" in l]
+    assert len(row) == 1, f"{len(row)} rows name the KiCad sources"
+    for board, label in names.items():
+        assert label in row[0], f"{board} ({label}) is not in the source table"

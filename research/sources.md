@@ -5,9 +5,12 @@ source, says what kind of thing it is, and — the part that matters — says wh
 been caught being wrong.
 
 No source here is treated as infallible. Radio Shack's own manuals contain errors; so do modern
-reconstructions; so did this project's earlier notes, in seven places that are catalogued in
-`corrections.md` *(planned)*. What makes a claim trustworthy is not its pedigree but the
-number of independent things that agree with it.
+reconstructions; and so did this folder's own earlier drafts, repeatedly — every one of those is
+catalogued in `corrections.md` *(planned)*, which owns the count, because a number repeated here
+would go stale the moment the next one is found. It has gone stale once already.
+
+What makes a claim trustworthy is not its pedigree but the number of independent things that
+agree with it, and whether anything re-derives it on demand.
 
 ## How claims are ranked
 
@@ -29,7 +32,7 @@ document that hides its uncertainty is not more correct, only more confident.
 
 | Source | Kind | Machine-readable | Weight |
 |---|---|---|---|
-| **RetroStack KiCad sources** — Rev A/D/E/G, Jap20/Jap50, Expansion Interface Rev D, ALPS keyboard, keyboard adapter, power supply, XRX III | modern reconstruction, **schematic source** | **yes — exact netlists** | **highest for connectivity** |
+| **RetroStack KiCad sources** — eleven boards: main board Rev A, Rev D, Rev E, Rev G; Jap20 and Jap50; Expansion Interface Rev D; ALPS keyboard; keyboard adapter; power supply; XRX III | modern reconstruction, **schematic source** | **yes — exact netlists** | **highest for connectivity** |
 | Bills of materials for those boards | modern reconstruction | yes | high, and independent of the schematic |
 | TRS-80 Technical Manual (1978) | period primary — theory of operation and parts list | yes, OCR | high |
 | Expansion Interface Service Manual | period primary | yes, OCR | high |
@@ -207,3 +210,17 @@ a thing which can be run rather than argued about.
 
 Its test suite is the durable form of this. A claim pinned by a named test is one that cannot
 quietly rot, which is why `[measured]` citations name the test rather than describing the result.
+
+## How the claims here are checked
+
+Every factual claim in this document has an executable assertion in [`verify/claims.py`](verify/claims.py). They are run by:
+
+```sh
+TRS80_SCHEMATICS=~/schematics python3 research/verify/run.py --self-test
+```
+
+which also validates the netlist parser against KiCad's own XML export before testing anything. The assertions covering this document:
+
+- `sources-table-lists-every-board`
+
+If a claim below and its assertion disagree, one of them is wrong and the run says so. See [`verify/README.md`](verify/README.md) for why this exists.

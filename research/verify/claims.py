@@ -806,22 +806,25 @@ def _(ctx):
 @claim(
     "bom-references-all-appear-in-netlist",
     "netlists/README.md",
-    "Every reference in a board's bill of materials appears in its netlist.",
+    "Every reference in a board's bill of materials appears in its netlist, and "
+    "the references the netlist carries beyond the BOM are exactly J4 on all four, "
+    "J1-J3/J5/J10 on the Expansion Interface, CN2 and TP1 on the Japanese boards, "
+    "and C_C58 on Rev G.",
 )
 def _(ctx):
     import csv
-    import re
 
     if ctx.root is None:
         raise ctx.Skip("TRS80_SCHEMATICS is not set")
     dirs = {
-        "revg": "TRS-80-Model-I-G-E1-main",
-        "jap20": "TRS-80-Model-I-Jap20-E1-main",
-        "jap50": "TRS-80-Model-I-Jap50-E1-main",
-        "ei": "TRS-80-Model-I-Expansion-Interface-Rev-D-main",
+        "revg": ("TRS-80-Model-I-G-E1-main", ["C_C58", "J4"]),
+        "jap20": ("TRS-80-Model-I-Jap20-E1-main", ["CN2", "J4", "TP1"]),
+        "jap50": ("TRS-80-Model-I-Jap50-E1-main", ["CN2", "J4", "TP1"]),
+        "ei": ("TRS-80-Model-I-Expansion-Interface-Rev-D-main",
+               ["J1", "J10", "J2", "J3", "J4", "J5"]),
     }
     checked = 0
-    for board, d in dirs.items():
+    for board, (d, extra) in dirs.items():
         csvs = list((ctx.root / d / "Latest").glob("*BOM*.csv"))
         if not csvs:
             continue
@@ -830,10 +833,12 @@ def _(ctx):
             if not row or row[0].lower().startswith("ref"):
                 continue
             for r in re.split(r"[,\s]+", row[0].strip()):
-                if re.match(r"^[A-Za-z]+\d", r):
+                if re.match(r"^[A-Za-z_]+\d", r):
                     refs.add(r)
-        missing = refs - set(ctx.board(board).comps)
-        assert not missing, f"{board}: in BOM but not netlist: {sorted(missing)}"
+        comps = set(ctx.board(board).comps)
+        assert not refs - comps, f"{board}: in BOM but not netlist: {sorted(refs - comps)}"
+        # The complement, which the document now states exactly.
+        assert sorted(comps - refs) == extra, f"{board}: extras {sorted(comps - refs)}"
         checked += 1
     if not checked:
         raise ctx.Skip("no BOM csv found")
@@ -1213,3 +1218,102 @@ def _(ctx):
         assert len(used) == want_used, f"{b}: {len(used)} inverters used"
         assert gnd == want_gnd, f"{b}: inputs at GND {gnd}"
         assert n.value("Z57") == "74C04" and n.value("Z5") == "74C00"
+
+
+@claim(
+    "revg-clk-en-and-pullups",
+    "revisions.md",
+    "Rev G puts Z56 and Z58's 74LS92 reset inputs on a /CLK_EN net driven by a "
+    "spare Z42 inverter held high by R67, with no other pin on that input; Rev A "
+    "and Rev D ground all four. Z70 pin 13 leaves the HI rail. R66, R68 and R69 "
+    "are new pull-ups.",
+)
+def _(ctx):
+    a, d, g = ctx.board("reva"), ctx.board("revd"), ctx.board("revg")
+    resets = [("Z56", "6"), ("Z56", "7"), ("Z58", "6"), ("Z58", "7")]
+    for b, n in (("reva", a), ("revd", d)):
+        for ref, pin in resets:
+            assert n.net_named(ref, pin) == "GND", f"{b} {ref}.{pin}"
+        assert "unconnected" in n.net_named("Z42", "8"), b
+        assert n.net_named("Z42", "9") == "GND", b
+        assert "R67" not in n.comps and "R68" not in n.comps and "R69" not in n.comps
+
+    for ref, pin in resets:
+        assert g.net_named(ref, pin) == "~{CLK_EN}", f"revg {ref}.{pin}"
+    assert g.value("Z56") == "74LS92" and g.value("Z58") == "74LS92"
+    # Pins 6 and 7 really are the resets, per the symbol library.
+    names = g.libparts[g.comps["Z56"]["lib"]]
+    assert names["6"][0] == "R0(1)" and names["7"][0] == "R0(2)", names["6"]
+    assert g.net_named("Z42", "8") == "~{CLK_EN}" and g.value("Z42") == "74LS04"
+    assert sorted(g.pins_on("~{CLK_EN}")) == sorted(resets + [("Z42", "8")])
+
+    # The input is a pull-up and nothing else - the claim's real content.
+    assert g.value("R67") == "4.7k" and g.net_named("R67", "1") == "+5V"
+    assert sorted(g.pins_on(g.net_named("Z42", "9"))) == [("R67", "2"), ("Z42", "9")]
+
+    # Z70B's clear leaves the shared rail.
+    for b, n in (("reva", a), ("revd", d)):
+        assert n.net_named("Z70", "13") == "HI", b
+        assert sorted(n.pins_on("HI")) == [
+            ("R63", "2"), ("Z69", "10"), ("Z69", "4"),
+            ("Z70", "10"), ("Z70", "13"), ("Z70", "4"),
+        ], b
+    assert g.net_named("Z70", "13") != "HI"
+    assert sorted(g.pins_on(g.net_named("Z70", "13"))) == [("R63", "2"), ("Z70", "13")]
+    assert sorted(g.pins_on("HI")) == [
+        ("R69", "2"), ("Z69", "10"), ("Z69", "4"), ("Z70", "10"), ("Z70", "4"),
+    ]
+
+    # What Rev G actually adds, and what Rev D added before it.
+    assert sorted(set(d.comps) - set(a.comps)) == ["CR10", "CR9", "C_C58", "R66"]
+    assert sorted(set(g.comps) - set(d.comps)) == ["C58", "C_R67", "R67", "R68", "R69"]
+    for r in ("R68", "R69"):
+        assert g.value(r) == "4.7k", f"{r} = {g.value(r)}"
+    assert g.net_named("R68", "1") == "~{ROMB}" and g.net_named("R68", "2") == "+5V"
+    assert g.net_named("R69", "2") == "HI" and g.net_named("R69", "1") == "+5V"
+    # R66 is a Rev D addition, not a Rev G one - the easy miscount.
+    assert d.value("R66") == "4.7k" and a.value("R66") is None
+    assert sorted(d.pins_on(d.net_named("R66", "2"))) == [("R66", "2"), ("Z71", "10")]
+    assert g.value("C58") == "0.1uF 12V"
+
+
+@claim(
+    "revg-duplicate-silkscreen-designators",
+    "netlists/README.md",
+    "C_C58 and C_R67 are wired parts, not placeholders: the prefix marks a "
+    "designator the Rev G board silkscreens twice. C_R67 is in the bill of "
+    "materials; C_C58 is the position the BOM says stays empty.",
+)
+def _(ctx):
+    import csv
+
+    g = ctx.board("revg")
+    assert g.comps["C_C58"]["lib"] == ("Device", "C")
+    assert g.comps["C_R67"]["lib"] == ("Device", "R")
+    assert g.value("C_C58") == "0.1uF 12V" and g.value("C_R67") == "220"
+    for ref in ("C_C58", "C_R67"):
+        assert g.comps[ref]["sheet"] == "Cassette Interface"
+        for pin in ("1", "2"):
+            net = g.net_named(ref, pin)
+            assert "unconnected" not in net, f"{ref}.{pin} is {net}"
+            assert len(g.pins_on(net)) > 1, f"{ref}.{pin} is alone on {net}"
+    # Both prefixed refs share their number with a real, different part.
+    assert g.value("C58") == "0.1uF 12V" and g.net_named("C58", "1") == "+5V"
+    assert g.value("R67") == "4.7k"
+    assert g.net_of("R67", "2") != g.net_of("C_R67", "2")
+
+    if ctx.root is None:
+        raise ctx.Skip("TRS80_SCHEMATICS is not set")
+    csvs = list((ctx.root / "TRS-80-Model-I-G-E1-main" / "Latest").glob("*BOM*.csv"))
+    if not csvs:
+        raise ctx.Skip("Rev G BOM not found")
+    bom = set()
+    rows = list(csv.reader(csvs[0].open()))
+    for row in rows:
+        if row and not row[0].lower().startswith("ref"):
+            bom |= {r.strip() for r in row[0].split(",") if r.strip()}
+    assert "C_R67" in bom and "C_C58" not in bom
+    text = csvs[0].read_text()
+    assert "stays empty" in text, "the BOM note about the empty C58 position is gone"
+    # And the exact set the netlist carries beyond the BOM.
+    assert sorted(set(g.comps) - bom) == ["C_C58", "J4"]

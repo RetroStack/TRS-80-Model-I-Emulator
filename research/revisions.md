@@ -29,9 +29,11 @@ An earlier version of this document claimed "exactly two parts differ — the tw
 That was wrong twice over, and how it was wrong is worth recording, because the same trap is
 waiting for anyone comparing these boards.
 
-Rev A has 221 references and Rev G has 230; Rev G adds nine (`C58`, `CR9`, `CR10`, `R66`–`R69`
-and the two unconnected placeholders `C_C58`, `C_R67`) and removes none. Over the 221 both
-boards have, three comparisons give three different answers:
+Rev A has 221 references and Rev G has 230, and nothing is ever removed. Four of the nine arrive
+in Rev D (`CR9`, `CR10`, `C_C58`, `R66`) and five in Rev G (`C58`, `R67`, `R68`, `R69`,
+`C_R67`); `C_C58` and `C_R67` are wired parts whose prefix marks a duplicate silkscreen
+designator, not placeholders. Over the 221 references Rev A and Rev G share, three comparisons
+give three different answers:
 
 | method | says | why it is not the answer |
 |---|---|---|
@@ -74,6 +76,8 @@ This is the important half, because it is what lets the rest of the documentatio
 | 5 | Card-edge `J4` pin 39 | `+5V` | `+5V` | **`GND`** | netlist |
 | 6 | Cassette clamp `CR9`/`CR10` | absent | present | present | sheet 10 |
 | 7 | Video sync generator | **its own wiring** | common | common | netlist |
+| 8 | Counter reset `/CLK_EN` | tied to `GND` | tied to `GND` | **a real net** | netlist |
+| 9 | `Z70B`'s clear | on the `HI` rail | on the `HI` rail | **its own net** | netlist |
 
 ### The ROM sockets themselves do not change
 
@@ -107,6 +111,49 @@ Rev A, so that buffer keeps driving during `/TEST`; from Rev D onward it joins t
 enable spine. Visible only to a device taking over the bus, never to Z80 code.
 
 **(5)** is a real electrical difference at the Expansion Interface connector.
+
+### Rev G adds a way to stop both counters, and four pull-ups
+
+Rev G adds five references to Rev D's board — `C58`, `R67`, `R68`, `R69` and `C_R67` — and two
+of them add capability the earlier boards do not have.
+
+**`/CLK_EN` — a reset line on both 74LS92 counters.** `Z56` (the CPU sheet's divider) and `Z58`
+(the video counter) are both 74LS92s, whose pins 6 and 7 are `R0(1)` and `R0(2)`: hold both high
+and the counter is held at zero.
+
+| | Rev A and Rev D | Rev G |
+|---|---|---|
+| `Z56` pins 6, 7 | `GND` | `~{CLK_EN}` |
+| `Z58` pins 6, 7 | `GND` | `~{CLK_EN}` |
+| `Z42` pin 8 (74LS04 output) | unconnected | `~{CLK_EN}` |
+| `Z42` pin 9 (its input) | `GND` | `R67` (4.7 kΩ) to `+5V` |
+
+On Rev A and Rev D those four reset inputs are grounded, so **neither counter can ever be
+reset**. On Rev G they are one net, driven by a spare inverter in `Z42` whose input is held high
+by `R67`, so the output is low and the counters run exactly as before.
+
+**Nothing on the board drives that input.** `R67` pin 2 and `Z42` pin 9 are the *only* two pins
+on the net. Pull it low from outside and both the CPU clock divider and the video counter are
+held in reset together — which is what you would do to stop the machine cleanly, or to bring the
+two into a known phase. It is a provision, wired and unused.
+
+**`Z70B`'s clear comes off the shared rail.** On Rev A and Rev D, `Z70` pin 13 sits on `HI`
+alongside `Z69` pins 4 and 10 and `Z70` pins 4 and 10 — one pull-up serving every preset and
+clear on the two 74LS74s. On Rev G it has its own net with `R63`, and the rail keeps `R69`. That
+makes it individually drivable, for the same reason.
+
+**And two plain pull-ups.** `R68` on `~{ROMB}` — the second ROM select, which did not exist
+before — and `R69` on what is left of `HI`. Plus `C58`, a 0.1 µF decoupler, and `C_R67`, a
+220 Ω resistor from `CASSIN` to `GND` on the cassette input.
+
+`R66`, the pull-up on `Z71` pin 10, is easy to miscount as a Rev G addition and is not: it
+arrives in **Rev D**, along with `CR9`, `CR10` and `C_C58`. And neither `C_C58` nor `C_R67` is a
+placeholder — the prefix marks a duplicate silkscreen designator, which
+[`netlists/README.md`](netlists/README.md) explains.
+
+None of this is visible to software on a working machine: the defaults reproduce the earlier
+behaviour exactly. It matters for anyone driving the board, and it is why Rev G is the revision
+to reverse-engineer from.
 
 ### Rev A's video sync generator is not the later one
 
@@ -312,5 +359,7 @@ which also validates the netlist parser against KiCad's own XML export before te
 
 - `counting-differences-three-ways`
 - `reva-video-sync-differs`
+
+- `revg-clk-en-and-pullups`
 
 If a claim below and its assertion disagree, one of them is wrong and the run says so. See [`verify/README.md`](verify/README.md) for why this exists.

@@ -60,14 +60,37 @@ Every file was checked before it was written, and every check passed:
 2. **Against the bills of materials**, which are a separate artefact from the schematic. For
    the four boards that ship a BOM — Rev G, Jap20, Jap50 and the Expansion Interface —
    **every BOM reference appears in the netlist**, with no exceptions. The netlist carries a
-   few extra references the BOMs omit: connectors (`J1`–`J5`, `J10`, `CN2`), a test point
-   (`TP1`), and two unconnected placeholders on Rev G (`C_C58`, `C_R67`). That direction of
-   difference is expected — a BOM lists parts you buy.
+   few extra references the BOMs omit, and the complete list is short: `J4` on all four boards,
+   `J1`–`J3`, `J5` and `J10` on the Expansion Interface, `CN2` and `TP1` on the Japanese boards,
+   and `C_C58` on Rev G. All but the last are connectors and a test point, which a BOM would not
+   list because they are not parts you buy. `C_C58` is a fitted-position that is meant to stay
+   empty, and the Rev G BOM says so in its own note — see below.
 3. **Against independent sources**, for the claims that matter. The Expansion Interface's
    `Z43` decode inputs, its timer flip-flops, its motor one-shot values and its `/SYSRES`
    distribution all match the Radio Shack service manual. The Rev G part-to-designator map
    matches the 1978 Radio Shack parts list on every IC. The keyboard adapter's pin map is
    confirmed by two boards it was derived from and by the ROM.
+
+## Two positions on Rev G carry a designator that is already used
+
+Rev G's netlist has `C_C58` and `C_R67`, which look like placeholders and are not. Both are
+real, wired parts on the `Cassette Interface` sheet:
+
+| ref | symbol | value | where |
+|---|---|---|---|
+| `C_C58` | `Device:C` | 0.1 µF | across the relay contacts, with `CR9`/`CR10`, `J3` and `K1` |
+| `C_R67` | `Device:R` | 220 Ω | `CASSIN` to `GND`, with `C24` and `J3` pin 4 |
+
+The prefix marks a **duplicate silkscreen designator**. The board has two positions labelled
+`C58` and two labelled `R67`, so KiCad cannot use the printed name twice, and the Rev G bill of
+materials disambiguates them by location in its own notes:
+
+- `C58` — *"C58 is located to the right of ROM B; C58 next to the relay stays empty (!!!)"*
+- `R67` — *"R67 is located to the left of Z42"*, against *"C_R67 is located to the left of K1"*
+
+So `C_R67` (220 Ω) **is** in the bill of materials, in the row it shares with `R19`. `C_C58` is
+not, and the note explains why: that position is drawn but deliberately left unfitted. Neither
+is unconnected, and an earlier version of this document said both were.
 
 ## Two boards that turn out to be one
 
@@ -167,5 +190,7 @@ which also validates the netlist parser against KiCad's own XML export before te
 - `bom-references-all-appear-in-netlist`
 
 - `netlists-are-internally-consistent`
+
+- `revg-duplicate-silkscreen-designators`
 
 If a claim below and its assertion disagree, one of them is wrong and the run says so. See [`../verify/README.md`](../verify/README.md) for why this exists.

@@ -72,7 +72,7 @@ TRS80_SCHEMATICS=~/schematics python3 research/verify/mutate.py
 ```
 
 Each mutation corrupts the parsed data in exactly the way one claim denies, and that claim is
-then required to fail. **Forty-one mutations, forty-one caught.** A mutation the claim
+then required to fail. **Forty-six mutations, forty-six caught.** A mutation the claim
 survives is printed as `SURVIVED`, and that is a defect in the claim.
 
 Writing it down as a script immediately paid for itself. The first run reported **ten

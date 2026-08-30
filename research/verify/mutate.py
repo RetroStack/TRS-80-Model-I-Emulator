@@ -310,6 +310,31 @@ def _(ctx):
     _set(ctx.board("revg"), "R21", "1", "GND")
 
 
+@mutation("revg-clk-en-and-pullups", "ground the Z42 inverter input again")
+def _(ctx):
+    _set(ctx.board("revg"), "Z42", "9", "GND")
+
+
+@mutation("revg-clk-en-and-pullups", "put a second driver on the CLK_EN input")
+def _(ctx):
+    _set(ctx.board("revg"), "Z55", "3", ctx.board("revg").net_of("Z42", "9"))
+
+
+@mutation("revg-clk-en-and-pullups", "leave Z70 pin 13 on the HI rail")
+def _(ctx):
+    _set(ctx.board("revg"), "Z70", "13", "HI")
+
+
+@mutation("revg-duplicate-silkscreen-designators", "disconnect C_R67")
+def _(ctx):
+    _set(ctx.board("revg"), "C_R67", "2", "unconnected-(C_R67-Pad2)")
+
+
+@mutation("bom-references-all-appear-in-netlist", "add a part no BOM lists")
+def _(ctx):
+    ctx.board("ei").comps["Z997"] = {"value": "74LS00", "sheet": "", "libsource": None}
+
+
 class MutCtx(runner.Ctx):
     """A Ctx whose data can be corrupted, and restored between mutations."""
 

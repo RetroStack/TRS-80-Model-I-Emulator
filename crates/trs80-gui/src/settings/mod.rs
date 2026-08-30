@@ -6,6 +6,8 @@
 //! window holds, and separating that state is a different change from separating the
 //! code that draws it.
 
+pub mod model;
+
 use crate::keymap::KeyMode;
 use crate::{App, WARN};
 use eframe::egui;

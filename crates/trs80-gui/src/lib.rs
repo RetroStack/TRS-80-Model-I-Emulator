@@ -7,7 +7,7 @@
 
 mod debugger;
 pub mod keymap;
-mod settings;
+pub mod settings;
 
 use eframe::egui;
 use egui::{Color32, ColorImage, TextureHandle, TextureOptions};

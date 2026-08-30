@@ -1,0 +1,912 @@
+//! What machine the window is about to build, and the rules that keep it buildable.
+//!
+//! There is no `egui` in this file, on purpose. Every panel function in this crate takes
+//! a `&mut Ui` and calls `self.session` inline, which is why the crate had two tests and
+//! both of them were in `keymap.rs` — nothing else could run without a GL context and a
+//! live machine. The hardware dependency rules are the part most worth testing and the
+//! part least related to drawing, so they live here, driven by an [`Edit`] enum that a
+//! widget cannot go around.
+//!
+//! The rules themselves are not invented here. `MachineConfig::validate` owns the three
+//! that make a machine illegal, and this delegates to it rather than restating them. The
+//! rest mirror what `trs80-cli` already does when it turns flags into a config — `--disk0`
+//! fitting a controller and an Expansion Interface, `--doubler` implying a controller —
+//! so that typing a command and clicking a box build the same machine.
+
+use std::path::PathBuf;
+use trs80_core::{
+    CharGenJumper, CharSet, ConfigError, DiskConfig, Doubler, EiConfig, MachineConfig,
+    PrinterConfig, RamFill, RamSize, RomSet,
+};
+
+/// Where the system ROM comes from.
+///
+/// `Option<RomSet>` could not say "a file I picked in the window", which is why the
+/// window's ROM menu has an "(as started)" entry where a file picker should be: there was
+/// nowhere to put the answer.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub enum RomSource {
+    /// Whatever the window was launched with, including a pair of files from `--rom`.
+    #[default]
+    AsStarted,
+    Builtin(RomSet),
+    Files {
+        a: PathBuf,
+        b: PathBuf,
+    },
+}
+
+/// Where a character generator comes from.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub enum CharSource {
+    #[default]
+    AsStarted,
+    Builtin(CharSet),
+    File(PathBuf),
+    /// Only meaningful for the second socket, which is usually empty.
+    Empty,
+}
+
+/// Everything a restart is built from.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Build {
+    pub config: MachineConfig,
+    pub rom: RomSource,
+    pub charset: CharSource,
+    pub charset_b: CharSource,
+}
+
+/// The parallel printer, which is two settings that used to be one checkbox.
+///
+/// Fitting the card and doing something with the bytes are different questions, and the
+/// answer "fitted, and nothing is reading it" is what real hardware does when the printer
+/// is switched off: the status port never goes ready and `LPRINT` hangs for ever. That is
+/// worth being able to reproduce and is not worth reaching by accident.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Printer {
+    None,
+    Fitted,
+    Capturing,
+}
+
+impl Printer {
+    pub fn describe(self) -> &'static str {
+        match self {
+            Printer::None => "no printer card",
+            Printer::Fitted => "card fitted, nothing attached — LPRINT waits for ever",
+            Printer::Capturing => "card fitted, bytes captured",
+        }
+    }
+}
+
+/// One control the user can move. The panel's whole job is widget to `Edit`.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Edit {
+    Preset(&'static str),
+    Ram(RamSize),
+    Ei(bool),
+    Rtc(bool),
+    Printer(Printer),
+    Rs232(bool),
+    Controller(bool),
+    Doubler(Doubler),
+    DrivePresent(usize, bool),
+    DriveTracks(usize, u8),
+    Lowercase(bool),
+    RamFill(RamFill),
+    AllowWide(bool),
+    GlyphFirstLine(u8),
+    Chargen(CharGenJumper),
+    Rom(RomSource),
+    CharSet(CharSource),
+    CharSetB(CharSource),
+}
+
+/// Which row of the form a change or a coercion belongs to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Field {
+    Ram,
+    Ei,
+    Rtc,
+    Printer,
+    Rs232,
+    Controller,
+    Doubler,
+    Drive(usize),
+    Lowercase,
+    RamFill,
+    Video,
+    Chargen,
+    Rom,
+    CharSet,
+    CharSetB,
+    /// A preset touches several rows at once.
+    Preset,
+}
+
+impl Edit {
+    fn field(&self) -> Field {
+        match self {
+            Edit::Preset(_) => Field::Preset,
+            Edit::Ram(_) => Field::Ram,
+            Edit::Ei(_) => Field::Ei,
+            Edit::Rtc(_) => Field::Rtc,
+            Edit::Printer(_) => Field::Printer,
+            Edit::Rs232(_) => Field::Rs232,
+            Edit::Controller(_) => Field::Controller,
+            Edit::Doubler(_) => Field::Doubler,
+            Edit::DrivePresent(n, _) | Edit::DriveTracks(n, _) => Field::Drive(*n),
+            Edit::Lowercase(_) => Field::Lowercase,
+            Edit::RamFill(_) => Field::RamFill,
+            Edit::AllowWide(_) | Edit::GlyphFirstLine(_) => Field::Video,
+            Edit::Chargen(_) => Field::Chargen,
+            Edit::Rom(_) => Field::Rom,
+            Edit::CharSet(_) => Field::CharSet,
+            Edit::CharSetB(_) => Field::CharSetB,
+        }
+    }
+}
+
+/// One line of "this is what Apply will do".
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Change {
+    pub field: Field,
+    pub what: &'static str,
+    pub from: String,
+    pub to: String,
+}
+
+/// Something the model did on the user's behalf, and why.
+///
+/// Every implied change gets one of these. "I ticked a disk controller and my RAM
+/// changed" with no explanation is worse than the confusion it replaces.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Coercion {
+    pub what: String,
+    pub why: &'static str,
+}
+
+pub struct Model {
+    running: Build,
+    pending: Build,
+    coercions: Vec<Coercion>,
+    /// The last preset picked, so the picker can say "ei-48k-disk + changes".
+    from_preset: Option<&'static str>,
+}
+
+fn ei_or_default(cfg: &mut MachineConfig) -> &mut EiConfig {
+    cfg.ei.get_or_insert_with(EiConfig::default)
+}
+
+impl Model {
+    pub fn new(running: Build) -> Model {
+        Model {
+            pending: running.clone(),
+            running,
+            coercions: Vec::new(),
+            from_preset: None,
+        }
+    }
+
+    /// The machine as it will be built. Read-only: every write goes through [`set`].
+    ///
+    /// [`set`]: Model::set
+    pub fn pending(&self) -> &Build {
+        &self.pending
+    }
+
+    pub fn running(&self) -> &Build {
+        &self.running
+    }
+
+    pub fn config(&self) -> &MachineConfig {
+        &self.pending.config
+    }
+
+    pub fn coercions(&self) -> &[Coercion] {
+        &self.coercions
+    }
+
+    pub fn printer(&self) -> Printer {
+        match self.pending.config.ei {
+            Some(ei) if ei.printer_port => match self.pending.config.printer {
+                PrinterConfig::Capture => Printer::Capturing,
+                PrinterConfig::Off => Printer::Fitted,
+            },
+            _ => Printer::None,
+        }
+    }
+
+    pub fn disk(&self) -> DiskConfig {
+        self.pending
+            .config
+            .ei
+            .map(|e| e.disk)
+            .unwrap_or(DiskConfig::NONE)
+    }
+
+    /// Move one control, then let the others give way around it.
+    pub fn set(&mut self, edit: Edit) {
+        let touched = edit.field();
+        self.coercions.clear();
+        self.apply(edit);
+        self.coerce(touched);
+    }
+
+    fn apply(&mut self, edit: Edit) {
+        let cfg = &mut self.pending.config;
+        match edit {
+            Edit::Preset(name) => {
+                if let Some(p) = MachineConfig::preset(name) {
+                    // A preset is a machine: how much RAM and what is on the bus. It is
+                    // not the lowercase mod, the ROM you chose or how RAM powers up —
+                    // this crate retired `ei-48k-lowercase` on exactly that reasoning, so
+                    // picking a machine must not quietly undo those.
+                    cfg.ram = p.ram;
+                    cfg.ei = p.ei;
+                    self.from_preset = Some(name);
+                }
+            }
+            Edit::Ram(r) => cfg.ram = r,
+            Edit::Ei(true) => {
+                ei_or_default(cfg);
+            }
+            Edit::Ei(false) => cfg.ei = None,
+            Edit::Rtc(on) => ei_or_default(cfg).rtc = on,
+            Edit::Printer(p) => {
+                cfg.printer = if p == Printer::Capturing {
+                    PrinterConfig::Capture
+                } else {
+                    PrinterConfig::Off
+                };
+                if p == Printer::None {
+                    if let Some(ei) = &mut cfg.ei {
+                        ei.printer_port = false;
+                    }
+                } else {
+                    ei_or_default(cfg).printer_port = true;
+                }
+            }
+            Edit::Rs232(on) => {
+                if on {
+                    ei_or_default(cfg).rs232 = true;
+                } else if let Some(ei) = &mut cfg.ei {
+                    ei.rs232 = false;
+                }
+            }
+            Edit::Controller(on) => {
+                if on {
+                    ei_or_default(cfg).disk.fitted = true;
+                } else if let Some(ei) = &mut cfg.ei {
+                    ei.disk.fitted = false;
+                }
+            }
+            Edit::Doubler(d) => {
+                if d == Doubler::None {
+                    if let Some(ei) = &mut cfg.ei {
+                        ei.disk.doubler = d;
+                    }
+                } else {
+                    ei_or_default(cfg).disk.doubler = d;
+                }
+            }
+            Edit::DrivePresent(n, on) => {
+                if on {
+                    let ei = ei_or_default(cfg);
+                    ei.disk.fitted = true;
+                    if let Some(d) = ei.disk.drives.get_mut(n) {
+                        d.present = true;
+                    }
+                } else if let Some(ei) = &mut cfg.ei {
+                    if let Some(d) = ei.disk.drives.get_mut(n) {
+                        d.present = false;
+                    }
+                }
+            }
+            Edit::DriveTracks(n, t) => {
+                if let Some(ei) = &mut cfg.ei {
+                    if let Some(d) = ei.disk.drives.get_mut(n) {
+                        d.tracks = t;
+                    }
+                }
+            }
+            Edit::Lowercase(on) => cfg.lowercase_mod = on,
+            Edit::RamFill(f) => cfg.ram_fill = f,
+            Edit::AllowWide(on) => cfg.video.allow_wide = on,
+            Edit::GlyphFirstLine(n) => cfg.video.glyph_first_line = n,
+            Edit::Chargen(j) => cfg.video.chargen = j,
+            Edit::Rom(r) => self.pending.rom = r,
+            Edit::CharSet(c) => self.pending.charset = c,
+            Edit::CharSetB(c) => self.pending.charset_b = c,
+        }
+    }
+
+    /// Make the machine buildable again, without moving what the user just touched.
+    ///
+    /// That last part is the whole rule. 48K implies an Expansion Interface and an absent
+    /// interface implies 16K, so the two rules point at each other: without "never move
+    /// the field under the cursor", unticking the interface on a 48K machine puts the
+    /// tick straight back and the control fights the person using it.
+    fn coerce(&mut self, touched: Field) {
+        // The character generator is on the video board, not the Expansion Interface, so
+        // this settles before anything that can return early. A second generator with the
+        // jumper on A could never be selected, and `--chargen` defaults to `switchable`
+        // in exactly this case.
+        let has_b = !matches!(
+            self.pending.charset_b,
+            CharSource::Empty | CharSource::AsStarted
+        );
+        if has_b && self.pending.config.video.chargen == CharGenJumper::GeneratorA {
+            self.pending.config.video.chargen = CharGenJumper::Switchable;
+            self.coercions.push(Coercion {
+                what: String::from("moved the jumper to switchable"),
+                why: "a second generator the machine cannot select is not fitted at all",
+            });
+        }
+
+        let cfg = &mut self.pending.config;
+
+        // The Expansion Interface carries everything else, so it settles first.
+        if cfg.ei.is_none() && cfg.ram.needs_ei() {
+            if touched == Field::Ei {
+                let was = cfg.ram;
+                cfg.ram = RamSize::K16;
+                self.coercions.push(Coercion {
+                    what: format!("RAM {} to 16K", was.label()),
+                    why: "everything above 0x7FFF is on the Expansion Interface bus",
+                });
+            } else {
+                cfg.ei = Some(EiConfig::default());
+                self.coercions.push(Coercion {
+                    what: String::from("fitted the Expansion Interface"),
+                    why: "everything above 0x7FFF is on its bus",
+                });
+            }
+        }
+        // Taking the interface away takes its cards with it. The printer is the one that
+        // bites: capture used to be set inside the `if let Some(ei)` arm, so it survived
+        // the interface being unticked and the next restart failed validation naming
+        // hardware nobody had touched.
+        if cfg.ei.is_none() && cfg.printer != PrinterConfig::Off {
+            cfg.printer = PrinterConfig::Off;
+            self.coercions.push(Coercion {
+                what: String::from("stopped capturing printer output"),
+                why: "the printer card lives on the Expansion Interface",
+            });
+        }
+
+        let Some(ei) = &mut cfg.ei else {
+            return;
+        };
+
+        if cfg.printer != PrinterConfig::Off && !ei.printer_port {
+            ei.printer_port = true;
+            self.coercions.push(Coercion {
+                what: String::from("fitted the printer card"),
+                why: "there has to be a port for the bytes to come out of",
+            });
+        }
+
+        if ei.disk.doubler != Doubler::None && !ei.disk.fitted {
+            if touched == Field::Controller {
+                ei.disk.doubler = Doubler::None;
+                self.coercions.push(Coercion {
+                    what: String::from("removed the doubler"),
+                    why: "it sits between the controller and the drives",
+                });
+            } else {
+                ei.disk.fitted = true;
+                self.coercions.push(Coercion {
+                    what: String::from("fitted the floppy controller"),
+                    why: "the doubler sits between it and the drives",
+                });
+            }
+        }
+
+        // A controller with no drive on the cable can never boot, and the CLI fits drive
+        // 0 for the same reason. Policy rather than a rule: `validate` permits it.
+        if ei.disk.fitted && !ei.disk.drives.iter().any(|d| d.present) {
+            ei.disk.drives[0].present = true;
+            self.coercions.push(Coercion {
+                what: String::from("fitted drive 0"),
+                why: "a controller with no drive has nothing to boot from",
+            });
+        }
+        if !ei.disk.fitted {
+            for d in ei.disk.drives.iter_mut() {
+                d.present = false;
+            }
+        }
+    }
+
+    /// Whether this row differs from the machine that is running.
+    pub fn differs(&self, field: Field) -> bool {
+        self.changes().iter().any(|c| c.field == field)
+    }
+
+    /// Everything Apply will do, in the order the form shows it.
+    pub fn changes(&self) -> Vec<Change> {
+        let (a, b) = (&self.running, &self.pending);
+        let mut out = Vec::new();
+        let mut note = |field, what, from: String, to: String| {
+            if from != to {
+                out.push(Change {
+                    field,
+                    what,
+                    from,
+                    to,
+                })
+            }
+        };
+
+        note(
+            Field::Ram,
+            "RAM",
+            a.config.ram.label().into(),
+            b.config.ram.label().into(),
+        );
+        note(
+            Field::Ei,
+            "Expansion Interface",
+            fitted(a.config.has_ei()),
+            fitted(b.config.has_ei()),
+        );
+        let (ea, eb) = (
+            a.config.ei.unwrap_or_default(),
+            b.config.ei.unwrap_or_default(),
+        );
+        if a.config.has_ei() && b.config.has_ei() {
+            note(
+                Field::Rtc,
+                "Real-time clock",
+                fitted(ea.rtc),
+                fitted(eb.rtc),
+            );
+            note(
+                Field::Rs232,
+                "RS-232 card",
+                fitted(ea.rs232),
+                fitted(eb.rs232),
+            );
+            note(
+                Field::Controller,
+                "Floppy controller",
+                fitted(ea.disk.fitted),
+                fitted(eb.disk.fitted),
+            );
+            note(
+                Field::Doubler,
+                "Doubler",
+                ea.disk.doubler.describe().into(),
+                eb.disk.doubler.describe().into(),
+            );
+            for n in 0..4 {
+                let (da, db) = (ea.disk.drives[n], eb.disk.drives[n]);
+                note(
+                    Field::Drive(n),
+                    "Drive",
+                    drive(da.present, da.tracks),
+                    drive(db.present, db.tracks),
+                );
+            }
+        }
+        note(
+            Field::Printer,
+            "Parallel printer",
+            printer_of(&a.config).describe().into(),
+            printer_of(&b.config).describe().into(),
+        );
+        note(
+            Field::Lowercase,
+            "Lowercase modification",
+            fitted(a.config.lowercase_mod),
+            fitted(b.config.lowercase_mod),
+        );
+        note(
+            Field::RamFill,
+            "RAM at power-on",
+            fill(a.config.ram_fill),
+            fill(b.config.ram_fill),
+        );
+        note(
+            Field::Video,
+            "Wide mode",
+            fitted(a.config.video.allow_wide),
+            fitted(b.config.video.allow_wide),
+        );
+        note(
+            Field::Video,
+            "Glyph first line",
+            a.config.video.glyph_first_line.to_string(),
+            b.config.video.glyph_first_line.to_string(),
+        );
+        note(
+            Field::Chargen,
+            "Character generator jumper",
+            a.config.video.chargen.name().into(),
+            b.config.video.chargen.name().into(),
+        );
+        note(Field::Rom, "System ROM", rom(&a.rom), rom(&b.rom));
+        note(
+            Field::CharSet,
+            "Character generator",
+            chars(&a.charset),
+            chars(&b.charset),
+        );
+        note(
+            Field::CharSetB,
+            "Second generator",
+            chars(&a.charset_b),
+            chars(&b.charset_b),
+        );
+        out
+    }
+
+    /// Whether the pending machine can be built at all.
+    ///
+    /// Delegates to the core's own rules and returns its own wording. A second copy of
+    /// those three rules here would disagree with the first within a release. In practice
+    /// coercion keeps the config legal, so this is a backstop rather than a step.
+    pub fn can_apply(&self) -> Result<(), ConfigError> {
+        self.pending.config.validate()
+    }
+
+    /// True things worth saying that do not make the machine illegal.
+    pub fn warnings(&self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        let disk = self.disk();
+        if disk.fitted {
+            out.push(
+                "a disk system with no system disk in drive 0 hangs at power-on, \
+                 exactly as the real one does",
+            );
+        }
+        if self.printer() == Printer::Fitted {
+            out.push("with nothing attached to the printer card, LPRINT waits for ever");
+        }
+        if !self.pending.config.has_ei() {
+            out.push("without the Expansion Interface there is no interrupt source at all");
+        }
+        out
+    }
+
+    /// Which named machine this is, if it is one.
+    pub fn matched_preset(&self) -> Option<&'static str> {
+        MachineConfig::PRESETS.iter().copied().find(|name| {
+            MachineConfig::preset(name)
+                .is_some_and(|p| p.ram == self.pending.config.ram && p.ei == self.pending.config.ei)
+        })
+    }
+
+    /// The preset this was built from, if it has since been edited away from it.
+    pub fn diverged_from(&self) -> Option<&'static str> {
+        match (self.from_preset, self.matched_preset()) {
+            (Some(name), None) => Some(name),
+            _ => None,
+        }
+    }
+
+    pub fn revert(&mut self) {
+        self.pending = self.running.clone();
+        self.coercions.clear();
+        self.from_preset = None;
+    }
+
+    /// The pending machine is now the running one.
+    pub fn applied(&mut self) {
+        self.running = self.pending.clone();
+        self.coercions.clear();
+    }
+}
+
+fn printer_of(cfg: &MachineConfig) -> Printer {
+    match cfg.ei {
+        Some(ei) if ei.printer_port => match cfg.printer {
+            PrinterConfig::Capture => Printer::Capturing,
+            PrinterConfig::Off => Printer::Fitted,
+        },
+        _ => Printer::None,
+    }
+}
+
+fn fitted(on: bool) -> String {
+    String::from(if on { "fitted" } else { "absent" })
+}
+
+fn drive(present: bool, tracks: u8) -> String {
+    if present {
+        format!("{tracks} tracks")
+    } else {
+        String::from("absent")
+    }
+}
+
+fn fill(f: RamFill) -> String {
+    match f {
+        RamFill::Zero => String::from("zeroed"),
+        RamFill::Pattern(b) => format!("{b:02X} throughout"),
+        RamFill::Random { seed } => format!("random, seed {seed}"),
+    }
+}
+
+fn rom(r: &RomSource) -> String {
+    match r {
+        RomSource::AsStarted => String::from("as started"),
+        RomSource::Builtin(s) => String::from(s.name()),
+        RomSource::Files { a, .. } => a.display().to_string(),
+    }
+}
+
+fn chars(c: &CharSource) -> String {
+    match c {
+        CharSource::AsStarted => String::from("as started"),
+        CharSource::Builtin(s) => s.number().to_string(),
+        CharSource::File(p) => p.display().to_string(),
+        CharSource::Empty => String::from("empty"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model() -> Model {
+        Model::new(Build::default())
+    }
+
+    fn ei(m: &Model) -> EiConfig {
+        m.config().ei.expect("an Expansion Interface")
+    }
+
+    /// 48K lives above 0x7FFF, which is on the Expansion Interface bus.
+    #[test]
+    fn asking_for_48k_fits_the_interface() {
+        let mut m = model();
+        m.set(Edit::Ram(RamSize::K48));
+        assert!(m.config().has_ei());
+        assert!(m.can_apply().is_ok());
+        assert_eq!(m.coercions().len(), 1);
+    }
+
+    /// And the field the user touched is the one that does not move.
+    #[test]
+    fn asking_for_48k_stays_at_48k() {
+        let mut m = model();
+        m.set(Edit::Ram(RamSize::K48));
+        assert_eq!(m.config().ram, RamSize::K48);
+    }
+
+    /// The other direction of the same rule, which is where a naive coercion loops.
+    ///
+    /// 48K implies the interface and no interface implies 16K. Without "never move what
+    /// was just touched", unticking the box puts the tick straight back.
+    #[test]
+    fn unticking_the_interface_stays_unticked() {
+        let mut m = model();
+        m.set(Edit::Ram(RamSize::K48));
+        m.set(Edit::Ei(false));
+        assert!(!m.config().has_ei(), "the interface came back on its own");
+        assert_eq!(m.config().ram, RamSize::K16, "and the RAM gave way instead");
+        assert!(m.can_apply().is_ok());
+    }
+
+    /// Coercion settles, rather than oscillating.
+    #[test]
+    fn coercion_is_idempotent() {
+        let mut m = model();
+        m.set(Edit::Ram(RamSize::K48));
+        m.set(Edit::Controller(true));
+        let once = m.config().clone();
+        m.coerce(Field::Preset);
+        assert_eq!(&once, m.config());
+    }
+
+    /// The slider this replaces could not express drives 0 and 2 — a legal cable — and
+    /// silently moved a disk off drive 2 when it was touched.
+    #[test]
+    fn drives_zero_and_two_are_expressible() {
+        let mut m = model();
+        m.set(Edit::DrivePresent(0, true));
+        m.set(Edit::DrivePresent(2, true));
+        let d = ei(&m).disk.drives;
+        assert!(d[0].present && d[2].present);
+        assert!(!d[1].present && !d[3].present);
+    }
+
+    /// Per-drive track counts, which nothing exposed: 35 is what TRSDOS formats and 40 is
+    /// what the drive can reach.
+    #[test]
+    fn a_drive_can_be_given_its_own_track_count() {
+        let mut m = model();
+        m.set(Edit::DrivePresent(1, true));
+        m.set(Edit::DriveTracks(1, 35));
+        assert_eq!(ei(&m).disk.drives[1].tracks, 35);
+    }
+
+    /// A drive brings a controller, which brings an interface.
+    #[test]
+    fn a_drive_fits_everything_underneath_it() {
+        let mut m = model();
+        m.set(Edit::DrivePresent(0, true));
+        assert!(m.config().has_ei());
+        assert!(ei(&m).disk.fitted);
+    }
+
+    /// A controller with nothing on the cable can never boot.
+    #[test]
+    fn a_controller_with_no_drive_fits_drive_zero() {
+        let mut m = model();
+        m.set(Edit::Controller(true));
+        assert!(ei(&m).disk.drives[0].present);
+        assert!(m.coercions().iter().any(|c| c.what.contains("drive 0")));
+    }
+
+    /// The doubler sits between the controller and the drives.
+    #[test]
+    fn a_doubler_fits_a_controller() {
+        let mut m = model();
+        m.set(Edit::Doubler(Doubler::Percom));
+        assert!(ei(&m).disk.fitted);
+        assert!(m.can_apply().is_ok());
+    }
+
+    /// And removing the controller removes the doubler, rather than refusing to build.
+    #[test]
+    fn removing_the_controller_removes_the_doubler() {
+        let mut m = model();
+        m.set(Edit::Doubler(Doubler::Percom));
+        m.set(Edit::Controller(false));
+        assert_eq!(ei(&m).disk.doubler, Doubler::None);
+        assert!(!ei(&m).disk.fitted);
+        assert!(m.can_apply().is_ok());
+    }
+
+    /// Fitting the card and reading the bytes are two questions, not one checkbox.
+    #[test]
+    fn the_printer_card_and_the_capture_are_separate_switches() {
+        let mut m = model();
+        m.set(Edit::Printer(Printer::Fitted));
+        assert!(ei(&m).printer_port);
+        assert_eq!(m.config().printer, PrinterConfig::Off);
+        assert_eq!(m.printer(), Printer::Fitted);
+        // Which is a real machine with the printer switched off, and it hangs LPRINT.
+        assert!(m.warnings().iter().any(|w| w.contains("LPRINT")));
+
+        m.set(Edit::Printer(Printer::Capturing));
+        assert_eq!(m.config().printer, PrinterConfig::Capture);
+    }
+
+    /// The live bug this model exists to prevent.
+    ///
+    /// Capture used to be set inside the arm that had the interface, so unticking the
+    /// interface afterwards left it behind and the next restart failed validation naming
+    /// hardware nobody had touched.
+    #[test]
+    fn the_printer_capture_is_dropped_with_the_interface() {
+        let mut m = model();
+        m.set(Edit::Printer(Printer::Capturing));
+        m.set(Edit::Ei(false));
+        assert_eq!(m.config().printer, PrinterConfig::Off);
+        assert!(m.can_apply().is_ok(), "{:?}", m.can_apply());
+    }
+
+    /// A serial endpoint needs a card to plug into.
+    #[test]
+    fn the_rs232_card_fits_an_interface() {
+        let mut m = model();
+        m.set(Edit::Rs232(true));
+        assert!(ei(&m).rs232);
+        assert!(m.config().has_ei());
+    }
+
+    /// A generator the machine cannot select is not fitted at all.
+    #[test]
+    fn a_second_character_generator_makes_the_jumper_switchable() {
+        let mut m = model();
+        assert_eq!(m.config().video.chargen, CharGenJumper::GeneratorA);
+        m.set(Edit::CharSetB(CharSource::Builtin(CharSet::Kana)));
+        assert_eq!(m.config().video.chargen, CharGenJumper::Switchable);
+    }
+
+    /// Every named machine is reachable and recognisable.
+    #[test]
+    fn every_preset_round_trips_through_matched_preset() {
+        for name in MachineConfig::PRESETS {
+            let mut m = model();
+            m.set(Edit::Preset(name));
+            assert_eq!(m.matched_preset(), Some(*name), "{name}");
+            assert!(m.can_apply().is_ok(), "{name}");
+        }
+    }
+
+    /// A preset is a machine, not a set of preferences.
+    ///
+    /// `ei-48k-lowercase` was retired because the modification fits any machine, so
+    /// picking a machine must not undo it — nor the ROM, nor how RAM powers up.
+    #[test]
+    fn a_preset_keeps_the_flags_that_are_not_machines() {
+        let mut m = model();
+        m.set(Edit::Lowercase(true));
+        m.set(Edit::RamFill(RamFill::Pattern(0xE5)));
+        m.set(Edit::Rom(RomSource::Builtin(RomSet::Level1)));
+        m.set(Edit::Preset("ei-48k-disk"));
+
+        assert!(
+            m.config().lowercase_mod,
+            "the preset undid the modification"
+        );
+        assert_eq!(m.config().ram_fill, RamFill::Pattern(0xE5));
+        assert_eq!(m.pending().rom, RomSource::Builtin(RomSet::Level1));
+        assert_eq!(m.matched_preset(), Some("ei-48k-disk"));
+    }
+
+    /// Editing away from a preset is visible, so the picker need not lie.
+    #[test]
+    fn editing_away_from_a_preset_is_reported() {
+        let mut m = model();
+        m.set(Edit::Preset("ei-48k"));
+        assert_eq!(m.diverged_from(), None);
+        m.set(Edit::DriveTracks(0, 35));
+        m.set(Edit::Rs232(true));
+        assert_eq!(m.diverged_from(), Some("ei-48k"));
+        assert_eq!(m.matched_preset(), None);
+    }
+
+    /// Nothing edited, nothing to apply.
+    #[test]
+    fn changes_is_empty_when_nothing_was_edited() {
+        let m = model();
+        assert!(m.changes().is_empty());
+        assert!(!m.differs(Field::Ram));
+    }
+
+    /// A change names the old value and the new one, because that is what someone reads
+    /// before pressing a button that ejects their disks.
+    #[test]
+    fn changes_names_the_old_value_and_the_new_one() {
+        let mut m = model();
+        m.set(Edit::Ram(RamSize::K48));
+        let changes = m.changes();
+
+        let ram = changes
+            .iter()
+            .find(|c| c.field == Field::Ram)
+            .expect("the RAM change");
+        assert_eq!(ram.from, "16K");
+        assert_eq!(ram.to, "48K");
+        // The coerced interface is a change too — Apply will do it, so it is listed.
+        assert!(m.differs(Field::Ei));
+    }
+
+    /// Revert puts everything back, coercions included.
+    #[test]
+    fn revert_returns_to_the_running_machine() {
+        let mut m = model();
+        m.set(Edit::Ram(RamSize::K48));
+        m.set(Edit::Controller(true));
+        m.revert();
+        assert!(m.changes().is_empty());
+        assert!(m.coercions().is_empty());
+        assert_eq!(m.config().ram, RamSize::K16);
+    }
+
+    /// After a restart the pending machine is the running one, so nothing is pending.
+    #[test]
+    fn applying_clears_the_change_list() {
+        let mut m = model();
+        m.set(Edit::Ram(RamSize::K32));
+        assert!(!m.changes().is_empty());
+        m.applied();
+        assert!(m.changes().is_empty());
+        assert_eq!(m.running().config.ram, RamSize::K32);
+    }
+
+    /// The warnings are the true-but-not-fatal things, and they follow the config.
+    #[test]
+    fn warnings_name_the_boot_hang_before_it_happens() {
+        let mut m = model();
+        assert!(m.warnings().iter().any(|w| w.contains("interrupt")));
+        m.set(Edit::Controller(true));
+        assert!(m.warnings().iter().any(|w| w.contains("hangs at power-on")));
+    }
+}

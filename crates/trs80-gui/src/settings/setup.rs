@@ -378,8 +378,8 @@ impl App {
                 .clicked()
             {
                 let failed: Vec<String> = self.session.with(|ctx| {
-                    ctx.disk
-                        .flush_all(&ctx.machine)
+                    let trs80_host::Ctx { disk, machine, .. } = ctx;
+                    disk.flush_all(machine)
                         .into_iter()
                         .filter_map(|(n, r)| r.err().map(|e| format!("drive {n}: {e}")))
                         .collect()
@@ -390,6 +390,16 @@ impl App {
                     self.fail(failed.join("; "));
                 }
             }
+            // You were right that this wants to be a checkmark — but it wants to be
+            // both. "Save now" is a real thing to want in the middle of a session, and
+            // "do not lose my work when I quit" is a different one. Until this box
+            // existed the second was answered by a line on stderr that nobody launching
+            // from an icon ever sees.
+            ui.checkbox(&mut self.write_back_on_exit, "…and when the window closes")
+                .on_hover_text(
+                    "the same write-back, run on the way out — this is what --save-disks \
+                 does on the command line",
+                );
         });
 
         ui.horizontal(|ui| {

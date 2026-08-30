@@ -159,6 +159,16 @@ pub struct App {
     disk_path: [String; 4],
     /// Which catalogued operating system the Mount button would put in drive 0.
     pending_dos: Dos,
+    /// A drive and a path that "New blank…" is about to format over, waiting for a yes.
+    /// Inline rather than a modal, for the reason `confirm_restart` is: a modal over a
+    /// live emulator swallows the keystrokes meant for the machine.
+    blank_confirm: Option<(usize, std::path::PathBuf)>,
+    /// Write every modified disk back to its file when the window closes.
+    ///
+    /// The command line has had `--save-disks` all along and the window could not offer
+    /// it, because the flag lives on the CLI's own arguments — but `on_exit` is ours.
+    /// Off by default: quitting should not rewrite files nobody asked it to.
+    pub(crate) write_back_on_exit: bool,
     /// Set when "Restart machine" is pressed with unwritten disk changes, so the button
     /// asks before discarding them. One flag rather than a modal: the panel is already
     /// on screen, and a modal over a live emulator is worse than a second button.
@@ -225,6 +235,8 @@ impl App {
             record_to: "recording.cas".into(),
             disk_path: Default::default(),
             pending_dos: Dos::default(),
+            blank_confirm: None,
+            write_back_on_exit: false,
             confirm_restart: false,
             disasm_text: String::new(),
             mem_text: String::new(),
@@ -711,6 +723,25 @@ impl App {
             .pick_file()
     }
 
+    /// A native Save dialog: where should this new file go?
+    ///
+    /// The counterpart to [`browse`](Self::browse), and the reason a blank disk can be
+    /// made at all. A file chooser only offers files that already exist, so "Browse…"
+    /// could never name a disk that is not there yet — which left typing the path as the
+    /// only way in, and the New button lit only for a name that happened not to exist.
+    pub(crate) fn browse_new(
+        title: &str,
+        kind: &str,
+        extensions: &[&str],
+        default_name: &str,
+    ) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .set_title(title)
+            .add_filter(kind, extensions)
+            .set_file_name(default_name)
+            .save_file()
+    }
+
     /// Write the machine to a file, through the agent's own snapshot arm.
     ///
     /// Rooted at the file's directory for the same reason `load_program` is: `Root`
@@ -998,8 +1029,8 @@ impl App {
             // restart discards whatever did not get written, so any failure here stops
             // the restart rather than being reported after the disk is gone.
             let failed: Vec<String> = self.session.with(|ctx| {
-                ctx.disk
-                    .flush_all(&ctx.machine)
+                let trs80_host::Ctx { disk, machine, .. } = ctx;
+                disk.flush_all(machine)
                     .into_iter()
                     .filter_map(|(n, r)| r.err().map(|e| format!("drive {n}: {e}")))
                     .collect()
@@ -1108,9 +1139,8 @@ impl App {
                 }
             }
             let typed = self.disk_path[drive].trim().to_string();
-            let empty = typed.is_empty();
             let path = std::path::PathBuf::from(&typed);
-            let exists = !empty && path.exists();
+            let exists = !typed.is_empty() && path.exists();
 
             if ui
                 .add_enabled(exists, egui::Button::new("Insert"))
@@ -1119,33 +1149,77 @@ impl App {
             {
                 self.insert_disk(drive, path.clone());
             }
-            // A blank goes over nothing: `insert_blank` refuses an existing path unless
-            // told otherwise, and this button never tells it otherwise. Overwriting a
-            // system disk by mistyping its name is not recoverable.
+            // This used to be enabled only for a typed path that did *not* exist, which
+            // is a state no button in the window could produce: "Browse…" opens a file
+            // chooser, and a file chooser only offers files that are there. So the one
+            // route to a blank disk was to know that you had to type a name for a file
+            // that does not exist — and the button spent the rest of its life greyed out
+            // looking broken. It asks where to put the disk now, like every other
+            // control in this window that makes a file.
             if ui
-                .add_enabled(!empty && !exists, egui::Button::new("New blank"))
-                .on_hover_text("format a 35-track single-density disk here")
+                .button("New blank…")
+                .on_hover_text("format an empty 35-track single-density disk and insert it")
                 .clicked()
             {
-                let p = path.clone();
-                match self.session.with(move |ctx| {
-                    ctx.disk.insert_blank(
-                        &mut ctx.machine,
-                        drive,
-                        &p,
-                        &trs80_host::DiskLayout::TRSDOS_SD,
-                        trs80_host::DiskFormat::Jv1,
-                        false,
-                    )
-                }) {
-                    Ok(()) => self.say(format!("drive {drive}: blank disk at {typed}")),
-                    Err(e) => self.fail(e.to_string()),
+                let suggested = if typed.is_empty() {
+                    format!("drive{drive}.dsk")
+                } else {
+                    typed.clone()
+                };
+                if let Some(p) = App::browse_new("New blank disk", "disk", &["dsk"], &suggested) {
+                    // The dialog asks about replacing a file it can see, but not every
+                    // portal does, and a mistyped name over a system disk is not
+                    // recoverable. `insert_blank` refuses an existing path unless forced;
+                    // that refusal becomes this second button rather than an error.
+                    if p.exists() {
+                        self.blank_confirm = Some((drive, p));
+                    } else {
+                        self.make_blank(drive, &p, false);
+                    }
                 }
             }
-            if !empty && exists {
+            if exists {
                 ui.colored_label(WARN, "exists");
             }
         });
+
+        if let Some((d, path)) = self.blank_confirm.clone().filter(|(d, _)| *d == drive) {
+            ui.horizontal(|ui| {
+                ui.colored_label(WARN, format!("{} already exists", path.display()));
+                if ui
+                    .button("Overwrite")
+                    .on_hover_text("format over it — whatever is in that file is gone")
+                    .clicked()
+                {
+                    self.blank_confirm = None;
+                    self.make_blank(d, &path, true);
+                }
+                if ui.button("Cancel").clicked() {
+                    self.blank_confirm = None;
+                }
+            });
+        }
+    }
+
+    /// Format an empty disk at `path` and put it in the drive.
+    fn make_blank(&mut self, drive: usize, path: &std::path::Path, force: bool) {
+        let p = path.to_path_buf();
+        match self.session.with(move |ctx| {
+            ctx.disk.insert_blank(
+                &mut ctx.machine,
+                drive,
+                &p,
+                &trs80_host::DiskLayout::TRSDOS_SD,
+                trs80_host::DiskFormat::Jv1,
+                force,
+            )
+        }) {
+            Ok(()) => {
+                self.disk_path[drive] = path.display().to_string();
+                self.say(format!("drive {drive}: blank disk at {}", path.display()));
+            }
+            Err(e) => self.fail(e.to_string()),
+        }
     }
 
     /// The four drives, the head position, and what is waiting to be written back —
@@ -1353,6 +1427,27 @@ impl eframe::App for App {
     /// file left alone; quietly overwriting on exit would make that choice meaningless.
     /// The same reasoning as `--save-disks` on the command line.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // Ticked in the Storage tab, and the only chance to honour it. `try_with` rather
+        // than `with`: the machine thread is being torn down around us, and a `with` on a
+        // mailbox nobody is reading again would hang the process on the way out instead
+        // of saving anything.
+        if self.write_back_on_exit {
+            match self.session.try_with(|ctx| {
+                let trs80_host::Ctx { disk, machine, .. } = ctx;
+                disk.flush_all(machine)
+                    .into_iter()
+                    .filter_map(|(n, r)| r.err().map(|e| format!("drive {n}: {e}")))
+                    .collect::<Vec<_>>()
+            }) {
+                Ok(failed) if !failed.is_empty() => {
+                    eprintln!("trs80: could not write back: {}", failed.join("; "));
+                }
+                Ok(_) => {}
+                Err(e) => eprintln!("trs80: could not write disks back: {e}"),
+            }
+        }
+        // Read *after* the write-back, so a disk that was just saved does not warn about
+        // itself: `DiskHost::flush` clears the drive's dirty mark on success.
         let view = self.session.view();
         let dirty: Vec<String> = view
             .disk
@@ -1368,7 +1463,8 @@ impl eframe::App for App {
         if !dirty.is_empty() {
             eprintln!(
                 "trs80: {} was written to and has not been saved; \
-                 Eject writes a disk back to the file it came from",
+                 tick \"Write disks back when the window closes\" on the Storage tab, \
+                 or press Write all disks back beside it",
                 dirty.join(", ")
             );
         }

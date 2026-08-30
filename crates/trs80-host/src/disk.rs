@@ -217,7 +217,7 @@ impl DiskHost {
     /// Returns whether anything was written. A clean disk is not rewritten: re-encoding
     /// a file nobody changed would rewrite its timestamp and, for a container that can
     /// hold more than the source did, could quietly change its bytes.
-    pub fn flush(&mut self, m: &Machine, drive: usize) -> Result<bool, DiskError> {
+    pub fn flush(&mut self, m: &mut Machine, drive: usize) -> Result<bool, DiskError> {
         let state = self.drives.get(drive).ok_or(DiskError::NoDrive(drive))?;
         if !m.disk_dirty(drive) {
             return Ok(false);
@@ -231,6 +231,11 @@ impl DiskHost {
         let bytes = format.write(&image)?;
         let path = path.clone();
         replace_file(&path, &bytes)?;
+        // The file and the drive now say the same thing, so the drive must stop
+        // reporting itself dirty. Without this the window kept its orange "modified"
+        // badge lit beside a disk it had just written, and quitting warned about work
+        // that was already saved.
+        m.mark_disk_saved(drive);
         Ok(true)
     }
 
@@ -240,7 +245,7 @@ impl DiskHost {
     /// `Ok(false)` for a clean or empty drive, and the error for a drive that could not
     /// be saved. Deliberately not a `Result`: one drive's failure must not abandon the
     /// other three, which is exactly what `?` over a loop would do.
-    pub fn flush_all(&mut self, m: &Machine) -> Vec<(usize, Result<bool, DiskError>)> {
+    pub fn flush_all(&mut self, m: &mut Machine) -> Vec<(usize, Result<bool, DiskError>)> {
         (0..self.drives.len())
             .map(|drive| (drive, self.flush(m, drive)))
             .collect()
@@ -334,7 +339,7 @@ mod tests {
             "the file changed early"
         );
 
-        assert!(host.flush(&m, 0).unwrap());
+        assert!(host.flush(&mut m, 0).unwrap());
         let after = std::fs::read(&path).unwrap();
         assert_ne!(after, before, "the flush wrote nothing");
 
@@ -381,7 +386,7 @@ mod tests {
         perms.set_readonly(true);
         std::fs::set_permissions(&zero, perms).unwrap();
 
-        let results = host.flush_all(&m);
+        let results = host.flush_all(&mut m);
         assert!(
             matches!(results[0], (0, Err(DiskError::ReadOnlyFile(_)))),
             "drive 0: {:?}",
@@ -426,7 +431,7 @@ mod tests {
         perms.set_readonly(true);
         std::fs::set_permissions(&path, perms).unwrap();
 
-        assert!(host.flush(&m, 0).is_err());
+        assert!(host.flush(&mut m, 0).is_err());
         assert_eq!(
             std::fs::read(&path).unwrap(),
             before,
@@ -521,7 +526,7 @@ mod tests {
         let mut host = DiskHost::default();
         host.insert(&mut m, 0, &path).unwrap();
         assert!(
-            !host.flush(&m, 0).unwrap(),
+            !host.flush(&mut m, 0).unwrap(),
             "an untouched disk was rewritten"
         );
         let _ = std::fs::remove_file(&path);
@@ -570,6 +575,43 @@ mod tests {
         #[allow(clippy::permissions_set_readonly_false)]
         perms.set_readonly(false);
         let _ = std::fs::set_permissions(&path, perms);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Writing a disk back leaves it clean, so nothing goes on calling it modified.
+    ///
+    /// The flush wrote the file and left the drive's write overlay in place, so
+    /// `disk_dirty` stayed true for ever after the first write: the window's orange
+    /// "modified" badge never went out, closing the window warned about work that was
+    /// already on disk, and a second flush re-encoded a file that had not changed.
+    #[test]
+    fn a_flushed_disk_stops_calling_itself_modified() {
+        let path = temp("flush-clean.jv1");
+        write_blank(&path, Format::Jv1);
+        let mut m = machine();
+        let mut host = DiskHost::default();
+        host.insert(&mut m, 0, &path).unwrap();
+        dirty_drive(&mut m, 0);
+        assert!(m.disk_dirty(0), "the write did not take");
+
+        assert!(host.flush(&mut m, 0).unwrap(), "the flush wrote nothing");
+        assert!(
+            !m.disk_dirty(0),
+            "the disk was saved and still says otherwise"
+        );
+
+        // And what was written is still there to read: folding the overlay into the
+        // image must not throw the writes away, which is what `discard` is for.
+        let saved = std::fs::read(&path).unwrap();
+        assert!(
+            saved.windows(8).any(|w| w == [0xA5; 8]),
+            "the flushed file lost the sector that was written"
+        );
+        // A second flush has nothing to do, so it does not rewrite the file.
+        assert!(
+            !host.flush(&mut m, 0).unwrap(),
+            "a clean disk was rewritten"
+        );
         let _ = std::fs::remove_file(&path);
     }
 

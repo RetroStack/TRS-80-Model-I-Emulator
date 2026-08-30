@@ -749,6 +749,28 @@ impl Machine {
         self.hw.fdc.as_ref()?.drives.get(drive)?.contents()
     }
 
+    /// Record that a drive's contents have been written back to their file.
+    ///
+    /// Everything written folds into the mounted image, so the drive stops reporting
+    /// itself dirty. Without this a host could save a disk and every readout would go
+    /// on saying it was unsaved — which is how the window came to show an orange
+    /// "modified" badge beside a disk it had just written, and how quitting printed a
+    /// warning about work that was already on disk.
+    pub fn mark_disk_saved(&mut self, drive: usize) {
+        let Some(image) = self.disk_contents(drive) else {
+            return;
+        };
+        let image = Arc::new(image);
+        if let Some(slot) = self.disks.get_mut(drive) {
+            *slot = Some(image.clone());
+        }
+        if let Some(fdc) = &mut self.hw.fdc {
+            if let Some(d) = fdc.drives.get_mut(drive) {
+                d.rebase(image);
+            }
+        }
+    }
+
     /// Whether anything has been written to a drive since its disk went in.
     pub fn disk_dirty(&self, drive: usize) -> bool {
         self.hw

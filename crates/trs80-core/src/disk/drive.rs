@@ -107,6 +107,24 @@ impl Drive {
         self.patches.clear();
     }
 
+    /// Fold the patches into the mounted image, as a host does after writing the disk
+    /// back to its file.
+    ///
+    /// Unlike [`Drive::insert`] the disk keeps its identity and the head does not move:
+    /// nothing has been swapped, the same disk has simply been saved. The drive stops
+    /// reporting itself dirty because it is not — the file and the image now agree.
+    ///
+    /// A checkpoint taken before the save restores onto the folded image rather than
+    /// onto the one the file held when it was taken: `attach` sees the identity match
+    /// and replays the checkpoint's patches, so sectors it wrote come back, but sectors
+    /// written between the checkpoint and the save stay saved. That is inherent to a
+    /// snapshot that deliberately does not carry the disk — it is worth knowing, not
+    /// worth carrying a second copy of every mounted image to avoid.
+    pub fn rebase(&mut self, image: Arc<DiskImage>) {
+        self.image = Some(image);
+        self.patches.clear();
+    }
+
     /// Reinstall the disk after a snapshot restore.
     ///
     /// The identity check is the point. `fingerprint` covers the configuration and the

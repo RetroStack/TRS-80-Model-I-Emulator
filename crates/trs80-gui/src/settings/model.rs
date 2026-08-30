@@ -70,6 +70,21 @@ pub enum Printer {
 }
 
 impl Printer {
+    /// Which of the three a configuration is in.
+    ///
+    /// A free function of the config rather than a method on [`Model`], because the
+    /// status bar's printer lamp asks the same question of the *running* machine while
+    /// `Model::printer` asks it of the pending edits. One rule, two callers.
+    pub fn of(cfg: &MachineConfig) -> Printer {
+        match cfg.ei {
+            Some(ei) if ei.printer_port => match cfg.printer {
+                PrinterConfig::Capture => Printer::Capturing,
+                PrinterConfig::Off => Printer::Fitted,
+            },
+            _ => Printer::None,
+        }
+    }
+
     pub fn describe(self) -> &'static str {
         match self {
             Printer::None => "no printer card",
@@ -214,13 +229,7 @@ impl Model {
     }
 
     pub fn printer(&self) -> Printer {
-        match self.pending.config.ei {
-            Some(ei) if ei.printer_port => match self.pending.config.printer {
-                PrinterConfig::Capture => Printer::Capturing,
-                PrinterConfig::Off => Printer::Fitted,
-            },
-            _ => Printer::None,
-        }
+        Printer::of(&self.pending.config)
     }
 
     pub fn disk(&self) -> DiskConfig {

@@ -7,6 +7,7 @@
 
 mod debugger;
 pub mod keymap;
+pub mod lamps;
 pub mod settings;
 
 use eframe::egui;

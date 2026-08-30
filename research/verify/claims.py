@@ -44,8 +44,9 @@ def _(ctx):
 @claim(
     "rom-sockets-same-wiring",
     "revisions.md",
-    "Z33 and Z34 are wired identically on all US boards on 23 of their 24 pins; "
-    "only pin 20 differs.",
+    "Z33 and Z34 are wired identically on all four US boards on 23 of their 24 "
+    "pins - A0-A12 with A12 on pin 21, ROMD0-ROMD7, +5V on 24 and GND on 12. "
+    "Only pin 20 differs: one /ROM on Rev A/D/E, /ROMA and /ROMB on Rev G.",
 )
 def _(ctx):
     boards = {b: ctx.board(b) for b in ("reva", "revd", "reve", "revg")}
@@ -58,6 +59,25 @@ def _(ctx):
             p for p in pins if len({boards[b].net_named(z, p) for b in boards}) > 1
         ]
         assert differing == ["20"], f"{z} differs on pins {differing}, expected only ['20']"
+
+    # The map itself, since the document prints it: A0-A12, the eight data pins,
+    # power and ground - and A12 on pin 21, which is the one people misremember.
+    g = ctx.board("revg")
+    addr = {"1": "A7", "2": "A6", "3": "A5", "4": "A4", "5": "A3", "6": "A2",
+            "7": "A1", "8": "A0", "18": "A11", "19": "A10", "21": "A12",
+            "22": "A9", "23": "A8"}
+    for z in ("Z33", "Z34"):
+        for pin, net in addr.items():
+            assert g.net_named(z, pin) == net, f"{z}.{pin} = {g.net_named(z, pin)}"
+        assert g.net_named(z, "24") == "+5V" and g.net_named(z, "12") == "GND"
+        data = {g.net_named(z, p) for p in
+                ("9", "10", "11", "13", "14", "15", "16", "17")}
+        assert data == {f"ROMD{i}" for i in range(8)}, (z, sorted(data))
+    assert g.net_named("Z33", "20") == "~{ROMA}"
+    assert g.net_named("Z34", "20") == "~{ROMB}"
+    for b in ("reva", "revd", "reve"):
+        n = ctx.board(b)
+        assert n.net_named("Z33", "20") == n.net_named("Z34", "20") == "~{ROM}", b
 
 
 @claim(

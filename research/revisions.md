@@ -82,7 +82,7 @@ This is the important half, because it is what lets the rest of the documentatio
 ### The ROM sockets themselves do not change
 
 This is worth stating plainly because it is easy to get wrong. `Z33` and `Z34` are 24-pin
-sockets wired **identically on all three boards on 23 of their 24 pins** — same `A0`–`A11` on
+sockets wired **identically on all four US boards on 23 of their 24 pins** — same `A0`–`A11` on
 the same pins, same `ROMD0`–`ROMD7`, same `A12` on pin 21, same power and ground.
 
 Only **pin 20** differs, and only in which net reaches it:

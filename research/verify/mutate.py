@@ -346,6 +346,11 @@ def _(ctx):
         _set(ctx.board("revg"), ref, pin, "GND")
 
 
+@mutation("rom-sockets-same-wiring", "move A12 off pin 21")
+def _(ctx):
+    _set(ctx.board("revg"), "Z33", "21", "A13")
+
+
 class MutCtx(runner.Ctx):
     """A Ctx whose data can be corrupted, and restored between mutations."""
 

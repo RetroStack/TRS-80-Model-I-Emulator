@@ -119,7 +119,8 @@ pub enum Field {
     Drive(usize),
     Lowercase,
     RamFill,
-    Video,
+    AllowWide,
+    GlyphLine,
     Chargen,
     Rom,
     CharSet,
@@ -142,7 +143,8 @@ impl Edit {
             Edit::DrivePresent(n, _) | Edit::DriveTracks(n, _) => Field::Drive(*n),
             Edit::Lowercase(_) => Field::Lowercase,
             Edit::RamFill(_) => Field::RamFill,
-            Edit::AllowWide(_) | Edit::GlyphFirstLine(_) => Field::Video,
+            Edit::AllowWide(_) => Field::AllowWide,
+            Edit::GlyphFirstLine(_) => Field::GlyphLine,
             Edit::Chargen(_) => Field::Chargen,
             Edit::Rom(_) => Field::Rom,
             Edit::CharSet(_) => Field::CharSet,
@@ -256,7 +258,13 @@ impl Model {
                 ei_or_default(cfg);
             }
             Edit::Ei(false) => cfg.ei = None,
-            Edit::Rtc(on) => ei_or_default(cfg).rtc = on,
+            Edit::Rtc(on) => {
+                if on {
+                    ei_or_default(cfg).rtc = true;
+                } else if let Some(ei) = &mut cfg.ei {
+                    ei.rtc = false;
+                }
+            }
             Edit::Printer(p) => {
                 cfg.printer = if p == Printer::Capturing {
                     PrinterConfig::Capture
@@ -513,13 +521,13 @@ impl Model {
             fill(b.config.ram_fill),
         );
         note(
-            Field::Video,
+            Field::AllowWide,
             "Wide mode",
             fitted(a.config.video.allow_wide),
             fitted(b.config.video.allow_wide),
         );
         note(
-            Field::Video,
+            Field::GlyphLine,
             "Glyph first line",
             a.config.video.glyph_first_line.to_string(),
             b.config.video.glyph_first_line.to_string(),
@@ -912,5 +920,43 @@ mod tests {
         assert!(m.warnings().iter().any(|w| w.contains("interrupt")));
         m.set(Edit::Controller(true));
         assert!(m.warnings().iter().any(|w| w.contains("hangs at power-on")));
+    }
+
+    /// The two video rows are two rows, and a `●` points at the one that moved.
+    ///
+    /// They shared `Field::Video`, so changing the wide-mode checkbox lit the change
+    /// marker beside "Glyph first line" as well — the marker's whole job is to say
+    /// *which* row will restart the machine.
+    #[test]
+    fn each_video_row_marks_only_itself() {
+        let mut m = model();
+        m.set(Edit::AllowWide(!m.config().video.allow_wide));
+        assert!(m.differs(Field::AllowWide));
+        assert!(!m.differs(Field::GlyphLine));
+
+        let mut m = model();
+        m.set(Edit::GlyphFirstLine(2));
+        assert!(m.differs(Field::GlyphLine));
+        assert!(!m.differs(Field::AllowWide));
+    }
+
+    /// Turning the clock *off* must not fit an Expansion Interface to hold it.
+    ///
+    /// The row is now drawn on a bare machine rather than hidden, so it can be clicked
+    /// there. Ticking it still fits the interface — that is the useful coercion — but
+    /// unticking a clock that does not exist has to be a no-op.
+    #[test]
+    fn switching_off_a_clock_that_is_not_there_fits_nothing() {
+        let mut m = model();
+        assert!(
+            m.config().ei.is_none(),
+            "this preset should have no interface"
+        );
+        m.set(Edit::Rtc(false));
+        assert!(m.config().ei.is_none());
+        assert!(m.changes().is_empty());
+
+        m.set(Edit::Rtc(true));
+        assert!(m.config().ei.is_some_and(|e| e.rtc));
     }
 }

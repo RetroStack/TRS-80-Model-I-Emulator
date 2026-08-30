@@ -480,6 +480,10 @@ impl App {
         ui.heading("Cassette");
         let cas = self.session.view().cassette.clone();
 
+        // Two decks *and* a "Save to" read as three ways to do one thing. They are two
+        // directions: the decks are what the machine plays, the recording is what it
+        // writes. Saying so is the fix — the controls were always right.
+        App::group(ui, "Decks — tapes the machine reads");
         for deck in 0..2usize {
             ui.horizontal(|ui| {
                 match &cas.decks[deck] {
@@ -540,8 +544,15 @@ impl App {
             });
         }
 
+        ui.small(if cas.motor {
+            "cassette motor: running"
+        } else {
+            "cassette motor: stopped"
+        })
+        .on_hover_text("a readout of the machine, not a setting: CLOAD and CSAVE start it");
+
+        App::group(ui, "Recording — what the machine writes");
         ui.horizontal(|ui| {
-            ui.label(if cas.motor { "motor ON" } else { "motor off" });
             let armed = cas.recording.is_some();
             if ui
                 // A verb, like Eject, Rewind and Save beside it — "Recording" was the
@@ -593,9 +604,14 @@ impl App {
             }
         });
 
+        App::group(ui, "Sound");
         let mut on = cas.audio_on;
         if ui
             .checkbox(&mut on, "Speaker (games use the tape port for sound)")
+            .on_hover_text(
+                "independent of the recording above: the capture runs whether or not \
+                 anything is listening, so you can hear a CSAVE while you save it",
+            )
             .changed()
         {
             self.set_audio(on);
@@ -1279,16 +1295,24 @@ impl App {
                 }
             });
         }
-        ui.label(format!(
-            "motor {}   {} density{}",
-            if disk.motor { "ON" } else { "off" },
+        // Three unlabelled words under a list of drives read as a setting nobody could
+        // find the control for. It is instrumentation: name each field, say so, and put
+        // it under its own heading at the end rather than trailing off the drives.
+        App::group(ui, "Controller");
+        ui.small(format!(
+            "motor {} · {} density · side {}",
+            if disk.motor { "running" } else { "stopped" },
             if disk.double_density {
                 "double"
             } else {
                 "single"
             },
-            if disk.side != 0 { "   side 1" } else { "" }
-        ));
+            disk.side
+        ))
+        .on_hover_text(
+            "a live readout of the floppy controller, for when a disk misbehaves. \
+             Nothing here is a setting.",
+        );
     }
 
     /// Attach or mute the audio device, opening one on first use.

@@ -1,0 +1,134 @@
+# The schematics as text
+
+Eleven boards, every component, every pin, every connection — in a form you can `grep`.
+
+A schematic is a picture, and a picture cannot answer "what else is on this net?" without a
+person tracing wires. These files can. They are generated from the KiCad sources with
+`kicad-cli sch export netlist`, so they are not a reading of a drawing — they are the
+drawing's own connectivity, mechanically extracted.
+
+## The boards
+
+| file | board | components | nets | connections |
+|---|---|---|---|---|
+| [`reva.md`](reva.md) | Model I main board, **Rev A** | 221 | 375 | 1540 |
+| [`revd.md`](revd.md) | Model I main board, **Rev D** | 225 | 375 | 1552 |
+| [`reve.md`](reve.md) | Model I main board, **Rev E** | 225 | 375 | 1552 |
+| [`revg.md`](revg.md) | Model I main board, **Rev G** | 230 | 373 | 1562 |
+| [`jap20.md`](jap20.md) | Japanese main board, **Jap20** | 253 | 410 | 1543 |
+| [`jap50.md`](jap50.md) | Japanese main board, **Jap50** | 253 | 410 | 1543 |
+| [`ei.md`](ei.md) | **Expansion Interface** Rev D | 185 | 337 | 1346 |
+| [`alps.md`](alps.md) | **ALPS keyboard** | 75 | 55 | 227 |
+| [`kbadapter.md`](kbadapter.md) | Keyboard adapter, Tandy ↔ TEC | 2 | 20 | 39 |
+| [`psu.md`](psu.md) | Power supply | 10 | 11 | 32 |
+| [`xrx3.md`](xrx3.md) | XRX III | 11 | 22 | 42 |
+
+## How to read one
+
+Each file has three views of the same information, which is what makes it checkable against
+itself:
+
+- **Components** — reference, value, and the sheet it lives on.
+- **Connections** — for each pin: its name, its net, and *what else is on that net*. This is
+  the view that answers "what is `Z59` pin 12 wired to?". Nets with more than twelve pins
+  (power, ground, the data bus) are named rather than expanded, because listing every pin of
+  `+5V` under every pin of `+5V` helps nobody.
+- **Nets** — every net, with every pin on it. This is the view that answers "what is on
+  `/37E0_READ`?".
+
+Pin names come from the netlist where it carries them, and from the symbol library where it
+does not — KiCad omits the name on multi-unit symbols, which is most of the 74-series parts.
+
+## Two things these files are not
+
+**They are not the boards.** They are RetroStack's reconstructions of the boards, and a
+reconstruction can contain a drafting error that the physical board does not. One such error
+is documented below and it is a large one.
+
+**They are not a substitute for the drawings.** A netlist has no geometry, so it cannot tell
+you that two gates sit side by side, or that a note in the corner says
+"Any write to port … will reset flip-flop". Read them alongside the schematics, not instead
+of them.
+
+## Verified three ways
+
+Every file was checked before it was written, and every check passed:
+
+1. **Internally.** Every node names a component that exists; every pin number is valid for
+   that component's symbol; and the net view and the pin index agree on the total connection
+   count. **Zero problems on all eleven boards.**
+2. **Against the bills of materials**, which are a separate artefact from the schematic. For
+   the four boards that ship a BOM — Rev G, Jap20, Jap50 and the Expansion Interface —
+   **every BOM reference appears in the netlist**, with no exceptions. The netlist carries a
+   few extra references the BOMs omit: connectors (`J1`–`J5`, `J10`, `CN2`), a test point
+   (`TP1`), and two unconnected placeholders on Rev G (`C_C58`, `C_R67`). That direction of
+   difference is expected — a BOM lists parts you buy.
+3. **Against independent sources**, for the claims that matter. The Expansion Interface's
+   `Z43` decode inputs, its timer flip-flops, its motor one-shot values and its `/SYSRES`
+   distribution all match the Radio Shack service manual. The Rev G part-to-designator map
+   matches the 1978 Radio Shack parts list on every IC. The keyboard adapter's pin map is
+   confirmed by two boards it was derived from and by the ROM.
+
+## Two boards that turn out to be one
+
+Comparing the generated files directly, with only the revision name normalised:
+
+- **Rev D and Rev E are electrically identical** — same components, same nets, same
+  connections, no differences at all.
+- **Jap20 and Jap50 are electrically identical** — likewise.
+
+Whatever separates those pairs is mechanical, or a revision digit, and not something software
+or a circuit reader will ever see. Two documents can describe four boards.
+
+## A defect in the US main-board sources
+
+**All four US main boards short `D2` to `D6` in the schematic.** The Japanese boards do not.
+
+| board | D0 | D1 | **D2** | D3 | D4 | D5 | **D6** | D7 |
+|---|---|---|---|---|---|---|---|---|
+| Rev A | 9 | 9 | **0** | 9 | 8 | 8 | **20** | 9 |
+| Rev D | 9 | 9 | **0** | 9 | 8 | 8 | **20** | 9 |
+| Rev E | 9 | 9 | **0** | 9 | 8 | 8 | **20** | 9 |
+| Rev G | 9 | 9 | **0** | 9 | 8 | 8 | **20** | 9 |
+| Jap20 | 7 | 7 | 7 | 7 | 6 | 6 | 7 | 8 |
+| Jap50 | 7 | 7 | 7 | 7 | 6 | 6 | 7 | 8 |
+
+KiCad's own electrical rule check names it, on `RAM_ROM_Interface.kicad_sch`:
+
+```
+[multiple_net_names]: Both D2 and D6 are attached to the same items; D2 will be used
+    @(261.62 mm, 100.33 mm): Label 'D2'
+    @(261.62 mm,  74.93 mm): Label 'D6'
+```
+
+On that sheet the label ladder is regular and its `y` coordinate encodes the bit — `D7` at
+68.58 mm down to `D0` at 113.03 mm in 6.35 mm steps. Every *other* net-name violation on the
+sheet pairs `RAMDn` with `ROMDn` at the same `y`, which is intentional: that sheet is where RAM
+data and ROM data meet on the CPU bus. This one pairs bit 2 with bit 6, four rungs apart.
+
+**The physical board is fine.** Three independent sources say so:
+
+- The **Rev G PCB** has `/D2` as net 76 with 10 pads and `/D6` as net 69 with 9 — properly
+  separate copper.
+- The **1978 Radio Shack Technical Manual** says D2 drives the cassette relay: *"D2 is
+  connected to pin 12 of Z59. This input controls the status of the recorder's motor."*
+- The **ROM** agrees. `CASON` at `0212h` is `LD HL,0FF04h` before falling into the port-`FF`
+  writer — `04h`, bit 2.
+
+And the **keyboard adapter** in this set, drawn separately, has Tandy pin 10 on `/D2` and pin
+15 on `/D6`, which is what the main-board sources ought to say.
+
+So: a schematic-only defect, inherited across the whole US family from a common ancestor, that
+does not exist on the Japanese boards and does not exist in copper. Where it matters, these
+files say so at the point of use. **Anything read out of a US main board's `D2` or `D6` net
+should be treated as unresolved and checked against the PCB or the adapter.**
+
+## Reproducing them
+
+```sh
+kicad-cli sch export netlist --format kicadsexpr -o board.net <top>.kicad_sch
+```
+
+The generator that turns that into these files is not shipped — it is thirty lines of parsing
+and three sorted views. What matters is that the input is `kicad-cli`'s output and not a
+person reading a picture.

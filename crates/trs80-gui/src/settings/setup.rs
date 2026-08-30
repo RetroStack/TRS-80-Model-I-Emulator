@@ -17,22 +17,25 @@ use crate::settings::model::{CharSource, Edit, Field, Printer, RomSource};
 use crate::{App, Request, WARN};
 use eframe::egui;
 use trs80_core::{CharGenJumper, CharSet, Doubler, MachineConfig, RamFill, RamSize, RomSet};
+use trs80_host::MachineView;
 
 /// Which page of the setup window is showing.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Tab {
     #[default]
     Machine,
+    Storage,
     Roms,
     Advanced,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 3] = [Tab::Machine, Tab::Roms, Tab::Advanced];
+    pub const ALL: [Tab; 4] = [Tab::Machine, Tab::Storage, Tab::Roms, Tab::Advanced];
 
     pub fn title(self) -> &'static str {
         match self {
             Tab::Machine => "Machine",
+            Tab::Storage => "Storage",
             Tab::Roms => "ROMs",
             Tab::Advanced => "Advanced",
         }
@@ -40,7 +43,7 @@ impl Tab {
 }
 
 impl App {
-    pub(crate) fn setup_window(&mut self, ctx: &egui::Context) {
+    pub(crate) fn setup_window(&mut self, ctx: &egui::Context, view: &MachineView) {
         if !self.show_setup {
             return;
         }
@@ -56,11 +59,11 @@ impl App {
                 egui::Window::new("Machine setup")
                     .open(&mut open)
                     .default_width(560.0)
-                    .show(ctx, |ui| self.setup_ui(ui));
+                    .show(ctx, |ui| self.setup_ui(ui, view));
                 self.show_setup = open;
             } else {
                 egui::TopBottomPanel::bottom("setup-footer").show(ctx, |ui| self.setup_footer(ui));
-                egui::CentralPanel::default().show(ctx, |ui| self.setup_ui(ui));
+                egui::CentralPanel::default().show(ctx, |ui| self.setup_ui(ui, view));
                 if ctx.input(|i| i.viewport().close_requested()) {
                     self.show_setup = false;
                 }
@@ -68,7 +71,7 @@ impl App {
         });
     }
 
-    fn setup_ui(&mut self, ui: &mut egui::Ui) {
+    fn setup_ui(&mut self, ui: &mut egui::Ui, view: &MachineView) {
         ui.horizontal(|ui| {
             for tab in Tab::ALL {
                 if ui.selectable_label(self.tab == tab, tab.title()).clicked() {
@@ -79,6 +82,7 @@ impl App {
         ui.separator();
         egui::ScrollArea::vertical().show(ui, |ui| match self.tab {
             Tab::Machine => self.machine_tab(ui),
+            Tab::Storage => self.storage_tab(ui, view),
             Tab::Roms => self.roms_tab(ui),
             Tab::Advanced => self.advanced_tab(ui),
         });
@@ -281,6 +285,55 @@ impl App {
         for w in self.model.warnings() {
             ui.small(w);
         }
+    }
+
+    /// Drives and decks: the things you change while the machine is running.
+    ///
+    /// They are in this window rather than the main one only because there is room for
+    /// them here. Nothing on this tab needs a restart, which is why it has no `●` marks
+    /// and takes no part in the footer's change list.
+    fn storage_tab(&mut self, ui: &mut egui::Ui, view: &MachineView) {
+        self.disk_panel(ui, view);
+
+        ui.horizontal(|ui| {
+            // `flush_all` writes every drive back to the file it came from. It existed
+            // and nothing in this window called it: the only way to save a disk was to
+            // eject it, and closing the window merely warned — to stderr, which nobody
+            // launching from an icon ever sees.
+            if ui
+                .button("Write all disks back")
+                .on_hover_text(
+                    "save every modified disk to the file it came from, without ejecting",
+                )
+                .clicked()
+            {
+                let failed: Vec<String> = self.session.with(|ctx| {
+                    ctx.disk
+                        .flush_all(&ctx.machine)
+                        .into_iter()
+                        .filter_map(|(n, r)| r.err().map(|e| format!("drive {n}: {e}")))
+                        .collect()
+                });
+                if failed.is_empty() {
+                    self.say("disks written back");
+                } else {
+                    self.fail(failed.join("; "));
+                }
+            }
+        });
+
+        ui.horizontal(|ui| {
+            ui.label("Look for images in");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.disk_dir)
+                    .desired_width(240.0)
+                    .hint_text("$TRS80_DISK_DIR, then ./disks"),
+            )
+            .on_hover_text("searched first, the same order `--disk-dir` uses");
+        });
+
+        ui.separator();
+        self.cassette_panel(ui);
     }
 
     fn roms_tab(&mut self, ui: &mut egui::Ui) {

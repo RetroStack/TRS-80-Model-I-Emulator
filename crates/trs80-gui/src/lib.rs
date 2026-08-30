@@ -116,6 +116,10 @@ pub struct App {
     model: settings::model::Model,
     show_setup: bool,
     tab: settings::setup::Tab,
+    /// Typed paths for the two decks, so a tape can be loaded without the command line.
+    tape_path: [String; 2],
+    /// Searched before $TRS80_DISK_DIR and ./disks, the way `--disk-dir` is.
+    disk_dir: String,
     chargen: CharGen,
     /// The images this window was started with, so "restart machine" rebuilds the
     /// machine it was actually asked for rather than the built-in set.
@@ -194,6 +198,8 @@ impl App {
             model: settings::model::Model::new(running),
             show_setup: false,
             tab: settings::setup::Tab::default(),
+            tape_path: Default::default(),
+            disk_dir: String::new(),
             show_debugger: false,
             show_settings: true,
             scanlines: true,
@@ -433,7 +439,7 @@ impl App {
     /// toggling the cassette port and that is not always something you want to hear.
     /// The capture behind it runs regardless, so an agent sharing this machine can
     /// still ask what was played.
-    fn cassette_panel(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn cassette_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("Cassette");
         let cas = self.session.view().cassette.clone();
 
@@ -446,6 +452,34 @@ impl App {
                     }
                     None => {
                         ui.label(format!("{deck}. (empty)"));
+                    }
+                }
+                if cas.decks[deck].is_none() {
+                    // There has never been a way to put a tape in from the window:
+                    // Eject and Rewind sat here for something only `--tape` could load.
+                    let path = &mut self.tape_path[deck];
+                    ui.add(
+                        egui::TextEdit::singleline(path)
+                            .desired_width(150.0)
+                            .hint_text("path to a .cas"),
+                    );
+                    let here = std::path::PathBuf::from(path.trim());
+                    let ready = !path.trim().is_empty() && here.is_file();
+                    if ui
+                        .add_enabled(ready, egui::Button::new("Insert").small())
+                        .on_hover_text(".cas, .cpt or .wav — the format is read from the name")
+                        .clicked()
+                    {
+                        let outcome = self
+                            .session
+                            .with(move |ctx| ctx.tape.insert(&mut ctx.machine, deck, &here));
+                        match outcome {
+                            Ok(()) => {
+                                self.tape_path[deck].clear();
+                                self.say(format!("tape in deck {deck}"));
+                            }
+                            Err(e) => self.fail(e.to_string()),
+                        }
                     }
                 }
                 if cas.decks[deck].is_some() {
@@ -758,7 +792,7 @@ impl App {
     /// path is typed, as the debugger's addresses are. What has changed is that disks no
     /// longer arrive only from `--disk0` before the window opened, which meant a user who
     /// did not think about disks in advance had to close the window and start again.
-    fn disk_panel(&mut self, ui: &mut egui::Ui, view: &MachineView) {
+    pub(crate) fn disk_panel(&mut self, ui: &mut egui::Ui, view: &MachineView) {
         let disk = self.session.with(|ctx| trs80_host::disk_view(ctx));
         ui.heading("Disk");
         // The panel used to return here, so on a preset with no controller the whole
@@ -767,7 +801,7 @@ impl App {
         if !disk.fitted {
             ui.colored_label(WARN, "no floppy controller fitted");
             ui.small(
-                "Tick \"Floppy controller\" under Machine and press Restart machine.                  The controller lives on the Expansion Interface, so that comes too.",
+                "Tick \"Floppy controller\" on the Machine tab, then Apply and restart. The controller lives on the Expansion Interface, so that comes too.",
             );
             return;
         }
@@ -787,13 +821,22 @@ impl App {
             ui.small(
                 "The ROM waits for a boot sector for ever with drive 0 empty — that is \
                  what the real machine does. Mount something in drive 0 below, then \
-                 press F5. Not \"Restart machine\": that builds a new machine and takes \
-                 every disk out of it.",
+                 press F5 to reset. Apply and restart works too, and now puts the disks \
+                 back, but it is a whole new machine for the sake of a reset.",
             );
         }
         // Mounting a catalogued system, which is the shortest path from an empty machine
         // to a running one. Only drive 0, because that is the one the ROM boots from.
-        let library = trs80_host::DosLibrary::from_env();
+        // The window used to hard-code `from_env`, so `--disk-dir`'s equivalent did not
+        // exist here at all: an image anywhere but $TRS80_DISK_DIR or ./disks was
+        // unreachable without restarting the whole program.
+        let library = {
+            let base = trs80_host::DosLibrary::from_env();
+            match self.disk_dir.trim() {
+                "" => base,
+                dir => base.with_dir(std::path::PathBuf::from(dir)),
+            }
+        };
         ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt("dos")
                 .selected_text(self.pending_dos.name())
@@ -1082,7 +1125,7 @@ impl eframe::App for App {
         if self.show_debugger {
             self.debugger_window(ctx, &view);
         }
-        self.setup_window(ctx);
+        self.setup_window(ctx, &view);
 
         // After every panel has drawn, so the work is not done with a `Ui` borrowed and
         // three closures deep. A panel only ever sets the request.

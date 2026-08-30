@@ -74,12 +74,6 @@ impl App {
         });
 
         ui.separator();
-        self.cassette_panel(ui);
-
-        ui.separator();
-        self.disk_panel(ui, view);
-
-        ui.separator();
         ui.heading("Display");
         ui.checkbox(&mut self.scanlines, "Scanline gaps");
         ui.checkbox(&mut self.green, "Green phosphor");

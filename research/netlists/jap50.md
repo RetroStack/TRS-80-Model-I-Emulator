@@ -1,12 +1,12 @@
 # Japanese Model I main board, Jap50 — complete netlist
 
-Generated from `TRS-80-Model-I-Jap50-E1-main` with `kicad-cli sch export netlist`.
+Generated from `TRS-80-Model-I-Jap50-E1-main` by `research/verify/emit.py`, which exports the schematic with `kicad-cli` and parses it with the same code the claims in `research/verify/claims.py` use.
 
-**253 components · 410 nets · 1543 pin connections.** Pin names come from the schematic where the netlist carries them and from the symbol library otherwise (619 filled in that way).
+**253 components · 410 nets · 1543 pin connections.**
 
-Every connection appears three times over: once under its net, once under each component in the pin index, and once in the connection view. That redundancy is deliberate — it is what makes the file checkable against itself.
+Three views of the same information: components, a connection view answering "what is this pin wired to", and a net index answering "what is on this net". The redundancy is deliberate — it is what lets the file be checked against itself.
 
-No integrity problems: every node names a known component, every pin number is valid for that component's symbol, and the net view and pin index agree on the connection count.
+No integrity problems: every node names a known component, every pin number is valid for that component's symbol, and the two views agree on the connection count.
 
 ## Components
 
@@ -95,7 +95,6 @@ No integrity problems: every node names a known component, every pin number is v
 | `J3` | Front View | Cassette Interface |
 | `J4` | Edge Connector | Card-Edge Interface |
 | `JP1` | TRS80_Model_I_Jumper_2_Jap | Address Decoder |
-| `JP10` | TRS80_Model_I_Jumper_3_Jap | Video Counter |
 | `JP2` | TRS80_Model_I_Jumper_2_Jap | Address Decoder |
 | `JP3` | TRS80_Model_I_Jumper_2_Jap | Address Decoder |
 | `JP4` | TRS80_Model_I_Jumper_3_Jap | Cassette Interface |
@@ -104,6 +103,7 @@ No integrity problems: every node names a known component, every pin number is v
 | `JP7` | TRS80_Model_I_Jumper_3_Jap | Video Sync |
 | `JP8` | TRS80_Model_I_Jumper_3_Jap | Video Sync |
 | `JP9` | TRS80_Model_I_Jumper_2_Jap | Video Mixer |
+| `JP10` | TRS80_Model_I_Jumper_3_Jap | Video Counter |
 | `K1` | Relay_SPDT | Cassette Interface |
 | `Q1` | C1815 | Video Mixer |
 | `Q2` | A1015 | Video Mixer |
@@ -268,7 +268,7 @@ No integrity problems: every node names a known component, every pin number is v
 
 ## Connections
 
-For each pin: what it is joined to. Nets with more than 12 pins (power, ground, buses) are named rather than expanded — look them up in the net index below.
+For each pin: its name, its net, and what else is on that net. Nets with more than 12 pins (power, ground, buses) are named rather than expanded.
 
 ```
 C1  (10uF 16V, Cassette Interface)

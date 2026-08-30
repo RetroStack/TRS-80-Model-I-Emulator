@@ -1,12 +1,12 @@
 # Model I main board, Rev A — complete netlist
 
-Generated from `TRS-80-Model-I-A-E1-main` with `kicad-cli sch export netlist`.
+Generated from `TRS-80-Model-I-A-E1-main` by `research/verify/emit.py`, which exports the schematic with `kicad-cli` and parses it with the same code the claims in `research/verify/claims.py` use.
 
-**221 components · 375 nets · 1540 pin connections.** Pin names come from the schematic where the netlist carries them and from the symbol library otherwise (672 filled in that way).
+**221 components · 375 nets · 1540 pin connections.**
 
-Every connection appears three times over: once under its net, once under each component in the pin index, and once in the connection view. That redundancy is deliberate — it is what makes the file checkable against itself.
+Three views of the same information: components, a connection view answering "what is this pin wired to", and a net index answering "what is on this net". The redundancy is deliberate — it is what lets the file be checked against itself.
 
-No integrity problems: every node names a known component, every pin number is valid for that component's symbol, and the net view and pin index agree on the connection count.
+No integrity problems: every node names a known component, every pin number is valid for that component's symbol, and the two views agree on the connection count.
 
 ## Components
 
@@ -236,7 +236,7 @@ No integrity problems: every node names a known component, every pin number is v
 
 ## Connections
 
-For each pin: what it is joined to. Nets with more than 12 pins (power, ground, buses) are named rather than expanded — look them up in the net index below.
+For each pin: its name, its net, and what else is on that net. Nets with more than 12 pins (power, ground, buses) are named rather than expanded.
 
 ```
 C1  (220uF 16V, Power)

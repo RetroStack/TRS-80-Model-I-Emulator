@@ -1,12 +1,12 @@
 # Expansion Interface, Rev D — complete netlist
 
-Generated from `TRS-80-Model-I-Expansion-Interface-Rev-D-main` with `kicad-cli sch export netlist`.
+Generated from `TRS-80-Model-I-Expansion-Interface-Rev-D-main` by `research/verify/emit.py`, which exports the schematic with `kicad-cli` and parses it with the same code the claims in `research/verify/claims.py` use.
 
-**185 components · 337 nets · 1346 pin connections.** Pin names come from the schematic where the netlist carries them and from the symbol library otherwise (453 filled in that way).
+**185 components · 337 nets · 1346 pin connections.**
 
-Every connection appears three times over: once under its net, once under each component in the pin index, and once in the connection view. That redundancy is deliberate — it is what makes the file checkable against itself.
+Three views of the same information: components, a connection view answering "what is this pin wired to", and a net index answering "what is on this net". The redundancy is deliberate — it is what lets the file be checked against itself.
 
-No integrity problems: every node names a known component, every pin number is valid for that component's symbol, and the net view and pin index agree on the connection count.
+No integrity problems: every node names a known component, every pin number is valid for that component's symbol, and the two views agree on the connection count.
 
 ## Components
 
@@ -100,10 +100,14 @@ No integrity problems: every node names a known component, every pin number is v
 | `J3` | Buffered Edge Connector | Card-Edge Interface Extension |
 | `J4` | Line Printer Connector | Line Printer |
 | `J5` | Shugart Floppy Disk Bus | Floppy Controller |
-| `J6` | Front View \n(Cassette 1) | Cassette Interface |
-| `J7` | Front View\n(Cassette 2) | Cassette Interface |
-| `J8` | Front View\n(Cassette M1) | Cassette Interface |
-| `J9` | Front View\nPower | Power |
+| `J6` | Front View 
+(Cassette 1) | Cassette Interface |
+| `J7` | Front View
+(Cassette 2) | Cassette Interface |
+| `J8` | Front View
+(Cassette M1) | Cassette Interface |
+| `J9` | Front View
+Power | Power |
 | `J10` | Internal Expansion Connector | Internal Expansion |
 | `K1` | ~ | Cassette Interface |
 | `Q1` | MJE2955 | Power |
@@ -200,7 +204,7 @@ No integrity problems: every node names a known component, every pin number is v
 
 ## Connections
 
-For each pin: what it is joined to. Nets with more than 12 pins (power, ground, buses) are named rather than expanded — look them up in the net index below.
+For each pin: its name, its net, and what else is on that net. Nets with more than 12 pins (power, ground, buses) are named rather than expanded.
 
 ```
 C1  (0.1uF 50V, Capacitors)
@@ -735,28 +739,32 @@ J5  (Shugart Floppy Disk Bus, Floppy Controller)
    pin  33 Pin_33         GND                          [net GND, 227 pins]
    pin  34 Pin_34         unconnected-(J5-Pin_34-Pad34) (no other connection)
 
-J6  (Front View \n(Cassette 1), Cassette Interface)
+J6  (Front View 
+(Cassette 1), Cassette Interface)
    pin   1                Net-(J6-Pad1)                K1.8
    pin   2                GND2                         J7.2 J8.2
    pin   3                Net-(J6-Pad3)                K1.7
    pin   4                Net-(J6-Pad4)                K1.6
    pin   5                Net-(J6-Pad5)                K1.5
 
-J7  (Front View\n(Cassette 2), Cassette Interface)
+J7  (Front View
+(Cassette 2), Cassette Interface)
    pin   1                Net-(J7-Pad1)                K1.12
    pin   2                GND2                         J6.2 J8.2
    pin   3                Net-(J7-Pad3)                K1.11
    pin   4                Net-(J7-Pad4)                K1.10
    pin   5                Net-(J7-Pad5)                K1.9
 
-J8  (Front View\n(Cassette M1), Cassette Interface)
+J8  (Front View
+(Cassette M1), Cassette Interface)
    pin   1                Net-(J8-Pad1)                K1.4
    pin   2                GND2                         J6.2 J7.2
    pin   3                Net-(J8-Pad3)                K1.3
    pin   4                Net-(J8-Pad4)                K1.2
    pin   5                Net-(J8-Pad5)                K1.1
 
-J9  (Front View\nPower, Power)
+J9  (Front View
+Power, Power)
    pin   1                Net-(CR2-Pad2)               CR2.2
    pin   2                Net-(J9-Pad2)                S1.8
    pin   3                Net-(CR2-Pad3)               CR2.3
@@ -839,7 +847,7 @@ R2  (1k, Clock)
    pin   2                Net-(R1-Pad2)                R1.2 Z19.12 Z19.14
 
 R3  (2.2k, Timer)
-   pin   1                CLK{slash}10                 Z22.11(Q3) Z23.2(Enable)
+   pin   1                CLK/10                       Z22.11(Q3) Z23.2(Enable)
    pin   2                +5V                          [net +5V, 105 pins]
 
 R4  (1.2k, Power)
@@ -1383,13 +1391,13 @@ Z22  (74LS90, Clock)
    pin   8 Q2             unconnected-(Z22-Q2-Pad8)    (no other connection)
    pin   9 Q1             unconnected-(Z22-Q1-Pad9)    (no other connection)
    pin  10 GND            GND                          [net GND, 227 pins]
-   pin  11 Q3             CLK{slash}10                 R3.1 Z23.2(Enable)
+   pin  11 Q3             CLK/10                       R3.1 Z23.2(Enable)
    pin  12 Q0             Net-(Z22-CP1..3)             Z22.1(CP1..3) Z25.3(C)
    pin  14 CP0            Net-(Z22-CP0)                Z19.15
 
 Z23  (4518, Timer)
    pin   1 CK             GND                          [net GND, 227 pins]
-   pin   2 Enable         CLK{slash}10                 R3.1 Z22.11(Q3)
+   pin   2 Enable         CLK/10                       R3.1 Z22.11(Q3)
    pin   3 Q1             unconnected-(Z23A-Q1-Pad3)   (no other connection)
    pin   4 Q2             unconnected-(Z23A-Q2-Pad4)   (no other connection)
    pin   5 Q3             unconnected-(Z23A-Q3-Pad5)   (no other connection)
@@ -1425,11 +1433,11 @@ Z24  (4518, Timer)
 
 Z25  (74LS74, Clock)
    pin   1 ~{R}           HI1                          R16.1 Z25.4(~{S}) Z26.1(~{R}) Z26.13(~{R})
-   pin   2 D              ~{CLK{slash}2}               Z25.6(~{Q}) Z42.24(CLK)
+   pin   2 D              ~{CLK/2}                     Z25.6(~{Q}) Z42.24(CLK)
    pin   3 C              Net-(Z22-CP1..3)             Z22.1(CP1..3) Z22.12(Q0)
    pin   4 ~{S}           HI1                          R16.1 Z25.1(~{R}) Z26.1(~{R}) Z26.13(~{R})
    pin   5 Q              unconnected-(Z25A-Q-Pad5)    (no other connection)
-   pin   6 ~{Q}           ~{CLK{slash}2}               Z25.2(D) Z42.24(CLK)
+   pin   6 ~{Q}           ~{CLK/2}                     Z25.2(D) Z42.24(CLK)
    pin   7 GND            GND                          [net GND, 227 pins]
    pin   8 ~{Q}           unconnected-(Z25B-~{Q}-Pad8) (no other connection)
    pin   9 Q              unconnected-(Z25B-Q-Pad9)    (no other connection)
@@ -1580,9 +1588,9 @@ Z33  (74LS123, Line Printer)
    pin  16 VCC            +5V                          [net +5V, 105 pins]
 
 Z34  (7416, )
-   pin   1                Net-(Z42-~{PH2}{slash}DIRC)  Z42.16(~{PH2}/DIRC)
+   pin   1                Net-(Z42-~{PH2}/DIRC)        Z42.16(~{PH2}/DIRC)
    pin   2                ~{DIR_SEL}                   J5.18(Pin_18)
-   pin   3                Net-(Z42-~{PH1}{slash}STEP)  Z42.15(~{PH1}/STEP)
+   pin   3                Net-(Z42-~{PH1}/STEP)        Z42.15(~{PH1}/STEP)
    pin   4                ~{STEP}                      J5.20(Pin_20)
    pin   5                Net-(Z42-WG)                 Z42.30(WG)
    pin   6                ~{WRITE_GATE}                J5.24(Pin_24)
@@ -1720,8 +1728,8 @@ Z42  (FD1771, Floppy Controller)
    pin  12 DI5            Net-(Z42-DI5)                Z51.11 Z51.12
    pin  13 DI6            Net-(Z42-DI6)                Z51.13 Z51.14
    pin  14 DI7            Net-(Z42-DI7)                Z51.15 Z51.16
-   pin  15 ~{PH1}/STEP    Net-(Z42-~{PH1}{slash}STEP)  Z34.3
-   pin  16 ~{PH2}/DIRC    Net-(Z42-~{PH2}{slash}DIRC)  Z34.1
+   pin  15 ~{PH1}/STEP    Net-(Z42-~{PH1}/STEP)        Z34.3
+   pin  16 ~{PH2}/DIRC    Net-(Z42-~{PH2}/DIRC)        Z34.1
    pin  17 PH3            unconnected-(Z42-PH3-Pad17)  (no other connection)
    pin  18 ~{3PM}         Net-(Z42-FDCLK)              R29.1 Z42.22(~{TEST}) Z42.25(~{XTDS}) Z42.26(FDCLK) Z42.33(~{WF}) Z42.37(~{DINT})
    pin  19 ~{MR}          ~{SYSRES}                    J10.6(Pin_6) J2.2(Pin_2) J3.2(Pin_2) R28.1
@@ -1729,7 +1737,7 @@ Z42  (FD1771, Floppy Controller)
    pin  21 VCC            +5V                          [net +5V, 105 pins]
    pin  22 ~{TEST}        Net-(Z42-FDCLK)              R29.1 Z42.18(~{3PM}) Z42.25(~{XTDS}) Z42.26(FDCLK) Z42.33(~{WF}) Z42.37(~{DINT})
    pin  23 HLT            Net-(Z42-HLT)                Z42.32(READY) Z46.6
-   pin  24 CLK            ~{CLK{slash}2}               Z25.2(D) Z25.6(~{Q})
+   pin  24 CLK            ~{CLK/2}                     Z25.2(D) Z25.6(~{Q})
    pin  25 ~{XTDS}        Net-(Z42-FDCLK)              R29.1 Z42.18(~{3PM}) Z42.22(~{TEST}) Z42.26(FDCLK) Z42.33(~{WF}) Z42.37(~{DINT})
    pin  26 FDCLK          Net-(Z42-FDCLK)              R29.1 Z42.18(~{3PM}) Z42.22(~{TEST}) Z42.25(~{XTDS}) Z42.33(~{WF}) Z42.37(~{DINT})
    pin  27 FDDATA         Net-(Z42-FDDATA)             Z32.8
@@ -2484,12 +2492,12 @@ Z51  (74LS240_Split, Floppy Controller)
     J2       M1 Edge Connector  pin   1  Pin_1
     Z38      74LS243            pin   3  A0
 
-/Clock/CLK{slash}10   (3 pins)
+/Clock/CLK/10   (3 pins)
     R3       2.2k               pin   1  
     Z22      74LS90             pin  11  Q3
     Z23      4518               pin   2  Enable
 
-/Clock/~{CLK{slash}2}   (3 pins)
+/Clock/~{CLK/2}   (3 pins)
     Z25      74LS74             pin   2  D
     Z25      74LS74             pin   6  ~{Q}
     Z42      FD1771             pin  24  CLK
@@ -3097,7 +3105,8 @@ GND   (227 pins)
     J5       Shugart Floppy Disk Bus pin  29  Pin_29
     J5       Shugart Floppy Disk Bus pin  31  Pin_31
     J5       Shugart Floppy Disk Bus pin  33  Pin_33
-    J9       Front View\nPower  pin   4  
+    J9       Front View
+Power   pin   4  
     R10      3.3k               pin   2  
     R11      12k                pin   2  
     R14      4.7k               pin   2  
@@ -3187,9 +3196,12 @@ GND   (227 pins)
     Z9       MK4116             pin  16  VSS
 
 GND2   (3 pins)
-    J6       Front View \n(Cassette 1) pin   2  
-    J7       Front View\n(Cassette 2) pin   2  
-    J8       Front View\n(Cassette M1) pin   2  
+    J6       Front View 
+(Cassette 1) pin   2  
+    J7       Front View
+(Cassette 2) pin   2  
+    J8       Front View
+(Cassette M1) pin   2  
 
 HI1   (5 pins)
     R16      4.7k               pin   1  
@@ -3236,11 +3248,13 @@ Net-(CR2--)   (2 pins)
 
 Net-(CR2-Pad2)   (2 pins)
     CR2      MDA202             pin   2  
-    J9       Front View\nPower  pin   1  
+    J9       Front View
+Power   pin   1  
 
 Net-(CR2-Pad3)   (2 pins)
     CR2      MDA202             pin   3  
-    J9       Front View\nPower  pin   3  
+    J9       Front View
+Power   pin   3  
 
 Net-(J2-Pin_13)   (2 pins)
     J2       M1 Edge Connector  pin  13  Pin_13
@@ -3251,55 +3265,68 @@ Net-(J2-Pin_15)   (2 pins)
     Z30      74LS243            pin   5  A2
 
 Net-(J6-Pad1)   (2 pins)
-    J6       Front View \n(Cassette 1) pin   1  
+    J6       Front View 
+(Cassette 1) pin   1  
     K1       ~                  pin   8  
 
 Net-(J6-Pad3)   (2 pins)
-    J6       Front View \n(Cassette 1) pin   3  
+    J6       Front View 
+(Cassette 1) pin   3  
     K1       ~                  pin   7  
 
 Net-(J6-Pad4)   (2 pins)
-    J6       Front View \n(Cassette 1) pin   4  
+    J6       Front View 
+(Cassette 1) pin   4  
     K1       ~                  pin   6  
 
 Net-(J6-Pad5)   (2 pins)
-    J6       Front View \n(Cassette 1) pin   5  
+    J6       Front View 
+(Cassette 1) pin   5  
     K1       ~                  pin   5  
 
 Net-(J7-Pad1)   (2 pins)
-    J7       Front View\n(Cassette 2) pin   1  
+    J7       Front View
+(Cassette 2) pin   1  
     K1       ~                  pin  12  
 
 Net-(J7-Pad3)   (2 pins)
-    J7       Front View\n(Cassette 2) pin   3  
+    J7       Front View
+(Cassette 2) pin   3  
     K1       ~                  pin  11  
 
 Net-(J7-Pad4)   (2 pins)
-    J7       Front View\n(Cassette 2) pin   4  
+    J7       Front View
+(Cassette 2) pin   4  
     K1       ~                  pin  10  
 
 Net-(J7-Pad5)   (2 pins)
-    J7       Front View\n(Cassette 2) pin   5  
+    J7       Front View
+(Cassette 2) pin   5  
     K1       ~                  pin   9  
 
 Net-(J8-Pad1)   (2 pins)
-    J8       Front View\n(Cassette M1) pin   1  
+    J8       Front View
+(Cassette M1) pin   1  
     K1       ~                  pin   4  
 
 Net-(J8-Pad3)   (2 pins)
-    J8       Front View\n(Cassette M1) pin   3  
+    J8       Front View
+(Cassette M1) pin   3  
     K1       ~                  pin   3  
 
 Net-(J8-Pad4)   (2 pins)
-    J8       Front View\n(Cassette M1) pin   4  
+    J8       Front View
+(Cassette M1) pin   4  
     K1       ~                  pin   2  
 
 Net-(J8-Pad5)   (2 pins)
-    J8       Front View\n(Cassette M1) pin   5  
+    J8       Front View
+(Cassette M1) pin   5  
     K1       ~                  pin   1  
 
 Net-(J9-Pad2)   (2 pins)
-    J9       Front View\nPower  pin   2  
+    J9       Front View
+Power   pin   2  
     S1       ~                  pin   8  
 
 Net-(Q1-B)   (3 pins)
@@ -3641,11 +3668,11 @@ Net-(Z42-WG)   (2 pins)
     Z34      7416               pin   5  
     Z42      FD1771             pin  30  WG
 
-Net-(Z42-~{PH1}{slash}STEP)   (2 pins)
+Net-(Z42-~{PH1}/STEP)   (2 pins)
     Z34      7416               pin   3  
     Z42      FD1771             pin  15  ~{PH1}/STEP
 
-Net-(Z42-~{PH2}{slash}DIRC)   (2 pins)
+Net-(Z42-~{PH2}/DIRC)   (2 pins)
     Z34      7416               pin   1  
     Z42      FD1771             pin  16  ~{PH2}/DIRC
 
@@ -3740,7 +3767,8 @@ unconnected-(J5-Pin_6-Pad6)   (1 pins)
     J5       Shugart Floppy Disk Bus pin   6  Pin_6
 
 unconnected-(J9-Pad5)   (1 pins)
-    J9       Front View\nPower  pin   5  
+    J9       Front View
+Power   pin   5  
 
 unconnected-(R27B-R2.1-Pad3)   (1 pins)
     R27      33                 pin   3  R2.1

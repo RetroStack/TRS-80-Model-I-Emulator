@@ -1,12 +1,12 @@
 # Model I main board, Rev G — complete netlist
 
-Generated from `TRS-80-Model-I-G-E1-main` with `kicad-cli sch export netlist`.
+Generated from `TRS-80-Model-I-G-E1-main` by `research/verify/emit.py`, which exports the schematic with `kicad-cli` and parses it with the same code the claims in `research/verify/claims.py` use.
 
-**230 components · 373 nets · 1562 pin connections.** Pin names come from the schematic where the netlist carries them and from the symbol library otherwise (690 filled in that way).
+**230 components · 373 nets · 1562 pin connections.**
 
-Every connection appears three times over: once under its net, once under each component in the pin index, and once in the connection view. That redundancy is deliberate — it is what makes the file checkable against itself.
+Three views of the same information: components, a connection view answering "what is this pin wired to", and a net index answering "what is on this net". The redundancy is deliberate — it is what lets the file be checked against itself.
 
-No integrity problems: every node names a known component, every pin number is valid for that component's symbol, and the net view and pin index agree on the connection count.
+No integrity problems: every node names a known component, every pin number is valid for that component's symbol, and the two views agree on the connection count.
 
 ## Components
 
@@ -70,8 +70,8 @@ No integrity problems: every node names a known component, every pin number is v
 | `C56` | 0.1uF 12V | Capacitors |
 | `C57` | 10uF 16V | CPU |
 | `C58` | 0.1uF 12V | Capacitors |
+| `C_C58` | 0.1uF 12V | Cassette Interface |
 | `CR1` | 1N4735 | Power |
-| `CR10` | 1N982 | Cassette Interface |
 | `CR2` | 1N5231 | Power |
 | `CR3` | 1N4148 | Cassette Interface |
 | `CR4` | 1N4148 | Cassette Interface |
@@ -80,7 +80,7 @@ No integrity problems: every node names a known component, every pin number is v
 | `CR7` | 1N4148 | Cassette Interface |
 | `CR8` | MDA202 | Power |
 | `CR9` | 1N982 | Cassette Interface |
-| `C_C58` | 0.1uF 12V | Cassette Interface |
+| `CR10` | 1N982 | Cassette Interface |
 | `C_R67` | 220 | Cassette Interface |
 | `J1` | Front View | Power |
 | `J2` | Front View | Video Mixer |
@@ -245,7 +245,7 @@ No integrity problems: every node names a known component, every pin number is v
 
 ## Connections
 
-For each pin: what it is joined to. Nets with more than 12 pins (power, ground, buses) are named rather than expanded — look them up in the net index below.
+For each pin: its name, its net, and what else is on that net. Nets with more than 12 pins (power, ground, buses) are named rather than expanded.
 
 ```
 C1  (220uF 16V, Power)

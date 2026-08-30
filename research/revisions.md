@@ -238,3 +238,35 @@ and joins the ROM/RAM data bus instead, reaching the CPU through a 74LS367.
    board and a 74LS32 on a Japanese one.
 6. **`Z3` and `Z71` are strapping positions**, so the board does have configuration jumpers.
 7. **The two keyboards are not interchangeable.**
+
+## How the claims here are checked
+
+Every factual claim in this document has an executable assertion in [`verify/claims.py`](verify/claims.py). They are run by:
+
+```sh
+TRS80_SCHEMATICS=~/schematics python3 research/verify/run.py --self-test
+```
+
+which also validates the netlist parser against KiCad's own XML export before testing anything. The assertions covering this document:
+
+- `revd-eq-reve`
+- `jap20-eq-jap50`
+- `rom-sockets-same-wiring`
+- `rom-select-splits`
+- `rom-chipselect-polarity`
+- `z3-changes-size`
+- `z71-changes-size`
+- `z72-test-enable`
+- `j4-pin39`
+- `us-video-ram-is-7-bit`
+- `japanese-video-ram-is-8-bit`
+- `japanese-two-chargens`
+- `japanese-chargen-selector`
+- `japanese-ten-jumpers`
+- `designators-differ-between-families`
+- `z3-z71-are-jumpers`
+- `rom-cason-sets-bit-2`
+- `rom-portff-rewrites-unchanged`
+- `chargen-row-census`
+
+If a claim below and its assertion disagree, one of them is wrong and the run says so. See [`verify/README.md`](verify/README.md) for why this exists.

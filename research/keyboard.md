@@ -154,3 +154,24 @@ ROM/RAM data bus: it also carries the outputs of `Z42` (2364 ROM), `Z43` (2332 R
 
 Full connectivity: [`netlists/alps.md`](netlists/alps.md) and
 [`netlists/kbadapter.md`](netlists/kbadapter.md).
+
+## How the claims here are checked
+
+Every factual claim in this document has an executable assertion in [`verify/claims.py`](verify/claims.py). They are run by:
+
+```sh
+TRS80_SCHEMATICS=~/schematics python3 research/verify/run.py --self-test
+```
+
+which also validates the netlist parser against KiCad's own XML export before testing anything. The assertions covering this document:
+
+- `alps-ics`
+- `alps-no-matrix-diodes`
+- `alps-row-drivers`
+- `alps-shift-keys-parallel`
+- `alps-column-buffers`
+- `alps-no-debounce`
+- `keyboard-adapter-mapping`
+- `keyboard-connectors-differ`
+
+If a claim below and its assertion disagree, one of them is wrong and the run says so. See [`verify/README.md`](verify/README.md) for why this exists.

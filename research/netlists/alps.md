@@ -1,12 +1,12 @@
 # ALPS keyboard — complete netlist
 
-Generated from `TRS-80-Model-I-Keyboard-ALPS-main` with `kicad-cli sch export netlist`.
+Generated from `TRS-80-Model-I-Keyboard-ALPS-main` by `research/verify/emit.py`, which exports the schematic with `kicad-cli` and parses it with the same code the claims in `research/verify/claims.py` use.
 
-**75 components · 55 nets · 227 pin connections.** Pin names come from the schematic where the netlist carries them and from the symbol library otherwise (58 filled in that way).
+**75 components · 55 nets · 227 pin connections.**
 
-Every connection appears three times over: once under its net, once under each component in the pin index, and once in the connection view. That redundancy is deliberate — it is what makes the file checkable against itself.
+Three views of the same information: components, a connection view answering "what is this pin wired to", and a net index answering "what is on this net". The redundancy is deliberate — it is what lets the file be checked against itself.
 
-No integrity problems: every node names a known component, every pin number is valid for that component's symbol, and the net view and pin index agree on the connection count.
+No integrity problems: every node names a known component, every pin number is valid for that component's symbol, and the two views agree on the connection count.
 
 ## Components
 
@@ -19,6 +19,14 @@ No integrity problems: every node names a known component, every pin number is v
 | `R1` | 4.7k |  |
 | `R2` | 330 |  |
 | `SW1` | @ |  |
+| `SW2` | H |  |
+| `SW3` | P |  |
+| `SW4` | X |  |
+| `SW5` | 0 |  |
+| `SW6` | 8 |  |
+| `SW7` | ENTER |  |
+| `SW8` | LSHIFT |  |
+| `SW9` | RSHIFT |  |
 | `SW10` | A |  |
 | `SW11` | I |  |
 | `SW12` | Q |  |
@@ -29,7 +37,6 @@ No integrity problems: every node names a known component, every pin number is v
 | `SW17` | B |  |
 | `SW18` | J |  |
 | `SW19` | R |  |
-| `SW2` | H |  |
 | `SW20` | Z |  |
 | `SW21` | 2 |  |
 | `SW22` | : |  |
@@ -40,7 +47,6 @@ No integrity problems: every node names a known component, every pin number is v
 | `SW27` | 3 |  |
 | `SW28` | ; |  |
 | `SW29` | UP |  |
-| `SW3` | P |  |
 | `SW30` | D |  |
 | `SW31` | L |  |
 | `SW32` | T |  |
@@ -51,7 +57,6 @@ No integrity problems: every node names a known component, every pin number is v
 | `SW37` | M |  |
 | `SW38` | U |  |
 | `SW39` | 5 |  |
-| `SW4` | X |  |
 | `SW40` | - |  |
 | `SW41` | LEFT |  |
 | `SW42` | F |  |
@@ -62,7 +67,6 @@ No integrity problems: every node names a known component, every pin number is v
 | `SW47` | RIGHT |  |
 | `SW48` | G |  |
 | `SW49` | O |  |
-| `SW5` | 0 |  |
 | `SW50` | W |  |
 | `SW51` | 7 |  |
 | `SW52` | / |  |
@@ -73,16 +77,12 @@ No integrity problems: every node names a known component, every pin number is v
 | `SW57` | 1 |  |
 | `SW58` | 9 |  |
 | `SW59` | 2 |  |
-| `SW6` | 8 |  |
 | `SW60` | 3 |  |
 | `SW61` | 4 |  |
 | `SW62` | 5 |  |
 | `SW63` | 6 |  |
 | `SW64` | . |  |
 | `SW65` | 7 |  |
-| `SW7` | ENTER |  |
-| `SW8` | LSHIFT |  |
-| `SW9` | RSHIFT |  |
 | `Z1` | 74LS05 |  |
 | `Z2` | 74LS05 |  |
 | `Z3` | 74LS368 |  |
@@ -90,7 +90,7 @@ No integrity problems: every node names a known component, every pin number is v
 
 ## Connections
 
-For each pin: what it is joined to. Nets with more than 12 pins (power, ground, buses) are named rather than expanded — look them up in the net index below.
+For each pin: its name, its net, and what else is on that net. Nets with more than 12 pins (power, ground, buses) are named rather than expanded.
 
 ```
 C1  (0.1uF, )

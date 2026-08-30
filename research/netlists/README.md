@@ -126,9 +126,41 @@ should be treated as unresolved and checked against the PCB or the adapter.**
 ## Reproducing them
 
 ```sh
-kicad-cli sch export netlist --format kicadsexpr -o board.net <top>.kicad_sch
+TRS80_SCHEMATICS=~/schematics python3 research/verify/emit.py
 ```
 
-The generator that turns that into these files is not shipped — it is thirty lines of parsing
-and three sorted views. What matters is that the input is `kicad-cli`'s output and not a
-person reading a picture.
+That exports each board with `kicad-cli` and regenerates these files. It uses the same parser
+as the assertions in [`../verify/claims.py`](../verify/claims.py), so the tables here and the
+claims that cite them cannot disagree about what the netlist says.
+
+The parser is itself checked — `run.py --self-test` re-exports every board as KiCad XML, a
+different format down a different code path, and requires the component set, the node set and
+the partition of pins into nets to agree. That check has caught two real bugs in it, both to do
+with KiCad escaping `/` inside a net name.
+
+## How the claims here are checked
+
+Every factual claim in this document has an executable assertion in [`../verify/claims.py`](../verify/claims.py). They are run by:
+
+```sh
+TRS80_SCHEMATICS=~/schematics python3 research/verify/run.py --self-test
+```
+
+which also validates the netlist parser against KiCad's own XML export before testing anything. The assertions covering this document:
+
+- `ei-37ex-decode-inputs`
+- `ei-a4-reaches-other-things`
+- `ei-timer-acknowledge-on-read`
+- `ei-motor-oneshot`
+- `ei-oneshot-clears-drive-select`
+- `ei-sysres-distribution`
+- `ei-interrupt-bits`
+- `ei-r16-r24-are-not-int-pullups`
+- `ei-drq-unconnected`
+- `ei-j5-no-side-select`
+- `us-boards-short-d2-d6`
+- `d2-d6-is-schematic-only`
+- `net-names-may-contain-slashes`
+- `no-kicad-escapes-leak-into-docs`
+
+If a claim below and its assertion disagree, one of them is wrong and the run says so. See [`../verify/README.md`](../verify/README.md) for why this exists.

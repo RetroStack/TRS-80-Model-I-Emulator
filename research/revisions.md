@@ -155,6 +155,31 @@ None of this is visible to software on a working machine: the defaults reproduce
 behaviour exactly. It matters for anyone driving the board, and it is why Rev G is the revision
 to reverse-engineer from.
 
+### The list above is complete, and that is asserted
+
+Differences 1–9 were not found by reading the drawings. Two of them — the video sync generator
+and `/CLK_EN` — were missed by exactly that method, and turned up only when every net on every
+board was compared mechanically.
+
+So the completeness is now the claim, not the reading. Identify a net by the *set of pins on it*
+(a rename is then not a difference), drop single-pin nets (an unconnected pin's name follows its
+pin number), and set aside `+5V` and `GND` (one added decoupler churns the whole rail). What is
+left:
+
+| | nets that leave | nets that arrive |
+|---|---|---|
+| Rev A → Rev D | 17 | 22 |
+| Rev D → Rev G | 13 | 19 |
+| Rev D → Rev E | 0 | 0 |
+
+`us-revision-differences-are-complete` holds every one of those 71 nets and requires the set to
+match exactly. **A tenth difference cannot appear in these boards without the harness failing.**
+
+The counts are larger than the nine differences because one change moves several nets: splitting
+`/ROM` into `/ROMA` and `/ROMB` re-hangs four gates in `Z74` and brings three of `Z73`'s into
+use, and growing `Z3` and `Z71` from 14 pins to 16 renumbers every net that touches them. Nine
+differences, seventy-one nets, and none of the seventy-one unaccounted for.
+
 ### Rev A's video sync generator is not the later one
 
 `C20` and `C21` are the only two capacitors on the board whose values differ across the US
@@ -361,5 +386,7 @@ which also validates the netlist parser against KiCad's own XML export before te
 - `reva-video-sync-differs`
 
 - `revg-clk-en-and-pullups`
+
+- `us-revision-differences-are-complete`
 
 If a claim below and its assertion disagree, one of them is wrong and the run says so. See [`verify/README.md`](verify/README.md) for why this exists.

@@ -1317,3 +1317,126 @@ def _(ctx):
     assert "stays empty" in text, "the BOM note about the empty C58 position is gone"
     # And the exact set the netlist carries beyond the BOM.
     assert sorted(set(g.comps) - bom) == ["C_C58", "J4"]
+
+
+@claim(
+    "us-revision-differences-are-complete",
+    "revisions.md",
+    "These are ALL the wiring differences between the US boards. Ignoring the "
+    "power nets, 17 multi-pin nets leave Rev A and 22 arrive in Rev D; 13 leave "
+    "Rev D and 19 arrive in Rev G. Any other change fails this.",
+)
+def _(ctx):
+    # Generated from the netlists, not transcribed. A net is identified by the
+    # set of pins on it, so a rename is not a difference; singletons are dropped
+    # because an unconnected pin's net name follows its pin number; and +5V/GND
+    # are excluded because one added decoupler churns the whole rail.
+    #
+    # This is the assertion that would have caught the video sync difference and
+    # the /CLK_EN net years before anyone noticed them, and it is the reason no
+    # tenth difference can appear in these boards without this failing.
+    EXPECTED = {
+    'reva_revd_reva_only': [
+        ['R20.2', 'Z6.2'],
+        ['Z21.10', 'Z3.8'],
+        ['Z21.11', 'Z3.9'],
+        ['C21.2', 'R20.1', 'Z6.3'],
+        ['C26.1', 'R21.2', 'Z6.11'],
+        ['C26.2', 'C27.1', 'Z6.8'],
+        ['R64.2', 'Z40.6', 'Z72.7'],
+        ['Z35.3', 'Z71.1', 'Z71.2'],
+        ['Z56.8', 'Z69.3', 'Z72.6'],
+        ['C20.1', 'R43.1', 'Z5.13', 'Z5.2'],
+        ['C27.2', 'R44.2', 'Z5.1', 'Z5.5'],
+        ['J4.6', 'Z21.3', 'Z38.7', 'Z71.14'],
+        ['R61.1', 'Z21.9', 'Z3.6', 'Z3.7', 'Z33.20', 'Z34.20', 'Z74.9'],
+        ['R62.1', 'Z21.7', 'Z3.10', 'Z3.11', 'Z3.12', 'Z71.10', 'Z71.4', 'Z74.10'],
+        ['Z22.1', 'Z22.15', 'Z38.1', 'Z38.15', 'Z39.1', 'Z39.15', 'Z52.4', 'Z55.15'],
+        ['J100.7', 'J4.38', 'Z31.11', 'Z33.2', 'Z34.2', 'Z39.5', 'Z51.11', 'Z54.3', 'Z71.13'],
+        ['Z13.13', 'Z14.13', 'Z15.13', 'Z16.13', 'Z17.13', 'Z18.13', 'Z19.13', 'Z20.13', 'Z71.11', 'Z71.12'],
+    ],
+    'reva_revd_revd_only': [
+        ['R20.1', 'Z6.2'],
+        ['Z21.10', 'Z3.9'],
+        ['Z21.11', 'Z3.11'],
+        ['Z21.9', 'Z3.10'],
+        ['Z57.11', 'Z57.12'],
+        ['Z57.6', 'Z57.9'],
+        ['C20.1', 'R20.2', 'Z6.3'],
+        ['C21.2', 'R43.1', 'Z6.11'],
+        ['C26.1', 'R21.2', 'Z57.13'],
+        ['C26.2', 'C27.1', 'Z57.10'],
+        ['C27.2', 'R44.2', 'Z57.5'],
+        ['R64.2', 'Z40.6', 'Z72.11'],
+        ['Z5.1', 'Z5.5', 'Z57.8'],
+        ['Z5.13', 'Z5.2', 'Z6.8'],
+        ['Z56.8', 'Z69.3', 'Z72.12'],
+        ['J4.6', 'Z21.3', 'Z38.7', 'Z71.16'],
+        ['Z35.3', 'Z71.1', 'Z71.2', 'Z71.7', 'Z71.8'],
+        ['J100.7', 'J4.38', 'Z31.11', 'Z33.2', 'Z34.2', 'Z39.5', 'Z51.11', 'Z54.3', 'Z71.15'],
+        ['R61.1', 'Z3.6', 'Z3.7', 'Z3.8', 'Z33.20', 'Z34.20', 'Z73.12', 'Z73.9', 'Z74.9'],
+        ['Z22.1', 'Z22.15', 'Z38.1', 'Z38.15', 'Z39.1', 'Z39.15', 'Z52.4', 'Z55.15', 'Z72.1'],
+        ['R62.1', 'Z21.7', 'Z3.12', 'Z3.13', 'Z3.14', 'Z3.15', 'Z3.2', 'Z71.12', 'Z71.4', 'Z74.10'],
+        ['Z13.13', 'Z14.13', 'Z15.13', 'Z16.13', 'Z17.13', 'Z18.13', 'Z19.13', 'Z20.13', 'Z71.13', 'Z71.14'],
+    ],
+    'revd_revg_revd_only': [
+        ['Z21.9', 'Z3.10'],
+        ['Z52.12', 'Z74.1'],
+        ['Z74.2', 'Z74.8'],
+        ['Z23.1', 'Z23.13', 'Z40.22'],
+        ['Z56.8', 'Z69.3', 'Z72.12'],
+        ['Z23.5', 'Z23.9', 'Z40.21', 'Z53.5'],
+        ['Z69.1', 'Z69.13', 'Z69.2', 'Z70.1', 'Z74.6'],
+        ['R63.2', 'Z69.10', 'Z69.4', 'Z70.10', 'Z70.13', 'Z70.4'],
+        ['Z23.12', 'Z23.4', 'Z40.19', 'Z72.4', 'Z74.4', 'Z74.5'],
+        ['Z42.6', 'Z43.3', 'Z56.1', 'Z69.11', 'Z70.11', 'Z70.3'],
+        ['R61.1', 'Z3.6', 'Z3.7', 'Z3.8', 'Z33.20', 'Z34.20', 'Z73.12', 'Z73.9', 'Z74.9'],
+        ['R62.1', 'Z21.7', 'Z3.12', 'Z3.13', 'Z3.14', 'Z3.15', 'Z3.2', 'Z71.12', 'Z71.4', 'Z74.10'],
+        ['J100.10', 'J100.15', 'J4.24', 'J4.32', 'Z14.2', 'Z18.2', 'Z44.13', 'Z44.3', 'Z46.11', 'Z55.10', 'Z59.12', 'Z60.5', 'Z67.1', 'Z67.5', 'Z68.1', 'Z68.5', 'Z74.3', 'Z75.13', 'Z75.9', 'Z76.4'],
+    ],
+    'revd_revg_revg_only': [
+        ['R63.2', 'Z70.13'],
+        ['Z21.7', 'Z3.2'],
+        ['Z52.12', 'Z74.4'],
+        ['Z56.8', 'Z72.12'],
+        ['Z73.10', 'Z74.11'],
+        ['Z73.8', 'Z74.5'],
+        ['Z73.9', 'Z74.8'],
+        ['Z21.9', 'Z3.10', 'Z3.16'],
+        ['Z23.1', 'Z23.13', 'Z40.22', 'Z74.2'],
+        ['Z23.12', 'Z23.4', 'Z40.19', 'Z72.4'],
+        ['Z69.10', 'Z69.4', 'Z70.10', 'Z70.4'],
+        ['R61.1', 'Z3.7', 'Z3.8', 'Z33.20', 'Z74.9'],
+        ['Z23.5', 'Z23.9', 'Z40.21', 'Z53.5', 'Z74.1'],
+        ['Z3.1', 'Z3.6', 'Z34.20', 'Z74.12', 'Z74.13'],
+        ['Z42.8', 'Z56.6', 'Z56.7', 'Z58.6', 'Z58.7'],
+        ['Z69.1', 'Z69.13', 'Z69.2', 'Z70.1', 'Z74.3'],
+        ['Z42.6', 'Z43.3', 'Z56.1', 'Z69.11', 'Z69.3', 'Z70.11', 'Z70.3'],
+        ['R62.1', 'Z3.12', 'Z3.13', 'Z3.14', 'Z3.15', 'Z71.12', 'Z71.4', 'Z74.10'],
+        ['J100.10', 'J100.15', 'J4.24', 'J4.32', 'Z14.2', 'Z18.2', 'Z44.13', 'Z44.3', 'Z46.11', 'Z55.10', 'Z59.12', 'Z60.5', 'Z67.1', 'Z67.5', 'Z68.1', 'Z68.5', 'Z74.6', 'Z75.13', 'Z75.9', 'Z76.4'],
+    ],
+    }
+
+    def blocks(n, common):
+        out = set()
+        for nt in n.nets:
+            if nt["short"] in {"+5V", "GND"}:
+                continue
+            blk = frozenset(f"{r}.{p}" for r, p, _f, _t in nt["nodes"] if r in common)
+            if len(blk) > 1:
+                out.add(blk)
+        return out
+
+    for x, y in (("reva", "revd"), ("revd", "revg")):
+        a, g = ctx.board(x), ctx.board(y)
+        common = set(a.comps) & set(g.comps)
+        ba, bg = blocks(a, common), blocks(g, common)
+        for label, got in ((f"{x}_only", ba - bg), (f"{y}_only", bg - ba)):
+            want = {frozenset(b) for b in EXPECTED[f"{x}_{y}_{label}"]}
+            assert got == want, (
+                f"{x}->{y} {label}: unexpected {[sorted(b) for b in got - want]}, "
+                f"missing {[sorted(b) for b in want - got]}"
+            )
+
+    # Rev E is Rev D, so it needs no row of its own.
+    assert ctx.board("reve").partition() == ctx.board("revd").partition()

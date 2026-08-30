@@ -27,6 +27,12 @@ That is the failure mode this folder guards against. The rule it produced:
 > **A claim of the form "X is the only Y" must enumerate every Y and assert the complement is
 > empty. A comparison that cannot produce the complement cannot support the claim.**
 
+The largest application of that rule is `us-revision-differences-are-complete`, which holds all
+71 nets that differ between the US boards and requires the set to match exactly. It is what
+turns "here are the differences we found" into "here are the differences". Two of the nine
+listed differences had been missed by reading the drawings, and were found only once every net
+was compared mechanically.
+
 ## What is here
 
 | file | what |
@@ -72,7 +78,7 @@ TRS80_SCHEMATICS=~/schematics python3 research/verify/mutate.py
 ```
 
 Each mutation corrupts the parsed data in exactly the way one claim denies, and that claim is
-then required to fail. **Forty-six mutations, forty-six caught.** A mutation the claim
+then required to fail. **Forty-eight mutations, forty-eight caught.** A mutation the claim
 survives is printed as `SURVIVED`, and that is a defect in the claim.
 
 Writing it down as a script immediately paid for itself. The first run reported **ten

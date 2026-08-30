@@ -13,6 +13,7 @@
 //! stays in the main window, so "will this restart my machine?" is answered by which
 //! window the control is in rather than by a badge on every row.
 
+use crate::keymap::KeyMode;
 use crate::settings::model::{CharSource, Edit, Field, Printer, RomSource};
 use crate::{App, Request, WARN};
 use eframe::egui;
@@ -26,17 +27,28 @@ pub enum Tab {
     Machine,
     Storage,
     Roms,
+    Display,
+    Input,
     Advanced,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 4] = [Tab::Machine, Tab::Storage, Tab::Roms, Tab::Advanced];
+    pub const ALL: [Tab; 6] = [
+        Tab::Machine,
+        Tab::Storage,
+        Tab::Roms,
+        Tab::Display,
+        Tab::Input,
+        Tab::Advanced,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
             Tab::Machine => "Machine",
             Tab::Storage => "Storage",
             Tab::Roms => "ROMs",
+            Tab::Display => "Display",
+            Tab::Input => "Input",
             Tab::Advanced => "Advanced",
         }
     }
@@ -84,6 +96,8 @@ impl App {
             Tab::Machine => self.machine_tab(ui),
             Tab::Storage => self.storage_tab(ui, view),
             Tab::Roms => self.roms_tab(ui),
+            Tab::Display => self.display_tab(ui, view),
+            Tab::Input => self.input_tab(ui),
             Tab::Advanced => self.advanced_tab(ui),
         });
     }
@@ -431,6 +445,81 @@ impl App {
                     {
                         self.model.set(make(CharSource::Builtin(c)));
                     }
+                }
+            });
+    }
+
+    /// How the picture is drawn. None of it touches the machine.
+    fn display_tab(&mut self, ui: &mut egui::Ui, view: &MachineView) {
+        ui.checkbox(&mut self.scanlines, "Scanline gaps")
+            .on_hover_text(
+                "dim alternate raster lines, the way a photograph of the real tube looks",
+            );
+        ui.checkbox(&mut self.green, "Green phosphor")
+            .on_hover_text("for anyone who had a monitor rather than a television");
+        ui.separator();
+        ui.label(format!(
+            "The machine is showing {}.",
+            if view.wide {
+                "32 columns"
+            } else {
+                "64 columns"
+            }
+        ));
+        if self.chargen.has_alt() {
+            ui.label(format!(
+                "Character generator {} is selected.",
+                if view.alt_charset { "B" } else { "A" }
+            ));
+        }
+        ui.small(
+            "Which generator is fitted, and whether the machine can switch, is on the ROMs tab.",
+        );
+    }
+
+    /// How the host keyboard reaches the matrix.
+    fn input_tab(&mut self, ui: &mut egui::Ui) {
+        ui.radio_value(
+            &mut self.key_mode,
+            KeyMode::Symbolic,
+            "Symbolic (comfortable)",
+        )
+        .on_hover_text("the character you typed, wherever it is on your keyboard");
+        ui.radio_value(
+            &mut self.key_mode,
+            KeyMode::Positional,
+            "Positional (for games)",
+        )
+        .on_hover_text(
+            "the matrix key in the same place, for a game that reads the matrix directly",
+        );
+
+        ui.separator();
+        // These were two `ui.small` lines at the bottom of a scroll, so they vanished
+        // with the panel that carried them.
+        egui::Grid::new("keys")
+            .num_columns(2)
+            .spacing([16.0, 4.0])
+            .show(ui, |ui| {
+                for (key, means) in [
+                    ("Esc", "BREAK — stops a running BASIC program"),
+                    ("Home", "CLEAR"),
+                    (
+                        "Backspace",
+                        "left arrow, which the ROM treats as a destructive backspace",
+                    ),
+                    ("Tab", "left alone, so it can still move focus"),
+                    (
+                        "F1 – F4",
+                        "quarter speed, authentic, four times, unthrottled",
+                    ),
+                    ("F5", "RESET button — a warm start, not a power cycle"),
+                    ("F9", "debugger"),
+                    ("F10", "this window"),
+                ] {
+                    ui.monospace(key);
+                    ui.label(means);
+                    ui.end_row();
                 }
             });
     }

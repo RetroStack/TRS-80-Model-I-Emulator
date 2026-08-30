@@ -134,7 +134,6 @@ pub struct App {
     /// A built-in ROM chosen at the window, applied on "restart machine". `None` means
     /// keep whatever this window was started with, which may have come from files.
     show_debugger: bool,
-    show_settings: bool,
     scanlines: bool,
     green: bool,
     status: Option<Status>,
@@ -201,7 +200,6 @@ impl App {
             tape_path: Default::default(),
             disk_dir: String::new(),
             show_debugger: false,
-            show_settings: true,
             scanlines: true,
             green: false,
             status: None,
@@ -399,7 +397,7 @@ impl App {
             self.show_debugger = !self.show_debugger;
         }
         if pressed(egui::Key::F10) {
-            self.show_settings = !self.show_settings;
+            self.show_setup = !self.show_setup;
         }
     }
 
@@ -1050,7 +1048,7 @@ impl eframe::App for App {
                 let pending = self.model.changes().len();
                 if ui
                     .selectable_label(self.show_setup, "Setup")
-                    .on_hover_text("the machine itself: RAM, the Expansion Interface, drives, ROMs")
+                    .on_hover_text("F10 — the machine itself, its storage, its ROMs and how it is drawn")
                     .clicked()
                 {
                     self.show_setup = !self.show_setup;
@@ -1060,18 +1058,62 @@ impl eframe::App for App {
                         .on_hover_text("changes waiting for a restart");
                 }
                 if ui
-                    .selectable_label(self.show_settings, "Settings")
-                    .on_hover_text("F10")
-                    .clicked()
-                {
-                    self.show_settings = !self.show_settings;
-                }
-                if ui
                     .selectable_label(self.show_debugger, "Debugger")
                     .on_hover_text("F9")
                     .clicked()
                 {
                     self.show_debugger = !self.show_debugger;
+                }
+                ui.separator();
+                // Speed, pause and reset stay in the main window rather than moving into
+                // a tab: they act on the machine as it is, you read them against the
+                // screen, and Pause and Power cycle have no hotkey — F5 is a warm reset —
+                // so a tab would have made them unreachable while it was closed.
+                let mut ratio = match view.speed {
+                    Speed::Ratio(r) => r,
+                    _ => 1.0,
+                };
+                if ui
+                    .add(
+                        egui::Slider::new(&mut ratio, 0.1..=20.0)
+                            .logarithmic(true)
+                            .show_value(false)
+                            .text("speed"),
+                    )
+                    .on_hover_text("F1 quarter · F2 authentic · F3 four times · F4 unthrottled")
+                    .changed()
+                {
+                    self.session.set_speed(Speed::Ratio(ratio));
+                }
+                if ui.small_button("1x").clicked() {
+                    self.session.set_speed(Speed::AUTHENTIC);
+                }
+                if ui.small_button("Max").clicked() {
+                    self.session.set_speed(Speed::Unthrottled);
+                }
+                if ui
+                    .small_button(if view.paused { "Resume" } else { "Pause" })
+                    .clicked()
+                {
+                    if view.paused {
+                        self.session.resume();
+                    } else {
+                        self.session.pause();
+                    }
+                }
+                if ui
+                    .small_button("Reset")
+                    .on_hover_text("F5 — the RESET button, a warm start")
+                    .clicked()
+                {
+                    self.session.reset(false);
+                }
+                if ui
+                    .small_button("Power")
+                    .on_hover_text("a power cycle, which is not the same as the RESET button")
+                    .clicked()
+                {
+                    self.session.reset(true);
                 }
                 ui.separator();
                 ui.monospace(format!("{:.2} MHz", view.measured_mhz));
@@ -1110,14 +1152,6 @@ impl eframe::App for App {
             });
         });
 
-        if self.show_settings {
-            egui::SidePanel::right("settings")
-                .default_width(260.0)
-                .show(ctx, |ui| {
-                    egui::ScrollArea::vertical().show(ui, |ui| self.settings_panel(ui, &view));
-                });
-        }
-
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(Color32::from_gray(16)))
             .show(ctx, |ui| self.screen_panel(ui, &view));
@@ -1141,9 +1175,13 @@ impl eframe::App for App {
 pub fn run(session: Session, roms: Roms) -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            // The `+ 280` was the side panel's allowance, and there is no side panel
+            // any more: the settings are a window of their own. What is left is the
+            // screen at 4x plus the status bar, so the picture gets the space the strip
+            // used to take and then some.
             .with_inner_size([
-                SCREEN_W as f32 * PIXEL_ASPECT * 3.0 + 280.0,
-                SCREEN_H as f32 * 3.0 + 40.0,
+                SCREEN_W as f32 * PIXEL_ASPECT * 4.0,
+                SCREEN_H as f32 * 4.0 + 40.0,
             ])
             .with_title("TRS-80 Model I"),
         ..Default::default()

@@ -125,11 +125,15 @@ impl App {
         });
     }
 
-    /// A `●` in the label column for a row that differs from the running machine.
+    /// A `•` in the label column for a row that differs from the running machine.
+    ///
+    /// `•` and not `●`: the filled circle is in Hack, which is the *monospace* family,
+    /// and this is proportional text — so it rendered as `◻`, epaint's replacement box.
+    /// See the glyph test in `lib.rs`.
     fn row(&self, ui: &mut egui::Ui, field: Field, label: &str) {
         ui.horizontal(|ui| {
             if self.model.differs(field) {
-                ui.colored_label(WARN, "●")
+                ui.colored_label(WARN, "•")
                     .on_hover_text("changed — the machine has to restart");
             }
             ui.label(label);
@@ -881,7 +885,10 @@ impl App {
         .default_open(true)
         .show(ui, |ui| {
             for c in &changes {
-                ui.small(format!("{}: {} → {}", c.what, c.from, c.to));
+                // "to", not an arrow: `→` is in Hack alone, so in this proportional
+                // label it rendered as a box — "RAM: 16K ◻ 48K". A word cannot go
+                // missing from a font.
+                ui.small(format!("{}: {} to {}", c.what, c.from, c.to));
             }
         });
 

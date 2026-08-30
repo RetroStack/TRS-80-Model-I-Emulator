@@ -1594,7 +1594,12 @@ impl eframe::App for App {
                     self.show_setup = !self.show_setup;
                 }
                 if pending > 0 {
-                    ui.colored_label(WARN, format!("● {pending}"))
+                    // `•`, not `●`. The filled circle lives only in Hack, egui's
+                    // *monospace* family, and this is a proportional label — so what
+                    // shipped here was `◻`, epaint's replacement box, in warning orange.
+                    // It was reported as "this red square", which is exactly what it
+                    // looked like.
+                    ui.colored_label(WARN, format!("• {pending}"))
                         .on_hover_text("changes waiting for a restart");
                 }
                 if ui
@@ -1789,6 +1794,92 @@ pub fn run(session: Session, roms: Roms) -> eframe::Result<()> {
 mod tests {
     use super::*;
     use trs80_core::video::VRAM_LEN;
+
+    /// Every non-ASCII character this window draws must exist in the font that draws it.
+    ///
+    /// egui's Proportional family is `[Ubuntu-Light, NotoEmoji, emoji-icon-font]`
+    /// (`epaint/text/fonts.rs`). **Hack is the Monospace family and is never searched for
+    /// proportional text.** A character in none of the three renders as `◻`, epaint's
+    /// replacement box, silently — no panic, no log, nothing in a review diff.
+    ///
+    /// This is not hypothetical. `●` (in Hack alone) shipped in the pending-changes badge
+    /// and in the settings' changed-row marker, and `→` (also Hack alone) shipped in the
+    /// change list. All three rendered as boxes, and the badge was reported as "this red
+    /// square" — an orange tofu box is exactly what it was.
+    ///
+    /// The characters are read out of this crate's own source rather than kept in a list
+    /// by hand, so a glyph typed into a new label tomorrow is covered without anyone
+    /// remembering to add it. Only string literals are scanned: comments are free to
+    /// mention `🖨` and `◻`, which is why this very comment does not fail the test.
+    ///
+    /// Proportional is the family checked because that is what `label`, `small`,
+    /// `colored_label` and `button` all use. A glyph drawn *only* through `ui.monospace`
+    /// would need Hack instead — there are none today, and every character that survives
+    /// this test is in the proportional family.
+    #[test]
+    fn every_glyph_the_window_draws_exists_in_the_font() {
+        const SOURCES: &[(&str, &str)] = &[
+            ("lib.rs", include_str!("lib.rs")),
+            ("debugger.rs", include_str!("debugger.rs")),
+            ("keymap.rs", include_str!("keymap.rs")),
+            ("settings/mod.rs", include_str!("settings/mod.rs")),
+            ("settings/setup.rs", include_str!("settings/setup.rs")),
+            ("settings/model.rs", include_str!("settings/model.rs")),
+            ("settings/restart.rs", include_str!("settings/restart.rs")),
+            ("settings/drop.rs", include_str!("settings/drop.rs")),
+            ("settings/state.rs", include_str!("settings/state.rs")),
+        ];
+
+        let ctx = egui::Context::default();
+        // One empty pass builds the font atlas. `Context::fonts` panics with "No fonts
+        // available until first call to Context::run()" before this, and `run` is
+        // `#[must_use]`, so the result has to be bound or CI's `-D warnings` fails.
+        let _ = ctx.run(Default::default(), |_| {});
+        let font = egui::FontId::proportional(14.0);
+
+        let mut missing: Vec<String> = Vec::new();
+        for (name, src) in SOURCES {
+            for (line, ch) in string_literal_chars(src) {
+                if !ch.is_ascii() && !ctx.fonts(|f| f.has_glyph(&font, ch)) {
+                    missing.push(format!("{name}:{line} {ch:?} (U+{:04X})", ch as u32));
+                }
+            }
+        }
+        // The message is deliberately ASCII: the replacement box is U+25FB, and this
+        // test proves that character is not in the proportional family either, so naming
+        // it here would fail the very check it is reporting.
+        assert!(
+            missing.is_empty(),
+            "these have no glyph and would render as replacement boxes:\n  {}",
+            missing.join("\n  ")
+        );
+    }
+
+    /// The characters inside `"…"` literals, with their line numbers.
+    ///
+    /// Deliberately small: this crate has no raw strings and no `'"'` character literal,
+    /// so tracking line comments and backslash escapes is enough. It over-reports rather
+    /// than under-reports — a `"` inside a comment would start a phantom literal — and
+    /// over-reporting only costs a false failure someone would immediately see.
+    fn string_literal_chars(src: &str) -> Vec<(usize, char)> {
+        let mut out = Vec::new();
+        for (n, line) in src.lines().enumerate() {
+            let mut chars = line.chars().peekable();
+            let mut in_string = false;
+            while let Some(c) = chars.next() {
+                match c {
+                    '\\' if in_string => {
+                        chars.next();
+                    }
+                    '"' => in_string = !in_string,
+                    '/' if !in_string && chars.peek() == Some(&'/') => break,
+                    _ if in_string => out.push((n + 1, c)),
+                    _ => {}
+                }
+            }
+        }
+        out
+    }
 
     /// A screen with `READY` on it, rendered the way the window renders one.
     fn a_screen_of_text() -> Bitmap {

@@ -1135,3 +1135,81 @@ def _(ctx):
             if not (f.parent / target).resolve().exists():
                 bad.setdefault(str(f.relative_to(root)), []).append(target)
     assert not bad, f"links to files that do not exist: {bad}"
+
+
+# --------------------------------------------- round 6: counting, video sync
+
+@claim(
+    "counting-differences-three-ways",
+    "revisions.md",
+    "Rev A has 221 references and Rev G 230, adding nine and removing none. Over "
+    "the 221 in common, Value differs on 4, net names on 81 pins across 23 "
+    "references, and net membership on 173.",
+)
+def _(ctx):
+    a, g = ctx.board("reva"), ctx.board("revg")
+    assert len(a.comps) == 221 and len(g.comps) == 230
+    assert not set(a.comps) - set(g.comps), "Rev G drops a reference"
+    assert sorted(set(g.comps) - set(a.comps)) == [
+        "C58", "CR10", "CR9", "C_C58", "C_R67", "R66", "R67", "R68", "R69"
+    ]
+    common = set(a.comps) & set(g.comps)
+    assert len(common) == 221
+
+    by_value = sorted(r for r in common if a.value(r) != g.value(r))
+    assert by_value == ["C20", "C21", "Z33", "Z34"], by_value
+
+    pins = [k for k in set(a._pin2short) | set(g._pin2short) if k[0] in common]
+    by_name = [k for k in pins if a.net_named(*k) != g.net_named(*k)]
+    assert len(by_name) == 81, len(by_name)
+    assert len({r for r, _ in by_name}) == 23, len({r for r, _ in by_name})
+
+    def members(n, k):
+        s = n.net_named(*k)
+        return frozenset(n.pins_on(s)) if s else None
+
+    by_membership = {k[0] for k in pins if members(a, k) != members(g, k)}
+    assert len(by_membership) == 173, len(by_membership)
+
+    # The retracted claim, kept as a regression guard: it said two, and its own
+    # method says four.
+    assert len(by_value) != 2
+
+
+@claim(
+    "reva-video-sync-differs",
+    "revisions.md",
+    "The Video Sync sheet is pin-for-pin identical on Rev D, E and G and different "
+    "on Rev A: the same eleven parts, C20 and C21 exchanged, and four of Z57's six "
+    "inverters unused with their inputs at GND.",
+)
+def _(ctx):
+    refs = ["C20", "C21", "C26", "C27", "R20", "R21", "R43", "R44", "Z5", "Z57", "Z6"]
+    boards = {b: ctx.board(b) for b in ("reva", "revd", "reve", "revg")}
+    for b, n in boards.items():
+        on_sheet = sorted(r for r in n.comps if n.comps[r]["sheet"] == "Video Sync")
+        assert on_sheet == sorted(refs), f"{b}: {on_sheet}"
+
+    def sig(n):
+        return {(r, p): n.net_named(r, p)
+                for r in refs for (x, p) in n._pin2short if x == r}
+
+    for b in ("reve", "revg"):
+        assert sig(boards[b]) == sig(boards["revd"]), f"{b} differs from revd"
+    assert sig(boards["reva"]) != sig(boards["revd"]), "Rev A matches the later boards"
+
+    assert boards["reva"].value("C20") == "750pF"
+    assert boards["reva"].value("C21") == "330pF"
+    for b in ("revd", "reve", "revg"):
+        assert boards[b].value("C20") == "330pF"
+        assert boards[b].value("C21") == "750pF"
+
+    inv = [("1", "2"), ("3", "4"), ("5", "6"), ("9", "8"), ("11", "10"), ("13", "12")]
+    for b, want_used, want_gnd in (("reva", 2, ["5", "9", "11", "13"]),
+                                   ("revd", 6, []), ("reve", 6, []), ("revg", 6, [])):
+        n = boards[b]
+        used = [i for i, o in inv if "unconnected" not in n.net_named("Z57", o)]
+        gnd = [i for i, o in inv if n.net_named("Z57", i) == "GND"]
+        assert len(used) == want_used, f"{b}: {len(used)} inverters used"
+        assert gnd == want_gnd, f"{b}: inputs at GND {gnd}"
+        assert n.value("Z57") == "74C04" and n.value("Z5") == "74C00"

@@ -288,6 +288,28 @@ def _(ctx):
     ctx.append_doc("revisions.md", "\nA stray reference to `Z999`.\n")
 
 
+@mutation("counting-differences-three-ways", "make Rev A's C20 match Rev G's")
+def _(ctx):
+    ctx.board("reva").comps["C20"]["value"] = "330pF"
+
+
+@mutation("counting-differences-three-ways", "add a reference to Rev A")
+def _(ctx):
+    ctx.board("reva").comps["Z998"] = {"value": "74LS00", "sheet": "", "libsource": None}
+
+
+@mutation("reva-video-sync-differs", "give Rev A all six Z57 inverters")
+def _(ctx):
+    for i, o in (("5", "6"), ("9", "8"), ("11", "10"), ("13", "12")):
+        _set(ctx.board("reva"), "Z57", i, f"Net-(Z57-Pad{i})")
+        _set(ctx.board("reva"), "Z57", o, f"Net-(Z57-Pad{o})")
+
+
+@mutation("reva-video-sync-differs", "make Rev G's video sync differ from Rev D's")
+def _(ctx):
+    _set(ctx.board("revg"), "R21", "1", "GND")
+
+
 class MutCtx(runner.Ctx):
     """A Ctx whose data can be corrupted, and restored between mutations."""
 

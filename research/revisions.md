@@ -29,13 +29,20 @@ An earlier version of this document claimed "exactly two parts differ — the tw
 That was wrong twice over, and how it was wrong is worth recording, because the same trap is
 waiting for anyone comparing these boards.
 
-Three comparisons, three different answers:
+Rev A has 221 references and Rev G has 230; Rev G adds nine (`C58`, `CR9`, `CR10`, `R66`–`R69`
+and the two unconnected placeholders `C_C58`, `C_R67`) and removes none. Over the 221 both
+boards have, three comparisons give three different answers:
 
-| method | says | why it is wrong |
+| method | says | why it is not the answer |
 |---|---|---|
-| compare each part's `Value` | 2 differ | blind to a part with no value — `Z3` is a **14-pin** block on Rev A and a **16-pin** block on the others, and its `Value` is `~` on both |
-| compare each pin's net **name** | 34 differ | counts a rename as a change; `/ROM` becoming `/ROMA` is one signal split in two, not 24 pins moving |
-| compare net **membership**, names ignored | 176 refs "touched" | one extra pin on `+5V` makes the whole power net differ, dragging in everything connected to it |
+| compare each part's `Value` | **4** differ — `C20`, `C21`, `Z33`, `Z34` | blind to a part with no value: `Z3` is a **14-pin** block on Rev A and a **16-pin** block on the others, and its `Value` is `~` on both |
+| compare each pin's net **name** | **81 pins on 23 references** | counts a rename as a change; `/ROM` becoming `/ROMA` is one signal split in two, not 24 pins moving |
+| compare net **membership**, names ignored | **173 references touched** | one extra pin on `+5V` makes the whole power net differ, dragging in everything connected to it |
+
+The first row is worth dwelling on, because the claim this section exists to retract was
+"exactly two parts differ — the two ROM sockets", and **that was wrong even by its own method**.
+Comparing `Value` fields yields four references, not two: `C20` and `C21` differ as well, and
+nobody looked.
 
 So this document does not give a count. **"How many parts differ" is not a well-posed question**
 until you say what counts as a difference, and every answer above is defensible under some
@@ -66,6 +73,7 @@ This is the important half, because it is what lets the rest of the documentatio
 | 4 | `MUX` buffer tri-states on `/TEST` | **no** | yes | yes | `Z72` pin 1 |
 | 5 | Card-edge `J4` pin 39 | `+5V` | `+5V` | **`GND`** | netlist |
 | 6 | Cassette clamp `CR9`/`CR10` | absent | present | present | sheet 10 |
+| 7 | Video sync generator | **its own wiring** | common | common | netlist |
 
 ### The ROM sockets themselves do not change
 
@@ -99,6 +107,33 @@ Rev A, so that buffer keeps driving during `/TEST`; from Rev D onward it joins t
 enable spine. Visible only to a device taking over the bus, never to Z80 code.
 
 **(5)** is a real electrical difference at the Expansion Interface connector.
+
+### Rev A's video sync generator is not the later one
+
+`C20` and `C21` are the only two capacitors on the board whose values differ across the US
+revisions, and chasing that turned up a difference the rest of this document had missed.
+
+The `Video Sync` sheet carries the same eleven references on every board — `C20`, `C21`, `C26`,
+`C27`, `R20`, `R21`, `R43`, `R44`, `Z5` (74C00), `Z6` and `Z57` (both 74C04) — with the same
+values apart from the two capacitors. **Rev D, Rev E and Rev G are pin-for-pin identical here.
+Rev A is not.**
+
+| | Rev A | Rev D onward |
+|---|---|---|
+| `C20` / `C21` | 750 pF / 330 pF | **330 pF / 750 pF** |
+| `Z57` inverters in circuit | **two** of six | **all six** |
+| `Z57` unused inputs | pins 5, 9, 11, 13 tied to `GND` | none |
+| `Z5` pins 1, 2, 5, 13 | in the timing chain | on their own nets |
+| `Z6` pins 2, 3, 8, 11 | one arrangement | another |
+
+So it is not a component substitution. Four inverters that Rev A grounds and leaves unused are
+brought into service from Rev D, and the two timing networks are re-hung around them; the
+capacitor values follow the rearrangement rather than causing it.
+
+**What this changes about the picture on screen is not established here.** The connectivity
+difference is certain — it is in the netlists, and the assertion below re-derives it — but the
+sync timing that results has not been measured on either board, and no source in this folder
+discusses it. It is recorded as an open difference, not as a known one.
 
 ### Two things that are not jumpers, and one claim that was wrong
 
@@ -274,5 +309,8 @@ which also validates the netlist parser against KiCad's own XML export before te
 - `video-ram-identical-across-us-revisions`
 - `rev-g-bom-calls-z3-z71-jumpers`
 - `z21-is-the-address-decoder`
+
+- `counting-differences-three-ways`
+- `reva-video-sync-differs`
 
 If a claim below and its assertion disagree, one of them is wrong and the run says so. See [`verify/README.md`](verify/README.md) for why this exists.

@@ -20,6 +20,12 @@ trs80-audio = { workspace = true, optional = true }
 # are built on them.
 eframe = { version = "=0.32.3", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 egui = "=0.32.3"
+# Native file dialogs. `xdg-portal` rather than the default set: on Linux it talks to
+# the desktop portal over DBus instead of linking GTK, so this adds no pkg-config native
+# dependency of the kind the workspace warns about for cpal. It only ever builds with the
+# window, which is already outside `default-members`. Where no portal is running the
+# dialog returns nothing, which is why every path field stays typeable.
+rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal"] }
 
 [features]
 default = ["audio"]

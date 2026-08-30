@@ -456,12 +456,19 @@ impl App {
                 if cas.decks[deck].is_none() {
                     // There has never been a way to put a tape in from the window:
                     // Eject and Rewind sat here for something only `--tape` could load.
-                    let path = &mut self.tape_path[deck];
                     ui.add(
-                        egui::TextEdit::singleline(path)
+                        egui::TextEdit::singleline(&mut self.tape_path[deck])
                             .desired_width(150.0)
                             .hint_text("path to a .cas"),
                     );
+                    if ui.small_button("Browse…").clicked() {
+                        if let Some(p) =
+                            App::browse("Cassette image", "tape", &["cas", "cpt", "wav"])
+                        {
+                            self.tape_path[deck] = p.display().to_string();
+                        }
+                    }
+                    let path = &mut self.tape_path[deck];
                     let here = std::path::PathBuf::from(path.trim());
                     let ready = !path.trim().is_empty() && here.is_file();
                     if ui
@@ -603,6 +610,19 @@ impl App {
             roms = roms.with_alt_charset(&bytes);
         }
         Ok(roms)
+    }
+
+    /// A native Open dialog, filtered to what the machine can read.
+    ///
+    /// The typed field beside every one of these stays: with no desktop portal running
+    /// this returns `None`, which is indistinguishable from someone pressing Cancel, and
+    /// a window whose only route to a file had silently stopped working would be worse
+    /// than one you can paste a path into.
+    pub(crate) fn browse(title: &str, kind: &str, extensions: &[&str]) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .set_title(title)
+            .add_filter(kind, extensions)
+            .pick_file()
     }
 
     /// Take whatever was dropped on the window.
@@ -797,6 +817,11 @@ impl App {
                     .hint_text("path to a .dsk")
                     .desired_width(180.0),
             );
+            if ui.small_button("Browse…").clicked() {
+                if let Some(p) = App::browse("Disk image", "disk", &["dsk", "dmk", "jv1", "jv3"]) {
+                    self.disk_path[drive] = p.display().to_string();
+                }
+            }
             let typed = self.disk_path[drive].trim().to_string();
             let empty = typed.is_empty();
             let path = std::path::PathBuf::from(&typed);

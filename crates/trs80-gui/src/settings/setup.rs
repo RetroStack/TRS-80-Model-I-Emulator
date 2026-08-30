@@ -344,6 +344,14 @@ impl App {
                     .hint_text("$TRS80_DISK_DIR, then ./disks"),
             )
             .on_hover_text("searched first, the same order `--disk-dir` uses");
+            if ui.small_button("Browse…").clicked() {
+                if let Some(dir) = rfd::FileDialog::new()
+                    .set_title("Disk library")
+                    .pick_folder()
+                {
+                    self.disk_dir = dir.display().to_string();
+                }
+            }
         });
 
         ui.separator();

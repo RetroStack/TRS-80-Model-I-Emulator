@@ -113,13 +113,19 @@ node carries a 20 Hz square wave.
 
 ```
 TIMER_INTRQ  -> Z34F (7416, o.c.) -\
-                                    >- /INT, pulled up by R16/R24 (4.7k)
+                                    >- /INT  (no pull-up on this board)
 FLOPPY_INTRQ -> Z34E (7416, o.c.) -/
 
 TIMER_INTRQ  -> Z49E (74LS367 pin 12 -> 11) -> D7
 FLOPPY_INTRQ -> Z49F (74LS367 pin 14 -> 13) -> D6
                 both enabled by pin 15 (/2G) <- /37E0_READ
 ```
+
+Nothing on the Expansion Interface pulls `/INT` up. The net is `Z34.10`, `Z34.12`, `J2.21`,
+`J3.21` and `J10.15` — two open-collector outputs and three connectors, no resistor. The pull-up
+is on the main board, at the end of the line that also reaches the Z80's own `/INT` pin. `R16`
+and `R24` define the `HI1` and `HI2` rails and touch neither `/INT` nor either `INTRQ`, which
+`ei-r16-r24-are-not-int-pullups` asserts.
 
 So a read of `37E0` puts **the timer on D7 and the floppy on D6**, and nothing drives
 `D5`–`D0`, which float high. An idle read is `3F`; a pending timer interrupt reads `BF`.
@@ -181,9 +187,12 @@ enabled by `/37E8_READ` on pin 1:
 
 `D3`–`D0` have no buffer and float high.
 
-`Z49`'s remaining two sections are on the *other* enable, pin 15 (`/37E0_READ`), and both carry
-`/INTRQ` — onto `D6` and `D7` at once. One hex buffer therefore serves both the printer status
-port and the disk interrupt status port. The ROM's printer routine at `05D1` is
+`Z49`'s remaining two sections are on the *other* enable, pin 15 (`/37E0_READ`), and put the two
+interrupt sources onto `D7` and `D6`. Both of their nets are short-named `~{INTRQ}` because each
+is the `INTRQ` output of its own sheet — they are `/Timer/~{INTRQ}` and
+`/Floppy Controller/~{INTRQ}` in full, and the drawing labels them `TIMER_INTRQ` and
+`FLOPPY_INTRQ` where they meet the buffers. One hex buffer therefore serves both the printer
+status port and the disk interrupt status port. The ROM's printer routine at `05D1` is
 `LD A,(37E8) / AND F0 / CP 30`, so a ready printer must present `0011` in the top nibble — and
 the emulator's `3F` is that pattern plus the four floating bits. With nothing plugged in every
 input floats high and the port reads `FF`, so `LPRINT` hangs, which is what a real machine

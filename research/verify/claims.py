@@ -590,6 +590,50 @@ def _(ctx):
 
 
 @claim(
+    "japanese-boards-disagree-with-their-copper",
+    "netlists/README.md",
+    "Both Japanese boards' schematics disagree with their own .kicad_pcb in "
+    "exactly eleven nets, always the schematic's pin N against the copper's "
+    "pad N-1, and always on a 74LS92, 74LS93, 74LS30 or 74LS20.",
+)
+def _(ctx):
+    nlmod = __import__("netlist")
+    # net -> {reference: schematic pin}. The copper has each one pad lower.
+    want = {
+        "+5V": {"Z28": 5, "Z41": 14},
+        "/A4": {"Z41": 11},
+        "/CPU/CLK": {"Z65": 14},
+        "/Video/Video Access Multiplexer/C5": {"Z28": 8},
+        "/Video/Video Access Multiplexer/R0": {"Z7": 14},
+        "/Video/Video Access Multiplexer/R3": {"Z7": 8},
+        "/Video/Video Counter/HDRV": {"Z35": 14},
+        "/Video/Video Counter/L2": {"Z35": 8},
+        "/Video/Video Counter/L3": {"Z34": 14},
+        "/Video/Video Generator/SHIFT": {"Z6": 14},
+        "Net-(Z50-Pad10)": {"Z55": 4},
+    }
+    families = {"74LS92", "74LS93", "74LS30", "74LS20"}
+    for b in ("jap20", "jap50"):
+        n = ctx.board(b)
+        pcb = nlmod.pcb_nets(ctx.root, b)
+        if pcb is None:
+            raise ctx.Skip(f"{b} has no .kicad_pcb")
+        sch = {nt["name"]: {(r, p) for r, p, _f, _t in nt["nodes"]} for nt in n.nets}
+        assert set(sch) == set(pcb), f"{b}: the two sides no longer name the same nets"
+        got = {k: (sch[k] - pcb[k], pcb[k] - sch[k]) for k in sch if sch[k] != pcb[k]}
+        assert set(got) == set(want), (
+            f"{b}: differing nets are {sorted(got)}, expected {sorted(want)}"
+        )
+        for net, refs in want.items():
+            s_only, p_only = got[net]
+            assert s_only == {(r, str(pin)) for r, pin in refs.items()}, f"{b} {net}: {s_only}"
+            assert p_only == {(r, str(pin - 1)) for r, pin in refs.items()}, f"{b} {net}: {p_only}"
+            for r in refs:
+                v = n.comps[r]["value"]
+                assert v in families, f"{b}: {r} is a {v}, not one of {sorted(families)}"
+
+
+@claim(
     "enable-pins-are-clear-of-the-data-rows",
     "netlists/README.md",
     "No 74LS367 enable pin on RAM_ROM_Interface lands in the middle of a wire. "

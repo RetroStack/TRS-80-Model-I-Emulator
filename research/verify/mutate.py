@@ -180,6 +180,13 @@ def _(ctx):
     _rebuild(a)
 
 
+@mutation("japanese-boards-disagree-with-their-copper", "heal one of the eleven")
+def _(ctx):
+    # Move the schematic pin onto the pad the copper uses: that net then agrees,
+    # and the set of eleven is no longer eleven.
+    _set(ctx.board("jap50"), "Z6", "14", "GND")
+
+
 @mutation("enable-pins-are-clear-of-the-data-rows", "drag a data wire over an enable pin")
 def _(ctx):
     ctx.patch_sheet(

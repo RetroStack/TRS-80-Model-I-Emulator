@@ -134,6 +134,40 @@ appear unnoticed.
 The assertion reads the `.kicad_pcb` itself rather than any table here, so the drawing and the
 board cannot drift apart unnoticed.
 
+### The Japanese boards do not agree, and that is why they are out of scope
+
+Running the same comparison on `jap20` and `jap50` fails, identically on both: **eleven nets
+where the schematic and the copper put a pin in different places.** They are not excluded from
+the assertion above because they are awkward — they are excluded because they genuinely differ,
+and the difference is held by its own assertion so that it cannot grow or shift unnoticed.
+
+Every one has the same shape — the schematic's pin `N` against the copper's pad `N-1` — and all
+eight references involved are 74LS92, 74LS93, 74LS30 or 74LS20:
+
+| net | part | schematic pin → copper pad |
+|---|---|---|
+| `+5V` | `Z28` 74LS93, `Z41` 74LS30 | 5 → 4, 14 → 13 |
+| `/A4` | `Z41` 74LS30 | 11 → 10 |
+| `/CPU/CLK` | `Z65` 74LS92 | 14 → 13 |
+| `/Video/Video Access Multiplexer/C5` | `Z28` 74LS93 | 8 → 7 |
+| `/Video/Video Access Multiplexer/R0` | `Z7` 74LS93 | 14 → 13 |
+| `/Video/Video Access Multiplexer/R3` | `Z7` 74LS93 | 8 → 7 |
+| `/Video/Video Counter/HDRV` | `Z35` 74LS93 | 14 → 13 |
+| `/Video/Video Counter/L2` | `Z35` 74LS93 | 8 → 7 |
+| `/Video/Video Counter/L3` | `Z34` 74LS93 | 14 → 13 |
+| `/Video/Video Generator/SHIFT` | `Z6` 74LS92 | 14 → 13 |
+| `Net-(Z50-Pad10)` | `Z55` 74LS20 | 4 → 3 |
+
+**The schematics are right and the board files are wrong.** Two of the eleven settle it against
+the datasheets rather than against a preference: a 74LS93 takes `VCC` on pin 5, which is where
+the schematic puts `Z28`, while the copper puts it on pin 4, which is a no-connect; and a 74LS30
+takes `VCC` on pin 14, where the schematic puts `Z41`, while the copper puts it on pin 13, which
+is an input. A board built to the copper would have two dead packages, so the copper cannot be
+what the physical board carries.
+
+Nothing downstream depends on it: every claim in this folder reads the schematic netlist, and
+the emulator was never derived from these `.kicad_pcb` files.
+
 ## One caution about the rule check
 
 Where several labels sit on one net, KiCad's `multiple_net_names` reports a *pair* of them, and
@@ -176,6 +210,7 @@ which also validates the netlist parser against KiCad's own XML export before te
 - `ei-drq-unconnected`
 - `ei-j5-no-side-select`
 - `us-boards-match-their-pcb-copper`
+- `japanese-boards-disagree-with-their-copper`
 - `enable-pins-are-clear-of-the-data-rows`
 - `net-names-may-contain-slashes`
 - `no-kicad-escapes-leak-into-docs`

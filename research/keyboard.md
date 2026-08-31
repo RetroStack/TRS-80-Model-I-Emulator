@@ -21,13 +21,16 @@ of the six inverters in each are used; the other two in each package are unconne
 | row | address line | inverter | first key on the row |
 |---|---|---|---|
 | 0 | `A0` | `Z1` pin 9 → 8 | `SW1` |
-| 1 | `A1` | `Z1` pin 11 → 10 | `SW11` |
-| 2 | `A2` | `Z2` pin 5 → 6 | `SW12` |
-| 3 | `A3` | `Z2` pin 9 → 8 | `SW13` |
-| 4 | `A4` | `Z1` pin 5 → 6 | `SW14` |
-| 5 | `A5` | `Z1` pin 3 → 4 | `SW15` |
-| 6 | `A6` | `Z2` pin 3 → 4 | `SW16` |
+| 1 | `A1` | `Z1` pin 11 → 10 | `SW2` |
+| 2 | `A2` | `Z2` pin 5 → 6 | `SW3` |
+| 3 | `A3` | `Z2` pin 9 → 8 | `SW4` |
+| 4 | `A4` | `Z1` pin 5 → 6 | `SW5` |
+| 5 | `A5` | `Z1` pin 3 → 4 | `SW6` |
+| 6 | `A6` | `Z2` pin 3 → 4 | `SW7` |
 | 7 | `A7` | `Z2` pin 11 → 10 | `SW8` — **LSHIFT** |
+
+`SW1`–`SW8` are one per row, in order, which is the tidiest thing about the numbering: the
+eighth of them is LSHIFT, and that is the whole of row 7 apart from `SW9` beside it.
 
 Row 7 carrying SHIFT is what makes `3880` the shift row, and it is the reason the ROM can
 sample SHIFT separately from the key that was pressed.

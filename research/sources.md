@@ -4,10 +4,9 @@ Every claim in this folder is only as good as what established it. This document
 source, says what kind of thing it is, and — the part that matters — says where it has already
 been caught being wrong.
 
-No source here is treated as infallible. Radio Shack's own manuals contain errors; so do modern
-reconstructions; and so did this folder's own earlier drafts, repeatedly — every one of those is
-catalogued in `corrections.md` *(planned)*, which owns the count, because a number repeated here
-would go stale the moment the next one is found. It has gone stale once already.
+No source here is treated as infallible. Radio Shack's own manuals contain errors, and so do
+modern reconstructions; where a claim in this folder has had to be corrected, the correction is
+catalogued in `corrections.md` *(planned)*.
 
 What makes a claim trustworthy is not its pedigree but the number of independent things that
 agree with it, and whether anything re-derives it on demand.

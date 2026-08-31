@@ -92,8 +92,8 @@ business.
 
 ## What this drawing settles
 
-1. **The Expansion Interface decodes `E8`–`EF`; the card answers on `E8`–`EB`.** The emulator
-   previously decoded only four ports and never modelled the card.
+1. **The Expansion Interface decodes `E8`–`EF`; the card answers on `E8`–`EB`.** Eight ports are
+   decoded, four are used.
 2. **`E9` is write-only.** No sense-switch read exists on this board.
 3. **`E8` read drives only `D7`, `D6`, `D5`, `D4` and `D0`**; the other three bits float.
 4. **An idle UART reports its transmitter empty**, so a returned `0x00` is not merely

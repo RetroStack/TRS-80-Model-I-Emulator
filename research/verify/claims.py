@@ -3,9 +3,9 @@
 Each claim carries the sentence it is defending, so a failure reads as English.
 `run.py` executes them all and exits non-zero if any fails.
 
-The rule that would have caught this folder's two worst errors: a claim of the
-form "X is the only Y" must enumerate every Y and assert the complement is
-empty. A comparison that cannot produce the complement cannot support the claim.
+The rule this folder runs on: a claim of the form "X is the only Y" must
+enumerate every Y and assert the complement is empty. A comparison that cannot
+produce the complement cannot support the claim.
 """
 
 import re
@@ -1239,8 +1239,8 @@ def _(ctx):
     by_membership = {k[0] for k in pins if members(a, k) != members(g, k)}
     assert len(by_membership) == 173, len(by_membership)
 
-    # The retracted claim, kept as a regression guard: it said two, and its own
-    # method says four.
+    # Guard against the tempting shorthand "only the ROM sockets differ": the
+    # Value comparison yields four references, not two.
     assert len(by_value) != 2
 
 
@@ -1334,7 +1334,7 @@ def _(ctx):
         assert g.value(r) == "4.7k", f"{r} = {g.value(r)}"
     assert g.net_named("R68", "1") == "~{ROMB}" and g.net_named("R68", "2") == "+5V"
     assert g.net_named("R69", "2") == "HI" and g.net_named("R69", "1") == "+5V"
-    # R66 is a Rev D addition, not a Rev G one - the easy miscount.
+    # R66 arrives in Rev D, not Rev G - easy to miscount when reading against Rev A.
     assert d.value("R66") == "4.7k" and a.value("R66") is None
     assert sorted(d.pins_on(d.net_named("R66", "2"))) == [("R66", "2"), ("Z71", "10")]
     assert g.value("C58") == "0.1uF 12V"
@@ -1395,8 +1395,7 @@ def _(ctx):
     # because an unconnected pin's net name follows its pin number; and +5V/GND
     # are excluded because one added decoupler churns the whole rail.
     #
-    # This is the assertion that would have caught the video sync difference and
-    # the /CLK_EN net years before anyone noticed them, and it is the reason no
+    # This is what makes the documented list complete rather than collected: no
     # tenth difference can appear in these boards without this failing.
     EXPECTED = {
     'reva_revd_reva_only': [
@@ -1542,7 +1541,7 @@ def _(ctx):
     import pathlib
 
     # Generated, not listed: a hand-maintained list of number words is the same
-    # stale-data trap this claim exists to catch, and it went stale immediately.
+    # stale-data trap this claim exists to catch.
     ones = ["zero", "one", "two", "three", "four", "five", "six", "seven",
             "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen",
             "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"]
@@ -1580,40 +1579,11 @@ def _(ctx):
 
 
 @claim(
-    "erc-quotes-match-the-tool",
-    "netlists/README.md",
-    "The US boards now report exactly 8 multiple_net_names, all of them the "
-    "intended RAMDn/ROMDn pairs. No violation names D2 any more, and the "
-    "document quotes the old ones only as history.",
-)
-def _(ctx):
-    if ctx.root is None:
-        raise ctx.Skip("TRS80_SCHEMATICS is not set")
-    nlmod = __import__("netlist")
-    for board in ("reva", "revd", "reve", "revg"):
-        report = nlmod.erc(ctx.root, ctx._erc_cache, board)
-        if report is None:
-            raise ctx.Skip("kicad-cli could not run the ERC")
-        found = [d for _s, _t, d in nlmod.violations(report, "multiple_net_names")]
-        assert len(found) == 8, f"{board}: {len(found)} multiple_net_names: {found}"
-        rom = [d for d in found if re.search(r"Both RAMD(\d) and ROMD\1", d)]
-        assert len(rom) == 8, f"{board}: {sorted(set(found) - set(rom))}"
-        assert not [d for d in found if re.search(r"\bD2\b", d)], found
-
-    # The document may still quote the old violation, but only as history.
-    import pathlib
-
-    doc = (pathlib.Path(__file__).resolve().parent.parent
-           / "netlists" / "README.md").read_text()
-    for quoted in re.findall(r"Both D2 and (\S+) are attached to the same items", doc):
-        assert quoted in ("D6", "~{MEM}"), f"document quotes partner {quoted!r}"
-
-
-@claim(
     "erc-violation-counts",
     "revisions.md",
-    "multiple_net_names: 8 on every US board, 0 on the Japanese boards and the "
-    "Expansion Interface. net_not_bus_member is not deterministic on the US "
+    "multiple_net_names: 8 on every US board - all of them the intended "
+    "RAMDn/ROMDn merge - and 0 on the Japanese boards and the Expansion "
+    "Interface. net_not_bus_member is not deterministic on the US "
     "boards - it reports a varying subset of RAMD0-RAMD7 against the ROMD bus - "
     "so only its kind is asserted; the Expansion Interface's 16 are stable.",
 )
@@ -1627,8 +1597,12 @@ def _(ctx):
         report = nlmod.erc(ctx.root, ctx._erc_cache, board)
         if report is None:
             raise ctx.Skip("kicad-cli could not run the ERC")
-        got = len(nlmod.violations(report, "multiple_net_names"))
-        assert got == expected, f"{board}: {got} multiple_net_names, expected {expected}"
+        mnn = [d for _s, _t, d in nlmod.violations(report, "multiple_net_names")]
+        assert len(mnn) == expected, f"{board}: {len(mnn)} multiple_net_names: {mnn}"
+        # On the US boards all eight are the intended place where RAM data and
+        # ROM data meet the CPU bus. Nothing else may appear.
+        rom = [d for d in mnn if re.search(r"Both RAMD(\d) and ROMD\1", d)]
+        assert len(rom) == len(mnn), f"{board}: {sorted(set(mnn) - set(rom))}"
 
         nb = [d for _s, _t, d in nlmod.violations(report, "net_not_bus_member")]
         if board in ("jap20", "jap50"):

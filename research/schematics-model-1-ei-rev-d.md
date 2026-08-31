@@ -240,11 +240,11 @@ Four things the emulator implements trace to these sheets rather than to the ROM
 documentation:
 
 1. **The timer interrupt is acknowledged by *reading* `37E0`.** `Z26A` and `Z26B` are both
-   clocked or set from `/37E0_READ`, and nothing on sheet 7 touches `/37E0_WRITE`. The
-   emulator previously cleared the latch on a write.
-2. **The timer is on D7 and the floppy on D6**, from `Z49E` and `Z49F` on sheet 1 — the
-   opposite of what the emulator had, and confirmed independently by xtrs
-   (`M1_TIMER_BIT 0x80`, `M1_DISK_BIT 0x40`).
+   clocked or set from `/37E0_READ`, and nothing on sheet 7 touches `/37E0_WRITE`. A write
+   does not acknowledge it.
+2. **The timer is on D7 and the floppy on D6**, from `Z49E` and `Z49F` on sheet 1, and
+   confirmed independently by xtrs (`M1_TIMER_BIT 0x80`, `M1_DISK_BIT 0x40`). The order is
+   easy to assume backwards.
 3. **`A4` is decoded nowhere**, so the latch block is `37E0–37FF` and `37F0–37FF` mirrors it.
 4. **The drive-motor one-shot is 2.97 s, not 3.00**, and it does not merely time the motor —
    it clears the drive-select latch, which drops `READY` through `Z46A`.

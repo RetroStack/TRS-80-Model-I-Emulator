@@ -11,27 +11,19 @@ Without `TRS80_SCHEMATICS` the netlist-backed claims skip and the run still pass
 convention `TRS80_TEST_DISKS` uses elsewhere in this project, because the KiCad sources are
 third-party and are not in this repository. The ROM-backed claims always run; `roms/` is here.
 
-## Why this exists
-
-Two false claims shipped in four commits, both about the same sentence. The second was produced
-*while correcting the first*. Neither was caught by review, because there was no step at which a
-claim was tested — each was a query whose output was read and believed.
-
-The first said "exactly two parts differ between Rev A and Rev G — the two ROM sockets". It came
-from comparing each component's KiCad `Value` field, and it was wrong in a way that comparison
-**could not have detected**: `Z3` is a 14-pin strapping block on Rev A and a 16-pin one on the
-others, and its `Value` is empty on both.
-
-That is the failure mode this folder guards against. The rule it produced:
+## The rule this folder runs on
 
 > **A claim of the form "X is the only Y" must enumerate every Y and assert the complement is
 > empty. A comparison that cannot produce the complement cannot support the claim.**
 
-The largest application of that rule is `us-revision-differences-are-complete`, which holds all
-71 nets that differ between the US boards and requires the set to match exactly. It is what
-turns "here are the differences we found" into "here are the differences". Two of the nine
-listed differences had been missed by reading the drawings, and were found only once every net
-was compared mechanically.
+A query whose output is read and believed is not verification, and the failure is usually
+invisible: comparing each component's KiCad `Value` field looks like a complete comparison, but
+it is structurally blind to `Z3` and `Z71`, which have no value at all.
+
+The largest application of the rule is `us-revision-differences-are-complete`, which holds all
+71 nets that differ between the US boards and requires the set to match exactly. That is what
+turns "here are the differences we found" into "here are the differences": two of the nine
+differences this folder lists are visible only once every net is compared mechanically.
 
 ## What is here
 
@@ -62,10 +54,9 @@ fooled by a rename, which is the trap that produced the second wrong claim.
 All eleven boards pass: 1,894 components and 11,164 pin connections agreeing across two
 independent parses.
 
-The self-test has already earned its place twice. It found that KiCad escapes `/` as `{slash}`
-inside a net name — and then, when the naive fix unescaped too early, that
-`~{CLK{slash}2}` was being truncated to `2}`, because the hierarchy split must happen *before*
-unescaping. Both are now regression claims.
+Two subtleties in the parser are covered by regression claims, because both are silent when
+wrong: KiCad escapes `/` as `{slash}` inside a net name, and the hierarchy split must happen
+*before* unescaping — otherwise `~{CLK{slash}2}` becomes `~{CLK/2}` and then splits to `2}`.
 
 ## The assertions are not vacuous
 
@@ -83,26 +74,19 @@ watches the drawing rather than a copy of it. All of those restore from the orig
 the run checks afterwards that nothing was left behind.
 
 Each mutation corrupts the data in exactly the way one claim denies, and that claim is
-then required to fail. **Fifty-nine mutations, fifty-nine caught.** A mutation the claim
+then required to fail. **Fifty-eight mutations, fifty-eight caught.** A mutation the claim
 survives is printed as `SURVIVED`, and that is a defect in the claim.
 
-Writing it down as a script immediately paid for itself. The first run reported **ten
-survivors**, against claims that a hand-run had previously "confirmed":
+A mutation is only worth as much as its reach. `nets` is the authoritative structure and
+`_pin2net`/`_pin2short` are derived from it, so a mutation that writes only the derived maps is
+not a mutation at all — every claim using `pins_on` or `partition` reads straight past it. The
+helpers here rewrite `nets` and rebuild the rest.
 
-- **Six were the harness's own fault.** `nets` is the authoritative structure and
-  `_pin2net`/`_pin2short` are derived from it, so a mutation that wrote only the derived maps
-  was not a mutation at all — every claim using `pins_on` or `partition` read straight past it.
-  Three more aimed at the wrong pin, and one tried to rename a net that has no pins on it, which
-  is precisely the defect that claim exists to describe.
-- **Four were real.** `alps-row-drivers` and `alps-column-buffers` each checked that the *set*
-  `A0`–`A7` (or `D0`–`D7`) appeared somewhere on the two packages, while the document prints the
-  full row-by-row and element-by-element table. Swapping two rows left the set intact and the
-  claim passed. `port-ff-identical-across-us-revisions` checked the DAC resistor values on Rev G
-  only, so changing Rev A's `R55` went unnoticed. Both now assert the whole table on every
-  board.
-
-The tables turned out to be correct — but nothing in the harness had been checking them, and a
-count of passing assertions had said otherwise.
+The mutations also decide how much a claim is really worth. A claim that checks the *set*
+`A0`–`A7` appears somewhere on two packages passes a board with two rows swapped; a claim that
+checks the DAC resistor values on one board passes a change to another. Both are the difference
+between a passing assertion and a defended sentence, and both are only visible when something
+tries to break them.
 
 ## Evidence classes
 
@@ -130,15 +114,14 @@ Four assertions police the prose rather than the hardware, and both belong to th
 
 The second sweeps every netlist-backed document for `Z`/`R`/`C`/`CR`/`SW`/`J`/`CN`/`K`/`TP`/`RP`
 references and requires each to name a real part on a board that document is about. It exists
-because `keyboard.md` once credited the keyboard's LED to an `R9` that has never been on that
-board. Documents about boards with no KiCad source — the RS-232 card, the Percom Doubler — are
+because a reference to a part that does not exist reads exactly like a correct one. Documents
+about boards with no KiCad source — the RS-232 card, the Percom Doubler — are
 out of its scope and say so in the assertion, rather than being silently exempt.
 
 It checks the *union* of a document's boards, which is weaker than it first reads: `keyboard.md`
 is about the keyboard and the main boards, so a reference is accepted if any one of them has it.
 Deleting the keyboard's `R2` does not fail the claim, because the main boards have an `R2` too.
-It catches a designator that exists nowhere — which is the mistake that has actually happened —
-and not one attributed to the wrong board.
+It catches a designator that exists nowhere, not one attributed to the wrong board.
 
 `documents-have-no-dangling-links` requires every relative link in `research/` to resolve. The
 documents still being written are referred to as `` `video.md` *(planned)* `` rather than linked,

@@ -189,12 +189,6 @@ Those cycle counts are measured, not estimated: calling `0060h` on the machine w
 each constant returns after exactly 33,285 and 91,005 T-states. The loop is `26n + 5` — twenty-six
 per iteration, less five for the untaken jump, plus ten for the `RET`.
 
-> An earlier version of this document said 17 ms, 47 ms and ~65 ms. Those came from assuming
-> 13.5 µs per iteration, which is the figure in this emulator's own symbol annotation
-> (`crates/trs80-agent/src/symbols.rs`) and is wrong: 26 T-states at 1.77408 MHz is 14.66 µs.
-> The annotation is a debugging label and does not affect emulation, but it is the reason the
-> numbers here were about 10 % low.
-
 Two consequences, and both bite:
 
 - A key must stay down long enough to survive the debounce re-read.

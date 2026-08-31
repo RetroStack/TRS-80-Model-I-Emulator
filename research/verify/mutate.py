@@ -187,14 +187,6 @@ def _(ctx):
     )
 
 
-@mutation("erc-quotes-match-the-tool", "quote a partner the tool never names")
-def _(ctx):
-    p = ctx.RESEARCH / "netlists" / "README.md"
-    ctx._docs.setdefault(p, p.read_bytes())
-    p.write_text(p.read_text().replace("Both D2 and D6 are attached",
-                                       "Both D2 and D5 are attached"))
-
-
 @mutation("keyboard-adapter-mapping", "empty the adapter's pin map")
 def _(ctx):
     a = ctx.board("kbadapter")

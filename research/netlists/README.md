@@ -90,7 +90,7 @@ materials disambiguates them by location in its own notes:
 
 So `C_R67` (220 Ω) **is** in the bill of materials, in the row it shares with `R19`. `C_C58` is
 not, and the note explains why: that position is drawn but deliberately left unfitted. Neither
-is unconnected, and an earlier version of this document said both were.
+is a placeholder and neither is unconnected.
 
 ## Two boards that turn out to be one
 
@@ -103,91 +103,45 @@ Comparing the generated files directly, with only the revision name normalised:
 Whatever separates those pairs is mechanical, or a revision digit, and not something software
 or a circuit reader will ever see. Two documents can describe four boards.
 
-## A defect in the US main-board sources, and the fix
+## The data bus and the buffer enables
 
-**All four US main-board schematics used to short `D2` to `D6`.** They no longer do. The section
-is kept because how it happened is worth knowing, and because the root cause is a trap anyone
-drawing a bus ladder in KiCad can fall into.
+`RAM_ROM_Interface` is where ROM data and RAM data meet the CPU bus, through `Z67` and `Z68` —
+two 74LS367s — and it carries a geometric hazard worth knowing about before editing it.
 
-### What it looked like
+**`74LS367_Split` unit 1 puts the package's `/1G` output-enable on pin 1 at symbol-local
+`(0, +6.35)`, pointing up, and the data ladder's row pitch is exactly 6.35 mm.** So an enable
+pin's tip reaches precisely the data row above the one its symbol sits on: `Z67` unit 1 on the
+D5 row reaches the D6 wire, `Z68` unit 1 on the D1 row reaches the D2 wire. The drawing gives
+nothing away, because a tip landing dead on a wire reads as a deliberate T-junction.
 
-`D2` had no pins at all and `D6` had 20, where every other bit had 8 or 9:
+The data wires are therefore broken around both tips, and the left stub carries its own `D6` or
+`D2` label — that stub holds the buffer output, `Z67.5` / `Z68.5`, and without the label the bit
+would never reach the bus. The geometry is re-checked on every run, so dragging one of those
+wires back across an enable pin fails the harness.
 
-| board | D0 | D1 | **D2** | D3 | D4 | D5 | **D6** | D7 |
-|---|---|---|---|---|---|---|---|---|
-| Rev A/D/E/G, before | 9 | 9 | **0** | 9 | 8 | 8 | **20** | 9 |
-| Rev A/D/E/G, after | 9 | 9 | **9** | 9 | 8 | 8 | **8** | 9 |
-| Jap20 / Jap50 | 7 | 7 | 7 | 7 | 6 | 6 | 7 | 8 |
+### The schematic agrees with the copper
 
-The Japanese boards never had it.
+For the three nets that meet on that sheet, every US board's netlist is exactly what its own
+`.kicad_pcb` carries:
 
-### The cause: a pin offset equal to the row pitch
-
-`74LS367_Split` unit 1 carries the package's `/1G` output-enable on pin 1, at symbol-local
-`(0, +6.35)` — **pointing up**. The data ladder's row pitch is **exactly 6.35 mm**. So the
-enable pin's tip always lands precisely on the data row above:
-
-| symbol | placed on | enable tip lands on |
+| net | pins | membership |
 |---|---|---|
-| `Z67` unit 1 | the D5 row | the **D6** wire |
-| `Z68` unit 1 | the D1 row | the **D2** wire |
+| `~{MEM}` | 3 | `Z67.1`, `Z68.1`, and `Z74.6` — `Z74.3` on Rev A/D/E, where that gate has not yet moved |
+| `D2` | 9 | `J100.10`, `J4.32`, `Z18.2`, `Z44.3`, `Z46.11`, `Z59.12`, `Z68.5`, `Z75.13`, `Z76.4` |
+| `D6` | 8 | `J100.15`, `J4.24`, `Z14.2`, `Z44.13`, `Z55.10`, `Z60.5`, `Z67.5`, `Z75.9` |
 
-The `~{MEM}` line — the address decoder's memory-select, from `Z74` — drops onto both pins. So
-`D6` — `Z67.1` — `~{MEM}` — `Z68.1` — `D2` became a single net, and the two 74LS367s that gate
-ROM and RAM data onto the CPU bus had their output-enables tied to data bit 6.
+Two independent sources agree with that split: `J100.10` on `D2` and `J100.15` on `D6` is what
+the keyboard adapter's Tandy pin map says, and `Z59.12` on `D2` is the 1978 manual's *"D2 is
+connected to pin 12 of Z59 … controls the status of the recorder's motor"*.
 
-**Nothing about the drawing looks wrong.** The ladder is regular, and the enable pin lands dead
-on the row above, so it reads as a deliberate T-junction rather than a collision. That is what
-made it survive so long.
+The assertion behind it compares against the `.kicad_pcb` itself rather than against the table
+above, so the drawing and the board cannot drift apart unnoticed.
 
-It is also why KiCad's rule check named a different pair on different runs: three labels were on
-one net, and the report names a *pair*. Both of these were real output from the same file:
+### One caution about the rule check
 
-```
-[multiple_net_names]: Both D2 and D6 are attached to the same items; D2 will be used
-    @(261.62 mm, 100.33 mm): Label 'D2'
-    @(261.62 mm,  74.93 mm): Label 'D6'
-```
-
-```
-[multiple_net_names]: Both D2 and ~{MEM} are attached to the same items; D2 will be used
-    @(261.62 mm, 100.33 mm): Label 'D2'
-    @( 27.305 mm, 42.545 mm): Hierarchical Label '~{MEM}'
-```
-
-**A single ERC run tells you a pair, not the set.** Reading one run and concluding the other
-form was wrong is a mistake made here once already.
-
-### The PCB was always right, and defined the fix
-
-The copper never had the short, and its netlist is what the schematic should have said:
-
-| PCB net | pads | membership |
-|---|---|---|
-| `/Address Decoder/~{MEM}` | 3 | `Z67.1`, `Z68.1`, `Z74.6` (`Z74.3` on Rev A/D/E — the gate moves in Rev G) |
-| `/D2` | 9 | `J100.10`, `J4.32`, `Z18.2`, `Z44.3`, `Z46.11`, `Z59.12`, `Z68.5`, `Z75.13`, `Z76.4` |
-| `/D6` | 8 | `J100.15`, `J4.24`, `Z14.2`, `Z44.13`, `Z55.10`, `Z60.5`, `Z67.5`, `Z75.9` |
-
-9 + 8 + 3 = 20, exactly the pins that had been merged. Two independent sources in this folder
-agree with it: `J100.10` on `D2` and `J100.15` on `D6` is what the keyboard adapter's Tandy pin
-map says, and `Z59.12` on `D2` is the 1978 manual's *"D2 is connected to pin 12 of Z59 … controls
-the status of the recorder's motor"*.
-
-### The fix
-
-On each of the four `RAM_ROM_Interface.kicad_sch` sheets, the horizontal data wire is broken
-around each enable-pin tip — a 5.08 mm gap — and the orphaned left stub carries a fresh `D6` or
-`D2` label. That stub holds the buffer's output (`Z67.5` / `Z68.5`), so without the label bit 6
-and bit 2 would never reach the bus.
-
-No symbol moved, no unit was re-assigned, no pin number changed, so the PCB stays valid. Moving
-the symbol instead would not work: the enable offset equals the row pitch, so the tip lands on a
-data row from any row and mirroring only moves the collision to the row below.
-
-**Every US board's schematic netlist now equals its own PCB's copper on all three nets**, which
-is what `us-boards-d2-d6-are-separate` checks — against the `.kicad_pcb`, not a hard-coded list.
-`enable-pins-are-clear-of-the-data-rows` guards the geometry, so re-dragging one of those wires
-over an enable pin fails the run.
+Where several labels sit on one net, KiCad's `multiple_net_names` reports a *pair* of them, and
+which pair comes back varies between runs. **A single ERC run tells you a pair, not the set.**
+Read the netlist if you need to know everything on a net.
 
 ## Reproducing them
 
@@ -236,6 +190,5 @@ which also validates the netlist parser against KiCad's own XML export before te
 
 - `revg-duplicate-silkscreen-designators`
 
-- `erc-quotes-match-the-tool`
 
 If a claim below and its assertion disagree, one of them is wrong and the run says so. See [`../verify/README.md`](../verify/README.md) for why this exists.

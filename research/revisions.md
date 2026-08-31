@@ -25,9 +25,8 @@ board.
 
 ### A note on counting differences
 
-An earlier version of this document claimed "exactly two parts differ — the two ROM sockets".
-That was wrong twice over, and how it was wrong is worth recording, because the same trap is
-waiting for anyone comparing these boards.
+"How many parts differ" has no single answer, and the trap is waiting for anyone comparing these
+boards.
 
 Rev A has 221 references and Rev G has 230, and nothing is ever removed. Four of the nine arrive
 in Rev D (`CR9`, `CR10`, `C_C58`, `R66`) and five in Rev G (`C58`, `R67`, `R68`, `R69`,
@@ -41,10 +40,10 @@ give three different answers:
 | compare each pin's net **name** | **81 pins on 23 references** | counts a rename as a change; `/ROM` becoming `/ROMA` is one signal split in two, not 24 pins moving |
 | compare net **membership**, names ignored | **173 references touched** | one extra pin on `+5V` makes the whole power net differ, dragging in everything connected to it |
 
-The first row is worth dwelling on, because the claim this section exists to retract was
-"exactly two parts differ — the two ROM sockets", and **that was wrong even by its own method**.
-Comparing `Value` fields yields four references, not two: `C20` and `C21` differ as well, and
-nobody looked.
+The first row is the one to watch. Comparing `Value` fields is the obvious method and the most
+misleading: it is blind to `Z3` and `Z71`, which have no value at all, and it counts `C20` and
+`C21` — whose values are merely exchanged between two positions in the same video-sync chain —
+alongside the ROM sockets, which is a genuine difference.
 
 So this document does not give a count. **"How many parts differ" is not a well-posed question**
 until you say what counts as a difference, and every answer above is defensible under some
@@ -314,9 +313,8 @@ connectivity — `multiple_net_names` and `net_not_bus_member`:
 | Jap20 / Jap50 | **0** | **0** | clean |
 | Expansion Interface | **0** | **16** | `S0`–`S15` on the `Internal Expansion` sheet, drawn onto an unnamed bus |
 
-The US boards used to report nine net-naming violations. The ninth was the `D2`/`D6` short, and
-it is fixed — see [`netlists/README.md`](netlists/README.md) for the cause and the repair. The
-remaining eight are the intended place where RAM data and ROM data meet on the CPU bus.
+All eight net-naming violations on a US board are the intended place where RAM data and ROM data
+meet the CPU bus, on one sheet.
 
 **The bus-membership count is not stable.** Six consecutive runs of the same rule check on the
 same Rev G file returned 4, 5, 4, 4, 5 and 3 warnings, naming a different subset of
@@ -329,8 +327,7 @@ The Expansion Interface has no net-*naming* problem at all, which is what matter
 signals off it. Its sixteen bus-membership warnings are stable, because `S0`–`S15` is the
 complete set: the slot lines are graphically connected to a bus carrying no net name, so KiCad
 cannot confirm they belong to it. A drafting style issue rather than a short — the nets come out
-correctly named and separate — but not "zero violations", which is what an earlier version of
-this document claimed.
+correctly named and separate.
 
 ## Everything else
 

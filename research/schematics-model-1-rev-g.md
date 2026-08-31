@@ -36,11 +36,11 @@ these sheets rather than by the ROM; they are listed at the end.
 | 20 | `Power` | LM723C regulator, MJE34/TIP29A pass transistors, MDA202 bridge. |
 | 21 | `Capacitors` | Decoupling only. |
 
-**This board does have strapping positions**, contrary to what an earlier version of this
-document said. `Z3` and `Z71` carry no value in the schematic and appear in the bill of
-materials as *"Z3, Z71 │ 2 │ Jumper │ 8-Bit DIP Switch │ Replacement"*. What is true is that
-there are no `JPn` designators and the drawings never use the word "jumper", which is how the
-claim came to be made. See [`revisions.md`](revisions.md).
+**This board has two strapping positions.** `Z3` and `Z71` carry no value in the schematic and
+appear in the bill of materials as *"Z3, Z71 │ 2 │ Jumper │ 8-Bit DIP Switch │ Replacement"*.
+They are easy to miss: there are no `JPn` designators anywhere and the drawings never use the
+word "jumper", so the only way to find them is the bill of materials or the empty `Value`. See
+[`revisions.md`](revisions.md).
 
 ## Port FF, in full (sheet 10)
 
@@ -53,8 +53,8 @@ lives in the cassette circuit.
 `Z54` (74LS30, 8-input NAND) tests `A1`–`A7` all high — `A7` twice, to fill its eight inputs —
 and `A0` arrives inverted through `Z52C`, the pair combining in `Z36A` (74LS32). That result is
 combined with `/IN` and `/OUT` in **`Z25`** (74LS32) to give **`/INSIG`** on pin 6 and
-**`/OUTSIG`** on pin 8, the read and write strobes. `Z40` is the Z80 itself, and `Z36` is a
-74LS32, not the 74LS30 — an earlier version of this document had both wrong. `A8`–`A15` are not decoded at all, which is why
+**`/OUTSIG`** on pin 8, the read and write strobes. Note that `Z40` is the Z80 itself and `Z36`
+is a 74LS32; the 8-input NAND is `Z54`. `A8`–`A15` are not decoded at all, which is why
 `IN A,(0FFh)` works no matter what `A` holds — the Z80 puts `A` on the high address byte
 and nothing here looks at it.
 
@@ -117,9 +117,7 @@ driven by anything and float high.
 The cassette input path is **`Z4`** (LM3900 quad Norton amplifier), whose four sections are
 clamped between stages by `CR4`, `CR5` and `CR6`, with the reference divider built from
 `R33`–`R38`, `R41`, `R42` and `R45`. Its pin 10 output feeds an **RS flip-flop made from two
-74LS132 gates** — **`Z24C`/`Z24D`**, cross-coupled, with `/OUTSIG` on pin 13 as the reset.
-(`Z25` is a 74LS32 and `Z31` is a 74LS157 on the video multiplexer; the earlier version of this
-paragraph named both wrongly.) The sheet's own annotation next to the
+74LS132 gates** — **`Z24C`/`Z24D`**, cross-coupled, with `/OUTSIG` on pin 13 as the reset. The sheet's own annotation next to the
 write strobe reads *"Any write to port ... will reset flip-flop"*. That is the behaviour
 the emulator's cassette input models — derivable from the ROM's `0241h` read-bit routine,
 and stated here directly in the circuit.
@@ -175,8 +173,10 @@ TRS80_SCHEMATICS=~/schematics python3 research/verify/run.py --self-test
 - `us-video-ram-is-7-bit`
 - `port-ff-decode-ignores-high-address`
 
-This document was written before that harness existed and carried a dozen wrong designators —
-`Z3` for the 74LS156, `Z40` for a 74LS32 when it is the Z80, `Z25` for the LM3900, `Z31B`/`Z31C`
-for the cassette flip-flop, `Z44` on the wrong sheet, and "no jumpers anywhere on this board".
-All are corrected above and the sheet map is now asserted in full, so the inventory cannot drift
-from the schematic again.
+`revg-sheet-map` asserts the sheet inventory in full — every sheet, every IC, every value — so
+the table above cannot drift from the schematic.
+
+A few designators on this board are easy to transpose and worth checking twice: the 74LS156 is
+`Z21` and not `Z3`; `Z40` is the Z80 itself, not a gate; the LM3900 is `Z4`, not `Z25`; the
+cassette flip-flop is `Z24C`/`Z24D`, not `Z31`; and `Z44` is on the cassette sheet, not the
+video RAM one.

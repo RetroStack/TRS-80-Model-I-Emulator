@@ -77,8 +77,11 @@ twice. Three methods, three answers, all defensible and all misleading:
   `/ROMA` and `/ROMB`, this reports both ROM sockets as changed, when in fact 23 of their 24
   pins are wired identically and the change is in the decode that feeds them.
 - **Compare net *membership*, ignoring names.** One extra pin on `+5V` makes the entire power
-  net differ, which drags in every component connected to it — 176 references on a board with
-  230.
+  net differ, which drags in every component connected to it — most of the board. The three
+  counts, and what each is blind to, are in
+  [`revisions.md`](revisions.md#a-note-on-counting-differences), where
+  `counting-differences-three-ways` asserts them; they are not restated here, because a number
+  kept in two places is a number that will disagree with itself.
 
 The rule this leaves: **never claim "X is the only difference" from a comparison that could not
 have found the others**, and prefer describing what changed to counting it. A count needs a

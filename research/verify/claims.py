@@ -32,13 +32,22 @@ def _(ctx):
     }, "component values differ"
 
 
-@claim("jap20-eq-jap50", "revisions.md", "Jap20 and Jap50 are electrically identical.")
+@claim("jap20-eq-jap50", "revisions.md",
+       "Jap20 and Jap50 are electrically identical, and both carry 253 "
+       "components, 410 nets and 1543 pin connections.")
 def _(ctx):
     a, b = ctx.board("jap20"), ctx.board("jap50")
     assert a.partition() == b.partition(), "net partitions differ"
     assert {r: c["value"] for r, c in a.comps.items()} == {
         r: c["value"] for r, c in b.comps.items()
     }, "component values differ"
+    # The three figures revisions.md prints. They were prose until a count in a
+    # second document was found disagreeing with the asserted one.
+    for n, name in ((a, "jap20"), (b, "jap50")):
+        assert len(n.comps) == 253, f"{name}: {len(n.comps)} components"
+        assert len(n.nets) == 410, f"{name}: {len(n.nets)} nets"
+        conns = sum(len(nt["nodes"]) for nt in n.nets)
+        assert conns == 1543, f"{name}: {conns} pin connections"
 
 
 @claim(

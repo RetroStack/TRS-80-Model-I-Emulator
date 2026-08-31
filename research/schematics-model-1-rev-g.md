@@ -20,7 +20,7 @@ these sheets rather than by the ROM; they are listed at the end.
 | 4 | `CPUGating` | Address and data buffering onto the internal buses — **six** 74LS367 hex three-state buffers (`Z22`, `Z38`, `Z39`, `Z55`, `Z75`, `Z76`). |
 | 5 | `AddressDecoder` | A **74LS156** dual 2-to-4 decoder — **`Z21`**, not `Z3` — plus `Z36` (74LS32), producing `/ROMA`, `/ROMB`, `/RAM`, `/KYBD`, `/VID`. `Z3` is the strapping block that wires the decoder's open-collector outputs to those names. |
 | 6 | `RAM` | Eight 4116 16Kx1 DRAMs (`Z13`–`Z20`), address multiplexers `Z35`/`Z51` (74LS157), the `Z71` strapping block, and `Z67`/`Z68` (74LS367). `/RAS` and `/CAS`. |
-| 7 | `RAM_ROM_Interface` | Where `RAMD0-7` and `ROMD0-7` meet the CPU data bus. **No components sit on this sheet** — the buffers `Z67`/`Z68` are drawn on `RAM`. This is also the sheet carrying the `D2`/`D6` defect. |
+| 7 | `RAM_ROM_Interface` | Where `RAMD0-7` and `ROMD0-7` meet the CPU data bus. **No components sit on this sheet** — the buffers `Z67`/`Z68` are drawn on `RAM`. |
 | 8 | `ROM` | `Z33` and `Z34`, selected by `/ROMA` and `/ROMB`. The symbols are `2364_20L` and `2332_20L_21L` — an 8K and a 4K mask ROM, differing in chip-select polarity. |
 | 9 | `Keyboard` | Connector `J100` and `/KYBD`. The matrix itself is off-board. |
 | 10 | `Cassette` | **"Cassette Interface with Video Mode Select"** — the whole of port `FF`. See below. |

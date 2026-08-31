@@ -58,9 +58,11 @@ both `Z26A`'s set and `Z26B`'s clock.
 Every board's full connectivity is transcribed in [`netlists/`](netlists/), with the
 verification that was done on it.
 
-A caution that came out of doing this: **all four US main-board sources short `D2` to `D6`**,
-which their own PCBs, the 1978 manual, the ROM and the keyboard adapter all contradict. A
-machine-readable source is not an infallible one; it is one whose errors can be found.
+A caution that came out of doing this: **a machine-readable source is not an infallible one; it
+is one whose errors can be found.** A reconstruction is a redrawing, and a redrawing can differ
+from the board it was taken from. So every US main board's netlist is checked against that
+board's own `.kicad_pcb` copper — not a second opinion about the drawing but the artefact the
+drawing was routed into — net for net, names and pads alike.
 
 ### Comparing two boards is harder than it looks
 

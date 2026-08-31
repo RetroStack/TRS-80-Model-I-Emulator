@@ -42,8 +42,8 @@ does not — KiCad omits the name on multi-unit symbols, which is most of the 74
 ## Two things these files are not
 
 **They are not the boards.** They are RetroStack's reconstructions of the boards, and a
-reconstruction can contain a drafting error that the physical board does not. One such error
-is documented below and it is a large one.
+reconstruction can contain a drafting error that the physical board does not. That is why every
+US board's netlist is checked against that board's own copper, below.
 
 **They are not a substitute for the drawings.** A netlist has no geometry, so it cannot tell
 you that two gates sit side by side, or that a note in the corner says
@@ -110,34 +110,31 @@ two 74LS367s — and it carries a geometric hazard worth knowing about before ed
 
 **`74LS367_Split` unit 1 puts the package's `/1G` output-enable on pin 1 at symbol-local
 `(0, +6.35)`, pointing up, and the data ladder's row pitch is exactly 6.35 mm.** So an enable
-pin's tip reaches precisely the data row above the one its symbol sits on: `Z67` unit 1 on the
-D5 row reaches the D6 wire, `Z68` unit 1 on the D1 row reaches the D2 wire. The drawing gives
+pin's tip reaches precisely the data row above the one its symbol sits on. The drawing gives
 nothing away, because a tip landing dead on a wire reads as a deliberate T-junction.
 
-The data wires are therefore broken around both tips, and the left stub carries its own `D6` or
-`D2` label — that stub holds the buffer output, `Z67.5` / `Z68.5`, and without the label the bit
-would never reach the bus. The geometry is re-checked on every run, so dragging one of those
-wires back across an enable pin fails the harness.
+The data wires are therefore broken around both tips, and the left stub carries its own label —
+that stub holds the buffer output, `Z67.5` / `Z68.5`, and without the label the bit would never
+reach the bus. The geometry is re-checked on every run, so dragging one of those wires across an
+enable pin fails the harness.
 
-### The schematic agrees with the copper
+## The schematic agrees with the copper
 
-For the three nets that meet on that sheet, every US board's netlist is exactly what its own
-`.kicad_pcb` carries:
+A `.kicad_pcb` is a second, independent artefact: it was routed from the schematic and then
+carries its own copper. So each of the four US main boards is compared against its own board
+file **net for net** — the same net names on both sides, and the same pads on each net. There
+are no exceptions on Rev D, Rev E or Rev G.
 
-| net | pins | membership |
-|---|---|---|
-| `~{MEM}` | 3 | `Z67.1`, `Z68.1`, and `Z74.6` — `Z74.3` on Rev A/D/E, where that gate has not yet moved |
-| `D2` | 9 | `J100.10`, `J4.32`, `Z18.2`, `Z44.3`, `Z46.11`, `Z59.12`, `Z68.5`, `Z75.13`, `Z76.4` |
-| `D6` | 8 | `J100.15`, `J4.24`, `Z14.2`, `Z44.13`, `Z55.10`, `Z60.5`, `Z67.5`, `Z75.9` |
+Rev A has exactly one, and the assertion names it rather than matching a pattern: `Z3` pin 14 is
+a drilled pad on a strapping position that the copper gives no net at all, so the schematic's
+`unconnected-(Z3-Pad14)` has nothing to match. Every other unconnected pin does appear in the
+copper under the same name, so the exemption is one pad and not a class, and a second one cannot
+appear unnoticed.
 
-Two independent sources agree with that split: `J100.10` on `D2` and `J100.15` on `D6` is what
-the keyboard adapter's Tandy pin map says, and `Z59.12` on `D2` is the 1978 manual's *"D2 is
-connected to pin 12 of Z59 … controls the status of the recorder's motor"*.
+The assertion reads the `.kicad_pcb` itself rather than any table here, so the drawing and the
+board cannot drift apart unnoticed.
 
-The assertion behind it compares against the `.kicad_pcb` itself rather than against the table
-above, so the drawing and the board cannot drift apart unnoticed.
-
-### One caution about the rule check
+## One caution about the rule check
 
 Where several labels sit on one net, KiCad's `multiple_net_names` reports a *pair* of them, and
 which pair comes back varies between runs. **A single ERC run tells you a pair, not the set.**

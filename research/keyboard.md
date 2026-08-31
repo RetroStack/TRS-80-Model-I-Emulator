@@ -203,21 +203,21 @@ pressing both on the same scan is a race; SHIFT has to lead.
 ## Two incompatible keyboard interfaces
 
 The Tandy and TEC (Japanese) machines use the same 20-pin connector and **the same pinout for
-power and address**, but different pinouts for everything else. A keyboard from one will not
-work on the other.
+power, address and `D0`**. `/KYBD` moves from pin 14 to pin 10 and the other seven data bits
+are reshuffled, so a keyboard from one will not work on the other.
 
 | signal | Tandy | TEC | | signal | Tandy | TEC |
 |---|---|---|---|---|---|---|
-| `+5V` | 1 | 1 | | `D2` | **10** | **13** |
-| `A4` | 2 | 2 | | `D3` | **13** | **14** |
-| `A5` | 3 | 3 | | `D4` | **18** | **15** |
-| `A1` | 4 | 4 | | `D5` | **12** | **16** |
-| `A0` | 5 | 5 | | `D6` | **15** | **17** |
-| `A2` | 6 | 6 | | `D7` | **17** | **18** |
-| `A6` | 7 | 7 | | `GND` | 19 | 19 |
-| `A7` | 8 | 8 | | *(n/c)* | 20 | — |
-| `A3` | 9 | 9 | | | | |
-| **`/KYBD`** | **14** | **10** | | | | |
+| `+5V` | 1 | 1 | | `D0` | 11 | 11 |
+| `A4` | 2 | 2 | | `D1` | **16** | **12** |
+| `A5` | 3 | 3 | | `D2` | **10** | **13** |
+| `A1` | 4 | 4 | | `D3` | **13** | **14** |
+| `A0` | 5 | 5 | | `D4` | **18** | **15** |
+| `A2` | 6 | 6 | | `D5` | **12** | **16** |
+| `A6` | 7 | 7 | | `D6` | **15** | **17** |
+| `A7` | 8 | 8 | | `D7` | **17** | **18** |
+| `A3` | 9 | 9 | | `GND` | 19 | 19 |
+| **`/KYBD`** | **14** | **10** | | *(n/c)* | 20 | — |
 
 The TEC layout is the tidier one: `D0`–`D7` in order on pins 11–18, with `/KYBD` on 10. Tandy
 scatters the data bits and puts `/KYBD` on 14 — so plugging a Tandy keyboard into a TEC machine
@@ -245,7 +245,7 @@ ROM/RAM data bus: it also carries the outputs of `Z42` (2364 ROM), `Z43` (2332 R
 3. **`3800` reads zero and `38FF` reads everything**, as a consequence of the above.
 4. **The two shift keys are one switch**, on `D0`.
 5. **Tandy and TEC keyboards are not interchangeable**, and the difference is `/KYBD` moving
-   from pin 14 to pin 10 plus a reshuffle of the data pins.
+   from pin 14 to pin 10 plus a reshuffle of every data bit except `D0`.
 
 Full connectivity: [`netlists/alps.md`](netlists/alps.md) and
 [`netlists/kbadapter.md`](netlists/kbadapter.md).

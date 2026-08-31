@@ -125,7 +125,7 @@ and stated here directly in the circuit.
 ### The motor
 
 `CASSREMOTE` drives `Z41A` (75452 dual peripheral driver) which pulls relay `K1`, with
-`CR4` as the flyback diode. The relay contacts are the `REM` pins of the 5-pin DIN
+`CR3` as the flyback diode. The relay contacts are the `REM` pins of the 5-pin DIN
 socket `J3`.
 
 ## The character generator (sheet 16)

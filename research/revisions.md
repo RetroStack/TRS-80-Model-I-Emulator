@@ -341,9 +341,9 @@ correctly named and separate.
 
 ### The keyboard interface is incompatible
 
-The Tandy and TEC keyboards use the same 20-pin connector with the same power and address
-pinout, and different pinouts for everything else. `/KYBD` moves from **pin 14** to **pin 10**,
-and the data bits are reshuffled. A keyboard from one machine will not work on the other —
+The Tandy and TEC keyboards use the same 20-pin connector with the same pinout for power,
+address and `D0`. `/KYBD` moves from **pin 14** to **pin 10**, and the other seven data bits
+are reshuffled. A keyboard from one machine will not work on the other —
 RetroStack's keyboard adapter exists precisely to bridge them. The full mapping is in
 [`keyboard.md`](keyboard.md).
 

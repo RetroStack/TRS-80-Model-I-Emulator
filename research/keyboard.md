@@ -114,6 +114,93 @@ Schmitt trigger. The complete parts list is ten references and nothing else:
 Debouncing is the ROM's job, and how it does it is the reason emulated typing drops
 characters.
 
+## The keys as they sit on the machine
+
+`[measured]` Read off a Model I with the 16K Level II badge, and reconciled against the netlist
+below. Shifted legends are printed above the unshifted ones on the key cap; here they follow it.
+
+```
+    1!  2"  3#  4$  5%  6&  7'  8(  9)  Ø   :*  -=  BREAK
+
+    ↑   Q   W   E   R   T   Y   U   I   O   P   @   ←   →           7   8   9
+
+    ↓   A   S   D   F   G   H   J   K   L   ;+  ENTER   CLEAR       4   5   6
+
+    SHIFT   Z   X   C   V   B   N   M   ,<  .>  /?    SHIFT         1   2   3
+
+                    [_________ SPACE _________]                     Ø   .   ENTER
+```
+
+**53 keys on the main block and 12 on the keypad**, which is exactly `SW1`–`SW53` and
+`SW54`–`SW65`. Counting the picture is an independent check on the netlist, and it agrees.
+
+### Two characters on one key
+
+Sixteen keys carry a second legend. Every one of them is on row 4 or row 5, and the pairing is
+the same arithmetic in each case: **shift toggles bit 4 of the code**.
+
+| key | shifted | | key | shifted | | key | shifted |
+|---|---|---|---|---|---|---|---|
+| `1` | `!` | | `7` | `'` | | `:` | `*` |
+| `2` | `"` | | `8` | `(` | | `;` | `+` |
+| `3` | `#` | | `9` | `)` | | `,` | `<` |
+| `4` | `$` | | `Ø` | **space** | | `-` | `=` |
+| `5` | `%` | | | | | `.` | `>` |
+| `6` | `&` | | | | | `/` | `?` |
+
+**The zero key is the one with no shifted legend printed on it, and it is not inert.** `0` is
+`30h`, so shifted it is `20h` — a space. `[measured]` at the `READY` prompt: `SHIFT`+`Ø` advances
+the cursor by one, `SHIFT`+`1` prints `!`.
+
+The letters carry no second legend because shift does nothing to them: the ROM's row 0–3
+arithmetic has no shift term at all, which is the whole reason a stock Model I is upper-case
+only.
+
+The four arrows do have shifted codes, from the table at `0050h` rather than from arithmetic:
+`SHIFT`+`↑` gives `1Bh` (escape), `SHIFT`+`←` gives `18h`, `SHIFT`+`→` gives `19h`, and
+`SHIFT`+`↓` gives `00h`. `ENTER`, `CLEAR`, `BREAK` and `SPACE` return the same code either way.
+
+### Where each key sits in the matrix
+
+Read at `3800 + 2^row`. Every cell was derived from the ALPS netlist by following each switch to
+its row driver and its column buffer, not read off a key-cap drawing:
+
+| row | address | `D0` | `D1` | `D2` | `D3` | `D4` | `D5` | `D6` | `D7` |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | `3801` | `@` | `A` | `B` | `C` | `D` | `E` | `F` | `G` |
+| 1 | `3802` | `H` | `I` | `J` | `K` | `L` | `M` | `N` | `O` |
+| 2 | `3804` | `P` | `Q` | `R` | `S` | `T` | `U` | `V` | `W` |
+| 3 | `3808` | `X` | `Y` | `Z` | — | — | — | — | — |
+| 4 | `3810` | `Ø` | `1` | `2` | `3` | `4` | `5` | `6` | `7` |
+| 5 | `3820` | `8` | `9` | `:` | `;` | `,` | `-` | `.` | `/` |
+| 6 | `3840` | ENTER | CLEAR | BREAK | `↑` | `↓` | `←` | `→` | SPACE |
+| 7 | `3880` | SHIFT | — | — | — | — | — | — | — |
+
+**Row 3 stops after three keys.** The arithmetic would put `[`, `\`, `]`, `^` and `_` on bits
+3–7, and the keyboard simply has no switches there — which is why row 3's net carries three
+switches when rows 0, 1 and 2 carry eight. It is also why `3808` can only ever return `1`, `2`
+or `4`.
+
+The same grid by switch number, which is how the netlist names them:
+
+| row | `D0` | `D1` | `D2` | `D3` | `D4` | `D5` | `D6` | `D7` |
+|---|---|---|---|---|---|---|---|---|
+| 0 | `SW1` | `SW10` | `SW17` | `SW24` | `SW30` | `SW36` | `SW42` | `SW48` |
+| 1 | `SW2` | `SW11` | `SW18` | `SW25` | `SW31` | `SW37` | `SW43` | `SW49` |
+| 2 | `SW3` | `SW12` | `SW19` | `SW26` | `SW32` | `SW38` | `SW44` | `SW50` |
+| 3 | `SW4` | `SW13` | `SW20` | — | — | — | — | — |
+| 4 | `SW5` | `SW14` | `SW21` | `SW27` | `SW33` | `SW39` | `SW45` | `SW51` |
+| 5 | `SW6` | `SW15` | `SW22` | `SW28` | `SW34` | `SW40` | `SW46` | `SW52` |
+| 6 | `SW7` | `SW16` | `SW23` | `SW29` | `SW35` | `SW41` | `SW47` | `SW53` |
+| 7 | `SW8`, `SW9` | — | — | — | — | — | — | — |
+
+**The numbering runs down the columns, not along the rows.** `SW1`–`SW8` are bit 0 of rows 0 to
+7, `SW9` is the second SHIFT beside `SW8`, then `SW10`–`SW16` are bit 1 of rows 0 to 6, and so on
+to `SW48`–`SW53` for bit 7. Bit 0's column is nine long because both SHIFT keys are on it; bits
+1 and 2 are seven, since row 7 holds nothing else; and bits 3 to 7 are six, because row 3 stops
+at `Z`. So the numbering follows the matrix and ignores the case entirely: `SW29`, `SW35`, `SW41`
+and `SW47` are the four arrows, which sit in three different places on the machine.
+
 ## Both shift keys are one switch
 
 `SW8` (LSHIFT) and `SW9` (RSHIFT) are wired **in parallel** — both span the same two nets. They

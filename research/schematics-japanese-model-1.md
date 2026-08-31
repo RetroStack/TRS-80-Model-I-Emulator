@@ -151,7 +151,7 @@ The read buffers are `Z59A` (`MODESEL` -> `D6`) and `Z59B` (`CASSIN` -> `D7`), b
 `HCLK`:
 
 - `CLK` — 10.6445 MHz, 64 columns
-- `CLK_DIV2` — 5.3220 MHz, 32 columns
+- `CLK_DIV2` — 5.32225 MHz, 32 columns
 
 So 32-column mode is literally **half the dot clock**: each character occupies twice the
 horizontal time and the same 5-dot glyph is stretched, which is why the odd cells vanish
@@ -169,10 +169,34 @@ board exists.
 | **JP6, JP10** | 17 `VideoCounter` | The matching row-counter taps |
 | **JP9** | 23 `VideoMixer` | Output stage option |
 
-Sheet 17 prints the whole divider chain with both sets of frequencies, PAL in
-parentheses: 887.042 kHz down through 15.84 kHz line rate to **60 Hz (50 Hz)** frame
-rate, with the row counter at 660 Hz (650 Hz). Sheet 22 carries the note "See Video
-Counter for more jumpers".
+Sheet 17 prints the divider chain with both sets of frequencies, PAL in parentheses.
+The NTSC chain divides exactly at every stage:
+
+| stage | NTSC | from |
+|---|---|---|
+| character clock | 887.042 kHz | 10.6445 MHz ÷ 12 |
+| line rate | 15.84 kHz | ÷ 56 |
+| row counter | 660 Hz | ÷ 24, so 24 scan lines per character row |
+| frame rate | 60 Hz | ÷ 11, so 264 lines per frame |
+
+**`[unresolved]` The PAL column is transcribed only for its last two stages**, and those two
+do not divide from the line rate above them:
+
+| | says | divides? |
+|---|---|---|
+| frame rate | 50 Hz | 15840 / 50 = 316.8 — **no** |
+| row counter | 650 Hz | 15840 / 650 = 24.4 — **no** |
+
+Keeping 24 scan lines per row, as NTSC does, the PAL row counter of 650 Hz implies a line rate
+of **15.6 kHz** and 312 lines per frame, both whole numbers. But 887.042 kHz does not divide to
+15.6 kHz either — 56.86, not an integer — so a PAL build must differ earlier in the chain as
+well, and this document does not record where.
+
+**What would settle it:** re-reading sheet 17 for the parenthesised values on the stages above
+the row counter, and for whether the crystal itself changes. Nothing here can re-derive them —
+the board is a PDF, and the emulator models NTSC only.
+
+Sheet 22 carries the note "See Video Counter for more jumpers".
 
 ## The full jumper map
 

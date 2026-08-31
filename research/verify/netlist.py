@@ -223,3 +223,28 @@ def violations(report, kind=None):
             if kind is None or v.get("type") == kind:
                 out.append((sheet.get("path"), v.get("type"), v.get("description")))
     return out
+
+
+def pcb_nets(root: Path, board: str):
+    """`{net name: {(ref, pad), ...}}` from a board's .kicad_pcb.
+
+    The PCB is a second, independent artefact: it was routed from a netlist and
+    carries its own copper. Comparing the schematic's netlist against it catches
+    a schematic that has drifted from the board, which is exactly what the
+    D2/D6 short was.
+    """
+    d = (root / BOARDS[board]).parent
+    pcbs = sorted(d.glob("*.kicad_pcb"))
+    if not pcbs:
+        return None
+    text = pcbs[0].read_text()
+    out = {}
+    for block in re.split(r"\n\t\(footprint ", text)[1:]:
+        ref = re.search(r'\(property "Reference" "([^"]+)"', block)
+        if not ref:
+            continue
+        for m in re.finditer(
+            r'\(pad "([^"]+)"[^\n]*\n(?:[^\n]*\n){0,14}?\s*\(net \d+ "([^"]+)"\)', block
+        ):
+            out.setdefault(m.group(2), set()).add((ref.group(1), m.group(1)))
+    return out

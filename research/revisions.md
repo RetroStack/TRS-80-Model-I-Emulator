@@ -310,16 +310,27 @@ connectivity — `multiple_net_names` and `net_not_bus_member`:
 
 | board | net-naming | bus-membership | what they are |
 |---|---|---|---|
-| Rev A / D / E / G | 9 | 4 | 12 are the intended RAM/ROM data merge; the 13th is the `D2`/`D6` defect |
+| Rev A / D / E / G | 8 | 3–5, varying | all eight net-naming ones are the intended RAM/ROM data merge |
 | Jap20 / Jap50 | **0** | **0** | clean |
 | Expansion Interface | **0** | **16** | `S0`–`S15` on the `Internal Expansion` sheet, drawn onto an unnamed bus |
 
-So the Expansion Interface has no net-*naming* problem at all, which is what matters for reading
-signals off it. It does have sixteen bus-membership warnings: the sixteen slot lines `S0`–`S15`
-are graphically connected to a bus that carries no net name, so KiCad cannot confirm they belong
-to it. That is a drafting style issue rather than a short — the nets themselves come out
-correctly named and separate in the netlist — but it is not "zero violations", which is what an
-earlier version of this document claimed.
+The US boards used to report nine net-naming violations. The ninth was the `D2`/`D6` short, and
+it is fixed — see [`netlists/README.md`](netlists/README.md) for the cause and the repair. The
+remaining eight are the intended place where RAM data and ROM data meet on the CPU bus.
+
+**The bus-membership count is not stable.** Six consecutive runs of the same rule check on the
+same Rev G file returned 4, 5, 4, 4, 5 and 3 warnings, naming a different subset of
+`RAMD0`–`RAMD7` each time. They all say the same thing — a `RAMDn` net drawn onto the
+`ROMD[0..7]` bus without being a member of it — and KiCad appears to report a sample rather than
+the set. So this folder asserts what those warnings *are*, never how many. The net-naming count
+is stable and is asserted exactly.
+
+The Expansion Interface has no net-*naming* problem at all, which is what matters for reading
+signals off it. Its sixteen bus-membership warnings are stable, because `S0`–`S15` is the
+complete set: the slot lines are graphically connected to a bus carrying no net name, so KiCad
+cannot confirm they belong to it. A drafting style issue rather than a short — the nets come out
+correctly named and separate — but not "zero violations", which is what an earlier version of
+this document claimed.
 
 ## Everything else
 

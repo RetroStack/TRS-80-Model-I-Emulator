@@ -553,44 +553,78 @@ def _(ctx):
 # --------------------------------------------------------------- D2 / D6
 
 @claim(
-    "us-boards-short-d2-d6",
+    "us-boards-d2-d6-are-separate",
     "netlists/README.md",
-    "All four US main-board schematics short D2 to D6: D2 gets no pins and D6 "
-    "gets roughly double. Both Japanese boards are clean.",
+    "D2, D6 and ~{MEM} are three separate nets on every US board, and each one's "
+    "membership is exactly what that board's own PCB carries in copper.",
 )
 def _(ctx):
+    nlmod = __import__("netlist")
     for b in ("reva", "revd", "reve", "revg"):
         n = ctx.board(b)
-        assert len(n.pins_on("D2")) == 0, f"{b} D2 has {len(n.pins_on('D2'))} pins"
-        assert len(n.pins_on("D6")) >= 18, f"{b} D6 has {len(n.pins_on('D6'))} pins"
-    for b in ("jap20", "jap50"):
-        n = ctx.board(b)
-        counts = [len(n.pins_on(f"D{i}")) for i in range(8)]
-        assert all(c > 0 for c in counts), f"{b} bus counts {counts}"
-        assert max(counts) - min(counts) <= 3, f"{b} bus is unbalanced: {counts}"
+        pcb = nlmod.pcb_nets(ctx.root, b)
+        if pcb is None:
+            raise ctx.Skip(f"{b} has no .kicad_pcb")
+        mem = [k for k in pcb if k.endswith("~{MEM}")]
+        assert len(mem) == 1, f"{b}: MEM nets in PCB: {mem}"
+        for sch_net, pcb_net in (("D2", "/D2"), ("D6", "/D6"), ("~{MEM}", mem[0])):
+            got, want = set(n.pins_on(sch_net)), pcb[pcb_net]
+            assert got == want, (
+                f"{b} {sch_net}: schematic has {sorted(got)}, PCB has {sorted(want)}"
+            )
+        # The three are disjoint, which is the whole point.
+        sets = [set(n.pins_on(x)) for x in ("D2", "D6", "~{MEM}")]
+        assert not (sets[0] & sets[1] or sets[0] & sets[2] or sets[1] & sets[2])
+        assert len(sets[0]) == 9 and len(sets[1]) == 8 and len(sets[2]) == 3
 
 
 @claim(
-    "d2-d6-is-schematic-only",
+    "enable-pins-are-clear-of-the-data-rows",
     "netlists/README.md",
-    "The Rev G PCB keeps D2 and D6 as separate copper, so the short is a "
-    "schematic defect and not a board one.",
+    "No 74LS367 enable pin on RAM_ROM_Interface lands in the middle of a wire. "
+    "This is the root cause the D2/D6 short came from: unit 1 carries the "
+    "package enable at symbol-local (0, +6.35) and the data ladder's row pitch "
+    "is exactly 6.35 mm, so the tip fell on the row above.",
 )
 def _(ctx):
+    import pathlib
+
     if ctx.root is None:
         raise ctx.Skip("TRS80_SCHEMATICS is not set")
-    pcb = ctx.root / "TRS-80-Model-I-G-E1-main/KiCAD/TRS80_Model_I_G_E1.kicad_pcb"
-    if not pcb.exists():
-        raise ctx.Skip("Rev G PCB not available")
-    t = pcb.read_text()
-    ids = {}
-    for m in re.finditer(r'\(net (\d+) "/(D[0-7])"\)', t):
-        ids.setdefault(m.group(2), m.group(1))
-    assert set(ids) == {f"D{i}" for i in range(8)}, f"PCB nets found: {sorted(ids)}"
-    assert len(set(ids.values())) == 8, f"D-bus nets are not distinct: {ids}"
+    nlmod = __import__("netlist")
+    checked = 0
+    for b in ("reva", "revd", "reve", "revg"):
+        f = (ctx.root / nlmod.BOARDS[b]).parent / "RAM_ROM_Interface.kicad_sch"
+        if not f.exists():
+            raise ctx.Skip(f"{b} has no RAM_ROM_Interface sheet")
+        text = f.read_text()
+        wires = [tuple(round(float(v), 3) for v in m.groups()) for m in re.finditer(
+            r"\(wire\s*\(pts\s*\(xy ([-\d.]+) ([-\d.]+)\)\s*\(xy ([-\d.]+) ([-\d.]+)\)",
+            text, re.S)]
+        tips = []
+        for block in re.split(r"\n\t\(symbol\n", text)[1:]:
+            lib = re.search(r'\(lib_id "([^"]+)"\)', block)
+            at = re.search(r"\(at ([-\d.]+) ([-\d.]+) ([-\d.]+)\)", block)
+            unit = re.search(r"\(unit (\d+)\)", block)
+            ref = re.search(r'\(property "Reference" "([^"]+)"', block)
+            if not (lib and at and unit and ref):
+                continue
+            if not lib.group(1).endswith("74LS367_Split") or unit.group(1) != "1":
+                continue
+            tips.append((ref.group(1), round(float(at.group(1)), 3),
+                         round(float(at.group(2)) - 6.35, 3)))
+        assert len(tips) == 2, f"{b}: {len(tips)} unit-1 buffers, expected 2"
+        for ref, tx, ty in tips:
+            for x1, y1, x2, y2 in wires:
+                mid = (y1 == y2 == ty and min(x1, x2) < tx < max(x1, x2)) or \
+                      (x1 == x2 == tx and min(y1, y2) < ty < max(y1, y2))
+                assert not mid, (
+                    f"{b}: {ref} pin 1 tip ({tx}, {ty}) sits inside wire "
+                    f"({x1}, {y1})-({x2}, {y2})"
+                )
+        checked += 1
+    assert checked == 4
 
-
-# ------------------------------------------------------------------- ROM
 
 @claim(
     "rom-cason-sets-bit-2",
@@ -1352,8 +1386,8 @@ def _(ctx):
     "us-revision-differences-are-complete",
     "revisions.md",
     "These are ALL the wiring differences between the US boards. Ignoring the "
-    "power nets, 17 multi-pin nets leave Rev A and 22 arrive in Rev D; 13 leave "
-    "Rev D and 19 arrive in Rev G. Any other change fails this.",
+    "power nets, 17 multi-pin nets leave Rev A and 22 arrive in Rev D; "
+    "13 leave Rev D and 19 arrive in Rev G. Any other change fails this.",
 )
 def _(ctx):
     # Generated from the netlists, not transcribed. A net is identified by the
@@ -1414,6 +1448,7 @@ def _(ctx):
         ['Z74.2', 'Z74.8'],
         ['Z23.1', 'Z23.13', 'Z40.22'],
         ['Z56.8', 'Z69.3', 'Z72.12'],
+        ['Z67.1', 'Z68.1', 'Z74.3'],
         ['Z23.5', 'Z23.9', 'Z40.21', 'Z53.5'],
         ['Z69.1', 'Z69.13', 'Z69.2', 'Z70.1', 'Z74.6'],
         ['R63.2', 'Z69.10', 'Z69.4', 'Z70.10', 'Z70.13', 'Z70.4'],
@@ -1421,7 +1456,6 @@ def _(ctx):
         ['Z42.6', 'Z43.3', 'Z56.1', 'Z69.11', 'Z70.11', 'Z70.3'],
         ['R61.1', 'Z3.6', 'Z3.7', 'Z3.8', 'Z33.20', 'Z34.20', 'Z73.12', 'Z73.9', 'Z74.9'],
         ['R62.1', 'Z21.7', 'Z3.12', 'Z3.13', 'Z3.14', 'Z3.15', 'Z3.2', 'Z71.12', 'Z71.4', 'Z74.10'],
-        ['J100.10', 'J100.15', 'J4.24', 'J4.32', 'Z14.2', 'Z18.2', 'Z44.13', 'Z44.3', 'Z46.11', 'Z55.10', 'Z59.12', 'Z60.5', 'Z67.1', 'Z67.5', 'Z68.1', 'Z68.5', 'Z74.3', 'Z75.13', 'Z75.9', 'Z76.4'],
     ],
     'revd_revg_revg_only': [
         ['R63.2', 'Z70.13'],
@@ -1432,6 +1466,7 @@ def _(ctx):
         ['Z73.8', 'Z74.5'],
         ['Z73.9', 'Z74.8'],
         ['Z21.9', 'Z3.10', 'Z3.16'],
+        ['Z67.1', 'Z68.1', 'Z74.6'],
         ['Z23.1', 'Z23.13', 'Z40.22', 'Z74.2'],
         ['Z23.12', 'Z23.4', 'Z40.19', 'Z72.4'],
         ['Z69.10', 'Z69.4', 'Z70.10', 'Z70.4'],
@@ -1442,7 +1477,6 @@ def _(ctx):
         ['Z69.1', 'Z69.13', 'Z69.2', 'Z70.1', 'Z74.3'],
         ['Z42.6', 'Z43.3', 'Z56.1', 'Z69.11', 'Z69.3', 'Z70.11', 'Z70.3'],
         ['R62.1', 'Z3.12', 'Z3.13', 'Z3.14', 'Z3.15', 'Z71.12', 'Z71.4', 'Z74.10'],
-        ['J100.10', 'J100.15', 'J4.24', 'J4.32', 'Z14.2', 'Z18.2', 'Z44.13', 'Z44.3', 'Z46.11', 'Z55.10', 'Z59.12', 'Z60.5', 'Z67.1', 'Z67.5', 'Z68.1', 'Z68.5', 'Z74.6', 'Z75.13', 'Z75.9', 'Z76.4'],
     ],
     }
 
@@ -1548,9 +1582,9 @@ def _(ctx):
 @claim(
     "erc-quotes-match-the-tool",
     "netlists/README.md",
-    "The ERC violation quoted for the D2/D6 short is one KiCad actually emits, and "
-    "the D2 net carries a third label: the partner it names is D6 or ~{MEM}, never "
-    "anything else, and the eight RAMDn/ROMDn pairs are the rest.",
+    "The US boards now report exactly 8 multiple_net_names, all of them the "
+    "intended RAMDn/ROMDn pairs. No violation names D2 any more, and the "
+    "document quotes the old ones only as history.",
 )
 def _(ctx):
     if ctx.root is None:
@@ -1560,59 +1594,58 @@ def _(ctx):
         report = nlmod.erc(ctx.root, ctx._erc_cache, board)
         if report is None:
             raise ctx.Skip("kicad-cli could not run the ERC")
-        found = nlmod.violations(report, "multiple_net_names")
-        assert len(found) == 9, f"{board}: {len(found)} multiple_net_names, expected 9"
-        rom = [d for _s, _t, d in found if re.search(r"Both RAMD(\d) and ROMD\1", d)]
-        assert len(rom) == 8, f"{board}: {len(rom)} RAMDn/ROMDn pairs, expected 8"
-        rest = [d for _s, _t, d in found if d not in rom]
-        assert len(rest) == 1, f"{board}: {rest}"
-        # The partner is not stable between runs - both forms are real, and the
-        # document quotes one of them. Reading a single run and calling the other
-        # form wrong is a mistake this claim exists to prevent.
-        m = re.match(r"Both D2 and (\S+) are attached to the same items", rest[0])
-        assert m, f"{board}: unexpected violation {rest[0]!r}"
-        assert m.group(1) in ("D6", "~{MEM}"), f"{board}: partner {m.group(1)!r}"
+        found = [d for _s, _t, d in nlmod.violations(report, "multiple_net_names")]
+        assert len(found) == 8, f"{board}: {len(found)} multiple_net_names: {found}"
+        rom = [d for d in found if re.search(r"Both RAMD(\d) and ROMD\1", d)]
+        assert len(rom) == 8, f"{board}: {sorted(set(found) - set(rom))}"
+        assert not [d for d in found if re.search(r"\bD2\b", d)], found
 
-    # And the quoted block in the document must be a form the tool emits.
+    # The document may still quote the old violation, but only as history.
     import pathlib
 
     doc = (pathlib.Path(__file__).resolve().parent.parent
            / "netlists" / "README.md").read_text()
     for quoted in re.findall(r"Both D2 and (\S+) are attached to the same items", doc):
         assert quoted in ("D6", "~{MEM}"), f"document quotes partner {quoted!r}"
-    assert "Both D2 and D6 are attached" in doc
-    assert "Both D2 and ~{MEM} are attached" in doc
 
 
 @claim(
     "erc-violation-counts",
     "revisions.md",
-    "Counting multiple_net_names and net_not_bus_member: every US board reports 9 "
-    "and 4, the Japanese boards 0 and 0, and the Expansion Interface 0 and 16 - "
-    "the sixteen being S0-S15 on an unnamed bus.",
+    "multiple_net_names: 8 on every US board, 0 on the Japanese boards and the "
+    "Expansion Interface. net_not_bus_member is not deterministic on the US "
+    "boards - it reports a varying subset of RAMD0-RAMD7 against the ROMD bus - "
+    "so only its kind is asserted; the Expansion Interface's 16 are stable.",
 )
 def _(ctx):
     if ctx.root is None:
         raise ctx.Skip("TRS80_SCHEMATICS is not set")
     nlmod = __import__("netlist")
-    want = {
-        "reva": (9, 4), "revd": (9, 4), "reve": (9, 4), "revg": (9, 4),
-        "jap20": (0, 0), "jap50": (0, 0), "ei": (0, 16),
-    }
-    for board, expected in want.items():
+    want_mnn = {"reva": 8, "revd": 8, "reve": 8, "revg": 8,
+                "jap20": 0, "jap50": 0, "ei": 0}
+    for board, expected in want_mnn.items():
         report = nlmod.erc(ctx.root, ctx._erc_cache, board)
         if report is None:
             raise ctx.Skip("kicad-cli could not run the ERC")
-        got = (len(nlmod.violations(report, "multiple_net_names")),
-               len(nlmod.violations(report, "net_not_bus_member")))
-        assert got == expected, f"{board}: {got}, expected {expected}"
+        got = len(nlmod.violations(report, "multiple_net_names"))
+        assert got == expected, f"{board}: {got} multiple_net_names, expected {expected}"
 
-    ei = nlmod.violations(nlmod.erc(ctx.root, ctx._erc_cache, "ei"), "net_not_bus_member")
-    slots = {re.search(r"Net /Internal Expansion/(S\d+) ", d).group(1)
-             for _s, _t, d in ei if re.search(r"Net /Internal Expansion/(S\d+) ", d)}
-    assert slots == {f"S{i}" for i in range(16)}, sorted(slots)
-    for _s, _t, d in ei:
-        assert "<NO NET>" in d, d
+        nb = [d for _s, _t, d in nlmod.violations(report, "net_not_bus_member")]
+        if board in ("jap20", "jap50"):
+            assert not nb, f"{board}: {nb}"
+        elif board == "ei":
+            slots = {re.search(r"Net /Internal Expansion/(S\d+) ", d).group(1)
+                     for d in nb if re.search(r"Net /Internal Expansion/(S\d+) ", d)}
+            assert slots == {f"S{i}" for i in range(16)}, sorted(slots)
+            assert all("<NO NET>" in d for d in nb), nb
+        else:
+            # Count varies run to run; every one must still be a RAMDn against
+            # the ROMD bus, and there are only eight such nets to report.
+            assert len(nb) <= 8, f"{board}: {len(nb)} bus warnings: {nb}"
+            for d in nb:
+                assert re.search(
+                    r"Net /RAM-ROM Interface/RAMD\d is graphically connected to bus "
+                    r"/RAM-ROM Interface/ROMD\[0\.\.7\]", d), d
 
 
 @claim(

@@ -11,10 +11,10 @@ drawing's own connectivity, mechanically extracted.
 
 | file | board | components | nets | connections |
 |---|---|---|---|---|
-| [`reva.md`](reva.md) | Model I main board, **Rev A** | 221 | 375 | 1540 |
-| [`revd.md`](revd.md) | Model I main board, **Rev D** | 225 | 375 | 1552 |
-| [`reve.md`](reve.md) | Model I main board, **Rev E** | 225 | 375 | 1552 |
-| [`revg.md`](revg.md) | Model I main board, **Rev G** | 230 | 373 | 1562 |
+| [`reva.md`](reva.md) | Model I main board, **Rev A** | 221 | 377 | 1540 |
+| [`revd.md`](revd.md) | Model I main board, **Rev D** | 225 | 377 | 1552 |
+| [`reve.md`](reve.md) | Model I main board, **Rev E** | 225 | 377 | 1552 |
+| [`revg.md`](revg.md) | Model I main board, **Rev G** | 230 | 375 | 1562 |
 | [`jap20.md`](jap20.md) | Japanese main board, **Jap20** | 253 | 410 | 1543 |
 | [`jap50.md`](jap50.md) | Japanese main board, **Jap50** | 253 | 410 | 1543 |
 | [`ei.md`](ei.md) | **Expansion Interface** Rev D | 185 | 337 | 1346 |
@@ -103,20 +103,45 @@ Comparing the generated files directly, with only the revision name normalised:
 Whatever separates those pairs is mechanical, or a revision digit, and not something software
 or a circuit reader will ever see. Two documents can describe four boards.
 
-## A defect in the US main-board sources
+## A defect in the US main-board sources, and the fix
 
-**All four US main boards short `D2` to `D6` in the schematic.** The Japanese boards do not.
+**All four US main-board schematics used to short `D2` to `D6`.** They no longer do. The section
+is kept because how it happened is worth knowing, and because the root cause is a trap anyone
+drawing a bus ladder in KiCad can fall into.
+
+### What it looked like
+
+`D2` had no pins at all and `D6` had 20, where every other bit had 8 or 9:
 
 | board | D0 | D1 | **D2** | D3 | D4 | D5 | **D6** | D7 |
 |---|---|---|---|---|---|---|---|---|
-| Rev A | 9 | 9 | **0** | 9 | 8 | 8 | **20** | 9 |
-| Rev D | 9 | 9 | **0** | 9 | 8 | 8 | **20** | 9 |
-| Rev E | 9 | 9 | **0** | 9 | 8 | 8 | **20** | 9 |
-| Rev G | 9 | 9 | **0** | 9 | 8 | 8 | **20** | 9 |
-| Jap20 | 7 | 7 | 7 | 7 | 6 | 6 | 7 | 8 |
-| Jap50 | 7 | 7 | 7 | 7 | 6 | 6 | 7 | 8 |
+| Rev A/D/E/G, before | 9 | 9 | **0** | 9 | 8 | 8 | **20** | 9 |
+| Rev A/D/E/G, after | 9 | 9 | **9** | 9 | 8 | 8 | **8** | 9 |
+| Jap20 / Jap50 | 7 | 7 | 7 | 7 | 6 | 6 | 7 | 8 |
 
-KiCad's own electrical rule check names it, on `RAM_ROM_Interface.kicad_sch`:
+The Japanese boards never had it.
+
+### The cause: a pin offset equal to the row pitch
+
+`74LS367_Split` unit 1 carries the package's `/1G` output-enable on pin 1, at symbol-local
+`(0, +6.35)` — **pointing up**. The data ladder's row pitch is **exactly 6.35 mm**. So the
+enable pin's tip always lands precisely on the data row above:
+
+| symbol | placed on | enable tip lands on |
+|---|---|---|
+| `Z67` unit 1 | the D5 row | the **D6** wire |
+| `Z68` unit 1 | the D1 row | the **D2** wire |
+
+The `~{MEM}` line — the address decoder's memory-select, from `Z74` — drops onto both pins. So
+`D6` — `Z67.1` — `~{MEM}` — `Z68.1` — `D2` became a single net, and the two 74LS367s that gate
+ROM and RAM data onto the CPU bus had their output-enables tied to data bit 6.
+
+**Nothing about the drawing looks wrong.** The ladder is regular, and the enable pin lands dead
+on the row above, so it reads as a deliberate T-junction rather than a collision. That is what
+made it survive so long.
+
+It is also why KiCad's rule check named a different pair on different runs: three labels were on
+one net, and the report names a *pair*. Both of these were real output from the same file:
 
 ```
 [multiple_net_names]: Both D2 and D6 are attached to the same items; D2 will be used
@@ -124,45 +149,45 @@ KiCad's own electrical rule check names it, on `RAM_ROM_Interface.kicad_sch`:
     @(261.62 mm,  74.93 mm): Label 'D6'
 ```
 
-On that sheet the label ladder is regular and its `y` coordinate encodes the bit — `D7` at
-68.58 mm down to `D0` at 113.03 mm in 6.35 mm steps. Every *other* net-name violation on the
-sheet pairs `RAMDn` with `ROMDn` at the same `y`, which is intentional: that sheet is where RAM
-data and ROM data meet on the CPU bus. This one pairs bit 2 with bit 6, four rungs apart.
-
-**A third label is on that net, and the ERC does not always name the same pair.** Running the
-same `kicad-cli sch erc` on the same file repeatedly, the violation usually reads `Both D2 and
-D6`, but it also comes back as:
-
 ```
 [multiple_net_names]: Both D2 and ~{MEM} are attached to the same items; D2 will be used
     @(261.62 mm, 100.33 mm): Label 'D2'
     @( 27.305 mm, 42.545 mm): Hierarchical Label '~{MEM}'
 ```
 
-Both are true statements about the same defect: `D2`, `D6` and the hierarchical label `~{MEM}`
-are all attached to the same items, and KiCad's report names one *pair* of them. On Rev A the
-`~{MEM}` form is what came back; on Rev G, five runs out of six gave the `D6` form.
+**A single ERC run tells you a pair, not the set.** Reading one run and concluding the other
+form was wrong is a mistake made here once already.
 
-That is worth knowing before quoting this tool. **A single ERC run tells you a pair, not the
-set**, and a quote from one run is not the whole violation. Reading one run and concluding the
-other form was wrong is a mistake this document has already made once.
+### The PCB was always right, and defined the fix
 
-**The physical board is fine.** Three independent sources say so:
+The copper never had the short, and its netlist is what the schematic should have said:
 
-- The **Rev G PCB** has `/D2` as net 76 with 10 pads and `/D6` as net 69 with 9 — properly
-  separate copper.
-- The **1978 Radio Shack Technical Manual** says D2 drives the cassette relay: *"D2 is
-  connected to pin 12 of Z59. This input controls the status of the recorder's motor."*
-- The **ROM** agrees. `CASON` at `0212h` is `LD HL,0FF04h` before falling into the port-`FF`
-  writer — `04h`, bit 2.
+| PCB net | pads | membership |
+|---|---|---|
+| `/Address Decoder/~{MEM}` | 3 | `Z67.1`, `Z68.1`, `Z74.6` (`Z74.3` on Rev A/D/E — the gate moves in Rev G) |
+| `/D2` | 9 | `J100.10`, `J4.32`, `Z18.2`, `Z44.3`, `Z46.11`, `Z59.12`, `Z68.5`, `Z75.13`, `Z76.4` |
+| `/D6` | 8 | `J100.15`, `J4.24`, `Z14.2`, `Z44.13`, `Z55.10`, `Z60.5`, `Z67.5`, `Z75.9` |
 
-And the **keyboard adapter** in this set, drawn separately, has Tandy pin 10 on `/D2` and pin
-15 on `/D6`, which is what the main-board sources ought to say.
+9 + 8 + 3 = 20, exactly the pins that had been merged. Two independent sources in this folder
+agree with it: `J100.10` on `D2` and `J100.15` on `D6` is what the keyboard adapter's Tandy pin
+map says, and `Z59.12` on `D2` is the 1978 manual's *"D2 is connected to pin 12 of Z59 … controls
+the status of the recorder's motor"*.
 
-So: a schematic-only defect, inherited across the whole US family from a common ancestor, that
-does not exist on the Japanese boards and does not exist in copper. Where it matters, these
-files say so at the point of use. **Anything read out of a US main board's `D2` or `D6` net
-should be treated as unresolved and checked against the PCB or the adapter.**
+### The fix
+
+On each of the four `RAM_ROM_Interface.kicad_sch` sheets, the horizontal data wire is broken
+around each enable-pin tip — a 5.08 mm gap — and the orphaned left stub carries a fresh `D6` or
+`D2` label. That stub holds the buffer's output (`Z67.5` / `Z68.5`), so without the label bit 6
+and bit 2 would never reach the bus.
+
+No symbol moved, no unit was re-assigned, no pin number changed, so the PCB stays valid. Moving
+the symbol instead would not work: the enable offset equals the row pitch, so the tip lands on a
+data row from any row and mirroring only moves the collision to the row below.
+
+**Every US board's schematic netlist now equals its own PCB's copper on all three nets**, which
+is what `us-boards-d2-d6-are-separate` checks — against the `.kicad_pcb`, not a hard-coded list.
+`enable-pins-are-clear-of-the-data-rows` guards the geometry, so re-dragging one of those wires
+over an enable pin fails the run.
 
 ## Reproducing them
 
@@ -199,8 +224,8 @@ which also validates the netlist parser against KiCad's own XML export before te
 - `ei-r16-r24-are-not-int-pullups`
 - `ei-drq-unconnected`
 - `ei-j5-no-side-select`
-- `us-boards-short-d2-d6`
-- `d2-d6-is-schematic-only`
+- `us-boards-d2-d6-are-separate`
+- `enable-pins-are-clear-of-the-data-rows`
 - `net-names-may-contain-slashes`
 - `no-kicad-escapes-leak-into-docs`
 

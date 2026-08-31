@@ -8,10 +8,10 @@ claim survives is reported as SURVIVED, and that is a bug in the claim.
 
     python3 research/verify/mutate.py
 
-Mutations touch only the in-memory parse, never the KiCad sources or `roms/`. Two
-claims read `research/*.md` rather than a netlist, so the mutations for those write
-a probe file or append to a document, and `restore()` puts the folder back exactly
-as it was - by byte comparison, checked at the end of the run.
+Most mutations touch only the in-memory parse. Two claims read `research/*.md`
+rather than a netlist, so their mutations write a probe file or append to a
+document; one claim reads a KiCad source sheet, so its mutation edits that sheet.
+`restore()` puts all three back from the original bytes at the end of the run.
 """
 
 import copy
@@ -164,14 +164,35 @@ def _(ctx):
     ctx.board("revg").comps["Z21"]["value"] = "74LS138"
 
 
-@mutation("us-boards-short-d2-d6", "give Rev G a real D2 net")
+@mutation("us-boards-d2-d6-are-separate", "re-merge D2 into D6")
 def _(ctx):
-    # D2 has no pins at all - that is the defect - so the mutation has to *add*
-    # pins to it, moving nine of D6's onto a separate D2 the way a fixed
-    # schematic would.
+    # Put the schematic back the way it was: everything on one net.
     g = ctx.board("revg")
-    for ref, pin in sorted(g.pins_on("D6"))[:9]:
-        _set(g, ref, pin, "D2")
+    for net in ("D2", "~{MEM}"):
+        for ref, pin in sorted(g.pins_on(net)):
+            _set(g, ref, pin, "D6")
+
+
+@mutation("us-boards-d2-d6-are-separate", "move one pin off the net the PCB has it on")
+def _(ctx):
+    _set(ctx.board("reva"), "Z59", "12", "D6")
+
+
+@mutation("enable-pins-are-clear-of-the-data-rows", "drag a data wire back over an enable pin")
+def _(ctx):
+    ctx.patch_sheet(
+        "revg", "RAM_ROM_Interface.kicad_sch",
+        "(xy 140.335 74.93) (xy 262.255 74.93)",
+        "(xy 123.825 74.93) (xy 262.255 74.93)",
+    )
+
+
+@mutation("erc-quotes-match-the-tool", "quote a partner the tool never names")
+def _(ctx):
+    p = ctx.RESEARCH / "netlists" / "README.md"
+    ctx._docs.setdefault(p, p.read_bytes())
+    p.write_text(p.read_text().replace("Both D2 and D6 are attached",
+                                       "Both D2 and D5 are attached"))
 
 
 @mutation("keyboard-adapter-mapping", "empty the adapter's pin map")
@@ -368,13 +389,6 @@ def _(ctx):
                         "**Twelve mutations, twelve caught.**", p.read_text()))
 
 
-@mutation("erc-quotes-match-the-tool", "quote a partner the tool never names")
-def _(ctx):
-    p = ctx.RESEARCH / "netlists" / "README.md"
-    ctx._docs.setdefault(p, p.read_bytes())
-    p.write_text(p.read_text().replace("Both D2 and D6 are attached", "Both D2 and D5 are attached"))
-
-
 @mutation("revg-sheet-map", "move a part to another sheet")
 def _(ctx):
     ctx.board("revg").comps["Z44"]["sheet"] = "Video RAM"
@@ -421,6 +435,24 @@ class MutCtx(runner.Ctx):
         assert not p.exists(), f"{name} already exists; refusing to overwrite"
         p.write_text(text)
         self._temp.append(p)
+
+    def patch_sheet(self, board, sheet, old, new):
+        """Edit a KiCad source sheet, remembering its original bytes.
+
+        The only mutation that touches TRS80_SCHEMATICS. restore() puts it back
+        from the original bytes, and the run re-checks that at the end.
+        """
+        import netlist as _nl
+
+        if self.root is None:
+            raise runner.Skip("TRS80_SCHEMATICS is not set")
+        p = (self.root / _nl.BOARDS[board]).parent / sheet
+        self._docs.setdefault(p, p.read_bytes())
+        text = p.read_text()
+        assert old in text, f"{sheet}: nothing to patch"
+        p.write_text(text.replace(old, new, 1))
+        self._boards.pop(board, None)
+        self._pristine.pop(board, None)
 
     def append_doc(self, name, text):
         """Append to a real document, remembering its original bytes."""

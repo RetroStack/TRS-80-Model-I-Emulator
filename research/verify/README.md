@@ -77,8 +77,13 @@ something done once by hand:
 TRS80_SCHEMATICS=~/schematics python3 research/verify/mutate.py
 ```
 
-Each mutation corrupts the parsed data in exactly the way one claim denies, and that claim is
-then required to fail. **Fifty-seven mutations, fifty-seven caught.** A mutation the claim
+Most mutations corrupt the parsed data in memory. Two write into `research/`, and one edits a
+KiCad source sheet — the only way to prove that `enable-pins-are-clear-of-the-data-rows` really
+watches the drawing rather than a copy of it. All of those restore from the original bytes, and
+the run checks afterwards that nothing was left behind.
+
+Each mutation corrupts the data in exactly the way one claim denies, and that claim is
+then required to fail. **Fifty-nine mutations, fifty-nine caught.** A mutation the claim
 survives is printed as `SURVIVED`, and that is a defect in the claim.
 
 Writing it down as a script immediately paid for itself. The first run reported **ten

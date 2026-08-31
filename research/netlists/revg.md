@@ -2,7 +2,7 @@
 
 Generated from `TRS-80-Model-I-G-E1-main` by `research/verify/emit.py`, which exports the schematic with `kicad-cli` and parses it with the same code the claims in `research/verify/claims.py` use.
 
-**230 components · 373 nets · 1562 pin connections.**
+**230 components · 375 nets · 1562 pin connections.**
 
 Three views of the same information: components, a connection view answering "what is this pin wired to", and a net index answering "what is on this net". The redundancy is deliberate — it is what lets the file be checked against itself.
 
@@ -575,7 +575,7 @@ J4  (Edge Connector, Card-Edge Interface)
    pin  21 Pin_21         ~{INT}                       R50.2 Z40.16(~{INT})
    pin  22 Pin_22         D1                           J100.16(Pin_16) Z16.2(IN) Z44.5 Z47.11(IN) Z59.5(D1) Z68.3 Z76.13 Z76.2
    pin  23 Pin_23         ~{TEST}                      R58.2 Z40.25(~{BUSRQ}) Z52.3 Z53.4
-   pin  24 Pin_24         D6                           [net D6, 20 pins]
+   pin  24 Pin_24         D6                           J100.15(Pin_15) Z14.2(IN) Z44.13 Z55.10 Z60.5 Z67.5 Z75.9
    pin  25 Pin_25         A0                           J100.5(Pin_5) Z33.8(A0) Z34.8(A0) Z35.2(I0a) Z52.5 Z55.11 Z64.11(I0c)
    pin  26 Pin_26         D3                           J100.13(Pin_13) Z19.2(IN) Z44.9 Z45.11(IN) Z55.4 Z59.13(D3) Z68.7 Z75.5
    pin  27 Pin_27         A1                           J100.4(Pin_4) Z33.7(A1) Z34.7(A1) Z35.5(I0b) Z54.11 Z55.13 Z64.2(I0a)
@@ -583,7 +583,7 @@ J4  (Edge Connector, Card-Edge Interface)
    pin  29 Pin_29         GND                          [net GND, 204 pins]
    pin  30 Pin_30         D0                           J100.11(Pin_11) Z17.2(IN) Z44.7 Z48.11(IN) Z59.4(D0) Z68.9 Z76.10 Z76.11
    pin  31 Pin_31         A4                           J100.2(Pin_2) Z33.4(A4) Z34.4(A4) Z39.7 Z49.11(I0c) Z51.2(I0a) Z54.4
-   pin  32 Pin_32         D6                           [net D6, 20 pins]
+   pin  32 Pin_32         D2                           J100.10(Pin_10) Z18.2(IN) Z44.3 Z46.11(IN) Z59.12(D2) Z68.5 Z75.13 Z76.4
    pin  33 Pin_33         ~{WAIT}                      R51.2 Z40.24(~{WAIT})
    pin  34 Pin_34         A3                           J100.9(Pin_9) Z22.13 Z33.5(A3) Z34.5(A3) Z35.14(I0d) Z54.1 Z64.5(I0b)
    pin  35 Pin_35         A5                           J100.3(Pin_3) Z33.3(A5) Z34.3(A5) Z39.9 Z49.2(I0a) Z51.5(I0b) Z54.12
@@ -603,12 +603,12 @@ J100  (Connection Mainboard Side, Keyboard)
    pin   7 Pin_7          A6                           J4.38(Pin_38) Z31.11(I0c) Z33.2(A6) Z34.2(A6) Z39.5 Z51.11(I0c) Z54.3 Z71.15
    pin   8 Pin_8          A7                           J4.36(Pin_36) Z31.14(I0d) Z33.1(A7) Z34.1(A7) Z35.6(I1b) Z39.11 Z54.5 Z54.6
    pin   9 Pin_9          A3                           J4.34(Pin_34) Z22.13 Z33.5(A3) Z34.5(A3) Z35.14(I0d) Z54.1 Z64.5(I0b)
-   pin  10 Pin_10         D6                           [net D6, 20 pins]
+   pin  10 Pin_10         D2                           J4.32(Pin_32) Z18.2(IN) Z44.3 Z46.11(IN) Z59.12(D2) Z68.5 Z75.13 Z76.4
    pin  11 Pin_11         D0                           J4.30(Pin_30) Z17.2(IN) Z44.7 Z48.11(IN) Z59.4(D0) Z68.9 Z76.10 Z76.11
    pin  12 Pin_12         D5                           J4.28(Pin_28) Z20.2(IN) Z55.6 Z60.7 Z62.11(IN) Z67.3 Z75.3
    pin  13 Pin_13         D3                           J4.26(Pin_26) Z19.2(IN) Z44.9 Z45.11(IN) Z55.4 Z59.13(D3) Z68.7 Z75.5
    pin  14 Pin_14         ~{KYBD}                      Z36.11
-   pin  15 Pin_15         D6                           [net D6, 20 pins]
+   pin  15 Pin_15         D6                           J4.24(Pin_24) Z14.2(IN) Z44.13 Z55.10 Z60.5 Z67.5 Z75.9
    pin  16 Pin_16         D1                           J4.22(Pin_22) Z16.2(IN) Z44.5 Z47.11(IN) Z59.5(D1) Z68.3 Z76.13 Z76.2
    pin  17 Pin_17         D7                           J4.20(Pin_20) Z13.2(IN) Z44.11 Z60.3 Z63.11(IN) Z67.7 Z75.11 Z76.6
    pin  18 Pin_18         D4                           J4.18(Pin_18) Z15.2(IN) Z55.2 Z60.9 Z61.11(IN) Z67.9 Z75.7
@@ -1173,7 +1173,7 @@ Z13  (4116, RAM)
 
 Z14  (4116, RAM)
    pin   1 VBB            -5V                          [net -5V, 16 pins]
-   pin   2 IN             D6                           [net D6, 20 pins]
+   pin   2 IN             D6                           J100.15(Pin_15) J4.24(Pin_24) Z44.13 Z55.10 Z60.5 Z67.5 Z75.9
    pin   3 ~{WR}          ~{WR}                        J4.13(Pin_13) Z13.3(~{WR}) Z15.3(~{WR}) Z16.3(~{WR}) Z17.3(~{WR}) Z18.3(~{WR}) Z19.3(~{WR}) Z20.3(~{WR}) Z22.5 Z49.14(I0d)
    pin   4 ~{RAS}         Net-(Z13-~{RAS})             R60.2 Z13.4(~{RAS}) Z15.4(~{RAS}) Z16.4(~{RAS}) Z17.4(~{RAS}) Z18.4(~{RAS}) Z19.4(~{RAS}) Z20.4(~{RAS}) Z68.13
    pin   5 A0             Net-(Z13-A0)                 Z13.5(A0) Z15.5(A0) Z16.5(A0) Z17.5(A0) Z18.5(A0) Z19.5(A0) Z20.5(A0) Z35.4(Za)
@@ -1245,7 +1245,7 @@ Z17  (4116, RAM)
 
 Z18  (4116, RAM)
    pin   1 VBB            -5V                          [net -5V, 16 pins]
-   pin   2 IN             D6                           [net D6, 20 pins]
+   pin   2 IN             D2                           J100.10(Pin_10) J4.32(Pin_32) Z44.3 Z46.11(IN) Z59.12(D2) Z68.5 Z75.13 Z76.4
    pin   3 ~{WR}          ~{WR}                        J4.13(Pin_13) Z13.3(~{WR}) Z14.3(~{WR}) Z15.3(~{WR}) Z16.3(~{WR}) Z17.3(~{WR}) Z19.3(~{WR}) Z20.3(~{WR}) Z22.5 Z49.14(I0d)
    pin   4 ~{RAS}         Net-(Z13-~{RAS})             R60.2 Z13.4(~{RAS}) Z14.4(~{RAS}) Z15.4(~{RAS}) Z16.4(~{RAS}) Z17.4(~{RAS}) Z19.4(~{RAS}) Z20.4(~{RAS}) Z68.13
    pin   5 A0             Net-(Z13-A0)                 Z13.5(A0) Z14.5(A0) Z15.5(A0) Z16.5(A0) Z17.5(A0) Z19.5(A0) Z20.5(A0) Z35.4(Za)
@@ -1724,7 +1724,7 @@ Z43  (74LS157, Video Counter)
 Z44  (74LS367, Cassette Interface)
    pin   1                ~{VRD}                       Z49.7(Zb) Z60.1
    pin   2                VD2                          Z28.3(D0) Z46.12(OUT)
-   pin   3                D6                           [net D6, 20 pins]
+   pin   3                D2                           J100.10(Pin_10) J4.32(Pin_32) Z18.2(IN) Z46.11(IN) Z59.12(D2) Z68.5 Z75.13 Z76.4
    pin   4                VD1                          Z28.13(D4) Z47.12(OUT)
    pin   5                D1                           J100.16(Pin_16) J4.22(Pin_22) Z16.2(IN) Z47.11(IN) Z59.5(D1) Z68.3 Z76.13 Z76.2
    pin   6                VD0                          Z28.14(D5) Z48.12(OUT)
@@ -1734,7 +1734,7 @@ Z44  (74LS367, Cassette Interface)
    pin  10                VD3                          Z28.6(D2) Z45.12(OUT)
    pin  11                D7                           J100.17(Pin_17) J4.20(Pin_20) Z13.2(IN) Z60.3 Z63.11(IN) Z67.7 Z75.11 Z76.6
    pin  12                Net-(Z24-Pad12)              Z24.12 Z24.8
-   pin  13                D6                           [net D6, 20 pins]
+   pin  13                D6                           J100.15(Pin_15) J4.24(Pin_24) Z14.2(IN) Z55.10 Z60.5 Z67.5 Z75.9
    pin  14                MODESEL                      Z43.1(S) Z59.14(~{Q3})
    pin  15                ~{INSIG}                     Z25.6
    pin  16 VCC            +5V                          [net +5V, 134 pins]
@@ -1768,7 +1768,7 @@ Z46  (2102, Video RAM)
    pin   8 A0             VA0                          Z45.8(A0) Z47.8(A0) Z48.8(A0) Z61.8(A0) Z62.8(A0) Z63.8(A0) Z64.9(Zc)
    pin   9 GND            GND                          [net GND, 204 pins]
    pin  10 VCC            +5V                          [net +5V, 134 pins]
-   pin  11 IN             D6                           [net D6, 20 pins]
+   pin  11 IN             D2                           J100.10(Pin_10) J4.32(Pin_32) Z18.2(IN) Z44.3 Z59.12(D2) Z68.5 Z75.13 Z76.4
    pin  12 OUT            VD2                          Z28.3(D0) Z44.2
    pin  13 ~{CE}          GND                          [net GND, 204 pins]
    pin  14 A9             VA9                          Z31.7(Zb) Z45.14(A9) Z47.14(A9) Z48.14(A9) Z61.14(A9) Z62.14(A9) Z63.14(A9)
@@ -1914,7 +1914,7 @@ Z55  (74LS367, CPU Gating)
    pin   7                ZD5                          Z40.9(D5) Z75.2
    pin   8 GND            GND                          [net GND, 204 pins]
    pin   9                ZD6                          Z40.10(D6) Z75.10
-   pin  10                D6                           [net D6, 20 pins]
+   pin  10                D6                           J100.15(Pin_15) J4.24(Pin_24) Z14.2(IN) Z44.13 Z60.5 Z67.5 Z75.9
    pin  11                A0                           J100.5(Pin_5) J4.25(Pin_25) Z33.8(A0) Z34.8(A0) Z35.2(I0a) Z52.5 Z64.11(I0c)
    pin  12                ZA0                          Z40.30(A0)
    pin  13                A1                           J100.4(Pin_4) J4.27(Pin_27) Z33.7(A1) Z34.7(A1) Z35.5(I0b) Z54.11 Z64.2(I0a)
@@ -1974,7 +1974,7 @@ Z59  (74LS175, Cassette Interface)
    pin   9 Cp             ~{OUTSIG}                    Z24.13 Z25.8
    pin  10 Q2             Net-(Z41A-1A)                Z41.1(1A) Z41.2(1B)
    pin  11 ~{Q2}          unconnected-(Z59-~{Q2}-Pad11) (no other connection)
-   pin  12 D2             D6                           [net D6, 20 pins]
+   pin  12 D2             D2                           J100.10(Pin_10) J4.32(Pin_32) Z18.2(IN) Z44.3 Z46.11(IN) Z68.5 Z75.13 Z76.4
    pin  13 D3             D3                           J100.13(Pin_13) J4.26(Pin_26) Z19.2(IN) Z44.9 Z45.11(IN) Z55.4 Z68.7 Z75.5
    pin  14 ~{Q3}          MODESEL                      Z43.1(S) Z44.14
    pin  15 Q3             unconnected-(Z59-Q3-Pad15)   (no other connection)
@@ -1985,7 +1985,7 @@ Z60  (74LS367, Video RAM)
    pin   2                VD7                          Z30.11 Z42.13 Z63.12(OUT)
    pin   3                D7                           J100.17(Pin_17) J4.20(Pin_20) Z13.2(IN) Z44.11 Z63.11(IN) Z67.7 Z75.11 Z76.6
    pin   4                VD6                          Z27.13(D3) Z30.13
-   pin   5                D6                           [net D6, 20 pins]
+   pin   5                D6                           J100.15(Pin_15) J4.24(Pin_24) Z14.2(IN) Z44.13 Z55.10 Z67.5 Z75.9
    pin   6                VD5                          Z28.11(D3) Z30.12 Z62.12(OUT)
    pin   7                D5                           J100.12(Pin_12) J4.28(Pin_28) Z20.2(IN) Z55.6 Z62.11(IN) Z67.3 Z75.3
    pin   8 GND            GND                          [net GND, 204 pins]
@@ -2099,11 +2099,11 @@ Z66  (74LS11, Video Counter)
    pin  14 VCC            +5V                          [net +5V, 134 pins]
 
 Z67  (74LS367, RAM)
-   pin   1                D6                           [net D6, 20 pins]
+   pin   1                ~{MEM}                       Z68.1 Z74.6
    pin   2                ROMD5                        Z20.14(OUT) Z33.15(D5) Z34.15(D5)
    pin   3                D5                           J100.12(Pin_12) J4.28(Pin_28) Z20.2(IN) Z55.6 Z60.7 Z62.11(IN) Z75.3
    pin   4                ROMD6                        Z14.14(OUT) Z33.16(D6) Z34.16(D6)
-   pin   5                D6                           [net D6, 20 pins]
+   pin   5                D6                           J100.15(Pin_15) J4.24(Pin_24) Z14.2(IN) Z44.13 Z55.10 Z60.5 Z75.9
    pin   6                ROMD7                        Z13.14(OUT) Z33.17(D7) Z34.17(D7)
    pin   7                D7                           J100.17(Pin_17) J4.20(Pin_20) Z13.2(IN) Z44.11 Z60.3 Z63.11(IN) Z75.11 Z76.6
    pin   8 GND            GND                          [net GND, 204 pins]
@@ -2117,11 +2117,11 @@ Z67  (74LS367, RAM)
    pin  16 VCC            +5V                          [net +5V, 134 pins]
 
 Z68  (74LS367, RAM)
-   pin   1                D6                           [net D6, 20 pins]
+   pin   1                ~{MEM}                       Z67.1 Z74.6
    pin   2                ROMD1                        Z16.14(OUT) Z33.10(D1) Z34.10(D1)
    pin   3                D1                           J100.16(Pin_16) J4.22(Pin_22) Z16.2(IN) Z44.5 Z47.11(IN) Z59.5(D1) Z76.13 Z76.2
    pin   4                ROMD2                        Z18.14(OUT) Z33.11(D2) Z34.11(D2)
-   pin   5                D6                           [net D6, 20 pins]
+   pin   5                D2                           J100.10(Pin_10) J4.32(Pin_32) Z18.2(IN) Z44.3 Z46.11(IN) Z59.12(D2) Z75.13 Z76.4
    pin   6                ROMD3                        Z19.14(OUT) Z33.13(D3) Z34.13(D3)
    pin   7                D3                           J100.13(Pin_13) J4.26(Pin_26) Z19.2(IN) Z44.9 Z45.11(IN) Z55.4 Z59.13(D3) Z75.5
    pin   8 GND            GND                          [net GND, 204 pins]
@@ -2224,7 +2224,7 @@ Z74  (74LS00, CPU)
    pin   3                MREQ                         Z69.1(~{R}) Z69.13(~{R}) Z69.2(D) Z70.1(~{R})
    pin   4                Net-(Z52-Pad12)              Z52.12
    pin   5                Net-(Z73-Pad8)               Z73.8
-   pin   6                D6                           [net D6, 20 pins]
+   pin   6                ~{MEM}                       Z67.1 Z68.1
    pin   7 GND            GND                          [net GND, 204 pins]
    pin   8                Net-(Z73-Pad9)               Z73.9
    pin   9                ~{ROMA}                      R61.1 Z3.7 Z3.8 Z33.20(~{OE})
@@ -2243,11 +2243,11 @@ Z75  (74LS367, CPU Gating)
    pin   6                ZD4                          Z40.7(D4) Z55.3
    pin   7                D4                           J100.18(Pin_18) J4.18(Pin_18) Z15.2(IN) Z55.2 Z60.9 Z61.11(IN) Z67.9
    pin   8 GND            GND                          [net GND, 204 pins]
-   pin   9                D6                           [net D6, 20 pins]
+   pin   9                D6                           J100.15(Pin_15) J4.24(Pin_24) Z14.2(IN) Z44.13 Z55.10 Z60.5 Z67.5
    pin  10                ZD6                          Z40.10(D6) Z55.9
    pin  11                D7                           J100.17(Pin_17) J4.20(Pin_20) Z13.2(IN) Z44.11 Z60.3 Z63.11(IN) Z67.7 Z76.6
    pin  12                ZD7                          Z40.13(D7) Z76.7
-   pin  13                D6                           [net D6, 20 pins]
+   pin  13                D2                           J100.10(Pin_10) J4.32(Pin_32) Z18.2(IN) Z44.3 Z46.11(IN) Z59.12(D2) Z68.5 Z76.4
    pin  14                ZD2                          Z40.12(D2) Z76.5
    pin  15                ~{DBOUT}                     Z53.10 Z53.6 Z53.9 Z75.1 Z76.15
    pin  16 VCC            +5V                          [net +5V, 134 pins]
@@ -2256,7 +2256,7 @@ Z76  (74LS367, CPU Gating)
    pin   1                ~{DBIN}                      Z53.8 Z55.1
    pin   2                D1                           J100.16(Pin_16) J4.22(Pin_22) Z16.2(IN) Z44.5 Z47.11(IN) Z59.5(D1) Z68.3 Z76.13
    pin   3                ZD1                          Z40.15(D1) Z76.14
-   pin   4                D6                           [net D6, 20 pins]
+   pin   4                D2                           J100.10(Pin_10) J4.32(Pin_32) Z18.2(IN) Z44.3 Z46.11(IN) Z59.12(D2) Z68.5 Z75.13
    pin   5                ZD2                          Z40.12(D2) Z75.14
    pin   6                D7                           J100.17(Pin_17) J4.20(Pin_20) Z13.2(IN) Z44.11 Z60.3 Z63.11(IN) Z67.7 Z75.11
    pin   7                ZD7                          Z40.13(D7) Z75.12
@@ -2594,6 +2594,11 @@ Z76  (74LS367, CPU Gating)
     J100     Connection Mainboard Side pin  14  Pin_14
     Z36      74LS32             pin  11  
 
+/Address Decoder/~{MEM}   (3 pins)
+    Z67      74LS367            pin   1  
+    Z68      74LS367            pin   1  
+    Z74      74LS00             pin   6  
+
 /Address Decoder/~{RAM}   (8 pins)
     R62      4.7k               pin   1  
     Z3       ~                  pin  12  
@@ -2927,6 +2932,17 @@ Z76  (74LS367, CPU Gating)
     Z76      74LS367            pin   2  
     Z76      74LS367            pin  13  
 
+/D2   (9 pins)
+    J100     Connection Mainboard Side pin  10  Pin_10
+    J4       Edge Connector     pin  32  Pin_32
+    Z18      4116               pin   2  IN
+    Z44      74LS367            pin   3  
+    Z46      2102               pin  11  IN
+    Z59      74LS175            pin  12  D2
+    Z68      74LS367            pin   5  
+    Z75      74LS367            pin  13  
+    Z76      74LS367            pin   4  
+
 /D3   (9 pins)
     J100     Connection Mainboard Side pin  13  Pin_13
     J4       Edge Connector     pin  26  Pin_26
@@ -2958,27 +2974,15 @@ Z76  (74LS367, CPU Gating)
     Z67      74LS367            pin   3  
     Z75      74LS367            pin   3  
 
-/D6   (20 pins)
-    J100     Connection Mainboard Side pin  10  Pin_10
+/D6   (8 pins)
     J100     Connection Mainboard Side pin  15  Pin_15
     J4       Edge Connector     pin  24  Pin_24
-    J4       Edge Connector     pin  32  Pin_32
     Z14      4116               pin   2  IN
-    Z18      4116               pin   2  IN
-    Z44      74LS367            pin   3  
     Z44      74LS367            pin  13  
-    Z46      2102               pin  11  IN
     Z55      74LS367            pin  10  
-    Z59      74LS175            pin  12  D2
     Z60      74LS367            pin   5  
-    Z67      74LS367            pin   1  
     Z67      74LS367            pin   5  
-    Z68      74LS367            pin   1  
-    Z68      74LS367            pin   5  
-    Z74      74LS00             pin   6  
     Z75      74LS367            pin   9  
-    Z75      74LS367            pin  13  
-    Z76      74LS367            pin   4  
 
 /D7   (9 pins)
     J100     Connection Mainboard Side pin  17  Pin_17

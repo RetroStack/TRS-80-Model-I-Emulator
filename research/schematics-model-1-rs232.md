@@ -40,7 +40,7 @@ and the card claims the lower four; the upper four are undriven.
 | `U1` | **HD6402** UART — the TR1602 / AY-3-1015's pin-compatible successor |
 | `U2` | **COM8116** baud rate generator, on a **5.0688 MHz** crystal (`Y1`) |
 | `U3` | 74LS155 address decoder |
-| `U6A`, `U6B` | 74LS244 data bus buffers to `J1` |
+| `U6A`, `U6B` | 74LS244 data bus buffers — see the `[unresolved]` note below |
 | `U7` | 74LS367 modem-status buffer |
 | `U8` | 74LS174 modem-control latch |
 | `U9` | **SP3243** RS-232 line driver, five receivers and three transmitters |
@@ -85,10 +85,30 @@ through 33) and pulses `TXLOAD` (23).
 ## The line interface
 
 `U9` (SP3243) carries **five receivers** — `CTS`, `DSR`, `CD`, `RI`, `RXD` — and **three
-transmitters** — `DTR`, `RTS`, `TXD`. `J1` on the drawing is the RS-232 I/O connector with
-those eight signals plus signal ground. There is no hardware handshake logic: the modem
-control lines are simply latched out and buffered in, and any flow control is the software's
-business.
+transmitters** — `DTR`, `RTS`, `TXD`. The RS-232 I/O connector carries those eight signals plus
+signal ground. There is no hardware handshake logic: the modem control lines are simply latched
+out and buffered in, and any flow control is the software's business.
+
+**`[unresolved]` What `J1` is.** Two readings of this sheet both name `J1`, and they cannot
+both hold:
+
+| reading | `J1` is | taken from |
+|---|---|---|
+| the buffer chain | where `U6A`/`U6B` drive the buffered CPU data bus | the 74LS244s |
+| the line interface | the RS-232 I/O connector, eight signals plus ground | the SP3243 |
+
+A 74LS244 carrying `D0`–`D7` does not drive an RS-232 port — the SP3243 does, as the paragraph
+above says — so one of the two is a misread of the sheet. The card needs an edge connector for
+the data bus regardless, because it plugs into the Expansion Interface's internal expansion
+connector, which [`schematics-model-1-ei-rev-d.md`](schematics-model-1-ei-rev-d.md) sheet 4
+gives as `J10` on the *Expansion Interface* side, carrying `D0`–`D7`, `/SYSRES`, `/IN`, `/OUT`
+and `/INT`. Which designator the *card* gives its own edge is what is not established.
+
+**What would settle it:** reading the connector designators off the sheet directly. This board
+has no KiCad source, so nothing here can re-derive them.
+
+Nothing an emulator does turns on the answer — the ports and bits are asserted separately by
+`rs232-ports-and-bits-match-the-code`, which never reads a connector name.
 
 ## What this drawing settles
 

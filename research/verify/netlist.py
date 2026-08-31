@@ -230,8 +230,7 @@ def pcb_nets(root: Path, board: str):
 
     The PCB is a second, independent artefact: it was routed from a netlist and
     carries its own copper. Comparing the schematic's netlist against it catches
-    a schematic that has drifted from the board, which is exactly what the
-    D2/D6 short was.
+    a schematic that has drifted from the board it was routed into.
     """
     d = (root / BOARDS[board]).parent
     pcbs = sorted(d.glob("*.kicad_pcb"))

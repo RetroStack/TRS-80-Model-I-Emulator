@@ -550,41 +550,52 @@ def _(ctx):
     assert not any("SIDE" in (n or "").upper() for n in nets), nets
 
 
-# --------------------------------------------------------------- D2 / D6
+# ------------------------------------------------- schematic against copper
 
 @claim(
-    "us-boards-d2-d6-are-separate",
+    "us-boards-match-their-pcb-copper",
     "netlists/README.md",
-    "D2, D6 and ~{MEM} are three separate nets on every US board, and each one's "
-    "membership is exactly what that board's own PCB carries in copper.",
+    "On every US board the schematic's netlist and that board's own .kicad_pcb "
+    "agree net for net: the same net names on both sides, and the same pads on "
+    "each net.",
 )
 def _(ctx):
     nlmod = __import__("netlist")
+    # The one pad in these four boards the copper gives no net at all: pin 14 of
+    # Rev A's strapping position, drilled and left dead. Named rather than
+    # pattern-matched, so a second one cannot appear unnoticed.
+    exempt = {"reva": {"unconnected-(Z3-Pad14)"}}
     for b in ("reva", "revd", "reve", "revg"):
         n = ctx.board(b)
         pcb = nlmod.pcb_nets(ctx.root, b)
         if pcb is None:
             raise ctx.Skip(f"{b} has no .kicad_pcb")
-        mem = [k for k in pcb if k.endswith("~{MEM}")]
-        assert len(mem) == 1, f"{b}: MEM nets in PCB: {mem}"
-        for sch_net, pcb_net in (("D2", "/D2"), ("D6", "/D6"), ("~{MEM}", mem[0])):
-            got, want = set(n.pins_on(sch_net)), pcb[pcb_net]
-            assert got == want, (
-                f"{b} {sch_net}: schematic has {sorted(got)}, PCB has {sorted(want)}"
+        # Keyed on the full hierarchical name: pins_on() matches short-or-full and
+        # would merge two nets that differ only in their sheet.
+        sch = {nt["name"]: {(r, p) for r, p, _f, _t in nt["nodes"]} for nt in n.nets}
+        assert len(sch) == len(n.nets), f"{b}: two nets share a name"
+        for name in exempt.get(b, ()):
+            assert name in sch and len(sch[name]) == 1 and name not in pcb, (
+                f"{b}: {name} is no longer the exemption it was"
             )
-        # The three are disjoint, which is the whole point.
-        sets = [set(n.pins_on(x)) for x in ("D2", "D6", "~{MEM}")]
-        assert not (sets[0] & sets[1] or sets[0] & sets[2] or sets[1] & sets[2])
-        assert len(sets[0]) == 9 and len(sets[1]) == 8 and len(sets[2]) == 3
+            del sch[name]
+        assert set(sch) == set(pcb), (
+            f"{b}: only in schematic {sorted(set(sch) - set(pcb))}, "
+            f"only in copper {sorted(set(pcb) - set(sch))}"
+        )
+        differing = {k: (sorted(sch[k]), sorted(pcb[k])) for k in sch if sch[k] != pcb[k]}
+        assert not differing, f"{b}: {differing}"
+        # A comparison of nothing would pass; these boards carry ~375 nets each.
+        assert len(sch) > 300, f"{b}: only {len(sch)} nets compared"
 
 
 @claim(
     "enable-pins-are-clear-of-the-data-rows",
     "netlists/README.md",
     "No 74LS367 enable pin on RAM_ROM_Interface lands in the middle of a wire. "
-    "This is the root cause the D2/D6 short came from: unit 1 carries the "
-    "package enable at symbol-local (0, +6.35) and the data ladder's row pitch "
-    "is exactly 6.35 mm, so the tip fell on the row above.",
+    "Unit 1 carries the package enable at symbol-local (0, +6.35) and the data "
+    "ladder's row pitch is exactly 6.35 mm, so an unguarded tip reaches the row "
+    "above.",
 )
 def _(ctx):
     import pathlib

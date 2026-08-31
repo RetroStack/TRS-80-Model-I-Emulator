@@ -178,7 +178,7 @@ which also validates the netlist parser against KiCad's own XML export before te
 - `ei-r16-r24-are-not-int-pullups`
 - `ei-drq-unconnected`
 - `ei-j5-no-side-select`
-- `us-boards-d2-d6-are-separate`
+- `us-boards-match-their-pcb-copper`
 - `enable-pins-are-clear-of-the-data-rows`
 - `net-names-may-contain-slashes`
 - `no-kicad-escapes-leak-into-docs`

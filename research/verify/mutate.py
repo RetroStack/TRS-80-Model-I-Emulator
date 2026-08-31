@@ -164,21 +164,23 @@ def _(ctx):
     ctx.board("revg").comps["Z21"]["value"] = "74LS138"
 
 
-@mutation("us-boards-d2-d6-are-separate", "re-merge D2 into D6")
+@mutation("us-boards-match-their-pcb-copper", "move a pin onto another net")
 def _(ctx):
-    # Put the schematic back the way it was: everything on one net.
-    g = ctx.board("revg")
-    for net in ("D2", "~{MEM}"):
-        for ref, pin in sorted(g.pins_on(net)):
-            _set(g, ref, pin, "D6")
+    _set(ctx.board("revg"), "Z35", "1", "GND")
 
 
-@mutation("us-boards-d2-d6-are-separate", "move one pin off the net the PCB has it on")
+@mutation("us-boards-match-their-pcb-copper", "rename a net the copper knows by another name")
 def _(ctx):
-    _set(ctx.board("reva"), "Z59", "12", "D6")
+    # The other half of the comparison: membership is untouched, only the name
+    # moves, so this fails only if net names are checked as well as pin sets.
+    a = ctx.board("reva")
+    for nt in a.nets:
+        if nt["name"] == "/Address Decoder/~{RAS}":
+            nt["name"], nt["short"] = "/Address Decoder/~{ROWSEL}", "~{ROWSEL}"
+    _rebuild(a)
 
 
-@mutation("enable-pins-are-clear-of-the-data-rows", "drag a data wire back over an enable pin")
+@mutation("enable-pins-are-clear-of-the-data-rows", "drag a data wire over an enable pin")
 def _(ctx):
     ctx.patch_sheet(
         "revg", "RAM_ROM_Interface.kicad_sch",

@@ -189,6 +189,17 @@ def _(ctx):
     )
 
 
+@mutation("keyboard-matrix-map", "move one key to another column")
+def _(ctx):
+    # SW10 is row 0 bit 1, the `A` key; R1C's net is bit 1's column.
+    _set(ctx.board("alps"), "SW10", "2", "Net-(R1H-R8.2)")
+
+
+@mutation("keyboard-matrix-map", "unplug a key from its row")
+def _(ctx):
+    _set(ctx.board("alps"), "SW17", "2", "GND")
+
+
 @mutation("keyboard-adapter-mapping", "empty the adapter's pin map")
 def _(ctx):
     a = ctx.board("kbadapter")
@@ -371,6 +382,15 @@ def _(ctx):
     p = ctx.RESEARCH / "sources.md"
     ctx._docs.setdefault(p, p.read_bytes())
     p.write_text(p.read_text().replace("Rev E, ", ""))
+
+
+@mutation("self-test-totals-are-not-stale", "let the README's component total go stale")
+def _(ctx):
+    p = ctx.HERE_README
+    ctx._docs.setdefault(p, p.read_bytes())
+    text = p.read_text()
+    assert "1,690 components" in text, "README no longer states the component total"
+    p.write_text(text.replace("1,690 components", "1,691 components", 1))
 
 
 @mutation("harness-counts-are-not-stale", "let the README's mutation count go stale")

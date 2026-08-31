@@ -51,8 +51,10 @@ inside `kicad-cli` — and asserts three things agree:
 That last one is the important one. It answers "are these two wired the same" without being
 fooled by a rename, which is the trap that produced the second wrong claim.
 
-All eleven boards pass: 1,894 components and 11,164 pin connections agreeing across two
-independent parses.
+All eleven boards pass: 1,690 components and 10,978 pin connections agreeing across two
+independent parses. Those three numbers are themselves asserted, by
+`self-test-totals-are-not-stale`, because a count in prose is exactly the thing that goes stale
+without anyone noticing.
 
 Two subtleties in the parser are covered by regression claims, because both are silent when
 wrong: KiCad escapes `/` as `{slash}` inside a net name, and the hierarchy split must happen
@@ -74,7 +76,7 @@ watches the drawing rather than a copy of it. All of those restore from the orig
 the run checks afterwards that nothing was left behind.
 
 Each mutation corrupts the data in exactly the way one claim denies, and that claim is
-then required to fail. **Fifty-eight mutations, fifty-eight caught.** A mutation the claim
+then required to fail. **Sixty-one mutations, sixty-one caught.** A mutation the claim
 survives is printed as `SURVIVED`, and that is a defect in the claim.
 
 A mutation is only worth as much as its reach. `nets` is the authoritative structure and
@@ -105,12 +107,13 @@ ones that can:
 
 ## Claims about the documents themselves
 
-Four assertions police the prose rather than the hardware, and both belong to this file:
+Five assertions police the prose rather than the hardware, and all of them belong to this file:
 
 - `claims-and-docs-do-not-drift`
 - `documents-invent-no-designators`
 - `documents-have-no-dangling-links`
 - `harness-counts-are-not-stale`
+- `self-test-totals-are-not-stale`
 
 The second sweeps every netlist-backed document for `Z`/`R`/`C`/`CR`/`SW`/`J`/`CN`/`K`/`TP`/`RP`
 references and requires each to name a real part on a board that document is about. It exists

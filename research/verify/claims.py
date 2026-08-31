@@ -1027,6 +1027,119 @@ def _(ctx):
 
 
 @claim(
+    "keyboard-matrix-map",
+    "keyboard.md",
+    "keyboard.md's two matrix grids are the ALPS netlist and the ROM decoder: "
+    "every main-block switch sits at the row and bit the switch grid gives it, "
+    "and every cell of the character grid is the code the ROM returns there.",
+)
+def _(ctx):
+    import pathlib
+
+    a = ctx.board("alps")
+    d = ctx.rom("rom_a_L2_v13.bin")
+
+    # Where each switch sits, followed from its row driver and its column buffer
+    # rather than taken from the document it is checking.
+    rowdrv = {("Z1", "8"): 0, ("Z1", "10"): 1, ("Z2", "6"): 2, ("Z2", "8"): 3,
+              ("Z1", "6"): 4, ("Z1", "4"): 5, ("Z2", "4"): 6, ("Z2", "10"): 7}
+    colbuf = {("Z3", "4"): 0, ("Z4", "4"): 1, ("Z3", "2"): 2, ("Z3", "10"): 3,
+              ("Z4", "10"): 4, ("Z3", "6"): 5, ("Z4", "2"): 6, ("Z4", "6"): 7}
+    nr, nc = {}, {}
+    for nt in a.nets:
+        pins = {(r, p) for r, p, _f, _t in nt["nodes"]}
+        for k, v in rowdrv.items():
+            if k in pins:
+                nr[nt["name"]] = v
+        for k, v in colbuf.items():
+            if k in pins:
+                nc[nt["name"]] = v
+    place = {}
+    for nt in a.nets:
+        for r, _p, _f, _t in nt["nodes"]:
+            if r.startswith("SW"):
+                e = place.setdefault(r, {})
+                if nt["name"] in nr:
+                    e["row"] = nr[nt["name"]]
+                if nt["name"] in nc:
+                    e["bit"] = nc[nt["name"]]
+    assert len(place) == 65, f"{len(place)} switches on the keyboard, expected 65"
+    unplaced = sorted(r for r, e in place.items() if "row" not in e or "bit" not in e)
+    assert not unplaced, f"switches with no row or no bit: {unplaced}"
+
+    # The main block only - SW54-SW65 are the keypad, which doubles positions and
+    # has its own table in the document.
+    want_sw = {}
+    for r, e in place.items():
+        if int(r[2:]) <= 53:
+            want_sw.setdefault((e["row"], e["bit"]), set()).add(r)
+
+    # The ROM's decoder, byte-checked by rom-keyboard-map-arithmetic.
+    def decode(row, col, shift=0):
+        v = row * 8 + col + 0x40
+        if v < 0x60:
+            return v
+        t = v - 0x70
+        if t < 0:
+            v = t + 0x40
+            return v ^ 0x10 if v >= 0x3C else v
+        return d[0x0050 + t * 2 + shift]
+
+    named = {"ENTER": 0x0D, "CLEAR": 0x1F, "BREAK": 0x01, "SPACE": 0x20}
+
+    text = (pathlib.Path(__file__).resolve().parent.parent / "keyboard.md").read_text()
+    rows_ch, rows_sw = {}, {}
+    for line in text.splitlines():
+        if not line.startswith("| ") or "|---" in line:
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if not cells or not cells[0].isdigit():
+            continue
+        row = int(cells[0])
+        if len(cells) == 10 and cells[1].startswith("`38"):
+            rows_ch[row] = cells[2:]
+        elif len(cells) == 9 and cells[1].startswith("`SW"):
+            rows_sw[row] = cells[1:]
+    assert set(rows_ch) == set(range(8)), f"character grid rows: {sorted(rows_ch)}"
+    assert set(rows_sw) == set(range(8)), f"switch grid rows: {sorted(rows_sw)}"
+
+    for row in range(8):
+        for bit, cell in enumerate(rows_sw[row]):
+            got = want_sw.get((row, bit), set())
+            if cell == "\u2014":
+                assert not got, f"switch grid row {row} bit {bit} says none, netlist has {sorted(got)}"
+                continue
+            printed = {t.strip().strip("`") for t in cell.split(",")}
+            assert printed == got, (
+                f"switch grid row {row} bit {bit}: document says {sorted(printed)}, "
+                f"netlist has {sorted(got)}"
+            )
+
+    for row in range(7):                      # row 7 is SHIFT, never decoded as a key
+        for bit, cell in enumerate(rows_ch[row]):
+            got = want_sw.get((row, bit), set())
+            if cell == "\u2014":
+                assert not got, f"character grid row {row} bit {bit} says none, netlist has {got}"
+                continue
+            assert got, f"character grid row {row} bit {bit} names a key with no switch"
+            v = cell.strip("`")
+            code = named.get(v)
+            if code is None:
+                v = {"\u00d8": "0", "\u2191": None, "\u2193": None,
+                     "\u2190": None, "\u2192": None}.get(v, v)
+                if v is None:                 # an arrow: compare against the table
+                    code = decode(row, bit)
+                else:
+                    assert len(v) == 1, f"row {row} bit {bit}: cannot read {cell!r}"
+                    code = ord(v)
+            assert decode(row, bit) == code, (
+                f"character grid row {row} bit {bit}: document says {cell} "
+                f"({code:02X}h), the ROM returns {decode(row, bit):02X}h"
+            )
+    assert rows_ch[7][0] == "SHIFT", f"row 7 bit 0 should be SHIFT, is {rows_ch[7][0]}"
+
+
+@claim(
     "keyboard-designators-collide-with-mainboard",
     "keyboard.md",
     "The keyboard PCB has its own Z1-Z4, unrelated to the main board's Z1-Z4 - "
@@ -1543,10 +1656,45 @@ def _(ctx):
 
 
 @claim(
+    "self-test-totals-are-not-stale",
+    "verify/README.md",
+    "The board count, component count and pin-connection count verify/README.md "
+    "prints for the parser self-test are what the parser actually reads.",
+)
+def _(ctx):
+    import pathlib
+
+    nlmod = __import__("netlist")
+    text = (pathlib.Path(__file__).resolve().parent / "README.md").read_text()
+    m = re.search(r"All (\w+) boards pass: ([\d,]+) components and ([\d,]+) pin\s+connections",
+                  text)
+    assert m, "README no longer states the self-test totals"
+    words = {"eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
+             "thirteen": 13, "fourteen": 14}
+    stated_boards = words.get(m.group(1).lower())
+    assert stated_boards is not None, f"unrecognised number word {m.group(1)!r}"
+    assert stated_boards == len(nlmod.BOARDS), (
+        f"README says {stated_boards} boards, netlist.py defines {len(nlmod.BOARDS)}"
+    )
+    comps = pins = 0
+    for b in nlmod.BOARDS:
+        n = ctx.board(b)                          # Skips if TRS80_SCHEMATICS is unset
+        comps += len(n.comps)
+        pins += sum(len(nt["nodes"]) for nt in n.nets)
+    assert int(m.group(2).replace(",", "")) == comps, (
+        f"README says {m.group(2)} components, the parser reads {comps:,}"
+    )
+    assert int(m.group(3).replace(",", "")) == pins, (
+        f"README says {m.group(3)} pin connections, the parser reads {pins:,}"
+    )
+
+
+@claim(
     "harness-counts-are-not-stale",
     "verify/README.md",
     "The mutation count verify/README.md prints is the number of mutations that "
-    "exist, and the claim count it implies is the number of claims.",
+    "exist, every mutation names a claim that exists, and enough claims carry "
+    "one for the coverage figure to mean something.",
 )
 def _(ctx):
     import pathlib

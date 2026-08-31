@@ -360,6 +360,7 @@ which also validates the netlist parser against KiCad's own XML export before te
 - `keyboard-connectors-differ`
 
 - `alps-parts-inventory`
+- `keyboard-matrix-map`
 - `alps-keypad-parallels-main-keys`
 - `rom-keyboard-map-arithmetic`
 - `keyboard-designators-collide-with-mainboard`

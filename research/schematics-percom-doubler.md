@@ -44,10 +44,25 @@ because the head position lives in the drive, not in either chip.
 Page 4's pin table shows the socket signals passing straight through, with one addition: a
 `/DOUBLE` net that reaches the 1791's `/DDEN` (pin 37) and the `74LS157`'s select line.
 
-`/DOUBLE` is the `Q` of a `74LS74` flip-flop. Its `D` input is **`DAL0`** — data bus bit 0 —
-and it is clocked by a decode built from a `74LS02`/`74LS30` cluster taking `DAL7`, `DAL6`,
-`DAL5`, `DAL4`, `DAL3`, `A1`, `A0` and the `37EC` write strobe. In words: **a write to `37EC`
-whose data bits 7 through 1 are all set latches bit 0 as the density.**
+`/DOUBLE` is the `Q` of a `74LS74` flip-flop, its `D` input is **`DAL0`** — data bus bit 0 —
+and it is clocked by a gate cluster fed from the `37EC` write strobe. So the shape is settled:
+**a write to `37EC` carrying the right pattern in its upper bits latches bit 0 as the density.**
+
+**`[unresolved]` Which gate does the decoding, and how many bits it looks at.** The two halves
+of this reading come from two different boards and they do not agree:
+
+| | says | source |
+|---|---|---|
+| the decode drawing | a `74LS02`/**`74LS30`** cluster taking `DAL7`, `DAL6`, `DAL5`, `DAL4`, `DAL3`, `A1`, `A0` and the write strobe — eight inputs, which is what a 74LS30 has, and which leaves `DAL2` and `DAL1` undecoded | page 4, the February 1982 Colson board |
+| the parts list | `U1` is a **74LS20** and `U10` a 74LS02; there is no 74LS30 on the board at all | page 3, the 1986 Kraan board |
+
+Neither settles the other, because the parts list is not a list of the parts on the board the
+decode was read from. The bit range follows the gate: eight inputs means bits 7 through 3 are
+tested and the two below are ignored, a 4-input gate means something narrower.
+
+**What would settle it:** re-reading pages 3 and 4 against each other to establish whether the
+two boards share this decode at all, and if they do, counting the inputs on the gate in the
+drawing. Both pages are hand-drawn scans with no text layer, so this is eye work, not a query.
 
 The Colson drawing states the result outright, handwritten beside the FD1771:
 
@@ -61,6 +76,10 @@ So `OUT`-ing `FF` to `37EC` selects the 1791 and MFM; `FE` selects the 1771 and 
 `FF` are undefined FD1771 opcodes, which is precisely why the board can steal them — but they
 sit inside the Write Track opcode space (`F0`–`FF`), so an emulator must test the intercept
 **before** dispatching a command, and must still let a real `FORMAT` reach Write Track.
+
+Nothing an emulator does depends on the unresolved decode above: `FE` and `FF` both carry every
+upper bit set, so they select correctly under either reading. What is undecided is only whether
+values like `F8` would have worked too.
 
 The flip-flop's `/MR` comes from `/SYSRES`, so a reset returns the board to single density and
 the 1771.

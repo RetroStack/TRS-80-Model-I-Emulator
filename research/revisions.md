@@ -261,7 +261,7 @@ subtitle drops the US board's *"& bit-6 recovery"* wording accordingly.
 
 So the most famous quirk of Model I video — that `POKE 15360,193` reads back as 129, that
 lowercase needs a modification, that the reachable text codes are only `20`–`5F` — **does not
-apply to the Japanese machine at all.** See `video.md` *(planned)*.
+apply to the Japanese machine at all.** See [`video.md`](video.md).
 
 ### Otherwise it is a Model I
 
@@ -295,7 +295,7 @@ The flip-flop has no reset line that any reset reaches, so nothing but another `
 it. And the ROM rewrites port `FF` from its own shadow at `403Dh`, so a bare `OUT 255,128` is
 undone the moment the ROM next sets the display width. Software that wants the second generator
 has to `POKE 16445,128` first. This is ROM behaviour rather than a board quirk, and it is the
-first thing anyone driving this machine trips over — see `video.md` *(planned)*.
+first thing anyone driving this machine trips over — see [`video.md`](video.md).
 
 ## The Expansion Interface
 
@@ -336,7 +336,7 @@ correctly named and separate.
 | Radio Shack doubler (26-1143) | **no drawing available**; behaviour established from software |
 | RS-232-C card | a modern rebuild of the 26-1145 — see `rs232.md` *(planned)* |
 | ALPS keyboard | its own PCB, its own `Z1`–`Z4` — see [`keyboard.md`](keyboard.md) |
-| The lowercase modification | a wire and an eighth RAM — see `video.md` *(planned)* |
+| The lowercase modification | a wire and an eighth RAM — see [`video.md`](video.md) |
 
 ### The keyboard interface is incompatible
 
@@ -393,7 +393,6 @@ which also validates the netlist parser against KiCad's own XML export before te
 - `z3-z71-are-jumpers`
 - `rom-cason-sets-bit-2`
 - `rom-portff-rewrites-unchanged`
-- `chargen-row-census`
 
 - `port-ff-identical-across-us-revisions`
 - `port-ff-decode-ignores-high-address`

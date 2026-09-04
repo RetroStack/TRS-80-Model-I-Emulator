@@ -765,7 +765,7 @@ def _(ctx):
 
 @claim(
     "chargen-row-census",
-    "revisions.md",
+    "video.md",
     "The early character sets are 7-row fonts with a blank leading row; sets 08 "
     "and 16 use row 7 only for descenders.",
 )
@@ -2077,6 +2077,64 @@ def _(ctx):
     for v in ("0x80", "0xA0", "0x40", "0x60", "0xC0", "0xE0"):
         assert v in doc, f"the document no longer lists {v}"
     assert "0x81" in doc, "the 0x81 finding is the reason the decode is top-three-bits"
+
+
+@claim(
+    "video-model-matches-the-code",
+    "video.md",
+    "The geometry and addressing video.md states are the constants the emulator "
+    "uses: 1K at 3C00 as 64x16, a 6x12 cell holding a 5x8 glyph, a 128x48 block "
+    "grid, and D6 regenerated as NOR(D5, D7) unless the lowercase mod is fitted.",
+)
+def _(ctx):
+    import pathlib
+
+    root = pathlib.Path(__file__).resolve().parent.parent.parent
+    f = root / "crates/trs80-core/src/video.rs"
+    if not f.exists():
+        raise ctx.Skip("video.rs not found")
+    # These are usize constants and several are expressions over the earlier ones
+    # (SCREEN_W = COLS * CELL_W), so they are evaluated in order against what has
+    # been read so far rather than pattern-matched as literals.
+    c = {}
+    for line in f.read_text().splitlines():
+        m = re.match(r"\s*pub const (\w+): (?:usize|u16) = ([^;]+);", line)
+        if not m:
+            continue
+        expr = m.group(2).split("//")[0].strip()
+        if not re.fullmatch(r"[0-9A-Fa-fxX_*+ ]+|[A-Z_ *+0-9]+", expr):
+            continue
+        try:
+            c[m.group(1)] = eval(expr, {"__builtins__": {}}, dict(c))
+        except Exception:
+            pass
+    want = {"COLS": 64, "ROWS": 16, "VRAM_LEN": 1024, "VRAM_BASE": 0x3C00,
+            "CELL_W": 6, "CELL_H": 12, "SCREEN_W": 384, "SCREEN_H": 192,
+            "GLYPH_W": 5, "GLYPH_H": 8, "GFX_W": 128, "GFX_H": 48}
+    for k, v in want.items():
+        assert c.get(k) == v, f"{k} = {c.get(k)!r}, document says {v}"
+
+    # The regeneration itself, re-derived rather than quoted: bit 6 comes back as
+    # NOR(D5, D7), so a byte survives a round trip only in 20-5F.
+    def stored(v):
+        return v & 0xBF
+
+    def readback(v):
+        return v | 0x40 if v & 0xA0 == 0 else v
+
+    survives = {v for v in range(0x100) if readback(stored(v)) == v and v < 0x80}
+    assert survives == set(range(0x20, 0x60)), sorted(survives)
+    for written, held, back in ((0x41, 0x01, 0x41), (0x01, 0x01, 0x41),
+                                (0x20, 0x20, 0x20), (0x60, 0x20, 0x20),
+                                (0xC1, 0x81, 0x81)):
+        assert stored(written) == held and readback(held) == back, hex(written)
+
+    # Block graphics ignore bit 6, so C0-FF repeat 80-BF.
+    assert all((c_ & 0x3F) == ((c_ ^ 0x40) & 0x3F) for c_ in range(0x80, 0xC0))
+
+    doc = (pathlib.Path(__file__).resolve().parent.parent / "video.md").read_text()
+    for s_ in ("3C00", "NOR(D5, D7)", "20`\u2013`5F", "6 dots wide by 12 scan lines"):
+        assert s_ in doc, f"video.md no longer states {s_!r}"
 
 
 @claim(

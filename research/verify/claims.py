@@ -235,6 +235,55 @@ def _(ctx):
     assert "JP5" in (j.net_of("Z53", 1) or ""), j.net_of("Z53", 1)
 
 
+@claim(
+    "japanese-pal-ntsc-decode",
+    "schematics-japanese-model-1.md",
+    "PAL and NTSC differ only in two counter resets and the sync position. The "
+    "character line counter resets on L3.L2.JP10 and the row counter on "
+    "VDRV.R1.JP6; JP10 picks L2 or the Z44A/Z45A/Z46 term, JP6 picks R2 or R3. "
+    "The crystal is 10.6445 MHz in both modes.",
+)
+def _(ctx):
+    for b in ("jap20", "jap50"):
+        n = ctx.board(b)
+        assert n.comps["Y1"]["value"] == "10.6445 MHz", n.comps["Y1"]["value"]
+        for ref, val in (("Z5", "74LS10"), ("Z26", "74LS14"), ("Z7", "74LS93"),
+                         ("Z35", "74LS93"), ("Z44", "74LS00"), ("Z45", "74LS02"),
+                         ("Z46", "74LS04")):
+            assert n.comps[ref]["value"] == val, f"{b}: {ref} is {n.comps[ref]['value']}"
+
+        def net(ref, pin):
+            return n.net_named(ref, pin) or ""
+
+        # Z5 gate 2 (3,4,5 -> 6) resets the character line counter through Z26.
+        assert {net("Z5", 3), net("Z5", 5)} == {"L2", "L3"}, "Z5 gate 2 inputs"
+        assert n.net_of("Z5", 4) == n.net_of("JP10", 2), "JP10 does not feed Z5 gate 2"
+        assert n.net_of("Z5", 6) == n.net_of("Z26", 1), "Z5 gate 2 does not reach Z26"
+        assert n.net_of("Z26", 2) == n.net_of("Z35", 2) == n.net_of("Z35", 3), "Z35 reset"
+
+        # Z5 gate 1 (1,2,13 -> 12) resets the row counter through Z26.
+        assert {net("Z5", 1), net("Z5", 13)} == {"VDRV", "R1"}, "Z5 gate 1 inputs"
+        assert n.net_of("Z5", 2) == n.net_of("JP6", 2), "JP6 does not feed Z5 gate 1"
+        assert n.net_of("Z5", 12) == n.net_of("Z26", 11), "Z5 gate 1 does not reach Z26"
+        assert n.net_of("Z26", 10) == n.net_of("Z7", 2) == n.net_of("Z7", 3), "Z7 reset"
+
+        # The jumper ends: NTSC on pin 1, PAL on pin 3.
+        assert net("JP6", 1) == "R2" and net("JP6", 3) == "R3", "JP6 ends"
+        assert net("JP10", 1) == "L2", "JP10 NTSC end"
+        assert n.net_of("JP10", 3) == n.net_of("Z46", 4), "JP10 PAL end"
+
+        # The PAL term: Z44A NANDs R0 with VDRV, Z45A NORs that with L0, Z46 inverts.
+        assert {net("Z44", 1), net("Z44", 2)} == {"R0", "VDRV"}, "Z44A inputs"
+        assert n.net_of("Z44", 3) == n.net_of("Z45", 3), "Z44A does not reach Z45A"
+        assert net("Z45", 2) == "L0", "Z45A is not gated by L0"
+        assert n.net_of("Z45", 1) == n.net_of("Z46", 3), "Z45A does not reach Z46"
+
+        # Z7's weights: R0 clocks it, Q0..Q3 are R1, R2, R3, VDRV.
+        assert net("Z7", 14) == "R0", "Z7 clock"
+        for pin, sig in (("12", "R1"), ("9", "R2"), ("8", "R3"), ("11", "VDRV")):
+            assert net("Z7", pin) == sig, f"Z7 pin {pin} is {net('Z7', pin)}"
+
+
 @claim("japanese-ten-jumpers", "revisions.md", "The Japanese board has ten jumpers, JP1-JP10.")
 def _(ctx):
     j = ctx.board("jap50")
@@ -1340,7 +1389,10 @@ def _(ctx):
     # A few signal names look exactly like designators. Each is allowed only
     # because it is a real net on the board in question, checked below, not
     # because it was inconvenient.
-    signals = {"C0"}
+    # Names that are counter-output nets rather than components. Each is still
+    # required below to be a real net on one of the document's boards, so this
+    # admits a signal name and not a typo.
+    signals = {"C0", "R0"}
     root = pathlib.Path(__file__).resolve().parent.parent
     bad = {}
     for doc, boards in scope.items():

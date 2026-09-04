@@ -427,6 +427,18 @@ def _(ctx):
                                     "libsource": None}
 
 
+@mutation("japanese-pal-ntsc-decode", "swap the two jumper ends on JP6")
+def _(ctx):
+    j = ctx.board("jap50")
+    _set(j, "JP6", "1", "R3")
+    _set(j, "JP6", "3", "R2")
+
+
+@mutation("japanese-pal-ntsc-decode", "take L0 out of the PAL gating term")
+def _(ctx):
+    _set(ctx.board("jap20"), "Z45", "2", "GND")
+
+
 @mutation("japanese-sheet-map", "make the two Japanese boards differ by sheet")
 def _(ctx):
     ctx.board("jap20").comps["Z53"]["sheet"] = "Elsewhere"

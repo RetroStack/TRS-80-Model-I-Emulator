@@ -22,6 +22,7 @@ Without `TRS80_SCHEMATICS` the netlist-backed claims skip and the run still pass
 | [`revisions.md`](revisions.md) | **Which machine are we talking about.** The four US main boards, the two Japanese ones, and every wiring difference between them — a list that is asserted to be complete. |
 | [`keyboard.md`](keyboard.md) | The matrix, the wire-OR that makes a read the sum of the selected rows, the numeric keypad the machine cannot see, and the ROM scan timings that make emulated typing drop characters. |
 | [`video.md`](video.md) | **The screen.** A kilobyte at `3C00`, seven bits stored and the eighth rebuilt by a NOR gate, block graphics, the character generators, and what 32-column mode really does. |
+| [`cassette.md`](cassette.md) | **Tape.** A two-bit DAC whose rest state is not zero, an input flip-flop that any port `FF` write clears, the motor relay, and the 255-byte leader. |
 | [`sources.md`](sources.md) | Every source, what kind of thing it is, how much it can carry, and where each has been caught being wrong. |
 | [`netlists/`](netlists/README.md) | All eleven boards as text: every component, every pin, every connection, `grep`-able. Generated, not transcribed. |
 | [`verify/`](verify/README.md) | The harness. One assertion per documented claim, a parser validated against a second format, and mutation tests proving the assertions can fail. |
@@ -41,7 +42,7 @@ readback, the mode-select inversion, the cassette DAC's rest voltage, the two Ja
 character generators — the reasoning is carried in the code at the point of use and traced
 back to the sheet here.
 
-Documents still to be written are referred to as `` `video.md` *(planned)* `` rather than
+Documents still to be written are referred to as `` `floppy.md` *(planned)* `` rather than
 linked, so nothing in this folder is a dead link.
 
 ---

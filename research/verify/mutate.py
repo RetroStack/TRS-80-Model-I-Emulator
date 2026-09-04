@@ -196,6 +196,13 @@ def _(ctx):
     )
 
 
+@mutation("cassette-output-network", "take the second DAC bit off the true output")
+def _(ctx):
+    # Connect Q1, the side the board leaves idle. If both sides of the flip-flop
+    # are used the inversion the document rests on is not there.
+    _set(ctx.board("revg"), "Z59", "7", "MODESEL")
+
+
 @mutation("keyboard-matrix-map", "move one key to another column")
 def _(ctx):
     # SW10 is row 0 bit 1, the `A` key; R1C's net is bit 1's column.

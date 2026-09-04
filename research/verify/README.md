@@ -76,7 +76,7 @@ watches the drawing rather than a copy of it. All of those restore from the orig
 the run checks afterwards that nothing was left behind.
 
 Each mutation corrupts the data in exactly the way one claim denies, and that claim is
-then required to fail. **Sixty-five mutations, sixty-five caught.** A mutation the claim
+then required to fail. **Sixty-six mutations, sixty-six caught.** A mutation the claim
 survives is printed as `SURVIVED`, and that is a defect in the claim.
 
 A mutation is only worth as much as its reach. `nets` is the authoritative structure and
@@ -127,7 +127,7 @@ Deleting the keyboard's `R2` does not fail the claim, because the main boards ha
 It catches a designator that exists nowhere, not one attributed to the wrong board.
 
 `documents-have-no-dangling-links` requires every relative link in `research/` to resolve. The
-documents still being written are referred to as `` `video.md` *(planned)* `` rather than linked,
+documents still being written are referred to as `` `floppy.md` *(planned)* `` rather than linked,
 so the folder has no dead link at any commit and the check will catch a planned document that
 lands under a different name.
 
@@ -140,9 +140,9 @@ bytes.
 A claim may declare no document. That means the fact is verified and the assertion runs, but no
 prose has been written for it yet — the remaining documents are still being written. The drift
 check requires every such claim to appear in this list, so nothing verified can be quietly
-forgotten:
+forgotten.
 
-- `level2-leader-is-255-bytes` — awaiting `cassette.md`.
+The list is empty: every claim currently declares a document.
 
 ## Adding a claim
 

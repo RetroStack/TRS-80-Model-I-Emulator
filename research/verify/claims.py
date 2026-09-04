@@ -741,13 +741,62 @@ def _(ctx):
 
 @claim(
     "rom-cason-sets-bit-2",
-    "revisions.md",
+    "cassette.md",
     "CASON at 0212h loads HL with 0FF04h before the port FF writer, so the "
     "cassette motor is bit 2.",
 )
 def _(ctx):
     d = ctx.rom("rom_a_L2_v13.bin")
     assert d[0x0216:0x0219] == bytes([0x21, 0x04, 0xFF]), d[0x0216:0x0219].hex()
+
+
+@claim(
+    "cassette-output-network",
+    "cassette.md",
+    "The port FF latch uses Q0 for the first DAC bit and /Q1 for the second - "
+    "their complements are left unconnected, which is what makes CASSOUT2 "
+    "inverted - Q2 drives the relay through Z41 with CR3 across the coil, and "
+    "the input flip-flop is Z24C/Z24D reset by /OUTSIG. All four US boards.",
+)
+def _(ctx):
+    for b in ("reva", "revd", "reve", "revg"):
+        n = ctx.board(b)
+        for ref, val in (("Z59", "74LS175"), ("Z4", "LM3900"), ("Z24", "74LS132"),
+                         ("Z41", "75452"), ("R53", "1.2k"), ("R54", "7.5k"),
+                         ("R55", "7.5k"), ("R56", "220k"), ("CR3", "1N4148")):
+            assert n.comps[ref]["value"] == val, f"{b}: {ref} is {n.comps[ref]['value']}"
+
+        # Which side of each flip-flop is used, proved by the other side going
+        # nowhere. Pins 2/6/10/14 are Q0, /Q1, Q2, /Q3; 3/7/11/15 their opposites.
+        for used, unused in (("2", "3"), ("6", "7"), ("10", "11"), ("14", "15")):
+            assert len(n.pins_on(n.net_named("Z59", used) or "?")) > 1, (
+                f"{b}: Z59 pin {used} drives nothing"
+            )
+            idle = n.net_named("Z59", unused) or ""
+            assert idle.startswith("unconnected-"), (
+                f"{b}: Z59 pin {unused} is on {idle}; the inversion story is wrong"
+            )
+
+        # The DAC ladder hangs off Q0 and /Q1.
+        assert ("R54", "1") in n.pins_on(n.net_named("Z59", "2")), f"{b}: Q0 misses R54"
+        q1 = set(n.pins_on(n.net_named("Z59", "6")))
+        assert {("R55", "2"), ("R56", "1")} <= q1, f"{b}: /Q1 misses the ladder: {q1}"
+
+        # The motor: Q2 -> Z41A's tied-together inputs -> K1, CR3 to +5V.
+        assert {("Z41", "1"), ("Z41", "2")} <= set(n.pins_on(n.net_named("Z59", "10")))
+        assert n.net_of("Z41", 3) == n.net_of("K1", 2) == n.net_of("CR3", 2), "relay drive"
+        assert n.net_named("CR3", 1) == "+5V", f"{b}: CR3 cathode on {n.net_named('CR3', 1)}"
+
+        # /Q3 is the mode select, and it is the one of the four the sheet names.
+        assert n.net_named("Z59", "14") == "MODESEL", f"{b}: {n.net_named('Z59', '14')}"
+
+        # The input flip-flop: Z24C (9,10->8) and Z24D (12,13->11) cross-coupled,
+        # set from the LM3900's pin 10 and reset by the port FF write strobe.
+        assert n.net_named("Z24", "13") == "~{OUTSIG}", f"{b}: {n.net_named('Z24', '13')}"
+        assert n.net_of("Z24", 8) == n.net_of("Z24", 12), f"{b}: Z24C does not feed Z24D"
+        assert n.net_of("Z24", 11) == n.net_of("Z24", 10), f"{b}: Z24D does not feed Z24C"
+        assert ("Z4", "10") in n.pins_on(n.net_named("Z24", "9")), f"{b}: Z4 does not set it"
+        assert ("Z44", "12") in n.pins_on(n.net_named("Z24", "8")), f"{b}: Z44E misses it"
 
 
 @claim(
@@ -1256,7 +1305,7 @@ def _(ctx):
 
 @claim(
     "level2-leader-is-255-bytes",
-    None,  # awaiting cassette.md
+    "cassette.md",
     "The Level II tape leader loop is LD B,0FFh with the XOR A outside it, so it "
     "writes 255 zero bytes and not 256.",
 )

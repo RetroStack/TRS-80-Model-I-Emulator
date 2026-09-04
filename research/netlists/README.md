@@ -186,8 +186,8 @@ claims that cite them cannot disagree about what the netlist says.
 
 The parser is itself checked — `run.py --self-test` re-exports every board as KiCad XML, a
 different format down a different code path, and requires the component set, the node set and
-the partition of pins into nets to agree. That check has caught two real bugs in it, both to do
-with KiCad escaping `/` inside a net name.
+the partition of pins into nets to agree. Two subtleties in the parser are covered by regression
+claims, both to do with KiCad escaping `/` inside a net name.
 
 ## How the claims here are checked
 

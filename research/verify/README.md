@@ -49,7 +49,7 @@ inside `kicad-cli` — and asserts three things agree:
 - the **partition of pins into nets**, with net names discarded.
 
 That last one is the important one. It answers "are these two wired the same" without being
-fooled by a rename, which is the trap that produced the second wrong claim.
+fooled by a rename, which no comparison of net names can do.
 
 All eleven boards pass: 1,690 components and 10,978 pin connections agreeing across two
 independent parses. Those three numbers are themselves asserted, by

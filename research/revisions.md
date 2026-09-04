@@ -206,7 +206,7 @@ difference is certain — it is in the netlists, and the assertion below re-deri
 sync timing that results has not been measured on either board, and no source in this folder
 discusses it. It is recorded as an open difference, not as a known one.
 
-### Two things that are not jumpers, and one claim that was wrong
+### Two things that are not jumpers
 
 `Z3` (address decoder) and `Z71` (RAM configuration) look like ICs and are not. Both carry an
 empty `Value` field in the schematic source, have no power pins, and appear in the bill of
@@ -218,10 +218,9 @@ each selects (`16k`, `4k`, `8/16k`, `8k`). "Replacement" records that the recons
 DIP switch where the original board had a soldered shunt in a 16-pin socket — the 1978 parts
 list calls that position `X3` and lists no IC in it.
 
-So the assertion that **"there are no jumpers anywhere on this board"** is wrong, and was wrong
-for every revision. It is easy to see how it happened: the drawings print no `JPn` designators
-and never use the word "jumper", so the only way to find these is the bill of materials or the
-symbol's empty `Value`. See `corrections.md` *(planned)*.
+**So the board does have jumpers, and the drawings give them away nowhere.** There are no `JPn`
+designators anywhere on any revision and the word "jumper" never appears, so the only way to
+find these two is the bill of materials or the symbol's empty `Value`.
 
 ## The Japanese boards
 

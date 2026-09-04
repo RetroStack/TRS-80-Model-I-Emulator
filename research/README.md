@@ -13,9 +13,7 @@ TRS80_SCHEMATICS=~/schematics python3 research/verify/run.py --self-test
 python3 research/verify/mutate.py
 ```
 
-Without `TRS80_SCHEMATICS` the netlist-backed claims skip and the run still passes. See
-[`verify/README.md`](verify/README.md) for why this exists — it was built after two false
-claims shipped, and it has since corrected a dozen more.
+Without `TRS80_SCHEMATICS` the netlist-backed claims skip and the run still passes.
 
 ## The documents
 

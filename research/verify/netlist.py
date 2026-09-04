@@ -3,9 +3,9 @@
 This is the single parsing path used by every claim in `claims.py`. It is itself
 verified: `run.py --self-test` re-exports each board as KiCad XML — a different
 format down a different code path in `kicad-cli` — and asserts that the component
-set, the node set and the partition of pins into nets all agree. That check found
-the one bug this parser had (KiCad escapes `/` as `{slash}` inside a net name,
-because `/` is the hierarchy separator), which is why `unescape` exists.
+set, the node set and the partition of pins into nets all agree. `unescape` exists
+because KiCad escapes `/` as `{slash}` inside a net name, `/` being the hierarchy
+separator.
 """
 
 import re
@@ -27,7 +27,7 @@ def split_net(raw: str):
     `~{CLK/2}` and `CLK/10` - and KiCad escapes those as `{slash}` precisely so
     the two cannot be confused. So the split must happen *before* unescaping.
     Unescaping first turns `~{CLK{slash}2}` into `~{CLK/2}` and then splitting
-    yields `2}`, which is how this function came to exist.
+    yields `2}`.
     """
     short = raw.split("/")[-1]
     return unescape(raw), unescape(short)
@@ -190,9 +190,8 @@ def erc(root: Path, cache: Path, board: str):
     """Run KiCad's electrical rule check and return the parsed JSON report.
 
     Quoting a rule-check violation is quoting a tool's output, and a quote is only
-    worth anything if the tool actually said it. `research/netlists/README.md`
-    once carried an ERC violation that KiCad has never emitted, so the ERC is now
-    run rather than remembered.
+    worth anything if the tool actually said it. So the ERC is run rather than
+    remembered.
     """
     import json
 

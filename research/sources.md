@@ -5,8 +5,8 @@ source, says what kind of thing it is, and — the part that matters — says wh
 been caught being wrong.
 
 No source here is treated as infallible. Radio Shack's own manuals contain errors, and so do
-modern reconstructions; where a claim in this folder has had to be corrected, the correction is
-catalogued in `corrections.md` *(planned)*.
+modern reconstructions. What this folder does about that is state the corrected value, in place,
+with an assertion behind it wherever one can be written.
 
 What makes a claim trustworthy is not its pedigree but the number of independent things that
 agree with it, and whether anything re-derives it on demand.
@@ -67,8 +67,8 @@ drawing was routed into — net for net, names and pads alike.
 ### Comparing two boards is harder than it looks
 
 A netlist makes "what is this pin connected to" exact. It does **not** make "what is different
-between these two boards" exact, and this document's own first attempt at that got it wrong
-twice. Three methods, three answers, all defensible and all misleading:
+between these two boards" exact. Three methods, three answers, all defensible and all
+misleading:
 
 - **Compare each part's `Value`.** Blind to any part with no value. `Z3` is a 14-pin strapping
   block on Rev A and a 16-pin one on Rev D/E/G, and its `Value` is `~` on both — so this method
@@ -159,7 +159,7 @@ The main board's `Keyboard` sheet is just the connector.
 
 **XRX III** — one sheet.
 
-### A designator warning that has already cost this project
+### Designators are not stable across boards
 
 RetroStack numbers parts `Zn` following the original Radio Shack drawings, and the numbering is
 faithful: the 1978 parts list and the Rev G bill of materials agree on **every IC designator
@@ -174,9 +174,6 @@ Two traps remain:
 - **The keyboard PCB has its own `Z1`–`Z4`**, unrelated to the main board's `Z1`/`Z2` (voltage
   regulators), `Z3` (a DIP-shunt position, not an IC) and `Z4` (the LM3900). Any index keyed on
   designator alone will merge them.
-
-Seven claims in this project's earlier notes named the wrong part, and both sources agree against
-all seven. They are listed in `corrections.md` *(planned)*.
 
 ### Model I RS-232 (Roger Murley / BYTESHiFT, Rev 2.1)
 

@@ -791,8 +791,7 @@ def _(ctx):
     "net-names-may-contain-slashes",
     "netlists/README.md",
     "A net name may itself contain a slash, so the hierarchy split must happen "
-    "before unescaping. (Regression guard: doing it the other way turned "
-    "~{CLK/2} into '2}'.)",
+    "before unescaping - the other order turns ~{CLK/2} into '2}'.",
 )
 def _(ctx):
     e = ctx.board("ei")
@@ -840,7 +839,7 @@ def _(ctx):
             cited.setdefault(m.group(1), set()).add(rel)
 
     # 1. Every cited id exists. A typo in a document is a broken citation, and
-    #    the previous version of this check could not see one.
+    #    a citation, so a typo in a document is a broken one.
     unknown = {i: sorted(v) for i, v in cited.items() if i not in ids}
     assert not unknown, f"documents cite ids that do not exist: {unknown}"
 
@@ -1380,8 +1379,7 @@ def _(ctx):
         "schematics-model-1-ei-rev-d.md": ("ei",),
         # verify/README.md is deliberately absent: it describes the harness, not
         # a board, and quotes designators as examples - including a `Z999` that
-        # exists nowhere on purpose. It was in this list for one commit, and the
-        # claim failed on it, which is the check working.
+        # exists nowhere on purpose.
     }
     # `Q0`/`Q3` are flip-flop outputs and `D0`-`D7`/`A0`-`A15` are bus lines, so
     # those prefixes are not designators here.

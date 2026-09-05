@@ -27,19 +27,34 @@ mod tape;
 mod zip;
 
 #[derive(Parser)]
-#[command(name = "trs80", version, about = "A TRS-80 Model I emulator")]
+#[command(
+    name = "trs80",
+    version,
+    about = "A TRS-80 Model I emulator",
+    long_about = "A TRS-80 Model I emulator.\n\n\
+                  With no subcommand it opens the desktop window, which is what a person \
+                  usually wants. An agent should run `trs80 mcp`, which speaks the Model \
+                  Context Protocol on stdin and stdout — an MCP client configuration must \
+                  name that subcommand, because a bare `trs80` opens a window and never \
+                  speaks the protocol."
+)]
 struct Cli {
+    /// Omitted, this opens the desktop window — see the `gui` subcommand.
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
 enum Command {
     /// Boot the machine headlessly, optionally type something, and print the screen.
     Run(RunArgs),
-    /// Open the desktop window.
+    /// Open the desktop window. Also what a bare `trs80` with no arguments does.
     Gui(GuiArgs),
     /// Serve the Model Context Protocol on stdin/stdout, for an LLM to drive.
+    ///
+    /// This is the subcommand an MCP client configuration must name. A bare `trs80`
+    /// opens the desktop window instead and never speaks the protocol, so a config or a
+    /// launch script that omits `mcp` will appear to hang.
     Mcp(McpArgs),
     /// Send one tool call as JSON and print the reply. Useful for scripting and for
     /// checking what an agent would see.
@@ -440,10 +455,13 @@ impl MachineArgs {
         }
     }
 
-    /// The media search path the window and the browser view offer.
+    /// The media search path the desktop window offers.
     ///
-    /// Unlike `agent_media_library` this includes the implicit `./media`, because a
-    /// person choosing a file in a window is not the sandbox this guards.
+    /// Unlike `agent_media_library` this includes the implicit `./media`: a person
+    /// picking a file in a window they launched is not the thing the other one guards.
+    /// The browser view deliberately does *not* use this — `trs80 serve` can be bound
+    /// off loopback, so what it offers must be something someone named on purpose.
+    #[cfg(feature = "gui")]
     fn media_library(&self) -> trs80_host::MediaLibrary {
         let lib = trs80_host::MediaLibrary::from_env();
         match &self.media_dir {
@@ -779,7 +797,7 @@ struct RunArgs {
     png: Option<PathBuf>,
 }
 
-#[derive(Args)]
+#[derive(Args, Default)]
 struct GuiArgs {
     #[command(flatten)]
     machine: MachineArgs,
@@ -814,6 +832,19 @@ struct ServeArgs {
     /// Skip the MEM SIZE prompt; leave the machine at cold start.
     #[arg(long)]
     no_boot: bool,
+    /// Accept files sent from the browser page, and offer them beside the media library.
+    ///
+    /// Off by default: this is the only thing the server does that writes to your
+    /// filesystem. An upload always needs this run's token, even on loopback — unlike
+    /// every other route, which loopback alone is enough for.
+    #[arg(long)]
+    allow_upload: bool,
+    /// Where uploads are written. Implies `--allow-upload`.
+    ///
+    /// Without it they go to a directory under the system temp dir, emptied at the
+    /// start of every run — an upload is a thing you are doing now, not a collection.
+    #[arg(long, value_name = "DIR")]
+    upload_dir: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -830,18 +861,22 @@ struct ToolArgs {
 
 fn main() -> Result<()> {
     match Cli::parse().command {
-        Command::Run(a) => run(a),
-        Command::Gui(a) => gui(a),
-        Command::Mcp(a) => mcp(a),
-        Command::Tool(a) => tool(a),
-        Command::Serve(a) => serve(a),
-        Command::Asm(a) => asm::asm(a),
-        Command::Basic(a) => basic::basic(a),
-        Command::Tape(a) => tape::tape(a),
-        Command::Disk(a) => disk::disk(a),
-        Command::Dos(a) => dos::dos(a),
-        Command::Media(a) => media::media(a),
-        Command::Presets => {
+        // A bare `trs80` opens the window. The common case is a person, and the agent's
+        // command is one word away — `gui()` already refuses on a build without the
+        // feature, so no second path is needed for the headless build.
+        None => gui(GuiArgs::default()),
+        Some(Command::Run(a)) => run(a),
+        Some(Command::Gui(a)) => gui(a),
+        Some(Command::Mcp(a)) => mcp(a),
+        Some(Command::Tool(a)) => tool(a),
+        Some(Command::Serve(a)) => serve(a),
+        Some(Command::Asm(a)) => asm::asm(a),
+        Some(Command::Basic(a)) => basic::basic(a),
+        Some(Command::Tape(a)) => tape::tape(a),
+        Some(Command::Disk(a)) => disk::disk(a),
+        Some(Command::Dos(a)) => dos::dos(a),
+        Some(Command::Media(a)) => media::media(a),
+        Some(Command::Presets) => {
             println!("Character generators (--charset-set):");
             for c in CharSet::ALL {
                 println!("  {:<3} {}", c.number(), c.describe());
@@ -1145,7 +1180,14 @@ fn gui(args: GuiArgs) -> Result<()> {
     // The window takes the session, so keep a handle for the teardown.
     let keep = session.clone();
     let media = args.machine.media_library();
-    let out = trs80_gui::run(session, roms, media).map_err(|e| anyhow::anyhow!("{e}"));
+    let out = trs80_gui::run(session, roms, media).map_err(|e| {
+        // Without a display — over SSH, or in a container built with the feature on —
+        // eframe's error is a toolkit string that says nothing about what to do next.
+        anyhow::anyhow!(
+            "{e}\ncould not open a window. Without a display, use `trs80 mcp` for an \
+             agent, `trs80 serve` for a browser view, or `trs80 run` for one-shot output"
+        )
+    });
     teardown(&args.machine, &keep);
     keep.shutdown();
     out
@@ -1153,7 +1195,15 @@ fn gui(args: GuiArgs) -> Result<()> {
 
 #[cfg(not(feature = "gui"))]
 fn gui(_args: GuiArgs) -> Result<()> {
-    bail!("this binary was built without the `gui` feature")
+    // Reached by `trs80 gui` and by a bare `trs80`, so it has to say what to run instead
+    // rather than only what is missing — a headless build is the one an agent, a server
+    // or a container has, and every one of those has something better to do than open a
+    // window it does not have.
+    bail!(
+        "this binary was built without the `gui` feature, so there is no window to open. \
+         Use `trs80 mcp` for an agent, `trs80 serve` for a browser view, or `trs80 run` \
+         for one-shot output"
+    )
 }
 
 fn mcp(args: McpArgs) -> Result<()> {
@@ -1203,11 +1253,37 @@ fn serve(args: ServeArgs) -> Result<()> {
         .with_context(|| format!("binding {}", args.bind))?;
     let addr = listener.local_addr()?;
     let keep = session.clone();
+
+    // Uploads, when asked for. The directory joins the media search path rather than
+    // being reachable by a route of its own: a file that arrives is then offered by the
+    // same picker as everything else, and loaded by the same audited call.
+    let uploads = match (args.allow_upload, &args.upload_dir) {
+        (_, Some(dir)) => Some(
+            trs80_http::UploadDir::at(dir)
+                .with_context(|| format!("upload directory {}", dir.display()))?,
+        ),
+        (true, None) => Some(trs80_http::UploadDir::scratch().context("upload directory")?),
+        (false, None) => None,
+    };
+
     // The agent is built here, not inside the server, because this is where
     // `--file-root` is known. The server used to build its own and reach the working
     // directory instead — while the banner below printed the root the user asked for.
-    let server =
-        trs80_http::Server::with_agent(args.machine.agent(session, &args.machine.roms()?)?);
+    let mut agent = args.machine.agent(session, &args.machine.roms()?)?;
+    if let Some(up) = &uploads {
+        let library = args
+            .machine
+            .agent_media_library()
+            .unwrap_or_default()
+            .with_dir(up.path());
+        agent = agent.with_media(library);
+    }
+    let mut server = trs80_http::Server::with_agent(agent);
+    if let Some(up) = uploads {
+        let remote = args.allow_upload || args.upload_dir.is_some();
+        println!("uploads are written to {}", up.path().display());
+        server = server.with_uploads(up, remote);
+    }
     // Off-loopback, the token is the only way in — and the server must not hand it out
     // itself, or the gate means nothing. So it is printed here, and the URL carries it:
     // the operator copies a link that works, rather than being told a header to set by
@@ -1225,6 +1301,15 @@ fn serve(args: ServeArgs) -> Result<()> {
             addr.ip(),
             args.machine.root()?.path().display(),
         );
+        if args.allow_upload || args.upload_dir.is_some() {
+            eprintln!(
+                "trs80: uploads are on, so they can also write files into {}.",
+                server
+                    .uploads_path()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default()
+            );
+        }
     }
     let served = server.serve(listener);
     teardown(&args.machine, &keep);
@@ -1485,5 +1570,62 @@ mod tests {
 
         let bare = load_kind(Path::new("README")).unwrap_err().to_string();
         assert!(bare.contains("without an extension"), "{bare}");
+    }
+
+    /// A bare command line means the window.
+    ///
+    /// The parse, not the effect: opening one in a test is not a thing to do. What
+    /// matters is that clap accepts no subcommand and reports `None`, which is the arm
+    /// that calls `gui`.
+    #[test]
+    fn a_bare_command_line_asks_for_the_window() {
+        let cli = Cli::try_parse_from(["trs80"]).expect("a bare command line parses");
+        assert!(cli.command.is_none());
+    }
+
+    /// And everything else about the top level is unchanged.
+    #[test]
+    fn help_version_and_a_bad_subcommand_behave_as_before() {
+        use clap::error::ErrorKind;
+        let kind = |args: &[&str]| match Cli::try_parse_from(args) {
+            Err(e) => e.kind(),
+            Ok(_) => panic!("{args:?} parsed when it should not have"),
+        };
+        assert_eq!(kind(&["trs80", "--help"]), ErrorKind::DisplayHelp);
+        assert_eq!(kind(&["trs80", "--version"]), ErrorKind::DisplayVersion);
+        assert_eq!(
+            kind(&["trs80", "wibble"]),
+            ErrorKind::InvalidSubcommand,
+            "an unknown subcommand must still be an error, not a window"
+        );
+        // A machine flag belongs to a subcommand, not to the top level.
+        assert_eq!(
+            kind(&["trs80", "--media-dir", "/x"]),
+            ErrorKind::UnknownArgument
+        );
+    }
+
+    /// The window a bare `trs80` opens is the one `trs80 gui` opens.
+    ///
+    /// `GuiArgs::default()` goes through `MachineArgs`'s hand-written `Default`, which
+    /// carries a comment warning it must be kept in step with the `#[arg(default_value)]`s
+    /// above it. This is that warning, made mechanical.
+    #[test]
+    fn a_bare_command_line_and_gui_are_the_same_command() {
+        let ok = match Cli::try_parse_from(["trs80", "gui"]) {
+            Ok(c) => c,
+            Err(e) => panic!("`gui` did not parse: {e}"),
+        };
+        let parsed = match ok.command {
+            Some(Command::Gui(a)) => a,
+            _ => panic!("`gui` did not parse as Gui"),
+        };
+        let bare = GuiArgs::default();
+        assert_eq!(parsed.machine.preset, bare.machine.preset);
+        assert_eq!(parsed.machine.speed, bare.machine.speed);
+        assert_eq!(parsed.machine.ram, bare.machine.ram);
+        assert_eq!(parsed.machine.media_dir, bare.machine.media_dir);
+        assert_eq!(parsed.load, bare.load);
+        assert_eq!(parsed.start, bare.start);
     }
 }

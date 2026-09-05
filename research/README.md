@@ -42,7 +42,9 @@ the assertions read schematics, ROM images and the documents themselves.
 | [`revisions.md`](revisions.md) | **Which machine are we talking about.** The four US main boards, the two Japanese ones, and every wiring difference between them — a list that is asserted to be complete. |
 | [`keyboard.md`](keyboard.md) | The matrix, the wire-OR that makes a read the sum of the selected rows, the numeric keypad the machine cannot see, and the ROM scan timings that make emulated typing drop characters. |
 | [`video.md`](video.md) | **The screen.** A kilobyte at `3C00`, seven bits stored and the eighth rebuilt by a NOR gate, block graphics, the character generators, and what 32-column mode really does. |
+| [`floppy.md`](floppy.md) | **Disk.** The FD1771 and its four registers, the motor one-shot that clears drive select, a `READY` line the board invents, and the two incompatible ways to add double density. |
 | [`cassette.md`](cassette.md) | **Tape.** A two-bit DAC whose rest state is not zero, an input flip-flop that any port `FF` write clears, the motor relay, and the 255-byte leader. |
+| [`rs232.md`](rs232.md) | **Serial.** Four ports on `E8`–`EB`, two baud rates at once, a reset that does not clear the control latch, and why no Model I serial driver uses interrupts. |
 | [`sources.md`](sources.md) | Every source, what kind of thing it is, how much it can carry, and where each has been caught being wrong. |
 | [`netlists/`](netlists/README.md) | All eleven boards as text: every component, every pin, every connection, `grep`-able. Generated, not transcribed. |
 | [`verify/`](verify/README.md) | The harness. One assertion per documented claim, a parser validated against a second format, and mutation tests proving the assertions can fail. |
@@ -61,8 +63,9 @@ Four things here contradict the period documentation and are right anyway — th
 readback, the mode-select inversion, the cassette DAC's rest voltage and the two Japanese
 character generators. Each is traced to the sheet that settles it.
 
-Documents still to be written are referred to as `` `floppy.md` *(planned)* `` rather than
-linked, so nothing in this folder is a dead link.
+Every document that exists is listed above, and every one is linked. A document still to be
+written is named in prose and marked `*(planned)*` rather than linked, so this folder has no
+dead link at any commit — there are none outstanding at present.
 
 ## Licence and sources
 

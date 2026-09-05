@@ -332,9 +332,9 @@ correctly named and separate.
 
 | Thing | Status here |
 |---|---|
-| Percom Doubler | two hand-drawn boards, 1982 and 1986 — see `floppy.md` *(planned)* |
+| Percom Doubler | two hand-drawn boards, 1982 and 1986 — see [`floppy.md`](floppy.md) |
 | Radio Shack doubler (26-1143) | **no drawing available**; behaviour established from software |
-| RS-232-C card | a modern rebuild of the 26-1145 — see `rs232.md` *(planned)* |
+| RS-232-C card | a modern rebuild of the 26-1145 — see [`rs232.md`](rs232.md) |
 | ALPS keyboard | its own PCB, its own `Z1`–`Z4` — see [`keyboard.md`](keyboard.md) |
 | The lowercase modification | a wire and an eighth RAM — see [`video.md`](video.md) |
 

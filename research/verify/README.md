@@ -126,10 +126,10 @@ is about the keyboard and the main boards, so a reference is accepted if any one
 Deleting the keyboard's `R2` does not fail the claim, because the main boards have an `R2` too.
 It catches a designator that exists nowhere, not one attributed to the wrong board.
 
-`documents-have-no-dangling-links` requires every relative link in `research/` to resolve. The
-documents still being written are referred to as `` `floppy.md` *(planned)* `` rather than linked,
-so the folder has no dead link at any commit and the check will catch a planned document that
-lands under a different name.
+`documents-have-no-dangling-links` requires every relative link to resolve. A document still to
+be written is named in prose and marked `*(planned)*` rather than linked, so the folder has no
+dead link at any commit and the check catches a planned document that lands under a different
+name. Nothing is outstanding at present.
 
 Both are mutation-tested by writing into `research/` — a probe file with a link to nothing, and a
 stray `Z999` appended to `revisions.md` — and `restore()` puts the folder back from the original

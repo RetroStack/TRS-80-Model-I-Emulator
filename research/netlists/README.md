@@ -67,7 +67,8 @@ Every file was checked before it was written, and every check passed:
    empty, and the Rev G BOM says so in its own note — see below.
 3. **Against independent sources**, for the claims that matter. The Expansion Interface's
    `Z43` decode inputs, its timer flip-flops, its motor one-shot values and its `/SYSRES`
-   distribution all match the Radio Shack service manual. The Rev G part-to-designator map
+   distribution all match the Radio Shack service manual — the floppy half of that is in
+   [`../floppy.md`](../floppy.md). The Rev G part-to-designator map
    matches the 1978 Radio Shack parts list on every IC. The keyboard adapter's pin map is
    confirmed by two boards it was derived from and by the ROM.
 
@@ -202,13 +203,8 @@ which also validates the netlist parser against KiCad's own XML export before te
 - `ei-37ex-decode-inputs`
 - `ei-a4-reaches-other-things`
 - `ei-timer-acknowledge-on-read`
-- `ei-motor-oneshot`
-- `ei-oneshot-clears-drive-select`
 - `ei-sysres-distribution`
-- `ei-interrupt-bits`
 - `ei-r16-r24-are-not-int-pullups`
-- `ei-drq-unconnected`
-- `ei-j5-no-side-select`
 - `us-boards-match-their-pcb-copper`
 - `japanese-boards-disagree-with-their-copper`
 - `enable-pins-are-clear-of-the-data-rows`

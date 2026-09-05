@@ -518,7 +518,7 @@ def _(ctx):
 
 @claim(
     "ei-motor-oneshot",
-    "netlists/README.md",
+    "floppy.md",
     "The motor one-shot is Z33B with R25=200k and C62=33uF, triggered by "
     "/37E0_WRITE; 0.45*R*C = 2.97s.",
 )
@@ -533,7 +533,7 @@ def _(ctx):
 
 @claim(
     "ei-oneshot-clears-drive-select",
-    "netlists/README.md",
+    "floppy.md",
     "The one-shot's Q drives Z47's master reset, so the motor timing out "
     "deselects every drive.",
 )
@@ -564,7 +564,7 @@ def _(ctx):
 
 @claim(
     "ei-interrupt-bits",
-    "netlists/README.md",
+    "rs232.md",
     "At 37E0 the timer is D7 and the floppy is D6; one 74LS367 serves both "
     "status registers, split by enable.",
 )
@@ -593,7 +593,7 @@ def _(ctx):
         assert not any("INTRQ" in (n or "") for n in nets), f"{ref} touches an INTRQ net"
 
 
-@claim("ei-drq-unconnected", "netlists/README.md", "The FD1771's DRQ pin 38 is not connected.")
+@claim("ei-drq-unconnected", "floppy.md", "The FD1771's DRQ pin 38 is not connected.")
 def _(ctx):
     e = ctx.board("ei")
     assert e.value("Z42") == "FD1771"
@@ -601,7 +601,7 @@ def _(ctx):
     assert n is None or "unconnected" in n, f"DRQ is on {n}"
 
 
-@claim("ei-j5-no-side-select", "netlists/README.md", "J5 carries no side-select line.")
+@claim("ei-j5-no-side-select", "floppy.md", "J5 carries no side-select line.")
 def _(ctx):
     e = ctx.board("ei")
     nets = {e.net_named("J5", p) for p in range(1, 35)}

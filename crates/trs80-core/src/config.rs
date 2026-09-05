@@ -123,7 +123,7 @@ impl Doubler {
 
     /// The name `--doubler` takes and a menu shows.
     ///
-    /// Owned here for the reason `RomSet::name` is: the CLI and the GUI each wrote their
+    /// Owned here for the reason `CharSet::name` is: the CLI and the GUI each wrote their
     /// own list and the two had drifted — one combo box read "Radio Shack" collapsed and
     /// "Radio Shack (26-1143)" twelve lines later in its own menu, while the CLI's error
     /// advertised `tandy`, a spelling that appeared nowhere else.

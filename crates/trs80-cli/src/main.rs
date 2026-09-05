@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use trs80_agent::root::Root;
 use trs80_agent::{Agent, Body};
 use trs80_core::{
-    CellRect, CharGen, CharGenJumper, CharSet, Doubler, MachineConfig, RomSet, Roms, Stop, StopSet,
+    CellRect, CharGen, CharGenJumper, CharSet, Doubler, MachineConfig, Roms, Stop, StopSet,
     TextEncoding, TypingTiming,
 };
 
@@ -77,13 +77,15 @@ struct MachineArgs {
     /// Initial speed: `1x` (authentic), `max`, or any multiplier.
     #[arg(long, default_value = "1x")]
     speed: String,
-    /// Load ROM images from files instead of the built-in Level II v1.3 set.
+    /// Load the system ROM from a pair of files instead of the built-in Level II
+    /// v1.3. A 4K ROM_A is taken whole and ROM_B ignored; an 8K one is followed by
+    /// ROM_B's lower 4K.
     #[arg(long, num_args = 2, value_names = ["ROM_A", "ROM_B"])]
     rom: Option<Vec<PathBuf>>,
-    /// Pick a built-in system ROM: `level1`, `level2-v1.0` through `level2-v1.3`,
-    /// `level2-v1.3-patched`, or `diagnostic`. Also accepts the slot number 0-7.
-    #[arg(long, value_name = "SET")]
-    rom_set: Option<String>,
+    /// Load the system ROM from one combined image: ROM A and ROM B concatenated,
+    /// as the files in `roms/system/` are. 4K or 12K.
+    #[arg(long, value_name = "FILE")]
+    rom_image: Option<PathBuf>,
     /// Load the character generator from a file.
     #[arg(long)]
     charset: Option<PathBuf>,
@@ -191,7 +193,7 @@ impl Default for MachineArgs {
             ei: None,
             lowercase: false,
             rom: None,
-            rom_set: None,
+            rom_image: None,
             charset: None,
             charset_set: None,
             charset_b: None,
@@ -372,19 +374,13 @@ impl MachineArgs {
             (None, Some(s)) => named(s)?,
             (None, None) => Roms::embedded().charset,
         };
-        let mut roms = match (&self.rom, &self.rom_set) {
+        let mut roms = match (&self.rom, &self.rom_image) {
             (Some(paths), _) => {
                 let a = read(&paths[0])?;
                 let b = read(&paths[1])?;
                 Roms::from_split(&a, &b, &charset)?
             }
-            (None, Some(s)) => {
-                let set = RomSet::parse(s).with_context(|| {
-                    let names: Vec<&str> = RomSet::ALL.iter().map(|r| r.name()).collect();
-                    format!("unknown ROM set {s:?}; the sets are {}", names.join(", "))
-                })?;
-                Roms::embedded_set(set, &charset)?
-            }
+            (None, Some(p)) => Roms::from_image(&read(p)?, &charset)?,
             (None, None) => Roms {
                 system: Roms::embedded().system,
                 charset,
@@ -800,18 +796,7 @@ fn main() -> Result<()> {
         Command::Disk(a) => disk::disk(a),
         Command::Dos(a) => dos::dos(a),
         Command::Presets => {
-            println!("System ROMs (--rom-set):");
-            for set in RomSet::ALL {
-                // The slot number is how the eight-option device addresses it, and is
-                // accepted by `--rom-set` in place of the name.
-                println!(
-                    "  {:<22} slot {}  {}",
-                    set.name(),
-                    set.slot(),
-                    set.describe()
-                );
-            }
-            println!("\nCharacter generators (--charset-set):");
+            println!("Character generators (--charset-set):");
             for c in CharSet::ALL {
                 println!("  {:<3} {}", c.number(), c.describe());
             }

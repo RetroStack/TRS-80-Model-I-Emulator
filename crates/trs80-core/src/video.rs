@@ -697,7 +697,7 @@ mod tests {
     }
 
     fn rom() -> CharRom {
-        CharRom::new(include_bytes!("../../../roms/character_set_16.bin")).unwrap()
+        CharRom::new(include_bytes!("../../../roms/char/character_set_16.bin")).unwrap()
     }
 
     fn gen() -> CharGen {

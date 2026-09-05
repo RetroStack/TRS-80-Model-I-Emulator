@@ -14,10 +14,10 @@
 //! window the control is in rather than by a badge on every row.
 
 use crate::keymap::KeyMode;
-use crate::settings::model::{CharSource, Edit, Field, Printer, RomSource};
+use crate::settings::model::{CharSource, Edit, Field, Printer};
 use crate::{App, Request, WARN};
 use eframe::egui;
-use trs80_core::{CharGenJumper, CharSet, Doubler, MachineConfig, RamFill, RamSize, RomSet};
+use trs80_core::{CharGenJumper, CharSet, Doubler, MachineConfig, RamFill, RamSize};
 use trs80_host::MachineView;
 
 /// Which page of the setup window is showing.
@@ -585,34 +585,6 @@ impl App {
             .num_columns(2)
             .spacing([16.0, 6.0])
             .show(ui, |ui| {
-                self.row(ui, Field::Rom, "System ROM");
-                let now = self.model.pending().rom.clone();
-                let text = match &now {
-                    RomSource::AsStarted => String::from("as started"),
-                    RomSource::Builtin(s) => s.name().to_string(),
-                    RomSource::Files { a, .. } => a.display().to_string(),
-                };
-                egui::ComboBox::from_id_salt("romset")
-                    .selected_text(text)
-                    .width(340.0)
-                    .show_ui(ui, |ui| {
-                        if ui.selectable_label(false, "as started").clicked() {
-                            self.model.set(Edit::Rom(RomSource::AsStarted));
-                        }
-                        for set in RomSet::ALL {
-                            if ui
-                                .selectable_label(
-                                    false,
-                                    format!("{} — {}", set.name(), set.describe()),
-                                )
-                                .clicked()
-                            {
-                                self.model.set(Edit::Rom(RomSource::Builtin(set)));
-                            }
-                        }
-                    });
-                ui.end_row();
-
                 self.row(ui, Field::CharSet, "Character generator");
                 self.charset_row(ui, "charset", false);
                 ui.end_row();

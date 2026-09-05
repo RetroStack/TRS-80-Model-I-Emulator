@@ -58,7 +58,7 @@ pub use machine::{
     InputKind, Machine, RunOutcome, ScheduledInput, Snapshot, SnapshotError, Stop, StopReason,
     StopSet,
 };
-pub use roms::{CharSet, RomSet, Roms};
+pub use roms::{CharSet, Roms};
 pub use serial::Serial;
 pub use trs80_disk::{Density, DiskImage};
 pub use trs80_z80::{disasm, Bus, Cpu};

@@ -16,25 +16,8 @@
 use std::path::PathBuf;
 use trs80_core::{
     CharGenJumper, CharSet, ConfigError, DiskConfig, Doubler, EiConfig, MachineConfig,
-    PrinterConfig, RamFill, RamSize, RomSet,
+    PrinterConfig, RamFill, RamSize,
 };
-
-/// Where the system ROM comes from.
-///
-/// `Option<RomSet>` could not say "a file I picked in the window", which is why the
-/// window's ROM menu has an "(as started)" entry where a file picker should be: there was
-/// nowhere to put the answer.
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub enum RomSource {
-    /// Whatever the window was launched with, including a pair of files from `--rom`.
-    #[default]
-    AsStarted,
-    Builtin(RomSet),
-    Files {
-        a: PathBuf,
-        b: PathBuf,
-    },
-}
 
 /// Where a character generator comes from.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -51,7 +34,6 @@ pub enum CharSource {
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Build {
     pub config: MachineConfig,
-    pub rom: RomSource,
     pub charset: CharSource,
     pub charset_b: CharSource,
 }
@@ -116,7 +98,6 @@ pub enum Edit {
     AllowWide(bool),
     GlyphFirstLine(u8),
     Chargen(CharGenJumper),
-    Rom(RomSource),
     CharSet(CharSource),
     CharSetB(CharSource),
 }
@@ -137,7 +118,6 @@ pub enum Field {
     AllowWide,
     GlyphLine,
     Chargen,
-    Rom,
     CharSet,
     CharSetB,
     /// A preset touches several rows at once.
@@ -161,7 +141,6 @@ impl Edit {
             Edit::AllowWide(_) => Field::AllowWide,
             Edit::GlyphFirstLine(_) => Field::GlyphLine,
             Edit::Chargen(_) => Field::Chargen,
-            Edit::Rom(_) => Field::Rom,
             Edit::CharSet(_) => Field::CharSet,
             Edit::CharSetB(_) => Field::CharSetB,
         }
@@ -254,9 +233,9 @@ impl Model {
             Edit::Preset(name) => {
                 if let Some(p) = MachineConfig::preset(name) {
                     // A preset is a machine: how much RAM and what is on the bus. It is
-                    // not the lowercase mod, the ROM you chose or how RAM powers up —
-                    // this crate retired `ei-48k-lowercase` on exactly that reasoning, so
-                    // picking a machine must not quietly undo those.
+                    // not the lowercase mod or how RAM powers up — this crate retired
+                    // `ei-48k-lowercase` on exactly that reasoning, so picking a machine
+                    // must not quietly undo those.
                     cfg.ram = p.ram;
                     cfg.ei = p.ei;
                     self.from_preset = Some(name);
@@ -336,7 +315,6 @@ impl Model {
             Edit::AllowWide(on) => cfg.video.allow_wide = on,
             Edit::GlyphFirstLine(n) => cfg.video.glyph_first_line = n,
             Edit::Chargen(j) => cfg.video.chargen = j,
-            Edit::Rom(r) => self.pending.rom = r,
             Edit::CharSet(c) => self.pending.charset = c,
             Edit::CharSetB(c) => self.pending.charset_b = c,
         }
@@ -547,7 +525,6 @@ impl Model {
             a.config.video.chargen.name().into(),
             b.config.video.chargen.name().into(),
         );
-        note(Field::Rom, "System ROM", rom(&a.rom), rom(&b.rom));
         note(
             Field::CharSet,
             "Character generator",
@@ -644,14 +621,6 @@ fn fill(f: RamFill) -> String {
         RamFill::Zero => String::from("zeroed"),
         RamFill::Pattern(b) => format!("{b:02X} throughout"),
         RamFill::Random { seed } => format!("random, seed {seed}"),
-    }
-}
-
-fn rom(r: &RomSource) -> String {
-    match r {
-        RomSource::AsStarted => String::from("as started"),
-        RomSource::Builtin(s) => String::from(s.name()),
-        RomSource::Files { a, .. } => a.display().to_string(),
     }
 }
 
@@ -843,13 +812,12 @@ mod tests {
     /// A preset is a machine, not a set of preferences.
     ///
     /// `ei-48k-lowercase` was retired because the modification fits any machine, so
-    /// picking a machine must not undo it — nor the ROM, nor how RAM powers up.
+    /// picking a machine must not undo it — nor how RAM powers up.
     #[test]
     fn a_preset_keeps_the_flags_that_are_not_machines() {
         let mut m = model();
         m.set(Edit::Lowercase(true));
         m.set(Edit::RamFill(RamFill::Pattern(0xE5)));
-        m.set(Edit::Rom(RomSource::Builtin(RomSet::Level1)));
         m.set(Edit::Preset("ei-48k-disk"));
 
         assert!(
@@ -857,7 +825,6 @@ mod tests {
             "the preset undid the modification"
         );
         assert_eq!(m.config().ram_fill, RamFill::Pattern(0xE5));
-        assert_eq!(m.pending().rom, RomSource::Builtin(RomSet::Level1));
         assert_eq!(m.matched_preset(), Some("ei-48k-disk"));
     }
 

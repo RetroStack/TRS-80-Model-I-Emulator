@@ -6,7 +6,7 @@
 //! and say where to get the disk, instead of leaving a newcomer to work out that a Model
 //! I DOS is a 35-track single-density JV1 and that LDOS wants the lowercase modification.
 //!
-//! Shaped like [`RomSet`](crate::RomSet) deliberately: `ALL`, `name`, `describe`, `parse`.
+//! Shaped like [`CharSet`](crate::CharSet) deliberately: `ALL`, `name`, `describe`, `parse`.
 //! The three read alike because they are the same kind of thing — a named catalogue of
 //! software you choose between, with consequences for how the machine is put together.
 //!
@@ -112,7 +112,7 @@ impl Dos {
 
     /// Accepts the name, case-insensitively, with `_` or `.` written either way.
     ///
-    /// The same shape as `RomSet::parse`, so `trsdos-2.3`, `trsdos_23` and `trsdos23`
+    /// The same shape as `CharSet::parse`, so `trsdos-2.3`, `trsdos_23` and `trsdos23`
     /// all land in the same place.
     pub fn parse(s: &str) -> Option<Dos> {
         let want = s

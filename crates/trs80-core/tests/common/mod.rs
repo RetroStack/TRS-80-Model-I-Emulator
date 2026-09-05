@@ -14,9 +14,18 @@
 #![allow(dead_code)] // Not every test file needs every helper.
 
 use trs80_core::{
-    CellRect, CharSet, InputSource, Machine, MachineConfig, RomSet, Roms, Stop, StopReason,
-    StopSet, TextEncoding, TypingTiming,
+    CellRect, CharSet, InputSource, Machine, MachineConfig, Roms, Stop, StopReason, StopSet,
+    TextEncoding, TypingTiming,
 };
+
+/// One of the combined system ROM images in `roms/system/`, with the name of its file.
+///
+/// The name is only ever used to say which image an assertion failed on, which matters
+/// when a test loops over all eight of them.
+pub struct SystemRom {
+    pub name: &'static str,
+    pub image: &'static [u8],
+}
 
 /// How long BASIC must be quiet before a command counts as finished.
 ///
@@ -28,11 +37,11 @@ pub fn machine(cfg: MachineConfig) -> Machine {
     Machine::new(cfg, Roms::embedded()).expect("valid configuration")
 }
 
-/// The same, on any of the eight ROMs in the bundle rather than the embedded v1.3.
-pub fn machine_with_set(cfg: MachineConfig, set: RomSet) -> Machine {
-    let roms = Roms::embedded_set(set, CharSet::Cg2.bytes())
-        .unwrap_or_else(|e| panic!("{}: {e}", set.name()));
-    Machine::new(cfg, roms).unwrap_or_else(|e| panic!("{}: {e}", set.name()))
+/// The same, on any of the eight shipped system ROMs rather than the embedded v1.3.
+pub fn machine_with_rom(cfg: MachineConfig, rom: &SystemRom) -> Machine {
+    let roms = Roms::from_image(rom.image, CharSet::Cg2.bytes())
+        .unwrap_or_else(|e| panic!("{}: {e}", rom.name));
+    Machine::new(cfg, roms).unwrap_or_else(|e| panic!("{}: {e}", rom.name))
 }
 
 pub fn screen(m: &Machine) -> String {
@@ -75,8 +84,8 @@ pub fn booted(cfg: MachineConfig) -> Machine {
 /// any test exercised a ROM other than v1.3.
 ///
 /// The diagnostic ROM never reaches BASIC and must not be passed here.
-pub fn booted_with_set(cfg: MachineConfig, set: RomSet) -> Machine {
-    let mut m = machine_with_set(cfg, set);
+pub fn booted_with_rom(cfg: MachineConfig, rom: &SystemRom) -> Machine {
+    let mut m = machine_with_rom(cfg, rom);
     let stops = StopSet::new()
         .with(Stop::ScreenContains {
             rect: CellRect::FULL,
@@ -90,7 +99,7 @@ pub fn booted_with_set(cfg: MachineConfig, set: RomSet) -> Machine {
     assert!(
         matches!(out.reason, StopReason::Condition(_)),
         "{}: reached neither a memory-size prompt nor READY. Screen:\n{}",
-        set.name(),
+        rom.name,
         screen(&m)
     );
 

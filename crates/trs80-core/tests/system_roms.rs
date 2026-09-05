@@ -1,9 +1,9 @@
-//! Every ROM in the bundle, booted and exercised.
+//! Every system ROM this repository ships, booted and exercised.
 //!
-//! This crate ships eight system ROMs and, until this file existed, ran exactly one of
+//! `roms/system/` holds eight images and, until this file existed, ran exactly one of
 //! them: `Roms::embedded()` is Level II v1.3, and every integration test used it. The
-//! other seven were covered only by assertions about their *length* and about which
-//! slices of the bundle equal which — nothing ever put a CPU on them.
+//! other seven were covered only by assertions about their *length* — nothing ever put
+//! a CPU on them.
 //!
 //! That gap is how a claim like "CLOAD never completes on Level II v1.0-v1.2" can stand
 //! for months without anyone able to confirm or refute it. `cload_completes_on_every_level_two_rom`
@@ -12,46 +12,68 @@
 
 mod common;
 
-use common::{booted_with_set, command, machine_with_set, screen, wait_for};
+use common::{booted_with_rom, command, machine_with_rom, screen, wait_for, SystemRom};
 use std::sync::Arc;
-use trs80_core::{CasEvent, MachineConfig, RomSet, TapeImage};
+use trs80_core::{CasEvent, MachineConfig, TapeImage};
 use trs80_tape::{file, pulse, pulse::Geometry};
 
 const TXTTAB: u16 = 0x40A4;
 const VARTAB: u16 = 0x40F9;
 
+macro_rules! rom {
+    ($name:literal) => {
+        SystemRom {
+            name: $name,
+            image: include_bytes!(concat!("../../../roms/system/", $name, ".bin")),
+        }
+    };
+}
+
+/// Every image in `roms/system/`, in the order the files are listed there.
+const ALL: [SystemRom; 8] = [
+    rom!("level1"),
+    rom!("level2-v1.0"),
+    rom!("level2-v1.1a"),
+    rom!("level2-v1.1b"),
+    rom!("level2-v1.2"),
+    rom!("level2-v1.3"),
+    rom!("level2-v1.3-patched"),
+    rom!("diagnostic"),
+];
+
 /// The ROMs that reach Level II BASIC. Level I has its own BASIC and its own tape
 /// format; the diagnostic ROM has neither.
-const LEVEL_TWO: [RomSet; 6] = [
-    RomSet::Level2V10,
-    RomSet::Level2V11a,
-    RomSet::Level2V11b,
-    RomSet::Level2V12,
-    RomSet::Level2V13,
-    RomSet::Level2V13Patched,
+const LEVEL_TWO: [SystemRom; 6] = [
+    rom!("level2-v1.0"),
+    rom!("level2-v1.1a"),
+    rom!("level2-v1.1b"),
+    rom!("level2-v1.2"),
+    rom!("level2-v1.3"),
+    rom!("level2-v1.3-patched"),
 ];
+
+const LEVEL1: SystemRom = rom!("level1");
 
 // ---- what each ROM says when it starts -------------------------------------------
 
 /// The ready prompt is ROM-specific, and code that matches on `MEM SIZE` works on two
-/// of the eight slots.
+/// of the eight images.
 ///
 /// `crates/trs80-cli/src/main.rs` has documented this in a comment since before any
 /// test could have caught it being wrong. This is that comment, made executable.
 #[test]
 fn every_rom_reaches_its_own_prompt() {
-    for set in RomSet::ALL {
-        let mut m = machine_with_set(MachineConfig::base_16k(), set);
-        let needle = match set {
+    for rom in &ALL {
+        let mut m = machine_with_rom(MachineConfig::base_16k(), rom);
+        let needle = match rom.name {
             // v1.3 shortened the prompt; everything before it spelled the word out.
-            RomSet::Level2V13 | RomSet::Level2V13Patched => "MEM SIZE?",
-            RomSet::Level2V10 | RomSet::Level2V11a | RomSet::Level2V11b | RomSet::Level2V12 => {
-                "MEMORY SIZE?"
-            }
+            "level2-v1.3" | "level2-v1.3-patched" => "MEM SIZE?",
+            "level2-v1.0" | "level2-v1.1a" | "level2-v1.1b" | "level2-v1.2" => "MEMORY SIZE?",
             // Level I asks nothing and drops straight into BASIC.
-            RomSet::Level1 => "READY",
+            "level1" => "READY",
             // The test ROM never reaches BASIC at all. It names its authors instead.
-            RomSet::Diagnostic => "TEST ROM",
+            "diagnostic" => "TEST ROM",
+            other => panic!("no prompt recorded for {other}"),
         };
         wait_for(&mut m, needle, 4000.0);
     }
@@ -64,53 +86,31 @@ fn every_rom_reaches_its_own_prompt() {
 #[test]
 fn the_two_prompt_spellings_do_not_match_each_other() {
     assert!(!"MEMORY SIZE?".contains("MEM SIZE?"));
-    // What both have in common, and what `booted_with_set` therefore waits on.
+    // What both have in common, and what `booted_with_rom` therefore waits on.
     assert!("MEMORY SIZE?".contains("SIZE?"));
     assert!("MEM SIZE?".contains("SIZE?"));
 }
 
 /// Level I and the diagnostic ROM are four kilobytes with open bus above them.
 ///
-/// The short-ROM path in `Roms::assemble` was covered for length only; this is the
-/// first test that reads the address space it produces.
+/// The short-ROM path was covered for length only; this is the first test that reads
+/// the address space it produces.
 #[test]
 fn a_four_kilobyte_rom_leaves_the_space_above_it_open() {
-    for set in [RomSet::Level1, RomSet::Diagnostic] {
-        let m = machine_with_set(MachineConfig::base_16k(), set);
-        assert!(!set.has_upper_rom(), "{}", set.name());
+    for rom in ALL.iter().filter(|r| r.image.len() == 4096) {
+        assert!(
+            rom.name == "level1" || rom.name == "diagnostic",
+            "{} is 4K and this test did not expect it to be",
+            rom.name
+        );
+        let m = machine_with_rom(MachineConfig::base_16k(), rom);
         // Inside the fitted device.
         let low: u32 = (0..0x1000).map(|a| m.peek(a) as u32).sum();
-        assert!(low > 0, "{}: the lower 4K is empty", set.name());
+        assert!(low > 0, "{}: the lower 4K is empty", rom.name);
+        // Above it, where no device answers.
+        let high: u32 = (0x1000..0x2000).map(|a| m.peek(a) as u32).sum();
+        assert_eq!(high, 0xFF * 0x1000, "{}: something answers above 4K", rom.name);
     }
-}
-
-/// Every ROM says something distinct about itself, and says the right thing.
-///
-/// The descriptions are what `trs80 presets` and the window's ROM menu show, so a wrong
-/// one is a wrong answer to a user rather than a stale comment. The prompt claims are
-/// checked against `every_rom_reaches_its_own_prompt` above rather than trusted.
-#[test]
-fn every_rom_set_describes_itself_distinctly() {
-    let mut seen: Vec<&str> = Vec::new();
-    for set in RomSet::ALL {
-        let d = set.describe();
-        assert!(!d.is_empty(), "{}", set.name());
-        assert!(!seen.contains(&d), "{} repeats a description", set.name());
-        seen.push(d);
-
-        // The two 4K sets say so; the others must not claim it.
-        assert_eq!(
-            d.contains("4K"),
-            !set.has_upper_rom(),
-            "{}: the 4K claim does not match has_upper_rom()",
-            set.name()
-        );
-    }
-
-    // The prompt each one mentions is the prompt it actually prints.
-    assert!(RomSet::Level2V13.describe().contains("MEM SIZE?"));
-    assert!(RomSet::Level2V10.describe().contains("MEMORY SIZE?"));
-    assert!(RomSet::Level2V12.describe().contains("MEMORY SIZE?"));
 }
 
 // ---- BASIC runs on all of them ---------------------------------------------------
@@ -118,13 +118,13 @@ fn every_rom_set_describes_itself_distinctly() {
 /// Every Level II ROM gets to a prompt and evaluates an expression.
 #[test]
 fn every_level_two_rom_runs_basic() {
-    for set in LEVEL_TWO {
-        let mut m = booted_with_set(MachineConfig::base_16k(), set);
+    for rom in &LEVEL_TWO {
+        let mut m = booted_with_rom(MachineConfig::base_16k(), rom);
         command(&mut m, "PRINT 6*7\n", 4_000.0);
         assert!(
             screen(&m).contains("42"),
             "{}: screen:\n{}",
-            set.name(),
+            rom.name,
             screen(&m)
         );
     }
@@ -138,14 +138,14 @@ fn program_image(m: &trs80_core::Machine) -> Vec<u8> {
 }
 
 /// The ROMs on which `CLOAD` works today.
-const CLOAD_WORKS: [RomSet; 2] = [RomSet::Level2V13, RomSet::Level2V13Patched];
+const CLOAD_WORKS: [SystemRom; 2] = [rom!("level2-v1.3"), rom!("level2-v1.3-patched")];
 
 /// The ROMs on which it hangs. See `cload_hangs_on_the_v10_to_v12_family`.
-const CLOAD_HANGS: [RomSet; 4] = [
-    RomSet::Level2V10,
-    RomSet::Level2V11a,
-    RomSet::Level2V11b,
-    RomSet::Level2V12,
+const CLOAD_HANGS: [SystemRom; 4] = [
+    rom!("level2-v1.0"),
+    rom!("level2-v1.1a"),
+    rom!("level2-v1.1b"),
+    rom!("level2-v1.2"),
 ];
 
 /// The claim under test: "CLOAD never completes on Level II v1.0-v1.2."
@@ -179,11 +179,11 @@ const CLOAD_HANGS: [RomSet; 4] = [
 #[test]
 #[ignore = "known defect: CLOAD hangs on Level II v1.0-v1.2; see the doc comment"]
 fn cload_completes_on_every_level_two_rom() {
-    for set in LEVEL_TWO {
+    for rom in &LEVEL_TWO {
         assert!(
-            cload_round_trip(set),
+            cload_round_trip(rom),
             "{}: CLOAD did not restore the program",
-            set.name()
+            rom.name
         );
     }
 }
@@ -193,8 +193,8 @@ fn cload_completes_on_every_level_two_rom() {
 /// Returns whether the program came back. It reports rather than asserts because two
 /// tests want opposite answers from it — one pinning the ROMs where this works, one
 /// pinning the ones where it does not.
-fn cload_round_trip(set: RomSet) -> bool {
-    let mut m = booted_with_set(MachineConfig::base_16k(), set);
+fn cload_round_trip(rom: &SystemRom) -> bool {
+    let mut m = booted_with_rom(MachineConfig::base_16k(), rom);
     command(&mut m, "10 PRINT\"HI\"\n", 4_000.0);
     command(&mut m, "20 END\n", 4_000.0);
     let image = program_image(&m);
@@ -203,7 +203,7 @@ fn cload_round_trip(set: RomSet) -> bool {
     assert!(
         program_image(&m).len() <= 2,
         "{}: NEW should clear the program",
-        set.name()
+        rom.name
     );
 
     let cas = file::basic_tape(b'B', &image);
@@ -225,11 +225,11 @@ fn cload_round_trip(set: RomSet) -> bool {
 /// CLOAD works on the v1.3 family, and this is the test that says so out loud.
 #[test]
 fn cload_completes_on_the_v13_family() {
-    for set in CLOAD_WORKS {
+    for rom in &CLOAD_WORKS {
         assert!(
-            cload_round_trip(set),
+            cload_round_trip(rom),
             "{}: CLOAD did not restore the program",
-            set.name()
+            rom.name
         );
     }
 }
@@ -246,12 +246,12 @@ fn cload_completes_on_the_v13_family() {
 /// `CLOAD_HANGS` back into `CLOAD_WORKS`.
 #[test]
 fn cload_hangs_on_the_v10_to_v12_family() {
-    for set in CLOAD_HANGS {
+    for rom in &CLOAD_HANGS {
         assert!(
-            !cload_round_trip(set),
+            !cload_round_trip(rom),
             "{}: CLOAD now works — see this test's doc comment, the fix needs \
              recording rather than this test staying green",
-            set.name()
+            rom.name
         );
     }
 }
@@ -266,22 +266,22 @@ fn cload_hangs_on_the_v10_to_v12_family() {
 #[test]
 fn every_level_two_rom_writes_the_same_tape() {
     let mut written: Option<Vec<u8>> = None;
-    for set in LEVEL_TWO {
-        let mut m = booted_with_set(MachineConfig::base_16k(), set);
+    for rom in &LEVEL_TWO {
+        let mut m = booted_with_rom(MachineConfig::base_16k(), rom);
         command(&mut m, "10 X=42\n", 4_000.0);
         let image = program_image(&m);
 
         m.cassette_mut().out.take();
         command(&mut m, "CSAVE\"W\"\n", 30_000.0);
         let (evs, dropped) = m.cassette_mut().out.take();
-        assert_eq!(dropped, 0, "{}: the output log overflowed", set.name());
+        assert_eq!(dropped, 0, "{}: the output log overflowed", rom.name);
 
         let pulses = pulse::pulses_from_levels(evs.iter().filter_map(|e| match e {
             CasEvent::Level { cycle, level } => Some((*cycle, *level)),
             _ => None,
         }));
         let (bytes, report) = pulse::decode_bytes(&pulses, Geometry::BAUD_500);
-        assert!(report.dropouts.is_empty(), "{}: {report:?}", set.name());
+        assert!(report.dropouts.is_empty(), "{}: {report:?}", rom.name);
 
         // The sync byte, the three `D3` markers, the name, then the program.
         let synth = file::basic_tape(b'W', &image);
@@ -289,12 +289,12 @@ fn every_level_two_rom_writes_the_same_tape() {
             bytes,
             synth[trs80_tape::LEADER_LEN..],
             "{}: what the ROM wrote is not what basic_tape synthesises",
-            set.name()
+            rom.name
         );
 
         match &written {
             None => written = Some(bytes),
-            Some(first) => assert_eq!(first, &bytes, "{} wrote a different tape", set.name()),
+            Some(first) => assert_eq!(first, &bytes, "{} wrote a different tape", rom.name),
         }
     }
 }
@@ -303,8 +303,8 @@ fn every_level_two_rom_writes_the_same_tape() {
 /// it, hand it back, and it loads. No external ground truth anywhere.
 #[test]
 fn the_v13_family_reads_the_tape_it_wrote() {
-    for set in CLOAD_WORKS {
-        let mut m = booted_with_set(MachineConfig::base_16k(), set);
+    for rom in &CLOAD_WORKS {
+        let mut m = booted_with_rom(MachineConfig::base_16k(), rom);
         command(&mut m, "10 X=42\n", 4_000.0);
         let image = program_image(&m);
 
@@ -326,7 +326,7 @@ fn the_v13_family_reads_the_tape_it_wrote() {
         command(&mut m, "CLOAD\"W\"\n", 40_000.0);
         m.run_cycles(20_000_000);
 
-        assert_eq!(program_image(&m), image, "{}", set.name());
+        assert_eq!(program_image(&m), image, "{}", rom.name);
     }
 }
 
@@ -354,7 +354,7 @@ fn leader_bytes(m: &mut trs80_core::Machine) -> usize {
 /// Level I also runs at half speed, so this decodes at `BAUD_250`.
 #[test]
 fn the_level_one_rom_writes_a_128_byte_leader() {
-    let mut m = machine_with_set(MachineConfig::base_16k(), RomSet::Level1);
+    let mut m = machine_with_rom(MachineConfig::base_16k(), &LEVEL1);
     // Level I has no memory-size prompt; it goes straight to BASIC.
     wait_for(&mut m, "READY", 4000.0);
     command(&mut m, "10 X=42\n", 4_000.0);
@@ -386,14 +386,15 @@ fn the_level_one_rom_writes_a_128_byte_leader() {
 ///
 /// It used to be exactly `BAUD_500` doubled, under a comment admitting it was not
 /// ROM-verified because "there is no Level I ROM in this project to check against".
-/// There is one, in slot 0. It writes a 6775 T cell, not 7140 — the period is 1.898
+/// There is one: `roms/system/level1.bin`. It writes a 6775 T cell, not 7140 — the
+/// period is 1.898
 /// times Level II's, not twice it.
 ///
 /// Measuring the leader is what makes this exact: the leader is all zero bits, so every
 /// gap between consecutive pulses in it is one `cell_zero`.
 #[test]
 fn the_level_one_rom_writes_the_geometry_we_claim_it_does() {
-    let mut m = machine_with_set(MachineConfig::base_16k(), RomSet::Level1);
+    let mut m = machine_with_rom(MachineConfig::base_16k(), &LEVEL1);
     wait_for(&mut m, "READY", 4000.0);
     command(&mut m, "10 X=42\n", 4_000.0);
     m.cassette_mut().out.take();
@@ -433,15 +434,10 @@ fn the_level_one_rom_writes_the_geometry_we_claim_it_does() {
 /// all six agree rather than assuming it from one.
 #[test]
 fn every_level_two_rom_writes_a_255_byte_leader() {
-    for set in LEVEL_TWO {
-        let mut m = booted_with_set(MachineConfig::base_16k(), set);
+    for rom in &LEVEL_TWO {
+        let mut m = booted_with_rom(MachineConfig::base_16k(), rom);
         m.cassette_mut().out.take();
         command(&mut m, "CSAVE\"L\"\n", 30_000.0);
-        assert_eq!(
-            leader_bytes(&mut m),
-            trs80_tape::LEADER_LEN,
-            "{}",
-            set.name()
-        );
+        assert_eq!(leader_bytes(&mut m), trs80_tape::LEADER_LEN, "{}", rom.name);
     }
 }

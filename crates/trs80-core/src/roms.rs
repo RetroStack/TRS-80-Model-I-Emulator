@@ -1,8 +1,7 @@
-//! The ROM images a machine is built from, and the built-in sets to choose among.
+//! The ROM images a machine is built from.
 //!
-//! Three things live here: which character generator is in the socket ([`CharSet`]),
-//! which of the eight system ROMs the bundle carries ([`RomSet`]), and the bytes
-//! themselves ([`Roms`]). They were in `config.rs`, whose own module doc calls ROM
+//! Two things live here: which character generator is in the socket ([`CharSet`]) and
+//! the bytes themselves ([`Roms`]). They were in `config.rs`, whose own module doc calls ROM
 //! images an *input* to configuration — which is what they are, and why a quarter of
 //! that file being about assembling them read as a seam nobody had cut.
 //!
@@ -78,12 +77,12 @@ impl CharSet {
     #[cfg(feature = "embedded-roms")]
     pub const fn bytes(self) -> &'static [u8] {
         match self {
-            CharSet::Cg0 => include_bytes!("../../../roms/character_set_01.bin"),
-            CharSet::Set02 => include_bytes!("../../../roms/character_set_02.bin"),
-            CharSet::Set04 => include_bytes!("../../../roms/character_set_04.bin"),
-            CharSet::Set08 => include_bytes!("../../../roms/character_set_08.bin"),
-            CharSet::Cg2 => include_bytes!("../../../roms/character_set_16.bin"),
-            CharSet::Kana => include_bytes!("../../../roms/character_set_17.bin"),
+            CharSet::Cg0 => include_bytes!("../../../roms/char/character_set_01.bin"),
+            CharSet::Set02 => include_bytes!("../../../roms/char/character_set_02.bin"),
+            CharSet::Set04 => include_bytes!("../../../roms/char/character_set_04.bin"),
+            CharSet::Set08 => include_bytes!("../../../roms/char/character_set_08.bin"),
+            CharSet::Cg2 => include_bytes!("../../../roms/char/character_set_16.bin"),
+            CharSet::Kana => include_bytes!("../../../roms/char/character_set_17.bin"),
         }
     }
 }
@@ -104,110 +103,6 @@ pub const SYSTEM_ROM_LEN: usize = 12 * 1024;
 /// What a Level I or Diagnostic machine has: ROM A's lower half and nothing above it.
 pub const SHORT_ROM_LEN: usize = 4 * 1024;
 pub const CHAR_ROM_LEN: usize = 1024;
-/// One slot in the eight-option ROM bundle.
-pub const BUNDLE_SLOT_LEN: usize = 8192;
-
-/// Which system ROM is in the sockets.
-///
-/// RetroStack's eight-option replacement carries all of these in one pair of 64 K
-/// devices, three address lines selecting between them. The slot numbers here are that
-/// device's, verified by slicing the images: slots 2, 3 and 4 share one ROM A and
-/// differ only in ROM B, slot 5 is byte-identical to the pair this crate embeds, and
-/// slot 6 differs from it in ROM A alone.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
-pub enum RomSet {
-    /// Level I BASIC. Four kilobytes, and ROM B is not fitted at all.
-    Level1,
-    Level2V10,
-    Level2V11a,
-    Level2V11b,
-    Level2V12,
-    #[default]
-    Level2V13,
-    /// v1.3 with the keyboard-bounce patch, which is ROM A only.
-    Level2V13Patched,
-    /// The community test ROM. Four kilobytes, like Level I.
-    ///
-    /// Not a Radio Shack product, though it was called one here and in two README
-    /// tables. Booting it prints its own attribution:
-    /// `TRS-80 M1/M3 TEST ROM -- FRANK IZ8DWF / DAVE KI3V / ADRIAN BLACK`. The
-    /// `--rom-set` value stays `diagnostic`, which is what it does rather than who
-    /// wrote it.
-    Diagnostic,
-}
-
-impl RomSet {
-    /// The eight-option bundle, built into this crate. Two 64K images of eight 8K slots
-    /// each, indexed by [`RomSet::slot`].
-    #[cfg(feature = "embedded-roms")]
-    pub const BUNDLE_A: &'static [u8] = include_bytes!("../../../roms/rom_a_8.bin");
-    #[cfg(feature = "embedded-roms")]
-    pub const BUNDLE_B: &'static [u8] = include_bytes!("../../../roms/rom_b_8.bin");
-
-    pub const ALL: [RomSet; 8] = [
-        RomSet::Level1,
-        RomSet::Level2V10,
-        RomSet::Level2V11a,
-        RomSet::Level2V11b,
-        RomSet::Level2V12,
-        RomSet::Level2V13,
-        RomSet::Level2V13Patched,
-        RomSet::Diagnostic,
-    ];
-
-    /// Where it sits in the eight-option device.
-    pub const fn slot(self) -> usize {
-        self as usize
-    }
-
-    pub const fn name(self) -> &'static str {
-        match self {
-            RomSet::Level1 => "level1",
-            RomSet::Level2V10 => "level2-v1.0",
-            RomSet::Level2V11a => "level2-v1.1a",
-            RomSet::Level2V11b => "level2-v1.1b",
-            RomSet::Level2V12 => "level2-v1.2",
-            RomSet::Level2V13 => "level2-v1.3",
-            RomSet::Level2V13Patched => "level2-v1.3-patched",
-            RomSet::Diagnostic => "diagnostic",
-        }
-    }
-
-    /// What tells this one apart from its neighbours, for a picker or a listing.
-    ///
-    /// `CharSet` has had one of these all along and `RomSet` had only `name()`, so
-    /// `trs80 presets` and the window's ROM menu showed bare slugs where their character
-    /// set counterparts showed prose. Every claim here is pinned by a test in
-    /// `trs80-core/tests/rom_sets.rs` rather than taken from documentation.
-    pub const fn describe(self) -> &'static str {
-        match self {
-            RomSet::Level1 => "Level I BASIC. 4K, no ROM B, and no memory-size prompt",
-            RomSet::Level2V10 => "the first Level II. Asks MEMORY SIZE?",
-            RomSet::Level2V11a => "Level II v1.1a. Shares ROM A with v1.1b and v1.2",
-            RomSet::Level2V11b => "Level II v1.1b. Differs from v1.1a in ROM B alone",
-            RomSet::Level2V12 => "the last to spell out MEMORY SIZE?",
-            RomSet::Level2V13 => "the default, and what this crate embeds. Asks MEM SIZE?",
-            RomSet::Level2V13Patched => "v1.3 with the keyboard-bounce patch, in ROM A only",
-            RomSet::Diagnostic => "the community test ROM. 4K, and never reaches BASIC",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<RomSet> {
-        let want = s.trim().to_ascii_lowercase().replace('_', "-");
-        RomSet::ALL.into_iter().find(|r| {
-            r.name() == want
-                || r.name().replace('.', "") == want
-                || want.parse::<usize>() == Ok(r.slot())
-        })
-    }
-
-    /// Whether ROM B contributes anything. Level I and the diagnostic ROM occupy the
-    /// lower four kilobytes only, and the rest of the address space is open bus.
-    pub const fn has_upper_rom(self) -> bool {
-        !matches!(self, RomSet::Level1 | RomSet::Diagnostic)
-    }
-}
-
 impl Roms {
     /// The Level II v1.3 ROMs and character generator shipped with this crate.
     ///
@@ -216,59 +111,27 @@ impl Roms {
     /// build [`Roms`] themselves.
     #[cfg(feature = "embedded-roms")]
     pub fn embedded() -> Roms {
-        Roms::from_split(
-            include_bytes!("../../../roms/rom_a_L2_v13.bin"),
-            include_bytes!("../../../roms/rom_b_L2_v13.bin"),
-            include_bytes!("../../../roms/character_set_16.bin"),
+        Roms::from_image(
+            include_bytes!("../../../roms/system/level2-v1.3.bin"),
+            include_bytes!("../../../roms/char/character_set_16.bin"),
         )
         .expect("the built-in ROM images are the right size")
     }
 
-    /// Assemble the system ROM the way the hardware is wired: all 8K of ROM A at
-    /// `0000–1FFF`, then only the **first 4K** of ROM B at `2000–2FFF`.
+    /// A system ROM already assembled into one image, as `roms/system/` ships them.
     ///
-    /// ROM B's upper 4K is zero padding to a power of two, not part of the address
-    /// space — mapping it would land on the keyboard matrix and video RAM. That the
-    /// split is exactly here is verifiable in the images themselves: the `CP n` at
-    /// `1FFF` takes its operand from the first byte of ROM B.
-    pub fn from_split(rom_a: &[u8], rom_b: &[u8], charset: &[u8]) -> Result<Self, ConfigError> {
-        Self::assemble(rom_a, rom_b, charset, RomSet::Level2V13)
-    }
-
-    /// One slot out of the eight-option replacement ROM.
-    ///
-    /// The device is a pair of 64 K parts holding eight 8 K images each, selected by
-    /// three address lines; slot `n` starts at `n * 8192` in both. Level I and the
-    /// diagnostic ROM use only ROM A's lower half, so those come out four kilobytes
-    /// long and everything above `0FFF` is open bus — which is how the machine is
-    /// wired with a single 4 K device in the socket.
-    /// Assemble from the built-in eight-option bundle.
-    ///
-    /// The two 64K images used to be `include_bytes!`-ed by each front end, three
-    /// directory levels out of itself, so a build carrying both the CLI and the GUI
-    /// carried 128K of ROM twice — and a front end that wanted `--rom-set` had to
-    /// embed them a fourth time. `CharSet::bytes` already put its sibling asset here;
-    /// this is the other half.
-    #[cfg(feature = "embedded-roms")]
-    pub fn embedded_set(set: RomSet, charset: &[u8]) -> Result<Self, ConfigError> {
-        Roms::from_bundle(RomSet::BUNDLE_A, RomSet::BUNDLE_B, set, charset)
-    }
-
-    pub fn from_bundle(
-        rom_a: &[u8],
-        rom_b: &[u8],
-        set: RomSet,
-        charset: &[u8],
-    ) -> Result<Self, ConfigError> {
-        let at = set.slot() * BUNDLE_SLOT_LEN;
-        let end = at + BUNDLE_SLOT_LEN;
-        if rom_a.len() < end {
-            return Err(ConfigError::RomASize(rom_a.len()));
+    /// The length says which machine it is and nothing else has to: 12 K is ROM A plus
+    /// ROM B's used half, 4 K is a machine with only the lower device fitted — Level I
+    /// or the diagnostic ROM, where everything above `0FFF` is open bus.
+    pub fn from_image(system: &[u8], charset: &[u8]) -> Result<Self, ConfigError> {
+        if system.len() != SYSTEM_ROM_LEN && system.len() != SHORT_ROM_LEN {
+            return Err(ConfigError::SystemRomSize(system.len()));
         }
-        if rom_b.len() < end {
-            return Err(ConfigError::RomBSize(rom_b.len()));
-        }
-        Self::assemble(&rom_a[at..end], &rom_b[at..end], charset, set)
+        Ok(Roms {
+            system: system.to_vec(),
+            charset: charset.to_vec(),
+            charset_alt: None,
+        })
     }
 
     /// Put ROM A and ROM B together the way the sockets are wired: all 8K of ROM A at
@@ -278,21 +141,13 @@ impl Roms {
     /// space — mapping it would land on the keyboard matrix and video RAM. That the
     /// split is exactly here is verifiable in the images themselves: the `CP n` at
     /// `1FFF` takes its operand from the first byte of ROM B.
-    fn assemble(
-        rom_a: &[u8],
-        rom_b: &[u8],
-        charset: &[u8],
-        set: RomSet,
-    ) -> Result<Self, ConfigError> {
-        if !set.has_upper_rom() {
-            if rom_a.len() < SHORT_ROM_LEN {
-                return Err(ConfigError::RomASize(rom_a.len()));
-            }
-            return Ok(Roms {
-                system: rom_a[..SHORT_ROM_LEN].to_vec(),
-                charset: charset.to_vec(),
-                charset_alt: None,
-            });
+    ///
+    /// A 4 K ROM A is a machine with no upper device, and ROM B is then ignored. That
+    /// case used to be reachable only through the built-in ROM sets, so a Level I image
+    /// could not be loaded from a file at all.
+    pub fn from_split(rom_a: &[u8], rom_b: &[u8], charset: &[u8]) -> Result<Self, ConfigError> {
+        if rom_a.len() == SHORT_ROM_LEN {
+            return Self::from_image(rom_a, charset);
         }
         if rom_a.len() != 8192 {
             return Err(ConfigError::RomASize(rom_a.len()));
@@ -332,141 +187,82 @@ impl Roms {
     }
 }
 
-#[cfg(test)]
-mod rom_set_tests {
+#[cfg(all(test, feature = "embedded-roms"))]
+mod system_rom_tests {
     use super::*;
 
-    /// The bundle RetroStack ships, sliced the way its address lines slice it.
-    use super::RomSet as R;
-    const BUNDLE_A: &[u8] = R::BUNDLE_A;
-    const BUNDLE_B: &[u8] = R::BUNDLE_B;
-    const CHARSET: &[u8] = include_bytes!("../../../roms/character_set_16.bin");
+    const CHARSET: &[u8] = include_bytes!("../../../roms/char/character_set_16.bin");
 
-    /// The one slot whose contents are already known: it must be the pair this crate
-    /// embeds, byte for byte, or the slot numbering is wrong.
-    #[test]
-    fn slot_five_is_the_level_two_v13_rom_this_crate_ships() {
-        let bundled = Roms::from_bundle(BUNDLE_A, BUNDLE_B, RomSet::Level2V13, CHARSET).unwrap();
-        assert_eq!(bundled.system, crate::Roms::embedded().system);
-    }
+    /// Every image in `roms/system/`, with the length it must have. A 4 K entry is a
+    /// machine with no upper ROM device; everything else is ROM A plus ROM B's used half.
+    const IMAGES: [(&str, &[u8], usize); 8] = [
+        ("level1", include_bytes!("../../../roms/system/level1.bin"), SHORT_ROM_LEN),
+        ("level2-v1.0", include_bytes!("../../../roms/system/level2-v1.0.bin"), SYSTEM_ROM_LEN),
+        ("level2-v1.1a", include_bytes!("../../../roms/system/level2-v1.1a.bin"), SYSTEM_ROM_LEN),
+        ("level2-v1.1b", include_bytes!("../../../roms/system/level2-v1.1b.bin"), SYSTEM_ROM_LEN),
+        ("level2-v1.2", include_bytes!("../../../roms/system/level2-v1.2.bin"), SYSTEM_ROM_LEN),
+        ("level2-v1.3", include_bytes!("../../../roms/system/level2-v1.3.bin"), SYSTEM_ROM_LEN),
+        ("level2-v1.3-patched",
+         include_bytes!("../../../roms/system/level2-v1.3-patched.bin"), SYSTEM_ROM_LEN),
+        ("diagnostic", include_bytes!("../../../roms/system/diagnostic.bin"), SHORT_ROM_LEN),
+    ];
 
     #[test]
-    fn every_slot_assembles_into_a_valid_rom_set() {
-        for set in RomSet::ALL {
-            let roms = Roms::from_bundle(BUNDLE_A, BUNDLE_B, set, CHARSET)
-                .unwrap_or_else(|e| panic!("{}: {e}", set.name()));
-            roms.validate()
-                .unwrap_or_else(|e| panic!("{}: {e}", set.name()));
-            let want = if set.has_upper_rom() {
-                SYSTEM_ROM_LEN
-            } else {
-                SHORT_ROM_LEN
-            };
-            assert_eq!(roms.system.len(), want, "{}", set.name());
+    fn every_shipped_image_is_one_of_the_two_valid_lengths() {
+        for (name, bytes, want) in IMAGES {
+            assert_eq!(bytes.len(), want, "{name}");
+            let roms = Roms::from_image(bytes, CHARSET)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            roms.validate().unwrap_or_else(|e| panic!("{name}: {e}"));
         }
     }
 
-    /// Level I and the diagnostic ROM are four kilobytes with nothing above them, and
-    /// their ROM B slot is empty — which is what tells you the slot numbering is right.
+    /// The image this crate embeds is the one in `roms/system/`, not a second copy of it.
     #[test]
-    fn the_four_kilobyte_sets_have_no_upper_rom() {
-        for set in [RomSet::Level1, RomSet::Diagnostic] {
-            let at = set.slot() * BUNDLE_SLOT_LEN;
-            let b = &BUNDLE_B[at..at + BUNDLE_SLOT_LEN];
-            assert!(
-                b.iter().all(|&x| x == 0),
-                "{}: ROM B is not empty",
-                set.name()
-            );
+    fn the_default_is_the_v13_image_on_disk() {
+        let on_disk = include_bytes!("../../../roms/system/level2-v1.3.bin");
+        assert_eq!(Roms::embedded().system, on_disk);
+    }
+
+    /// Splitting an image back into ROM A and ROM B and loading it that way has to reach
+    /// the same bytes, or the two `--rom` forms disagree about the same machine.
+    #[test]
+    fn the_split_and_combined_paths_agree() {
+        for (name, bytes, want) in IMAGES {
+            if want != SYSTEM_ROM_LEN {
+                continue;
+            }
+            let (a, b) = bytes.split_at(8192);
+            let mut rom_b = b.to_vec();
+            rom_b.resize(8192, 0); // the device is 8 K with its upper half unused
+            let split = Roms::from_split(a, &rom_b, CHARSET).unwrap();
+            let combined = Roms::from_image(bytes, CHARSET).unwrap();
+            assert_eq!(split.system, combined.system, "{name}");
         }
     }
 
-    /// `roms/slots/` holds the bundles split one file per variant, so a particular ROM
-    /// is addressable without doing `slot * 8192` in your head. They are generated by
-    /// `scripts/split-roms.sh`, and a generated file that nothing checks is a file that
-    /// drifts: this is what stops the two copies disagreeing.
+    /// A 4 K ROM A means no upper device, and it used to be unreachable from a file.
     #[test]
-    fn the_split_files_match_the_bundles() {
-        // Slot order, so the index into this table is the slot number.
-        const SPLIT: [(&[u8], &[u8]); 8] = [
-            (
-                include_bytes!("../../../roms/slots/rom_a_0_level1.bin"),
-                include_bytes!("../../../roms/slots/rom_b_0_level1.bin"),
-            ),
-            (
-                include_bytes!("../../../roms/slots/rom_a_1_level2-v1.0.bin"),
-                include_bytes!("../../../roms/slots/rom_b_1_level2-v1.0.bin"),
-            ),
-            (
-                include_bytes!("../../../roms/slots/rom_a_2_level2-v1.1a.bin"),
-                include_bytes!("../../../roms/slots/rom_b_2_level2-v1.1a.bin"),
-            ),
-            (
-                include_bytes!("../../../roms/slots/rom_a_3_level2-v1.1b.bin"),
-                include_bytes!("../../../roms/slots/rom_b_3_level2-v1.1b.bin"),
-            ),
-            (
-                include_bytes!("../../../roms/slots/rom_a_4_level2-v1.2.bin"),
-                include_bytes!("../../../roms/slots/rom_b_4_level2-v1.2.bin"),
-            ),
-            (
-                include_bytes!("../../../roms/slots/rom_a_5_level2-v1.3.bin"),
-                include_bytes!("../../../roms/slots/rom_b_5_level2-v1.3.bin"),
-            ),
-            (
-                include_bytes!("../../../roms/slots/rom_a_6_level2-v1.3-patched.bin"),
-                include_bytes!("../../../roms/slots/rom_b_6_level2-v1.3-patched.bin"),
-            ),
-            (
-                include_bytes!("../../../roms/slots/rom_a_7_diagnostic.bin"),
-                include_bytes!("../../../roms/slots/rom_b_7_diagnostic.bin"),
-            ),
-        ];
+    fn a_four_kilobyte_rom_a_loads_without_a_rom_b() {
+        let short = include_bytes!("../../../roms/system/level1.bin");
+        let roms = Roms::from_split(short, &[], CHARSET).unwrap();
+        assert_eq!(roms.system.len(), SHORT_ROM_LEN);
+    }
 
-        for set in RomSet::ALL {
-            let at = set.slot() * BUNDLE_SLOT_LEN;
-            let (a, b) = SPLIT[set.slot()];
-            assert_eq!(
-                a,
-                &BUNDLE_A[at..at + BUNDLE_SLOT_LEN],
-                "{}: ROM A split file is stale; re-run scripts/split-roms.sh",
-                set.name()
-            );
-            assert_eq!(
-                b,
-                &BUNDLE_B[at..at + BUNDLE_SLOT_LEN],
-                "{}: ROM B split file is stale; re-run scripts/split-roms.sh",
-                set.name()
-            );
+    #[test]
+    fn a_wrong_sized_image_is_refused() {
+        assert!(Roms::from_image(&[0u8; 8192], CHARSET).is_err());
+        assert!(Roms::from_image(&[], CHARSET).is_err());
+    }
+
+    /// The variants really are distinct machines, so a rename or a bad copy shows up.
+    #[test]
+    fn the_eight_images_are_all_different() {
+        for (i, (na, a, _)) in IMAGES.iter().enumerate() {
+            for (nb, b, _) in IMAGES.iter().skip(i + 1) {
+                assert_ne!(a, b, "{na} and {nb} are the same image");
+            }
         }
-    }
-
-    /// Slots 2, 3 and 4 share a ROM A; 5 and 6 share a ROM B. Both are how the images
-    /// were identified in the first place.
-    #[test]
-    fn the_slots_overlap_the_way_the_variants_do() {
-        let a = |set: RomSet| {
-            let at = set.slot() * BUNDLE_SLOT_LEN;
-            &BUNDLE_A[at..at + BUNDLE_SLOT_LEN]
-        };
-        let b = |set: RomSet| {
-            let at = set.slot() * BUNDLE_SLOT_LEN;
-            &BUNDLE_B[at..at + BUNDLE_SLOT_LEN]
-        };
-        assert_eq!(a(RomSet::Level2V11a), a(RomSet::Level2V11b));
-        assert_eq!(a(RomSet::Level2V11a), a(RomSet::Level2V12));
-        assert_ne!(b(RomSet::Level2V11a), b(RomSet::Level2V11b));
-        assert_eq!(b(RomSet::Level2V13), b(RomSet::Level2V13Patched));
-        assert_ne!(a(RomSet::Level2V13), a(RomSet::Level2V13Patched));
-    }
-
-    #[test]
-    fn a_set_can_be_named_or_numbered() {
-        assert_eq!(RomSet::parse("level1"), Some(RomSet::Level1));
-        assert_eq!(RomSet::parse("LEVEL2-V1.3"), Some(RomSet::Level2V13));
-        assert_eq!(RomSet::parse("level2-v13"), Some(RomSet::Level2V13));
-        assert_eq!(RomSet::parse("7"), Some(RomSet::Diagnostic));
-        assert_eq!(RomSet::parse("level3"), None);
     }
 }
 

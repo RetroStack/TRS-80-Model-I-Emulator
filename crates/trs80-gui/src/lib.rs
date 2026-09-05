@@ -695,23 +695,18 @@ impl App {
         });
     }
 
-    /// The ROM images a restart should use, from the pickers or from the images this
-    /// window was started with.
+    /// The ROM images a restart should use: the system ROM this window was started
+    /// with, and whatever character generators the pickers name.
     fn rebuild_roms(&self) -> Result<Roms, String> {
-        use settings::model::{CharSource, RomSource};
+        use settings::model::CharSource;
         let charset = match &self.model.pending().charset {
             CharSource::Builtin(c) => c.bytes().to_vec(),
             _ => self.roms.charset.clone(),
         };
-        let mut roms = match &self.model.pending().rom {
-            RomSource::Builtin(set) => {
-                Roms::embedded_set(*set, &charset).map_err(|e| e.to_string())?
-            }
-            _ => Roms {
-                system: self.roms.system.clone(),
-                charset,
-                charset_alt: None,
-            },
+        let mut roms = Roms {
+            system: self.roms.system.clone(),
+            charset,
+            charset_alt: None,
         };
         // The second socket, which nothing could fill from the window before.
         let alt = match &self.model.pending().charset_b {

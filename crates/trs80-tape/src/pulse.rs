@@ -62,7 +62,7 @@ impl Geometry {
     /// The measured rate is therefore ~261 baud, not the nominal 250 the name and the
     /// `--baud 250` flag use. 250 is what the documentation calls it; 6775 T is what the
     /// ROM writes. `the_level_one_rom_writes_the_geometry_we_claim_it_does` in
-    /// `trs80-core/tests/rom_sets.rs` is the measurement, and it will fail if either
+    /// `trs80-core/tests/system_roms.rs` is the measurement, and it will fail if either
     /// ever stops being true.
     pub const BAUD_250: Geometry = Geometry {
         cell_zero: 6775,

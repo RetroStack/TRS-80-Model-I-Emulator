@@ -64,7 +64,7 @@ container wants. macOS and Windows need no system packages either way.
 ./target/release/trs80 gui --tape game.cas --audio   # a tape in deck 0, sound on
 ./target/release/trs80 run --preset ei-48k --disk0 trsdos23.dsk    # boots to DOS READY
 ./target/release/trs80 gui --doubler percom --disk0 trsdos27.dsk   # double density
-./target/release/trs80 run --rom-set level1 --ram 4k               # Level I BASIC
+./target/release/trs80 run --rom-image roms/system/level1.bin --ram 4k  # Level I BASIC
 ./target/release/trs80 dos fetch ldos && ./target/release/trs80 run --dos ldos
 ```
 
@@ -205,8 +205,8 @@ schema budget is unchanged. Two are worth calling out:
   pin either one instead. `--charset-b` fits the second image.
 - **Eight system ROMs and six character generators**, built in. Level I, Level II v1.0
   through v1.3, the patched v1.3 and the community test ROM; the four Model I
-  character sets plus the Japanese Kana generator. `--rom-set` and `--charset-set`, and
-  `trs80 presets` lists them.
+  character sets plus the Japanese Kana generator. `--rom-image` loads any of them from
+  `roms/`; `--charset-set` picks a generator by number, and `trs80 presets` lists those.
 - **The keyboard matrix**, wire-OR'd across input sources so an agent and a person can
   type at once, with typing timings derived from the ROM's own debounce loops. Reachable
   from the desktop window, from `--type`, from the agent's `trs80_key`, and from the
@@ -360,16 +360,20 @@ because the specifications turned out to be wrong:
 
 `roms/` holds Level II BASIC v1.3 and the CG2 character generator, built into the binary
 so every test and every front-end can make a working machine with no path to get wrong.
-Beside them are RetroStack's eight-option replacement ROM and the other five character
-generators, so `--rom-set` and `--charset-set` need no files either:
+Beside them in `roms/system/` are the other seven system ROMs, one **combined image**
+each — ROM A and ROM B written end to end, which is exactly what goes into the address
+space, so `--rom-image <FILE>` needs nothing but the file:
 
-| `--rom-set` | |
+| `roms/system/` | |
 |---|---|
-| `level1` | Level I BASIC. Four kilobytes; ROM B is not fitted |
-| `level2-v1.0` … `level2-v1.2` | the earlier Level II builds, which ask `MEMORY SIZE?` |
-| `level2-v1.3` | the default, and what is embedded |
-| `level2-v1.3-patched` | the keyboard-bounce patch, which is ROM A only |
-| `diagnostic` | the community test ROM by Frank IZ8DWF, Dave KI3V and Adrian Black. Four kilobytes |
+| `level1.bin` | Level I BASIC. Four kilobytes; ROM B is not fitted |
+| `level2-v1.0.bin` … `level2-v1.2.bin` | the earlier Level II builds, which ask `MEMORY SIZE?` |
+| `level2-v1.3.bin` | the default, and what is embedded |
+| `level2-v1.3-patched.bin` | the keyboard-bounce patch, which is ROM A only |
+| `diagnostic.bin` | the community test ROM by Frank IZ8DWF, Dave KI3V and Adrian Black. Four kilobytes |
+
+`--rom <ROM_A> <ROM_B>` loads a split pair instead, and the six character generators in
+`roms/char/` are reachable by number through `--charset-set` with no file at all:
 
 | `--charset-set` | |
 |---|---|

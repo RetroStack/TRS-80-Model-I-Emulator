@@ -49,10 +49,10 @@ breakout.cas — Cas, 2447 bytes on disk
 | `basic` | `tokenize`, `detokenize`, `run` — `trs80-basic` |
 | `tape` | `convert`, `info`, `extract` — `trs80-tape` |
 | `disk` | `info`, `convert`, `new` — `trs80-disk` |
-| `presets` | the named machines, the eight system ROMs and the six character generators |
+| `presets` | the named machines and the six character generators |
 
 The machine flags are shared by every subcommand that boots one: `--preset`, `--ram`,
-`--ei`, `--lowercase`, `--speed`, `--rom`, `--rom-set`, `--charset`, `--charset-set`,
+`--ei`, `--lowercase`, `--speed`, `--rom`, `--rom-image`, `--charset`, `--charset-set`,
 `--charset-b`, `--charset-b-set`, `--chargen`, `--tape`, `--record`, `--dos`,
 `--disk-dir`, `--disk0` through `--disk3`, `--save-disks`, `--doubler`, `--serial`, `--serial-log`, `--printer`, `--file-root` and
 `--audio`. Tape

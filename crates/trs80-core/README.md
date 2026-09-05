@@ -41,7 +41,7 @@ from one booted machine — is `cargo run --release -p trs80-core --example boot
 | `Machine` | the machine itself: `step`, `run_until`, `run_ms`, `peek`/`poke`, `text`, `type_text`, `snapshot`/`restore`, `reset_button` |
 | `Stop` / `StopSet` | what to stop for — a `Pc`, a `Halted`, a screen that changed or contains text, an idle keyboard poll, a memory value, a watchpoint |
 | `MachineConfig` | RAM size, Expansion Interface, floppy controller and doubler, lowercase mod, video and printer. `base_16k()`, `ei_32k()`, `ei_48k()`, `ei_48k_disk()`, or `preset(name)` over the seven in `PRESETS` |
-| `Roms` / `RomSet` / `CharSet` | the ROM images, from `embedded()`, `from_split(rom_a, rom_b, charset)` or `from_bundle(a, b, set, charset)` — eight system ROMs and six character generators, with `with_alt_charset` for the Japanese board's second socket |
+| `Roms` / `CharSet` | the ROM images, from `embedded()`, `from_image(system, charset)` for one combined image or `from_split(rom_a, rom_b, charset)` for a pair — eight system ROMs and six character generators ship in `roms/`, with `with_alt_charset` for the Japanese board's second socket |
 | `Snapshot` | the whole machine as bytes, minus the ROM and the tapes, fingerprinted so it cannot be restored into a different machine |
 | `Video` / `CellRect` / `Bitmap` / `CharGen` | video RAM semantics and the 6x12 cell renderer. `render_ram` is the single path the window, the agent and the tests all render through |
 | `Keyboard` / `Key` / `TypingTiming` | the raw 8x8 matrix, wire-OR'd across input sources so a person and an agent can type at once |

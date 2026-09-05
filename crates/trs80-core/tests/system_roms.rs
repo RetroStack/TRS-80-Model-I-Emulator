@@ -152,7 +152,7 @@ const CLOAD_HANGS: [SystemRom; 4] = [
 ///
 /// **It is true, and this test fails.** It is `#[ignore]`d so the suite stays honest
 /// about a defect nobody has fixed yet, rather than pretending the ROMs are untested.
-/// Run it with `cargo test -p trs80-core --test rom_sets -- --ignored`.
+/// Run it with `cargo test -p trs80-core --test system_roms -- --ignored`.
 ///
 /// What I established while reproducing it, so the next person does not repeat it:
 ///

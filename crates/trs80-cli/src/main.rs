@@ -957,10 +957,33 @@ fn load_file(
     // what the shell meant by it.
     if kind == "asm" || kind == "bas" {
         req.source = Some(std::fs::read_to_string(path)?);
-    } else {
-        req.path = Some(path.to_path_buf());
+        let out = agent.dispatch(trs80_agent::Request::Trs80File(req))?;
+        return Ok((out.to_text(), out.entry()));
     }
-    let out = agent.dispatch(trs80_agent::Request::Trs80File(req))?;
+
+    // The other four kinds are opened by the agent, and `Root::resolve` refuses an
+    // absolute path — so `--load /somewhere/game.cas` failed, and failed even when
+    // `--file-root` named that very directory. A file the user typed on their own
+    // command line is not a sandbox escape: `--file-root` is there to confine what the
+    // *model* can reach, and the window already takes this position for its own file
+    // dialog. So an absolute path is loaded through an agent rooted at the file's own
+    // parent, which is the trick `App::load_program` uses for the same reason.
+    let (dir, name) = match (path.parent(), path.file_name()) {
+        (Some(dir), Some(name)) if path.is_absolute() => (dir, name),
+        // A relative path already means what the shell meant by it.
+        _ => {
+            req.path = Some(path.to_path_buf());
+            let out = agent.dispatch(trs80_agent::Request::Trs80File(req))?;
+            return Ok((out.to_text(), out.entry()));
+        }
+    };
+    req.path = Some(PathBuf::from(name));
+    let root = Root::new(dir).with_context(|| format!("{}", dir.display()))?;
+    let was = agent.set_root(root);
+    let out = agent.dispatch(trs80_agent::Request::Trs80File(req));
+    // Put the root back whichever way that went: the next call is someone else's.
+    agent.set_root(was);
+    let out = out?;
     Ok((out.to_text(), out.entry()))
 }
 

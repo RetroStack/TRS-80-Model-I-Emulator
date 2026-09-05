@@ -93,6 +93,17 @@ impl Agent {
         &self.root
     }
 
+    /// Move the confinement, returning where it was.
+    ///
+    /// Not a widening: the root stays exactly one directory, and this swaps which one.
+    /// It exists because [`crate::root::Root`] refuses absolute paths, so opening a file
+    /// the *user* named on a command line or picked in a dialog means moving the root to
+    /// that file's own directory and passing the bare name. Callers restore the old root
+    /// when they are done, so a model's reach is unchanged by anyone else's use of it.
+    pub fn set_root(&mut self, root: Root) -> Root {
+        std::mem::replace(&mut self.root, root)
+    }
+
     /// The screen as pixels, for a caller that wants the bitmap rather than a reply.
     ///
     /// `Body::Image` carries base64, so a route serving a raw PNG cannot go through

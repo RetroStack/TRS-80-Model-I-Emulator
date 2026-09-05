@@ -1,0 +1,173 @@
+//! `--load` and the path you typed.
+//!
+//! Four of the six loadable kinds are opened by the agent rather than read by the CLI,
+//! and the agent's `Root` refuses absolute paths — so `--load /somewhere/game.cas` used
+//! to fail, and failed even when `--file-root` named that very directory. These are the
+//! reproducers for that, and the guard that fixing it did not change what a relative
+//! path means.
+//!
+//! Real files, because the point is that the loader opens them: a `/CMD` is assembled
+//! here from its own two record types rather than shipped as a fixture.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn binary() -> PathBuf {
+    let mut p = std::env::current_exe().expect("test binary path");
+    p.pop();
+    if p.ends_with("deps") {
+        p.pop();
+    }
+    p.push(if cfg!(windows) { "trs80.exe" } else { "trs80" });
+    p
+}
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        let mut p = std::env::temp_dir();
+        p.push(format!("trs80-loadpath-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).expect("scratch directory");
+        Scratch(p)
+    }
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn run(dir: Option<&Path>, args: &[&str]) -> (String, bool) {
+    let mut cmd = Command::new(binary());
+    cmd.args(args);
+    if let Some(d) = dir {
+        cmd.current_dir(d);
+    }
+    let out = cmd.output().expect("the trs80 binary runs");
+    (
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ),
+        out.status.success(),
+    )
+}
+
+/// A `/CMD` holding one LOAD block and a TRANSFER address.
+///
+/// `01` is LOAD — one length byte covering the two address bytes and the payload, with
+/// a length under three meaning 256 more — and `02` is TRANSFER, the entry point.
+fn cmd_file(load_at: u16, payload: &[u8], entry: u16) -> Vec<u8> {
+    let mut out = vec![0x01, (payload.len() as u8).wrapping_add(2)];
+    out.extend_from_slice(&load_at.to_le_bytes());
+    out.extend_from_slice(payload);
+    out.extend_from_slice(&[0x02, 0x02]);
+    out.extend_from_slice(&entry.to_le_bytes());
+    out
+}
+
+/// The reproducer: a `/CMD` named by its full path.
+///
+/// This is the arm that goes to the agent as `req.path`, so it is the one `Root` used
+/// to refuse. `RET` at the entry so `--call` returns rather than running away.
+#[test]
+fn a_cmd_loads_from_an_absolute_path() {
+    let scratch = Scratch::new("cmd-abs");
+    let file = scratch.path().join("prog.cmd");
+    std::fs::write(&file, cmd_file(0x7000, &[0xC9], 0x7000)).unwrap();
+
+    let (text, ok) = run(
+        None,
+        &["run", "--load", file.to_str().unwrap(), "--no-screen"],
+    );
+    assert!(ok, "{text}");
+    assert!(text.contains("loaded"), "{text}");
+    assert!(!text.contains("absolute paths are refused"), "{text}");
+}
+
+/// And a tape, which is the other path-based family.
+#[test]
+fn a_tape_loads_from_an_absolute_path() {
+    let scratch = Scratch::new("cas-abs");
+    let file = scratch.path().join("game.cas");
+    // A leader and a sync byte is enough for the deck; nothing here plays it.
+    let mut cas = vec![0u8; 256];
+    cas.push(0xA5);
+    std::fs::write(&file, cas).unwrap();
+
+    let (text, ok) = run(
+        None,
+        &["run", "--load", file.to_str().unwrap(), "--no-screen"],
+    );
+    assert!(ok, "{text}");
+    assert!(text.contains("deck0"), "{text}");
+}
+
+/// `--file-root` naming the file's own directory used to fail too, which is what made
+/// the old behaviour indefensible rather than merely strict.
+#[test]
+fn an_absolute_path_works_even_with_a_file_root_set() {
+    let scratch = Scratch::new("cmd-root");
+    let file = scratch.path().join("prog.cmd");
+    std::fs::write(&file, cmd_file(0x7000, &[0xC9], 0x7000)).unwrap();
+
+    let (text, ok) = run(
+        None,
+        &[
+            "run",
+            "--file-root",
+            scratch.path().to_str().unwrap(),
+            "--load",
+            file.to_str().unwrap(),
+            "--no-screen",
+        ],
+    );
+    assert!(ok, "{text}");
+    assert!(text.contains("loaded"), "{text}");
+}
+
+/// A relative path still means what the shell meant by it.
+///
+/// The fix moves the agent's root to the file's own directory for an *absolute* path
+/// only; a relative one must keep resolving against the working directory, or every
+/// existing script changes meaning.
+#[test]
+fn a_relative_path_still_resolves_against_the_working_directory() {
+    let scratch = Scratch::new("cmd-rel");
+    std::fs::write(
+        scratch.path().join("prog.cmd"),
+        cmd_file(0x7000, &[0xC9], 0x7000),
+    )
+    .unwrap();
+
+    let (text, ok) = run(
+        Some(scratch.path()),
+        &["run", "--load", "prog.cmd", "--no-screen"],
+    );
+    assert!(ok, "{text}");
+    assert!(text.contains("loaded"), "{text}");
+}
+
+/// The agent's own confinement is untouched: `trs80_file` still refuses a path outside
+/// the root, because that is the model's reach and this changed only what the command
+/// line can name.
+#[test]
+fn the_file_tool_still_refuses_an_absolute_path() {
+    let scratch = Scratch::new("tool-refuses");
+    let file = scratch.path().join("prog.cmd");
+    std::fs::write(&file, cmd_file(0x7000, &[0xC9], 0x7000)).unwrap();
+
+    let call = format!(
+        r#"{{"tool":"trs80_file","op":"load","kind":"cmd","path":"{}"}}"#,
+        file.to_str().unwrap()
+    );
+    let (text, _) = run(None, &["tool", &call]);
+    assert!(text.contains("absolute paths are refused"), "{text}");
+}

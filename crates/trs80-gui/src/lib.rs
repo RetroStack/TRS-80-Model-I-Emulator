@@ -18,10 +18,10 @@ use trs80_core::{
     CellRect, CharGen, Dos, InputKind, InputSource, Key, Machine, Roms, TypingTiming,
 };
 
-/// The eight-option replacement ROM, so the picker needs no files.
-use trs80_host::Media;
 use settings::restart::RestartPlan;
 use std::path::PathBuf;
+/// The eight-option replacement ROM, so the picker needs no files.
+use trs80_host::Media;
 use trs80_host::{MachineView, Session, Speed};
 
 /// The horizontal squeeze of a real Model I dot.

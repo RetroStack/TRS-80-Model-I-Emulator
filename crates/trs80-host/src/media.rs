@@ -312,7 +312,9 @@ impl MediaLibrary {
                     if !media.loadable() && media != Media::Raw {
                         continue;
                     }
-                    let Ok(real) = path.canonicalize() else { continue };
+                    let Ok(real) = path.canonicalize() else {
+                        continue;
+                    };
                     if !seen_files.insert(real.clone()) {
                         continue;
                     }
@@ -334,8 +336,11 @@ impl MediaLibrary {
         // Ordered so the fastest route into a running program comes first: an `.asm` is
         // assembled straight into memory, where a tape plays in at 500 baud over about a
         // minute.
-        out.items
-            .sort_by(|a, b| rank(&a.media).cmp(&rank(&b.media)).then(a.label.cmp(&b.label)));
+        out.items.sort_by(|a, b| {
+            rank(&a.media)
+                .cmp(&rank(&b.media))
+                .then(a.label.cmp(&b.label))
+        });
         out.items.truncate(crawl.max_files);
         out
     }

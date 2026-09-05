@@ -67,6 +67,12 @@ pub struct Agent {
     /// The only directory `trs80_file` may name paths inside. See [`crate::root`] for
     /// why the tool has one at all.
     root: Root,
+    /// A folder of media this agent may load *by name*, when one was configured.
+    ///
+    /// `None` unless an operator explicitly pointed at one — see
+    /// `MediaLibrary::from_env_explicit`. Selection is by a label the library's own scan
+    /// produced, never by a path, so this adds no way to name a file.
+    media: Option<trs80_host::MediaLibrary>,
 }
 
 impl Agent {
@@ -85,7 +91,23 @@ impl Agent {
             symbols: crate::symbols::Overlay::default(),
             chargen: CharGen::new(roms).ok_or_else(|| bad("character ROM must be 1024 bytes"))?,
             root,
+            media: None,
         })
+    }
+
+    /// Let `trs80_file kind:"media"` list and load from this library.
+    ///
+    /// Deliberately opt-in and deliberately separate from [`Self::set_root`]: the root
+    /// is one directory a model may name paths inside, and this is a set of files a
+    /// model may name *by label*. Neither grants the other.
+    pub fn with_media(mut self, library: trs80_host::MediaLibrary) -> Self {
+        self.media = Some(library);
+        self
+    }
+
+    /// The media library, if one was configured.
+    pub fn media(&self) -> Option<&trs80_host::MediaLibrary> {
+        self.media.as_ref()
     }
 
     /// Where the file tool is confined to.

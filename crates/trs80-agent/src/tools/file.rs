@@ -32,6 +32,113 @@ impl Agent {
         let mut data: Option<serde_json::Value> = None;
 
         let text = match (r.op.as_str(), kind) {
+            // ---- the media library -------------------------------------------------
+            //
+            // A folder someone pointed the emulator at, listed and loaded *by label*.
+            // The labels come from the library's own scan and `MediaLibrary::resolve`
+            // is the only thing that turns one back into a path — so nothing here can
+            // name a file, and `--file-root` keeps its exact meaning for every other
+            // kind. With no library configured both arms refuse and say how to get one.
+            ("list", "media") => {
+                let library = self.need_media()?;
+                let scan = library.scan();
+                let rows: Vec<serde_json::Value> = scan
+                    .items
+                    .iter()
+                    .map(|i| {
+                        serde_json::json!({
+                            "name": i.label,
+                            "kind": i.media.tag(),
+                            "loadable": i.media.loadable(),
+                            "bytes": i.bytes,
+                        })
+                    })
+                    .collect();
+                data = Some(serde_json::json!({
+                    "items": rows,
+                    "total": scan.total,
+                    "dirs": library
+                        .dirs()
+                        .iter()
+                        .map(|d| d.display().to_string())
+                        .collect::<Vec<_>>(),
+                }));
+                if scan.items.is_empty() {
+                    format!("no media found. Searched {}", show_dirs(library))
+                } else {
+                    let mut lines: Vec<String> = scan
+                        .items
+                        .iter()
+                        .map(|i| {
+                            format!(
+                                "{:<8} {:>8}  {}{}",
+                                i.media.tag(),
+                                i.bytes,
+                                i.label,
+                                i.media
+                                    .why_not()
+                                    .map(|_| "  (cannot be loaded)")
+                                    .unwrap_or("")
+                            )
+                        })
+                        .collect();
+                    if scan.truncated() {
+                        lines.push(format!("showing {} of {}", scan.items.len(), scan.total));
+                    }
+                    lines.join("\n")
+                }
+            }
+            ("load", "media") => {
+                let Some(label) = r.name.clone() else {
+                    return Err(bad(
+                        "load media needs a name — one of the names `op:\"list\" \
+                         kind:\"media\"` reports",
+                    ));
+                };
+                let library = self.need_media()?.clone();
+                let Some(path) = library.resolve(&label) else {
+                    return Err(bad(format!(
+                        "{label:?} is not in the library. `op:\"list\" kind:\"media\"` \
+                         says what is; searched {}",
+                        show_dirs(&library)
+                    )));
+                };
+                let media = trs80_host::Media::of_path(&path);
+                if let Some(why) = media.why_not() {
+                    return Err(bad(format!("{label}: {why}")));
+                }
+                // Re-enter with the concrete kind, rooted at the file's own directory —
+                // the same move `--load` makes for an absolute path, and for the same
+                // reason: `Root` refuses one, so the root goes to the file rather than
+                // the file coming to the root.
+                let (Some(dir), Some(file)) = (path.parent(), path.file_name()) else {
+                    return Err(bad(format!("{label}: no directory to load from")));
+                };
+                let inner = FileReq {
+                    op: "load".into(),
+                    kind: Some(concrete_kind(&media, &path).into()),
+                    path: Some(std::path::PathBuf::from(file)),
+                    deck: r.deck,
+                    drive: r.drive,
+                    r#type: r.r#type,
+                    force: r.force,
+                    ..Default::default()
+                };
+                let root = crate::root::Root::new(dir)
+                    .map_err(|e| bad(format!("{}: {e}", dir.display())))?;
+                let was = self.set_root(root);
+                let out = self.file(inner);
+                self.set_root(was);
+                let out = out?;
+                data = out.data.clone();
+                // The body alone: `to_text` prepends the header, and this reply gets one
+                // of its own on the way out, so using it would nest two.
+                let inner = match &out.body {
+                    Body::Text(t) => t.trim().to_string(),
+                    _ => String::new(),
+                };
+                format!("{label}: {inner}")
+            }
             ("save", "checkpoint") => {
                 let n = name.clone();
                 self.session.with(move |ctx| {
@@ -164,24 +271,50 @@ impl Agent {
                 let image = trs80_asm::out::read_cmd(&bytes)
                     .map_err(|e| bad(format!("{}: {e}", path.display())))?;
                 let mut wrote = 0usize;
+                // Where the bytes did not stick. `write_bytes` goes through `poke`,
+                // which drops a write to ROM or to RAM that is not fitted and says
+                // nothing — so a `/CMD` with a segment above 7FFF on a 16K machine would
+                // otherwise report "loaded N bytes" while being half missing. Reading
+                // each segment back is the only honest check, and it costs one mailbox
+                // turn that a load has already paid for.
+                let mut lost: Vec<String> = Vec::new();
                 for seg in &image.segments {
                     let (org, bytes) = (seg.org, seg.bytes.clone());
                     wrote += bytes.len();
-                    self.session
-                        .with(move |ctx| ctx.machine.write_bytes(org, &bytes));
+                    let stuck = self.session.with(move |ctx| {
+                        ctx.machine.write_bytes(org, &bytes);
+                        (0..bytes.len())
+                            .all(|i| ctx.machine.peek(org.wrapping_add(i as u16)) == bytes[i])
+                    });
+                    if !stuck {
+                        lost.push(format!(
+                            "{org:04X}-{:04X}",
+                            org.wrapping_add(seg.bytes.len().saturating_sub(1) as u16)
+                        ));
+                    }
                 }
                 self.seen = None;
                 data = Some(serde_json::json!({
                     "entry": image.entry,
                     "bytes": wrote,
                     "segments": image.segments.len(),
+                    "not_stored": lost,
                 }));
                 let entry = image
                     .entry
                     .map(|e| format!(" entry={e:04X}"))
                     .unwrap_or_default();
+                let missing = if lost.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        " — but {} did not store: no RAM fitted there, so the program \
+                         is incomplete",
+                        lost.join(", ")
+                    )
+                };
                 format!(
-                    "loaded {wrote} bytes in {} segment(s){entry}",
+                    "loaded {wrote} bytes in {} segment(s){entry}{missing}",
                     image.segments.len()
                 )
             }
@@ -445,7 +578,7 @@ impl Agent {
             // a bogus` blamed the operation when it was the kind that was not recognised.
             (op, k) => {
                 const OPS: [&str; 6] = ["save", "load", "list", "drop", "eject", "record"];
-                const KINDS: [&str; 9] = [
+                const KINDS: [&str; 10] = [
                     "checkpoint",
                     "snapshot",
                     "bas",
@@ -455,6 +588,7 @@ impl Agent {
                     "wav",
                     "cpt",
                     "disk",
+                    "media",
                 ];
                 return Err(bad(if !OPS.contains(&op) {
                     format!("unknown op {op:?}; use one of {}", OPS.join(", "))
@@ -472,4 +606,54 @@ impl Agent {
             body: Body::Text(text),
         })
     }
+
+    /// The media library, or an error saying how to get one.
+    ///
+    /// The refusal names the flag rather than saying "not configured", because with no
+    /// library there is nothing a caller can inspect to work out what went wrong.
+    fn need_media(&self) -> Result<&trs80_host::MediaLibrary, ToolError> {
+        self.media
+            .as_ref()
+            .filter(|l| !l.is_empty())
+            .ok_or_else(|| {
+                bad(
+                    "no media library. Start the emulator with --media-dir <DIR>, or set \
+                 $TRS80_MEDIA_DIR, to name a folder of tapes, disks and programs",
+                )
+            })
+    }
+}
+
+/// Which `kind` string actually loads this file.
+///
+/// `Media` says what a file *is*; the file tool is keyed on the container name for
+/// tapes, so a `.wav` is `"wav"` and not `"tape"`.
+fn concrete_kind(media: &trs80_host::Media, path: &std::path::Path) -> &'static str {
+    match media {
+        trs80_host::Media::Program(kind) => kind,
+        trs80_host::Media::Disk => "disk",
+        trs80_host::Media::Tape => match path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "wav" => "wav",
+            "cpt" => "cpt",
+            _ => "cas",
+        },
+        // Both are refused before this is reached.
+        _ => "cas",
+    }
+}
+
+/// The search path, for an error that has to be actionable.
+fn show_dirs(library: &trs80_host::MediaLibrary) -> String {
+    library
+        .dirs()
+        .iter()
+        .map(|d| d.display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
 }

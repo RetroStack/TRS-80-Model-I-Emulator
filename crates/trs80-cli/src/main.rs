@@ -21,6 +21,7 @@ mod basic;
 mod container;
 mod disk;
 mod dos;
+mod media;
 mod sha256;
 mod tape;
 mod zip;
@@ -56,6 +57,8 @@ enum Command {
     Disk(disk::DiskArgs),
     /// List the operating systems this build knows, and manage their disk images.
     Dos(dos::DosArgs),
+    /// List the tapes, disks and programs in the media folder.
+    Media(media::MediaArgs),
     /// List the machine presets.
     Presets,
 }
@@ -136,6 +139,15 @@ struct MachineArgs {
     /// Where to look for operating-system images, before $TRS80_DISK_DIR and ./disks.
     #[arg(long, value_name = "DIR")]
     disk_dir: Option<PathBuf>,
+    /// A folder of tapes, disks and programs to offer in the window, the browser view
+    /// and `trs80_file kind:"media"`. Searched before $TRS80_MEDIA_DIR and ./media, and
+    /// crawled recursively — so `--media-dir ~/games` finds `invaders/dist/invaders.cas`.
+    ///
+    /// The sibling of `--disk-dir`, and a different thing: that one holds
+    /// operating-system images looked up by name, this one is a folder of anything.
+    /// Point them at one directory if you want one.
+    #[arg(long, value_name = "DIR")]
+    media_dir: Option<PathBuf>,
     /// Put a disk in drive 0. Fits a floppy controller if the preset has none, and the
     /// machine then boots from it instead of going to BASIC. The container is worked
     /// out from the file's contents, not its name.
@@ -204,6 +216,7 @@ impl Default for MachineArgs {
             record: None,
             dos: None,
             disk_dir: None,
+            media_dir: None,
             save_disks: false,
             disk0: None,
             disk1: None,
@@ -249,7 +262,11 @@ impl MachineArgs {
 
     /// An agent over this session, confined as `--file-root` asks.
     fn agent(&self, session: Session, roms: &Roms) -> Result<Agent> {
-        Ok(Agent::with_root(session, roms, self.root()?)?)
+        let agent = Agent::with_root(session, roms, self.root()?)?;
+        Ok(match self.agent_media_library() {
+            Some(lib) => agent.with_media(lib),
+            None => agent,
+        })
     }
     fn config(&self) -> Result<MachineConfig> {
         let mut cfg = MachineConfig::preset(&self.preset).with_context(|| {
@@ -420,6 +437,22 @@ impl MachineArgs {
         match &self.disk_dir {
             Some(d) => lib.with_dir(d.clone()),
             None => lib,
+        }
+    }
+
+    /// The media library an *agent* may be shown, which is not the same thing.
+    ///
+    /// Only what was named explicitly — the flag or the environment variable, never the
+    /// implicit `./media`. A stray directory in someone's working directory must not
+    /// silently become something a model can read files out of.
+    fn agent_media_library(&self) -> Option<trs80_host::MediaLibrary> {
+        match &self.media_dir {
+            Some(d) => Some(
+                trs80_host::MediaLibrary::from_env_explicit()
+                    .unwrap_or_default()
+                    .with_dir(d.clone()),
+            ),
+            None => trs80_host::MediaLibrary::from_env_explicit(),
         }
     }
 
@@ -795,6 +828,7 @@ fn main() -> Result<()> {
         Command::Tape(a) => tape::tape(a),
         Command::Disk(a) => disk::disk(a),
         Command::Dos(a) => dos::dos(a),
+        Command::Media(a) => media::media(a),
         Command::Presets => {
             println!("Character generators (--charset-set):");
             for c in CharSet::ALL {

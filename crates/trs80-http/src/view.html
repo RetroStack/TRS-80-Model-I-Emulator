@@ -56,6 +56,12 @@
   details dl { margin: 8px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 12px }
   details dt { color: #9aa094 }
   details dd { margin: 0 }
+  #media select { max-width: 60%; font: inherit; background: #10120f; color: #c8d0c0;
+    border: 1px solid #33382e; border-radius: 4px; padding: 3px 4px }
+  #media button { font: inherit; background: #1a1e17; color: #c8d0c0;
+    border: 1px solid #33382e; border-radius: 4px; padding: 3px 10px; cursor: pointer }
+  #media button[disabled] { opacity: .5; cursor: default }
+  #media #why { color: #9aa094 }
 </style>
 <main>
   <div id="frame">
@@ -74,6 +80,21 @@
     <span id="note" aria-hidden="true"></span>
     <span id="live" class="sr-only" role="status"></span>
     <span id="typing" class="sr-only" role="status"></span>
+    <details id="media" hidden>
+      <summary>Load something</summary>
+      <p>
+        Files from the folder this server was started with — <code>--media-dir</code>, or
+        <code>$TRS80_MEDIA_DIR</code>. The button says what will happen to the one you
+        picked, because it depends on what it is: a program goes straight into memory and
+        can be started at once, a tape has to be loaded by the machine itself with
+        <code>SYSTEM</code>, and a disk needs a reset before the ROM will boot it.
+      </p>
+      <p>
+        <select id="lib" aria-label="Media to load"></select>
+        <button type="button" id="load">Load</button>
+        <span id="why"></span>
+      </p>
+    </details>
     <details id="help">
       <summary>What am I looking at?</summary>
       <p>
@@ -160,6 +181,83 @@
     status.textContent = explain(header);
     status.title = header;
   }
+
+  // ---- the media library ----------------------------------------------------------
+  //
+  // No route of its own: this is the same `trs80_file kind:"media"` the desktop window
+  // and an agent use, over the tool endpoint that already exists. So the page can reach
+  // exactly what the agent can reach and nothing more, and there is no second place
+  // where "what may this load" is decided.
+  const mediaBox = document.getElementById('media');
+  const lib = document.getElementById('lib');
+  const loadBtn = document.getElementById('load');
+  const why = document.getElementById('why');
+  let items = [];
+
+  // What the button should say, and whether loading should also start it. A program
+  // that carries an entry point is worth starting; a tape and a disk are not ours to
+  // start at all.
+  function action(item) {
+    if (!item) return { text: 'Load', start: false, hint: '' };
+    if (item.kind === 'program') {
+      const start = /\.(asm|z80|cmd)$/i.test(item.name);
+      return {
+        text: start ? 'Load and start' : 'Load',
+        start,
+        hint: start ? 'straight into memory, and run' : 'tokenised into memory — type RUN',
+      };
+    }
+    if (item.kind === 'tape') {
+      return { text: 'Insert tape', start: false,
+               hint: 'then type SYSTEM, the name, and /' };
+    }
+    if (item.kind === 'disk') {
+      return { text: 'Insert disk', start: false, hint: 'then reset to boot it' };
+    }
+    return { text: 'Load', start: false, hint: '' };
+  }
+
+  function refreshAction() {
+    const item = items[lib.selectedIndex];
+    const a = action(item);
+    loadBtn.textContent = a.text;
+    loadBtn.disabled = !item || !item.loadable;
+    why.textContent = item && !item.loadable
+      ? 'this one carries no load address, so nothing can load it'
+      : a.hint;
+  }
+
+  async function loadLibrary() {
+    const r = await tool({ tool: 'trs80_file', op: 'list', kind: 'media' });
+    // No library configured is the normal case, not an error: the controls stay hidden
+    // rather than offering something that cannot work.
+    if (r.error || !r.data || !r.data.items || !r.data.items.length) return;
+    items = r.data.items;
+    lib.innerHTML = '';
+    for (const item of items) {
+      const opt = document.createElement('option');
+      opt.textContent = item.name + '  ·  ' + item.kind;
+      lib.appendChild(opt);
+    }
+    mediaBox.hidden = false;
+    refreshAction();
+  }
+
+  lib.addEventListener('change', refreshAction);
+  loadBtn.addEventListener('click', async () => {
+    const item = items[lib.selectedIndex];
+    if (!item) return;
+    loadBtn.disabled = true;
+    const r = await tool({ tool: 'trs80_file', op: 'load', kind: 'media', name: item.name });
+    loadBtn.disabled = false;
+    if (r.error) return say(r.error);
+    say((r.body && r.body.text) || 'loaded');
+    const a = action(item);
+    if (a.start && r.data && r.data.entry != null) {
+      await tool({ tool: 'trs80_run', start: r.data.entry, ms: 0 });
+    }
+    bump();
+  });
 
   let noteTimer = 0;
   function say(text) {
@@ -411,6 +509,9 @@
   // interval fires whether or not the last one finished. Over a slow link that piles
   // up requests against a server that answers them one at a time.
   (async function loop() {
+    // Once, at startup: the folder does not change under a running server, and a Rescan
+    // button would be a control for a case that does not arise here.
+    loadLibrary();
     for (;;) {
       await tick();
       await new Promise(r => setTimeout(r, Date.now() < fastUntil ? 80 : 200));

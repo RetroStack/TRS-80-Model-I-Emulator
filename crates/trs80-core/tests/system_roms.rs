@@ -109,7 +109,12 @@ fn a_four_kilobyte_rom_leaves_the_space_above_it_open() {
         assert!(low > 0, "{}: the lower 4K is empty", rom.name);
         // Above it, where no device answers.
         let high: u32 = (0x1000..0x2000).map(|a| m.peek(a) as u32).sum();
-        assert_eq!(high, 0xFF * 0x1000, "{}: something answers above 4K", rom.name);
+        assert_eq!(
+            high,
+            0xFF * 0x1000,
+            "{}: something answers above 4K",
+            rom.name
+        );
     }
 }
 

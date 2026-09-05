@@ -196,23 +196,53 @@ mod system_rom_tests {
     /// Every image in `roms/system/`, with the length it must have. A 4 K entry is a
     /// machine with no upper ROM device; everything else is ROM A plus ROM B's used half.
     const IMAGES: [(&str, &[u8], usize); 8] = [
-        ("level1", include_bytes!("../../../roms/system/level1.bin"), SHORT_ROM_LEN),
-        ("level2-v1.0", include_bytes!("../../../roms/system/level2-v1.0.bin"), SYSTEM_ROM_LEN),
-        ("level2-v1.1a", include_bytes!("../../../roms/system/level2-v1.1a.bin"), SYSTEM_ROM_LEN),
-        ("level2-v1.1b", include_bytes!("../../../roms/system/level2-v1.1b.bin"), SYSTEM_ROM_LEN),
-        ("level2-v1.2", include_bytes!("../../../roms/system/level2-v1.2.bin"), SYSTEM_ROM_LEN),
-        ("level2-v1.3", include_bytes!("../../../roms/system/level2-v1.3.bin"), SYSTEM_ROM_LEN),
-        ("level2-v1.3-patched",
-         include_bytes!("../../../roms/system/level2-v1.3-patched.bin"), SYSTEM_ROM_LEN),
-        ("diagnostic", include_bytes!("../../../roms/system/diagnostic.bin"), SHORT_ROM_LEN),
+        (
+            "level1",
+            include_bytes!("../../../roms/system/level1.bin"),
+            SHORT_ROM_LEN,
+        ),
+        (
+            "level2-v1.0",
+            include_bytes!("../../../roms/system/level2-v1.0.bin"),
+            SYSTEM_ROM_LEN,
+        ),
+        (
+            "level2-v1.1a",
+            include_bytes!("../../../roms/system/level2-v1.1a.bin"),
+            SYSTEM_ROM_LEN,
+        ),
+        (
+            "level2-v1.1b",
+            include_bytes!("../../../roms/system/level2-v1.1b.bin"),
+            SYSTEM_ROM_LEN,
+        ),
+        (
+            "level2-v1.2",
+            include_bytes!("../../../roms/system/level2-v1.2.bin"),
+            SYSTEM_ROM_LEN,
+        ),
+        (
+            "level2-v1.3",
+            include_bytes!("../../../roms/system/level2-v1.3.bin"),
+            SYSTEM_ROM_LEN,
+        ),
+        (
+            "level2-v1.3-patched",
+            include_bytes!("../../../roms/system/level2-v1.3-patched.bin"),
+            SYSTEM_ROM_LEN,
+        ),
+        (
+            "diagnostic",
+            include_bytes!("../../../roms/system/diagnostic.bin"),
+            SHORT_ROM_LEN,
+        ),
     ];
 
     #[test]
     fn every_shipped_image_is_one_of_the_two_valid_lengths() {
         for (name, bytes, want) in IMAGES {
             assert_eq!(bytes.len(), want, "{name}");
-            let roms = Roms::from_image(bytes, CHARSET)
-                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            let roms = Roms::from_image(bytes, CHARSET).unwrap_or_else(|e| panic!("{name}: {e}"));
             roms.validate().unwrap_or_else(|e| panic!("{name}: {e}"));
         }
     }

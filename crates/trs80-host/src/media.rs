@@ -1,0 +1,613 @@
+//! What a file is, and what is in the folder you pointed at.
+//!
+//! Two jobs that belong together because the second is the first applied to a directory
+//! tree. [`Media`] decides what the machine can do with a file from its name; a
+//! [`MediaLibrary`] walks a search path and reports every file `Media` recognised.
+//!
+//! # Why this is in `trs80-host`
+//!
+//! [`Media`] used to be `Dropped` in `trs80-gui`, where only the window could see it.
+//! The command line has its own copy of the same table in `load_file`, and the browser
+//! view needs a third — at which point one table in the lowest crate that all of them
+//! already depend on is the only arrangement that cannot drift. `dos.rs` is the
+//! precedent: `trs80-core` is `no_std` and holds no file access, so anything that
+//! resolves a path lives on this side.
+//!
+//! # Extensions are a hint, not the answer
+//!
+//! `DiskHost::read` sniffs a disk's contents because all three containers travel as
+//! `.dsk`, and this defers to it in the same spirit: it decides which *kind* of thing a
+//! file is, and the reader that follows decides whether it really is one.
+//!
+//! Note that [`crate::TapeFormat::of_path`] cannot stand in for this. It falls back to
+//! `Cas` for any extension it does not know, so it answers "which tape container is
+//! this" and never "is this a tape at all".
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+/// The environment variable naming directories of media to search.
+///
+/// The sibling of [`crate::dos::DISK_DIR_VAR`], and deliberately a different thing:
+/// `$TRS80_DISK_DIR` holds operating-system images looked up *by name*, while this is a
+/// folder of anything at all, crawled. Point them at one directory if you want one.
+pub const MEDIA_DIR_VAR: &str = "TRS80_MEDIA_DIR";
+
+/// What the machine can do with a file.
+///
+/// `Program` carries the *agent's* own `kind` string rather than a display name, so the
+/// loader and the label cannot disagree about what a `.z80` is — the reason this table
+/// exists once instead of three times.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Media {
+    Program(&'static str),
+    Disk,
+    Tape,
+    /// A raw image: assembled bytes with no load address in them.
+    ///
+    /// Listed rather than discarded. Every program in a games folder ships one beside
+    /// its loadable containers, and a picker that silently omitted a sixth of the files
+    /// would look broken rather than careful. [`Media::why_not`] says why it is dim.
+    Raw,
+    Unknown(String),
+}
+
+impl Media {
+    /// What kind of thing this file is, from its name.
+    pub fn of_path(path: &Path) -> Media {
+        if let Some(kind) = program_kind(path) {
+            return Media::Program(kind);
+        }
+        match extension(path).as_str() {
+            // All three disk containers travel as `.dsk`, and `.dmk` and `.jv1` are the
+            // two that sometimes say what they are.
+            "dsk" | "dmk" | "jv1" | "jv3" => Media::Disk,
+            "cas" | "cpt" | "wav" => Media::Tape,
+            "bin" => Media::Raw,
+            other => Media::Unknown(other.to_string()),
+        }
+    }
+
+    /// Whether anything can actually be done with it.
+    pub fn loadable(&self) -> bool {
+        matches!(self, Media::Program(_) | Media::Disk | Media::Tape)
+    }
+
+    /// One word for a list.
+    pub fn tag(&self) -> &'static str {
+        match self {
+            Media::Program(_) => "program",
+            Media::Disk => "disk",
+            Media::Tape => "tape",
+            Media::Raw => "raw",
+            Media::Unknown(_) => "unknown",
+        }
+    }
+
+    /// What to call it, in a sentence.
+    pub fn describe(&self) -> String {
+        match self {
+            Media::Disk => String::from("a disk image"),
+            Media::Tape => String::from("a cassette image"),
+            Media::Program(kind) => format!("{} to load into memory", program_name(kind)),
+            Media::Raw => String::from("a raw image, with no load address in it"),
+            Media::Unknown(ext) if ext.is_empty() => {
+                String::from("a file with no extension, so there is no telling what it is")
+            }
+            Media::Unknown(ext) => format!("a .{ext}, which is not something this machine reads"),
+        }
+    }
+
+    /// Why it cannot be loaded, for the entries a picker shows but cannot act on.
+    pub fn why_not(&self) -> Option<&'static str> {
+        match self {
+            Media::Raw => Some(
+                "a .bin carries no load address, so nothing can load it — use the .cas \
+                 or the .asm beside it",
+            ),
+            Media::Unknown(_) => Some("not something this machine reads"),
+            _ => None,
+        }
+    }
+}
+
+/// The agent's `kind` for a program file, or `None`.
+///
+/// One table, so the Program tab, the drop handler, the media library and
+/// `trs80 gui --load` cannot disagree about what a `.z80` is. `trs80-cli`'s `load_file`
+/// calls this rather than keeping its own copy, and a test there holds the two together.
+pub fn program_kind(path: &Path) -> Option<&'static str> {
+    match extension(path).as_str() {
+        "asm" | "z80" => Some("asm"),
+        "bas" => Some("bas"),
+        "cmd" => Some("cmd"),
+        _ => None,
+    }
+}
+
+/// What to call one of those kinds out loud.
+pub fn program_name(kind: &str) -> &'static str {
+    match kind {
+        "asm" => "assembly source",
+        "bas" => "a BASIC program",
+        "cmd" => "a /CMD program",
+        _ => "a program",
+    }
+}
+
+/// Lowercase, without the dot, empty when there is none.
+fn extension(path: &Path) -> String {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+}
+
+/// One file the library found.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct MediaItem {
+    /// Where it really is. Canonicalised, so two search paths naming one file dedupe.
+    pub path: PathBuf,
+    /// What to show: the path relative to the directory it was found under, always with
+    /// `/` separators, so `invaders/dist/invaders.cas` reads as itself. This is also the
+    /// name callers select by — nothing outside this module turns one into a path.
+    pub label: String,
+    pub media: Media,
+    pub bytes: u64,
+}
+
+/// How far to crawl.
+///
+/// Every one of these is the difference between a picker and a hang. The folder is
+/// whatever was pointed at, and it can be a home directory or a network mount.
+#[derive(Clone, Copy, Debug)]
+pub struct Crawl {
+    /// Directory levels below each search root. The games repository keeps its files two
+    /// down, at `invaders/dist/invaders.cas`.
+    pub max_depth: usize,
+    /// Most files to report. The list says so when it is short of the total.
+    pub max_files: usize,
+    /// Most directories to visit, so a pathological tree cannot stall a caller.
+    pub max_dirs: usize,
+}
+
+impl Default for Crawl {
+    fn default() -> Self {
+        Crawl {
+            max_depth: 4,
+            max_files: 500,
+            max_dirs: 5000,
+        }
+    }
+}
+
+/// What one crawl found.
+#[derive(Clone, Debug, Default)]
+pub struct Scan {
+    /// Sorted, deduplicated, and no longer than [`Crawl::max_files`].
+    pub items: Vec<MediaItem>,
+    /// How many were found before the cap, so a caller can say "500 of 1240" rather
+    /// than showing a short list that looks complete.
+    pub total: usize,
+    /// Directories that could not be read. Reported rather than skipped silently, for
+    /// the same reason `DosError::Missing` names every directory it searched.
+    pub unreadable: Vec<PathBuf>,
+}
+
+impl Scan {
+    /// Whether the cap hid anything.
+    pub fn truncated(&self) -> bool {
+        self.total > self.items.len()
+    }
+
+    /// The item with this label, if the scan found one.
+    pub fn find(&self, label: &str) -> Option<&MediaItem> {
+        self.items.iter().find(|i| i.label == label)
+    }
+}
+
+/// Where playable media is looked for.
+///
+/// The same shape as [`crate::DosLibrary`], deliberately: one convention for "a search
+/// path of directories, earliest wins" rather than two that differ in small ways.
+#[derive(Clone, Debug, Default)]
+pub struct MediaLibrary {
+    dirs: Vec<PathBuf>,
+}
+
+impl MediaLibrary {
+    /// The real constructor. Takes the directories rather than reading the environment,
+    /// so a test can describe a search path without mutating process-global state.
+    pub fn from_dirs(dirs: Vec<PathBuf>) -> MediaLibrary {
+        MediaLibrary { dirs }
+    }
+
+    /// The search path a command-line run uses: `$TRS80_MEDIA_DIR`, then `./media`.
+    pub fn from_env() -> MediaLibrary {
+        let mut dirs = named_dirs();
+        dirs.push(PathBuf::from("media"));
+        MediaLibrary { dirs }
+    }
+
+    /// Only what an operator named explicitly — the environment variable, never the
+    /// implicit `./media`.
+    ///
+    /// This is the constructor anything that widens a sandbox must use. An agent can
+    /// reach the library only when someone deliberately pointed it somewhere, so a
+    /// stray `media` directory in a working directory grants nothing.
+    pub fn from_env_explicit() -> Option<MediaLibrary> {
+        let dirs = named_dirs();
+        (!dirs.is_empty()).then_some(MediaLibrary { dirs })
+    }
+
+    /// Prepend a directory, for a `--media-dir` flag. Earliest wins.
+    pub fn with_dir(mut self, dir: impl Into<PathBuf>) -> MediaLibrary {
+        self.dirs.insert(0, dir.into());
+        self
+    }
+
+    pub fn dirs(&self) -> &[PathBuf] {
+        &self.dirs
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.dirs.is_empty()
+    }
+
+    /// Everything loadable on the search path.
+    pub fn scan(&self) -> Scan {
+        self.scan_with(Crawl::default())
+    }
+
+    pub fn scan_with(&self, crawl: Crawl) -> Scan {
+        let mut out = Scan::default();
+        // Canonical paths, so a file reachable from two search directories is listed
+        // once, and so a symlinked directory cannot be descended into twice.
+        let mut seen_files: HashSet<PathBuf> = HashSet::new();
+        let mut seen_dirs: HashSet<PathBuf> = HashSet::new();
+        let mut dirs_visited = 0usize;
+
+        for root in &self.dirs {
+            let Ok(root) = root.canonicalize() else {
+                continue; // A directory that is not there is empty, not an error.
+            };
+            if !seen_dirs.insert(root.clone()) {
+                continue;
+            }
+            let mut stack = vec![(root.clone(), 0usize)];
+            while let Some((dir, depth)) = stack.pop() {
+                if dirs_visited >= crawl.max_dirs {
+                    break;
+                }
+                dirs_visited += 1;
+                let Ok(entries) = std::fs::read_dir(&dir) else {
+                    out.unreadable.push(dir);
+                    continue;
+                };
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    // A name beginning with a dot is machinery, not media. `.git` alone
+                    // is thousands of loose objects: seconds to walk, nothing to find.
+                    if file_name(&path).starts_with('.') {
+                        continue;
+                    }
+                    let Ok(meta) = entry.metadata() else { continue };
+                    if meta.is_dir() {
+                        if depth + 1 > crawl.max_depth {
+                            continue;
+                        }
+                        // Canonicalising here is what terminates a symlink loop: the
+                        // second visit to a directory is refused by `seen_dirs`.
+                        if let Ok(real) = path.canonicalize() {
+                            if seen_dirs.insert(real.clone()) {
+                                stack.push((real, depth + 1));
+                            }
+                        }
+                        continue;
+                    }
+                    if !meta.is_file() {
+                        continue;
+                    }
+                    let media = Media::of_path(&path);
+                    if !media.loadable() && media != Media::Raw {
+                        continue;
+                    }
+                    let Ok(real) = path.canonicalize() else { continue };
+                    if !seen_files.insert(real.clone()) {
+                        continue;
+                    }
+                    out.items.push(MediaItem {
+                        label: label_for(&real, &root),
+                        path: real,
+                        media,
+                        bytes: meta.len(),
+                    });
+                }
+            }
+        }
+
+        out.total = out.items.len();
+        // Sort *before* truncating. Capping during the walk and sorting afterwards makes
+        // the visible list depend on the order the filesystem happened to hand entries
+        // back, which is not stable between runs.
+        //
+        // Ordered so the fastest route into a running program comes first: an `.asm` is
+        // assembled straight into memory, where a tape plays in at 500 baud over about a
+        // minute.
+        out.items
+            .sort_by(|a, b| rank(&a.media).cmp(&rank(&b.media)).then(a.label.cmp(&b.label)));
+        out.items.truncate(crawl.max_files);
+        out
+    }
+
+    /// Turn a label from a [`Scan`] back into a path.
+    ///
+    /// The only thing anywhere that does so, and it re-checks the answer is under one of
+    /// the search directories after canonicalising — the same check `Root::resolve`
+    /// makes, for the same reason. A caller that took a path from a request instead
+    /// would be an arbitrary file read wearing a different hat.
+    pub fn resolve(&self, label: &str) -> Option<PathBuf> {
+        let item = self.scan_with(Crawl {
+            max_files: usize::MAX,
+            ..Crawl::default()
+        });
+        let found = item.find(label)?.path.clone();
+        let under = self.dirs.iter().any(|d| {
+            d.canonicalize()
+                .map(|root| found.starts_with(root))
+                .unwrap_or(false)
+        });
+        under.then_some(found)
+    }
+}
+
+/// The directories `$TRS80_MEDIA_DIR` names, in order.
+fn named_dirs() -> Vec<PathBuf> {
+    match std::env::var_os(MEDIA_DIR_VAR) {
+        Some(v) => std::env::split_paths(&v)
+            .filter(|p| !p.as_os_str().is_empty())
+            .collect(),
+        None => Vec::new(),
+    }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// The path relative to the directory it was found under, with `/` separators.
+fn label_for(path: &Path, root: &Path) -> String {
+    let rel = path.strip_prefix(root).unwrap_or(path);
+    rel.components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Sort order: programs, then tapes, then disks, then what cannot be loaded.
+fn rank(media: &Media) -> u8 {
+    match media {
+        Media::Program(_) => 0,
+        Media::Tape => 1,
+        Media::Disk => 2,
+        Media::Raw => 3,
+        Media::Unknown(_) => 4,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let mut p = std::env::temp_dir();
+        p.push(format!("trs80-media-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    fn touch(dir: &Path, rel: &str, bytes: usize) {
+        let path = dir.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, vec![0u8; bytes]).unwrap();
+    }
+
+    fn of(name: &str) -> Media {
+        Media::of_path(&PathBuf::from(name))
+    }
+
+    #[test]
+    fn the_disk_containers_are_disks() {
+        for name in ["trsdos.dsk", "game.DSK", "a.dmk", "b.jv1", "c.jv3"] {
+            assert_eq!(of(name), Media::Disk, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_tape_containers_are_tapes() {
+        for name in ["game.cas", "GAME.CAS", "a.cpt", "b.wav"] {
+            assert_eq!(of(name), Media::Tape, "{name}");
+        }
+    }
+
+    /// A program carries the loader's own kind, not a display name.
+    ///
+    /// Routing a `.bas` to a drive would produce a disk that is not a disk, so these go
+    /// to memory rather than to media — and the payload is what the agent wants, so the
+    /// label and the loader cannot disagree.
+    #[test]
+    fn a_program_carries_the_kind_that_loads_it() {
+        assert_eq!(of("hello.bas"), Media::Program("bas"));
+        assert_eq!(of("game.cmd"), Media::Program("cmd"));
+        assert_eq!(of("boot.asm"), Media::Program("asm"));
+        assert_eq!(of("boot.Z80"), Media::Program("asm"));
+        assert!(of("hello.bas").describe().contains("BASIC"));
+        assert!(of("game.cmd").describe().contains("memory"));
+    }
+
+    /// A `.bin` is listed and refused, rather than hidden.
+    ///
+    /// Every program in a games folder ships one, so omitting them would make a picker
+    /// look like it had missed a sixth of the files. It says why it is dim instead.
+    #[test]
+    fn a_raw_image_is_listed_but_not_loadable() {
+        assert_eq!(of("game.bin"), Media::Raw);
+        assert!(!of("game.bin").loadable());
+        let why = of("game.bin").why_not().expect("a reason");
+        assert!(why.contains("no load address"), "{why}");
+        assert!(why.contains(".cas"), "{why}");
+    }
+
+    /// And anything else says what it was, rather than failing silently.
+    #[test]
+    fn anything_else_says_what_it_was() {
+        assert_eq!(of("notes.txt"), Media::Unknown("txt".into()));
+        assert!(of("notes.txt").describe().contains("txt"));
+        assert_eq!(of("README"), Media::Unknown(String::new()));
+        assert!(of("README").describe().contains("no extension"));
+        assert!(!of("notes.txt").loadable());
+    }
+
+    /// A path with dots in the directory does not confuse it.
+    #[test]
+    fn only_the_last_extension_counts() {
+        assert_eq!(of("/home/me/v1.2/trsdos.dsk"), Media::Disk);
+    }
+
+    /// The games repository keeps its files two directories down.
+    #[test]
+    fn the_crawl_reaches_a_file_two_levels_down() {
+        let dir = scratch("depth");
+        touch(&dir, "invaders/dist/invaders.cas", 16);
+        touch(&dir, "invaders/src/invaders.asm", 16);
+
+        let scan = MediaLibrary::from_dirs(vec![dir.clone()]).scan();
+        let labels: Vec<&str> = scan.items.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            ["invaders/src/invaders.asm", "invaders/dist/invaders.cas"],
+            "programs sort before tapes, and both are found"
+        );
+        assert!(!scan.truncated());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `.git` is thousands of loose objects and nothing loadable.
+    #[test]
+    fn dot_directories_are_not_walked() {
+        let dir = scratch("hidden");
+        touch(&dir, ".git/objects/game.cas", 8);
+        touch(&dir, ".hidden.cas", 8);
+        touch(&dir, "real.cas", 8);
+
+        let scan = MediaLibrary::from_dirs(vec![dir.clone()]).scan();
+        assert_eq!(scan.items.len(), 1);
+        assert_eq!(scan.items[0].label, "real.cas");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two search directories that overlap list a file once.
+    #[test]
+    fn a_file_reachable_twice_is_listed_once() {
+        let dir = scratch("dedupe");
+        touch(&dir, "sub/game.cas", 8);
+
+        let lib = MediaLibrary::from_dirs(vec![dir.clone(), dir.join("sub")]);
+        let scan = lib.scan();
+        assert_eq!(scan.items.len(), 1, "{:?}", scan.items);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The cap keeps the *sorted* head, so the same run twice shows the same list.
+    #[test]
+    fn the_cap_truncates_deterministically_and_reports_the_total() {
+        let dir = scratch("cap");
+        for n in 0..10 {
+            touch(&dir, &format!("game{n:02}.cas"), 8);
+        }
+        let lib = MediaLibrary::from_dirs(vec![dir.clone()]);
+        let scan = lib.scan_with(Crawl {
+            max_files: 3,
+            ..Crawl::default()
+        });
+        assert_eq!(scan.total, 10);
+        assert!(scan.truncated());
+        let labels: Vec<&str> = scan.items.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, ["game00.cas", "game01.cas", "game02.cas"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Depth is a limit, not a suggestion.
+    #[test]
+    fn nothing_below_the_depth_limit_is_reported() {
+        let dir = scratch("deep");
+        touch(&dir, "a/b/c/d/e/deep.cas", 8);
+        touch(&dir, "shallow.cas", 8);
+
+        let lib = MediaLibrary::from_dirs(vec![dir.clone()]);
+        let scan = lib.scan_with(Crawl {
+            max_depth: 2,
+            ..Crawl::default()
+        });
+        let labels: Vec<&str> = scan.items.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, ["shallow.cas"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A directory that is not there is empty, not an error.
+    #[test]
+    fn a_search_path_that_does_not_exist_finds_nothing() {
+        let lib = MediaLibrary::from_dirs(vec![PathBuf::from("/nowhere/at/all")]);
+        assert!(lib.scan().items.is_empty());
+    }
+
+    /// Earliest directory wins, so `--media-dir` beats the environment.
+    #[test]
+    fn with_dir_goes_to_the_front_of_the_path() {
+        let lib = MediaLibrary::from_dirs(vec![PathBuf::from("/b")]).with_dir("/a");
+        assert_eq!(lib.dirs(), [PathBuf::from("/a"), PathBuf::from("/b")]);
+    }
+
+    /// `./media` is always the last resort, so the feature works with no configuration.
+    #[test]
+    fn the_default_path_ends_at_a_local_media_directory() {
+        let lib = MediaLibrary::from_env();
+        assert_eq!(lib.dirs().last(), Some(&PathBuf::from("media")));
+    }
+
+    /// A label resolves back to the file it came from, and nothing else does.
+    #[test]
+    fn only_a_label_from_the_scan_resolves() {
+        let dir = scratch("resolve");
+        touch(&dir, "sub/game.cas", 8);
+        let lib = MediaLibrary::from_dirs(vec![dir.clone()]);
+
+        assert_eq!(
+            lib.resolve("sub/game.cas"),
+            Some(dir.join("sub/game.cas").canonicalize().unwrap())
+        );
+        // Not a label the scan produced: no path, however it is spelled.
+        assert_eq!(lib.resolve("../../etc/passwd"), None);
+        assert_eq!(lib.resolve("/etc/passwd"), None);
+        assert_eq!(lib.resolve("sub/absent.cas"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A symlink loop terminates rather than spinning.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_loop_terminates() {
+        let dir = scratch("loop");
+        touch(&dir, "sub/game.cas", 8);
+        // sub/back points at the root it lives under.
+        std::os::unix::fs::symlink(&dir, dir.join("sub/back")).unwrap();
+
+        let scan = MediaLibrary::from_dirs(vec![dir.clone()]).scan();
+        assert_eq!(scan.items.len(), 1, "{:?}", scan.items);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

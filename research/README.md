@@ -1,19 +1,39 @@
-# research/
+# The TRS-80 Model I, as established
 
-What the emulator's development established about the TRS-80 Model I — the machine, not the
-emulator. The Model I across all its revisions is the subject; the emulator is the instrument
-that proves things about it, alongside RetroStack's schematic reconstructions, the period
-manuals, and the ROMs.
+What is actually true about the TRS-80 Model I — the machine, across every revision of it. Not a
+tutorial and not a restoration guide: a reference whose every testable sentence has an executable
+assertion behind it, so that a claim here is either checkable or marked as one that is not.
 
-**Every factual claim here that can be tested has an executable assertion behind it**, and the
-assertions run:
+The evidence is RetroStack's KiCad reconstructions of eleven boards, the period Radio Shack
+manuals, the ROM images, and a working emulator used as an instrument — a circuit claim with a
+software-visible consequence can be run rather than argued about.
+
+## Running the checks
 
 ```sh
-TRS80_SCHEMATICS=~/schematics python3 research/verify/run.py --self-test
-python3 research/verify/mutate.py
+TRS80_SCHEMATICS=~/schematics TRS80_ROMS=~/roms python3 verify/run.py --self-test
+TRS80_SCHEMATICS=~/schematics TRS80_ROMS=~/roms python3 verify/mutate.py
 ```
 
-Without `TRS80_SCHEMATICS` the netlist-backed claims skip and the run still passes.
+Nothing but Python 3 and, for the netlist claims, `kicad-cli`. Two directories of third-party
+material are not shipped here, and every claim needing one **skips cleanly** when it is absent —
+the run still passes, it just checks less and says so:
+
+| variable | what it points at | where to get it |
+|---|---|---|
+| `TRS80_SCHEMATICS` | a directory holding RetroStack's KiCad board repositories, one folder per board | github.com/RetroStack |
+| `TRS80_ROMS` | a directory of Model I ROM images — the Level II system ROM and the six character generators | the emulator repository below, or your own dumps |
+
+With both set: **77 claims pass, and 65 mutations are all caught.**
+
+## Where this came from
+
+This folder was written alongside an emulator, which is where several of its facts were first
+measured and where the behavioural claims are exercised end to end. Nothing here depends on it:
+the assertions read schematics, ROM images and the documents themselves.
+
+> **TRS-80 Model I emulator** — a Rust emulator an LLM can drive over MCP.
+> `github.com/RetroStack/TRS80_M1_Emulator`
 
 ## The documents
 
@@ -37,13 +57,18 @@ Without `TRS80_SCHEMATICS` the netlist-backed claims skip and the run still pass
 | [`schematics-percom-doubler.md`](schematics-percom-doubler.md) | The Percom Doubler: two controllers on one board and the `37EC` write that chooses between them. |
 | [`schematics-model-1-rs232.md`](schematics-model-1-rs232.md) | The RS-232-C card: an HD6402 and a COM8116 on ports `E8`–`EB`, and why a status register that reads zero deadlocks a driver. |
 
-Where the emulator does something the period documentation gets wrong — the port-`FF` width
-readback, the mode-select inversion, the cassette DAC's rest voltage, the two Japanese
-character generators — the reasoning is carried in the code at the point of use and traced
-back to the sheet here.
+Four things here contradict the period documentation and are right anyway — the port-`FF` width
+readback, the mode-select inversion, the cassette DAC's rest voltage and the two Japanese
+character generators. Each is traced to the sheet that settles it.
 
 Documents still to be written are referred to as `` `floppy.md` *(planned)* `` rather than
 linked, so nothing in this folder is a dead link.
+
+## Licence and sources
+
+The documents and the harness are MIT, in [`LICENSE`](LICENSE). Everything they describe belongs
+to someone else and none of it is redistributed here — the schematics, the ROM images and the
+period manuals are covered in [`NOTICE.md`](NOTICE.md).
 
 ---
 

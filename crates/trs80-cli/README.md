@@ -12,7 +12,9 @@ you can do from a shell and what an agent can do are the same set of things.
 
 ```sh
 trs80 run --type 'PRINT 2+2\n'          # boot, type, print the screen
-trs80 gui --preset ei-48k               # the desktop window
+trs80                                   # the desktop window, no arguments needed
+trs80 gui --preset ei-48k               # the same, with a machine chosen
+trs80 gui --media-dir ~/games           # a folder to pick games from
 trs80 serve                             # live screen at http://127.0.0.1:8080
 trs80 mcp --gui                         # an agent and a person, one machine
 trs80 asm demo.asm --run                # assemble into memory, call it, show registers
@@ -50,9 +52,11 @@ breakout.cas — Cas, 2447 bytes on disk
 | `tape` | `convert`, `info`, `extract` — `trs80-tape` |
 | `disk` | `info`, `convert`, `new` — `trs80-disk` |
 | `presets` | the named machines and the six character generators |
+| `media` | `list`, `where` — the folder of tapes, disks and programs `--media-dir` names |
 
 The machine flags are shared by every subcommand that boots one: `--preset`, `--ram`,
 `--ei`, `--lowercase`, `--speed`, `--rom`, `--rom-image`, `--charset`, `--charset-set`,
+`--media-dir`,
 `--charset-b`, `--charset-b-set`, `--chargen`, `--tape`, `--record`, `--dos`,
 `--disk-dir`, `--disk0` through `--disk3`, `--save-disks`, `--doubler`, `--serial`, `--serial-log`, `--printer`, `--file-root` and
 `--audio`. Tape

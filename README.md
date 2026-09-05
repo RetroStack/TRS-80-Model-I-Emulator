@@ -55,12 +55,14 @@ container wants. macOS and Windows need no system packages either way.
 ## Running it
 
 ```sh
-./target/release/trs80 gui --preset ei-48k    # the desktop window
+./target/release/trs80                        # the desktop window, no arguments needed
+./target/release/trs80 gui --preset ei-48k    # the same, with a machine chosen
 ./target/release/trs80 run --type 'PRINT 2+2\n'
 ./target/release/trs80 serve                  # live screen you can type into, http://127.0.0.1:8080
 ./target/release/trs80 mcp --gui              # an agent and a person, one machine
 ./target/release/trs80 presets
 
+./target/release/trs80 gui --media-dir ~/games      # a folder to pick games from
 ./target/release/trs80 gui --tape game.cas --audio   # a tape in deck 0, sound on
 ./target/release/trs80 run --preset ei-48k --disk0 trsdos23.dsk    # boots to DOS READY
 ./target/release/trs80 gui --doubler percom --disk0 trsdos27.dsk   # double density
@@ -85,7 +87,15 @@ that assumes it, which is why LDOS's banner reads `Copyright 1991 MISOSYS` this 
 `C/092)'(4 1991 MISOSYS` on a stock machine.
 
 Images are looked for in `--disk-dir`, then `$TRS80_DISK_DIR`, then `./disks`; `trs80 dos
-where` prints that path and what it found in each. `dos fetch` uses whatever downloader
+where` prints that path and what it found in each.
+
+**A folder of your own** is a separate thing: `--media-dir`, then `$TRS80_MEDIA_DIR`, then
+`./media`, crawled a few levels deep for anything the machine reads — tapes, disks, `.cmd`
+programs and `.asm` source. `trs80 media list` shows what it found and `trs80 media where`
+shows where it looked. Point `--media-dir` at a folder of games and the window offers them
+in a dropdown beside Reset and Power, the browser view gets the same list, and an agent
+reaches them with `trs80_file kind:"media"`. A `.bin` is listed and refused: it carries no
+load address, so nothing can load it. `dos fetch` uses whatever downloader
 the machine already has — curl, wget, or PowerShell — so no build of this emulator links
 a TLS stack; without one it prints the URL, the expected size and digest, and the `dos
 add` command to finish by hand.
@@ -148,6 +158,13 @@ setup rather than a source checkout, use
 [RetroStack/TRS-80-Model-I-Claude](https://github.com/RetroStack/TRS-80-Model-I-Claude).
 
 ## For an agent
+
+```json
+{ "mcpServers": { "trs80": { "command": "trs80", "args": ["mcp"] } } }
+```
+
+`mcp` is not optional. A bare `trs80` opens the desktop window and never speaks the
+protocol, so a configuration that leaves it out will look like a server that hangs.
 
 Seven tools, because their schemas are re-sent on every request and the detail belongs
 in a resource that is fetched once. Every response opens with one line —

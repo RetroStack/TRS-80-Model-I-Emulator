@@ -4,8 +4,8 @@
 //! and puts them on the filesystem, so it is held to a different standard than
 //! `POST /tool` — and the differences are deliberate rather than incidental:
 //!
-//! - **The token is required even on loopback.** [`crate::Server::may_view`] lets any
-//!   request through whose `Host` is loopback, with no token at all. For reading a screen
+//! - **The token is required even on loopback.** `Server::may_view` lets any request
+//!   through whose `Host` is loopback, with no token at all. For reading a screen
 //!   that is the accepted model; for writing a file it means any other process on the
 //!   machine — any script, any other user on a shared box — could `curl` a file onto your
 //!   disk. So this route checks the token itself.

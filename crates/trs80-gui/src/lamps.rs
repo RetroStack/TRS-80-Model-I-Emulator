@@ -5,7 +5,7 @@
 //! but it says so in the *other* window, so its most useful sentence was invisible to
 //! exactly the person who needed it.
 //!
-//! Pure, in the shape [`crate::settings::drop`] and [`crate::settings::restart`] already
+//! Pure, in the shape [`crate::settings::restart`] and [`crate::settings::model`] already
 //! establish: deciding what a lamp says needs no `Ui`, no `Session` and no window. The
 //! arguments are deliberately narrow — `&MachineConfig`, `&DiskView`, `&CassetteView`
 //! rather than the `&MachineView` they all come from — because `MachineView` has no

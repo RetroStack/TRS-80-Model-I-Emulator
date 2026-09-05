@@ -30,3 +30,6 @@ and the same with `"op":"load"` to undo it in about a millisecond.
 
 Read the resource **trs80://guide** for the character set, the memory map, the
 block-graphics layout, the keyboard, and the full recipe for checking code you wrote.
+
+Launching: `trs80 mcp` is this server. A bare `trs80` opens the desktop window instead,
+so a config or script that leaves out `mcp` starts a window and never speaks MCP.

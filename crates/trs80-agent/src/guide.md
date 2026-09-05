@@ -202,6 +202,25 @@ skip the disk and reach BASIC.
 `trs80_mem` formats: `hex` (default), `rle` (collapses runs — use it for large
 reads of mostly-empty RAM), `b64`, `u16`, `text`, `disasm`.
 
+## The media library
+
+`--media-dir <DIR>` — or `$TRS80_MEDIA_DIR` — names a folder of tapes, disks and
+programs, crawled a few levels deep. When one was named:
+
+    {"tool":"trs80_file","op":"list","kind":"media"}
+    {"tool":"trs80_file","op":"load","kind":"media","name":"invaders/dist/invaders.cas"}
+
+You select by the **name the listing gave you**, never by a path: the library is the
+only thing that turns one into a path, and it checks the answer is still inside the
+folder. A path in `name:` is simply not a name it knows.
+
+`load` does whatever the file is: a `.asm` is assembled and a `.cmd` unpacked straight
+into memory and the entry point reported, a tape goes into deck 0, a disk into drive 0.
+A `.bin` is listed but refused — it carries no load address, so nothing can load it.
+
+With no folder named the op refuses and says so. `--file-root` is unchanged and still
+governs every path you name yourself.
+
 ## The serial line and the printer
 
 Both are optional cards, and both report through `trs80_state` rather than by

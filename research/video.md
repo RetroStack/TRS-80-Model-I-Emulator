@@ -128,9 +128,8 @@ to `D6`, and cuts the `Z30` NOR out of the read path so the stored bit reaches t
 unaltered. A character generator with lower-case glyphs is fitted at the same time, because the
 codes `61`–`7A` are useless without one.
 
-After it, `store_mask` is the identity and `effective_code` is the identity: every byte written
-reads back unchanged, `60`–`7F` become reachable, and `C0`–`FF` become storable — which is when
-the block-graphics duplication above stops being theoretical.
+After it every byte written reads back unchanged, `60`–`7F` become reachable, and `C0`–`FF`
+become storable — which is when the block-graphics duplication above stops being theoretical.
 
 ## The Japanese board is different in three ways
 
@@ -182,6 +181,6 @@ TRS80_SCHEMATICS=~/schematics python3 research/verify/run.py --self-test
 which also validates the netlist parser against KiCad's own XML export before testing anything. The assertions covering this document:
 
 - `chargen-row-census`
-- `video-model-matches-the-code`
+- `d6-regeneration-restricts-the-text-codes`
 
 If a claim above and its assertion disagree, one of them is wrong and the run says so. See [`verify/README.md`](verify/README.md) for why this exists.

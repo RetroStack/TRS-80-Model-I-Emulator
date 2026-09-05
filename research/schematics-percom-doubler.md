@@ -142,14 +142,10 @@ the real disk does.
 
 ## How the claims here are checked
 
-This board has no KiCad source, so its connectivity cannot be re-derived. What *can* be checked
-is that the values stated here are the values the emulator uses, and that is asserted:
+This board has no KiCad source and no machine-readable drawing, so nothing in this document can
+be re-derived by the harness. Every statement here is a reading of a hand-drawn or rasterised
+scan — a single, unverifiable source, as [`sources.md`](sources.md) ranks it — and the
+`[unresolved]` note above marks where that reading does not settle the question.
 
-```sh
-python3 research/verify/run.py
-```
-
-- `doubler-values-match-the-code`
-
-Everything else here is a reading of a scan with no extractable text — a single, unverifiable
-source, as [`sources.md`](sources.md) ranks it.
+The values were cross-checked against a working emulator during development; that check lives in
+the emulator's own test suite rather than here, because it tests the emulator and not the board.

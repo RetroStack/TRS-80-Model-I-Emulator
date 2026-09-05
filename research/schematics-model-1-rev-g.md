@@ -76,9 +76,9 @@ side of the flip-flop**, which is easy to miss and explains two long-standing pu
 The `/Q1` inversion is why the cassette DAC's voltage table looks arbitrary. `CASSOUT1`
 (from `Q0`) and `CASSOUT2` (from `/Q1`) drive a resistor network — `R54` 7.5k, `R55`
 7.5k, `R56` 220k and `R53` 1.2k — so the rest state `D1:D0 = 00` already sits at
-0.46 V, `01` gives 0.85 V, and both `10` and `11` give 0 V. The emulator's
-`LEVEL_MV = [460, 850, 0, 0]` (`crates/trs80-core/src/cassette.rs`) was measured from
-ROM behaviour long before anyone read the circuit; this is the circuit that produces it.
+0.46 V, `01` gives 0.85 V, and both `10` and `11` give 0 V. The emulator's level table
+`[460, 850, 0, 0]` was measured from ROM behaviour long before anyone read the circuit;
+this is the circuit that produces it, and [`cassette.md`](cassette.md) works it through.
 
 ### MODESEL, and bit 6 of the read
 
@@ -136,9 +136,8 @@ takes the latched display code and a 3-bit row count and returns five dots, whic
 74LS153 — **`Z8`** alone — synthesises those from the stored bits directly, selected by the
 `GRAPHICS` line the latch sheet derives from `D7`. `Z9` is a 74LS04 and is not the multiplexer.
 
-This is the circuit-level statement of what `crates/trs80-core/src/video.rs` documents:
-1024 bytes, 128 glyphs of 8 rows, 5 dots wide, and codes `80–BF` bypassing the chip
-entirely.
+This is the circuit-level statement of what [`video.md`](video.md) describes: 1024 bytes,
+128 glyphs of 8 rows, 5 dots wide, and codes with bit 7 set bypassing the chip entirely.
 
 ## What this sheet set settles
 

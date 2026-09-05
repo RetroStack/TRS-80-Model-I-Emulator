@@ -261,17 +261,6 @@ def _(ctx):
     ctx.patch_rom("rom_a_L2_v13.bin", 0x0288, b"\x00")
 
 
-@mutation("video-model-matches-the-code", "widen the screen to 80 columns")
-def _(ctx):
-    import pathlib as _pl
-    f = _pl.Path(__file__).resolve().parent.parent.parent / "crates/trs80-core/src/video.rs"
-    ctx._docs.setdefault(f, f.read_bytes())
-    text = f.read_text()
-    old = "pub const COLS: usize = 64;"
-    assert old in text, "video.rs no longer declares COLS"
-    f.write_text(text.replace(old, "pub const COLS: usize = 80;", 1))
-
-
 @mutation("rom-keyboard-map-arithmetic", "change the row 4-5 bias")
 def _(ctx):
     ctx.patch_rom("rom_a_L2_v13.bin", 0x042A, b"\x60")

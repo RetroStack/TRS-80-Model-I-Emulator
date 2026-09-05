@@ -206,9 +206,8 @@ physical relay, **`K1`**, which switches the keyboard unit's own cassette port (
 "Cassette M1") between `J6` (Cassette 1) and `J7` (Cassette 2).
 
 The motor relay, the DAC and the input comparator all stay in the keyboard unit; the
-Expansion Interface only decides which socket they are wired to. That is exactly the model
-`crates/trs80-core/src/cassette.rs` implements: two decks, one shared motor, routed by a
-one-bit unit select.
+Expansion Interface only decides which socket they are wired to. That is exactly the model the emulator implements: two decks, one shared motor, routed by a
+one-bit unit select. See [`cassette.md`](cassette.md).
 
 ## Memory (sheets 11 and 12)
 

@@ -40,8 +40,10 @@ document that hides its uncertainty is not more correct, only more confident.
 | The ROM and character images in `roms/` | primary artefact | yes | measurable directly |
 | This emulator and its test suite | instrument | n/a | measures behaviour, not circuits |
 
-None of these files is in this repository. The schematics and manuals are third-party material;
-`roms/` is described in [`../roms/README.md`](../roms/README.md).
+**None of these files is in this repository.** The schematics, the manuals and the ROM images
+are all third-party material. `TRS80_SCHEMATICS` points the harness at the KiCad repositories
+and `TRS80_ROMS` at a directory of ROM images; without them the claims that need them skip and
+the run still passes. See [`README.md`](README.md) for where each comes from.
 
 ### Why the KiCad sources outrank the PDFs
 
@@ -198,9 +200,10 @@ boots against a doubler modelled this way.
 
 ### The ROM and character images
 
-Eight system ROMs and six character generators, described in
-[`../roms/README.md`](../roms/README.md). These are primary artefacts: a question about what a
-ROM contains is answered by reading it, and that answer outranks any document.
+Eight system ROMs and six character generators — the Level I and Level II builds, and the
+generator images numbered by the option-select value of RetroStack's replacement device. These
+are primary artefacts: a question about what a ROM contains is answered by reading it, and that
+answer outranks any document. The harness reads them from `TRS80_ROMS`.
 
 ### This emulator, as an instrument
 

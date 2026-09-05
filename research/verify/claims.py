@@ -2064,153 +2064,38 @@ def _(ctx):
     assert sorted(r for r, v in flat.items() if v == "SRAM_2114") == ["Z10", "Z9"]
 
 
-def _rust_consts(path):
-    """The `pub const NAME: u8 = 0xNN;` values in a Rust source file, keyed by
-    `module::NAME` as well as bare `NAME`.
-
-    Module scope matters: `serial.rs` defines `UNDRIVEN` twice, once in `modem`
-    (0x0E) and once in `status` (0x07), and a flat parse silently returns
-    whichever came last.
-    """
-    import pathlib
-
-    root = pathlib.Path(__file__).resolve().parent.parent.parent
-    f = root / path
-    if not f.exists():
-        return None
-    out, module, depth = {}, None, 0
-    for line in f.read_text().splitlines():
-        m = re.match(r"\s*pub mod (\w+)\s*\{", line)
-        if m:
-            module, depth = m.group(1), 1
-            continue
-        if module:
-            depth += line.count("{") - line.count("}")
-            if depth <= 0:
-                module = None
-        c = re.match(r"\s*pub const (\w+): u8 = 0x([0-9A-Fa-f]+);", line)
-        if c:
-            name, value = c.group(1), int(c.group(2), 16)
-            if module:
-                out[f"{module}::{name}"] = value
-            out.setdefault(name, value)
-    return out
-
-
 @claim(
-    "doubler-values-match-the-code",
-    "schematics-percom-doubler.md",
-    "The Percom values FE/FF and the Tandy sector-register commands 80/A0/40/60/"
-    "C0/E0 in this document are the constants the emulator uses, and the decode "
-    "really is the top three bits only.",
-)
-def _(ctx):
-    c = _rust_consts("crates/trs80-core/src/disk/fdc/doubler.rs")
-    if c is None:
-        raise ctx.Skip("doubler.rs not found")
-    want = {"PERCOM_1771": 0xFE, "PERCOM_1791": 0xFF,
-            "TANDY_SIDE0": 0x40, "TANDY_SIDE1": 0x60,
-            "TANDY_1791": 0x80, "TANDY_1771": 0xA0,
-            "TANDY_NO_PRECOMP": 0xC0, "TANDY_PRECOMP": 0xE0}
-    for k, v in want.items():
-        assert c.get(k) == v, f"{k} = {c.get(k)!r}, document says {v:#04x}"
-    # Every Tandy command is distinct in its top three bits and none collides with
-    # a sector number, which is what makes the channel usable at all.
-    tops = {v >> 5 for k, v in want.items() if k.startswith("TANDY")}
-    assert len(tops) == 6 and 0b000 not in tops and 0b001 not in tops, sorted(tops)
-    assert 0x12 < 0x40, "a Model I sector number must stay below the command space"
-
-    import pathlib
-    doc = (pathlib.Path(__file__).resolve().parent.parent
-           / "schematics-percom-doubler.md").read_text()
-    for v in ("0x80", "0xA0", "0x40", "0x60", "0xC0", "0xE0"):
-        assert v in doc, f"the document no longer lists {v}"
-    assert "0x81" in doc, "the 0x81 finding is the reason the decode is top-three-bits"
-
-
-@claim(
-    "video-model-matches-the-code",
+    "d6-regeneration-restricts-the-text-codes",
     "video.md",
-    "The geometry and addressing video.md states are the constants the emulator "
-    "uses: 1K at 3C00 as 64x16, a 6x12 cell holding a 5x8 glyph, a 128x48 block "
-    "grid, and D6 regenerated as NOR(D5, D7) unless the lowercase mod is fitted.",
+    "Bit 6 is not stored and comes back as NOR(D5, D7), so a byte survives a "
+    "write-then-read only in 20-5F, and bit 6 is not decoded for graphics "
+    "either, which makes C0-FF repeat 80-BF.",
 )
 def _(ctx):
-    import pathlib
-
-    root = pathlib.Path(__file__).resolve().parent.parent.parent
-    f = root / "crates/trs80-core/src/video.rs"
-    if not f.exists():
-        raise ctx.Skip("video.rs not found")
-    # These are usize constants and several are expressions over the earlier ones
-    # (SCREEN_W = COLS * CELL_W), so they are evaluated in order against what has
-    # been read so far rather than pattern-matched as literals.
-    c = {}
-    for line in f.read_text().splitlines():
-        m = re.match(r"\s*pub const (\w+): (?:usize|u16) = ([^;]+);", line)
-        if not m:
-            continue
-        expr = m.group(2).split("//")[0].strip()
-        if not re.fullmatch(r"[0-9A-Fa-fxX_*+ ]+|[A-Z_ *+0-9]+", expr):
-            continue
-        try:
-            c[m.group(1)] = eval(expr, {"__builtins__": {}}, dict(c))
-        except Exception:
-            pass
-    want = {"COLS": 64, "ROWS": 16, "VRAM_LEN": 1024, "VRAM_BASE": 0x3C00,
-            "CELL_W": 6, "CELL_H": 12, "SCREEN_W": 384, "SCREEN_H": 192,
-            "GLYPH_W": 5, "GLYPH_H": 8, "GFX_W": 128, "GFX_H": 48}
-    for k, v in want.items():
-        assert c.get(k) == v, f"{k} = {c.get(k)!r}, document says {v}"
-
-    # The regeneration itself, re-derived rather than quoted: bit 6 comes back as
-    # NOR(D5, D7), so a byte survives a round trip only in 20-5F.
+    # The circuit, as arithmetic: seven bits are kept and bit 6 is rebuilt.
     def stored(v):
         return v & 0xBF
 
     def readback(v):
         return v | 0x40 if v & 0xA0 == 0 else v
 
-    survives = {v for v in range(0x100) if readback(stored(v)) == v and v < 0x80}
+    survives = {v for v in range(0x80) if readback(stored(v)) == v}
     assert survives == set(range(0x20, 0x60)), sorted(survives)
+
+    # The five rows video.md prints, recomputed rather than transcribed.
     for written, held, back in ((0x41, 0x01, 0x41), (0x01, 0x01, 0x41),
                                 (0x20, 0x20, 0x20), (0x60, 0x20, 0x20),
                                 (0xC1, 0x81, 0x81)):
-        assert stored(written) == held and readback(held) == back, hex(written)
+        assert stored(written) == held, f"{written:02X} stores {stored(written):02X}"
+        assert readback(held) == back, f"{held:02X} reads back {readback(held):02X}"
 
-    # Block graphics ignore bit 6, so C0-FF repeat 80-BF.
-    assert all((c_ & 0x3F) == ((c_ ^ 0x40) & 0x3F) for c_ in range(0x80, 0xC0))
+    # Graphics take the low six bits, so bit 6 changes nothing there.
+    assert all((c & 0x3F) == ((c ^ 0x40) & 0x3F) for c in range(0x80, 0xC0))
 
+    import pathlib
     doc = (pathlib.Path(__file__).resolve().parent.parent / "video.md").read_text()
-    for s_ in ("3C00", "NOR(D5, D7)", "20`\u2013`5F", "6 dots wide by 12 scan lines"):
-        assert s_ in doc, f"video.md no longer states {s_!r}"
-
-
-@claim(
-    "rs232-ports-and-bits-match-the-code",
-    "schematics-model-1-rs232.md",
-    "The card answers on E8-EB inside the E8-EF the Expansion Interface decodes, "
-    "E8 read drives D7/D6/D5/D4/D0 and floats D3/D2/D1, and an idle UART reports "
-    "its transmitter empty rather than returning zero.",
-)
-def _(ctx):
-    c = _rust_consts("crates/trs80-core/src/serial.rs")
-    if c is None:
-        raise ctx.Skip("serial.rs not found")
-    assert c.get("PORT_FIRST") == 0xE8 and c.get("PORT_LAST") == 0xEF
-    driven = (c["modem::CTS"] | c["modem::DSR"] | c["modem::CD"]
-              | c["modem::RI"] | c["modem::RXD"])
-    assert driven == 0b1111_0001, f"{driven:#010b}"
-    assert c["modem::UNDRIVEN"] == 0x0E, f"{c['modem::UNDRIVEN']:#04x}"
-    assert driven & c["modem::UNDRIVEN"] == 0, "a bit cannot be driven and floating"
-    assert driven | c["modem::UNDRIVEN"] == 0xFF, "every bit must be one or the other"
-    # The status port is a different register with its own undriven mask.
-    assert c["status::UNDRIVEN"] == 0x07, f"{c['status::UNDRIVEN']:#04x}"
-    # The deadlock the document describes: a status read of zero says the
-    # transmitter is never empty, so TX_BUFFER_EMPTY has to be a real bit and
-    # must not be one of the floating ones.
-    assert c["status::TX_BUFFER_EMPTY"] == 0x40
-    assert c["status::TX_BUFFER_EMPTY"] & c["status::UNDRIVEN"] == 0
+    for want in ("NOR(D5, D7)", "3C00", "20`\u2013`5F"):
+        assert want in doc, f"video.md no longer states {want!r}"
 
 
 @claim(

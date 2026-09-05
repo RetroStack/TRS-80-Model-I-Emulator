@@ -90,9 +90,8 @@ hardware powers up in whichever state it lands in and settles on the first
 `OUT (0FFh)` — which the ROM issues early during cassette initialisation, so in practice
 it settles on whatever bit 7 the ROM's shadow byte happens to hold, which is 0.
 
-The emulator models this as: power-on selects generator A, and `Machine::reset()`
-deliberately leaves the bit alone. See `crates/trs80-core/src/video.rs`
-(`Video::alt_charset`) and `CharGenJumper` in `config.rs`.
+The emulator models this as: power-on selects generator A, and a reset deliberately leaves
+the bit alone — a deterministic stand-in for hardware that comes up wherever it lands.
 
 ### Driving it from software — the trap
 
@@ -121,8 +120,8 @@ POKE 16445,0   : OUT 255,0      ' back to generator A (Kana)
 `16445` is `403Dh`. From assembly, write `403Dh` and then `OUT (0FFh),A` — or just call
 `021Eh` with `HL` set appropriately.
 
-This is asserted end to end in `crates/trs80-core/tests/boot.rs`
-(`the_rom_undoes_a_bare_out_to_the_character_generator_bit`).
+The emulator's test suite asserts this end to end, by booting the real ROM and watching a
+bare `OUT 255,128` be undone.
 
 ## Port FF otherwise
 
@@ -253,8 +252,8 @@ pin 1 of `J2`, the 5-pin DIN the monitor plugs into, whose video is on pin 4 and
 ## Emulator support
 
 `--charset-b <FILE>` fits the second generator; `--chargen a|b|switchable` sets the
-JP4/JP5 position, defaulting to `switchable` when a second image is given. The switch
-itself is `port_ff::CHARGEN` in `crates/trs80-core/src/bus.rs`.
+JP4/JP5 position, defaulting to `switchable` when a second image is given. The switch itself is
+port `FF` bit 7, edge-detected against the flip-flop's own state.
 
 Not modelled: PAL timing, the ROM-select jumpers, and the off-board keyboard ROM
 selector. None of them change what a program observes on a machine running the stock

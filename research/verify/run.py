@@ -5,10 +5,13 @@
     python3 research/verify/run.py --self-test     # validate the parser first
     python3 research/verify/run.py --list          # list claim ids
 
-Set TRS80_SCHEMATICS to the directory holding RetroStack's KiCad repositories.
-Without it, netlist-backed claims skip and the run still passes — the same
-convention TRS80_TEST_DISKS uses elsewhere in this project. ROM-backed claims
-always run, because `roms/` is in the repository.
+Two environment variables point at third-party material this repository does not
+ship, and every claim needing one skips cleanly when it is unset:
+
+    TRS80_SCHEMATICS   RetroStack's KiCad board repositories
+    TRS80_ROMS         a directory of Model I ROM images
+
+With neither set the run still passes; it just checks less, and says so.
 """
 
 import os
@@ -24,6 +27,13 @@ import netlist as nl  # noqa: E402
 
 REPO = HERE.parent.parent
 CACHE = Path(os.environ.get("TMPDIR", "/tmp")) / "trs80-verify-cache"
+
+# ROM images are third-party firmware and are not in this repository. TRS80_ROMS
+# names a directory holding them; a sibling or parent `roms/` is used if one
+# happens to be there, which is what lets this run unchanged inside the
+# emulator's own tree.
+ROM_DIRS = [Path(d) for d in (os.environ.get("TRS80_ROMS"),) if d]
+ROM_DIRS += [REPO / "roms", REPO.parent / "roms"]
 
 
 class Skip(Exception):
@@ -50,10 +60,11 @@ class Ctx:
         return self._boards[name]
 
     def rom(self, name):
-        p = REPO / "roms" / name
-        if not p.exists():
-            raise Skip(f"{name} not in roms/")
-        return p.read_bytes()
+        for d in ROM_DIRS:
+            p = d / name
+            if p.exists():
+                return p.read_bytes()
+        raise Skip(f"{name} not found; set TRS80_ROMS to a directory of ROM images")
 
 
 def self_test(ctx):

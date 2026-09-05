@@ -76,7 +76,7 @@ watches the drawing rather than a copy of it. All of those restore from the orig
 the run checks afterwards that nothing was left behind.
 
 Each mutation corrupts the data in exactly the way one claim denies, and that claim is
-then required to fail. **Sixty-six mutations, sixty-six caught.** A mutation the claim
+then required to fail. **Sixty-five mutations, sixty-five caught.** A mutation the claim
 survives is printed as `SURVIVED`, and that is a defect in the claim.
 
 A mutation is only worth as much as its reach. `nets` is the authoritative structure and

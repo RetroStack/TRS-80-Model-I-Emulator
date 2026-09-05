@@ -389,21 +389,16 @@ space, so `--rom-image <FILE>` needs nothing but the file:
 `--chargen a|b|switchable` picks the jumper position that decides whether port `FF`
 bit 7 can reach it.
 
-The board is written up sheet by sheet in
-[`research/schematics-model-1-rev-g.md`](research/schematics-model-1-rev-g.md), with the
-Japanese variant in
-[`research/schematics-japanese-model-1.md`](research/schematics-japanese-model-1.md), the
-Expansion Interface in
-[`research/schematics-model-1-ei-rev-d.md`](research/schematics-model-1-ei-rev-d.md), the
-doublers in
-[`research/schematics-percom-doubler.md`](research/schematics-percom-doubler.md) and the
-serial card in
-[`research/schematics-model-1-rs232.md`](research/schematics-model-1-rs232.md).
+The board is written up sheet by sheet, along with the Japanese variant, the Expansion
+Interface, the doublers and the serial card, in a separate repository: **TRS80_M1_Info**,
+whose `docs/` holds `schematics-model-1-rev-g.md`, `schematics-japanese-model-1.md`,
+`schematics-model-1-ei-rev-d.md`, `schematics-percom-doubler.md` and
+`schematics-model-1-rs232.md`. Every claim in it is checked by an executable assertion
+against the KiCad netlists, and the harness that does the checking is in its `verify/`.
+
 Where the emulator departs from the period documentation — the port-`FF` width readback,
 the mode-select inversion, the cassette DAC's rest voltage — the reasoning is in the code
 at the point of use, traced back to those sheets.
-`research/` holds only those; the reference notes that once filled it moved to the skills'
-own repository.
 
 ## Licence
 

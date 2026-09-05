@@ -890,6 +890,51 @@ fn boot_basic(session: &Session) -> Result<()> {
     Ok(())
 }
 
+/// Which loader an extension asks for, or why there is none.
+///
+/// One table, in `trs80-host`, shared with the window's drop handler and the media
+/// library. This used to be a second copy of it here, held in step by a test that
+/// hard-coded the answers a third time and could not see this function at all.
+fn load_kind(path: &Path) -> Result<&'static str> {
+    Ok(match trs80_host::Media::of_path(path) {
+        trs80_host::Media::Program(kind) => kind,
+        // A tape's container is its extension, and `check_container` in the agent
+        // validates the two against each other — so the kind is the extension.
+        trs80_host::Media::Tape => match path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "wav" => "wav",
+            "cpt" => "cpt",
+            _ => "cas",
+        },
+        // A disk goes in a drive, not into memory.
+        trs80_host::Media::Disk => bail!(
+            "{}: that is a disk image. Put it in a drive with --disk0",
+            path.display()
+        ),
+        // A `.bin` used to be treated as a tape, which meant it was put in the deck and
+        // reported as "loaded" while doing nothing at all. It carries no address to load
+        // it at — unlike a `/CMD`, which carries one per block.
+        trs80_host::Media::Raw => bail!(
+            "{}: a .bin has no load address in it, so assemble the source instead",
+            path.display()
+        ),
+        trs80_host::Media::Unknown(e) if e.is_empty() => bail!(
+            "{}: cannot tell what this is without an extension",
+            path.display()
+        ),
+        trs80_host::Media::Unknown(e) => bail!(
+            "{}: no loader for a .{e} file. Tapes are .cas, .wav and .cpt; source is \
+             .asm or .bas; a program is .cmd",
+            path.display()
+        ),
+    })
+}
+
 /// Load one file into a booted machine, choosing how by its extension unless
 /// told. Everything goes through the same dispatcher an agent uses, so
 /// `--load prog.asm` and `trs80_file load kind:"asm"` cannot drift apart.
@@ -901,28 +946,7 @@ fn load_file(
 ) -> Result<(String, Option<u16>)> {
     let kind = match forced {
         Some(k) => k,
-        None => match path.extension().and_then(|e| e.to_str()) {
-            Some(e) if e.eq_ignore_ascii_case("asm") || e.eq_ignore_ascii_case("z80") => "asm",
-            Some(e) if e.eq_ignore_ascii_case("bas") => "bas",
-            Some(e) if e.eq_ignore_ascii_case("wav") => "wav",
-            Some(e) if e.eq_ignore_ascii_case("cpt") => "cpt",
-            Some(e) if e.eq_ignore_ascii_case("cas") => "cas",
-            Some(e) if e.eq_ignore_ascii_case("cmd") => "cmd",
-            // Anything else used to be treated as a tape, which meant `.bin` was put
-            // in the deck and reported as "loaded" while doing nothing at all. A raw
-            // image still cannot be loaded, because it carries no address to load it
-            // at — unlike a `/CMD`, which carries one per block.
-            Some(e) => bail!(
-                "{}: no loader for a .{e} file. Tapes are .cas, .wav and .cpt; \
-                 source is .asm or .bas; a program is .cmd. A .bin has no load \
-                 address in it, so assemble the source instead",
-                path.display()
-            ),
-            None => bail!(
-                "{}: cannot tell what this is without an extension",
-                path.display()
-            ),
-        },
+        None => load_kind(path)?,
     };
     let mut req = trs80_agent::FileReq {
         op: "load".into(),
@@ -1348,5 +1372,47 @@ mod tests {
             ..Default::default()
         };
         assert!(args.config().unwrap().validate().is_err());
+    }
+
+    /// The extension table means the same thing in the window and on the command line.
+    ///
+    /// This test used to live in `trs80-gui`, where it hard-coded the same table a third
+    /// time and compared `program_kind` against literals — it never touched `load_file`,
+    /// because `trs80-gui` cannot see it. Here both are in scope, so it is a real
+    /// cross-check: `load_file` now *calls* `Media::of_path`, and this pins the mapping
+    /// from what that returns onto the `kind` the agent is handed.
+    #[test]
+    fn every_extension_means_the_same_thing_to_both_tables() {
+        for (name, kind) in [
+            ("prog.asm", "asm"),
+            ("prog.z80", "asm"),
+            ("prog.bas", "bas"),
+            ("prog.cmd", "cmd"),
+            ("game.cas", "cas"),
+            ("game.wav", "wav"),
+            ("game.cpt", "cpt"),
+        ] {
+            assert_eq!(
+                load_kind(Path::new(name)).unwrap(),
+                kind,
+                "{name} loads as the wrong kind"
+            );
+        }
+    }
+
+    /// And the ones with no loader say which, rather than being put in a deck.
+    #[test]
+    fn the_files_with_no_loader_each_say_why() {
+        let raw = load_kind(Path::new("game.bin")).unwrap_err().to_string();
+        assert!(raw.contains("no load address"), "{raw}");
+
+        let disk = load_kind(Path::new("trsdos.dsk")).unwrap_err().to_string();
+        assert!(disk.contains("--disk0"), "{disk}");
+
+        let other = load_kind(Path::new("notes.txt")).unwrap_err().to_string();
+        assert!(other.contains(".txt"), "{other}");
+
+        let bare = load_kind(Path::new("README")).unwrap_err().to_string();
+        assert!(bare.contains("without an extension"), "{bare}");
     }
 }

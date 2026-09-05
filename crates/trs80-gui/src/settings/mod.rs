@@ -10,7 +10,6 @@
 //! a new machine. What the machine is *doing* — speed, pause, reset — stayed in the main
 //! window's status bar, where it can be read against the screen.
 
-pub mod drop;
 pub mod model;
 pub mod restart;
 pub mod setup;

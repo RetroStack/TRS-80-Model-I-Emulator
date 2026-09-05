@@ -19,7 +19,7 @@ use trs80_core::{
 };
 
 /// The eight-option replacement ROM, so the picker needs no files.
-use settings::drop::Dropped;
+use trs80_host::Media;
 use settings::restart::RestartPlan;
 use std::path::PathBuf;
 use trs80_host::{MachineView, Session, Speed};
@@ -912,7 +912,7 @@ impl App {
     /// given, so reading the file here and passing `source` would have failed on an
     /// include with a missing-symbol error rather than a missing file.
     fn load_program(&mut self, path: &std::path::Path) {
-        let Some(kind) = settings::drop::program_kind(path) else {
+        let Some(kind) = trs80_host::media::program_kind(path) else {
             return self.fail(format!(
                 "{}: not a program this machine can load. Source is .asm or .bas; a \
                  built program is .cmd",
@@ -996,8 +996,8 @@ impl App {
                 .collect()
         });
         for path in dropped {
-            match settings::drop::classify(&path) {
-                Dropped::Disk => {
+            match Media::of_path(&path) {
+                Media::Disk => {
                     let disk = self.session.with(|c| trs80_host::disk_view(c));
                     if !disk.fitted {
                         self.fail("no floppy controller fitted — see the Machine tab");
@@ -1008,7 +1008,7 @@ impl App {
                         None => self.fail("every drive is full — eject one first"),
                     }
                 }
-                Dropped::Tape => {
+                Media::Tape => {
                     let decks = self.session.view().cassette.decks.clone();
                     match decks.iter().position(|d| d.is_none()) {
                         Some(deck) => {
@@ -1024,7 +1024,7 @@ impl App {
                         None => self.fail("both decks are full — eject one first"),
                     }
                 }
-                Dropped::Program(_) => self.load_program(&path),
+                Media::Program(_) => self.load_program(&path),
                 other => self.fail(format!(
                     "{} is {}",
                     path.file_name()
@@ -1609,7 +1609,7 @@ impl eframe::App for App {
                         .hovered_files
                         .iter()
                         .filter_map(|f| f.path.as_ref())
-                        .map(|p| settings::drop::classify(p).describe())
+                        .map(|p| Media::of_path(p).describe())
                         .collect()
                 });
                 if !hovering.is_empty() {
@@ -1874,7 +1874,6 @@ mod tests {
             ("settings/setup.rs", include_str!("settings/setup.rs")),
             ("settings/model.rs", include_str!("settings/model.rs")),
             ("settings/restart.rs", include_str!("settings/restart.rs")),
-            ("settings/drop.rs", include_str!("settings/drop.rs")),
             ("settings/state.rs", include_str!("settings/state.rs")),
         ];
 

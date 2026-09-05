@@ -94,6 +94,11 @@
         <button type="button" id="load">Load</button>
         <span id="why"></span>
       </p>
+      <p id="send" hidden>
+        <label for="file">Send a file from this computer:</label>
+        <input type="file" id="file"
+          accept=".cas,.cpt,.wav,.dsk,.dmk,.jv1,.jv3,.asm,.z80,.bas,.cmd">
+      </p>
     </details>
     <details id="help">
       <summary>What am I looking at?</summary>
@@ -242,6 +247,39 @@
     mediaBox.hidden = false;
     refreshAction();
   }
+
+  // Sending a file is off unless the server was started for it, so the control appears
+  // only when an upload would actually be accepted. The token rides in a header: this is
+  // the one route that needs it even on loopback, because it is the one that writes to
+  // the operator's disk.
+  const send = document.getElementById('send');
+  const file = document.getElementById('file');
+  async function probeUpload() {
+    // A zero-byte POST with no name: rejected either way, but a 403 means the route is
+    // shut and a 400 means it is open and did not like the request.
+    const r = await fetch('/upload', { method: 'POST', headers: { 'X-TRS80-Token': TOKEN }, body: '' });
+    if (r.status !== 403) send.hidden = false;
+  }
+  file.addEventListener('change', async () => {
+    const f = file.files[0];
+    if (!f) return;
+    // Header values must be ASCII, and the server refuses anything but these characters
+    // anyway — so say so here rather than sending something that cannot succeed.
+    if (!/^[A-Za-z0-9._-]{1,64}$/.test(f.name) || f.name.startsWith('.')) {
+      return say('rename it first: letters, digits, dot, dash and underscore only');
+    }
+    say('sending ' + f.name + '…');
+    const r = await fetch('/upload', {
+      method: 'POST',
+      headers: { 'X-TRS80-Token': TOKEN, 'X-TRS80-Filename': f.name },
+      body: f
+    });
+    const text = await r.text();
+    file.value = '';
+    if (!r.ok) return say(text);
+    say('sent — it is in the list now');
+    await loadLibrary();
+  });
 
   lib.addEventListener('change', refreshAction);
   loadBtn.addEventListener('click', async () => {
@@ -512,6 +550,7 @@
     // Once, at startup: the folder does not change under a running server, and a Rescan
     // button would be a control for a case that does not arise here.
     loadLibrary();
+    probeUpload();
     for (;;) {
       await tick();
       await new Promise(r => setTimeout(r, Date.now() < fastUntil ? 80 : 200));

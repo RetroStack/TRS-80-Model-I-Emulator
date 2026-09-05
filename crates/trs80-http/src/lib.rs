@@ -31,7 +31,12 @@ const MAX_HEADERS: usize = 100;
 /// header line took this process from 4.6 MB resident to 157 MB, before any auth check.
 const MAX_LINE: u64 = 8 << 10;
 
+pub mod upload;
+pub use upload::{UploadDir, MAX_UPLOAD};
+
 const PAGE: &str = include_str!("view.html");
+/// Lowercase, for the same reason `TOKEN_HEADER` is.
+const FILENAME_HEADER: &str = "x-trs80-filename:";
 /// Lowercase, because header names are matched case-insensitively.
 const TOKEN_HEADER: &str = "x-trs80-token:";
 
@@ -71,6 +76,16 @@ pub struct Server {
     /// Minted per run and handed to the page this server serves, so a caller that did
     /// not get it from us cannot drive the machine. See [`Server::may_call`].
     token: String,
+    /// Where `POST /upload` writes, when uploads are turned on at all.
+    ///
+    /// `None` is the default: this is the only route that puts bytes on the operator's
+    /// filesystem, so it exists only when someone asked for it.
+    uploads: Option<UploadDir>,
+    /// Whether an upload may arrive from anywhere but loopback.
+    ///
+    /// `--bind 0.0.0.0` is already deliberate, and this keeps its meaning from silently
+    /// growing from "drive this machine" to "write files here".
+    remote_uploads: bool,
 }
 
 impl Server {
@@ -86,7 +101,24 @@ impl Server {
         Server {
             agent: Arc::new(Mutex::new(agent)),
             token: mint_token(),
+            uploads: None,
+            remote_uploads: false,
         }
+    }
+
+    /// Where uploads land, if they are on.
+    pub fn uploads_path(&self) -> Option<&std::path::Path> {
+        self.uploads.as_ref().map(|u| u.path())
+    }
+
+    /// Accept files at `POST /upload`, writing them into `dir`.
+    ///
+    /// `remote` additionally allows an upload from off loopback; without it such a
+    /// request is refused and names the flag that would permit it.
+    pub fn with_uploads(mut self, dir: UploadDir, remote: bool) -> Self {
+        self.uploads = Some(dir);
+        self.remote_uploads = remote;
+        self
     }
 
     /// A server over the working directory, for a caller with no opinion.
@@ -187,6 +219,8 @@ impl Server {
         let mut origin = String::new();
         let mut host = String::new();
         let mut token = String::new();
+        let mut filename = String::new();
+        let mut chunked = false;
         for _ in 0..MAX_HEADERS {
             let mut h = String::new();
             if (&mut reader).take(MAX_LINE).read_line(&mut h)? == 0 || h.trim().is_empty() {
@@ -202,6 +236,10 @@ impl Server {
             } else if lower.starts_with(TOKEN_HEADER) {
                 // Not lowercased: the value is compared byte for byte.
                 token = h[TOKEN_HEADER.len()..].trim().to_string();
+            } else if lower.starts_with(FILENAME_HEADER) {
+                filename = h[FILENAME_HEADER.len()..].trim().to_string();
+            } else if let Some(v) = lower.strip_prefix("transfer-encoding:") {
+                chunked = v.trim().eq_ignore_ascii_case("chunked");
             }
         }
 
@@ -212,9 +250,26 @@ impl Server {
         }
 
         // An over-large claim is refused before anything reads it, and before the access
-        // gate below, which would otherwise have to drain it in order to answer.
-        if len > MAX_BODY {
+        // gate below, which would otherwise have to drain it in order to answer. The cap
+        // is per route rather than global: an upload carries a disk image, and `/tool`
+        // has no business accepting one.
+        let cap = if path == "/upload" {
+            MAX_UPLOAD
+        } else {
+            MAX_BODY
+        };
+        if len > cap {
             return refuse(&mut stream, 413, b"body too large");
+        }
+        // Chunked bodies are parsed nowhere here, and `Content-Length` is absent from
+        // one — so a chunked upload would read zero bytes, write an empty file and
+        // report success. Refuse it rather than accept it wrongly.
+        if chunked {
+            return refuse(
+                &mut stream,
+                411,
+                b"send a Content-Length; chunked is not read here",
+            );
         }
 
         // Before the route: every one of these reveals or drives the machine.
@@ -297,6 +352,75 @@ impl Server {
                     "application/json",
                     out.to_string().as_bytes(),
                 )
+            }
+            ("POST", "/upload") => {
+                let drain =
+                    |stream: &mut TcpStream, reader: &mut BufReader<TcpStream>, code, why: &str| {
+                        let mut sink = Vec::new();
+                        let _ = reader.take(len as u64).read_to_end(&mut sink);
+                        refuse(stream, code, why.as_bytes())
+                    };
+                let Some(uploads) = &self.uploads else {
+                    return drain(
+                        &mut stream,
+                        &mut reader,
+                        403,
+                        "this server was not started with uploads. Restart it with \
+                         `trs80 serve --allow-upload`",
+                    );
+                };
+                // Unlike every other route, loopback is not enough. `may_view` lets any
+                // loopback request through with no token, which for reading a screen is
+                // the accepted model and for writing a file is not: it would let any
+                // process on this machine put bytes on the disk.
+                if self.token.is_empty() || token != self.token {
+                    return drain(
+                        &mut stream,
+                        &mut reader,
+                        403,
+                        "an upload needs this run's token, even on loopback",
+                    );
+                }
+                if let Err(why) = self.may_call(&host, &origin, &token) {
+                    return drain(&mut stream, &mut reader, 403, why);
+                }
+                if !is_loopback(&host) && !self.remote_uploads {
+                    return drain(
+                        &mut stream,
+                        &mut reader,
+                        403,
+                        "uploads from off loopback need `trs80 serve --allow-upload`",
+                    );
+                }
+                let mut body = (&mut reader).take(len as u64);
+                match uploads.accept(&filename, len, &mut body) {
+                    Ok(path) => {
+                        let name = path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or_default()
+                            .to_string();
+                        reply(
+                            &mut stream,
+                            200,
+                            "application/json",
+                            serde_json::json!({ "name": name }).to_string().as_bytes(),
+                        )
+                    }
+                    Err(e) => {
+                        // Whatever was not read is drained, for the reason `/tool`'s
+                        // refusal is: an unread body makes the close an RST, and an RST
+                        // discards the explanation being sent.
+                        let mut sink = Vec::new();
+                        let _ = body.read_to_end(&mut sink);
+                        let code = match e {
+                            upload::UploadError::TooBig => 413,
+                            upload::UploadError::Exists => 409,
+                            _ => 400,
+                        };
+                        refuse(&mut stream, code, e.to_string().as_bytes())
+                    }
+                }
             }
             _ => reply(&mut stream, 404, "text/plain", b"not found"),
         }

@@ -440,6 +440,18 @@ impl MachineArgs {
         }
     }
 
+    /// The media search path the window and the browser view offer.
+    ///
+    /// Unlike `agent_media_library` this includes the implicit `./media`, because a
+    /// person choosing a file in a window is not the sandbox this guards.
+    fn media_library(&self) -> trs80_host::MediaLibrary {
+        let lib = trs80_host::MediaLibrary::from_env();
+        match &self.media_dir {
+            Some(d) => lib.with_dir(d.clone()),
+            None => lib,
+        }
+    }
+
     /// The media library an *agent* may be shown, which is not the same thing.
     ///
     /// Only what was named explicitly — the flag or the environment variable, never the
@@ -1132,7 +1144,8 @@ fn gui(args: GuiArgs) -> Result<()> {
 
     // The window takes the session, so keep a handle for the teardown.
     let keep = session.clone();
-    let out = trs80_gui::run(session, roms).map_err(|e| anyhow::anyhow!("{e}"));
+    let media = args.machine.media_library();
+    let out = trs80_gui::run(session, roms, media).map_err(|e| anyhow::anyhow!("{e}"));
     teardown(&args.machine, &keep);
     keep.shutdown();
     out
@@ -1157,12 +1170,13 @@ fn mcp(args: McpArgs) -> Result<()> {
         #[cfg(feature = "gui")]
         {
             let roms = args.machine.roms()?;
+            let media = args.machine.media_library();
             std::thread::spawn(move || {
                 let stdin = std::io::stdin();
                 let stdout = std::io::stdout();
                 let _ = trs80_mcp::serve(&mut agent, stdin.lock(), stdout.lock());
             });
-            return trs80_gui::run(session, roms).map_err(|e| anyhow::anyhow!("{e}"));
+            return trs80_gui::run(session, roms, media).map_err(|e| anyhow::anyhow!("{e}"));
         }
         #[cfg(not(feature = "gui"))]
         bail!("this binary was built without the `gui` feature");

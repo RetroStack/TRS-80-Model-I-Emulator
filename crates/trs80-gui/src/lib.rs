@@ -8,6 +8,7 @@
 mod debugger;
 pub mod keymap;
 pub mod lamps;
+mod library;
 pub mod settings;
 
 use eframe::egui;
@@ -226,6 +227,23 @@ pub struct App {
     /// half-typed or invalid entry silently reverted with nothing said.
     pub(crate) disasm_text: String,
     pub(crate) mem_text: String,
+    /// The media search path this window was started with — `--media-dir`, then the
+    /// environment, then `./media`.
+    ///
+    /// Held rather than rebuilt from the environment on demand, because the flag lives
+    /// on the command line and there is no other way for it to reach here. `--disk-dir`
+    /// had exactly this gap: the window rebuilt `DosLibrary::from_env()` and the flag
+    /// was silently ignored.
+    media: trs80_host::MediaLibrary,
+    /// A folder typed into the library window, searched before the rest.
+    pub(crate) media_dir: String,
+    pub(crate) media_filter: String,
+    /// The last crawl. `None` until something asks, and never recomputed in a paint —
+    /// `update` repaints every 16 ms and a crawl is a syscall per candidate.
+    pub(crate) media_scan: Option<trs80_host::Scan>,
+    /// Which row the status bar's dropdown has selected.
+    pub(crate) media_pick: usize,
+    pub(crate) show_media: bool,
 }
 
 /// The last thing the window did, and whether it worked.
@@ -244,11 +262,31 @@ struct Status {
 /// the furniture.
 const STATUS_LIFETIME: std::time::Duration = std::time::Duration::from_secs(8);
 
+/// The first drive that is both fitted and empty.
+///
+/// Separate from the machine so the rule itself is testable: `disk_view` reports `None`
+/// for a drive that is absent as well as one that is empty, and taking the first `None`
+/// therefore put disks in drives that were not on the cable. They appeared to mount, and
+/// a later restart reported them as drives that had been removed.
+fn first_free_drive(present: &[bool], empty: &[bool]) -> Option<usize> {
+    (0..empty.len()).find(|&n| present.get(n).copied().unwrap_or(false) && empty[n])
+}
+
+/// The first deck that is both empty and reachable.
+///
+/// Deck 1 is selected by bit 0 of the Expansion Interface's latch at `37E4`, so a machine
+/// without one has exactly one deck — and a tape in the second was a tape the machine
+/// could not read, put there by a control that said it had worked.
+fn first_free_deck(empty: &[bool], has_ei: bool) -> Option<usize> {
+    let reachable = if has_ei { 2 } else { 1 };
+    (0..reachable.min(empty.len())).find(|&n| empty[n])
+}
+
 /// The colour the window already uses for anything the user should look twice at.
 const WARN: Color32 = Color32::from_rgb(220, 120, 60);
 
 impl App {
-    pub fn new(session: Session, roms: &Roms) -> Self {
+    pub fn new(session: Session, roms: &Roms, media: trs80_host::MediaLibrary) -> Self {
         let running = settings::model::Build {
             config: session.view().config.clone(),
             ..Default::default()
@@ -286,6 +324,12 @@ impl App {
             mem_text: String::new(),
             disasm_at: 0,
             mem_at: 0x3C00,
+            media,
+            media_dir: String::new(),
+            media_filter: String::new(),
+            media_scan: None,
+            media_pick: 0,
+            show_media: false,
         }
     }
 
@@ -370,6 +414,7 @@ impl App {
                                 | egui::Key::F5
                                 | egui::Key::F6
                                 | egui::Key::F7
+                                | egui::Key::F8
                                 | egui::Key::F9
                                 | egui::Key::F10
                         ) {
@@ -472,6 +517,9 @@ impl App {
         if pressed(egui::Key::F5) {
             self.session.reset(false);
             self.say("RESET button (warm start)");
+        }
+        if pressed(egui::Key::F8) {
+            self.show_media = !self.show_media;
         }
         if pressed(egui::Key::F9) {
             self.show_debugger = !self.show_debugger;
@@ -996,44 +1044,128 @@ impl App {
                 .collect()
         });
         for path in dropped {
-            match Media::of_path(&path) {
-                Media::Disk => {
-                    let disk = self.session.with(|c| trs80_host::disk_view(c));
-                    if !disk.fitted {
-                        self.fail("no floppy controller fitted — see the Machine tab");
-                        continue;
-                    }
-                    match disk.drives.iter().position(|d| d.is_none()) {
-                        Some(drive) => self.insert_disk(drive, path),
-                        None => self.fail("every drive is full — eject one first"),
-                    }
-                }
-                Media::Tape => {
-                    let decks = self.session.view().cassette.decks.clone();
-                    match decks.iter().position(|d| d.is_none()) {
-                        Some(deck) => {
-                            let p = path.clone();
-                            let outcome = self
-                                .session
-                                .with(move |c| c.tape.insert(&mut c.machine, deck, &p));
-                            match outcome {
-                                Ok(()) => self.say(format!("tape in deck {deck}")),
-                                Err(e) => self.fail(e.to_string()),
-                            }
-                        }
-                        None => self.fail("both decks are full — eject one first"),
-                    }
-                }
-                Media::Program(_) => self.load_program(&path),
-                other => self.fail(format!(
-                    "{} is {}",
-                    path.file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("that file"),
-                    other.describe()
-                )),
-            }
+            self.accept_file(path, false);
         }
+    }
+
+    /// The first drive that is on the cable and empty.
+    ///
+    /// Not "the first `None` in `disk_view`": that reports `None` for a drive that is
+    /// absent as well as one that is empty, so a disk could be put in a drive that is
+    /// not fitted — it would appear to mount, and the restart plan would then report it
+    /// as a drive that had been removed. The configuration is the only source that can
+    /// tell the two apart, and it is the one the disk panel already reads.
+    pub(crate) fn free_drive(&self) -> Option<usize> {
+        let view = self.session.view();
+        let present: Vec<bool> = view
+            .config
+            .ei
+            .map(|e| e.disk.drives.iter().map(|d| d.present).collect())
+            .unwrap_or_default();
+        let disk = self.session.with(|c| trs80_host::disk_view(c));
+        let empty: Vec<bool> = disk.drives.iter().map(|d| d.is_none()).collect();
+        first_free_drive(&present, &empty)
+    }
+
+    /// The first deck that is empty *and* reachable.
+    ///
+    /// Deck 1 is selected by bit 0 of the Expansion Interface's latch at `37E4`, so a
+    /// machine without one has exactly one deck and a tape in the second is a tape the
+    /// machine cannot read. Offering it looked like it worked and did nothing.
+    pub(crate) fn free_deck(&self) -> Option<usize> {
+        let view = self.session.view();
+        let empty: Vec<bool> = view.cassette.decks.iter().map(|d| d.is_none()).collect();
+        first_free_deck(&empty, view.config.ei.is_some())
+    }
+
+    /// Put a file where it belongs, saying why when it cannot go there.
+    ///
+    /// One router for the three doors that need it — a file dropped on the window, one
+    /// picked from the media library, and the library's own status-bar button. `start`
+    /// asks for the program to be run once it is in, which only a file that carries an
+    /// entry point can honour.
+    pub(crate) fn accept_file(&mut self, path: std::path::PathBuf, start: bool) {
+        // One guard, here. `load_program` used to be the only path that checked, so an
+        // inserted disk would report "press F5 to boot it" on a machine that was not
+        // going to run at all.
+        if self.session.view().paused {
+            return self.fail("the machine is paused — resume it first");
+        }
+        // A label from the media library rather than a path: resolve it there. The
+        // library is the only thing that turns one into a path, and it checks the answer
+        // is inside the folder it was told about.
+        let path = match self.media_path(&path) {
+            Some(p) => p,
+            None => path,
+        };
+        match Media::of_path(&path) {
+            Media::Disk => {
+                let disk = self.session.with(|c| trs80_host::disk_view(c));
+                if !disk.fitted {
+                    return self.fail("no floppy controller fitted — see the Machine tab");
+                }
+                match self.free_drive() {
+                    Some(drive) => self.insert_disk(drive, path),
+                    None => self.fail(
+                        "every fitted drive is full — eject one, or fit another on the \
+                         Machine tab",
+                    ),
+                }
+            }
+            Media::Tape => match self.free_deck() {
+                Some(deck) => {
+                    let p = path.clone();
+                    let outcome = self
+                        .session
+                        .with(move |c| c.tape.insert(&mut c.machine, deck, &p));
+                    match outcome {
+                        Ok(()) => self.say(format!(
+                            "tape in deck {deck} — type SYSTEM, then the program's name, \
+                             then / to load it"
+                        )),
+                        Err(e) => self.fail(e.to_string()),
+                    }
+                }
+                None if self.session.view().config.ei.is_none() => self.fail(
+                    "the deck is full — eject it first. This machine has only one: the \
+                     second deck is selected by the Expansion Interface",
+                ),
+                None => self.fail("both decks are full — eject one first"),
+            },
+            Media::Program(_) => {
+                self.load_program(&path);
+                // `load_program` fills in the entry point and stops. From a library
+                // button there is no Program tab in view to notice that it did, so the
+                // one thing anyone wants next has to happen here.
+                if start && !self.status.as_ref().is_some_and(|s| s.failed) {
+                    let addr = self.run_from.clone();
+                    if !addr.is_empty() {
+                        self.run_from_address(&format!("0x{addr}"));
+                    }
+                }
+            }
+            other => self.fail(format!(
+                "{} is {}",
+                path.file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("that file"),
+                other.describe()
+            )),
+        }
+    }
+
+    /// A media-library label turned back into a path, if that is what this is.
+    fn media_path(&self, path: &std::path::Path) -> Option<std::path::PathBuf> {
+        if path.is_absolute() || path.exists() {
+            return None;
+        }
+        let dir = self.media_dir.trim();
+        let library = if dir.is_empty() {
+            self.media.clone()
+        } else {
+            self.media.clone().with_dir(dir)
+        };
+        library.resolve(&path.to_string_lossy())
     }
 
     /// What the panel asked for, carried out after every panel has drawn.
@@ -1655,6 +1787,11 @@ impl eframe::App for App {
                 {
                     self.show_debugger = !self.show_debugger;
                 }
+                ui.separator();
+                // Beside Reset and Power rather than in a tab, for the same reason those
+                // are: it acts on the machine you are looking at, and a tab would make it
+                // unreachable while the settings window is closed.
+                self.media_bar(ui);
                 // The way out of full screen, and it has to live here. The Display tab's
                 // button is in the settings window, and macOS puts a full-screen window
                 // on a Space of its own — so the settings window is on a different Space
@@ -1803,6 +1940,9 @@ impl eframe::App for App {
         if self.show_debugger {
             self.debugger_window(ctx, &view);
         }
+        if self.show_media {
+            self.media_window(ctx);
+        }
         self.setup_window(ctx, &view);
 
         // After every panel has drawn, so the work is not done with a `Ui` borrowed and
@@ -1817,7 +1957,7 @@ impl eframe::App for App {
 }
 
 /// Open the window. Blocks until it is closed.
-pub fn run(session: Session, roms: Roms) -> eframe::Result<()> {
+pub fn run(session: Session, roms: Roms, media: trs80_host::MediaLibrary) -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             // The `+ 280` was the side panel's allowance, and there is no side panel
@@ -1834,7 +1974,7 @@ pub fn run(session: Session, roms: Roms) -> eframe::Result<()> {
     eframe::run_native(
         "TRS-80 Model I",
         options,
-        Box::new(move |_cc| Ok(Box::new(App::new(session, &roms)))),
+        Box::new(move |_cc| Ok(Box::new(App::new(session, &roms, media)))),
     )
 }
 
@@ -1869,6 +2009,7 @@ mod tests {
         const SOURCES: &[(&str, &str)] = &[
             ("lib.rs", include_str!("lib.rs")),
             ("debugger.rs", include_str!("debugger.rs")),
+            ("library.rs", include_str!("library.rs")),
             ("keymap.rs", include_str!("keymap.rs")),
             ("settings/mod.rs", include_str!("settings/mod.rs")),
             ("settings/setup.rs", include_str!("settings/setup.rs")),
@@ -2089,5 +2230,49 @@ mod tests {
         ] {
             assert_ne!(base, other, "this change would not repaint");
         }
+    }
+
+    /// A disk goes only in a drive that is on the cable.
+    ///
+    /// The regression this pins: `disk_view` reports `None` for "absent" as well as
+    /// "empty", so taking the first `None` put a disk in drive 2 of a two-drive machine.
+    /// It reported success, and the restart plan then called it a removed drive.
+    #[test]
+    fn a_disk_never_goes_in_a_drive_that_is_not_fitted() {
+        // Two drives fitted, both full. There is nowhere for it to go.
+        let present = [true, true, false, false];
+        let empty = [false, false, true, true];
+        assert_eq!(first_free_drive(&present, &empty), None);
+
+        // Drive 0 full, drive 1 fitted and empty.
+        assert_eq!(
+            first_free_drive(&[true, true, false, false], &[false, true, true, true]),
+            Some(1)
+        );
+        // A machine with no controller has nowhere at all.
+        assert_eq!(first_free_drive(&[], &[true, true, true, true]), None);
+        // And a gap in the middle is honoured: drive 1 absent, drive 2 fitted.
+        assert_eq!(
+            first_free_drive(&[false, false, true, false], &[true, true, true, true]),
+            Some(2)
+        );
+    }
+
+    /// A machine with no Expansion Interface has exactly one deck.
+    ///
+    /// Deck 1 is selected by the EI's latch, so a tape put there on a stock machine is
+    /// one `CLOAD` will never read — and the window used to say "tape in deck 1" as
+    /// though it had worked.
+    #[test]
+    fn the_second_deck_needs_an_expansion_interface() {
+        // Deck 0 full, no EI: nowhere to put it, rather than deck 1.
+        assert_eq!(first_free_deck(&[false, true], false), None);
+        // The same machine with an EI can use deck 1.
+        assert_eq!(first_free_deck(&[false, true], true), Some(1));
+        // Deck 0 free is deck 0 either way.
+        assert_eq!(first_free_deck(&[true, true], false), Some(0));
+        assert_eq!(first_free_deck(&[true, true], true), Some(0));
+        // Both full, with an EI: still nowhere.
+        assert_eq!(first_free_deck(&[false, false], true), None);
     }
 }

@@ -130,7 +130,13 @@ impl TapeHost {
         Ok(TapeImage::from_pulses(pulses.instants, LEAD_OUT))
     }
 
-    /// Load a tape into a deck.
+    /// Load a tape into a deck, over whatever was already in it.
+    ///
+    /// Replacing rather than refusing is deliberate, and so is leaving `recording` alone
+    /// where [`Self::eject`] clears it: an armed deck that is now empty is nonsense, but an
+    /// armed deck with a different tape in it is the state `--tape x.cas --record out.cas`
+    /// starts in. The capture is what the machine writes to the port, not a copy of what is
+    /// in the deck, so a swap has nothing to do with it.
     pub fn insert(&mut self, m: &mut Machine, deck: usize, path: &Path) -> Result<(), TapeError> {
         let image = Self::read(path)?;
         m.insert_tape(deck, std::sync::Arc::new(image));

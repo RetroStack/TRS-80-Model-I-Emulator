@@ -282,6 +282,29 @@ fn first_free_deck(empty: &[bool], has_ei: bool) -> Option<usize> {
     (0..reachable.min(empty.len())).find(|&n| empty[n])
 }
 
+/// Where the next tape goes. There is always an answer: a full deck is swapped.
+///
+/// Nothing below this window has ever wanted an eject — `TapeHost::insert` overwrites and
+/// `Cassette::insert` rewinds, and the agent's own tape tool has always loaded over a
+/// loaded deck. The eject-first rule was an accident of routing through "find an *empty*
+/// slot", and it cost a trip to the Storage tab to change a tape.
+///
+/// Deck 0 when every reachable deck is full, rather than whichever one `37E4` selects: the
+/// button's caption has to name the deck the click will use, and a caption that moved with
+/// the latch would be read long before it was true.
+fn deck_for_tape(empty: &[bool], has_ei: bool) -> usize {
+    first_free_deck(empty, has_ei).unwrap_or(0)
+}
+
+/// Where the next disk goes: a fitted drive, empty for preference, else the lowest fitted.
+///
+/// `None` only when nothing is on the cable, which is the one case the window still has to
+/// refuse — a disk in a drive that is not there appears to mount and is reported as removed
+/// at the next restart.
+fn drive_for_disk(present: &[bool], empty: &[bool]) -> Option<usize> {
+    first_free_drive(present, empty).or_else(|| (0..present.len()).find(|&n| present[n]))
+}
+
 /// The colour the window already uses for anything the user should look twice at.
 const WARN: Color32 = Color32::from_rgb(220, 120, 60);
 
@@ -1073,9 +1096,34 @@ impl App {
     /// machine without one has exactly one deck and a tape in the second is a tape the
     /// machine cannot read. Offering it looked like it worked and did nothing.
     pub(crate) fn free_deck(&self) -> Option<usize> {
+        let has_ei = self.session.view().config.ei.is_some();
+        // Through the mailbox, like `free_drive`: the published view is a slice behind by
+        // construction, and this now decides insert against swap rather than which of two
+        // empty decks to fill. Two clicks a frame apart could otherwise both read "empty".
+        let cas = self.session.with(|c| trs80_host::cassette_view(c));
+        let empty: Vec<bool> = cas.decks.iter().map(|d| d.is_none()).collect();
+        first_free_deck(&empty, has_ei)
+    }
+
+    /// The deck the next tape will go in, free or not.
+    pub(crate) fn tape_deck(&self) -> usize {
+        let has_ei = self.session.view().config.ei.is_some();
+        let cas = self.session.with(|c| trs80_host::cassette_view(c));
+        let empty: Vec<bool> = cas.decks.iter().map(|d| d.is_none()).collect();
+        deck_for_tape(&empty, has_ei)
+    }
+
+    /// The drive the next disk will go in, free or not. `None` when none is fitted.
+    pub(crate) fn disk_drive(&self) -> Option<usize> {
         let view = self.session.view();
-        let empty: Vec<bool> = view.cassette.decks.iter().map(|d| d.is_none()).collect();
-        first_free_deck(&empty, view.config.ei.is_some())
+        let present: Vec<bool> = view
+            .config
+            .ei
+            .map(|e| e.disk.drives.iter().map(|d| d.present).collect())
+            .unwrap_or_default();
+        let disk = self.session.with(|c| trs80_host::disk_view(c));
+        let empty: Vec<bool> = disk.drives.iter().map(|d| d.is_none()).collect();
+        drive_for_disk(&present, &empty)
     }
 
     /// Put a file where it belongs, saying why when it cannot go there.
@@ -1112,26 +1160,52 @@ impl App {
                     ),
                 }
             }
-            Media::Tape => match self.free_deck() {
-                Some(deck) => {
-                    let p = path.clone();
-                    let outcome = self
-                        .session
-                        .with(move |c| c.tape.insert(&mut c.machine, deck, &p));
-                    match outcome {
-                        Ok(()) => self.say(format!(
-                            "tape in deck {deck} — type SYSTEM, then the program's name, \
-                             then / to load it"
-                        )),
-                        Err(e) => self.fail(e.to_string()),
+            Media::Tape => {
+                let has_ei = self.session.view().config.ei.is_some();
+                let p = path.clone();
+                // One mailbox turn for the whole thing: which deck, what was in it, and
+                // whether the motor is running all have to be read at the instant the
+                // insert happens, or the message describes a machine that has moved on.
+                let outcome = self.session.with(move |c| {
+                    let cas = trs80_host::cassette_view(c);
+                    let empty: Vec<bool> = cas.decks.iter().map(|d| d.is_none()).collect();
+                    let deck = deck_for_tape(&empty, has_ei);
+                    let out = cas.decks[deck].as_ref().map(|(name, _)| name.clone());
+                    // A tape pulled out from under the ROM's read loop is not a swap the
+                    // machine survives: `Cassette::insert` rewinds, and the loader at
+                    // `0241` spins on the cassette port with no BREAK check and no
+                    // timeout, so it would sit on the new tape's lead-in for good.
+                    if cas.motor && out.is_some() && cas.unit as usize == deck {
+                        return (deck, out, true, Ok(()));
                     }
+                    let r = c.tape.insert(&mut c.machine, deck, &p);
+                    (deck, out, false, r)
+                });
+                match outcome {
+                    (deck, _, true, _) => self.fail(format!(
+                        "the machine is reading deck {deck} — let it finish, or press F5, \
+                         before changing the tape"
+                    )),
+                    (deck, out, false, Ok(())) => {
+                        let name = path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("tape")
+                            .to_string();
+                        let what = match out {
+                            // What came out is the one fact the user cannot recover by
+                            // looking at the window afterwards.
+                            Some(old) => format!("deck {deck}: {name} replaced {old}"),
+                            None => format!("tape in deck {deck}"),
+                        };
+                        self.say(format!(
+                            "{what} — type SYSTEM, then the program's name, then / to \
+                             load it"
+                        ))
+                    }
+                    (_, _, false, Err(e)) => self.fail(e.to_string()),
                 }
-                None if self.session.view().config.ei.is_none() => self.fail(
-                    "the deck is full — eject it first. This machine has only one: the \
-                     second deck is selected by the Expansion Interface",
-                ),
-                None => self.fail("both decks are full — eject one first"),
-            },
+            }
             Media::Program(_) => {
                 self.load_program(&path);
                 // `load_program` fills in the entry point and stops. From a library
@@ -2274,5 +2348,34 @@ mod tests {
         assert_eq!(first_free_deck(&[true, true], true), Some(0));
         // Both full, with an EI: still nowhere.
         assert_eq!(first_free_deck(&[false, false], true), None);
+    }
+
+    /// A tape always has somewhere to go, and a free deck still wins.
+    ///
+    /// The fallback lives here rather than inside `first_free_deck` because that rule —
+    /// "empty *and* reachable" — is still what the caption and the panel want to know.
+    #[test]
+    fn a_full_deck_is_swapped_rather_than_refused() {
+        // A free deck is preferred, so nothing that works today starts clobbering.
+        assert_eq!(deck_for_tape(&[true, true], false), 0);
+        assert_eq!(deck_for_tape(&[false, true], true), 1);
+        // Full: deck 0, which is the one the caption can promise.
+        assert_eq!(deck_for_tape(&[false, false], true), 0);
+        // No EI means deck 1 is unreachable, so a full deck 0 is swapped rather than
+        // a tape being put somewhere the machine cannot read it.
+        assert_eq!(deck_for_tape(&[false, true], false), 0);
+    }
+
+    /// A disk goes in a fitted drive or nowhere, swapping only within the cable.
+    #[test]
+    fn a_disk_still_never_lands_in_a_drive_that_is_not_fitted() {
+        let fitted = [true, true, false, false];
+        // Free drives first.
+        assert_eq!(drive_for_disk(&fitted, &[true, true, true, true]), Some(0));
+        assert_eq!(drive_for_disk(&fitted, &[false, true, true, true]), Some(1));
+        // Both fitted drives full: swap the lowest fitted one, never drive 2.
+        assert_eq!(drive_for_disk(&fitted, &[false, false, true, true]), Some(0));
+        // Nothing on the cable is the one case that is still refused.
+        assert_eq!(drive_for_disk(&[false; 4], &[true; 4]), None);
     }
 }

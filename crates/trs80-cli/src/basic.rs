@@ -201,7 +201,7 @@ fn run(a: BasicRunArgs) -> Result<()> {
         vec!["RUN\n".into()]
     };
     for text in typed {
-        crate::type_text(&mut agent, text)?;
+        crate::type_text(&mut agent, text, None)?;
     }
 
     print_screen(&session, &mut std::io::stdout().lock())?;

@@ -740,13 +740,63 @@ fn booted_agent(m: &MachineArgs, boot_it: bool) -> Result<(Session, Agent)> {
 ///
 /// Four sites spelled out the same `KeyReq`. Echo is off because the caller prints the
 /// screen when it is done, and the intermediate frames are noise.
-fn type_text(agent: &mut Agent, text: impl Into<String>) -> Result<()> {
+/// `timeout_ms` caps the settle the key request does after the keystrokes land. `None`
+/// leaves the agent's own ten-second default, which is the right ceiling for typing at
+/// a prompt and far too short for a tape: a `SYSTEM` load is about forty seconds of
+/// emulated time, and `settle_idle` gives up on an exhausted budget without a word.
+fn type_text(agent: &mut Agent, text: impl Into<String>, timeout_ms: Option<f64>) -> Result<()> {
     agent.dispatch(trs80_agent::Request::Trs80Key(trs80_agent::KeyReq {
         text: Some(text.into()),
         echo: Some("none".into()),
+        timeout_ms,
         ..Default::default()
     }))?;
     Ok(())
+}
+
+/// How long `run` is willing to wait, in milliseconds of emulated time.
+///
+/// One minute, which is about what a side of tape costs at 500 baud. The agent's own
+/// default is ten seconds, sized for an MCP server that must not let one call wedge a
+/// long-lived thread; a `trs80 run` is a one-shot whose emulated time is free.
+const RUN_WAIT_MS: f64 = 60_000.0;
+
+/// The one wait `run` makes after typing, or `None` if none was asked for.
+///
+/// Kept separate from `run` so the defaulting is testable without booting a machine.
+/// `--ms` on its own deliberately does not produce a request: it has always been a bare
+/// cycle advance, and routing it through the agent would add the inferred watchpoint
+/// stop and a header line on stdout ahead of the screen dump.
+fn wait_request(a: &RunArgs) -> Option<trs80_agent::RunReq> {
+    let until = match (&a.until, &a.until_pc) {
+        // `until:"pc"` without an address is an error inside the agent, so the address
+        // implies the condition. Naming both is allowed and means the same thing.
+        (_, Some(_)) => Some("pc".to_string()),
+        (u, None) => u.clone(),
+    };
+    if until.is_none() && a.until_text.is_none() {
+        return None;
+    }
+    Some(trs80_agent::RunReq {
+        until,
+        until_text: a.until_text.clone(),
+        pc: a.until_pc.clone(),
+        ms: a.ms,
+        timeout_ms: Some(a.timeout_ms.unwrap_or(RUN_WAIT_MS)),
+        echo: Some("none".into()),
+        ..Default::default()
+    })
+}
+
+/// The ceiling for the settle after each `--type`, matching the one the wait gets.
+///
+/// `None` when no wait was asked for, so a command that works today keeps its timing
+/// exactly: this only lengthens the settle for someone who has said they are waiting
+/// for something.
+fn type_timeout(a: &RunArgs) -> Option<f64> {
+    let waiting = a.until.is_some() || a.until_text.is_some() || a.until_pc.is_some();
+    a.timeout_ms
+        .or(if waiting { Some(RUN_WAIT_MS) } else { None })
 }
 
 fn finish(mut cfg: MachineConfig, lowercase: bool) -> Result<MachineConfig> {
@@ -783,6 +833,30 @@ struct RunArgs {
     /// Run this many milliseconds of emulated time after typing.
     #[arg(long)]
     ms: Option<f64>,
+    /// Wait after typing until this happens: `idle`, `halt` or `pc`.
+    ///
+    /// `idle` is the one a tape wants — the machine back at its input loop, which a
+    /// SYSTEM load only reaches when the tape has finished. `change` and `input` are
+    /// accepted too but return almost at once in a one-shot run, so they are rarely
+    /// what you want here. `pc` needs `--until-pc`.
+    #[arg(long, value_name = "WHAT")]
+    until: Option<String>,
+    /// Wait after typing until this text is on the screen.
+    ///
+    /// Matched against the decoded screen, so it is case-sensitive and a stock machine
+    /// is all uppercase. Taken literally: unlike `--type`, `\n` is two characters.
+    #[arg(long, value_name = "TEXT")]
+    until_text: Option<String>,
+    /// Wait after typing until the program counter reaches this address.
+    #[arg(long, value_name = "ADDR")]
+    until_pc: Option<String>,
+    /// Ceiling on the wait, in milliseconds of *emulated* time. Default 60000.
+    ///
+    /// Emulated, not wall clock: `run` is unthrottled, so a minute of tape goes by in a
+    /// fraction of a second. It also caps the settle after each `--type`, which is how a
+    /// tape longer than ten seconds finishes at all.
+    #[arg(long, value_name = "MS")]
+    timeout_ms: Option<f64>,
     /// Suppress the text screen dump.
     #[arg(long)]
     no_screen: bool,
@@ -1075,19 +1149,33 @@ fn run(args: RunArgs) -> Result<()> {
         let Some(path) = path else { continue };
         eprintln!("{}", load_file(&mut agent, path, forced)?.0);
     }
+    let settle = type_timeout(&args);
     if let Some(path) = &args.type_basic {
         let source = std::fs::read_to_string(path)?;
         for line in source.lines() {
-            type_text(&mut agent, format!("{line}\n"))?;
+            type_text(&mut agent, format!("{line}\n"), settle)?;
         }
     }
     for text in &args.r#type {
-        type_text(&mut agent, unescape(text))?;
+        type_text(&mut agent, unescape(text), settle)?;
     }
-    if let Some(ms) = args.ms {
-        session.run(RunRequest::for_cycles(trs80_core::Machine::ms_to_cycles(
-            ms,
-        )))?;
+    // The wait, if one was asked for, takes `--ms` with it; otherwise `--ms` keeps the
+    // bare cycle advance it has always been.
+    let mut timed_out = false;
+    match wait_request(&args) {
+        Some(req) => {
+            let out = agent.dispatch(trs80_agent::Request::Trs80Run(Box::new(req)))?;
+            // To stderr, so `--no-screen` consumers keep stdout to themselves.
+            eprintln!("{}", out.header);
+            timed_out = out.timed_out();
+        }
+        None => {
+            if let Some(ms) = args.ms {
+                session.run(RunRequest::for_cycles(trs80_core::Machine::ms_to_cycles(
+                    ms,
+                )))?;
+            }
+        }
     }
     if let Some(addr) = &args.call {
         let out = agent.dispatch(trs80_agent::Request::Trs80Run(Box::new(
@@ -1124,6 +1212,16 @@ fn run(args: RunArgs) -> Result<()> {
     out.flush()?;
     teardown(&args.machine, &session);
     session.shutdown();
+    // After the screen, because the screen is the diagnostic for a wait that expired —
+    // but a failure all the same: a script running `trs80 run --until … && …` must not
+    // carry on with a machine that never reached the state it asked for.
+    if timed_out {
+        let ceiling = args.timeout_ms.unwrap_or(RUN_WAIT_MS);
+        bail!(
+            "the wait expired after {ceiling:.0} ms of emulated time; raise it with \
+             --timeout-ms"
+        );
+    }
     Ok(())
 }
 
@@ -1570,6 +1668,67 @@ mod tests {
 
         let bare = load_kind(Path::new("README")).unwrap_err().to_string();
         assert!(bare.contains("without an extension"), "{bare}");
+    }
+
+    /// Parse a `run` command line and hand back its arguments.
+    fn run_args(extra: &[&str]) -> RunArgs {
+        let mut argv = vec!["trs80", "run"];
+        argv.extend_from_slice(extra);
+        match Cli::try_parse_from(argv).expect("should parse").command {
+            Some(Command::Run(a)) => a,
+            _ => panic!("not a run command"),
+        }
+    }
+
+    /// A wait is only made when one was asked for, and `--ms` alone is not asking.
+    ///
+    /// `--ms` has always been a bare cycle advance with an empty stop set; putting it
+    /// through the agent would add the inferred watchpoint stop and print a header on
+    /// stdout ahead of the screen, which `--no-screen` callers parse.
+    #[test]
+    fn only_an_until_makes_a_wait() {
+        assert!(wait_request(&run_args(&[])).is_none());
+        assert!(wait_request(&run_args(&["--ms", "5000"])).is_none());
+        assert!(wait_request(&run_args(&["--until", "idle"])).is_some());
+        assert!(wait_request(&run_args(&["--until-text", "READY"])).is_some());
+        assert!(wait_request(&run_args(&["--until-pc", "0x7000"])).is_some());
+    }
+
+    /// The ceiling defaults to a side of tape, and `--timeout-ms` overrides it.
+    #[test]
+    fn a_wait_gets_a_minute_unless_told_otherwise() {
+        let r = wait_request(&run_args(&["--until", "idle"])).unwrap();
+        assert_eq!(r.timeout_ms, Some(RUN_WAIT_MS));
+        let r = wait_request(&run_args(&["--until", "idle", "--timeout-ms", "250"])).unwrap();
+        assert_eq!(r.timeout_ms, Some(250.0));
+        // `--ms` rides along, so the tighter of the two still wins inside the agent.
+        let r = wait_request(&run_args(&["--until", "idle", "--ms", "80"])).unwrap();
+        assert_eq!(r.ms, Some(80.0));
+    }
+
+    /// `until:"pc"` without an address is an error inside the agent, so the address
+    /// implies the condition.
+    #[test]
+    fn an_address_to_wait_for_implies_waiting_for_a_pc() {
+        let r = wait_request(&run_args(&["--until-pc", "0x7000"])).unwrap();
+        assert_eq!(r.until.as_deref(), Some("pc"));
+        assert_eq!(r.pc.as_deref(), Some("0x7000"));
+    }
+
+    /// The settle after each `--type` only lengthens for someone who said they are
+    /// waiting; every command that works today keeps its timing.
+    #[test]
+    fn typing_keeps_its_own_ceiling_until_a_wait_is_asked_for() {
+        assert_eq!(type_timeout(&run_args(&[])), None);
+        assert_eq!(type_timeout(&run_args(&["--ms", "5000"])), None);
+        assert_eq!(
+            type_timeout(&run_args(&["--until", "idle"])),
+            Some(RUN_WAIT_MS)
+        );
+        assert_eq!(
+            type_timeout(&run_args(&["--timeout-ms", "300"])),
+            Some(300.0)
+        );
     }
 
     /// A bare command line means the window.

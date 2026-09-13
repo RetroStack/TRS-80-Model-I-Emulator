@@ -191,7 +191,7 @@ fn run_it(args: &AsmArgs, src: &str) -> Result<()> {
     println!("{}", loaded.to_text());
 
     for text in &args.r#type {
-        crate::type_text(&mut agent, crate::unescape(text))?;
+        crate::type_text(&mut agent, crate::unescape(text), None)?;
     }
 
     // Read the value rather than the sentence it was printed in. This used to split

@@ -17,6 +17,7 @@
 # None of TRSDOS, NEWDOS/80 or LDOS is ours to redistribute, and a disk written back by
 # the emulator is someone's work rather than source, so the whole directory stays out.
 /disks/
+/media/
 
 # Screenshots and tape recordings written next to the binary by `--png` and `--record`,
 # whose defaults are bare relative filenames.

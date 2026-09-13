@@ -1152,12 +1152,10 @@ impl App {
                 if !disk.fitted {
                     return self.fail("no floppy controller fitted — see the Machine tab");
                 }
-                match self.free_drive() {
+                match self.disk_drive() {
                     Some(drive) => self.insert_disk(drive, path),
-                    None => self.fail(
-                        "every fitted drive is full — eject one, or fit another on the \
-                         Machine tab",
-                    ),
+                    // The only case left: nothing on the cable. A full drive is swapped.
+                    None => self.fail("no drive is fitted — fit one on the Machine tab"),
                 }
             }
             Media::Tape => {
@@ -1362,13 +1360,39 @@ impl App {
     /// message names the reset, and it is the *hard* reset — "Restart machine" replaces
     /// the machine wholesale and takes every disk out with it, which would undo the
     /// insert that had just happened.
+    /// Put a disk in, taking out whatever was there first.
+    ///
+    /// Through `eject` — flush then discard — never a bare `insert`: `DiskHost::insert`
+    /// overwrites the drive's path and format without writing anything back, so swapping
+    /// straight over a disk would drop every sector the machine had written to it. Ejecting
+    /// first is the same thing the Storage tab's Eject button does, and it reports whether
+    /// it wrote so the message can say so.
     fn insert_disk(&mut self, drive: usize, path: std::path::PathBuf) {
         let shown = path.display().to_string();
-        match self
-            .session
-            .with(move |ctx| ctx.disk.insert(&mut ctx.machine, drive, &path))
-        {
-            Ok(()) => self.say(format!("drive {drive}: {shown} — press F5 to boot it")),
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("disk")
+            .to_string();
+        let outcome = self.session.with(move |ctx| {
+            let out = trs80_host::disk_view(ctx).drives[drive]
+                .as_ref()
+                .map(|d| d.label.clone());
+            let m = &mut ctx.machine;
+            let wrote = match out.is_some() {
+                true => ctx.disk.eject(m, drive)?,
+                false => false,
+            };
+            ctx.disk.insert(m, drive, &path).map(|()| (out, wrote))
+        });
+        match outcome {
+            Ok((None, _)) => self.say(format!("drive {drive}: {shown} — press F5 to boot it")),
+            Ok((Some(old), wrote)) => {
+                let kept = if wrote { ", changes written back" } else { "" };
+                self.say(format!(
+                    "drive {drive}: {name} replaced {old}{kept} — press F5 to boot it"
+                ))
+            }
             Err(e) => self.fail(e.to_string()),
         }
     }
@@ -2374,7 +2398,10 @@ mod tests {
         assert_eq!(drive_for_disk(&fitted, &[true, true, true, true]), Some(0));
         assert_eq!(drive_for_disk(&fitted, &[false, true, true, true]), Some(1));
         // Both fitted drives full: swap the lowest fitted one, never drive 2.
-        assert_eq!(drive_for_disk(&fitted, &[false, false, true, true]), Some(0));
+        assert_eq!(
+            drive_for_disk(&fitted, &[false, false, true, true]),
+            Some(0)
+        );
         // Nothing on the cable is the one case that is still refused.
         assert_eq!(drive_for_disk(&[false; 4], &[true; 4]), None);
     }

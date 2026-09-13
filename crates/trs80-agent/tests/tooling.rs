@@ -1333,3 +1333,44 @@ fn a_balanced_call_with_a_supplied_sp_reports_no_warning() {
         "a bare RET is balanced, whatever SP it ran on: {out}"
     );
 }
+
+/// A wait that expires says so, and one that is satisfied does not.
+///
+/// `settle_idle` returns `Ok(())` on an exhausted budget and `Agent::run` reports a
+/// deadline only in the header, so a caller that cannot read this back has no way to
+/// tell a finished load from one it gave up on. The CLI fails a command on it.
+#[test]
+fn a_run_that_hits_its_ceiling_reports_it() {
+    let mut a = booted();
+
+    let expired = a
+        .dispatch(Request::Trs80Run(Box::new(RunReq {
+            until_text: Some("NEVER ON THIS SCREEN".into()),
+            timeout_ms: Some(50.0),
+            echo: Some("none".into()),
+            ..Default::default()
+        })))
+        .unwrap();
+    assert!(
+        expired.timed_out(),
+        "a needle that never appears should time out: {}",
+        expired.header
+    );
+
+    // READY is already on screen at the prompt, so this matches on the first check.
+    let matched = a
+        .dispatch(Request::Trs80Run(Box::new(RunReq {
+            until_text: Some("READY".into()),
+            timeout_ms: Some(5_000.0),
+            echo: Some("none".into()),
+            ..Default::default()
+        })))
+        .unwrap();
+    assert!(
+        !matched.timed_out(),
+        "a satisfied wait is not a timeout: {}",
+        matched.header
+    );
+
+    a.session.shutdown();
+}

@@ -360,7 +360,27 @@ pub enum Body {
     Empty,
 }
 
+/// The header token that says a run hit its ceiling instead of its condition.
+///
+/// One spelling, written by `Agent::run` and read by [`Response::timed_out`]. They used
+/// to be two string literals in two files, which is the shape a drift bug takes.
+pub(crate) const TIMEOUT_NOTE: &str = "timeout";
+
 impl Response {
+    /// Whether the run this answers hit its ceiling rather than its condition.
+    ///
+    /// Beside `entry()` and for the same reason: the fact is in the header, and an
+    /// in-process caller that wants it should not be reduced to scraping prose. The CLI
+    /// needs it to fail a command whose wait expired, which is the difference between a
+    /// script noticing and a script carrying on with a half-loaded machine.
+    ///
+    /// Not carried in `data`: `trs80_run` publishes no MCP `outputSchema`, and filling
+    /// `data` would make the server emit `structuredContent` for a tool that promises
+    /// none — which `typed_values_come_back_as_structured_content` asserts it does not.
+    pub fn timed_out(&self) -> bool {
+        self.header.split_whitespace().any(|t| t == TIMEOUT_NOTE)
+    }
+
     /// The entry point of whatever was just assembled, if there was one.
     ///
     /// One place that knows how the value is carried, so front-ends do not each invent

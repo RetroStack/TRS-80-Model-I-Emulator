@@ -47,7 +47,9 @@ mod request;
 pub use request::*;
 // `bad` and the small validators are part of the contract, not of the dispatcher,
 // but every handler here reaches for them.
-use request::{bad, check_container, check_deck, check_drive, disk_format_of, parse_reg};
+use request::{
+    bad, check_container, check_deck, check_drive, disk_format_of, parse_reg, TIMEOUT_NOTE,
+};
 
 // ---------------------------------------------------------------------------
 // The agent
@@ -359,9 +361,9 @@ impl Agent {
             // started program: one that is still running is the success case.
             // ...unless `timeout_ms` was the tighter of the two, in which case the run
             // did not finish what it was asked to do and saying nothing reads as success.
-            StopReason::Deadline if cut_short => "timeout".into(),
+            StopReason::Deadline if cut_short => TIMEOUT_NOTE.into(),
             StopReason::Deadline if r.ms.is_some() || start.is_some() => String::new(),
-            StopReason::Deadline => "timeout".into(),
+            StopReason::Deadline => TIMEOUT_NOTE.into(),
             StopReason::Condition(_) => "matched".into(),
             StopReason::Breakpoint(a) => format!("breakpoint={a:04X}"),
             StopReason::Watchpoint(w) => format!("watch={:04X}", w.addr),

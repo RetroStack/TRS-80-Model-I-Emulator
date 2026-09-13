@@ -96,7 +96,7 @@ impl App {
         //
         // Only this branch loads: `media_rescan` assigns `media_pick` directly, so a
         // folder that changes under the window does not put a tape in the machine.
-        if pick != self.media_pick {
+        let (label, media) = if pick != self.media_pick {
             self.media_pick = pick;
             let chosen = {
                 let scan = self.media_items();
@@ -104,13 +104,21 @@ impl App {
                     .get(pick)
                     .map(|i| (i.label.clone(), i.media.clone()))
             };
-            if let Some((label, media)) = chosen {
-                if media.why_not().is_none() {
-                    let (_, start) = self.media_action(&media);
-                    self.accept_file(std::path::PathBuf::from(&label), start);
+            match chosen {
+                Some((label, media)) => {
+                    if media.why_not().is_none() {
+                        let (_, start) = self.media_action(&media);
+                        self.accept_file(std::path::PathBuf::from(&label), start);
+                    }
+                    // The button below describes the selection, and the selection has just
+                    // moved: the pair read above the combo is the one being replaced.
+                    (label, media)
                 }
+                None => (label, media),
             }
-        }
+        } else {
+            (label, media)
+        };
 
         // The action follows the selection, which is what makes one button enough.
         match media.why_not() {

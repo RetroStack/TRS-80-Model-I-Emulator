@@ -68,7 +68,28 @@ container wants. macOS and Windows need no system packages either way.
 ./target/release/trs80 gui --doubler percom --disk0 trsdos27.dsk   # double density
 ./target/release/trs80 run --rom-image roms/system/level1.bin --ram 4k  # Level I BASIC
 ./target/release/trs80 dos fetch ldos && ./target/release/trs80 run --dos ldos
+
+./target/release/trs80 run --tape game.cas \
+  --type 'SYSTEM\nGAME\n' --type '/\n' --timeout-ms 60000 --ms 2000   # load a tape and start it
 ```
+
+**Waiting for something.** `run` types and then prints the screen, which is no use when the
+machine still has work to do: a `SYSTEM` tape is about forty seconds of emulated time, and a
+`--type` that fires the next keystroke into a machine still reading tape loses it. So split the
+typing — one `--type` per thing you want waited out — and say what to wait for:
+
+| | |
+|---|---|
+| `--until idle` | the machine is back at its input loop. What a tape wants |
+| `--until-text READY` | that text is on the screen. Case-sensitive; a stock machine is uppercase |
+| `--until-pc 0x7000` | execution reached that address |
+| `--timeout-ms MS` | the ceiling, default 60000 |
+
+The budget is *emulated* time, not wall clock — `run` is unthrottled, so a minute of tape goes
+by in a fraction of a second, and `--speed` does nothing here. It caps the settle after each
+`--type` as well, which is what lets a tape longer than ten seconds finish at all. A wait that
+expires prints the screen and **fails the command**, so `trs80 run --until … && …` does not
+carry on with a half-loaded machine.
 
 Operating systems, by name rather than by path:
 
@@ -94,7 +115,10 @@ where` prints that path and what it found in each.
 programs and `.asm` source. `trs80 media list` shows what it found and `trs80 media where`
 shows where it looked. Point `--media-dir` at a folder of games and the window offers them
 in a dropdown beside Reset and Power, the browser view gets the same list, and an agent
-reaches them with `trs80_file kind:"media"`. A `.bin` is listed and refused: it carries no
+reaches them with `trs80_file kind:"media"`. Picking one in that dropdown loads it there and
+then: a tape replaces whatever is in the deck, and a disk is written back to the file it came
+from before it comes out. A tape the machine is in the middle of reading is the one swap that
+is refused — rewinding the tape under the ROM's read loop wedges it. A `.bin` is listed and refused: it carries no
 load address, so nothing can load it. `dos fetch` uses whatever downloader
 the machine already has — curl, wget, or PowerShell — so no build of this emulator links
 a TLS stack; without one it prints the URL, the expected size and digest, and the `dos
@@ -144,8 +168,8 @@ port, which is not always something you want to hear, and a headless run should 
 silent. The capture behind it runs regardless, so an agent can ask what was played
 either way.
 
-In the window: **F1–F4** speed, **F5** the RESET button, **F9** the debugger, **F10**
-the control panel. **Esc** is BREAK, **Home** is CLEAR, **Backspace** is the left
+In the window: **F1–F4** speed, **F5** the RESET button, **F8** the media folder, **F9**
+the debugger, **F10** the control panel. **Esc** is BREAK, **Home** is CLEAR, **Backspace** is the left
 arrow.
 
 For Claude Code, `.mcp.json` in this directory already points at the built binary, so

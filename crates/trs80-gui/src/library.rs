@@ -91,8 +91,25 @@ impl App {
                     ui.selectable_value(&mut pick, n, format!("{name}  ·  {tag}"));
                 }
             });
+        // Picking is the action. The button beside it stays, for loading the selection
+        // already showing — choosing the same entry again fires nothing.
+        //
+        // Only this branch loads: `media_rescan` assigns `media_pick` directly, so a
+        // folder that changes under the window does not put a tape in the machine.
         if pick != self.media_pick {
             self.media_pick = pick;
+            let chosen = {
+                let scan = self.media_items();
+                scan.items
+                    .get(pick)
+                    .map(|i| (i.label.clone(), i.media.clone()))
+            };
+            if let Some((label, media)) = chosen {
+                if media.why_not().is_none() {
+                    let (_, start) = self.media_action(&media);
+                    self.accept_file(std::path::PathBuf::from(&label), start);
+                }
+            }
         }
 
         // The action follows the selection, which is what makes one button enough.
@@ -128,14 +145,27 @@ impl App {
             // leaving it sitting in memory is a step nobody wants on its own.
             Media::Program("asm") | Media::Program("cmd") => ("Load and start".into(), true),
             Media::Program(_) => ("Load".into(), false),
-            Media::Tape => (
-                format!("Insert in deck {}", self.free_deck().unwrap_or(0)),
-                false,
-            ),
-            Media::Disk => (
-                format!("Insert in drive {}", self.free_drive().unwrap_or(0)),
-                false,
-            ),
+            // From the same helpers the click uses, not `free_*().unwrap_or(0)`. While a
+            // full deck was refused, the fallback was a placeholder on a button that was
+            // about to fail; now it is the promise the click keeps.
+            Media::Tape => {
+                let deck = self.tape_deck();
+                let verb = match self.free_deck() {
+                    Some(_) => "Insert in",
+                    None => "Swap into",
+                };
+                (format!("{verb} deck {deck}"), false)
+            }
+            Media::Disk => match self.disk_drive() {
+                Some(drive) => {
+                    let verb = match self.free_drive() {
+                        Some(_) => "Insert in",
+                        None => "Swap into",
+                    };
+                    (format!("{verb} drive {drive}"), false)
+                }
+                None => ("Insert".into(), false),
+            },
             _ => ("Load".into(), false),
         }
     }
@@ -153,11 +183,25 @@ impl App {
                     .into()
             }
             Media::Tape => {
-                "the machine still has to load it: type SYSTEM, then the program's name, \
-                 then / — about a minute of tape at 500 baud"
-                    .into()
+                let swap = match self.free_deck() {
+                    Some(_) => "",
+                    None => "replaces the tape in the deck. ",
+                };
+                format!(
+                    "{swap}The machine still has to load it: type SYSTEM, then the \
+                     program's name, then / — about a minute of tape at 500 baud"
+                )
             }
-            Media::Disk => "the ROM only reads a boot sector at power-on, so press F5 after".into(),
+            Media::Disk => {
+                let swap = match (self.disk_drive(), self.free_drive()) {
+                    (Some(_), None) => {
+                        "replaces the disk in the drive, writing back what \
+                                        the machine changed. "
+                    }
+                    _ => "",
+                };
+                format!("{swap}The ROM only reads a boot sector at power-on, so press F5 after")
+            }
             _ => media.describe(),
         }
     }

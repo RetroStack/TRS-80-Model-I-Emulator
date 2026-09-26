@@ -56,8 +56,8 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use trs80_core::{
-    CellRect, ConfigError, Machine, MachineConfig, MachineEvent, Roms, RunOutcome, Snapshot,
-    StopSet, VRAM_LEN,
+    Activity, CellRect, ConfigError, Machine, MachineConfig, MachineEvent, Roms, RunOutcome,
+    Snapshot, StopSet, VRAM_LEN,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -109,6 +109,14 @@ pub struct MachineView {
     pub running_job: bool,
     pub cassette: CassetteView,
     pub disk: DiskView,
+    /// When the CPU last touched each device, for an activity lamp.
+    ///
+    /// Stamps rather than flags, and that is the reason they can travel through this view
+    /// at all. A view is published once per slice — 8 ms of wall clock — while a window
+    /// repaints every 16, so a front-end reading booleans would miss every other edge with
+    /// no way to notice. A cycle count is still true whenever it is read; the reader
+    /// compares it against [`cycles`](Self::cycles) to decide how long a lamp stays lit.
+    pub activity: Activity,
 }
 
 /// What is in each drive, for a front-end that wants to show a head position.

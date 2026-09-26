@@ -311,5 +311,61 @@ pub(crate) fn build_view(m: &Machine, pacer: &Pacer, running_job: bool) -> Machi
         running_job,
         cassette: CassetteView::default(),
         disk: DiskView::default(),
+        // Copied wholesale rather than reduced to booleans here. Deciding *how long* a
+        // lamp stays lit is the front-end's business — it knows its own repaint rate —
+        // and `cycles` above is the other half of every one of these comparisons.
+        activity: m.hw.activity,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trs80_core::{MachineConfig, Roms};
+
+    /// The activity stamps survive the trip from the CPU into the published view.
+    ///
+    /// The seam, not the field: `build_view` is the only constructor of a `MachineView`,
+    /// and a stamp that the core records but nobody copies is a lamp that never lights.
+    /// So this executes a real `OUT (FF),A` rather than assigning `hw.activity` — the path
+    /// under test is CPU → `Hardware::activity` → view, and the middle of it is what the
+    /// core's own tests pin.
+    #[test]
+    fn the_view_carries_what_the_cpu_last_touched() {
+        let mut m = Machine::new(MachineConfig::base_16k(), Roms::embedded()).unwrap();
+        m.reset();
+        let pacer = Pacer::new(Speed::Unthrottled, 0);
+        assert_eq!(
+            build_view(&m, &pacer, false).activity.cassette,
+            None,
+            "a machine that has run nothing reported traffic"
+        );
+
+        // `LD A,MOTOR / OUT (FF),A` — the relay closed, which is a tape moving.
+        for (i, byte) in [0x3E, 0x04, 0xD3, 0xFF].into_iter().enumerate() {
+            m.poke(0x4000 + i as u16, byte);
+        }
+        m.cpu.pc = 0x4000;
+        m.step(); // LD A,MOTOR
+                  // `Machine::step` mirrors the clock into `Hardware` before running the
+                  // instruction, so a stamp names the moment its `OUT` began rather than the moment
+                  // it finished. Read it here rather than write the number down: 7 T-states for an
+                  // `LD A,n` is true but has nothing to do with what this test is about.
+        let at_out = m.cycles();
+        m.step(); // OUT (FF),A
+
+        let v = build_view(&m, &pacer, false);
+        assert_eq!(
+            v.activity.cassette,
+            Some(at_out),
+            "the view did not carry the stamp the OUT left behind"
+        );
+        assert!(v.cycles > at_out, "the OUT should have advanced the clock");
+        // And nothing else was claimed. A view that lit every lamp on any access would
+        // pass the assertion above and be useless.
+        assert_eq!(
+            (v.activity.sound, v.activity.floppy, v.activity.printer),
+            (None, None, None)
+        );
     }
 }

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TRS-80 Model I</string>
+    <string name="open_with">Open in the TRS-80 emulator</string>
+</resources>

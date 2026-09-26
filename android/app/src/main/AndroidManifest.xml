@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!--
+        No permissions at all.
+
+        The emulator reads and writes only inside its own sandbox, and files arrive
+        through the document picker, which hands over a grant for one file rather than
+        access to storage. That is not only a privacy position: a store listing with no
+        permissions is one nobody has to be reassured about, and there is nothing here
+        that a permission would enable.
+    -->
+
+    <!--
+        A Model I is a landscape machine: 64 characters by 16 lines is 4 : 1, and on a
+        phone held upright the picture would be a strip with the keyboard below it. The
+        activity asks for landscape and lets a tablet keep both.
+    -->
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+
+    <application
+        android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Trs80"
+        tools:targetApi="35">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:launchMode="singleTask"
+            android:screenOrientation="userLandscape"
+            android:resizeableActivity="true"
+            android:supportsPictureInPicture="false"
+            android:theme="@style/Theme.Trs80"
+            tools:ignore="DiscouragedApi"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!--
+                Opening a tape, a disk or a program from a file manager. The Model I's
+                formats have no registered MIME types, so these match on the extension
+                through a path pattern, which is the only thing that works for
+                `application/octet-stream` — which is what every file manager reports
+                for all of them.
+            -->
+            <intent-filter android:label="@string/open_with">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:mimeType="*/*" />
+                <data android:host="*" />
+                <data android:pathPattern=".*\\.cas" />
+                <data android:pathPattern=".*\\.CAS" />
+                <data android:pathPattern=".*\\.cpt" />
+                <data android:pathPattern=".*\\.wav" />
+                <data android:pathPattern=".*\\.dsk" />
+                <data android:pathPattern=".*\\.DSK" />
+                <data android:pathPattern=".*\\.jv1" />
+                <data android:pathPattern=".*\\.jv3" />
+                <data android:pathPattern=".*\\.dmk" />
+                <data android:pathPattern=".*\\.cmd" />
+                <data android:pathPattern=".*\\.CMD" />
+                <data android:pathPattern=".*\\.bas" />
+                <data android:pathPattern=".*\\.asm" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

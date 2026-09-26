@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Disks, tapes and snapshots are backed up; the screenshots are not.
+
+    A disk someone has written to is the only thing in here that cannot be recreated —
+    it is their work. Screenshots already go to the gallery, which has its own backup,
+    and including them would mean sending the same pictures twice.
+-->
+<full-backup-content>
+    <include domain="file" path="media/" />
+    <include domain="file" path="saves/" />
+    <exclude domain="file" path="shots/" />
+    <exclude domain="file" path="cache/" />
+</full-backup-content>

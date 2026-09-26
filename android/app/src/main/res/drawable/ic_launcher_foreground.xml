@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The launcher icon: a tube with a cursor on it.
+
+    A vector rather than a set of bitmaps, so one file covers every density and the
+    adaptive icon can be masked to whatever shape a launcher wants without resampling.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- The bezel. Inset well inside the 108 unit square: an adaptive icon's outer
+         18 units are cropped by every mask, and a bezel that reached them would be cut
+         off on a round launcher. -->
+    <path
+        android:pathData="M30,36 L78,36 A4,4 0 0 1 82,40 L82,68 A4,4 0 0 1 78,72 L30,72 A4,4 0 0 1 26,68 L26,40 A4,4 0 0 1 30,36 Z"
+        android:strokeColor="#E8ECE4"
+        android:strokeWidth="3"
+        android:fillColor="#000000" />
+
+    <!-- The cursor: the Level II block, which does not blink. -->
+    <path
+        android:pathData="M34,46 L42,46 L42,58 L34,58 Z"
+        android:fillColor="#E8ECE4" />
+
+    <!-- The stand. -->
+    <path
+        android:pathData="M46,72 L62,72 L64,80 L44,80 Z"
+        android:fillColor="#E8ECE4" />
+</vector>

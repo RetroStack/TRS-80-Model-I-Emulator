@@ -1,0 +1,195 @@
+# TRS-80 Model I — iPhone and iPad
+
+A TRS-80 Model I on an iPad or an iPhone: the real Level II ROM on a cycle-accurate Z80,
+the same emulator core the desktop build uses, with a touch front end.
+
+Nothing is reimplemented. The Z80, the video board, the FD1771, the cassette port and the
+Expansion Interface are the emulator's own crates, unchanged; what is here is a C ABI and
+a SwiftUI app.
+
+---
+
+## What works
+
+| | |
+|---|---|
+| Machine | 4K / 16K / 32K / 48K, with or without an Expansion Interface |
+| Cards | Real-time clock, floppy controller, printer port, RS-232, lowercase modification |
+| Display | 64 × 16 with the machine's own dot shape, 32-column wide mode, green-screen and scanline options |
+| Keyboard | The Model I's own layout, drawn — including `@`, `BREAK`, `CLEAR` and the arrows |
+| Storage | Tapes (`.cas`, `.cpt`, `.wav`) and disks (`.dsk`, `.jv1`, `.jv3`, `.dmk`), written back |
+| Programs | `.cmd` unpacked, `.bas` tokenised and `.asm` assembled straight into memory |
+| Sound | The cassette-port DAC, which is what every Model I game with sound uses |
+| State | Quick save and restore |
+| Debugger | Registers, disassembly and a memory window, live while the machine runs |
+
+Files open from the Files app and from other apps' share sheets, and the app's own library
+is visible in Files — so a disk written inside the emulator can be got back out.
+
+## What it asks of the device
+
+**No permissions, and no network access.** Files arrive through the document picker, which
+grants one file rather than access to storage, and everything is kept in the app's own
+container. There is nothing here a permission would enable, and nothing to disclose in App
+Privacy: no tracking, no analytics, no identifiers, no data leaves the device.
+
+iOS and iPadOS 17 or later.
+
+---
+
+## Building
+
+### Once
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+```
+
+Xcode 16 or later. Nothing else: no CocoaPods, no Swift Package dependencies, no
+XCFramework to fetch.
+
+### Then
+
+Open `TRS80.xcodeproj` and run, or:
+
+```sh
+xcodebuild -scheme TRS80 -destination 'generic/platform=iOS' build
+```
+
+A build phase runs `rust/build-rust.sh`, which builds the emulator for whichever platform
+and architecture Xcode is currently building — one target, not four, so an incremental
+build does not rebuild the world because a Swift file changed. The result is a static
+library the app links.
+
+If that phase fails with "cargo is not on the PATH", that is the usual one: Xcode does not
+read a login shell's profile, so `~/.cargo/bin` is missing from a build phase. The script
+looks in the obvious places first and says so plainly when it cannot find it.
+
+### Testing
+
+```sh
+cd rust && cargo test                                   # the emulator bridge
+xcodebuild -scheme TRS80 -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M4)' test
+```
+
+`cargo test` needs no simulator and covers everything that decides what the app *does*,
+because that is all in Rust: the sandbox rule, the frame cache, the lamp logic, the
+keyboard layout, the audio ring, and the ABI's behaviour on a freed handle. The Xcode tests
+cover the boundary between the two languages, which nothing else checks — see below.
+
+Run the Xcode tests on the **simulator**. The contract tests read `ffi.rs` and `trs80.h`
+from the build machine's filesystem, which the simulator shares and a device does not.
+
+---
+
+## How it is put together
+
+```
+ios/
+  rust/          A Rust static library: the emulator, plus a C ABI
+    src/emu.rs       every decision about what a control means
+    src/frame.rs     video RAM to RGBA: phosphor, scanlines
+    src/lamps.rs     the seven status lamps: presence, and activity
+    src/keys.rs      the Model I keyboard, as data
+    src/audio.rs     a lock-free ring to the audio device
+    src/ffi.rs       type conversion, and nothing else
+    include/trs80.h  the boundary, hand-written and pinned by a test
+  TRS80/         The SwiftUI app
+  TRS80Tests/    The contract tests
+```
+
+### The split, and why it is where it is
+
+Everything that decides behaviour is in Rust, in `emu.rs`; everything in `ffi.rs` is type
+conversion. That is not tidiness, it is what makes the port testable. `cargo test` runs on
+a development machine with no simulator; what is left to go wrong is the conversion, which
+a compiler checks.
+
+### The seam nothing else checks
+
+A C ABI has no type checking across it. The header is hand-written, and a header that
+disagrees with the library it describes is **not a compile error** — it is a wrong call at
+run time, which on a C ABI is a crash with no useful stack. A renumbered constant is worse
+still: `trs80_file` would quietly eject a disk where it was asked to insert a tape, with no
+error anywhere.
+
+`NativeContractTests` reads `ffi.rs` and `trs80.h` and compares them: every exported
+function is declared, every declared function exists, the operation and readout numbers
+match, and the lamps are in the same order as in `lamps.rs`. `LibraryTests` then asks the
+real library about itself — the frame size, the lamp count, the keyboard — so the ABI is
+exercised rather than described.
+
+### Memory, in one place
+
+Every string the library returns is a Rust allocation that Swift cannot free: different
+allocators, and `free()` on one of ours is undefined behaviour that usually appears to
+work, which is the worst way for it to be wrong. `Native.takingString` frees it, and
+nothing else calls a string-returning function directly.
+
+### Things that are decided in Rust on purpose
+
+* **The keyboard layout.** In `keys.rs`, so the drawn keyboard cannot invent a key the
+  matrix does not have. The app decides how a cap looks; it does not decide what is on it.
+* **The lamps.** Which lamp is lit, and whether it is flashing.
+* **The machine's configuration.** It crosses as the core's own serde JSON, so a field
+  added to `MachineConfig` appears in the settings sheet with nothing to keep in step.
+
+---
+
+## Decisions worth knowing about
+
+**A dot is half as wide as it is tall.** The machine draws 384 active dots inside a
+112-character line and 192 scanlines inside a 264-line frame, so the lit area is about 57%
+of the width and 73% of the height of a 4 : 3 tube. Square pixels stretch everything
+horizontally — which is what most screenshots of this machine on the internet do, and why
+the letters look wrong in them.
+
+**Scanlines are half a dot tall,** so the texture is twice as tall as the machine's screen
+and the lower half of each dot is dimmed. At one row per dot the dimming could only darken
+whole rows, which at four screen pixels per dot is a four-pixel bar under every four-pixel
+dot: half the picture, in stripes.
+
+**Activity is amber, not yellow.** A drive light is yellow, and pure yellow measures
+1.01 : 1 against a light background — invisible. The row is held to the 3 : 1 floor for a
+graphic carrying meaning with no words beside it.
+
+**Audio is `.ambient` and mixes with others.** An emulator is not a media player: it must
+respect the silent switch, must not stop what someone is already listening to, and has no
+business in the lock screen's transport controls. A BASIC program beeping is exactly the
+sound that category exists for.
+
+**The render block takes no lock.** It runs on a thread the scheduler has promised the CPU
+to, and a lock there is a priority inversion whose symptom is a dropout. The ring behind it
+is lock-free for that reason, and `trs80_pull_audio` is the one entry point deliberately
+*not* wrapped in a panic guard — recording an error would take a mutex.
+
+**The machine pauses when the app leaves the screen,** and the disks are written back at
+the same moment. iOS suspends a backgrounded app within seconds and terminates one that
+keeps a core busy, and an unflushed disk is the one kind of data loss this emulator can
+cause. Doing it at `deinit` would be too late: that is not guaranteed to run.
+
+**Files are copied into the container rather than opened where they lie.** A
+security-scoped URL is not guaranteed past the launch that produced it, and a disk that
+could not be written back after a restart would lose whatever was saved to it.
+
+**Applying a machine change is a power cycle,** and the sheet says so. A Model I sizes its
+memory once, at power-on.
+
+**A saved machine that this build refuses is dropped, not fatal.** If a preset is renamed
+or a configuration comes from a newer version, the app says why and clears it, so the next
+launch is a working 16K machine rather than the same failure for ever.
+
+---
+
+## Releasing
+
+1. Set a development team in the target's Signing & Capabilities.
+2. `xcodebuild -scheme TRS80 -archivePath build/TRS80.xcarchive archive`, then export and
+   upload from Xcode's Organizer.
+3. App Privacy: nothing is collected. No tracking, no analytics, no identifiers, no network
+   access at all.
+4. `ITSAppUsesNonExemptEncryption` is already `false` in `Info.plist`, so no export
+   compliance questionnaire appears on every upload.
+
+The emulator ships Radio Shack's Level II ROM, which is what makes it a Model I rather than
+a machine that looks like one. Check the licence terms that apply to you before publishing.

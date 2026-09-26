@@ -1,0 +1,266 @@
+import Testing
+import Foundation
+@testable import TRS80
+import TRS80Core
+
+/// The boundary between Swift and Rust, checked against the Rust source rather than
+/// against a copy of it.
+///
+/// Every number and every name exists twice — once in Swift, once in `rust/src/ffi.rs` —
+/// and nothing in either toolchain checks that the two agree. A wrong *name* is at least a
+/// link error. A **renumbered constant is worse**: `trs80_file` would quietly eject a disk
+/// where it was asked to insert a tape, with no error anywhere, and nothing about the app
+/// would look wrong until somebody lost a disk.
+///
+/// A copy of the numbers inside a test would only check that the copy matched itself. So
+/// these read the file.
+///
+/// **Run them on the simulator, not on a device.** They open the Rust sources at the path
+/// `#filePath` records, which is the build machine's — reachable from the simulator, which
+/// shares that filesystem, and not from a phone. `LampTests` and `LibraryTests` below run
+/// anywhere; only the ones that read sources have this constraint, and a device run of them
+/// fails by not finding the file rather than by claiming the contract is broken.
+struct NativeContractTests {
+
+    /// The repository's `ios/rust` directory, found from this file's own path.
+    ///
+    /// `#filePath` rather than a bundle resource: the Rust source is not shipped in the
+    /// test bundle, and copying it there to test it would be testing the copy.
+    static let rustDirectory: URL = {
+        URL(fileURLWithPath: #filePath)      // .../ios/TRS80Tests/NativeContractTests.swift
+            .deletingLastPathComponent()      // .../ios/TRS80Tests
+            .deletingLastPathComponent()      // .../ios
+            .appendingPathComponent("rust")
+    }()
+
+    static func source(_ name: String) throws -> String {
+        let url = rustDirectory.appendingPathComponent(name)
+        return try String(contentsOf: url, encoding: .utf8)
+    }
+
+    /// `pub const NAME: c_int = 7;`
+    static func constant(_ name: String, in source: String) throws -> Int {
+        let pattern = "const\\s+\(name)\\s*:\\s*c_int\\s*=\\s*(\\d+)\\s*;"
+        let regex = try Regex(pattern)
+        guard let match = try regex.firstMatch(in: source),
+              let range = match[1].range,
+              let value = Int(source[range])
+        else {
+            Issue.record("\(name) is not declared in ffi.rs")
+            return -1
+        }
+        return value
+    }
+
+    @Test("File operations have the same numbers on both sides")
+    func fileOperations() throws {
+        let ffi = try Self.source("src/ffi.rs")
+        let pairs: [(String, Native.Op)] = [
+            ("OP_INSERT_DISK", .insertDisk),
+            ("OP_EJECT_DISK", .ejectDisk),
+            ("OP_FLUSH_DISKS", .flushDisks),
+            ("OP_INSERT_TAPE", .insertTape),
+            ("OP_EJECT_TAPE", .ejectTape),
+            ("OP_RECORD", .record),
+            ("OP_STOP_RECORDING", .stopRecording),
+            ("OP_SAVE_TAPE", .saveTape),
+            ("OP_SAVE_STATE", .saveState),
+            ("OP_LOAD_STATE", .loadState),
+        ]
+        for (name, op) in pairs {
+            #expect(try Self.constant(name, in: ffi) == Int(op.rawValue), "\(name)")
+        }
+    }
+
+    @Test("Text readouts have the same numbers on both sides")
+    func textReadouts() throws {
+        let ffi = try Self.source("src/ffi.rs")
+        let pairs: [(String, Native.Text)] = [
+            ("TEXT_DETAILS", .details),
+            ("TEXT_CONFIG", .config),
+            ("TEXT_SCREEN", .screen),
+            ("TEXT_REGISTERS", .registers),
+            ("TEXT_DISASM", .disassembly),
+            ("TEXT_PRESETS", .presets),
+            ("TEXT_KEYBOARD", .keyboard),
+        ]
+        for (name, text) in pairs {
+            #expect(try Self.constant(name, in: ffi) == Int(text.rawValue), "\(name)")
+        }
+    }
+
+    /// The header declares everything the library exports, and nothing it does not.
+    ///
+    /// A header that disagrees with the library it describes is not a compile error — it is
+    /// a wrong call at run time, and on a C ABI that is a crash with no useful stack.
+    @Test("The header and the library declare the same functions")
+    func headerMatchesLibrary() throws {
+        let ffi = try Self.source("src/ffi.rs")
+        let header = try Self.source("include/trs80.h")
+
+        let exported = try Regex(#"pub (?:unsafe )?extern "C" fn (trs80_\w+)"#)
+            .matchesAsStrings(in: ffi, group: 1)
+        #expect(exported.count > 25, "no exported functions were found to check")
+
+        let missing = exported.filter { !header.contains($0) }
+        #expect(missing.isEmpty, "not declared in trs80.h: \(missing)")
+
+        // And the other way: a header entry with nothing behind it links, because the
+        // symbol is resolved lazily, and then crashes on the call.
+        let declared = try Regex(#"\b(trs80_\w+)\s*\("#)
+            .matchesAsStrings(in: header, group: 1)
+        let orphans = Set(declared).subtracting(exported)
+        #expect(orphans.isEmpty, "declared in trs80.h with nothing behind it: \(orphans)")
+    }
+
+    /// The lamps are in the same order on both sides.
+    ///
+    /// The row is unpacked by position, so a lamp inserted in the middle on one side only
+    /// shifts every lamp after it — and each then shows a plausible state belonging to its
+    /// neighbour, which is the kind of wrongness nobody notices in a screenshot.
+    @Test("The lamps are in the same order on both sides")
+    func lampOrder() throws {
+        let lamps = try Self.source("src/lamps.rs")
+        guard let body = try Regex(#"pub enum Which \{([\s\S]*?)\n\}"#)
+            .firstMatch(in: lamps)?[1].range.map({ String(lamps[$0]) })
+        else {
+            Issue.record("the lamp enum could not be found")
+            return
+        }
+        let order = try Regex(#"(?m)^\s*(\w+)\s*(?:=\s*\d+)?\s*,"#)
+            .matchesAsStrings(in: body, group: 1)
+            .map { $0.lowercased() }
+
+        #expect(order == Lamp.allCases.map { "\($0)".lowercased() })
+    }
+}
+
+/// The parts of the app that need no machine.
+struct LampTests {
+
+    /// Level in the low two bits, flashing in bit 2 — the two channels do not mix.
+    @Test("Unpacking keeps presence and activity apart")
+    func unpacking() {
+        let packed: [UInt8] = [
+            UInt8(Lamp.Level.attention.rawValue) | 0b100,  // floppy: dirty *and* busy
+            UInt8(Lamp.Level.idle.rawValue),
+            UInt8(Lamp.Level.absent.rawValue),
+            UInt8(Lamp.Level.absent.rawValue),
+            UInt8(Lamp.Level.idle.rawValue) | 0b100,       // the clock, mid-blink
+            UInt8(Lamp.Level.absent.rawValue),
+            UInt8(Lamp.Level.live.rawValue),
+        ]
+        let row = Lamp.unpack(packed)
+
+        #expect(row[Lamp.floppy.rawValue].level == .attention)
+        #expect(row[Lamp.floppy.rawValue].flashing, "a busy disk must still say it is unsaved")
+        #expect(row[Lamp.clock.rawValue].level == .idle)
+        #expect(row[Lamp.clock.rawValue].flashing)
+        #expect(row[Lamp.sound.rawValue].level == .live)
+        #expect(!row[Lamp.sound.rawValue].flashing)
+    }
+
+    /// A short or empty reply still produces a full row.
+    ///
+    /// The emulator answers with nothing once it has been freed, and the status bar is laid
+    /// out one more time after that — on every ordinary exit. Throwing there would turn
+    /// every quit into a crash report.
+    @Test("A missing reply still produces a full row")
+    func missingReply() {
+        #expect(Lamp.unpack([]).count == Lamp.allCases.count)
+        #expect(Lamp.unpack([0, 0]).count == Lamp.allCases.count)
+        #expect(Lamp.unpack([]).allSatisfy { !$0.flashing })
+    }
+
+    /// A lamp opens the part of the settings that can change it.
+    @Test("Tapping a lamp lands somewhere that can change it")
+    func sections() {
+        #expect(Lamp.floppy.section == .storage)
+        #expect(Lamp.cassette.section == .storage)
+        #expect(Lamp.sound.section == .storage)
+        #expect(Lamp.rs232.section == .machine)
+        #expect(Lamp.lowercase.section == .machine)
+    }
+}
+
+/// What the library says about itself, asked of the real library.
+///
+/// These link against the Rust static library, so they check the ABI rather than a
+/// description of it — a wrong calling convention or a changed return type shows up here
+/// and nowhere else.
+struct LibraryTests {
+
+    /// The picture's size is agreed on to the byte.
+    ///
+    /// The app allocates one buffer at startup and reuses it for the life of the process,
+    /// so a disagreement is a refused frame and a black screen rather than a resize.
+    @Test("The frame buffer is the size the library will write")
+    func frameSize() {
+        #expect(Native.frameWidth == 64 * 6)
+        // Twice the machine's 192 dot rows: a scanline is half a dot tall.
+        #expect(Native.frameHeight == 16 * 12 * 2)
+        #expect(Native.frameBytes == Native.frameWidth * Native.frameHeight * 4)
+    }
+
+    @Test("There are seven lamps")
+    func lampCount() {
+        #expect(Native.lampCount == Lamp.allCases.count)
+    }
+
+    /// The presets and the keyboard answer with no machine at all.
+    ///
+    /// Which is what lets a first-run screen offer a choice before one has been started.
+    @Test("The build describes itself without a machine")
+    func staticReadouts() {
+        let presets = Native.presets()
+        #expect(presets.count >= 4, "this build knows no machines")
+        #expect(presets.allSatisfy { !$0.describes.isEmpty })
+
+        let rows = Native.keyboard()
+        #expect(rows.count == 5, "the Model I keyboard has five rows")
+        let codes = rows.flatMap { $0 }.map(\.code)
+        #expect(Set(codes).count == codes.count, "a key appears on two caps")
+        // `@` is the one a hand-made layout always leaves out, and without it a BASIC
+        // program cannot be typed at all.
+        #expect(codes.contains(0), "the @ key is missing from the drawn keyboard")
+        // And `BREAK`, without which a runaway program cannot be stopped.
+        #expect(codes.contains(50), "the BREAK key is missing from the drawn keyboard")
+    }
+
+    /// A freed machine answers rather than crashing.
+    ///
+    /// A view's teardown and an object's `deinit` both run, in an order nobody chooses, and
+    /// a frame already in flight can reach the library after the free.
+    @Test("A null machine is answered, not dereferenced")
+    func nullHandle() {
+        var pixels = [UInt8](repeating: 0, count: Native.frameBytes)
+        let drew = pixels.withUnsafeMutableBufferPointer {
+            trs80_frame(nil, $0.baseAddress, $0.count)
+        }
+        #expect(!drew)
+
+        var audio = [Float](repeating: 0.75, count: 32)
+        let got = audio.withUnsafeMutableBufferPointer {
+            trs80_pull_audio(nil, $0.baseAddress, $0.count)
+        }
+        #expect(got == 0)
+        // Silence, not whatever was in the buffer: a caller handed back a stale buffer
+        // would play the last thing the game produced, on a loop, at full volume — which
+        // is exactly when the app is being torn down.
+        #expect(audio.allSatisfy { $0 == 0 })
+
+        // And the ones that return nothing simply return.
+        trs80_key(nil, 0, true)
+        trs80_reset(nil, false)
+        trs80_free(nil)
+    }
+}
+
+private extension Regex where Output == AnyRegexOutput {
+    /// Every match's capture group `group`, as strings.
+    func matchesAsStrings(in text: String, group: Int) throws -> [String] {
+        text.matches(of: self).compactMap { match in
+            match[group].range.map { String(text[$0]) }
+        }
+    }
+}

@@ -18,7 +18,12 @@ trs80-audio = { workspace = true, optional = true }
 # Pinned to the 0.32 series: 0.35 removed the docked SidePanel/TopBottomPanel
 # containers and reshaped the App trait, and the control panel and status bar here
 # are built on them.
-eframe = { version = "=0.32.3", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+eframe = { version = "=0.32.3", default-features = false, features = [
+    "default_fonts",
+    "glow",
+    "wayland",
+    "x11",
+] }
 egui = "=0.32.3"
 # Native file dialogs. `xdg-portal` rather than the default set: on Linux it talks to
 # the desktop portal over DBus instead of linking GTK, so this adds no pkg-config native
@@ -36,3 +41,14 @@ audio = ["dep:trs80-audio"]
 # test needs two real images to swap between.
 [dev-dependencies]
 trs80-disk = { workspace = true }
+# Renders the setup window's tabs in a test and reports what each one holds. Without its
+# `wgpu` feature it needs no GPU — it reads the accessibility tree instead of comparing
+# pictures, which is what lets the tab test run on a headless runner.
+egui_kittest = { version = "=0.32.3", default-features = false }
+# `accesskit` is one of eframe's own defaults, off here because this crate takes none of
+# them. `egui_kittest` turns on `egui/accesskit`, and `egui-winit` then fails to compile
+# unless its matching feature is on too — so it is named here, in `dev-dependencies`,
+# where resolver 2 keeps it out of the shipped binary. The window itself is built exactly
+# as before; turning it on there would buy screen-reader support at the cost of the
+# AccessKit platform adapters, which is a decision of its own and not this test's to make.
+eframe = { version = "=0.32.3", default-features = false, features = ["accesskit"] }

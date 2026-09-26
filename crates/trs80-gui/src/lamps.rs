@@ -21,22 +21,34 @@
 //! another renders at the wrong scale — and did not render at all on the machine this was
 //! written for.
 //!
-//! ## Presence, not activity
+//! ## Presence in the level, activity in the flash
 //!
-//! A lamp's level is driven by what is *in* the machine, never by the motor lines. The
-//! floppy one-shot and the cassette relay toggle many times a second, so a lamp wired to
-//! them would strobe — and a blinking icon that means "a disk is being read" is worse
-//! than a steady one that means "there is a disk". The motor, the density and the side
-//! are live in the tooltip instead, where they can change as fast as they like.
+//! A lamp's **level** is driven by what is *in* the machine, never by the motor lines. The
+//! floppy one-shot and the cassette relay toggle many times a second, so a level wired to
+//! them would strobe — and an icon whose brightness meant "a disk is being read" would
+//! lose the thing it is actually there to say, which is "there is a disk". The motor, the
+//! density and the side are live in the tooltip, where they can change as fast as they
+//! like.
 //!
-//! That is also why nothing here needs a clock: with presence driving the level there is
-//! no flicker to damp, and the whole module stays a function of its arguments.
+//! Activity is a **second channel**: the same icon, painted amber, while the CPU has
+//! touched that device in the last tenth of a second. That leaves [`Level`] with the four
+//! variants it had — a flash is not a fifth brightness — so "what is in the machine" and
+//! "what the machine is doing" cannot crowd each other out. Read
+//! [`lit`] for both at once; [`level`] still answers the first on its own.
+//!
+//! The clock is the one lamp whose flash is not driven by the CPU at all: nothing
+//! *accesses* a 40 Hz crystal. It blinks on its own every hundredth tick, which is what
+//! makes a fitted clock visibly different from a fitted card that is doing nothing.
+//!
+//! This is why the module now takes a clock — [`Live`], three scalars — where before it
+//! was a function of the machine's shape alone. It is still pure, and still needs no
+//! `MachineView`: `Live::default()` is a stopped machine that has touched nothing.
 
 use crate::icons::Icon;
 use crate::settings::model::Printer;
 use crate::settings::setup::Tab;
 use eframe::egui::{Color32, Visuals};
-use trs80_core::MachineConfig;
+use trs80_core::{Activity, MachineConfig, CYCLES_PER_RTC_TICK};
 use trs80_host::{CassetteView, DiskView};
 
 /// The green-screen phosphor, reused as "this is live" on a dark theme.
@@ -70,6 +82,53 @@ pub enum Level {
     Live,
     /// Something to look twice at: a disk written and not saved, an armed recording.
     Attention,
+}
+
+/// How long a flash lasts, in **emulated** T-states: four clock ticks, about 100 ms.
+///
+/// Emulated, not wall clock, and that is a deliberate limitation rather than an oversight.
+/// At Max speed a single isolated byte is lit for well under a millisecond of real time and
+/// can be missed. A sustained transfer reads correctly anyway, because every access
+/// re-stamps and the lamp simply stays lit — which is the case that matters, and is what a
+/// real drive light does. A wall-clock hold was the alternative and was turned down for the
+/// clock lamp, so the row keeps one rule.
+///
+/// Shared with the clock's blink so every flash in the row is the same length: a row where
+/// one lamp winked faster than the others would read as two different kinds of signal.
+pub const FLASH_CYCLES: u64 = CYCLES_PER_RTC_TICK * 4;
+
+/// How often the clock lamp blinks: every hundredth tick, which is two and a half seconds.
+///
+/// Strictly every hundredth, counted off the machine's own clock rather than off a phase
+/// this module keeps — so it is a function of `now` and nothing else, and two windows
+/// looking at the same machine blink together.
+const CLOCK_EVERY: u64 = 100;
+
+/// What a lamp is doing right now.
+///
+/// Two independent channels, which is the whole point: `level` is what the machine *has*
+/// and `flashing` is what it is *doing*. A dirty disk being written is `Attention` and
+/// flashing at the same time, and neither fact has to give way to the other.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Lit {
+    pub level: Level,
+    /// Painted amber over the level's colour. See [`flash`].
+    pub flashing: bool,
+}
+
+/// The moving half of a lamp: the machine's clock, what it last touched, and whether it is
+/// running at all.
+///
+/// Grouped rather than passed as three more positional arguments, for the reason the module
+/// doc gives about the narrow ones it already takes: `Live::default()` is a stopped machine
+/// that has touched nothing, so a test can ask about a flash without building a machine to
+/// ask it of.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Live {
+    /// The machine's cycle count — [`trs80_host::MachineView::cycles`].
+    pub now: u64,
+    pub activity: Activity,
+    pub paused: bool,
 }
 
 /// The box one lamp is drawn in.
@@ -235,6 +294,60 @@ pub fn level(which: Which, cfg: &MachineConfig, disk: &DiskView, cas: &CassetteV
     }
 }
 
+/// Everything about how a lamp is drawn: its level, and whether it is flashing.
+///
+/// The entry point the window uses. [`level`] is still public and still answers the
+/// presence question on its own — most of this module's tests ask only that — but a caller
+/// painting a lamp wants both, and wants the three gates below applied in one place rather
+/// than remembered at each call site.
+pub fn lit(
+    which: Which,
+    cfg: &MachineConfig,
+    disk: &DiskView,
+    cas: &CassetteView,
+    live: Live,
+) -> Lit {
+    let level = level(which, cfg, disk, cas);
+    Lit {
+        level,
+        // Hardware that is not fitted cannot be busy. The stamp for an absent card should
+        // never be set in the first place — the core gates each one on the card being there
+        // — but a lamp is the wrong place to find that out, and a dimmed icon flashing
+        // amber would be a plain contradiction.
+        //
+        // A paused machine flashes nothing either, for the same reason it shows no other
+        // motion: its clock is stopped, so `now` never advances and whatever was lit at the
+        // moment of the pause would either stay lit for ever or freeze mid-flash.
+        flashing: level != Level::Absent && !live.paused && flashing(which, live),
+    }
+}
+
+/// Whether this lamp's hardware has been touched recently enough to still be lit.
+fn flashing(which: Which, live: Live) -> bool {
+    let a = &live.activity;
+    let stamp = match which {
+        Which::Floppy => a.floppy,
+        Which::Cassette => a.cassette,
+        Which::Printer => a.printer,
+        Which::Rs232 => a.rs232,
+        Which::Sound => a.sound,
+        // Solder. There is no port, no latch and nothing to access — the modification
+        // changes how the video board decodes a bit it already had.
+        Which::Lowercase => None,
+        // Not an access at all: nothing *touches* a 40 Hz crystal, and the read of `37E0`
+        // that acknowledges its interrupt is deliberately not stamped, because a handler
+        // does that forty times a second and it would say nothing. So this lamp blinks on
+        // its own — off the machine's clock, so it stops when the machine does, and every
+        // hundredth tick so it reads as a heartbeat rather than as a flicker.
+        Which::Clock => return live.now % (CYCLES_PER_RTC_TICK * CLOCK_EVERY) < FLASH_CYCLES,
+    };
+    // `saturating_sub`, because a stamp is not guaranteed to be in the past: the view
+    // carries `cycles` and `activity` from the same publish, but a snapshot restore rewinds
+    // the clock, and a stamp from the abandoned timeline would otherwise wrap to something
+    // near `u64::MAX` and hold the lamp lit for the rest of the session.
+    stamp.is_some_and(|at| live.now.saturating_sub(at) < FLASH_CYCLES)
+}
+
 /// The whole tooltip, several lines.
 ///
 /// Built on demand inside the hover closure, never per frame: the status bar redraws
@@ -329,9 +442,14 @@ pub fn tip(which: Which, cfg: &MachineConfig, disk: &DiskView, cas: &CassetteVie
         }
         Which::Printer => {
             lines.push(Printer::describe(Printer::of(cfg)).into());
+            // This used to say "not whether anything has been printed", which the flash
+            // makes false. The half that is still true is the half worth keeping: bytes
+            // leave as `MachineEvent::PrinterByte` into a ring this window never drains, so
+            // there is no count and a lit lamp must not be read as one.
             lines.push(
-                "this says what is fitted, not whether anything has been printed — \
-                 the machine keeps no count"
+                "the level says what is fitted; the flash says the port was just used — \
+                 there is no count of what was printed, and the ready poll flashes too, so \
+                 a port with nothing listening flashes for as long as LPRINT waits"
                     .into(),
             );
         }
@@ -444,6 +562,27 @@ pub fn color(level: Level, v: &Visuals) -> Color32 {
                 Color32::from_rgb(0x7A, 0x12, 0x00)
             }
         }
+    }
+}
+
+/// The colour a flashing lamp burns, over the top of whatever its level would have been.
+///
+/// Amber, and the exact shade is forced rather than chosen. A drive light is yellow, so
+/// yellow is what was asked for — and pure yellow measures **1.01:1** against the light
+/// panel, which is invisible. `lamp_colours_are_far_enough_apart_to_read` holds this row to
+/// a 3:1 floor, the same floor every other lamp in it clears, and these are the darkest
+/// amber on the light theme and the brightest on the dark one that do: `#9E7400` at 3.99:1
+/// and `#FFC83C` at 11.14:1. `#FFD700` (gold, 1.32:1) and `#E6A800` (1.98:1) were both
+/// tried on the light panel and both fail it.
+///
+/// It replaces the level's colour rather than blending with it. A flash has to be legible
+/// on top of all four levels, and a blend against `Absent` — which is 0.3 alpha — would
+/// land somewhere different every time.
+pub fn flash(v: &Visuals) -> Color32 {
+    if v.dark_mode {
+        Color32::from_rgb(0xFF, 0xC8, 0x3C)
+    } else {
+        Color32::from_rgb(0x9E, 0x74, 0x00)
     }
 }
 
@@ -622,14 +761,19 @@ mod tests {
         );
     }
 
-    /// The three printer states are distinguishable, and none of them claims traffic.
+    /// The three printer states are distinguishable, and none of them claims a *count*.
     ///
     /// `Capturing` is a wiring question — the card is set to collect bytes — not a report
-    /// that any have arrived. Printed bytes leave as events into a ring this window never
-    /// drains, so a count does not exist, and the tooltip has to say so rather than let
-    /// a lit lamp imply one.
+    /// that any have arrived, and that is what the level says. The flash says the port was
+    /// touched, which is a different claim and an honest one. What still does not exist is
+    /// a count: printed bytes leave as events into a ring this window never drains, so the
+    /// tooltip has to rule one out rather than let a lit lamp imply it.
+    ///
+    /// This test asserted the tooltip said "not whether anything has been printed", which
+    /// the flash made false. It keeps its three level assertions and its point, and gains
+    /// the two flash cases that matter.
     #[test]
-    fn the_printer_lamp_says_what_is_fitted_and_never_claims_traffic() {
+    fn the_printer_lamp_says_what_is_fitted_and_never_claims_a_count() {
         let (d, c) = (DiskView::default(), CassetteView::default());
         let off = bare();
         let fitted = MachineConfig {
@@ -648,10 +792,26 @@ mod tests {
         assert_eq!(lvl(Which::Printer, &capturing, &d, &c), Level::Live);
         for cfg in [&off, &fitted, &capturing] {
             assert!(
-                tip(Which::Printer, cfg, &d, &c).contains("not whether anything has been printed"),
+                tip(Which::Printer, cfg, &d, &c).contains("no count of what was printed"),
                 "the printer tooltip must not imply a byte count"
             );
         }
+
+        // A strobe flashes a fitted port and not an absent one, whatever the stamp says.
+        let busy = Live {
+            now: 1_000,
+            activity: Activity {
+                printer: Some(1_000),
+                ..Activity::default()
+            },
+            paused: false,
+        };
+        assert!(lit(Which::Printer, &fitted, &d, &c, busy).flashing);
+        assert!(lit(Which::Printer, &capturing, &d, &c, busy).flashing);
+        assert!(
+            !lit(Which::Printer, &off, &d, &c, busy).flashing,
+            "a machine with no printer port flashed one"
+        );
     }
 
     /// A drive that is not on the cable is absent, not empty.
@@ -767,6 +927,315 @@ mod tests {
         assert_eq!(lvl(Which::Cassette, &cfg, &d, &c), quiet);
     }
 
+    /// A stamp holds the lamp lit while the transfer runs, and lets it go afterwards.
+    ///
+    /// The requirement behind "polling counts": a real drive light stays on for a whole
+    /// load rather than blinking at whatever rate the driver polls. Because every access
+    /// re-stamps, that falls out of a window measured from the *last* access — so this walks
+    /// three window lengths, re-stamping in the middle of the second, and checks the lamp
+    /// never goes dark until the accesses stop.
+    #[test]
+    fn a_transfer_holds_the_lamp_lit() {
+        let cfg = disked();
+        let d = DiskView {
+            fitted: true,
+            ..DiskView::default()
+        };
+        let c = CassetteView::default();
+        let at = |now: u64, stamp: u64| {
+            lit(
+                Which::Floppy,
+                &cfg,
+                &d,
+                &c,
+                Live {
+                    now,
+                    activity: Activity {
+                        floppy: Some(stamp),
+                        ..Activity::default()
+                    },
+                    paused: false,
+                },
+            )
+            .flashing
+        };
+
+        // One access, and the window closing behind it.
+        assert!(at(0, 0), "the access itself");
+        assert!(at(FLASH_CYCLES - 1, 0), "still inside the window");
+        assert!(!at(FLASH_CYCLES, 0), "the window should have closed");
+        assert!(!at(FLASH_CYCLES * 3, 0), "and stayed closed");
+
+        // A transfer: an access in each window keeps it lit across all three.
+        for step in 0..3 {
+            let stamp = FLASH_CYCLES * step;
+            for ahead in [0, FLASH_CYCLES / 2, FLASH_CYCLES - 1] {
+                assert!(
+                    at(stamp + ahead, stamp),
+                    "a transfer went dark {ahead} cycles after an access"
+                );
+            }
+        }
+        // And a tenth of a second after the last one, it goes out.
+        assert!(!at(FLASH_CYCLES * 3, FLASH_CYCLES * 2));
+    }
+
+    /// Only the device that was touched flashes.
+    ///
+    /// The lamp-to-stamp wiring is a seven-arm match, and a copy-paste in it would light
+    /// the wrong lamp — which is worse than lighting none, because it reads as information.
+    #[test]
+    fn only_the_device_that_was_touched_flashes() {
+        let mut cfg = disked();
+        cfg.lowercase_mod = true;
+        let ei = cfg.ei.as_mut().unwrap();
+        ei.rs232 = true;
+        ei.printer_port = true;
+        cfg.printer = trs80_core::PrinterConfig::Capture;
+        let d = DiskView {
+            fitted: true,
+            ..DiskView::default()
+        };
+        let c = CassetteView::default();
+
+        for (which, stamp) in [
+            (
+                Which::Floppy,
+                Activity {
+                    floppy: Some(10),
+                    ..Activity::default()
+                },
+            ),
+            (
+                Which::Cassette,
+                Activity {
+                    cassette: Some(10),
+                    ..Activity::default()
+                },
+            ),
+            (
+                Which::Printer,
+                Activity {
+                    printer: Some(10),
+                    ..Activity::default()
+                },
+            ),
+            (
+                Which::Rs232,
+                Activity {
+                    rs232: Some(10),
+                    ..Activity::default()
+                },
+            ),
+            (
+                Which::Sound,
+                Activity {
+                    sound: Some(10),
+                    ..Activity::default()
+                },
+            ),
+        ] {
+            let live = Live {
+                now: 10,
+                activity: stamp,
+                paused: false,
+            };
+            for other in Which::ALL {
+                let flashing = lit(other, &cfg, &d, &c, live).flashing;
+                // The clock is exempt: it blinks on its own clock, not on a stamp, and at
+                // `now = 10` it is inside its own blink.
+                if other == Which::Clock {
+                    continue;
+                }
+                assert_eq!(
+                    flashing,
+                    other == which,
+                    "a stamp for {which:?} made {other:?} flash {flashing}"
+                );
+            }
+        }
+    }
+
+    /// The clock blinks every hundredth tick, and only when one is fitted.
+    ///
+    /// The one lamp whose flash is not an access: nothing touches a crystal, and the read of
+    /// `37E0` that acknowledges its interrupt is deliberately unstamped because a handler
+    /// does it forty times a second. So it is a function of the clock alone — which also
+    /// means two windows on the same machine blink together.
+    #[test]
+    fn the_clock_blinks_every_hundredth_tick() {
+        let with = MachineConfig::ei_48k();
+        assert!(with.ei.unwrap().rtc, "ei_48k should fit a clock");
+        let (d, c) = (DiskView::default(), CassetteView::default());
+        let at = |cfg: &MachineConfig, now: u64| {
+            lit(
+                Which::Clock,
+                cfg,
+                &d,
+                &c,
+                Live {
+                    now,
+                    ..Live::default()
+                },
+            )
+            .flashing
+        };
+
+        let period = CYCLES_PER_RTC_TICK * 100;
+        assert!(at(&with, 0), "the blink should start on a hundredth tick");
+        assert!(at(&with, FLASH_CYCLES - 1), "and last a whole window");
+        assert!(!at(&with, FLASH_CYCLES), "and then stop");
+        // The ninety-nine ticks in between are dark.
+        for tick in 4..100 {
+            assert!(
+                !at(&with, CYCLES_PER_RTC_TICK * tick),
+                "tick {tick} should not blink"
+            );
+        }
+        assert!(at(&with, period), "and the hundredth blinks again");
+        assert!(at(&with, period * 7 + 12), "and every hundredth after that");
+
+        // No clock, no blink — however the cycles fall.
+        for now in [0, FLASH_CYCLES / 2, period, period * 3] {
+            assert!(
+                !at(&bare(), now),
+                "a machine with no real-time clock blinked at {now}"
+            );
+        }
+    }
+
+    /// A lamp for hardware that is not fitted never flashes.
+    ///
+    /// The stamp should never be set for an absent card — the core gates every one on the
+    /// card being there — but a dimmed icon painted amber is a plain contradiction, and the
+    /// lamp is the wrong place to be relying on the core for it.
+    #[test]
+    fn an_absent_lamp_never_flashes() {
+        let cfg = bare();
+        let (d, c) = (DiskView::default(), CassetteView::default());
+        // Every stamp set, on a machine that has none of the hardware.
+        let live = Live {
+            now: 100,
+            activity: Activity {
+                floppy: Some(100),
+                cassette: Some(100),
+                sound: Some(100),
+                rs232: Some(100),
+                printer: Some(100),
+            },
+            paused: false,
+        };
+        for which in Which::ALL {
+            let got = lit(which, &cfg, &d, &c, live);
+            if got.level == Level::Absent {
+                assert!(!got.flashing, "{which:?} is absent and flashing");
+            }
+        }
+        // And the two that can never be absent on this machine do flash, so the assertion
+        // above is not vacuously true of the whole row.
+        assert!(lit(Which::Cassette, &cfg, &d, &c, live).flashing);
+        assert!(lit(Which::Sound, &cfg, &d, &c, live).flashing);
+    }
+
+    /// A paused machine flashes nothing.
+    ///
+    /// Its clock is stopped, so `now` never advances: whatever was lit at the moment of the
+    /// pause would stay lit for ever, and the clock lamp would freeze mid-blink or mid-gap
+    /// depending on where the pause fell. A still row is the honest picture of a still
+    /// machine, and the toolbar's Pause button already says why.
+    #[test]
+    fn a_paused_machine_flashes_nothing() {
+        let mut cfg = MachineConfig::ei_48k_disk();
+        cfg.ei.as_mut().unwrap().rs232 = true;
+        let d = DiskView {
+            fitted: true,
+            ..DiskView::default()
+        };
+        let c = CassetteView::default();
+        let live = Live {
+            now: 0,
+            activity: Activity {
+                floppy: Some(0),
+                cassette: Some(0),
+                sound: Some(0),
+                rs232: Some(0),
+                printer: Some(0),
+            },
+            paused: true,
+        };
+        for which in Which::ALL {
+            assert!(
+                !lit(which, &cfg, &d, &c, live).flashing,
+                "{which:?} flashed on a paused machine"
+            );
+        }
+        // Running, the same machine at the same instant flashes — otherwise this test would
+        // pass with the flash never implemented at all.
+        let running = Live {
+            paused: false,
+            ..live
+        };
+        assert!(lit(Which::Floppy, &cfg, &d, &c, running).flashing);
+        assert!(lit(Which::Clock, &cfg, &d, &c, running).flashing);
+    }
+
+    /// The lowercase lamp never flashes: it is solder, and there is nothing to access.
+    #[test]
+    fn a_soldered_modification_has_no_traffic() {
+        let cfg = MachineConfig {
+            lowercase_mod: true,
+            ..bare()
+        };
+        let (d, c) = (DiskView::default(), CassetteView::default());
+        let got = lit(
+            Which::Lowercase,
+            &cfg,
+            &d,
+            &c,
+            Live {
+                now: 0,
+                activity: Activity {
+                    floppy: Some(0),
+                    cassette: Some(0),
+                    sound: Some(0),
+                    rs232: Some(0),
+                    printer: Some(0),
+                },
+                paused: false,
+            },
+        );
+        assert_eq!(got.level, Level::Idle, "it is still fitted");
+        assert!(!got.flashing);
+    }
+
+    /// The level is untouched by activity, which is what makes the flash a second channel.
+    ///
+    /// `Level` gained no variant for this. A dirty disk stays `Attention` while it is being
+    /// written, so "look at this" and "this is moving" are both visible at once instead of
+    /// one overwriting the other.
+    #[test]
+    fn a_flash_never_moves_the_level() {
+        let cfg = disked();
+        let mut d = DiskView {
+            fitted: true,
+            ..DiskView::default()
+        };
+        d.drives[0] = Some(slot("trsdos.dsk", true));
+        let c = CassetteView::default();
+        let live = Live {
+            now: 500,
+            activity: Activity {
+                floppy: Some(500),
+                ..Activity::default()
+            },
+            paused: false,
+        };
+        let got = lit(Which::Floppy, &cfg, &d, &c, live);
+        assert_eq!(got.level, Level::Attention, "the flash ate the level");
+        assert!(got.flashing);
+        assert_eq!(got.level, level(Which::Floppy, &cfg, &d, &c));
+    }
+
     /// The four levels have to be tellable apart by eye, in both themes.
     ///
     /// This is the test the obvious palette would have failed. `RichText::strong()`
@@ -814,6 +1283,15 @@ mod tests {
                     "{name}: {level:?} is only {ratio:.2}:1 against the panel"
                 );
             }
+            // The flash is held to the same floor, and this is the assertion that chose its
+            // shade. A drive light is yellow, and pure yellow is 1.01:1 against the light
+            // panel — invisible. `#FFD700` is 1.32:1 and `#E6A800` is 1.98:1; both fail.
+            let ratio = contrast(flash(&v), bg);
+            assert!(
+                ratio >= 3.0,
+                "{name}: the flash is only {ratio:.2}:1 against the panel — pure yellow is \
+                 1.01:1 on the light one, which is why this is amber"
+            );
             // And they carry different amounts of light, so none of the three relies on
             // hue alone. `Live` and `Attention` are held to a wider gap than the rest:
             // green against red is precisely the pair a deuteranope cannot separate, so
@@ -842,6 +1320,22 @@ mod tests {
                 (absent - panel).abs() < (idle - panel).abs(),
                 "{name}: absent is not dimmer than idle"
             );
+            // And the flash separates from every level it can paint over. It replaces the
+            // colour rather than blending with it, so a flashing `Live` lamp that measured
+            // the same as a steady one would be a flash nobody could see — which is the
+            // failure mode with no visible symptom, since the icon would still be there.
+            let flashing = luminance(over(flash(&v), bg));
+            for (level, at) in [
+                (Level::Idle, idle),
+                (Level::Live, live),
+                (Level::Attention, attention),
+            ] {
+                assert!(
+                    (flashing - at).abs() > 0.02,
+                    "{name}: the flash {flashing:.4} and {level:?} {at:.4} are luminance \
+                     twins, so that lamp would not visibly flash"
+                );
+            }
         }
     }
 }

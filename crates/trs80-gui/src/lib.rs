@@ -1871,10 +1871,24 @@ impl App {
         // a right-to-left layout, and inheriting that reversed the six — sound first and
         // the floppy last, which is neither the order they are declared in nor the order
         // of the machine they describe.
+        // The moving half of every lamp, read once: the clock, what the CPU last touched,
+        // and whether it is running at all. `update` already asks for a repaint every
+        // 16 ms, so a flash animates without anything here scheduling one.
+        let live = lamps::Live {
+            now: view.cycles,
+            activity: view.activity,
+            paused: view.paused,
+        };
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             for which in lamps::Which::ALL {
-                let level = lamps::level(which, &view.config, &view.disk, &view.cassette);
-                let colour = lamps::color(level, ui.visuals());
+                let lit = lamps::lit(which, &view.config, &view.disk, &view.cassette, live);
+                // Amber *replaces* the level's colour rather than blending with it: a flash
+                // has to be legible over all four levels, and `Absent` is 0.3 alpha, so a
+                // blend would land somewhere different every time.
+                let colour = match lit.flashing {
+                    true => lamps::flash(ui.visuals()),
+                    false => lamps::color(lit.level, ui.visuals()),
+                };
                 // A uniform box per lamp. It mattered more when these were emoji, whose
                 // ink heights differ wildly, but it still fixes the spacing and it is
                 // what the status bar measures to hold the row against its right edge.

@@ -2203,6 +2203,90 @@ mod tests {
     use super::*;
     use trs80_core::video::VRAM_LEN;
 
+    /// The window really does write its settings file, and reads back what it wrote.
+    ///
+    /// `App` needs no GL context to be built — only to paint — so the save path can be
+    /// exercised for real here rather than by clicking. This is the end-to-end guard for
+    /// the feature: `snapshot` reads the live session, `into_settings` folds it, and
+    /// `Settings::write` puts it on disk.
+    #[test]
+    fn the_window_saves_its_settings_and_reads_them_back() {
+        let mut path = std::env::temp_dir();
+        path.push(format!("trs80-window-save-{}.toml", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+
+        let roms = Roms::embedded();
+        let session = Session::spawn(
+            trs80_core::MachineConfig::ei_48k(),
+            roms.clone(),
+            trs80_host::Speed::Unthrottled,
+        )
+        .expect("a machine thread");
+        let mut app = App::new(
+            session,
+            &roms,
+            trs80_host::MediaLibrary::from_dirs(Vec::new()),
+            trs80_host::Settings::default(),
+            Some(path.clone()),
+        );
+
+        // Change the things the window owns, the way a person would.
+        app.green = true;
+        app.scanlines = false;
+        app.key_mode = KeyMode::Positional;
+        app.media_dir = "/games".into();
+        app.write_back_on_exit = true;
+        app.save_on_exit = true;
+
+        assert!(app.save_settings(), "the save should report success");
+        let back = trs80_host::Settings::read(&path).expect("the file should parse");
+
+        assert!(back.display.green);
+        assert!(!back.display.scanlines);
+        assert_eq!(back.display.key_mode.as_deref(), Some("positional"));
+        assert_eq!(
+            back.folders.media_dir,
+            Some(std::path::PathBuf::from("/games"))
+        );
+        assert!(back.save_disks_on_exit);
+        assert!(back.save_on_exit);
+        // The machine that was running, not a default one.
+        assert!(
+            trs80_core::MachineConfig::from(&back.machine).ei.is_some(),
+            "the 48K machine with an Expansion Interface should have been saved"
+        );
+        // And the speed in a spelling that parses again.
+        assert_eq!(
+            trs80_host::Speed::parse(back.speed.as_deref().unwrap()),
+            Some(trs80_host::Speed::Unthrottled)
+        );
+
+        app.session.shutdown();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// A run that owns no file says so instead of pretending to save.
+    #[test]
+    fn a_window_with_nowhere_to_save_does_not_pretend() {
+        let roms = Roms::embedded();
+        let session = Session::spawn(
+            trs80_core::MachineConfig::base_16k(),
+            roms.clone(),
+            trs80_host::Speed::Unthrottled,
+        )
+        .expect("a machine thread");
+        let mut app = App::new(
+            session,
+            &roms,
+            trs80_host::MediaLibrary::from_dirs(Vec::new()),
+            trs80_host::Settings::default(),
+            None,
+        );
+        app.save_on_exit = true;
+        assert!(!app.save_settings(), "nowhere to write means no save");
+        app.session.shutdown();
+    }
+
     /// Every non-ASCII character this window draws must exist in the font that draws it.
     ///
     /// egui's Proportional family is `[Ubuntu-Light, NotoEmoji, emoji-icon-font]`

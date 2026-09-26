@@ -403,6 +403,18 @@ impl Settings {
         let cfg = Settings::read(&path)?;
         Ok(Some((path, cfg)))
     }
+
+    /// Where a settings file goes when there is not one yet: `./trs80.toml`, absolute.
+    ///
+    /// Separate from [`Self::discover`] because "nothing saved yet" still needs somewhere
+    /// to write the first time — without it a fresh directory offers no way to save, and
+    /// the feature cannot bootstrap itself.
+    pub fn default_path() -> PathBuf {
+        match std::env::current_dir() {
+            Ok(d) => d.join(SETTINGS_FILE),
+            Err(_) => PathBuf::from(SETTINGS_FILE),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -541,6 +553,14 @@ mod tests {
         assert_eq!(kept.tape0, None);
         assert_eq!(dropped, vec![gone.clone(), gone]);
         let _ = std::fs::remove_file(&there);
+    }
+
+    /// There is somewhere to save to before anything has been saved.
+    #[test]
+    fn a_directory_with_no_settings_still_has_somewhere_to_write() {
+        let path = Settings::default_path();
+        assert!(path.is_absolute(), "{} should be absolute", path.display());
+        assert_eq!(path.file_name().unwrap(), SETTINGS_FILE);
     }
 
     /// Every speed survives being written down, which `label()` would not manage.

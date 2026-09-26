@@ -316,7 +316,10 @@ impl MachineArgs {
                 self.settings = Some(Self::without_missing_media(found));
                 self.settings_path = Some(path);
             }
-            Ok(None) => {}
+            // Nothing saved here yet. Point at where it would go anyway, so the window
+            // can create it: otherwise the first run in any directory offers no way to
+            // save and the feature can never bootstrap itself.
+            Ok(None) => self.settings_path = Some(trs80_host::Settings::default_path()),
             Err(e) => eprintln!("trs80: ignoring the saved settings: {e}"),
         }
         Ok(())

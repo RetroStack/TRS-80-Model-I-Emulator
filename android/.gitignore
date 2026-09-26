@@ -1,0 +1,20 @@
+# Gradle and Android Studio
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+captures/
+.cxx/
+
+# The wrapper's jar is a binary and is fetched by `gradle wrapper`; the properties file
+# that pins the version is committed, because that is what makes a build reproducible.
+gradle/wrapper/gradle-wrapper.jar
+
+# Rust
+rust/target/
+
+# Signing material never goes in the repository. See README.md.
+*.jks
+*.keystore
+keystore.properties

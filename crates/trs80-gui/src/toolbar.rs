@@ -22,49 +22,8 @@
 //! the shapes means a test can assert that an icon drew something and that it stayed
 //! inside its box, with no context, no frame and no GL. `paint` is then one line.
 
+use crate::icons::{self, Icon};
 use crate::WARN;
-
-/// A drawn icon.
-///
-/// Three are drawn as hardware rather than as symbols, because this is a machine with
-/// that hardware on the desk beside it: [`Icon::Cassette`] is a tape shell with two
-/// reels, [`Icon::DiskWrite`] a floppy, and [`Icon::Chip`] a 14-pin IC.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Icon {
-    Pause,
-    Play,
-    Reset,
-    Power,
-    Cassette,
-    StateSave,
-    StateLoad,
-    DiskWrite,
-    Camera,
-    Gear,
-    Chip,
-    Expand,
-    Contract,
-}
-
-impl Icon {
-    /// Every icon, so a test can walk them and the `match` in [`shapes`] cannot rot.
-    #[cfg(test)]
-    pub(crate) const ALL: [Icon; 13] = [
-        Icon::Pause,
-        Icon::Play,
-        Icon::Reset,
-        Icon::Power,
-        Icon::Cassette,
-        Icon::StateSave,
-        Icon::StateLoad,
-        Icon::DiskWrite,
-        Icon::Camera,
-        Icon::Gear,
-        Icon::Chip,
-        Icon::Expand,
-        Icon::Contract,
-    ];
-}
 
 /// The size of one button. Wide enough for a five-character caption at [`CAPTION`],
 /// which `every_caption_fits_its_button` holds us to.
@@ -74,8 +33,6 @@ pub(crate) const ICON_BOX: f32 = 22.0;
 /// The caption, under the icon. Small on purpose: it names a button whose icon has
 /// already said what it is, and the tooltip carries the sentence.
 pub(crate) const CAPTION: f32 = 9.0;
-/// How thick every line in every icon is. One value, so the set looks like a set.
-pub(crate) const STROKE: f32 = 1.5;
 /// Between buttons. egui's default is 8, which this bar cannot afford — see [`BUDGET`].
 pub(crate) const ITEM_GAP: f32 = 6.0;
 /// Between groups of buttons.
@@ -92,261 +49,6 @@ pub(crate) const SPEED_W: f32 = 175.0;
 /// exists so the arithmetic is checked, which is why it and [`width`] are test-only.
 #[cfg(test)]
 pub(crate) const BUDGET: f32 = 782.0;
-
-/// A point inside an icon's box, in fractions of it, y downwards.
-///
-/// Every icon below is written in these fractions and carries no pixel size, so the set
-/// scales together if [`ICON_BOX`] ever changes.
-fn u(r: egui::Rect, x: f32, y: f32) -> egui::Pos2 {
-    egui::pos2(r.min.x + r.width() * x, r.min.y + r.height() * y)
-}
-
-/// Points along a circle, for the icons that need an arc.
-///
-/// epaint has no arc primitive — `circle_stroke` is closed and there is nothing between.
-/// Angles in degrees, zero at three o'clock, increasing clockwise because y points down.
-fn arc(centre: egui::Pos2, radius: f32, from: f32, to: f32, steps: usize) -> Vec<egui::Pos2> {
-    (0..=steps)
-        .map(|i| {
-            let t = from + (to - from) * i as f32 / steps as f32;
-            let a = t.to_radians();
-            egui::pos2(centre.x + radius * a.cos(), centre.y + radius * a.sin())
-        })
-        .collect()
-}
-
-/// A two-segment arrowhead at `tip`, opening back along `angle` (degrees).
-fn head(tip: egui::Pos2, angle: f32, len: f32, stroke: egui::Stroke) -> Vec<egui::Shape> {
-    [angle - 140.0, angle + 140.0]
-        .iter()
-        .map(|a| {
-            let r = a.to_radians();
-            egui::Shape::line_segment(
-                [
-                    tip,
-                    egui::pos2(tip.x + len * r.cos(), tip.y + len * r.sin()),
-                ],
-                stroke,
-            )
-        })
-        .collect()
-}
-
-/// A floppy disk, used by two icons that differ only in what is drawn over it.
-fn floppy(r: egui::Rect, stroke: egui::Stroke) -> Vec<egui::Shape> {
-    vec![
-        egui::Shape::rect_stroke(
-            egui::Rect::from_min_max(u(r, 0.14, 0.14), u(r, 0.86, 0.86)),
-            egui::CornerRadius::same(1),
-            stroke,
-            egui::StrokeKind::Inside,
-        ),
-        // The shutter, at the top, which is the half of a 3.5" disk everyone pictures.
-        egui::Shape::rect_filled(
-            egui::Rect::from_min_max(u(r, 0.38, 0.14), u(r, 0.62, 0.36)),
-            egui::CornerRadius::ZERO,
-            stroke.color,
-        ),
-    ]
-}
-
-/// What one icon is made of.
-///
-/// `bg` is only ever used to knock a hole in something — the gear's hub, the tray's
-/// mouth — so a line does not show through a shape that should cover it.
-pub(crate) fn shapes(
-    r: egui::Rect,
-    colour: egui::Color32,
-    bg: egui::Color32,
-    icon: Icon,
-) -> Vec<egui::Shape> {
-    let stroke = egui::Stroke::new(STROKE, colour);
-    let line = |a: egui::Pos2, b: egui::Pos2| egui::Shape::line_segment([a, b], stroke);
-    let centre = r.center();
-
-    match icon {
-        // Two bars. Filled rather than stroked: at this size a stroked bar is a hollow
-        // sliver and reads as nothing.
-        Icon::Pause => vec![
-            egui::Shape::rect_filled(
-                egui::Rect::from_min_max(u(r, 0.28, 0.16), u(r, 0.42, 0.84)),
-                egui::CornerRadius::same(1),
-                colour,
-            ),
-            egui::Shape::rect_filled(
-                egui::Rect::from_min_max(u(r, 0.58, 0.16), u(r, 0.72, 0.84)),
-                egui::CornerRadius::same(1),
-                colour,
-            ),
-        ],
-        Icon::Play => vec![egui::Shape::convex_polygon(
-            vec![u(r, 0.30, 0.14), u(r, 0.30, 0.86), u(r, 0.80, 0.50)],
-            colour,
-            egui::Stroke::NONE,
-        )],
-        // Most of a circle, with an arrowhead where it stops: the RESET button is a warm
-        // start, which is a machine going round again rather than a machine turned off.
-        Icon::Reset => {
-            let radius = r.width() * 0.34;
-            let mut v = vec![egui::Shape::line(
-                arc(centre, radius, 35.0, 330.0, 26),
-                stroke,
-            )];
-            // The tangent at 330 degrees, which is where the head points.
-            v.extend(head(
-                egui::pos2(
-                    centre.x + radius * 330f32.to_radians().cos(),
-                    centre.y + radius * 330f32.to_radians().sin(),
-                ),
-                330.0 - 90.0,
-                r.width() * 0.22,
-                stroke,
-            ));
-            v
-        }
-        // The IEC power symbol: a broken ring with a stem through the gap.
-        Icon::Power => vec![
-            egui::Shape::line(arc(centre, r.width() * 0.34, -60.0, 240.0, 24), stroke),
-            line(u(r, 0.5, 0.06), u(r, 0.5, 0.42)),
-        ],
-        // A cassette: shell, two reels, and the tape between them.
-        Icon::Cassette => vec![
-            egui::Shape::rect_stroke(
-                egui::Rect::from_min_max(u(r, 0.08, 0.24), u(r, 0.92, 0.76)),
-                egui::CornerRadius::same(2),
-                stroke,
-                egui::StrokeKind::Inside,
-            ),
-            egui::Shape::circle_stroke(u(r, 0.33, 0.50), r.width() * 0.10, stroke),
-            egui::Shape::circle_stroke(u(r, 0.67, 0.50), r.width() * 0.10, stroke),
-            line(u(r, 0.33, 0.40), u(r, 0.67, 0.40)),
-        ],
-        // A tray with an arrow going into it, and the same tray with the arrow coming
-        // out. The tray is drawn as three sides so it reads as open at the top.
-        Icon::StateSave | Icon::StateLoad => {
-            let down = icon == Icon::StateSave;
-            let tip = if down {
-                u(r, 0.5, 0.60)
-            } else {
-                u(r, 0.5, 0.10)
-            };
-            let mut v = vec![
-                egui::Shape::line(
-                    vec![
-                        u(r, 0.16, 0.68),
-                        u(r, 0.16, 0.88),
-                        u(r, 0.84, 0.88),
-                        u(r, 0.84, 0.68),
-                    ],
-                    stroke,
-                ),
-                line(u(r, 0.5, 0.10), u(r, 0.5, 0.60)),
-            ];
-            v.extend(head(
-                tip,
-                if down { 90.0 } else { -90.0 },
-                r.width() * 0.20,
-                stroke,
-            ));
-            v
-        }
-        // A floppy with a chevron pressed into it: writing back, to the file it came from.
-        Icon::DiskWrite => {
-            let mut v = floppy(r, stroke);
-            v.push(egui::Shape::convex_polygon(
-                vec![u(r, 0.36, 0.52), u(r, 0.64, 0.52), u(r, 0.50, 0.74)],
-                colour,
-                egui::Stroke::NONE,
-            ));
-            v
-        }
-        // A camera: body, the bump on top, and a lens.
-        Icon::Camera => vec![
-            egui::Shape::rect_stroke(
-                egui::Rect::from_min_max(u(r, 0.08, 0.28), u(r, 0.92, 0.82)),
-                egui::CornerRadius::same(2),
-                stroke,
-                egui::StrokeKind::Inside,
-            ),
-            egui::Shape::rect_filled(
-                egui::Rect::from_min_max(u(r, 0.34, 0.16), u(r, 0.58, 0.28)),
-                egui::CornerRadius::same(1),
-                colour,
-            ),
-            egui::Shape::circle_stroke(u(r, 0.50, 0.55), r.width() * 0.15, stroke),
-        ],
-        // A gear: a ring, eight teeth, and a hub filled with the background so the ring
-        // does not show through the middle.
-        Icon::Gear => {
-            let ring = r.width() * 0.26;
-            let mut v = vec![egui::Shape::circle_stroke(centre, ring, stroke)];
-            for i in 0..8 {
-                let a = (i as f32 * 45.0).to_radians();
-                let (c, s) = (a.cos(), a.sin());
-                v.push(egui::Shape::line_segment(
-                    [
-                        egui::pos2(centre.x + ring * c, centre.y + ring * s),
-                        egui::pos2(
-                            centre.x + (ring + r.width() * 0.12) * c,
-                            centre.y + (ring + r.width() * 0.12) * s,
-                        ),
-                    ],
-                    stroke,
-                ));
-            }
-            v.push(egui::Shape::circle_filled(centre, r.width() * 0.09, bg));
-            v.push(egui::Shape::circle_stroke(
-                centre,
-                r.width() * 0.09,
-                egui::Stroke::new(STROKE, colour),
-            ));
-            v
-        }
-        // A 14-pin DIP, for the debugger: this window's view of the machine is registers
-        // and memory, which is what the chip holds.
-        Icon::Chip => {
-            let body = egui::Rect::from_min_max(u(r, 0.26, 0.18), u(r, 0.74, 0.82));
-            let mut v = vec![egui::Shape::rect_stroke(
-                body,
-                egui::CornerRadius::same(1),
-                stroke,
-                egui::StrokeKind::Inside,
-            )];
-            for i in 0..3 {
-                let y = 0.32 + i as f32 * 0.18;
-                v.push(line(u(r, 0.08, y), u(r, 0.26, y)));
-                v.push(line(u(r, 0.74, y), u(r, 0.92, y)));
-            }
-            v
-        }
-        // Four corner brackets, arms out to fill the screen and in to leave it.
-        Icon::Expand | Icon::Contract => {
-            let out = icon == Icon::Expand;
-            let (near, far) = if out { (0.10, 0.34) } else { (0.34, 0.10) };
-            let mut v = Vec::new();
-            for (cx, cy) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
-                // Mirror the arm into each corner: `at` maps "how far in from this
-                // corner" to a fraction of the box.
-                let at = |x: f32, y: f32| {
-                    u(
-                        r,
-                        if cx == 0.0 { x } else { 1.0 - x },
-                        if cy == 0.0 { y } else { 1.0 - y },
-                    )
-                };
-                v.push(egui::Shape::line_segment(
-                    [at(near, near), at(far, near)],
-                    stroke,
-                ));
-                v.push(egui::Shape::line_segment(
-                    [at(near, near), at(near, far)],
-                    stroke,
-                ));
-            }
-            v
-        }
-    }
-}
 
 /// How a button is being shown.
 #[derive(Clone, Copy, Default)]
@@ -405,7 +107,7 @@ pub(crate) fn icon_button(
             egui::pos2(rect.center().x, rect.top() + 3.0 + ICON_BOX / 2.0),
             egui::Vec2::splat(ICON_BOX),
         );
-        painter.extend(shapes(
+        painter.extend(icons::shapes(
             box_rect,
             v.fg_stroke.color,
             ui.visuals().window_fill,
@@ -707,31 +409,6 @@ pub(crate) fn width(slots: &[Slot]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Every icon draws something, and stays inside the box it was given.
-    ///
-    /// Both halves matter. An empty `Vec` is what a half-written `match` arm returns, and
-    /// an icon that overruns its box paints across the button beside it — which, on a bar
-    /// of identical frames, looks like a rendering fault rather than a layout one.
-    #[test]
-    fn every_icon_draws_inside_its_box() {
-        let r = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::Vec2::splat(ICON_BOX));
-        for icon in Icon::ALL {
-            let shapes = shapes(r, egui::Color32::WHITE, egui::Color32::BLACK, icon);
-            assert!(!shapes.is_empty(), "{icon:?} drew nothing");
-            for shape in &shapes {
-                let b = shape.visual_bounding_rect();
-                // A stroke straddles the path it follows, so the ink reaches half a
-                // stroke past the geometry. Testing against the bare rect would fail
-                // every icon that touches its own edge.
-                let room = r.expand(STROKE);
-                assert!(
-                    room.contains_rect(b),
-                    "{icon:?} draws outside its box: {b:?} is not inside {room:?}"
-                );
-            }
-        }
-    }
 
     /// What the bar reads as, left to right, with `|` for a gap.
     fn reading(bar: Bar) -> String {
@@ -1057,28 +734,5 @@ mod tests {
             ],
             "the buttons should be in the tree, in order, with their captions"
         );
-    }
-
-    /// The icons are drawn, so nothing in this module can put a glyph on the bar.
-    ///
-    /// The whole reason for drawing them is that two of the fonts egui reaches are
-    /// unreliable on at least one machine. A `RichText` icon sneaked in later would look
-    /// fine here and render as an empty box there, and `every_glyph_the_window_draws…`
-    /// only proves a character is in a font, not that the font works.
-    #[test]
-    fn no_icon_is_a_character() {
-        let src = include_str!("toolbar.rs");
-        // Skip the prose: the module doc has to be able to talk about the fonts.
-        for (n, line) in src.lines().enumerate() {
-            let code = line.trim_start();
-            if code.starts_with("//") {
-                continue;
-            }
-            assert!(
-                code.is_ascii(),
-                "toolbar.rs:{} has a non-ASCII character in code: {code:?}",
-                n + 1
-            );
-        }
     }
 }

@@ -6,6 +6,7 @@
 //! an agent is working.
 
 mod debugger;
+mod icons;
 pub mod keymap;
 pub mod lamps;
 mod library;

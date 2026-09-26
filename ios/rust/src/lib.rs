@@ -15,6 +15,9 @@
 //! framework to embed, nothing extra to sign, and no dynamic library for App Review to
 //! ask about. It also means the linker can drop what the app does not call.
 
+pub mod audio;
 pub mod frame;
+pub mod keys;
+pub mod lamps;
 
 pub use frame::Look;

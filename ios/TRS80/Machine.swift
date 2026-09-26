@@ -1,0 +1,403 @@
+import Foundation
+import Observation
+import TRS80Core
+
+/// The numbers read on every frame.
+struct Status: Equatable {
+    var cycles: UInt64 = 0
+    var pc: Int = 0
+    var sp: Int = 0
+    var halted = false
+    var paused = false
+    var wide = false
+    var vramVersion: UInt64 = 0
+    var audioDropped: UInt64 = 0
+    var millis: Double = 0
+    var measuredMhz: Double = 0
+    /// A multiple of 1.774 MHz. `0` means Max.
+    var speed: Double = 1
+}
+
+/// How the picture is tinted and whether it is scanned.
+struct Look: Equatable {
+    var green = false
+    var scanlines = false
+}
+
+/// The emulator, owned by the app.
+///
+/// Nothing else holds the handle. The thread rules are the awkward part of any native port
+/// and are worth stating once, here:
+///
+/// * The machine runs on a thread Rust owns. Nothing here blocks waiting for it.
+/// * ``poll()`` runs on the display link and only reads what was last published.
+/// * The audio render block calls ``pullAudio(into:frames:)`` and nothing else.
+/// * ``close()`` must not overlap either, which is why it runs after the audio engine has
+///   been stopped.
+///
+/// It is `@Observable` rather than a pile of `@Published` properties so that a view reading
+/// only the lamps is not recomposed by the cycle counter moving — SwiftUI tracks the
+/// properties a view actually read.
+@Observable
+final class Machine {
+
+    private(set) var status = Status()
+    private(set) var lamps: [Lamp.State] = Lamp.unpack([])
+    private(set) var look: Look
+    private(set) var message: Message?
+
+    /// Something to tell the person, and whether it went wrong.
+    struct Message: Equatable {
+        var text: String
+        var failed: Bool
+        var at = Date()
+    }
+
+    /// Where every file this machine reads or writes lives.
+    let root: URL
+
+    @ObservationIgnored private var handle: OpaquePointer?
+
+    /// The picture, allocated once and reused for ever.
+    ///
+    /// Allocating 590 KB per frame is a visible battery cost on a phone before it is a
+    /// stutter, and this is on the draw path sixty times a second.
+    @ObservationIgnored private var pixels: UnsafeMutableBufferPointer<UInt8>
+
+    @ObservationIgnored private var longs = [UInt64](repeating: 0, count: 8)
+    @ObservationIgnored private var doubles = [Double](repeating: 0, count: 3)
+    @ObservationIgnored private var lampBytes: [UInt8]
+
+    var closed: Bool { handle == nil }
+
+    // MARK: - Starting and stopping
+
+    /// Start a machine in the app's Documents directory.
+    ///
+    /// `config` is a preset's name, a whole machine as JSON, or empty for the default 16K
+    /// machine — which is what most Model I software assumed.
+    init?(config: String, look: Look) {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        for folder in ["media", "saves", "shots"] {
+            try? FileManager.default.createDirectory(
+                at: documents.appendingPathComponent(folder),
+                withIntermediateDirectories: true
+            )
+        }
+        self.root = documents
+        self.look = look
+        self.lampBytes = [UInt8](repeating: 0, count: Native.lampCount)
+        self.pixels = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: Native.frameBytes)
+        self.pixels.initialize(repeating: 0)
+
+        let started = documents.path.withCString { rootPath in
+            config.withCString { configText in
+                trs80_new(rootPath, configText, look.green, look.scanlines)
+            }
+        }
+        guard let started else {
+            pixels.deallocate()
+            return nil
+        }
+        self.handle = OpaquePointer(started)
+    }
+
+    deinit {
+        // `close` is idempotent, so this is a backstop rather than the normal path — the
+        // app closes explicitly, after the audio engine has stopped, because the render
+        // block calls into the same handle.
+        close()
+        pixels.deallocate()
+    }
+
+    /// Stop the machine's thread and free the handle.
+    ///
+    /// The field is cleared *before* the call, so a second one — and any frame still in
+    /// flight — sees a closed machine rather than a freed pointer.
+    func close() {
+        guard let h = handle else { return }
+        handle = nil
+        trs80_free(UnsafeMutableRawPointer(h))
+    }
+
+    // MARK: - The frame loop
+
+    /// Read what the machine last published. Cheap, and safe on every frame.
+    ///
+    /// Returns true when the picture changed, so the caller can skip a texture upload. The
+    /// video RAM's version is the machine's own counter and only moves on a real byte
+    /// change — at a `READY` prompt it never moves at all, because the Level II cursor
+    /// does not blink.
+    @discardableResult
+    func poll() -> Bool {
+        guard let h = handle else { return false }
+        let was = status
+        longs.withUnsafeMutableBufferPointer { l in
+            doubles.withUnsafeMutableBufferPointer { d in
+                _ = trs80_status(UnsafeMutableRawPointer(h), l.baseAddress, d.baseAddress)
+            }
+        }
+        status = Status(
+            cycles: longs[0],
+            pc: Int(longs[1]),
+            sp: Int(longs[2]),
+            halted: longs[3] != 0,
+            paused: longs[4] != 0,
+            wide: longs[5] != 0,
+            vramVersion: longs[6],
+            audioDropped: longs[7],
+            millis: doubles[0],
+            measuredMhz: doubles[1],
+            speed: doubles[2]
+        )
+        lampBytes.withUnsafeMutableBufferPointer { out in
+            _ = trs80_lamps(UnsafeMutableRawPointer(h), out.baseAddress)
+        }
+        lamps = Lamp.unpack(lampBytes)
+
+        // The width changes the picture without touching video RAM, so the version alone
+        // is not enough to decide whether to redraw. This is the mistake the desktop build
+        // made and fixed: with the cache keyed on video RAM only, the display options were
+        // dead exactly at a READY prompt — which is where someone stands when they try
+        // them. The look is handled by whoever changes it.
+        return status.vramVersion != was.vramVersion || status.wide != was.wide
+    }
+
+    /// The current picture, as RGBA rows. Valid until the next call.
+    func frame() -> UnsafeBufferPointer<UInt8> {
+        if let h = handle {
+            _ = trs80_frame(UnsafeMutableRawPointer(h), pixels.baseAddress, pixels.count)
+        }
+        return UnsafeBufferPointer(pixels)
+    }
+
+    // MARK: - Controls
+
+    func key(_ code: Int32, down: Bool) { call { trs80_key($0, code, down) } }
+    func releaseAll() { call { trs80_release_all($0) } }
+    func type(_ text: String) { call { h in text.withCString { trs80_type(h, $0) } } }
+
+    /// `hard == false` is the RESET button, wired to the Z80's NMI: on a cassette machine
+    /// it warm-starts BASIC with the program still in memory. `true` is the power switch,
+    /// which clears the RAM. They are genuinely different and the toolbar offers both.
+    func reset(hard: Bool) {
+        call { trs80_reset($0, hard) }
+        say(hard ? "powered off and on" : "reset")
+    }
+
+    func pause() { call { trs80_pause($0) } }
+    func resume() { call { trs80_resume($0) } }
+    func setSpeed(_ ratio: Double) { call { trs80_set_speed($0, ratio) } }
+
+    func setLook(_ next: Look) {
+        look = next
+        call { trs80_set_look($0, next.green, next.scanlines) }
+    }
+
+    func setAudio(_ on: Bool) { call { trs80_set_audio($0, on) } }
+
+    /// Called only from the audio render block, on Core Audio's thread.
+    ///
+    /// Nothing else in this class may be touched from there: it does not block, allocate
+    /// or take a lock, and adding one would be a priority inversion against a thread the
+    /// scheduler has promised the CPU to.
+    nonisolated func pullAudio(into out: UnsafeMutablePointer<Float>, frames: Int) -> Int {
+        guard let h = handle else {
+            out.update(repeating: 0, count: frames)
+            return 0
+        }
+        return trs80_pull_audio(UnsafeMutableRawPointer(h), out, frames)
+    }
+
+    // MARK: - Media
+
+    func insertDisk(_ drive: Int, _ name: String) {
+        file(.insertDisk, drive, name, "drive \(drive): \(name)")
+    }
+
+    func ejectDisk(_ drive: Int) { file(.ejectDisk, drive, "", "drive \(drive) emptied") }
+
+    /// Write every changed disk back to the file it came from.
+    ///
+    /// Also called when the app goes to the background, because iOS suspends and then
+    /// terminates a backgrounded app without warning, and an unflushed disk is the one
+    /// kind of data loss this emulator can actually cause.
+    func flushDisks() { file(.flushDisks, 0, "", "disks written back") }
+
+    func insertTape(_ deck: Int, _ name: String) {
+        file(.insertTape, deck, name, "deck \(deck): \(name) — type SYSTEM, the name, then /")
+    }
+
+    func ejectTape(_ deck: Int) { file(.ejectTape, deck, "", "deck \(deck) emptied") }
+    func record(_ deck: Int) { file(.record, deck, "", "recording deck \(deck)") }
+    func stopRecording() { file(.stopRecording, 0, "", "recording stopped") }
+    func saveTape(_ name: String) { file(.saveTape, 0, name, "saved \(name)") }
+    func saveState(_ name: String) { file(.saveState, 0, name, "saved \(name)") }
+    func loadState(_ name: String) { file(.loadState, 0, name, "restored \(name)") }
+
+    /// Load a `.cmd`, `.bas` or `.asm`. Returns the entry point where the format has one.
+    ///
+    /// A `.bas` has none, deliberately: `RUN` is how a person starts one.
+    @discardableResult
+    func loadProgram(_ name: String) -> Int? {
+        guard let h = handle else { return nil }
+        let json = name.withCString {
+            Native.takingString(trs80_load_program(UnsafeMutableRawPointer(h), $0))
+        }
+        guard let json,
+              let data = json.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else {
+            fail(Native.lastError ?? "that program could not be loaded")
+            return nil
+        }
+        say(object["said"] as? String ?? "loaded \(name)")
+        return object["entry"] as? Int
+    }
+
+    func start(at address: Int) { call { trs80_start_at($0, Int32(address)) } }
+
+    /// Write the screen out as a PNG and return where it landed.
+    @discardableResult
+    func screenshot() -> URL? {
+        guard let h = handle else { return nil }
+        let name = "shots/trs80-\(Int(Date().timeIntervalSince1970)).png"
+        let path = name.withCString {
+            Native.takingString(trs80_screenshot(UnsafeMutableRawPointer(h), $0))
+        }
+        guard let path else {
+            fail(Native.lastError ?? "the screenshot could not be written")
+            return nil
+        }
+        say("screenshot saved")
+        return URL(fileURLWithPath: path)
+    }
+
+    // MARK: - Panels
+
+    func details() -> [String: Any] {
+        guard let json = text(.details), let data = json.data(using: .utf8) else { return [:] }
+        return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+
+    func configJSON() -> String { text(.config) ?? "{}" }
+    func screenText() -> String { text(.screen) ?? "" }
+    func registers() -> String { text(.registers) ?? "" }
+
+    func disassemble(from address: Int, lines: Int) -> String {
+        guard let h = handle else { return "" }
+        return Native.takingString(
+            trs80_text(
+                UnsafeMutableRawPointer(h),
+                Native.Text.disassembly.rawValue,
+                Int32(address),
+                Int32(lines)
+            )
+        ) ?? ""
+    }
+
+    func peek(_ address: Int, _ length: Int) -> [UInt8] {
+        guard let h = handle else { return [] }
+        var out = [UInt8](repeating: 0, count: length)
+        let got = out.withUnsafeMutableBufferPointer {
+            trs80_peek(UnsafeMutableRawPointer(h), Int32(address), $0.baseAddress, length)
+        }
+        return Array(out.prefix(got))
+    }
+
+    func poke(_ address: Int, _ bytes: [UInt8]) {
+        call { h in
+            bytes.withUnsafeBufferPointer {
+                trs80_poke(h, Int32(address), $0.baseAddress, bytes.count)
+            }
+        }
+    }
+
+    func step() { call { trs80_step($0) } }
+
+    /// Power-cycle with a different machine. `true` when it took.
+    ///
+    /// A configuration the core refuses — 48K with no Expansion Interface, which is two
+    /// switches the sheet can offer and a machine nobody can build — comes back as a
+    /// message rather than a silent no-op.
+    @discardableResult
+    func reconfigure(_ config: String) -> Bool {
+        guard let h = handle else { return false }
+        let ok = config.withCString { trs80_reconfigure(UnsafeMutableRawPointer(h), $0) }
+        if ok {
+            say("machine rebuilt and powered on")
+        } else {
+            fail(Native.lastError ?? "that machine could not be built")
+        }
+        return ok
+    }
+
+    // MARK: - Messages
+
+    func say(_ text: String) { message = Message(text: text, failed: false) }
+    func fail(_ text: String) { message = Message(text: text, failed: true) }
+    func clearMessage() { message = nil }
+
+    // MARK: - Plumbing
+
+    private func call(_ body: (UnsafeMutableRawPointer) -> Void) {
+        guard let h = handle else { return }
+        body(UnsafeMutableRawPointer(h))
+    }
+
+    private func text(_ what: Native.Text) -> String? {
+        guard let h = handle else { return nil }
+        return Native.takingString(trs80_text(UnsafeMutableRawPointer(h), what.rawValue, 0, 0))
+    }
+
+    private func file(_ op: Native.Op, _ index: Int, _ name: String, _ said: String) {
+        guard let h = handle else { return }
+        let ok = name.withCString {
+            trs80_file(UnsafeMutableRawPointer(h), op.rawValue, Int32(index), $0)
+        }
+        if ok {
+            say(said)
+        } else {
+            fail(Native.lastError ?? "that did not work")
+        }
+    }
+}
+
+/// Everything already in the library, newest first.
+func library(in root: URL) -> [URL] {
+    let media = root.appendingPathComponent("media")
+    let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey]
+    let found = (try? FileManager.default.contentsOfDirectory(
+        at: media,
+        includingPropertiesForKeys: keys
+    )) ?? []
+    return found.sorted { a, b in
+        let dateA = (try? a.resourceValues(forKeys: [.contentModificationDateKey]))?
+            .contentModificationDate ?? .distantPast
+        let dateB = (try? b.resourceValues(forKeys: [.contentModificationDateKey]))?
+            .contentModificationDate ?? .distantPast
+        return dateA > dateB
+    }
+}
+
+/// Copy a file the document picker granted into the app's own storage.
+///
+/// The emulator reads only inside its container, which is a rule it enforces itself rather
+/// than leaving to the sandbox — so a picked file is copied in rather than opened where it
+/// lies. That is also what makes a disk writable: a security-scoped URL is not guaranteed
+/// past the launch that produced it, and a disk that could not be written back afterwards
+/// would lose whatever was saved to it.
+func copyIntoLibrary(_ source: URL, root: URL) throws -> String {
+    let media = root.appendingPathComponent("media")
+    try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+    let target = media.appendingPathComponent(source.lastPathComponent)
+
+    let scoped = source.startAccessingSecurityScopedResource()
+    defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+
+    if FileManager.default.fileExists(atPath: target.path) {
+        try FileManager.default.removeItem(at: target)
+    }
+    try FileManager.default.copyItem(at: source, to: target)
+    return "media/\(source.lastPathComponent)"
+}

@@ -351,6 +351,49 @@ impl MachineArgs {
         self.settings.as_ref()
     }
 
+    /// The settings the window should start from, and save back.
+    ///
+    /// The file, with the flags this run actually used folded in. Only the things the
+    /// window cannot recover by looking at the running machine are overlaid: it can read
+    /// the machine, the speed, the audio and what is mounted, but nothing tells it which
+    /// *folder* a `--media-dir` named, or which file the ROM bytes in its hand came from.
+    ///
+    /// Without this, setting a machine up with flags and ticking "save" wrote a file with
+    /// those folders missing — the flags would have to be retyped next launch, which is
+    /// the whole thing the file exists to avoid.
+    #[cfg(feature = "gui")]
+    fn effective_settings(&self) -> trs80_host::Settings {
+        let mut out = self.settings.clone().unwrap_or_default();
+        if let Some(d) = &self.disk_dir {
+            out.folders.disk_dir = Some(d.clone());
+        }
+        if let Some(d) = &self.media_dir {
+            out.folders.media_dir = Some(d.clone());
+        }
+        if let Some(p) = &self.rom {
+            if let [a, b] = p.as_slice() {
+                out.roms.system = Some([a.clone(), b.clone()]);
+            }
+        }
+        if let Some(p) = &self.rom_image {
+            out.roms.system_image = Some(p.clone());
+        }
+        // A file and a built-in set answer the same question, so a flag naming one clears
+        // whatever the file said about the other.
+        if self.charset.is_some() || self.charset_set.is_some() {
+            out.roms.charset = self.charset.clone();
+            out.roms.charset_set = self.charset_set.clone();
+        }
+        if self.charset_b.is_some() || self.charset_b_set.is_some() {
+            out.roms.charset_b = self.charset_b.clone();
+            out.roms.charset_b_set = self.charset_b_set.clone();
+        }
+        if let Some(v) = self.save_disks {
+            out.save_disks_on_exit = v;
+        }
+        out
+    }
+
     /// The machine to start layering flags onto.
     ///
     /// `--preset` when it was given, and otherwise the built-in default. Pulled out of
@@ -1461,7 +1504,7 @@ fn gui(args: GuiArgs) -> Result<()> {
     // The window takes the session, so keep a handle for the teardown.
     let keep = session.clone();
     let media = args.machine.media_library();
-    let started = args.machine.settings.clone().unwrap_or_default();
+    let started = args.machine.effective_settings();
     let save_to = args.machine.settings_path.clone();
     let out = trs80_gui::run(session, roms, media, started, save_to).map_err(|e| {
         // Without a display — over SSH, or in a container built with the feature on —
@@ -1512,7 +1555,7 @@ fn mcp(args: McpArgs) -> Result<()> {
             // Seeded, but `None` for where to save: this window is a courtesy view onto
             // a process serving a model, and such a process has no business writing a
             // settings file into whatever directory it was launched in.
-            let started = args.machine.settings.clone().unwrap_or_default();
+            let started = args.machine.effective_settings();
             return trs80_gui::run(session, roms, media, started, None)
                 .map_err(|e| anyhow::anyhow!("{e}"));
         }
@@ -2076,6 +2119,54 @@ mod tests {
         assert_eq!(typed.speed().unwrap(), Speed::Unthrottled);
         assert!(!typed.audio_on(), "--audio false must settle it");
         assert!(!typed.saves_disks(), "--save-disks false must settle it");
+    }
+
+    /// The flags this run used are what the window starts from, and saves back.
+    ///
+    /// The window can read the machine, the speed and what is mounted off the running
+    /// session, but nothing tells it which folder `--media-dir` named or which file its
+    /// ROM bytes came from. Without these overlaid, a setup done with flags saved a file
+    /// with the folders missing — so they had to be retyped next launch, which is the one
+    /// thing the file exists to prevent.
+    #[test]
+    #[cfg(feature = "gui")]
+    fn the_flags_this_run_used_are_what_the_window_saves() {
+        let args = MachineArgs {
+            media_dir: Some(PathBuf::from("/games")),
+            disk_dir: Some(PathBuf::from("/images")),
+            charset_set: Some("3".into()),
+            save_disks: Some(true),
+            ..Default::default()
+        };
+        let started = args.effective_settings();
+        assert_eq!(started.folders.media_dir, Some(PathBuf::from("/games")));
+        assert_eq!(started.folders.disk_dir, Some(PathBuf::from("/images")));
+        assert_eq!(started.roms.charset_set.as_deref(), Some("3"));
+        assert!(started.save_disks_on_exit);
+
+        // A flag naming a built-in set clears a file that named a charset file, because
+        // they are the same question.
+        let args = MachineArgs {
+            settings: Some(trs80_host::Settings {
+                roms: trs80_host::settings::RomFiles {
+                    charset: Some(PathBuf::from("/fonts/old.bin")),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+            charset_set: Some("3".into()),
+            ..Default::default()
+        };
+        let started = args.effective_settings();
+        assert_eq!(started.roms.charset, None);
+        assert_eq!(started.roms.charset_set.as_deref(), Some("3"));
+
+        // And with no flags at all the file passes through untouched.
+        let args = MachineArgs {
+            settings: Some(saved_ei48()),
+            ..Default::default()
+        };
+        assert_eq!(args.effective_settings(), saved_ei48());
     }
 
     /// A media folder in a settings file never reaches an agent.

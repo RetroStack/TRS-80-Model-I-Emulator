@@ -25,6 +25,8 @@ use trs80_host::MachineView;
 pub enum Tab {
     #[default]
     Machine,
+    /// Settings about the emulator rather than about the machine it is emulating.
+    General,
     Storage,
     Program,
     Roms,
@@ -34,7 +36,11 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 7] = [
+    // General first: it is about the emulator rather than the machine, and what it saves
+    // spans every tab after it. The selected tab still starts on Machine, which is what
+    // the window is for.
+    pub const ALL: [Tab; 8] = [
+        Tab::General,
         Tab::Machine,
         Tab::Roms,
         Tab::Storage,
@@ -53,6 +59,7 @@ impl Tab {
             Tab::Display => "Display",
             Tab::Input => "Input",
             Tab::Advanced => "Advanced",
+            Tab::General => "General",
         }
     }
 }
@@ -120,6 +127,7 @@ impl App {
             Tab::Program => self.program_tab(ui, view),
             Tab::Roms => self.roms_tab(ui),
             Tab::Display => self.display_tab(ui, view),
+            Tab::General => self.general_tab(ui),
             Tab::Input => self.input_tab(ui),
             Tab::Advanced => self.advanced_tab(ui),
         });
@@ -713,18 +721,15 @@ impl App {
         {
             self.save_screenshot();
         }
-
-        self.settings_group(ui);
     }
 
-    /// Remembering all of this for next time.
+    /// The emulator's own settings, rather than the emulated machine's.
     ///
-    /// On the Display tab because this is the tab someone opens to change how the window
-    /// looks, and "and keep it that way" is the next thing they want. The pair — a tick
-    /// for on exit, a button for now — is the shape the Storage tab already uses for
-    /// writing disks back.
-    fn settings_group(&mut self, ui: &mut egui::Ui) {
-        Self::group(ui, "Settings");
+    /// A tab of its own because what it saves spans every other one — the machine, the
+    /// folders, the picture, the sound and what is loaded — so filing it under any single
+    /// tab would describe only a fraction of what the tick does.
+    fn general_tab(&mut self, ui: &mut egui::Ui) {
+        Self::group(ui, "Saved settings");
         let Some(path) = self.save_to.clone() else {
             // Nothing to offer rather than a tick that would do nothing: a run started
             // with --no-config, or the courtesy window over `trs80 mcp`, owns no file.
@@ -752,6 +757,12 @@ impl App {
         if pressed && self.save_settings() {
             self.say(format!("settings saved to {shown}"));
         }
+        // On its own line rather than only in a tooltip: a tab about a file should say
+        // which file, and the answer is the directory the emulator was started from,
+        // which is not otherwise visible from in here.
+        ui.add_space(4.0);
+        ui.small(format!("Written to {shown}"));
+        ui.small("A command-line flag always beats what is saved here.");
     }
 
     /// How the host keyboard reaches the matrix.

@@ -189,6 +189,58 @@ impl Ei {
     }
 }
 
+/// When the CPU last touched each device, in T-states.
+///
+/// A side channel, not state, in the shape [`Cassette::out`](crate::cassette::Cassette::out)
+/// already establishes: skipped by serde, equal to everything. Two machines differing only
+/// in when their tape was last read are the same machine, and a snapshot that carried these
+/// would compare unequal to the machine it was saved from over nothing but a lamp.
+///
+/// **Stamps, not flags.** A front-end samples this at whatever rate it repaints — the
+/// window publishes a view every 8 ms and paints every 16 — so a consumer reading booleans
+/// would miss edges it had no way to notice missing. "When did it last happen" survives any
+/// sampling rate, and a caller compares it against the current cycle to decide how long a
+/// lamp stays lit.
+///
+/// Only the CPU writes here. The debugger's [`Hardware::peek`] and [`Hardware::poke`] go
+/// nowhere near it: looking at a machine must not make its lamps flicker, or opening the
+/// memory editor on `37EC` would light the drive.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Activity {
+    /// The FD1771's own registers, and the `37E0` latch that selects a drive and runs its
+    /// motor. Only with a controller fitted — on a cassette machine that latch is wired to
+    /// nothing.
+    pub floppy: Option<u64>,
+    /// Port `FF` in either direction with the motor relay closed, and the `37E4` latch that
+    /// routes the relay to a deck.
+    pub cassette: Option<u64>,
+    /// The cassette DAC driven with the relay *open*, which is a program using the port as
+    /// a speaker rather than as a tape.
+    pub sound: Option<u64>,
+    /// Ports `E8`–`EB`, with a card fitted to answer them.
+    pub rs232: Option<u64>,
+    /// The printer strobe, and the status poll that waits for the printer to take it.
+    pub printer: Option<u64>,
+}
+
+impl Activity {
+    /// Latest wins, so a poll in the middle of a transfer holds the lamp lit rather than
+    /// stepping it back to an earlier access.
+    #[inline]
+    fn touch(slot: &mut Option<u64>, cycle: u64) {
+        *slot = Some(slot.unwrap_or(cycle).max(cycle));
+    }
+}
+
+// Not part of what a machine *is*; see the doc above. `Hardware` derives `PartialEq`, so
+// without this a restored snapshot would compare unequal to the machine it came from.
+impl PartialEq for Activity {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for Activity {}
+
 /// Everything the CPU can reach.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hardware {
@@ -218,6 +270,10 @@ pub struct Hardware {
     /// Incremented whenever the ROM strobes the key matrix, which is the cheapest
     /// signal that the machine is sitting in a keyboard-wait loop.
     pub keyboard_polls: u64,
+    /// When the CPU last touched each device, for an activity lamp. Skipped by serde and
+    /// equal to everything: see [`Activity`].
+    #[serde(skip)]
+    pub activity: Activity,
 }
 
 fn empty_rom() -> Vec<u8> {
@@ -247,6 +303,7 @@ impl Hardware {
             watch: Watchpoints::default(),
             cycle: 0,
             keyboard_polls: 0,
+            activity: Activity::default(),
             cfg,
         }
     }
@@ -303,9 +360,57 @@ impl Hardware {
     #[inline]
     pub(crate) fn read_bus(&mut self, addr: u16) -> u8 {
         if (EI_BASE..=EI_END).contains(&addr) {
+            self.stamp_ei(addr, false);
             return self.ei_read_acknowledging(addr);
         }
         self.peek(addr)
+    }
+
+    /// A write by the CPU, which is allowed to light a lamp.
+    ///
+    /// The mirror of [`read_bus`](Self::read_bus), and split from [`poke`](Self::poke) for
+    /// the same reason the reads were: the debugger, the memory editor and the agent's
+    /// `trs80_mem` all write through `poke`, and a write to `37EC` typed into one of them
+    /// must not turn the drive light on. The read path had this split already; this is the
+    /// half that did not.
+    #[inline]
+    pub(crate) fn write_bus(&mut self, addr: u16, value: u8) {
+        if (EI_BASE..=EI_END).contains(&addr) {
+            self.stamp_ei(addr, true);
+        }
+        self.poke(addr, value);
+    }
+
+    /// Note that the CPU touched something in the Expansion Interface window.
+    ///
+    /// Which lamp depends on the latch group and, for two of them, on the direction —
+    /// they are not symmetric on the board.
+    fn stamp_ei(&mut self, addr: u16, write: bool) {
+        // No Expansion Interface, no latches: `Z39` is on that board, and the window
+        // floats. `ei_read` and `ei_write` both return early for the same reason.
+        if self.ei.is_none() {
+            return;
+        }
+        let cycle = self.cycle;
+        match Self::ei_group(addr) {
+            // A *read* of `37E0` is the interrupt acknowledge, which a 40 Hz handler does
+            // forty times a second on a machine with no controller at all — so it says
+            // nothing about the drive. A *write* is `Z47`, the drive-select latch, which
+            // also retriggers the motor one-shot.
+            EI_IRQ if write && self.fdc.is_some() => {
+                Activity::touch(&mut self.activity.floppy, cycle)
+            }
+            // `37E4` routes the motor relay to a deck. `Z39` pin 6 goes nowhere, so this
+            // group has no read strobe to stamp.
+            EI_CASSETTE if write => Activity::touch(&mut self.activity.cassette, cycle),
+            // Both directions. The write is the byte going out; the read is the ROM's
+            // ready poll at `05D1`, and stamping *that* is what makes this lamp honest on
+            // a machine with nothing listening — `LPRINT` there hangs in the poll for
+            // ever, and a lit lamp is the truest thing such a machine can say.
+            EI_PRINTER => Activity::touch(&mut self.activity.printer, cycle),
+            EI_DISK if self.fdc.is_some() => Activity::touch(&mut self.activity.floppy, cycle),
+            _ => {}
+        }
     }
 
     /// Read without any side effect: no watchpoints, no keyboard poll counting.
@@ -531,18 +636,31 @@ impl Hardware {
                 if !self.cassette.sample(cycle) {
                     v &= !port_ff::CASSETTE_IN;
                 }
+                // Reading this port with the relay closed is a tape being read — `0241`
+                // does it twice per bit. With the relay open it is the mode-select
+                // readback, and no tape is moving. Read from the latch rather than from
+                // `Cassette`, for the same reason bit 6 above is: the wire leaves the
+                // latch whatever the deck does with it.
+                if self.port_ff & port_ff::MOTOR != 0 {
+                    Activity::touch(&mut self.activity.cassette, cycle);
+                }
                 v
             }
             // The Expansion Interface decodes eight ports here, E8-EF; the card
             // qualifies them on A2 and answers on the lower four. The upper four are
             // decoded by the board and driven by nothing.
-            p if Serial::decodes(p) => match &mut self.serial {
-                Some(s) => {
-                    let cycle = self.cycle;
-                    s.read(p, cycle)
+            p if Serial::decodes(p) => {
+                let cycle = self.cycle;
+                match &mut self.serial {
+                    Some(s) => {
+                        let v = s.read(p, cycle);
+                        Activity::touch(&mut self.activity.rs232, cycle);
+                        v
+                    }
+                    // Nothing to stamp: the board decodes the port but no card answers it.
+                    None => FLOATING,
                 }
-                None => FLOATING,
-            },
+            }
             _ => FLOATING,
         }
     }
@@ -576,6 +694,19 @@ impl Hardware {
                     self.cassette.set_level(cycle, value & port_ff::CAS_LEVEL);
                 }
 
+                // Two devices share this latch, and the relay is the discriminator the
+                // machine itself has. Closed, this is tape: `CSAVE` lights the cassette
+                // lamp alone — and `CSAVE` also drives the DAC, which is right, because on
+                // real hardware you can hear a save through the speaker. Open, a changing
+                // level is a program using the port as a speaker, which is what almost
+                // every game with sound does. Without a discriminator the two lamps would
+                // flash together for ever and neither would mean anything.
+                if value & port_ff::MOTOR != 0 {
+                    Activity::touch(&mut self.activity.cassette, cycle);
+                } else if (old ^ value) & port_ff::CAS_LEVEL != 0 {
+                    Activity::touch(&mut self.activity.sound, cycle);
+                }
+
                 // The character-generator flip-flop is a separate 74LS74 clocked by the
                 // same write strobe, not part of the four-bit latch above — which is
                 // why the edge is detected against its own state rather than against
@@ -591,6 +722,7 @@ impl Hardware {
             p if Serial::decodes(p) && self.serial.is_some() => {
                 let cycle = self.cycle;
                 self.serial.as_mut().unwrap().write(p, value, cycle);
+                Activity::touch(&mut self.activity.rs232, cycle);
             }
             _ => self.push_event(MachineEvent::UnknownPortWrite { port, value }),
         }
@@ -628,7 +760,7 @@ impl Bus for Hardware {
                 value: val,
             });
         }
-        self.poke(addr, val);
+        self.write_bus(addr, val);
     }
 
     #[inline]
@@ -786,6 +918,182 @@ mod tests {
 
     fn hw(cfg: MachineConfig) -> Hardware {
         Hardware::new(cfg, &test_roms())
+    }
+
+    /// An expanded machine with every card fitted, for the activity tests below.
+    fn expanded() -> Hardware {
+        let mut cfg = MachineConfig::ei_48k_disk();
+        let ei = cfg.ei.as_mut().unwrap();
+        ei.rs232 = true;
+        ei.printer_port = true;
+        cfg.printer = PrinterConfig::Capture;
+        hw(cfg)
+    }
+
+    /// **The property the whole activity feature rests on: the debugger lights nothing.**
+    ///
+    /// `peek` was already `&self`, so it could not have. `poke` is the one that could: the
+    /// memory editor, the disassembler's data view and the agent's `trs80_mem` all write
+    /// through it, and before the split `Bus::write` *was* `poke`. Someone typing `37EC`
+    /// into the memory editor to see what the controller does would have made the drive
+    /// light come on — an observation changing what it observes, which is exactly what the
+    /// read path was split to prevent.
+    #[test]
+    fn the_debugger_does_not_light_a_lamp() {
+        let devices = [0x37E0u16, 0x37E4, 0x37E8, 0x37EC];
+        let mut h = expanded();
+        h.cycle = 5_000;
+
+        for addr in devices {
+            h.peek(addr);
+            h.poke(addr, 0x01);
+        }
+        assert_eq!(
+            (
+                h.activity.floppy,
+                h.activity.cassette,
+                h.activity.printer,
+                h.activity.rs232,
+                h.activity.sound
+            ),
+            (None, None, None, None, None),
+            "looking at the machine lit a lamp"
+        );
+
+        // And the CPU's own paths, over the same addresses, do. Asserting only the first
+        // half would pass with the stamping deleted entirely.
+        for addr in devices {
+            h.read_bus(addr);
+            h.write_bus(addr, 0x01);
+        }
+        assert_eq!(h.activity.floppy, Some(5_000));
+        assert_eq!(h.activity.cassette, Some(5_000));
+        assert_eq!(h.activity.printer, Some(5_000));
+    }
+
+    /// A read of `37E0` is the interrupt acknowledge, not the drive.
+    ///
+    /// The 40 Hz handler reads it forty times a second on a machine whose controller is
+    /// idle — or absent — so stamping it would hold the floppy lamp lit for as long as the
+    /// clock was fitted and mean nothing at all.
+    #[test]
+    fn acknowledging_the_timer_is_not_disk_activity() {
+        let mut h = expanded();
+        h.cycle = 1_000;
+        h.read_bus(0x37E0);
+        assert_eq!(h.activity.floppy, None, "the interrupt ack lit the drive");
+        // The write to the same address is `Z47`, which selects a drive and starts its
+        // motor. That is activity.
+        h.write_bus(0x37E0, 0x01);
+        assert_eq!(h.activity.floppy, Some(1_000));
+    }
+
+    /// Port `FF` is two devices on one latch, and the motor relay tells them apart.
+    ///
+    /// Without a discriminator every game with sound would flash the cassette lamp and
+    /// every tape load would flash the speaker, and neither lamp would carry information.
+    /// The relay is the one the machine has: it is what routes the DAC to the tape.
+    #[test]
+    fn the_cassette_port_and_the_speaker_are_told_apart() {
+        // Relay open, level changing: a program using the port as a speaker.
+        let mut h = expanded();
+        h.cycle = 10;
+        h.io_write(0xFF, 0x01);
+        assert_eq!(h.activity.sound, Some(10), "a DAC change was not heard");
+        assert_eq!(h.activity.cassette, None, "and it is not a tape");
+
+        // Relay closed: the same writes are a tape being saved.
+        let mut h = expanded();
+        h.cycle = 20;
+        h.io_write(0xFF, port_ff::MOTOR);
+        assert_eq!(h.activity.cassette, Some(20));
+        assert_eq!(h.activity.sound, None, "the motor was on, so this is tape");
+        // Including the levels that follow, which on real hardware you can hear.
+        h.cycle = 30;
+        h.io_write(0xFF, port_ff::MOTOR | 0x02);
+        assert_eq!(h.activity.cassette, Some(30));
+        assert_eq!(h.activity.sound, None);
+
+        // And reading it: `0241` reads this port twice per bit while loading.
+        h.cycle = 40;
+        h.io_read(0xFF);
+        assert_eq!(h.activity.cassette, Some(40), "a tape read was not noticed");
+        // With the relay open the same read is the mode-select readback, which the ROM
+        // does while nothing is moving.
+        h.io_write(0xFF, 0x00);
+        h.cycle = 50;
+        h.io_read(0xFF);
+        assert_eq!(h.activity.cassette, Some(40), "a readback is not a tape");
+    }
+
+    /// The printer's *status poll* counts, not only the strobe.
+    ///
+    /// This is the one lamp whose honesty depends on a read. A machine with a printer port
+    /// and nothing listening reads `FF` for ever, and the ROM's routine at `05D1` sits in
+    /// that poll — no byte is ever strobed, so a lamp wired only to the strobe would stay
+    /// dark while the machine was wedged printing. Flashing is the truest thing it can say.
+    #[test]
+    fn the_printer_strobe_is_noticed_even_when_nothing_captures_it() {
+        let mut cfg = MachineConfig::ei_48k();
+        cfg.ei.as_mut().unwrap().printer_port = true;
+        cfg.printer = PrinterConfig::Off;
+        let mut h = hw(cfg);
+        h.cycle = 700;
+        h.write_bus(0x37E8, b'A');
+        assert_eq!(h.activity.printer, Some(700), "the strobe was not noticed");
+        h.cycle = 800;
+        h.read_bus(0x37E8);
+        assert_eq!(
+            h.activity.printer,
+            Some(800),
+            "the ready poll was not noticed"
+        );
+    }
+
+    /// The RS-232 ports stamp only when a card is there to answer them.
+    #[test]
+    fn the_serial_ports_only_count_with_a_card_fitted() {
+        let mut bare = hw(MachineConfig::ei_48k());
+        bare.cycle = 99;
+        bare.io_read(0xE8);
+        bare.io_write(0xE9, 0x41);
+        assert_eq!(
+            bare.activity.rs232, None,
+            "an empty socket reported traffic"
+        );
+
+        let mut h = expanded();
+        h.cycle = 99;
+        h.io_read(0xEA);
+        assert_eq!(h.activity.rs232, Some(99));
+        h.cycle = 123;
+        h.io_write(0xE9, 0x41);
+        assert_eq!(h.activity.rs232, Some(123));
+    }
+
+    /// The stamp only moves forwards.
+    ///
+    /// Two devices can be touched in either order within one slice, and a lamp asking "how
+    /// long ago" needs the most recent answer rather than the last one written.
+    #[test]
+    fn a_stamp_never_goes_backwards() {
+        let mut h = expanded();
+        h.cycle = 900;
+        h.write_bus(0x37EC, 0x03);
+        h.cycle = 100;
+        h.write_bus(0x37EC, 0x03);
+        assert_eq!(h.activity.floppy, Some(900));
+    }
+
+    /// A machine with no controller has nothing on that cable to light.
+    #[test]
+    fn without_a_controller_the_disk_registers_light_nothing() {
+        let mut h = hw(MachineConfig::ei_48k());
+        h.cycle = 400;
+        h.read_bus(0x37EC);
+        h.write_bus(0x37EC, 0x03);
+        h.write_bus(0x37E0, 0x01);
+        assert_eq!(h.activity.floppy, None);
     }
 
     #[test]

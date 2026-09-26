@@ -155,3 +155,48 @@ fn the_version_can_be_read_before_the_body() {
     let (version, _rest) = postcard::take_from_bytes::<u16>(&bytes).expect("peek");
     assert_eq!(version, SNAPSHOT_VERSION);
 }
+
+/// **`Hardware::activity` must not reach the wire.** The two goldens above are why.
+///
+/// `Activity` is five `Option<u64>`s carried on `Hardware` for an activity lamp, marked
+/// `#[serde(skip)]`. If that skip is ever removed, postcard starts writing five fields into
+/// the middle of `Hardware` — the encoding changes, every snapshot written by an older
+/// build decodes into garbage while still claiming version 1, and the machine's byte image
+/// starts depending on when its tape was last read.
+///
+/// The goldens would catch that, with a message about a wire format change and no idea
+/// which field caused it. This says which, and says so from the state that makes it visible:
+/// a machine with every stamp set must encode to exactly the same bytes as one with none.
+#[test]
+fn activity_stays_out_of_the_wire_image() {
+    let quiet = postcard::to_allocvec(&canonical_ei().snapshot()).expect("encode");
+
+    let mut busy = canonical_ei();
+    busy.hw.activity = trs80_core::Activity {
+        floppy: Some(1),
+        cassette: Some(2),
+        sound: Some(3),
+        rs232: Some(4),
+        printer: Some(5),
+    };
+    let loud = postcard::to_allocvec(&busy.snapshot()).expect("encode");
+
+    assert_eq!(
+        (loud.len(), fnv1a(&loud)),
+        (quiet.len(), fnv1a(&quiet)),
+        "activity reached the snapshot: it is a side channel, not state, so it must be \
+         #[serde(skip)] on Hardware — see the doc on trs80_core::Activity"
+    );
+
+    // And a machine restored from a snapshot compares equal to the one it was saved from,
+    // which is the other half of the same argument: `Hardware` derives `PartialEq`, so
+    // `Activity` has a hand-written one that is equal to everything. `Hardware` has no
+    // `Debug`, so this is an `assert!` rather than an `assert_eq!`.
+    let snap = busy.snapshot();
+    let mut restored = canonical_ei();
+    restored.restore(&snap).expect("restore");
+    assert!(
+        restored.hw == busy.hw,
+        "a reloaded machine differed from the one it was saved from over a lamp"
+    );
+}

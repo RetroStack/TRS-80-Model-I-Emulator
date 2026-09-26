@@ -63,9 +63,36 @@ Studio creates it; otherwise run `gradle wrapper` once with any Gradle on the pa
 ./gradlew assembleDebug        # or :app:installDebug onto a connected device
 ```
 
-Gradle builds the Rust library for every ABI first, through `cargo ndk`, and puts the
-result where `jniLibs` expects it. If that step fails with `no such subcommand: ndk`, the
-two commands above have not been run.
+Gradle builds the Rust library first, through `cargo ndk`, and puts the result where
+`jniLibs` expects it. If that step fails with `no such subcommand: ndk`, the two commands
+above have not been run.
+
+**Build one architecture while developing.** The native half is a cycle-accurate Z80 built
+with full optimisation, so each ABI takes minutes; all four to install on one device is
+four times the wait for no benefit:
+
+```sh
+./gradlew installDebug -Ptrs80.abis=x86_64      # an Intel Mac's emulator
+./gradlew installDebug -Ptrs80.abis=arm64-v8a   # Apple silicon's emulator, or a phone
+```
+
+Release builds deliberately ignore this and always build all four: a bundle with an ABI
+missing installs fine and then crashes on the devices it left out.
+
+### On the emulator
+
+Use the **host GPU**. With software rendering the guest's own `system_server` can spend
+long enough over a frame to be killed for not responding, which looks like the app hanging
+and is not:
+
+```sh
+emulator -avd <name> -gpu host
+```
+
+A tablet-shaped device is the one to pick — the machine is 64 × 16 characters, so it wants
+the width. With the drawn keyboard showing it takes about 45% of the height, which leaves
+the tube small on a short screen; the **Keys** button on the toolbar hides it and gives the
+picture the whole area. That is what it is for.
 
 ### Testing
 

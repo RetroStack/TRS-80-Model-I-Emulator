@@ -1,0 +1,384 @@
+package org.retrostack.trs80
+
+import android.content.Context
+import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/** The numbers read on every frame. */
+@Immutable
+data class Status(
+    val cycles: Long = 0,
+    val pc: Int = 0,
+    val sp: Int = 0,
+    val halted: Boolean = false,
+    val paused: Boolean = false,
+    val wide: Boolean = false,
+    val vramVersion: Long = 0,
+    val audioDropped: Long = 0,
+    val millis: Double = 0.0,
+    val measuredMhz: Double = 0.0,
+    /** A multiple of 1.774 MHz. `0.0` means Max. */
+    val speed: Double = 1.0,
+)
+
+/** How the picture is tinted and whether it is scanned. */
+@Immutable
+data class Look(val green: Boolean = false, val scanlines: Boolean = false)
+
+/**
+ * The emulator, owned by the app.
+ *
+ * Everything the UI touches goes through here, and nothing else holds the native handle.
+ * The thread rules are the awkward part of a JNI port and are worth stating once:
+ *
+ * * The machine runs on a thread Rust owns. Nothing here blocks waiting for it.
+ * * [poll] runs on the UI's frame clock and only reads what the machine last published.
+ * * The audio pump runs on its own thread and calls [pullAudio] and nothing else.
+ * * [close] must not overlap either, which is why it is called from `onDestroy` after
+ *   the audio pump has been stopped and joined.
+ *
+ * ## Why the state is a flow of two objects rather than thirty
+ *
+ * Compose recomposes what reads a changed value. One object per *rate* — the per-frame
+ * numbers in [status] and [lamps], the rarely-read panels in [details] — means a status
+ * bar that repaints at sixty hertz does not drag the settings sheet with it.
+ */
+class Machine private constructor(
+    private var handle: Long,
+    val root: File,
+) {
+    private val _status = MutableStateFlow(Status())
+    val status: StateFlow<Status> = _status.asStateFlow()
+
+    private val _lamps = MutableStateFlow(Lamp.unpack(null))
+    val lamps: StateFlow<List<Lamp.State>> = _lamps.asStateFlow()
+
+    private val _look = MutableStateFlow(Look())
+    val look: StateFlow<Look> = _look.asStateFlow()
+
+    private val _message = MutableStateFlow<Message?>(null)
+    val message: StateFlow<Message?> = _message.asStateFlow()
+
+    /** Something to tell the person, and whether it went wrong. */
+    @Immutable
+    data class Message(val text: String, val failed: Boolean, val at: Long = System.nanoTime())
+
+    /** The screen texture, filled by [drawInto]. Allocated once and reused for ever. */
+    private val frame: ByteBuffer =
+        ByteBuffer.allocateDirect(Native.FRAME_BYTES).order(ByteOrder.nativeOrder())
+
+    private val longs = LongArray(8)
+    private val doubles = DoubleArray(3)
+
+    val closed: Boolean get() = handle == 0L
+
+    // ---- the frame loop ---------------------------------------------------------
+
+    /**
+     * Reads what the machine last published. Cheap, and safe to call every frame.
+     *
+     * Returns true when the picture changed, so the caller can skip a texture upload.
+     * The video RAM's version is the machine's own counter and only moves on a real byte
+     * change — at a `READY` prompt it never moves at all, because the Level II cursor
+     * does not blink.
+     */
+    fun poll(): Boolean {
+        if (closed) return false
+        val was = _status.value
+        if (Native.nativeStatus(handle, longs, doubles)) {
+            _status.value = Status(
+                cycles = longs[0],
+                pc = longs[1].toInt(),
+                sp = longs[2].toInt(),
+                halted = longs[3] != 0L,
+                paused = longs[4] != 0L,
+                wide = longs[5] != 0L,
+                vramVersion = longs[6],
+                audioDropped = longs[7],
+                millis = doubles[0],
+                measuredMhz = doubles[1],
+                speed = doubles[2],
+            )
+        }
+        _lamps.value = Lamp.unpack(Native.nativeLamps(handle))
+        // The width and the look change the picture without touching video RAM, so the
+        // version alone is not enough to decide whether to redraw. This is the mistake
+        // the desktop window made and fixed: with the cache keyed on video RAM only,
+        // both display toggles were dead exactly at a READY prompt, which is where
+        // someone stands when they try them.
+        return _status.value.vramVersion != was.vramVersion || _status.value.wide != was.wide
+    }
+
+    /** Copies the current picture into the shared buffer and returns it. */
+    fun drawInto(): ByteBuffer {
+        if (!closed) Native.nativeFrame(handle, frame)
+        frame.rewind()
+        return frame
+    }
+
+    // ---- what the toolbar presses ------------------------------------------------
+
+    fun key(code: Int, down: Boolean) = guard { Native.nativeKey(handle, code, down) }
+    fun releaseAll() = guard { Native.nativeReleaseAll(handle) }
+    fun type(text: String) = guard { Native.nativeType(handle, text) }
+
+    fun reset(hard: Boolean) = guard {
+        Native.nativeReset(handle, hard)
+        say(if (hard) "powered off and on" else "reset")
+    }
+
+    fun pause() = guard { Native.nativePause(handle) }
+    fun resume() = guard { Native.nativeResume(handle) }
+
+    fun setSpeed(ratio: Double) = guard { Native.nativeSetSpeed(handle, ratio) }
+
+    fun setLook(look: Look) = guard {
+        _look.value = look
+        Native.nativeSetLook(handle, look.green, look.scanlines)
+    }
+
+    fun setAudio(on: Boolean) = guard { Native.nativeSetAudio(handle, on) }
+
+    /** Called only by the audio pump, on its own thread. */
+    fun pullAudio(out: FloatArray, frames: Int): Int =
+        if (closed) 0 else Native.nativePullAudio(handle, out, frames)
+
+    // ---- media -------------------------------------------------------------------
+
+    fun insertDisk(drive: Int, name: String) = file(Native.Op.INSERT_DISK, drive, name) {
+        "drive $drive: $name"
+    }
+
+    fun ejectDisk(drive: Int) = file(Native.Op.EJECT_DISK, drive, "") {
+        "drive $drive emptied"
+    }
+
+    /**
+     * Writes every changed disk back.
+     *
+     * Also called when the app goes to the background, because a phone can kill the
+     * process without warning and an unflushed disk is the one kind of data loss this
+     * emulator can actually cause.
+     */
+    fun flushDisks() = file(Native.Op.FLUSH_DISKS, 0, "") { "disks written back" }
+
+    fun insertTape(deck: Int, name: String) = file(Native.Op.INSERT_TAPE, deck, name) {
+        "deck $deck: $name — type SYSTEM, the program's name, then /"
+    }
+
+    fun ejectTape(deck: Int) = file(Native.Op.EJECT_TAPE, deck, "") { "deck $deck emptied" }
+    fun record(deck: Int) = file(Native.Op.RECORD, deck, "") { "recording deck $deck" }
+    fun stopRecording() = file(Native.Op.STOP_RECORDING, 0, "") { "recording stopped" }
+    fun saveTape(name: String) = file(Native.Op.SAVE_TAPE, 0, name) { "saved $name" }
+    fun saveState(name: String) = file(Native.Op.SAVE_STATE, 0, name) { "saved $name" }
+    fun loadState(name: String) = file(Native.Op.LOAD_STATE, 0, name) { "restored $name" }
+
+    fun loadProgram(name: String): Int? = guardValue(null) {
+        val json = JSONObject(Native.nativeLoadProgram(handle, name) ?: "{}")
+        say(json.optString("said", "loaded $name"))
+        if (json.isNull("entry")) null else json.getInt("entry")
+    }
+
+    fun startAt(addr: Int) = guard { Native.nativeStartAt(handle, addr) }
+
+    fun screenshot(): String? = guardValue(null) {
+        val dir = File(root, "shots").apply { mkdirs() }
+        val name = "shots/trs80-${System.currentTimeMillis()}.png"
+        val path = Native.nativeScreenshot(handle, name)
+        say("screenshot saved to ${File(path ?: name).name}")
+        dir // referenced so the directory is created before the write
+        path
+    }
+
+    // ---- panels ------------------------------------------------------------------
+
+    fun details(): JSONObject = JSONObject(text(Native.Text.DETAILS) ?: "{}")
+    fun configJson(): String = text(Native.Text.CONFIG) ?: "{}"
+    fun screenText(): String = text(Native.Text.SCREEN) ?: ""
+    fun registers(): String = text(Native.Text.REGISTERS) ?: ""
+    fun disassemble(at: Int, lines: Int): String =
+        if (closed) "" else Native.nativeText(handle, Native.Text.DISASM, at, lines) ?: ""
+
+    fun peek(addr: Int, len: Int): ByteArray =
+        if (closed) ByteArray(0) else Native.nativePeek(handle, addr, len) ?: ByteArray(0)
+
+    fun poke(addr: Int, data: ByteArray) = guard { Native.nativePoke(handle, addr, data) }
+    fun step() = guard { Native.nativeStep(handle) }
+
+    /**
+     * Power-cycles with a different machine.
+     *
+     * Returns true when it took. A configuration the core refuses — 48K with no Expansion
+     * Interface, which is two switches the sheet can offer and a machine nobody can build
+     * — comes back as a message rather than a silent no-op.
+     */
+    fun reconfigure(config: String): Boolean = guardValue(false) {
+        val ok = Native.nativeReconfigure(handle, config)
+        if (ok) say("machine rebuilt and powered on")
+        ok
+    }
+
+    private fun text(what: Int): String? =
+        if (closed) null else Native.nativeText(handle, what, 0, 0)
+
+    // ---- messages and failure ----------------------------------------------------
+
+    fun say(text: String) {
+        _message.value = Message(text, failed = false)
+    }
+
+    fun fail(text: String) {
+        _message.value = Message(text, failed = true)
+    }
+
+    fun clearMessage() {
+        _message.value = null
+    }
+
+    /**
+     * Run something native, turning a failure into a message rather than a crash.
+     *
+     * Every one of these can fail for a reason the person can act on — a disk that is
+     * write-protected, a file that is not a tape, a machine that cannot be built — and an
+     * app that died on any of them would be unusable. What is deliberately *not* caught
+     * is an error from the linker: a missing symbol is a build mistake, and swallowing it
+     * would leave the app quietly doing nothing.
+     */
+    private inline fun guard(body: () -> Unit) {
+        if (closed) return
+        try {
+            body()
+        } catch (e: RuntimeException) {
+            fail(e.message ?: "something went wrong")
+        }
+    }
+
+    private inline fun <T> guardValue(fallback: T, body: () -> T): T {
+        if (closed) return fallback
+        return try {
+            body()
+        } catch (e: RuntimeException) {
+            fail(e.message ?: "something went wrong")
+            fallback
+        }
+    }
+
+    private inline fun file(op: Int, index: Int, name: String, said: () -> String) = guard {
+        if (Native.nativeFile(handle, op, index, name)) say(said())
+    }
+
+    // ---- lifetime ----------------------------------------------------------------
+
+    /**
+     * Stops the machine thread and frees the handle.
+     *
+     * The field is zeroed *before* the native call, so a second call — and any UI thread
+     * still finishing a frame — sees a closed machine rather than a freed pointer.
+     */
+    fun close() {
+        val h = handle
+        handle = 0L
+        if (h != 0L) Native.nativeFree(h)
+    }
+
+    companion object {
+        /**
+         * Starts a machine in the app's own storage.
+         *
+         * [config] is a preset's name, a whole machine as JSON, or empty for the default.
+         */
+        fun start(context: Context, config: String, look: Look): Machine {
+            val root = context.filesDir.apply { mkdirs() }
+            File(root, "media").mkdirs()
+            File(root, "saves").mkdirs()
+            val handle = Native.nativeNew(root.absolutePath, config, look.green, look.scanlines)
+            val machine = Machine(handle, root)
+            machine._look.value = look
+            return machine
+        }
+
+        /** The machine presets, as `name` to the sentence each one uses about itself. */
+        fun presets(): List<Pair<String, String>> {
+            val json = JSONArray(Native.nativeText(0L, Native.Text.PRESETS, 0, 0) ?: "[]")
+            return (0 until json.length()).map {
+                val o = json.getJSONObject(it)
+                o.getString("name") to o.getString("describes")
+            }
+        }
+
+        /**
+         * The drawn keyboard's layout, from Rust.
+         *
+         * In Rust, not here, so that both platforms draw the same keyboard and neither
+         * can invent a key the matrix does not have. The app decides how a cap *looks*;
+         * it does not decide what is on it.
+         */
+        fun keyboard(): List<List<Cap>> {
+            val rows = JSONArray(Native.nativeText(0L, Native.Text.KEYBOARD, 0, 0) ?: "[]")
+            return (0 until rows.length()).map { r ->
+                val row = rows.getJSONArray(r)
+                (0 until row.length()).map { c ->
+                    val o = row.getJSONObject(c)
+                    Cap(
+                        code = o.getInt("code"),
+                        label = o.getString("label"),
+                        shifted = o.getString("shifted"),
+                        units = o.getInt("units"),
+                    )
+                }
+            }
+        }
+    }
+
+    /** One key on the drawn keyboard. [units] is quarter-key widths. */
+    @Immutable
+    data class Cap(val code: Int, val label: String, val shifted: String, val units: Int)
+}
+
+/**
+ * Copy a file the document picker granted into the app's own storage.
+ *
+ * The emulator only reads inside its sandbox, which is a rule it enforces itself rather
+ * than leaving to the operating system — so a picked file is copied in rather than opened
+ * where it lies. That is also what makes a disk writable: a `content://` grant does not
+ * survive a reboot, and a disk that could not be written back after one would lose
+ * whatever was saved to it.
+ */
+suspend fun copyIntoLibrary(context: Context, uri: android.net.Uri, name: String, root: File): String =
+    withContext(Dispatchers.IO) {
+        val media = File(root, "media").apply { mkdirs() }
+        val safe = name.substringAfterLast('/').ifBlank { "file" }
+        val target = File(media, safe)
+        context.contentResolver.openInputStream(uri).use { input ->
+            requireNotNull(input) { "$safe: nothing to read" }
+            target.outputStream().use { input.copyTo(it) }
+        }
+        "media/$safe"
+    }
+
+/** Everything already in the library, newest first. */
+fun library(root: File): List<File> =
+    File(root, "media").listFiles()?.sortedByDescending { it.lastModified() } ?: emptyList()
+
+/** Runs [poll] on a loop for as long as the scope lives. */
+fun CoroutineScope.pump(machine: Machine, onFrame: (Boolean) -> Unit) = launch {
+    while (isActive && !machine.closed) {
+        onFrame(machine.poll())
+        // Sixteen milliseconds, matched to a 60 Hz display rather than to the machine.
+        // The emulator's own pacing is Rust's business; this is only how often the app
+        // looks at it, and looking faster than the panel refreshes buys nothing.
+        kotlinx.coroutines.delay(16)
+    }
+}

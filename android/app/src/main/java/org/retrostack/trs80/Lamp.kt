@@ -1,0 +1,60 @@
+package org.retrostack.trs80
+
+/**
+ * The status row: what this machine has, and what it is doing.
+ *
+ * Two independent channels, decided in Rust so both platforms light the same lamps:
+ * [Level] is **presence** — what is fitted and what is in it — and [State.flashing] is
+ * **activity**, meaning the CPU touched that device in the last tenth of a second.
+ *
+ * Folding them into one brightness would mean a disk that has been written and not saved
+ * either stops saying so or stops saying it is being written, and both are worth seeing.
+ */
+enum class Lamp(val label: String) {
+    FLOPPY("floppy"),
+    CASSETTE("cassette"),
+    PRINTER("printer"),
+    RS232("RS-232"),
+    CLOCK("clock"),
+
+    /** Not a card: a modification to the keyboard unit itself. */
+    LOWERCASE("lowercase mod"),
+
+    /** Not hardware: whether this app is playing what the cassette port does. */
+    SOUND("sound");
+
+    /** Which settings section a tap on this lamp opens. */
+    val section: Section
+        get() = when (this) {
+            FLOPPY, CASSETTE, SOUND -> Section.STORAGE
+            else -> Section.MACHINE
+        }
+
+    enum class Section { MACHINE, STORAGE }
+
+    enum class Level { ABSENT, IDLE, LIVE, ATTENTION }
+
+    data class State(val level: Level, val flashing: Boolean)
+
+    companion object {
+        private val levels = Level.entries.toTypedArray()
+
+        /**
+         * Unpacks the seven bytes `Native.nativeLamps` returns.
+         *
+         * Level in the low two bits, flashing in bit 2 — the layout is pinned on both
+         * sides, because swapping the halves would give every lamp a plausible-looking
+         * wrong state rather than an obvious failure.
+         */
+        fun unpack(packed: ByteArray?): List<State> {
+            val idle = State(Level.IDLE, false)
+            if (packed == null || packed.size < entries.size) {
+                return List(entries.size) { idle }
+            }
+            return entries.map { lamp ->
+                val b = packed[lamp.ordinal].toInt()
+                State(levels[b and 0b11], (b and 0b100) != 0)
+            }
+        }
+    }
+}

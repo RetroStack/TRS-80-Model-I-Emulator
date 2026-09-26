@@ -1,0 +1,212 @@
+package org.retrostack.trs80
+
+import java.nio.ByteBuffer
+
+/**
+ * The Rust library, declared.
+ *
+ * Every method here has a counterpart in `rust/src/jni_bridge.rs` with a name derived
+ * from this package, this class and this method — so a rename on either side is a
+ * `UnsatisfiedLinkError` at the first call rather than a compile error. That is the one
+ * genuinely fragile seam in the port, and it is why this object is small, flat and
+ * exhaustively commented: everything else lives behind [Machine].
+ *
+ * A failure throws a `RuntimeException` carrying the message the emulator produced. The
+ * messages are written to be shown to a person, because they come from six crates with
+ * six error types and nothing here would do anything with a code except look up the same
+ * sentence.
+ *
+ * ## The handle
+ *
+ * A `Long` holding a Rust pointer. [nativeFree] reclaims it and must be called exactly
+ * once; the Rust side treats zero as "already freed" so that `onDestroy` and a finaliser
+ * can both arrive without a crash. [Machine] is the only thing that should touch it.
+ */
+object Native {
+
+    init {
+        System.loadLibrary("trs80_android")
+        nativeInstallLogging()
+    }
+
+    /** Sends Rust panics to logcat, so a crash report has a message rather than a stack. */
+    private external fun nativeInstallLogging()
+
+    // ---- lifetime -----------------------------------------------------------------
+
+    /**
+     * Starts a machine and returns its handle.
+     *
+     * [config] is empty for the default 16K machine, a preset's name such as
+     * `ei-48k-disk`, or a whole machine as JSON — the same JSON [nativeText] returns for
+     * [Text.CONFIG], so the settings sheet can read one, change a field and hand it back.
+     */
+    external fun nativeNew(
+        root: String,
+        config: String,
+        green: Boolean,
+        scanlines: Boolean,
+    ): Long
+
+    external fun nativeFree(handle: Long)
+
+    /**
+     * Power-cycles the machine with a different configuration, keeping the handle.
+     *
+     * A Model I cannot gain RAM while it is running: the ROM sizes memory once, at
+     * power-on. So Apply is a power cycle, and the sheet says so rather than pretending.
+     */
+    external fun nativeReconfigure(handle: Long, config: String): Boolean
+
+    // ---- drawing ------------------------------------------------------------------
+
+    /**
+     * Copies the current picture into [buffer], which must be a **direct** ByteBuffer of
+     * at least [FRAME_BYTES].
+     *
+     * Direct, and allocated once, so a frame is a `memcpy` into memory outside the Java
+     * heap. A `ByteArray` return would be a 590 KB allocation sixty times a second, which
+     * on a phone is a battery cost before it is a stutter.
+     */
+    external fun nativeFrame(handle: Long, buffer: ByteBuffer): Boolean
+
+    /**
+     * Fills [longs] (8) and [doubles] (3) with the numbers read every frame.
+     *
+     * Two pre-allocated arrays rather than an object, for the same reason the frame goes
+     * into a direct buffer: this is on the draw path.
+     *
+     * `longs` is cycles, PC, SP, halted, paused, wide, vramVersion, audioDropped.
+     * `doubles` is emulated milliseconds, measured MHz, speed (0.0 meaning Max).
+     */
+    external fun nativeStatus(handle: Long, longs: LongArray, doubles: DoubleArray): Boolean
+
+    /** The seven lamps: level in the low two bits, flashing in bit 2. See [Lamp]. */
+    external fun nativeLamps(handle: Long): ByteArray?
+
+    external fun nativeSetLook(handle: Long, green: Boolean, scanlines: Boolean)
+
+    // ---- input --------------------------------------------------------------------
+
+    /** One matrix position, down or up. [code] is `row * 8 + bit`, as [Text.KEYBOARD] gives it. */
+    external fun nativeKey(handle: Long, code: Int, down: Boolean)
+
+    /** Releases everything held. Called when the app loses focus, so a key cannot stick. */
+    external fun nativeReleaseAll(handle: Long)
+
+    /** Types a string with the ROM's own key timings — for paste, not for the drawn keys. */
+    external fun nativeType(handle: Long, text: String)
+
+    // ---- running ------------------------------------------------------------------
+
+    /**
+     * [hard] false is the RESET button, which is wired to the Z80's NMI and warm-starts
+     * BASIC with the program intact. True is the power switch, which clears the RAM.
+     * They are genuinely different machines' behaviour and the toolbar offers both.
+     */
+    external fun nativeReset(handle: Long, hard: Boolean)
+
+    external fun nativePause(handle: Long)
+    external fun nativeResume(handle: Long)
+
+    /** A multiple of 1.774 MHz. `0.0` is Max. */
+    external fun nativeSetSpeed(handle: Long, ratio: Double)
+
+    // ---- sound --------------------------------------------------------------------
+
+    external fun nativeSetAudio(handle: Long, on: Boolean)
+
+    /**
+     * Fills [out] with up to [frames] mono samples and returns how many were real.
+     *
+     * Called from the AudioTrack writer thread. Whatever is not filled is silence, never
+     * a repeat: a repeat is a burst of whatever the game last played, at full volume, on
+     * every underrun.
+     */
+    external fun nativePullAudio(handle: Long, out: FloatArray, frames: Int): Int
+
+    // ---- files --------------------------------------------------------------------
+
+    /** Every one-name file operation. [op] is an [Op]. */
+    external fun nativeFile(handle: Long, op: Int, index: Int, name: String): Boolean
+
+    /** Loads a program. Returns JSON: `{"said": "...", "entry": 32512}`. */
+    external fun nativeLoadProgram(handle: Long, name: String): String?
+
+    external fun nativeStartAt(handle: Long, addr: Int)
+
+    /** Writes a PNG of the screen and returns its path. */
+    external fun nativeScreenshot(handle: Long, name: String): String?
+
+    /** Every readout that comes back as text. [what] is a [Text]. */
+    external fun nativeText(handle: Long, what: Int, addr: Int, count: Int): String?
+
+    // ---- the debugger -------------------------------------------------------------
+
+    external fun nativePeek(handle: Long, addr: Int, len: Int): ByteArray?
+    external fun nativePoke(handle: Long, addr: Int, data: ByteArray)
+    external fun nativeStep(handle: Long)
+
+    // ---- the numbers both sides agree on ------------------------------------------
+
+    /**
+     * File operations, matching the `OP_` constants in `jni_bridge.rs`.
+     *
+     * Integers rather than strings because this is a boundary crossing and parsing a
+     * string on the far side of one buys nothing. `NativeContractTest` pins the values;
+     * the Rust side has the same list and neither can be changed alone without that test
+     * failing.
+     */
+    object Op {
+        const val INSERT_DISK = 0
+        const val EJECT_DISK = 1
+        const val FLUSH_DISKS = 2
+        const val INSERT_TAPE = 3
+        const val EJECT_TAPE = 4
+        const val RECORD = 5
+        const val STOP_RECORDING = 6
+        const val SAVE_TAPE = 7
+        const val SAVE_STATE = 8
+        const val LOAD_STATE = 9
+    }
+
+    /** Text readouts, matching the `TEXT_` constants in `jni_bridge.rs`. */
+    object Text {
+        const val DETAILS = 0
+        const val CONFIG = 1
+        const val SCREEN = 2
+        const val REGISTERS = 3
+        const val DISASM = 4
+
+        /**
+         * The machine presets. Static — it describes the build, not a machine — so it may
+         * be asked with a zero handle, which is what lets the first-run sheet offer a
+         * choice before anything has started.
+         */
+        const val PRESETS = 5
+
+        /** The drawn keyboard's layout, likewise static. */
+        const val KEYBOARD = 6
+    }
+
+    /** Emulated dots across the screen: 64 characters of 6. */
+    const val SCREEN_W = 64 * 6
+
+    /** Emulated dot rows: 16 cells of 12. */
+    const val SCREEN_H = 16 * 12
+
+    /**
+     * Output rows per emulated dot.
+     *
+     * Two, so a scanline can be half a dot tall. At one row per dot the dimming could
+     * only ever darken a whole row of dots, which at four screen pixels per dot is a
+     * four-pixel bar under every four-pixel dot — half the picture, in stripes.
+     */
+    const val ROWS_PER_DOT = 2
+
+    /** The height of the texture, which is not the height of the machine's screen. */
+    const val FRAME_H = SCREEN_H * ROWS_PER_DOT
+
+    /** RGBA. Must equal `frame::FRAME_BYTES` on the Rust side. */
+    const val FRAME_BYTES = SCREEN_W * FRAME_H * 4
+}

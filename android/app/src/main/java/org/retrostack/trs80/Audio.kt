@@ -1,0 +1,142 @@
+package org.retrostack.trs80
+
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioTrack
+import kotlin.concurrent.thread
+
+/**
+ * Plays what the cassette port does.
+ *
+ * The Model I has no sound chip. What it has is a two-bit DAC on the cassette port, and
+ * every game with sound drives it directly — so this is the cassette output, reconstructed
+ * into PCM in Rust and pulled through a lock-free ring.
+ *
+ * ## Why a thread and not a callback
+ *
+ * `AudioTrack` in static mode wants to be written to, and `AudioTrack.OnPlaybackPositionUpdateListener`
+ * fires on a handler the app owns — which would put the audio pull on the main thread and
+ * make a dropped frame into a click. A thread doing blocking writes is the arrangement
+ * `AudioTrack` is designed for: the write blocks until the device has room, which paces
+ * the loop exactly as fast as the sound is consumed, with no timer and no drift of its
+ * own.
+ *
+ * ## Underruns
+ *
+ * The ring hands back fewer frames than asked for whenever the machine is behind, and the
+ * rest is **silence** — never a repeat of what was there before. A repeat is a burst of
+ * whatever the game last played, at full volume, on every pause; silence is a gap nobody
+ * notices at these lengths.
+ */
+class Audio(private val machine: Machine) {
+
+    private var track: AudioTrack? = null
+    private var pump: Thread? = null
+
+    @Volatile
+    private var running = false
+
+    /** Mono, 44.1 kHz, float — what the Rust side produces, with no resampling between. */
+    private val rate = 44_100
+
+    /**
+     * How much the device buffers.
+     *
+     * Four times the minimum. The minimum alone is what the hardware can do and not what
+     * a phone under load can keep fed: at the minimum a garbage collection in another app
+     * is an audible gap. Four times is about 40 ms, which is below the point where a key
+     * press and its click stop feeling simultaneous.
+     */
+    private fun bufferFrames(): Int {
+        val min = AudioTrack.getMinBufferSize(
+            rate,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_FLOAT,
+        )
+        // `getMinBufferSize` reports bytes and can report an error as a negative number.
+        val frames = if (min > 0) min / 4 else rate / 50
+        return frames * 4
+    }
+
+    fun start() {
+        if (running) return
+        val frames = bufferFrames()
+        val built = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    // `GAME`, not `MEDIA`: it tells the system this is latency-sensitive
+                    // and interruptible, and keeps the emulator out of the "now playing"
+                    // controls, where a beeping BASIC program has no business being.
+                    .setUsage(AudioAttributes.USAGE_GAME)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                    .setSampleRate(rate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+            )
+            .setBufferSizeInBytes(frames * 4)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+            .build()
+
+        if (built.state != AudioTrack.STATE_INITIALIZED) {
+            built.release()
+            machine.fail("this device would not open an audio output")
+            return
+        }
+
+        track = built
+        machine.setAudio(true)
+        built.play()
+        running = true
+
+        // A quarter of the device's buffer per write, so the loop wakes often enough to
+        // keep it topped up without spending its time in `write`.
+        val chunk = (frames / 4).coerceAtLeast(64)
+        val buf = FloatArray(chunk)
+        pump = thread(name = "trs80-audio", isDaemon = true, priority = Thread.MAX_PRIORITY) {
+            while (running) {
+                machine.pullAudio(buf, chunk)
+                // Blocking, which is what paces this loop: the call returns when the
+                // device has taken the samples, so nothing here has to know how fast
+                // that is.
+                val wrote = built.write(buf, 0, chunk, AudioTrack.WRITE_BLOCKING)
+                if (wrote < 0) break
+            }
+        }
+    }
+
+    /**
+     * Stops playing and closes the device.
+     *
+     * Joined rather than abandoned: the pump calls into Rust, and the handle must not be
+     * freed while a write is in flight. The timeout is a guard against a device driver
+     * that blocks for ever in `write`, which some do when the audio route changes at
+     * exactly the wrong moment; after it, the track is released anyway and the daemon
+     * thread dies with the process.
+     */
+    fun stop() {
+        if (!running) return
+        running = false
+        val t = track
+        track = null
+        // Pause before the join: a blocking `write` returns as soon as the track stops
+        // consuming, so this is what lets the pump notice that `running` went false.
+        runCatching { t?.pause() }
+        pump?.join(500)
+        pump = null
+        runCatching {
+            t?.flush()
+            t?.stop()
+        }
+        t?.release()
+        machine.setAudio(false)
+    }
+
+    val on: Boolean get() = running
+}

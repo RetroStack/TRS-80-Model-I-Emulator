@@ -1,0 +1,191 @@
+package org.retrostack.trs80
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/**
+ * The JNI boundary, checked against the Rust source rather than against a copy of it.
+ *
+ * Every number and every name here exists twice — once in Kotlin and once in
+ * `rust/src/jni_bridge.rs` — and nothing in either toolchain checks that the two agree.
+ * A renamed method is an `UnsatisfiedLinkError` on the first call, which at least fails
+ * loudly. A **renumbered constant is worse**: `nativeFile` would quietly eject a disk
+ * where it was asked to insert a tape, with no error anywhere.
+ *
+ * So these tests read the Rust file and compare. They run on the JVM with no device and
+ * no NDK, which means they run in a plain `./gradlew test` and in CI.
+ */
+class NativeContractTest {
+
+    private val bridge: String by lazy {
+        // From `app/` up to `android/`, which is where the Rust crate lives beside it.
+        val file = File("../rust/src/jni_bridge.rs")
+        assertTrue(
+            "cannot find ${file.absolutePath} — has the Rust crate moved?",
+            file.exists(),
+        )
+        file.readText()
+    }
+
+    private val lib: String by lazy { File("../rust/src/lib.rs").readText() }
+
+    /** `const NAME: jint = 7;` */
+    private fun rustConst(name: String): Int {
+        val m = Regex("""const\s+$name\s*:\s*jint\s*=\s*(\d+)\s*;""").find(bridge)
+        assertTrue("$name is not declared in jni_bridge.rs", m != null)
+        return m!!.groupValues[1].toInt()
+    }
+
+    @Test
+    fun `file operations have the same numbers on both sides`() {
+        assertEquals(rustConst("OP_INSERT_DISK"), Native.Op.INSERT_DISK)
+        assertEquals(rustConst("OP_EJECT_DISK"), Native.Op.EJECT_DISK)
+        assertEquals(rustConst("OP_FLUSH_DISKS"), Native.Op.FLUSH_DISKS)
+        assertEquals(rustConst("OP_INSERT_TAPE"), Native.Op.INSERT_TAPE)
+        assertEquals(rustConst("OP_EJECT_TAPE"), Native.Op.EJECT_TAPE)
+        assertEquals(rustConst("OP_RECORD"), Native.Op.RECORD)
+        assertEquals(rustConst("OP_STOP_RECORDING"), Native.Op.STOP_RECORDING)
+        assertEquals(rustConst("OP_SAVE_TAPE"), Native.Op.SAVE_TAPE)
+        assertEquals(rustConst("OP_SAVE_STATE"), Native.Op.SAVE_STATE)
+        assertEquals(rustConst("OP_LOAD_STATE"), Native.Op.LOAD_STATE)
+    }
+
+    @Test
+    fun `text readouts have the same numbers on both sides`() {
+        assertEquals(rustConst("TEXT_DETAILS"), Native.Text.DETAILS)
+        assertEquals(rustConst("TEXT_CONFIG"), Native.Text.CONFIG)
+        assertEquals(rustConst("TEXT_SCREEN"), Native.Text.SCREEN)
+        assertEquals(rustConst("TEXT_REGISTERS"), Native.Text.REGISTERS)
+        assertEquals(rustConst("TEXT_DISASM"), Native.Text.DISASM)
+        assertEquals(rustConst("TEXT_PRESETS"), Native.Text.PRESETS)
+        assertEquals(rustConst("TEXT_KEYBOARD"), Native.Text.KEYBOARD)
+    }
+
+    /**
+     * Every `external fun` has an entry point with the mangled name JNI will look for.
+     *
+     * This is the check that turns a whole class of launch-day crash into a test failure.
+     * JNI resolves by name at the first call, so a method renamed on one side only is an
+     * `UnsatisfiedLinkError` the moment a person presses that button — which, for
+     * something like the debugger, might be long after the build was shipped.
+     */
+    @Test
+    fun `every declared method exists in the Rust bridge`() {
+        val declared = Regex("""external fun (\w+)\(""")
+            .findAll(File("src/main/java/org/retrostack/trs80/Native.kt").readText())
+            .map { it.groupValues[1] }
+            .toList()
+
+        assertTrue("no external methods were found to check", declared.size > 20)
+
+        val source = bridge + lib
+        val missing = declared.filterNot { name ->
+            source.contains("Java_org_retrostack_trs80_Native_$name")
+        }
+        assertEquals("these have no Rust entry point: $missing", emptyList<String>(), missing)
+    }
+
+    /**
+     * The frame buffer's size is agreed on to the byte.
+     *
+     * The app allocates one direct buffer at startup and reuses it for the life of the
+     * process, so a disagreement is a crash on the very first frame — or, worse, a
+     * short buffer that the Rust side refuses, leaving a black screen and an exception
+     * nobody sees.
+     */
+    @Test
+    fun `the frame buffer is the size Rust will write`() {
+        val frame = File("../rust/src/frame.rs").readText()
+        fun constant(name: String): Int {
+            val m = Regex("""const $name: usize = ([^;]+);""").find(frame)
+            assertTrue("$name is not declared in frame.rs", m != null)
+            // The expressions are small products of literals: `64 * 6`.
+            return m!!.groupValues[1].split('*').map { it.trim().toInt() }.reduce(Int::times)
+        }
+        assertEquals(constant("SCREEN_W"), Native.SCREEN_W)
+        assertEquals(constant("SCREEN_H"), Native.SCREEN_H)
+        assertEquals(constant("ROWS_PER_DOT"), Native.ROWS_PER_DOT)
+        assertEquals(
+            Native.SCREEN_W * Native.SCREEN_H * Native.ROWS_PER_DOT * 4,
+            Native.FRAME_BYTES,
+        )
+    }
+
+    /**
+     * The seven lamps are in the order Rust packs them.
+     *
+     * The row is unpacked by ordinal, so a lamp inserted in the middle on one side only
+     * would shift every lamp after it — and each would show a plausible state belonging
+     * to its neighbour, which is the kind of wrongness nobody notices in a screenshot.
+     */
+    @Test
+    fun `the lamps are in the same order on both sides`() {
+        val lamps = File("../rust/src/lamps.rs").readText()
+        val body = Regex("""pub enum Which \{(.*?)\n\}""", RegexOption.DOT_MATCHES_ALL)
+            .find(lamps)!!
+            .groupValues[1]
+        val order = Regex("""^\s*(\w+)\s*(?:=\s*\d+)?\s*,""", RegexOption.MULTILINE)
+            .findAll(body)
+            .map { it.groupValues[1].uppercase() }
+            .toList()
+
+        assertEquals(Lamp.entries.map { it.name }, order)
+    }
+}
+
+/**
+ * The parts of [Lamp] that need no device.
+ */
+class LampTest {
+
+    /** Level in the low two bits, flashing in bit 2 — the two channels do not mix. */
+    @Test
+    fun `unpacking keeps presence and activity apart`() {
+        val packed = byteArrayOf(
+            (Lamp.Level.ATTENTION.ordinal or 0b100).toByte(), // floppy: dirty *and* busy
+            Lamp.Level.IDLE.ordinal.toByte(),
+            Lamp.Level.ABSENT.ordinal.toByte(),
+            Lamp.Level.ABSENT.ordinal.toByte(),
+            (Lamp.Level.IDLE.ordinal or 0b100).toByte(),      // the clock, mid-blink
+            Lamp.Level.ABSENT.ordinal.toByte(),
+            Lamp.Level.LIVE.ordinal.toByte(),
+        )
+        val row = Lamp.unpack(packed)
+
+        assertEquals(Lamp.Level.ATTENTION, row[Lamp.FLOPPY.ordinal].level)
+        assertTrue(
+            "a busy disk must still say it is unsaved",
+            row[Lamp.FLOPPY.ordinal].flashing,
+        )
+        assertEquals(Lamp.Level.IDLE, row[Lamp.CLOCK.ordinal].level)
+        assertTrue(row[Lamp.CLOCK.ordinal].flashing)
+        assertEquals(false, row[Lamp.SOUND.ordinal].flashing)
+        assertEquals(Lamp.Level.LIVE, row[Lamp.SOUND.ordinal].level)
+    }
+
+    /**
+     * A short or absent reply gives a full row rather than an exception.
+     *
+     * `nativeLamps` returns null when the machine has been closed, and the status bar is
+     * composed on the frame after that happens — during `onDestroy`, every time. Throwing
+     * there would turn every ordinary exit into a crash report.
+     */
+    @Test
+    fun `a missing reply still produces a full row`() {
+        assertEquals(Lamp.entries.size, Lamp.unpack(null).size)
+        assertEquals(Lamp.entries.size, Lamp.unpack(ByteArray(2)).size)
+        assertTrue(Lamp.unpack(null).none { it.flashing })
+    }
+
+    /** A lamp opens the part of the settings that configures it. */
+    @Test
+    fun `tapping a lamp lands somewhere that can change it`() {
+        assertEquals(Lamp.Section.STORAGE, Lamp.FLOPPY.section)
+        assertEquals(Lamp.Section.STORAGE, Lamp.CASSETTE.section)
+        assertEquals(Lamp.Section.STORAGE, Lamp.SOUND.section)
+        assertEquals(Lamp.Section.MACHINE, Lamp.RS232.section)
+        assertEquals(Lamp.Section.MACHINE, Lamp.LOWERCASE.section)
+    }
+}

@@ -1,0 +1,180 @@
+# TRS-80 Model I — Android
+
+A TRS-80 Model I on a phone or a tablet: the real Level II ROM on a cycle-accurate Z80,
+the same emulator core the desktop build uses, with a touch front end.
+
+Nothing is reimplemented. The Z80, the video board, the FD1771, the cassette port and the
+Expansion Interface are the emulator's own crates, unchanged; what is here is a JNI bridge
+and a Compose app.
+
+---
+
+## What works
+
+| | |
+|---|---|
+| Machine | 4K / 16K / 32K / 48K, with or without an Expansion Interface |
+| Cards | Real-time clock, floppy controller, printer port, RS-232, lowercase modification |
+| Display | 64 × 16 with the machine's own dot shape, 32-column wide mode, green-screen and scanline options |
+| Keyboard | The Model I's own layout, drawn — including `@`, `BREAK`, `CLEAR` and the arrows |
+| Storage | Tapes (`.cas`, `.cpt`, `.wav`) and disks (`.dsk`, `.jv1`, `.jv3`, `.dmk`), written back |
+| Programs | `.cmd` unpacked, `.bas` tokenised and `.asm` assembled straight into memory |
+| Sound | The cassette-port DAC, which is what every Model I game with sound uses |
+| State | Quick save and restore |
+| Debugger | Registers, disassembly and a memory window, live while the machine runs |
+
+Files open from a file manager as well as from the app: tapping a `.dsk` anywhere on the
+device offers this app, and it goes into drive 0.
+
+## What it asks of the device
+
+**No permissions at all.** Files arrive through the system document picker, which hands
+over one file rather than access to storage, and everything is kept in the app's own
+sandbox. There is nothing here a permission would enable.
+
+Android 8.0 (API 26) and later, on `arm64-v8a`, `armeabi-v7a`, `x86_64` or `x86`.
+
+---
+
+## Building
+
+### Once
+
+```sh
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
+cargo install cargo-ndk
+```
+
+and an NDK installed through Android Studio's SDK Manager, with `ANDROID_NDK_HOME`
+pointing at it — for example:
+
+```sh
+export ANDROID_NDK_HOME="$HOME/Library/Android/sdk/ndk/27.1.12297006"
+```
+
+### Then
+
+The wrapper's jar is not committed — a binary that runs on every build is not something
+anyone reviews, and the version and SHA-256 pinned in `gradle/wrapper/gradle-wrapper.properties`
+are a stronger guarantee than committing it would be. Opening the project in Android
+Studio creates it; otherwise run `gradle wrapper` once with any Gradle on the path.
+
+```sh
+./gradlew assembleDebug        # or :app:installDebug onto a connected device
+```
+
+Gradle builds the Rust library for every ABI first, through `cargo ndk`, and puts the
+result where `jniLibs` expects it. If that step fails with `no such subcommand: ndk`, the
+two commands above have not been run.
+
+### Testing
+
+```sh
+cd rust && cargo test          # the emulator bridge: sandbox, frame, lamps, keyboard, audio
+./gradlew test                 # the JNI contract, on the JVM — no device needed
+```
+
+Both run without a device. `cargo test` covers everything that decides what the app
+*does*, because that is all in Rust; `./gradlew test` checks the boundary between the two
+languages, which nothing else checks — see below.
+
+---
+
+## How it is put together
+
+```
+android/
+  rust/          A Rust library: the emulator, plus a JNI surface
+    src/emu.rs       every decision about what a control means
+    src/frame.rs     video RAM to RGBA: phosphor, scanlines
+    src/lamps.rs     the seven status lamps: presence, and activity
+    src/keys.rs      the Model I keyboard, as data
+    src/audio.rs     a lock-free ring to the audio device
+    src/jni_bridge.rs   type conversion, and nothing else
+  app/           The Compose app
+```
+
+### The split, and why it is where it is
+
+Everything that decides behaviour is in Rust, in `emu.rs`, and everything in
+`jni_bridge.rs` is type conversion. That is not tidiness: it is what makes the port
+testable. `cargo test` runs the sandbox rule, the frame cache, the lamp logic, the
+keyboard layout and the audio ring on a development machine with no device and no NDK.
+What is left to go wrong on a device is the conversion, which the compiler checks.
+
+It is also what stops the two platforms drifting. The other one has the same `emu.rs`
+shape behind a C ABI instead of a JNI one, so "what does the Reset button do" has one
+answer.
+
+### The one genuinely fragile seam
+
+JNI resolves methods **by name, at the first call**. A method renamed on one side only is
+an `UnsatisfiedLinkError` when somebody presses that button — possibly long after release.
+A renumbered constant is worse: `nativeFile` would quietly eject a disk where it was asked
+to insert a tape, with no error anywhere.
+
+`NativeContractTest` reads the Rust source and compares: every `external fun` has an entry
+point, every operation code matches, the frame buffer is the same size on both sides, and
+the lamps are in the same order. It runs on the JVM, so it runs in a plain `./gradlew test`.
+
+### Things that are decided in Rust on purpose
+
+* **The keyboard layout.** In `keys.rs`, so the drawn keyboard cannot invent a key the
+  matrix does not have, and so both platforms show the same one. The app decides how a cap
+  looks; it does not decide what is on it.
+* **The lamps.** Which lamp is lit, and whether it is flashing, is one table rather than
+  two.
+* **The machine's configuration.** It crosses as the core's own serde JSON, so a field
+  added to `MachineConfig` appears in the settings sheet with nothing to keep in step.
+
+---
+
+## Decisions worth knowing about
+
+**A dot is half as wide as it is tall.** The machine draws 384 active dots inside a
+112-character line and 192 scanlines inside a 264-line frame, so the lit area is about 57%
+of the width and 73% of the height of a 4 : 3 tube. Square pixels stretch everything
+horizontally — which is what most screenshots of this machine on the internet do, and why
+the letters look wrong in them.
+
+**Scanlines are half a dot tall.** At one output row per emulated dot the dimming could
+only darken whole rows, which at four screen pixels per dot is a four-pixel bar under every
+four-pixel dot — half the picture, in stripes. So the texture is twice as tall as the
+machine's screen and the lower half of each dot is dimmed.
+
+**Activity is amber, not yellow.** A drive light is yellow, and pure yellow measures
+1.01 : 1 against a light background — invisible, not merely weak. The row is held to the
+3 : 1 floor for a graphic carrying meaning with no words beside it.
+
+**The machine pauses when the app goes to the background,** and the disks are written back
+at the same moment. Android kills a process that keeps a core busy off screen, and an
+unflushed disk is the one kind of data loss this emulator can cause. Writing on
+`onDestroy` would be too late: that callback is not guaranteed to run.
+
+**Sound is off until it is switched on,** and the sound lamp is the switch. "Why can I not
+hear anything" is a real question, and the answer is visible on the status bar rather than
+buried in a sheet.
+
+**Files are copied into the app's storage rather than opened where they lie.** A
+`content://` grant does not survive a reboot, and a disk that cannot be written back after
+one loses whatever was saved to it.
+
+**Applying a machine change is a power cycle,** and the sheet says so. A Model I sizes its
+memory once, at power-on; pretending a running machine could gain RAM would be a lie with
+consequences.
+
+---
+
+## Releasing
+
+1. `./gradlew bundleRelease` produces `app/build/outputs/bundle/release/app-release.aab`.
+2. Sign it with an upload key you keep outside this repository. `.gitignore` refuses
+   `*.jks`, `*.keystore` and `keystore.properties` so that one cannot be committed by
+   accident.
+3. The Play Console needs a privacy policy URL even for an app that collects nothing.
+   There is nothing to disclose in the Data Safety form: no network access, no analytics,
+   no identifiers, no permissions.
+
+The emulator ships Radio Shack's Level II ROM, which is what makes it a Model I rather
+than a machine that looks like one. Check the licence terms that apply to you before
+publishing.

@@ -78,11 +78,15 @@ enum Command {
     Presets,
 }
 
-#[derive(Args, Clone)]
+#[derive(Args, Clone, Default)]
 struct MachineArgs {
-    /// One of the named presets; see `trs80 presets`.
-    #[arg(long, default_value = "base-16k")]
-    preset: String,
+    /// One of the named presets; see `trs80 presets`. Default: base-16k.
+    ///
+    /// No `default_value`: with one, "not typed" and "typed the default" look identical,
+    /// and a settings file could never be overridden in one direction or honoured in the
+    /// other. The default lives in `base()` instead.
+    #[arg(long)]
+    preset: Option<String>,
     /// Override the RAM size: 4k, 16k, 32k or 48k.
     #[arg(long)]
     ram: Option<String>,
@@ -92,9 +96,9 @@ struct MachineArgs {
     /// Fit the lowercase modification.
     #[arg(long)]
     lowercase: bool,
-    /// Initial speed: `1x` (authentic), `max`, or any multiplier.
-    #[arg(long, default_value = "1x")]
-    speed: String,
+    /// Initial speed: `1x` (authentic), `max`, or any multiplier. Default: 1x.
+    #[arg(long)]
+    speed: Option<String>,
     /// Load the system ROM from a pair of files instead of the built-in Level II
     /// v1.3. A 4K ROM_A is taken whole and ROM_B ignored; an 8K one is followed by
     /// ROM_B's lower 4K.
@@ -128,8 +132,11 @@ struct MachineArgs {
     /// Send the cassette port to the speakers. Off by default: the machine's only
     /// sound comes from games toggling that port, and you do not always want to hear
     /// it. Capture runs regardless, so `trs80_state what:["audio"]` works either way.
-    #[arg(long)]
-    audio: bool,
+    ///
+    /// Takes an optional value, like `--ei`, so `--audio false` can settle the question
+    /// against a settings file that turned it on. A bare `--audio` still means on.
+    #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+    audio: Option<bool>,
     /// Put a tape in deck 0, to play. Container chosen by extension: .cas, .wav or .cpt.
     ///
     /// Play only — a deck holds no path to write back to, and a real one cannot read and
@@ -176,8 +183,13 @@ struct MachineArgs {
     /// changed, so a DMK can come back a different size than it went in: the writer
     /// picks single- or double-byte track encoding from the content, and does not carry
     /// over the "ignore density" flag or the reserved header bytes.
-    #[arg(long)]
-    save_disks: bool,
+    ///
+    /// Takes an optional value, like `--ei`. Without that, a settings file that turned
+    /// write-back on could never be turned off from a command line, and every later run
+    /// would rewrite its images — the opposite of what the flag's absence has always
+    /// promised.
+    #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+    save_disks: Option<bool>,
     /// Put a disk in drive 1.
     #[arg(long, value_name = "FILE")]
     disk1: Option<PathBuf>,
@@ -207,43 +219,6 @@ struct MachineArgs {
     /// `LPRINT` hangs, exactly as on a real machine with nothing plugged in.
     #[arg(long)]
     printer: bool,
-}
-
-/// The defaults clap itself applies, so a test can name only the fields it is about.
-/// Keep `preset` and `speed` in step with their `#[arg(default_value)]`s above.
-impl Default for MachineArgs {
-    fn default() -> Self {
-        MachineArgs {
-            preset: "base-16k".into(),
-            speed: "1x".into(),
-            ram: None,
-            ei: None,
-            lowercase: false,
-            rom: None,
-            rom_image: None,
-            charset: None,
-            charset_set: None,
-            charset_b: None,
-            charset_b_set: None,
-            chargen: None,
-            audio: false,
-            tape: None,
-            record: None,
-            dos: None,
-            disk_dir: None,
-            media_dir: None,
-            save_disks: false,
-            disk0: None,
-            disk1: None,
-            disk2: None,
-            disk3: None,
-            doubler: None,
-            serial: None,
-            serial_log: None,
-            file_root: None,
-            printer: false,
-        }
-    }
 }
 
 /// Turn a value the user typed into one of a fixed set, naming the set when it is not.
@@ -283,24 +258,34 @@ impl MachineArgs {
             None => agent,
         })
     }
-    fn config(&self) -> Result<MachineConfig> {
-        let mut cfg = MachineConfig::preset(&self.preset).with_context(|| {
+    /// The machine to start layering flags onto.
+    ///
+    /// `--preset` when it was given, and otherwise the built-in default. Pulled out of
+    /// `config` so the "nothing was named" case has somewhere to go: with the
+    /// `default_value` gone, `None` is what a bare command line looks like.
+    fn base(&self) -> Result<MachineConfig> {
+        let Some(name) = &self.preset else {
+            return Ok(MachineConfig::base_16k());
+        };
+        MachineConfig::preset(name).with_context(|| {
             // A name that was documented and is now gone needs to say so. Listing the
             // survivors leaves someone with a script that used to work staring at a
             // list that no longer holds the name they typed, with nothing saying why.
-            if let Some(machine) = self.preset.strip_suffix("-lowercase") {
+            if let Some(machine) = name.strip_suffix("-lowercase") {
                 return format!(
-                    "the preset {:?} was retired: the lowercase modification fits any \
-                     machine, so it is a flag. Use `--preset {machine} --lowercase`.",
-                    self.preset
+                    "the preset {name:?} was retired: the lowercase modification fits \
+                     any machine, so it is a flag. Use `--preset {machine} --lowercase`."
                 );
             }
             format!(
-                "unknown preset {:?}; use one of {}",
-                self.preset,
+                "unknown preset {name:?}; use one of {}",
                 MachineConfig::PRESETS.join(", ")
             )
-        })?;
+        })
+    }
+
+    fn config(&self) -> Result<MachineConfig> {
+        let mut cfg = self.base()?;
         cfg.video.chargen = self.chargen()?;
         if let Some(r) = &self.ram {
             cfg.ram = pick(
@@ -532,9 +517,23 @@ impl MachineArgs {
         }
     }
 
+    /// The speed to start at. Authentic unless something said otherwise.
     fn speed(&self) -> Result<Speed> {
-        Speed::parse(&self.speed)
-            .with_context(|| format!("unknown speed {:?}; use {}", self.speed, Speed::ACCEPTS))
+        let Some(want) = &self.speed else {
+            return Ok(Speed::AUTHENTIC);
+        };
+        Speed::parse(want)
+            .with_context(|| format!("unknown speed {want:?}; use {}", Speed::ACCEPTS))
+    }
+
+    /// Whether the cassette port goes to the speakers.
+    fn audio_on(&self) -> bool {
+        self.audio.unwrap_or(false)
+    }
+
+    /// Whether mounted disks are written back when the session ends.
+    fn saves_disks(&self) -> bool {
+        self.save_disks.unwrap_or(false)
     }
 
     fn session(&self) -> Result<Session> {
@@ -577,7 +576,7 @@ impl MachineArgs {
             Ok(())
         })?;
 
-        if self.audio {
+        if self.audio_on() {
             // A missing sound card is not a reason to refuse to run, and neither is a
             // binary built without the device at all: the capture the tape recorder and
             // `trs80_state what:["audio"]` run on is independent of playback.
@@ -678,7 +677,7 @@ fn save_recording(m: &MachineArgs, session: &Session) {
 fn save_or_warn_about_disks(m: &MachineArgs, session: &Session) {
     // `try_with`, not `with`: this runs at teardown and on the GUI's exit path, where a
     // machine thread that has already stopped is an ordinary outcome, not a panic.
-    if m.save_disks {
+    if m.saves_disks() {
         let Ok(results) = session.try_with(|ctx| {
             let Ctx { disk, machine, .. } = ctx;
             disk.flush_all(machine)
@@ -1520,7 +1519,7 @@ mod tests {
     #[test]
     fn the_flags_that_imply_hardware_fit_it_on_any_preset() {
         let disked = MachineArgs {
-            preset: "base-16k".into(),
+            preset: Some("base-16k".into()),
             disk0: Some("a.jv1".into()),
             ..Default::default()
         };
@@ -1529,7 +1528,7 @@ mod tests {
         assert!(cfg.ei.unwrap().disk.fitted, "--disk0 fitted no controller");
 
         let doubled = MachineArgs {
-            preset: "base-16k".into(),
+            preset: Some("base-16k".into()),
             doubler: Some("percom".into()),
             ..Default::default()
         };
@@ -1542,7 +1541,7 @@ mod tests {
         assert_eq!(ei.disk.doubler, Doubler::Percom);
 
         let wired = MachineArgs {
-            preset: "base-16k".into(),
+            preset: Some("base-16k".into()),
             serial: Some("loopback".into()),
             ..Default::default()
         };
@@ -1551,7 +1550,7 @@ mod tests {
 
         // A 4K machine too — the smallest preset there is.
         let tiny = MachineArgs {
-            preset: "base-4k".into(),
+            preset: Some("base-4k".into()),
             disk0: Some("a.jv1".into()),
             ..Default::default()
         };
@@ -1567,7 +1566,7 @@ mod tests {
     #[test]
     fn the_lowercase_flag_replaces_the_preset_it_retired() {
         let modded = MachineArgs {
-            preset: "ei-48k".into(),
+            preset: Some("ei-48k".into()),
             lowercase: true,
             ..Default::default()
         };
@@ -1578,14 +1577,14 @@ mod tests {
 
         // And on a machine the preset could never describe.
         let small = MachineArgs {
-            preset: "base-16k".into(),
+            preset: Some("base-16k".into()),
             lowercase: true,
             ..Default::default()
         };
         assert!(small.config().unwrap().lowercase_mod);
 
         let retired = MachineArgs {
-            preset: "ei-48k-lowercase".into(),
+            preset: Some("ei-48k-lowercase".into()),
             ..Default::default()
         };
         let err = format!("{:#}", retired.config().unwrap_err());
@@ -1766,9 +1765,12 @@ mod tests {
 
     /// The window a bare `trs80` opens is the one `trs80 gui` opens.
     ///
-    /// `GuiArgs::default()` goes through `MachineArgs`'s hand-written `Default`, which
-    /// carries a comment warning it must be kept in step with the `#[arg(default_value)]`s
-    /// above it. This is that warning, made mechanical.
+    /// `main` dispatches a bare command line to `gui(GuiArgs::default())`, so the derived
+    /// `Default` and what clap produces for `trs80 gui` have to agree. They used to agree
+    /// by hand: `MachineArgs` carried a written-out `Default` whose comment warned it must
+    /// be kept in step with the `#[arg(default_value)]`s. Both are gone — every field is
+    /// now `Option` or `bool`, so `Default` is derived and the two cannot drift — and this
+    /// is what checks that the flags stay that way.
     #[test]
     fn a_bare_command_line_and_gui_are_the_same_command() {
         let ok = match Cli::try_parse_from(["trs80", "gui"]) {
@@ -1786,5 +1788,49 @@ mod tests {
         assert_eq!(parsed.machine.media_dir, bare.machine.media_dir);
         assert_eq!(parsed.load, bare.load);
         assert_eq!(parsed.start, bare.start);
+
+        // The point of dropping the `default_value`s: a flag nobody typed reads as
+        // `None`. With one, "not typed" and "typed the default" are the same string, and
+        // a settings file could neither be honoured nor overridden.
+        assert!(
+            parsed.machine.preset.is_none(),
+            "a default_value on --preset would make an untyped flag indistinguishable \
+             from one typed with the default"
+        );
+        assert!(parsed.machine.speed.is_none());
+        assert!(parsed.machine.audio.is_none());
+        assert!(parsed.machine.save_disks.is_none());
+    }
+
+    /// `--audio` and `--save-disks` can be settled either way.
+    ///
+    /// Bare they mean on, which is what they have always meant. The value form exists so
+    /// a settings file that turned one on can be turned off again — without it, one tick
+    /// of "write disks back" would rewrite images on every later run with no way out.
+    #[test]
+    fn the_two_on_off_flags_can_be_turned_back_off() {
+        let parse = |argv: &[&str]| -> MachineArgs {
+            match Cli::try_parse_from(argv).expect("should parse").command {
+                Some(Command::Run(a)) => a.machine,
+                _ => panic!("not a run command"),
+            }
+        };
+        assert_eq!(parse(&["trs80", "run"]).audio, None);
+        assert_eq!(parse(&["trs80", "run", "--audio"]).audio, Some(true));
+        assert_eq!(
+            parse(&["trs80", "run", "--audio", "false"]).audio,
+            Some(false)
+        );
+        assert_eq!(
+            parse(&["trs80", "run", "--save-disks"]).save_disks,
+            Some(true)
+        );
+        assert_eq!(
+            parse(&["trs80", "run", "--save-disks", "false"]).save_disks,
+            Some(false)
+        );
+        // And the accessors keep "nothing said" meaning off.
+        assert!(!parse(&["trs80", "run"]).audio_on());
+        assert!(!parse(&["trs80", "run"]).saves_disks());
     }
 }

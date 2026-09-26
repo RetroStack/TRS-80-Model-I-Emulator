@@ -16,6 +16,24 @@ pub enum KeyMode {
     Positional,
 }
 
+impl KeyMode {
+    /// The spelling a settings file uses.
+    pub const fn name(self) -> &'static str {
+        match self {
+            KeyMode::Symbolic => "symbolic",
+            KeyMode::Positional => "positional",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<KeyMode> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "symbolic" => Some(KeyMode::Symbolic),
+            "positional" => Some(KeyMode::Positional),
+            _ => None,
+        }
+    }
+}
+
 /// The keys that have no character and so are always mapped by position.
 ///
 /// `Esc` becomes BREAK because that is the key that stops a running BASIC program,
@@ -107,5 +125,14 @@ mod tests {
         assert_eq!(positional(EKey::Num0), Some(Key::Num0));
         assert_eq!(positional(EKey::Slash), Some(Key::Slash));
         assert_eq!(positional(EKey::F5), None);
+    }
+
+    /// Both modes survive being written to a settings file and read back.
+    #[test]
+    fn every_key_mode_round_trips_through_its_name() {
+        for m in [KeyMode::Symbolic, KeyMode::Positional] {
+            assert_eq!(KeyMode::parse(m.name()), Some(m), "{}", m.name());
+        }
+        assert_eq!(KeyMode::parse("nonsense"), None);
     }
 }

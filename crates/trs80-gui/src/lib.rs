@@ -244,6 +244,20 @@ pub struct App {
     /// Which row the status bar's dropdown has selected.
     pub(crate) media_pick: usize,
     pub(crate) show_media: bool,
+    /// The settings this window started from.
+    ///
+    /// Kept because most of what has to be written back is not visible from here: which
+    /// ROM files the process was launched with, which folder a flag named. Anything the
+    /// window does not itself own comes back out of this.
+    pub(crate) started: trs80_host::Settings,
+    /// Where the settings are written, absolute. `None` for a run that owns no file —
+    /// `--no-config`, or `trs80 mcp --gui`, which never writes one.
+    pub(crate) save_to: Option<std::path::PathBuf>,
+    /// Rewrite that file when the window closes.
+    ///
+    /// The twin of `write_back_on_exit`, and off by default for the same reason: quitting
+    /// should not write files nobody asked it to.
+    pub(crate) save_on_exit: bool,
 }
 
 /// The last thing the window did, and whether it worked.
@@ -309,11 +323,38 @@ fn drive_for_disk(present: &[bool], empty: &[bool]) -> Option<usize> {
 const WARN: Color32 = Color32::from_rgb(220, 120, 60);
 
 impl App {
-    pub fn new(session: Session, roms: &Roms, media: trs80_host::MediaLibrary) -> Self {
+    pub fn new(
+        session: Session,
+        roms: &Roms,
+        media: trs80_host::MediaLibrary,
+        started: trs80_host::Settings,
+        save_to: Option<std::path::PathBuf>,
+    ) -> Self {
         let running = settings::model::Build {
             config: session.view().config.clone(),
             ..Default::default()
         };
+        // Handed the settings the command line already resolved rather than reading the
+        // file here: a flag has to beat the file, and only the caller knows which of
+        // these came from one.
+        let key_mode = started
+            .display
+            .key_mode
+            .as_deref()
+            .and_then(KeyMode::parse)
+            .unwrap_or_default();
+        let folder = |p: &Option<std::path::PathBuf>| {
+            p.as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default()
+        };
+        let disk_dir = folder(&started.folders.disk_dir);
+        let media_dir = folder(&started.folders.media_dir);
+        let green = started.display.green;
+        let scanlines = started.display.scanlines;
+        let integer_scale = started.display.integer_scale;
+        let write_back_on_exit = started.save_disks_on_exit;
+        let save_on_exit = started.save_on_exit;
         App {
             chargen: CharGen::new(roms).expect("character ROM is 1024 bytes"),
             roms: roms.clone(),
@@ -321,38 +362,41 @@ impl App {
             texture: None,
             drawn: None,
             request: None,
-            key_mode: KeyMode::default(),
+            key_mode,
             model: settings::model::Model::new(running),
             show_setup: false,
             tab: settings::setup::Tab::default(),
             tape_path: Default::default(),
-            disk_dir: String::new(),
+            disk_dir,
             program_path: String::new(),
             run_from: String::new(),
             slot_media: Default::default(),
             slot_name: "quick".into(),
             state_path: String::new(),
-            integer_scale: false,
+            integer_scale,
             show_debugger: false,
-            scanlines: true,
-            green: false,
+            scanlines,
+            green,
             status: None,
             record_to: "recording.cas".into(),
             disk_path: Default::default(),
             pending_dos: Dos::default(),
             blank_confirm: None,
-            write_back_on_exit: false,
+            write_back_on_exit,
             confirm_restart: false,
             disasm_text: String::new(),
             mem_text: String::new(),
             disasm_at: 0,
             mem_at: 0x3C00,
             media,
-            media_dir: String::new(),
+            media_dir,
             media_filter: String::new(),
             media_scan: None,
             media_pick: 0,
             show_media: false,
+            started,
+            save_to,
+            save_on_exit,
         }
     }
 
@@ -1325,6 +1369,73 @@ impl App {
     }
 
     /// What a restart would do to whatever is loaded.
+    /// What is in the drives and decks right now, as paths.
+    ///
+    /// `try_with`, never `with`: this is called from `on_exit` with the machine thread
+    /// being torn down around us, and `Session::with` is `try_with(..).expect(..)` — a
+    /// panic while quitting, which is the hazard `on_exit`'s own comment is about. The
+    /// paths are not in the published view either (`DiskSlot` carries a label, not a
+    /// path), so there is no way to dodge the mailbox.
+    ///
+    /// On failure the settings keep what they were started with, rather than recording
+    /// that everything was ejected.
+    fn mounted_paths(&self) -> ([Option<PathBuf>; 4], [Option<PathBuf>; 2]) {
+        match self.session.try_with(|ctx| {
+            let disks = std::array::from_fn(|n| ctx.disk.drives[n].path.clone());
+            let tapes = std::array::from_fn(|n| ctx.tape.decks[n].path.clone());
+            (disks, tapes)
+        }) {
+            Ok(both) => both,
+            Err(_) => (self.started.loaded.disks(), self.started.loaded.tapes()),
+        }
+    }
+
+    /// Everything the settings file needs, read off the running window.
+    fn snapshot(&self) -> settings::saved::Snapshot {
+        let view = self.session.view();
+        let (disks, tapes) = self.mounted_paths();
+        settings::saved::Snapshot {
+            // The machine that is *running*. The setup window's pending build only becomes
+            // real on Apply, and quitting is not Apply.
+            machine: view.config.clone(),
+            charset: self.model.running().charset.clone(),
+            charset_b: self.model.running().charset_b.clone(),
+            speed: view.speed,
+            audio: view.cassette.audio_on,
+            green: self.green,
+            scanlines: self.scanlines,
+            integer_scale: self.integer_scale,
+            key_mode: self.key_mode,
+            disk_dir: self.disk_dir.clone(),
+            media_dir: self.media_dir.clone(),
+            disks,
+            tapes,
+            write_back_on_exit: self.write_back_on_exit,
+            save_on_exit: self.save_on_exit,
+        }
+    }
+
+    /// Write the settings file, reporting rather than failing if it cannot be written.
+    ///
+    /// Quitting is the wrong moment to raise anything, and a settings file that could not
+    /// be saved has cost the user nothing they had before.
+    pub(crate) fn save_settings(&mut self) -> bool {
+        let Some(path) = self.save_to.clone() else {
+            return false;
+        };
+        let out = self.snapshot().into_settings(&self.started);
+        match out.write(&path) {
+            Ok(()) => {
+                self.started = out;
+                true
+            }
+            Err(e) => {
+                eprintln!("trs80: could not save settings: {e}");
+                false
+            }
+        }
+    }
+
     pub(crate) fn restart_plan(&self) -> RestartPlan {
         let (drives, dirty, decks, recording, serial, checkpoints) = self.session.with(|ctx| {
             let view = trs80_host::disk_view(ctx);
@@ -1749,6 +1860,11 @@ impl eframe::App for App {
     /// file left alone; quietly overwriting on exit would make that choice meaningless.
     /// The same reasoning as `--save-disks` on the command line.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // Before the disk write-back, because that clears the drives' dirty marks and
+        // this wants to record what was mounted while the machine still says so.
+        if self.save_on_exit {
+            self.save_settings();
+        }
         // Ticked in the Storage tab, and the only chance to honour it. `try_with` rather
         // than `with`: the machine thread is being torn down around us, and a `with` on a
         // mailbox nobody is reading again would hang the process on the way out instead
@@ -2055,7 +2171,13 @@ impl eframe::App for App {
 }
 
 /// Open the window. Blocks until it is closed.
-pub fn run(session: Session, roms: Roms, media: trs80_host::MediaLibrary) -> eframe::Result<()> {
+pub fn run(
+    session: Session,
+    roms: Roms,
+    media: trs80_host::MediaLibrary,
+    started: trs80_host::Settings,
+    save_to: Option<std::path::PathBuf>,
+) -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             // The `+ 280` was the side panel's allowance, and there is no side panel
@@ -2072,7 +2194,7 @@ pub fn run(session: Session, roms: Roms, media: trs80_host::MediaLibrary) -> efr
     eframe::run_native(
         "TRS-80 Model I",
         options,
-        Box::new(move |_cc| Ok(Box::new(App::new(session, &roms, media)))),
+        Box::new(move |_cc| Ok(Box::new(App::new(session, &roms, media, started, save_to)))),
     )
 }
 
@@ -2114,6 +2236,7 @@ mod tests {
             ("settings/model.rs", include_str!("settings/model.rs")),
             ("settings/restart.rs", include_str!("settings/restart.rs")),
             ("settings/state.rs", include_str!("settings/state.rs")),
+            ("settings/saved.rs", include_str!("settings/saved.rs")),
         ];
 
         let ctx = egui::Context::default();

@@ -1458,7 +1458,9 @@ fn gui(args: GuiArgs) -> Result<()> {
     // The window takes the session, so keep a handle for the teardown.
     let keep = session.clone();
     let media = args.machine.media_library();
-    let out = trs80_gui::run(session, roms, media).map_err(|e| {
+    let started = args.machine.settings.clone().unwrap_or_default();
+    let save_to = args.machine.settings_path.clone();
+    let out = trs80_gui::run(session, roms, media, started, save_to).map_err(|e| {
         // Without a display — over SSH, or in a container built with the feature on —
         // eframe's error is a toolkit string that says nothing about what to do next.
         anyhow::anyhow!(
@@ -1504,7 +1506,12 @@ fn mcp(args: McpArgs) -> Result<()> {
                 let stdout = std::io::stdout();
                 let _ = trs80_mcp::serve(&mut agent, stdin.lock(), stdout.lock());
             });
-            return trs80_gui::run(session, roms, media).map_err(|e| anyhow::anyhow!("{e}"));
+            // Seeded, but `None` for where to save: this window is a courtesy view onto
+            // a process serving a model, and such a process has no business writing a
+            // settings file into whatever directory it was launched in.
+            let started = args.machine.settings.clone().unwrap_or_default();
+            return trs80_gui::run(session, roms, media, started, None)
+                .map_err(|e| anyhow::anyhow!("{e}"));
         }
         #[cfg(not(feature = "gui"))]
         bail!("this binary was built without the `gui` feature");

@@ -713,6 +713,45 @@ impl App {
         {
             self.save_screenshot();
         }
+
+        self.settings_group(ui);
+    }
+
+    /// Remembering all of this for next time.
+    ///
+    /// On the Display tab because this is the tab someone opens to change how the window
+    /// looks, and "and keep it that way" is the next thing they want. The pair — a tick
+    /// for on exit, a button for now — is the shape the Storage tab already uses for
+    /// writing disks back.
+    fn settings_group(&mut self, ui: &mut egui::Ui) {
+        Self::group(ui, "Settings");
+        let Some(path) = self.save_to.clone() else {
+            // Nothing to offer rather than a tick that would do nothing: a run started
+            // with --no-config, or the courtesy window over `trs80 mcp`, owns no file.
+            ui.small(
+                "Settings are not being saved this run. Start the emulator without \
+                 --no-config, or name a file with --config, to keep them.",
+            );
+            return;
+        };
+        let shown = path.display().to_string();
+        ui.checkbox(
+            &mut self.save_on_exit,
+            "Save these settings when the window closes",
+        )
+        .on_hover_text(format!(
+            "the machine, the folders, the picture, the sound and what is loaded, \
+             written to {shown}. A command-line flag always beats the file."
+        ));
+        let pressed = ui
+            .button("Save settings now")
+            .on_hover_text(format!(
+                "write {shown} without waiting for the window to close"
+            ))
+            .clicked();
+        if pressed && self.save_settings() {
+            self.say(format!("settings saved to {shown}"));
+        }
     }
 
     /// How the host keyboard reaches the matrix.

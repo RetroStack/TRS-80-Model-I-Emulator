@@ -1,0 +1,846 @@
+//! The C ABI. Type conversion, and nothing else.
+//!
+//! Every function here does the same three things: take the handle back as a reference,
+//! call one method on [`Emu`], and turn the answer into something C can hold. No decision
+//! about what the emulator *does* is made in this file — that is all in [`crate::emu`],
+//! where it can be tested on a development machine with no device attached.
+//!
+//! # The handle
+//!
+//! Swift holds an `OpaquePointer`: a `Box<Emu>` leaked by [`trs80_new`] and reclaimed by
+//! [`trs80_free`]. That is the only arrangement that works when the Swift side owns the
+//! lifetime and can drop its reference at a moment this side does not choose.
+//!
+//! A null handle means "already freed" and every function returns a default rather than
+//! dereferencing it. This is not defensive padding: a SwiftUI view's `onDisappear` and an
+//! object's `deinit` both run, in an order the runtime picks.
+//!
+//! # Strings
+//!
+//! Anything that returns text returns a `char *` the caller **must** pass back to
+//! [`trs80_string_free`]. Swift cannot free a Rust allocation — they are different
+//! allocators, and `free()` on a pointer from Rust's is undefined behaviour that usually
+//! works, which is the worst kind. The Swift wrapper does this in one place so no call
+//! site has to remember.
+//!
+//! # Panics
+//!
+//! Every entry point is wrapped in `catch_unwind`. Unwinding across an FFI boundary is
+//! undefined behaviour, and a `staticlib` linked into a Swift binary would take the whole
+//! process with it — so a panic becomes a returned error, which the app shows on the
+//! status bar. The last message is kept so the app can ask what happened.
+
+use crate::emu::Emu;
+use crate::frame::{Look, FRAME_BYTES};
+use std::ffi::{c_char, c_double, c_float, c_int, c_uchar, c_void, CStr, CString};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+/// What went wrong last, for [`trs80_last_error`].
+///
+/// A `Mutex` rather than a thread-local, because the audio render block is a different
+/// thread from the one that would ask — and an error raised there that the app could not
+/// read would be invisible.
+static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
+
+fn remember(message: impl Into<String>) {
+    if let Ok(mut slot) = LAST_ERROR.lock() {
+        *slot = Some(message.into());
+    }
+}
+
+/// Run something, turning a panic into a recorded error and the fallback value.
+fn guarded<T>(fallback: T, body: impl FnOnce() -> T) -> T {
+    match catch_unwind(AssertUnwindSafe(body)) {
+        Ok(v) => v,
+        Err(_) => {
+            // The payload is almost always a `&str` or a `String`, but relying on that
+            // would be one more thing to be wrong inside an error path.
+            remember("the emulator hit an internal error; the machine may need a restart");
+            fallback
+        }
+    }
+}
+
+/// Borrow the machine behind a handle, or return the fallback.
+macro_rules! emu {
+    ($handle:expr) => {
+        match unsafe { ($handle as *mut Emu).as_mut() } {
+            Some(e) => e,
+            None => return,
+        }
+    };
+    ($handle:expr, $fallback:expr) => {
+        match unsafe { ($handle as *mut Emu).as_mut() } {
+            Some(e) => e,
+            None => return $fallback,
+        }
+    };
+}
+
+/// A `&str` from a C string, or `None` for null or invalid UTF-8.
+///
+/// # Safety
+///
+/// `p` must be null or a valid NUL-terminated string that outlives the call.
+unsafe fn borrow<'a>(p: *const c_char) -> Option<&'a str> {
+    if p.is_null() {
+        return None;
+    }
+    CStr::from_ptr(p).to_str().ok()
+}
+
+/// A Rust string as a `char *` the caller frees. Null on failure.
+fn hand_over(s: String) -> *mut c_char {
+    match CString::new(s) {
+        Ok(c) => c.into_raw(),
+        // Only if the string contained an interior NUL, which none of ours can — but
+        // returning null beats panicking inside a conversion.
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// Free a string this library handed out.
+///
+/// # Safety
+///
+/// `p` must be null, or a pointer returned by this library and not yet freed.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_string_free(p: *mut c_char) {
+    if !p.is_null() {
+        drop(CString::from_raw(p));
+    }
+}
+
+/// What went wrong last, or null. The caller frees it.
+#[no_mangle]
+pub extern "C" fn trs80_last_error() -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        match LAST_ERROR.lock().ok().and_then(|mut s| s.take()) {
+            Some(message) => hand_over(message),
+            None => std::ptr::null_mut(),
+        }
+    })
+}
+
+// ---- lifetime -----------------------------------------------------------------------
+
+/// Start a machine.
+///
+/// `config` may be null or empty for the default, a preset's name, or a whole machine as
+/// JSON. Returns null on failure, with the reason in [`trs80_last_error`].
+///
+/// # Safety
+///
+/// `root` and `config` must be null or valid NUL-terminated strings.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_new(
+    root: *const c_char,
+    config: *const c_char,
+    green: bool,
+    scanlines: bool,
+) -> *mut c_void {
+    guarded(std::ptr::null_mut(), || {
+        let Some(root) = borrow(root) else {
+            remember("no storage directory was given");
+            return std::ptr::null_mut();
+        };
+        let spec = borrow(config).unwrap_or("").trim();
+        // A name or a document: the first character tells them apart, because a machine
+        // is always an object and no preset starts with a brace.
+        let cfg = match spec {
+            "" => Ok(trs80_core::MachineConfig::base_16k()),
+            s if s.starts_with('{') => Emu::config_of_json(s),
+            name => Emu::preset(name),
+        };
+        let cfg = match cfg {
+            Ok(c) => c,
+            Err(e) => {
+                remember(e);
+                return std::ptr::null_mut();
+            }
+        };
+        match Emu::new(cfg, PathBuf::from(root), Look { green, scanlines }) {
+            Ok(e) => Box::into_raw(Box::new(e)) as *mut c_void,
+            Err(e) => {
+                remember(e);
+                std::ptr::null_mut()
+            }
+        }
+    })
+}
+
+/// Stop the machine thread and free everything.
+///
+/// Idempotent for a null handle. The caller must not use the handle afterwards, and must
+/// not call this while another thread is inside any other function here — which the app
+/// guarantees by tearing the audio engine down first.
+///
+/// # Safety
+///
+/// `handle` must be null, or a handle from [`trs80_new`] that has not been freed.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_free(handle: *mut c_void) {
+    if handle.is_null() {
+        return;
+    }
+    let emu = Box::from_raw(handle as *mut Emu);
+    // Not `guarded`: this is the teardown path, and a panic here would be caught only to
+    // leak the session's thread. Letting it abort is the honest outcome.
+    emu.shutdown();
+}
+
+/// Power-cycle with a different configuration. `true` on success.
+///
+/// A Model I cannot gain RAM while it is running — the ROM sizes memory once, at
+/// power-on — so this is a power cycle and the app says so.
+///
+/// # Safety
+///
+/// `handle` must be valid or null; `config` a valid NUL-terminated string or null.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_reconfigure(handle: *mut c_void, config: *const c_char) -> bool {
+    guarded(false, || {
+        let emu = emu!(handle, false);
+        let Some(text) = borrow(config) else {
+            remember("no machine was given");
+            return false;
+        };
+        let cfg = match text.trim() {
+            s if s.starts_with('{') => Emu::config_of_json(s),
+            name => Emu::preset(name),
+        };
+        match cfg.and_then(|c| emu.reconfigure(c)) {
+            Ok(()) => true,
+            Err(e) => {
+                remember(e);
+                false
+            }
+        }
+    })
+}
+
+// ---- drawing --------------------------------------------------------------------------
+
+/// Copy the current picture into `out`, which must hold at least [`trs80_frame_bytes`].
+///
+/// A buffer the caller allocates once and reuses, so a frame is one `memcpy`. Allocating
+/// 590 KB per frame is a visible battery cost on a phone before it is a stutter.
+///
+/// # Safety
+///
+/// `out` must be writable for `len` bytes and must not alias anything else in use.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_frame(handle: *mut c_void, out: *mut c_uchar, len: usize) -> bool {
+    guarded(false, || {
+        let emu = emu!(handle, false);
+        if out.is_null() || len < FRAME_BYTES {
+            remember("the frame buffer is too small for a picture");
+            return false;
+        }
+        let pixels = emu.frame();
+        std::ptr::copy_nonoverlapping(pixels.as_ptr(), out, pixels.len());
+        true
+    })
+}
+
+/// How many bytes a frame needs, so the app can size its buffer without repeating the
+/// arithmetic — and cannot get it wrong.
+#[no_mangle]
+pub extern "C" fn trs80_frame_bytes() -> usize {
+    FRAME_BYTES
+}
+
+/// The picture's dimensions, in texture rows rather than emulated dot rows.
+#[no_mangle]
+pub extern "C" fn trs80_frame_width() -> c_int {
+    crate::frame::SCREEN_W as c_int
+}
+
+#[no_mangle]
+pub extern "C" fn trs80_frame_height() -> c_int {
+    (crate::frame::SCREEN_H * crate::frame::ROWS_PER_DOT) as c_int
+}
+
+/// The numbers the app reads every frame: eight integers and three reals.
+///
+/// Two plain arrays rather than a struct, so the ABI carries no layout the two sides have
+/// to agree on beyond "eight and three" — a struct field reordered on one side only is
+/// silent, and this is the call on the draw path.
+///
+/// `longs` is cycles, PC, SP, halted, paused, wide, vramVersion, audioDropped.
+/// `doubles` is emulated milliseconds, measured MHz, speed (0.0 meaning Max).
+///
+/// # Safety
+///
+/// `longs` must be writable for 8 `u64` and `doubles` for 3 `f64`.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_status(
+    handle: *mut c_void,
+    longs: *mut u64,
+    doubles: *mut c_double,
+) -> bool {
+    guarded(false, || {
+        let emu = emu!(handle, false);
+        if longs.is_null() || doubles.is_null() {
+            return false;
+        }
+        let s = emu.status();
+        let l: [u64; 8] = [
+            s.cycles,
+            s.pc as u64,
+            s.sp as u64,
+            s.halted as u64,
+            s.paused as u64,
+            s.wide as u64,
+            s.vram_version,
+            emu.audio_dropped(),
+        ];
+        let d: [c_double; 3] = [s.millis, s.measured_mhz, s.speed];
+        std::ptr::copy_nonoverlapping(l.as_ptr(), longs, l.len());
+        std::ptr::copy_nonoverlapping(d.as_ptr(), doubles, d.len());
+        true
+    })
+}
+
+/// The seven lamps, a byte each: level in the low two bits, flashing in bit 2.
+///
+/// # Safety
+///
+/// `out` must be writable for seven bytes.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_lamps(handle: *mut c_void, out: *mut c_uchar) -> bool {
+    guarded(false, || {
+        let emu = emu!(handle, false);
+        if out.is_null() {
+            return false;
+        }
+        let row = emu.lamps();
+        std::ptr::copy_nonoverlapping(row.as_ptr(), out, row.len());
+        true
+    })
+}
+
+/// How many lamps there are, so the app's buffer cannot be short.
+#[no_mangle]
+pub extern "C" fn trs80_lamp_count() -> c_int {
+    crate::lamps::Which::ALL.len() as c_int
+}
+
+#[no_mangle]
+pub extern "C" fn trs80_set_look(handle: *mut c_void, green: bool, scanlines: bool) {
+    guarded((), || {
+        let emu = emu!(handle);
+        emu.set_look(Look { green, scanlines });
+    })
+}
+
+// ---- input ----------------------------------------------------------------------------
+
+/// One matrix position, down or up. `code` is `row * 8 + bit`.
+#[no_mangle]
+pub extern "C" fn trs80_key(handle: *mut c_void, code: c_int, down: bool) {
+    guarded((), || {
+        let emu = emu!(handle);
+        if let Err(e) = emu.key(code.clamp(0, 255) as u8, down) {
+            remember(e);
+        }
+    })
+}
+
+/// Release everything held.
+///
+/// Called when the app loses focus: without it, backgrounding with a finger on a key
+/// leaves that key down for ever, and the machine comes back repeating it.
+#[no_mangle]
+pub extern "C" fn trs80_release_all(handle: *mut c_void) {
+    guarded((), || emu!(handle).release_all())
+}
+
+/// Type a string with the ROM's own key timings — for paste, not for the drawn keys.
+///
+/// # Safety
+///
+/// `text` must be null or a valid NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_type(handle: *mut c_void, text: *const c_char) {
+    guarded((), || {
+        let emu = emu!(handle);
+        let Some(text) = borrow(text) else { return };
+        if let Err(e) = emu.type_text(text) {
+            remember(e);
+        }
+    })
+}
+
+// ---- running --------------------------------------------------------------------------
+
+/// `hard` false is the RESET button, wired to the Z80's NMI, which warm-starts BASIC with
+/// the program intact. True is the power switch, which clears the RAM. They are genuinely
+/// different and the app offers both.
+#[no_mangle]
+pub extern "C" fn trs80_reset(handle: *mut c_void, hard: bool) {
+    guarded((), || emu!(handle).reset(hard))
+}
+
+#[no_mangle]
+pub extern "C" fn trs80_pause(handle: *mut c_void) {
+    guarded((), || emu!(handle).pause())
+}
+
+#[no_mangle]
+pub extern "C" fn trs80_resume(handle: *mut c_void) {
+    guarded((), || emu!(handle).resume())
+}
+
+/// A multiple of 1.774 MHz. `0.0` is Max.
+#[no_mangle]
+pub extern "C" fn trs80_set_speed(handle: *mut c_void, ratio: c_double) {
+    guarded((), || emu!(handle).set_speed(ratio))
+}
+
+// ---- sound ------------------------------------------------------------------------------
+
+#[no_mangle]
+pub extern "C" fn trs80_set_audio(handle: *mut c_void, on: bool) {
+    guarded((), || {
+        let emu = emu!(handle);
+        if let Err(e) = emu.set_audio(on) {
+            remember(e);
+        }
+    })
+}
+
+/// Fill an audio render block's buffer. Returns how many frames were real.
+///
+/// **Called on Core Audio's real-time thread.** It must not block, must not allocate and
+/// must not take a lock — which is why the ring behind it is lock-free and why this does
+/// nothing but copy. Whatever is not filled is silence, never a repeat of the last
+/// frames: a repeat is a burst of whatever the game last played, at full volume, on every
+/// underrun.
+///
+/// Deliberately *not* wrapped in `catch_unwind`, unlike everything else here. The
+/// wrapping itself is cheap, but recording an error takes a mutex, and a lock on the
+/// audio thread is a priority inversion against a thread the scheduler has promised the
+/// CPU to. Nothing on this path can panic: it is a bounds-checked copy out of a
+/// preallocated ring.
+///
+/// # Safety
+///
+/// `out` must be writable for `frames` floats.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_pull_audio(
+    handle: *mut c_void,
+    out: *mut c_float,
+    frames: usize,
+) -> usize {
+    let Some(emu) = (handle as *mut Emu).as_mut() else {
+        // Silence rather than whatever was in the buffer: a caller that got a stale
+        // buffer back would play the last thing the game produced, on a loop.
+        if !out.is_null() {
+            std::ptr::write_bytes(out, 0, frames);
+        }
+        return 0;
+    };
+    if out.is_null() {
+        return 0;
+    }
+    emu.pull_audio(std::slice::from_raw_parts_mut(out, frames))
+}
+
+// ---- files --------------------------------------------------------------------------
+
+/// Every one-name file operation, dispatched on `op`. See the `TRS80_OP_` constants.
+///
+/// # Safety
+///
+/// `name` must be null or a valid NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_file(
+    handle: *mut c_void,
+    op: c_int,
+    index: c_int,
+    name: *const c_char,
+) -> bool {
+    guarded(false, || {
+        let emu = emu!(handle, false);
+        let name = borrow(name).unwrap_or("");
+        let slot = index.max(0) as usize;
+        let done = match op {
+            OP_INSERT_DISK => emu.insert_disk(slot, name).map(|_| ()),
+            OP_EJECT_DISK => emu.eject_disk(slot).map(|_| ()),
+            OP_FLUSH_DISKS => emu.flush_disks().map(|_| ()),
+            OP_INSERT_TAPE => emu.insert_tape(slot, name),
+            OP_EJECT_TAPE => {
+                emu.eject_tape(slot);
+                Ok(())
+            }
+            OP_RECORD => {
+                emu.record(slot);
+                Ok(())
+            }
+            OP_STOP_RECORDING => {
+                emu.stop_recording();
+                Ok(())
+            }
+            OP_SAVE_TAPE => emu.save_tape(name).map(|_| ()),
+            OP_SAVE_STATE => emu.save_state(name),
+            OP_LOAD_STATE => emu.load_state(name),
+            other => Err(format!("no file operation numbered {other}")),
+        };
+        match done {
+            Ok(()) => true,
+            Err(e) => {
+                remember(e);
+                false
+            }
+        }
+    })
+}
+
+/// Must match `Native.Op` in Swift. Pinned by a test that reads this file.
+pub const OP_INSERT_DISK: c_int = 0;
+pub const OP_EJECT_DISK: c_int = 1;
+pub const OP_FLUSH_DISKS: c_int = 2;
+pub const OP_INSERT_TAPE: c_int = 3;
+pub const OP_EJECT_TAPE: c_int = 4;
+pub const OP_RECORD: c_int = 5;
+pub const OP_STOP_RECORDING: c_int = 6;
+pub const OP_SAVE_TAPE: c_int = 7;
+pub const OP_SAVE_STATE: c_int = 8;
+pub const OP_LOAD_STATE: c_int = 9;
+
+/// Load a `.cmd`, `.bas` or `.asm`. Returns JSON — `{"said": "...", "entry": 32512}` — or
+/// null. The caller frees it.
+///
+/// # Safety
+///
+/// `name` must be null or a valid NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_load_program(
+    handle: *mut c_void,
+    name: *const c_char,
+) -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        let emu = emu!(handle, std::ptr::null_mut());
+        let Some(name) = borrow(name) else {
+            remember("no program was named");
+            return std::ptr::null_mut();
+        };
+        match emu.load_program(name) {
+            Ok((said, entry)) => {
+                hand_over(serde_json::json!({ "said": said, "entry": entry }).to_string())
+            }
+            Err(e) => {
+                remember(e);
+                std::ptr::null_mut()
+            }
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn trs80_start_at(handle: *mut c_void, addr: c_int) {
+    guarded((), || {
+        let emu = emu!(handle);
+        if let Err(e) = emu.start_at(addr as u16) {
+            remember(e);
+        }
+    })
+}
+
+/// Write the screen out as a PNG and return where it landed. The caller frees it.
+///
+/// # Safety
+///
+/// `name` must be null or a valid NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_screenshot(handle: *mut c_void, name: *const c_char) -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        let emu = emu!(handle, std::ptr::null_mut());
+        let Some(name) = borrow(name) else {
+            remember("no file was named");
+            return std::ptr::null_mut();
+        };
+        match emu.screenshot(name) {
+            Ok(p) => hand_over(p.display().to_string()),
+            Err(e) => {
+                remember(e);
+                std::ptr::null_mut()
+            }
+        }
+    })
+}
+
+/// Every readout that comes back as text. The caller frees it.
+#[no_mangle]
+pub extern "C" fn trs80_text(
+    handle: *mut c_void,
+    what: c_int,
+    addr: c_int,
+    count: c_int,
+) -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        // The two that describe the build rather than a machine answer with no handle at
+        // all, which is what lets a first-run screen offer a choice before starting one.
+        let text = match what {
+            TEXT_PRESETS => return hand_over(Emu::presets_json()),
+            TEXT_KEYBOARD => return hand_over(Emu::keyboard_json()),
+            _ => {
+                let emu = emu!(handle, std::ptr::null_mut());
+                match what {
+                    TEXT_DETAILS => emu.details(),
+                    TEXT_CONFIG => emu.config_json(),
+                    TEXT_SCREEN => emu.screen_text(),
+                    TEXT_REGISTERS => emu.registers(),
+                    TEXT_DISASM => emu.disassemble(addr as u16, count.max(1) as usize),
+                    other => {
+                        remember(format!("no readout numbered {other}"));
+                        return std::ptr::null_mut();
+                    }
+                }
+            }
+        };
+        hand_over(text)
+    })
+}
+
+/// Must match `Native.Text` in Swift.
+pub const TEXT_DETAILS: c_int = 0;
+pub const TEXT_CONFIG: c_int = 1;
+pub const TEXT_SCREEN: c_int = 2;
+pub const TEXT_REGISTERS: c_int = 3;
+pub const TEXT_DISASM: c_int = 4;
+pub const TEXT_PRESETS: c_int = 5;
+pub const TEXT_KEYBOARD: c_int = 6;
+
+// ---- the debugger ---------------------------------------------------------------------
+
+/// Read memory without disturbing it. Returns how many bytes were written.
+///
+/// Through `peek`, the machine's `&self` path, so a memory panel open while the machine
+/// runs changes nothing. A reader that went through the CPU's path would acknowledge
+/// interrupts and consume the floppy's data register just by being open.
+///
+/// # Safety
+///
+/// `out` must be writable for `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_peek(
+    handle: *mut c_void,
+    addr: c_int,
+    out: *mut c_uchar,
+    len: usize,
+) -> usize {
+    guarded(0, || {
+        let emu = emu!(handle, 0);
+        if out.is_null() {
+            return 0;
+        }
+        let bytes = emu.peek(addr as u16, len.min(0x10000));
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len());
+        bytes.len()
+    })
+}
+
+/// # Safety
+///
+/// `data` must be readable for `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_poke(
+    handle: *mut c_void,
+    addr: c_int,
+    data: *const c_uchar,
+    len: usize,
+) {
+    guarded((), || {
+        let emu = emu!(handle);
+        if data.is_null() {
+            return;
+        }
+        emu.poke(addr as u16, std::slice::from_raw_parts(data, len).to_vec());
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn trs80_step(handle: *mut c_void) {
+    guarded((), || emu!(handle).step())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::CString;
+
+    fn root(name: &str) -> CString {
+        let mut p = std::env::temp_dir();
+        p.push(format!("trs80-ffi-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        CString::new(p.display().to_string()).unwrap()
+    }
+
+    /// A null handle is answered, not dereferenced.
+    ///
+    /// **This is the test that keeps ordinary teardown from being a crash report.** A
+    /// SwiftUI view's `onDisappear` and an object's `deinit` both run, in an order the
+    /// runtime picks, and a frame already in flight can reach any of these after the free.
+    #[test]
+    fn a_freed_machine_answers_instead_of_crashing() {
+        let null = std::ptr::null_mut();
+        let mut pixels = vec![0u8; FRAME_BYTES];
+        let mut lamps = [0u8; 7];
+        let mut longs = [0u64; 8];
+        let mut doubles = [0f64; 3];
+
+        unsafe {
+            assert!(!trs80_frame(null, pixels.as_mut_ptr(), pixels.len()));
+            assert!(!trs80_lamps(null, lamps.as_mut_ptr()));
+            assert!(!trs80_status(
+                null,
+                longs.as_mut_ptr(),
+                doubles.as_mut_ptr()
+            ));
+            assert!(!trs80_file(null, OP_FLUSH_DISKS, 0, std::ptr::null()));
+            assert!(trs80_text(null, TEXT_DETAILS, 0, 0).is_null());
+            assert_eq!(trs80_peek(null, 0, lamps.as_mut_ptr(), 7), 0);
+            // And the ones that return nothing simply return.
+            trs80_key(null, 0, true);
+            trs80_reset(null, false);
+            trs80_step(null);
+            trs80_free(null);
+        }
+    }
+
+    /// The audio pull on a dead handle is silence, not whatever was in the buffer.
+    ///
+    /// A caller that got its buffer back untouched would play the last thing the game
+    /// produced, on a loop, at full volume — which is what happens at exactly the moment
+    /// the app is being torn down.
+    #[test]
+    fn a_freed_machine_plays_silence() {
+        let mut buf = [0.75f32; 64];
+        let got = unsafe { trs80_pull_audio(std::ptr::null_mut(), buf.as_mut_ptr(), buf.len()) };
+        assert_eq!(got, 0);
+        assert_eq!(buf, [0.0; 64], "a dead machine handed back stale audio");
+    }
+
+    /// A machine starts, draws, and frees.
+    #[test]
+    fn a_machine_starts_and_draws_through_the_abi() {
+        let root = root("start");
+        let handle = unsafe { trs80_new(root.as_ptr(), std::ptr::null(), false, false) };
+        assert!(!handle.is_null(), "the machine would not start");
+
+        assert_eq!(trs80_frame_bytes(), FRAME_BYTES);
+        let mut pixels = vec![0u8; trs80_frame_bytes()];
+        assert!(unsafe { trs80_frame(handle, pixels.as_mut_ptr(), pixels.len()) });
+
+        // A buffer one byte short is refused rather than overflowed.
+        assert!(!unsafe { trs80_frame(handle, pixels.as_mut_ptr(), FRAME_BYTES - 1) });
+
+        let mut lamps = vec![0u8; trs80_lamp_count() as usize];
+        assert!(unsafe { trs80_lamps(handle, lamps.as_mut_ptr()) });
+
+        unsafe { trs80_free(handle) };
+    }
+
+    /// A configuration that cannot exist is refused, with the reason readable afterwards.
+    ///
+    /// Built the way the settings sheet builds one — read the machine back as JSON, change
+    /// two fields, hand it in — rather than from a hand-written fragment. That is not
+    /// incidental: `MachineConfig`'s serde has no field defaults, so a *partial* document
+    /// is refused for missing a field rather than for describing an impossible machine,
+    /// and a test written the short way would pass on the wrong error. The app always
+    /// sends a whole machine, and this checks that path.
+    #[test]
+    fn a_machine_nobody_can_build_is_refused_with_a_reason() {
+        let root = root("refuse");
+        let good = unsafe { trs80_new(root.as_ptr(), std::ptr::null(), false, false) };
+        assert!(!good.is_null());
+        let json = trs80_text(good, TEXT_CONFIG, 0, 0);
+        let mut cfg: serde_json::Value =
+            serde_json::from_str(unsafe { CStr::from_ptr(json) }.to_str().unwrap()).unwrap();
+        unsafe { trs80_string_free(json) };
+        unsafe { trs80_free(good) };
+
+        // 48K with no Expansion Interface. Everything above 7FFF is on the EI bus, so this
+        // is two switches the sheet can offer and a machine nobody can build.
+        cfg["ram"] = serde_json::json!("K48");
+        cfg["ei"] = serde_json::Value::Null;
+        let bad = CString::new(cfg.to_string()).unwrap();
+
+        let handle = unsafe { trs80_new(root.as_ptr(), bad.as_ptr(), false, false) };
+        assert!(handle.is_null(), "an impossible machine started");
+
+        let err = trs80_last_error();
+        assert!(!err.is_null(), "no reason was recorded");
+        let text = unsafe { CStr::from_ptr(err) }.to_str().unwrap().to_string();
+        unsafe { trs80_string_free(err) };
+        assert!(
+            text.contains("Expansion Interface"),
+            "the reason should name what is missing: {text}"
+        );
+
+        // And it is taken, not left to be reported twice — the app clears the status bar
+        // by reading, so a sticky error would follow it around.
+        let again = trs80_last_error();
+        assert!(again.is_null(), "the error was reported a second time");
+    }
+
+    /// A machine round-trips through JSON unchanged.
+    ///
+    /// The settings sheet's whole mechanism: read the machine out, change a field, hand it
+    /// back. If the two directions are not exact, opening the sheet and pressing Apply
+    /// without touching anything would quietly rebuild a different machine.
+    #[test]
+    fn a_machine_survives_the_trip_through_the_settings_sheet() {
+        let root = root("roundtrip");
+        let preset = CString::new("ei-48k-disk").unwrap();
+        let handle = unsafe { trs80_new(root.as_ptr(), preset.as_ptr(), false, false) };
+        assert!(!handle.is_null());
+
+        let json = trs80_text(handle, TEXT_CONFIG, 0, 0);
+        let text = unsafe { CStr::from_ptr(json) }
+            .to_str()
+            .unwrap()
+            .to_string();
+        unsafe { trs80_string_free(json) };
+
+        let back = CString::new(text.clone()).unwrap();
+        assert!(
+            unsafe { trs80_reconfigure(handle, back.as_ptr()) },
+            "the machine would not accept its own description"
+        );
+
+        let after = trs80_text(handle, TEXT_CONFIG, 0, 0);
+        let same = unsafe { CStr::from_ptr(after) }
+            .to_str()
+            .unwrap()
+            .to_string();
+        unsafe { trs80_string_free(after) };
+        assert_eq!(text, same, "a machine changed by being written down");
+
+        unsafe { trs80_free(handle) };
+    }
+
+    /// The text readouts that describe the build work with no machine at all.
+    ///
+    /// Which is what lets a first-run screen offer a choice of machines before one has
+    /// been started.
+    #[test]
+    fn the_presets_and_the_keyboard_need_no_machine() {
+        for what in [TEXT_PRESETS, TEXT_KEYBOARD] {
+            let p = trs80_text(std::ptr::null_mut(), what, 0, 0);
+            assert!(!p.is_null(), "readout {what} needed a machine");
+            let text = unsafe { CStr::from_ptr(p) }.to_str().unwrap().to_string();
+            unsafe { trs80_string_free(p) };
+            assert!(
+                text.starts_with('['),
+                "readout {what} is not a list: {text}"
+            );
+            assert!(text.len() > 10, "readout {what} is empty");
+        }
+    }
+}

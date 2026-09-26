@@ -2,12 +2,13 @@
 //!
 //! Two halves. The portable one is ordinary Rust with no Apple in it, and is where every
 //! decision about what the app *does* is made; it builds and tests on a development
-//! machine with no simulator and no device. The other half is a set of C entry points that
+//! machine with no simulator and no device. The other half is [`ffi`]: C entry points that
 //! convert types and nothing else.
 //!
-//! Keeping the split sharp is what makes the port testable: what a control *means* is
-//! decided where `cargo test` can reach it, and what is left to go wrong on a device is
-//! type conversion, which a compiler checks.
+//! Keeping the split sharp is what makes the port testable. `cargo test` in this
+//! directory exercises the sandbox rule, the frame cache, the keyboard layout, the lamps,
+//! the audio ring *and* the ABI's null-handle behaviour on the host. What is left to go
+//! wrong on a device is the Swift side's use of a header, which the compiler checks.
 //!
 //! # A static library, not a dynamic one
 //!
@@ -17,6 +18,7 @@
 
 pub mod audio;
 pub mod emu;
+pub mod ffi;
 pub mod frame;
 pub mod keys;
 pub mod lamps;

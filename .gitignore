@@ -19,6 +19,12 @@
 /disks/
 /media/
 
+# The settings the window saves when "Save these settings when the window closes" is
+# ticked: the machine, the two folders above, the picture, the sound, and what was
+# loaded. Absolute paths on whoever's machine wrote it, so it is theirs and not the
+# repository's — the same reasoning as the two directories above.
+/trs80.toml
+
 # Screenshots and tape recordings written next to the binary by `--png` and `--record`,
 # whose defaults are bare relative filenames.
 /recording.cas

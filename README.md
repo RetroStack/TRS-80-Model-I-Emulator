@@ -110,6 +110,25 @@ that assumes it, which is why LDOS's banner reads `Copyright 1991 MISOSYS` this 
 Images are looked for in `--disk-dir`, then `$TRS80_DISK_DIR`, then `./disks`; `trs80 dos
 where` prints that path and what it found in each.
 
+**Settings that stick.** Tick "Save these settings when the window closes" on the setup
+window's Display tab, or press "Save settings now" beside it, and the emulator writes
+`trs80.toml` in the directory it was started from — the machine, the folders below, the
+picture, the sound and what was loaded. A bare `trs80` there then comes up the way you
+left it.
+
+A command-line flag always beats the file, so `trs80 --preset base-16k` is a 16K machine
+whatever the file says. `--config FILE` names another file and `--no-config` ignores the
+lot. The `[machine]` table is the emulator's own machine description written out
+verbatim, so it spells sizes the way the code does — `ram = "K48"`, not `"48K"` — and it
+is rewritten whole on each save, so comments added by hand do not survive.
+
+Only a bare `trs80`, `trs80 gui` and `trs80 run` look for that file on their own. `mcp`,
+`serve` and `tool` do not, because they are pointed at a directory by a model or a
+script rather than by the person sitting there, and a settings file in a repository
+someone cloned would otherwise get to choose what that session can reach. They take
+`--config` instead. No settings file can name `--file-root` or widen what an agent
+reads: the key does not exist.
+
 **A folder of your own** is a separate thing: `--media-dir`, then `$TRS80_MEDIA_DIR`, then
 `./media`, crawled a few levels deep for anything the machine reads — tapes, disks, `.cmd`
 programs and `.asm` source. `trs80 media list` shows what it found and `trs80 media where`

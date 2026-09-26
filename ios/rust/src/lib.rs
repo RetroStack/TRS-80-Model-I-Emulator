@@ -16,8 +16,10 @@
 //! ask about. It also means the linker can drop what the app does not call.
 
 pub mod audio;
+pub mod emu;
 pub mod frame;
 pub mod keys;
 pub mod lamps;
 
+pub use emu::{Emu, Status};
 pub use frame::Look;

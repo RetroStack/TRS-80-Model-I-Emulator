@@ -775,7 +775,7 @@ impl App {
             ));
         }
         ui.small(
-            "Which generator is fitted, and whether the machine can switch, is on the ROMs tab.",
+            "Which generator is fitted, and whether the machine can switch, is on the Video tab.",
         );
 
         Self::group(ui, "The window");
@@ -1018,5 +1018,112 @@ impl App {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::App;
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::NodeT;
+    use egui_kittest::Harness;
+    use trs80_core::{MachineConfig, Roms};
+    use trs80_host::{MediaLibrary, Session, Settings, Speed};
+
+    /// Render every tab and write down what it contains.
+    ///
+    /// A *structural* snapshot, not a picture. The glyph test already proves every
+    /// character the window draws exists in the font; what nothing checked was the
+    /// arrangement — that seven tabs are offered, that each one still holds the controls
+    /// it is supposed to, and that a setting has not quietly moved tabs or vanished
+    /// behind a `#[cfg]`.
+    ///
+    /// Pixels were the other option and are the wrong trade here: comparing rendered
+    /// images needs a GPU on every CI runner, and this project builds on four of them
+    /// plus a headless job that installs no system packages at all. `egui_kittest`
+    /// without its `wgpu` feature needs nothing but a CPU. It is not free — turning
+    /// `accesskit` on drags AccessKit's platform adapters into `Cargo.lock`, the Linux
+    /// one by way of D-Bus — which is why it is named in `dev-dependencies` only and the
+    /// shipped window is built exactly as it was.
+    ///
+    /// What this does **not** cover: a closed `ComboBox` contributes no node, so the RAM
+    /// size, the doubler and the character generators appear here as their captions and
+    /// not as what is selected. Tabs, buttons, tick boxes, radio buttons, text boxes and
+    /// every line of prose are covered.
+    fn snapshot() -> String {
+        let roms = Roms::embedded();
+        let session = Session::spawn(MachineConfig::ei_48k_disk(), roms.clone(), Speed::Paused)
+            .expect("a machine thread");
+        let view = (*session.view()).clone();
+        // A path to save to, because that is how the window is always launched: the CLI
+        // hands it `Settings::default_path()` even in a directory with no file yet, and
+        // with `None` the General tab hides the save controls this test is here to watch.
+        let mut app = App::new(
+            session,
+            &roms,
+            MediaLibrary::from_dirs(Vec::new()),
+            Settings::default(),
+            // A fixed, made-up path rather than a scratch directory: the General tab
+            // prints it, so a real temporary name would change the snapshot every run.
+            Some(std::path::PathBuf::from("/tmp/trs80-snapshot/trs80.toml")),
+        );
+
+        let mut out = String::new();
+        for tab in Tab::ALL {
+            app.tab = tab;
+            out.push_str(&format!("== {} ==\n", tab.title()));
+            {
+                // Tall on purpose. egui does not draw what is scrolled out of sight, and
+                // what it does not draw has no node here — at the default 800x600 the
+                // Input tab's key table stopped after its first row.
+                let mut harness = Harness::builder()
+                    .with_size(egui::vec2(900.0, 2400.0))
+                    .build_ui(|ui| app.setup_ui(ui, &view));
+                harness.run();
+                for node in harness.root().children_recursive() {
+                    let node = node.accesskit_node();
+                    // A `TextRun` is the text *inside* the `Label` above it, so it says
+                    // the same thing twice.
+                    if node.role() == Role::TextRun {
+                        continue;
+                    }
+                    // Widgets carry their caption as the label; a plain `ui.label` and a
+                    // text box carry it as the value.
+                    let text = node.label().or_else(|| node.value()).unwrap_or_default();
+                    let text = text.trim().replace('\n', " / ");
+                    if text.is_empty() {
+                        continue;
+                    }
+                    // The one line here that depends on the machine the test runs on:
+                    // the Storage tab's catalogue hint appears only when the selected
+                    // system is *not* on disk, and `DosLibrary::from_env` reads
+                    // `$TRS80_DISK_DIR`. Whoever has fetched LDOS would otherwise see
+                    // this test fail — the same hazard `tests/media.rs` removes the
+                    // environment for.
+                    if text.starts_with("Not here yet.") {
+                        continue;
+                    }
+                    out.push_str(&format!("  {:?} {text}\n", node.role()));
+                }
+            }
+        }
+        app.session.shutdown();
+        out
+    }
+
+    #[test]
+    fn every_tab_holds_what_it_is_supposed_to() {
+        let actual = snapshot();
+        let expected = include_str!("tabs.snapshot");
+        if actual.trim() != expected.trim() {
+            // The same shape `snapshot_format.rs` uses: print the new text so it can be
+            // read, compared, and pasted over the file if the change was intended.
+            panic!(
+                "the setup window's tabs changed.\n\n\
+                 If that was deliberate, replace crates/trs80-gui/src/settings/\
+                 tabs.snapshot with:\n\n{actual}"
+            );
+        }
     }
 }

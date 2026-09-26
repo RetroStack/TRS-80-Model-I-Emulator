@@ -33,6 +33,12 @@
 //!   saving them on the way out are different wants — the button is an action on the
 //!   disks, the tick is one of the two things that happen when the window closes, and it
 //!   sits beside the other one.
+//!
+//! The arrangement is pinned by `setup::tests::every_tab_holds_what_it_is_supposed_to`,
+//! which renders each tab and compares what it holds against `settings/tabs.snapshot`. A
+//! setting that moves tabs, loses its caption or disappears behind a `#[cfg]` fails that
+//! test with the new text printed ready to read — so a deliberate move is one paste, and
+//! an accidental one is not silent.
 
 pub mod model;
 pub mod restart;

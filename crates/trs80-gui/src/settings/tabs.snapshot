@@ -1,0 +1,195 @@
+== General ==
+  Button General
+  Button Machine
+  Button Video
+  Button Storage
+  Button Program
+  Button Display
+  Button Input
+  Label When the window closes
+  CheckBox Save these settings
+  CheckBox Write modified disks back to the files they came from
+  Label Folders
+  Label Disk images
+  Button Browse…
+  Label Media
+  Button Browse…
+  Label Saved settings
+  Button Save settings now
+  Label Written to /tmp/trs80-snapshot/trs80.toml
+  Label A command-line flag always beats what is saved here.
+== Machine ==
+  Button General
+  Button Machine
+  Button Video
+  Button Storage
+  Button Program
+  Button Display
+  Button Input
+  Label The machine
+  Label Start from
+  Label RAM
+  Label Lowercase modification
+  CheckBox fitted
+  Label Memory at power-on
+  Label RAM at power-on
+  RadioButton zeroed
+  RadioButton one byte throughout
+  RadioButton random
+  Label Expansion Interface
+  Label Expansion Interface
+  CheckBox fitted
+  Label Real-time clock
+  CheckBox 40 Hz interrupt
+  Label Parallel printer
+  RadioButton no printer card
+  RadioButton card fitted, nothing listening (LPRINT waits for ever)
+  RadioButton card fitted, bytes captured
+  Label RS-232 card
+  CheckBox fitted
+  Label Floppy controller
+  CheckBox fitted
+  Label Doubler
+  Label Drives
+  Label Drive 0
+  CheckBox on the cable
+  Label Drive 1
+  CheckBox on the cable
+  Label Drive 2
+  CheckBox on the cable
+  Label Drive 3
+  CheckBox on the cable
+  Label a disk system with no system disk in drive 0 hangs at power-on, exactly as the real one does
+== Video ==
+  Button General
+  Button Machine
+  Button Video
+  Button Storage
+  Button Program
+  Button Display
+  Button Input
+  Label System ROM
+  Label Level II BASIC v1.3, built in.
+  Label Set with --rom A B or --rom-image on the command line.
+  Label Character generators
+  Label Character generator
+  Label Second generator
+  Label Jumper JP4/JP5
+  Label Timing
+  Label Wide mode
+  CheckBox honour port FF bit 3
+  Label Glyph first line
+  SpinButton 0
+== Storage ==
+  Button General
+  Button Machine
+  Button Video
+  Button Storage
+  Button Program
+  Button Display
+  Button Input
+  Label Disk
+  Label no disk in any drive
+  Label The ROM waits for a boot sector for ever with drive 0 empty — that is what the real machine does. Mount something in drive 0 below, then press F5 to reset. Apply and restart works too, and now puts the disks back, but it is a whole new machine for the sake of a reset.
+  Button Mount in 0
+  Label 0. (empty)
+  Button Browse…
+  Button Insert
+  Button New blank…
+  Label 1. (empty)
+  Button Browse…
+  Button Insert
+  Button New blank…
+  Label Controller
+  Label motor stopped · single density · side 0
+  Label Saving and finding images
+  Button Write all disks back
+  Label Cassette
+  Label Decks — tapes the machine reads
+  Label 0. (empty)
+  Button Browse…
+  Button Insert
+  Label 1. (empty)
+  Button Browse…
+  Button Insert
+  Label cassette motor: stopped
+  Label Recording — what the machine writes
+  Button Record
+  Label Save to
+  TextInput recording.cas
+  Button Save
+  Label Sound
+  CheckBox Speaker (games use the tape port for sound)
+== Program ==
+  Button General
+  Button Machine
+  Button Video
+  Button Storage
+  Button Program
+  Button Display
+  Button Input
+  Label Load a program
+  Button Browse…
+  Button Load
+  Label A .bas is tokenised and injected, which needs the machine at READY and costs no typing time. A .asm is assembled, and can INCLUDE its neighbours. A .cmd is the container the assembler writes, loaded at the addresses it carries.
+  Label Run from
+  Button Go
+  Label Filled in for you by a .asm or .cmd that carries an entry point. A BASIC program is started by typing RUN.
+  Label Saved states
+  Label Slot
+  TextInput quick
+  Button Save
+  Button Restore
+  Label No states saved yet. A slot is the undo you take before trying something.
+  Button Browse…
+  Button Save to file
+  Button Load file
+  Label A file outlives the run. It records the machine it was taken on, so it will not load into a different one — changing RAM, the Expansion Interface or a ROM makes an old state unusable.
+== Display ==
+  Button General
+  Button Machine
+  Button Video
+  Button Storage
+  Button Program
+  Button Display
+  Button Input
+  Label The picture
+  CheckBox Scanline gaps
+  CheckBox Green phosphor
+  Label What the machine is showing
+  Label The machine is showing 64 columns.
+  Label Which generator is fitted, and whether the machine can switch, is on the Video tab.
+  Label The window
+  CheckBox Crisp scaling
+  Button Full screen
+  Label Capture
+  Button Save screenshot…
+== Input ==
+  Button General
+  Button Machine
+  Button Video
+  Button Storage
+  Button Program
+  Button Display
+  Button Input
+  RadioButton Symbolic (comfortable)
+  RadioButton Positional (for games)
+  Label Esc
+  Label BREAK — stops a running BASIC program
+  Label Home
+  Label CLEAR
+  Label Backspace
+  Label left arrow, which the ROM treats as a destructive backspace
+  Label Tab
+  Label left alone, so it can still move focus
+  Label F1 – F4
+  Label quarter speed, authentic, four times, unthrottled
+  Label F5
+  Label RESET button — a warm start, not a power cycle
+  Label F6 / F7
+  Label save and restore the state slot named on the Program tab
+  Label F9
+  Label debugger
+  Label F10
+  Label this window
+  Label On macOS the function keys are brightness and volume unless "use F1, F2, etc. as standard function keys" is on, or you hold fn.

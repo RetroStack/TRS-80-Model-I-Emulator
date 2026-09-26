@@ -434,18 +434,9 @@ impl App {
                 )
                 .clicked()
             {
-                let failed: Vec<String> = self.session.with(|ctx| {
-                    let trs80_host::Ctx { disk, machine, .. } = ctx;
-                    disk.flush_all(machine)
-                        .into_iter()
-                        .filter_map(|(n, r)| r.err().map(|e| format!("drive {n}: {e}")))
-                        .collect()
-                });
-                if failed.is_empty() {
-                    self.say("disks written back");
-                } else {
-                    self.fail(failed.join("; "));
-                }
+                // The toolbar has a button for this too, and they share the body so the
+                // two cannot report differently on the same failure.
+                self.flush_disks_now();
             }
             // You were right that this wants to be a checkmark — but it wants to be
             // both. "Save now" is a real thing to want in the middle of a session, and

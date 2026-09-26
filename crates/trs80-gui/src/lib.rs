@@ -10,6 +10,7 @@ pub mod keymap;
 pub mod lamps;
 mod library;
 pub mod settings;
+mod toolbar;
 
 use eframe::egui;
 use egui::{Color32, ColorImage, TextureHandle, TextureOptions};
@@ -35,6 +36,11 @@ use trs80_host::{MachineView, Session, Speed};
 /// pixels would stretch everything horizontally against a photograph of the real
 /// machine.
 const PIXEL_ASPECT: f32 = 0.52;
+
+/// What the status bar takes along the bottom.
+const STATUS_H: f32 = 40.0;
+/// What the toolbar takes along the top: a button, the panel's frame, and its rule.
+const TOOLBAR_H: f32 = toolbar::BUTTON.y + 10.0;
 
 /// The visible phosphor colour. A P4 white-ish tube, warmed very slightly.
 const PHOSPHOR: Color32 = Color32::from_rgb(0xE8, 0xEC, 0xE4);
@@ -1615,6 +1621,163 @@ impl App {
     /// Expansion Interface at all — and a machine with one fitted but nothing on it
     /// would otherwise show four dim lamps and no way to tell that case from a bare
     /// keyboard unit.
+    /// The bar of actions across the top of the window.
+    ///
+    /// The order lives in `toolbar::slots`, as data, so it can be held still by a test
+    /// without a window. This walks it and draws it.
+    ///
+    /// Like `lamp_row` below, it collects what was pressed and acts *after* the loop: the
+    /// closure holds `ui` borrowed, and `self.session` cannot be touched from inside it.
+    fn toolbar_ui(&mut self, ui: &mut egui::Ui, view: &MachineView) {
+        let bar = toolbar::Bar {
+            paused: view.paused,
+            fullscreen: is_fullscreen(ui.ctx()),
+            setup_open: self.show_setup,
+            debugger_open: self.show_debugger,
+            media_open: self.show_media,
+            pending: self.model.changes().len(),
+            // F6 and F7 do nothing without a name, so the buttons that share their job
+            // must not look ready when they are not.
+            slot_named: !self.slot_name.trim().is_empty(),
+            disks_dirty: view.disk.drives.iter().flatten().any(|d| d.dirty),
+        };
+
+        let mut fired: Option<toolbar::Action> = None;
+        // Wrapped, not a plain `horizontal`, for the reason the bottom bar records: a
+        // plain one clips whatever runs past the right edge, silently, and a button you
+        // cannot reach is worse than a row that wraps. `the_toolbar_fits_the_window_it_
+        // opens_in` keeps it on one row at the size the window opens.
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = toolbar::ITEM_GAP;
+            for slot in toolbar::slots(bar) {
+                match slot {
+                    toolbar::Slot::Gap(w) => ui.add_space(w),
+                    toolbar::Slot::Speed => self.speed_group(ui, view),
+                    toolbar::Slot::Button(item) => {
+                        let hit = ui
+                            .add_enabled_ui(item.enabled, |ui| {
+                                toolbar::icon_button(ui, item.icon, item.caption, item.state)
+                            })
+                            .inner;
+                        // The same text either way: when the button is off, the tip is
+                        // what is missing, and that is exactly when it is worth reading.
+                        if hit
+                            .on_hover_text(item.tip)
+                            .on_disabled_hover_text(item.tip)
+                            .clicked()
+                        {
+                            fired = Some(item.action);
+                        }
+                    }
+                }
+            }
+        });
+
+        if let Some(action) = fired {
+            self.toolbar_action(action, view, ui.ctx());
+        }
+    }
+
+    /// The speed slider, its readout and the two speed buttons.
+    ///
+    /// Stacked into two short rows rather than laid along the bar. In one row this group
+    /// is about 250 points wide, and the bar has 782 for everything; stacked it is
+    /// [`toolbar::SPEED_W`], and that difference is what lets the whole toolbar sit on one
+    /// row at the size the window opens.
+    ///
+    /// The slider drops the `.text("speed")` it carried on the status bar: on a row of
+    /// captioned buttons its position says what it is, and the label cost 40 points.
+    fn speed_group(&mut self, ui: &mut egui::Ui, view: &MachineView) {
+        ui.allocate_ui_with_layout(
+            egui::vec2(toolbar::SPEED_W, toolbar::BUTTON.y),
+            egui::Layout::top_down(egui::Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.spacing_mut().slider_width = toolbar::SPEED_W - 24.0;
+                let mut ratio = match view.speed {
+                    Speed::Ratio(r) => r,
+                    // `max` and `paused` are not points on this scale. The handle parks at
+                    // 1x while the readout below says what is really happening — which is
+                    // a pre-existing wrinkle, more visible up here, and fixing it properly
+                    // means a control with three states rather than a slider.
+                    _ => 1.0,
+                };
+                if ui
+                    .add(
+                        egui::Slider::new(&mut ratio, 0.1..=20.0)
+                            .logarithmic(true)
+                            .show_value(false),
+                    )
+                    .on_hover_text(
+                        "speed — F1 quarter · F2 authentic · F3 four times · F4 unthrottled",
+                    )
+                    .changed()
+                {
+                    self.session.set_speed(Speed::Ratio(ratio));
+                }
+                ui.horizontal(|ui| {
+                    // Padded in a monospace font so the two buttons beside it hold still
+                    // while the slider is being dragged.
+                    ui.monospace(format!("{:<6}", toolbar::speed_caption(view.speed)))
+                        .on_hover_text(format!(
+                            "{} — the MHz on the status bar is what it is actually managing",
+                            view.speed.label()
+                        ));
+                    if ui.small_button("1x").clicked() {
+                        self.session.set_speed(Speed::AUTHENTIC);
+                    }
+                    if ui.small_button("Max").clicked() {
+                        self.session.set_speed(Speed::Unthrottled);
+                    }
+                });
+            },
+        );
+    }
+
+    /// Carry out what a toolbar button asked for.
+    fn toolbar_action(&mut self, action: toolbar::Action, view: &MachineView, ctx: &egui::Context) {
+        match action {
+            toolbar::Action::PauseResume => match view.paused {
+                true => self.session.resume(),
+                false => self.session.pause(),
+            },
+            toolbar::Action::Reset => self.session.reset(false),
+            toolbar::Action::Power => self.session.reset(true),
+            toolbar::Action::SaveSlot => {
+                let slot = self.slot_name.trim().to_owned();
+                self.save_slot(&slot);
+            }
+            toolbar::Action::LoadSlot => {
+                let slot = self.slot_name.trim().to_owned();
+                self.load_slot(&slot);
+            }
+            toolbar::Action::Media => self.show_media = !self.show_media,
+            toolbar::Action::WriteDisks => self.flush_disks_now(),
+            toolbar::Action::Screenshot => self.save_screenshot(),
+            toolbar::Action::Setup => self.show_setup = !self.show_setup,
+            toolbar::Action::Debugger => self.show_debugger = !self.show_debugger,
+            toolbar::Action::Fullscreen => set_fullscreen(ctx, !is_fullscreen(ctx)),
+        }
+    }
+
+    /// Write every modified disk back to the file it came from, without ejecting.
+    ///
+    /// Shared by the toolbar button and the Storage tab's, so the two cannot drift.
+    pub(crate) fn flush_disks_now(&mut self) {
+        let failed: Vec<String> = self.session.with(|ctx| {
+            let trs80_host::Ctx { disk, machine, .. } = ctx;
+            disk.flush_all(machine)
+                .into_iter()
+                .filter_map(|(n, r)| r.err().map(|e| format!("drive {n}: {e}")))
+                .collect()
+        });
+        if failed.is_empty() {
+            self.say("disks written back");
+        } else {
+            self.fail(failed.join("; "));
+        }
+    }
+
     fn lamp_row(&mut self, ui: &mut egui::Ui, view: &MachineView) {
         // Where a click goes, resolved after the loop: the closure below borrows `ui`,
         // and `self.tab` cannot be assigned from inside it.
@@ -1940,6 +2103,16 @@ impl eframe::App for App {
         // panel or hidden behind the debugger window.
         let typing_into_widget = ctx.wants_keyboard_input();
 
+        // What you press is up here; what you read is at the bottom. They used to be one
+        // strip of small text along the bottom edge, in the order they were added.
+        //
+        // `default_height`, because a top panel's first pass sizes itself to
+        // `interact_size.y` plus its margins — 22 points — and a 46-point row of buttons
+        // would be sliced in half for exactly one frame on the way up.
+        egui::TopBottomPanel::top("toolbar")
+            .default_height(TOOLBAR_H)
+            .show(ctx, |ui| self.toolbar_ui(ui, &view));
+
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             // Wrapped, not a single row. The bar has always been wider than the window
             // it defaults to, and a plain `horizontal` clips whatever runs past the
@@ -2182,11 +2355,16 @@ pub fn run(
         viewport: egui::ViewportBuilder::default()
             // The `+ 280` was the side panel's allowance, and there is no side panel
             // any more: the settings are a window of their own. What is left is the
-            // screen at 4x plus the status bar, so the picture gets the space the strip
-            // used to take and then some.
+            // screen at 4x plus the two bars that frame it.
+            //
+            // Both allowances have to be here, and it is not cosmetic. The screen is
+            // scaled to whatever is left over, and `screen_panel` *floors* that scale
+            // when "Crisp scaling" is on — so a toolbar taking 56 points out of a window
+            // sized for exactly 4x drops the picture to 3x, a quarter smaller, from a
+            // change nobody would connect to it.
             .with_inner_size([
                 SCREEN_W as f32 * PIXEL_ASPECT * 4.0,
-                SCREEN_H as f32 * 4.0 + 40.0,
+                SCREEN_H as f32 * 4.0 + STATUS_H + TOOLBAR_H,
             ])
             .with_title("TRS-80 Model I"),
         ..Default::default()
@@ -2557,6 +2735,7 @@ mod tests {
             // The one file in `src/` that the gate did not see, and the one holding the
             // largest run of non-ASCII literals in the crate.
             ("lamps.rs", include_str!("lamps.rs")),
+            ("toolbar.rs", include_str!("toolbar.rs")),
             ("settings/mod.rs", include_str!("settings/mod.rs")),
             ("settings/setup.rs", include_str!("settings/setup.rs")),
             ("settings/model.rs", include_str!("settings/model.rs")),

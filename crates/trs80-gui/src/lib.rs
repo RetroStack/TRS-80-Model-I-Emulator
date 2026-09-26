@@ -1643,33 +1643,60 @@ impl App {
         };
 
         let mut fired: Option<toolbar::Action> = None;
+        // One button, drawn and asked whether it was pressed.
+        let press = |ui: &mut egui::Ui, item: toolbar::Item, fired: &mut Option<_>| {
+            let hit = ui
+                .add_enabled_ui(item.enabled, |ui| {
+                    toolbar::icon_button(ui, item.icon, item.caption, item.state)
+                })
+                .inner;
+            // The same text either way: when the button is off, the tip is what is
+            // missing, and that is exactly when it is worth reading.
+            if hit
+                .on_hover_text(item.tip)
+                .on_disabled_hover_text(item.tip)
+                .clicked()
+            {
+                *fired = Some(item.action);
+            }
+        };
+
         // Wrapped, not a plain `horizontal`, for the reason the bottom bar records: a
         // plain one clips whatever runs past the right edge, silently, and a button you
         // cannot reach is worse than a row that wraps. `the_toolbar_fits_the_window_it_
         // opens_in` keeps it on one row at the size the window opens.
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = toolbar::ITEM_GAP;
+            // Everything after the spring is held against the right-hand edge. Collected
+            // rather than drawn in place: a right-aligned run has to be laid out from its
+            // own end, so it cannot be emitted button by button as the row is filled.
+            let mut tail: Vec<toolbar::Item> = Vec::new();
+            let mut past_spring = false;
+
             for slot in toolbar::slots(bar) {
                 match slot {
+                    toolbar::Slot::Spring => past_spring = true,
                     toolbar::Slot::Gap(w) => ui.add_space(w),
                     toolbar::Slot::Speed => self.speed_group(ui, view),
-                    toolbar::Slot::Button(item) => {
-                        let hit = ui
-                            .add_enabled_ui(item.enabled, |ui| {
-                                toolbar::icon_button(ui, item.icon, item.caption, item.state)
-                            })
-                            .inner;
-                        // The same text either way: when the button is off, the tip is
-                        // what is missing, and that is exactly when it is worth reading.
-                        if hit
-                            .on_hover_text(item.tip)
-                            .on_disabled_hover_text(item.tip)
-                            .clicked()
-                        {
-                            fired = Some(item.action);
-                        }
-                    }
+                    toolbar::Slot::Button(item) if past_spring => tail.push(item),
+                    toolbar::Slot::Button(item) => press(ui, item, &mut fired),
                 }
+            }
+
+            if !tail.is_empty() {
+                // `right_to_left` claims what is left of the row and fills it from the
+                // right, so the last button ends at the window's edge however wide the
+                // window is. Measuring the gap by hand instead does not survive: the
+                // spacing egui adds after the gap makes the tail a hair too wide for what
+                // is left, and it wraps to a second row that the panel's height clips
+                // away — which looks exactly like the buttons having been deleted.
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = toolbar::ITEM_GAP;
+                    // Reversed, because the first one added here is the rightmost.
+                    for item in tail.into_iter().rev() {
+                        press(ui, item, &mut fired);
+                    }
+                });
             }
         });
 

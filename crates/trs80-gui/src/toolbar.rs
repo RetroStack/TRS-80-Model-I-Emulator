@@ -480,6 +480,8 @@ pub(crate) enum Slot {
     /// The speed slider, its readout and the two speed buttons. Drawn by the window,
     /// because it is the one thing here made of ordinary egui widgets.
     Speed,
+    /// Everything after this is pushed to the right-hand edge of the bar.
+    Spring,
     Button(Item),
 }
 
@@ -510,14 +512,10 @@ pub(crate) struct Bar {
 /// of `ui.add` calls: `the_toolbar_is_in_its_documented_order` can then hold it still
 /// without a window, a GL context or a machine.
 ///
-/// It reads left to right as one sentence — **how it runs now**, **what goes in and comes
-/// out**, **what you inspect and configure it with**, **what throws it away** — and
-/// everything reversible is left of everything irreversible. Reset and Power sit alone at
-/// the far end behind a double gap, because the bottom bar had already learned that
-/// lesson: Pause "sat directly against Reset, which is a bad place for the boundary
-/// between 'carry on in a moment' and 'lose everything'". Bigger buttons make a misclick
-/// cost more, so this puts the whole bar between them. Write disks is kept well clear of
-/// them too — it overwrites the files the images came from.
+/// It reads left to right as the machine does: **its switches** (Power, Reset, Pause),
+/// **how fast it runs**, **what goes in and comes out**, **how the window is shown**, and
+/// then, held against the right-hand edge, **the two windows you open to look inside it**,
+/// with Setup last.
 pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
     let button = |icon, caption, tip, action, state, enabled| {
         Slot::Button(Item {
@@ -536,7 +534,31 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
     };
 
     vec![
-        // How it runs now. Pause has no hotkey, so its tooltip must not invent one.
+        // The machine's own switches, in the order they sit on the hardware: the power
+        // switch, the RESET button, and then stopping the thing where it stands.
+        //
+        // Neither Power nor Reset asks twice, and Pause is next to them. The bar this
+        // replaced kept them apart on purpose — it recorded that Pause "sat directly
+        // against Reset, which is a bad place for the boundary between 'carry on in a
+        // moment' and 'lose everything'". They lead the bar here because that is how they
+        // were asked for; the tooltips are what distinguish them at a glance.
+        button(
+            Icon::Power,
+            "Power",
+            "a power cycle, which is not the same as the RESET button",
+            Action::Power,
+            plain,
+            true,
+        ),
+        button(
+            Icon::Reset,
+            "Reset",
+            "F5 - the RESET button, a warm start",
+            Action::Reset,
+            plain,
+            true,
+        ),
+        // Pause has no hotkey, so its tooltip must not invent one.
         button(
             if bar.paused { Icon::Play } else { Icon::Pause },
             if bar.paused { "Resume" } else { "Pause" },
@@ -599,26 +621,8 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
             true,
         ),
         Slot::Gap(GROUP_GAP),
-        // What you inspect and configure it with.
-        button(
-            Icon::Gear,
-            "Setup",
-            "F10 - the machine itself, its storage, its ROMs and how it is drawn",
-            Action::Setup,
-            State {
-                selected: bar.setup_open,
-                badge: (bar.pending > 0).then_some(bar.pending),
-            },
-            true,
-        ),
-        button(
-            Icon::Chip,
-            "Debug",
-            "F9 - registers, disassembly and memory",
-            Action::Debugger,
-            held(bar.debugger_open),
-            true,
-        ),
+        // How the window itself is shown, which is about neither the machine nor its
+        // files, and so belongs with neither group.
         button(
             if bar.fullscreen {
                 Icon::Contract
@@ -635,22 +639,25 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
             held(bar.fullscreen),
             true,
         ),
-        // And what throws it away, alone at the end behind a double gap.
-        Slot::Gap(GROUP_GAP * 2.0),
+        // The two windows, held against the right-hand edge with Setup last.
+        Slot::Spring,
         button(
-            Icon::Reset,
-            "Reset",
-            "F5 - the RESET button, a warm start",
-            Action::Reset,
-            plain,
+            Icon::Chip,
+            "Debug",
+            "F9 - registers, disassembly and memory",
+            Action::Debugger,
+            held(bar.debugger_open),
             true,
         ),
         button(
-            Icon::Power,
-            "Power",
-            "a power cycle, which is not the same as the RESET button",
-            Action::Power,
-            plain,
+            Icon::Gear,
+            "Setup",
+            "F10 - the machine itself, its storage, its ROMs and how it is drawn",
+            Action::Setup,
+            State {
+                selected: bar.setup_open,
+                badge: (bar.pending > 0).then_some(bar.pending),
+            },
             true,
         ),
     ]
@@ -675,10 +682,12 @@ pub(crate) fn speed_caption(speed: trs80_host::Speed) -> String {
     }
 }
 
-/// How wide the bar wants to be, which is what keeps it on one row.
+/// How wide a run of slots wants to be.
 ///
-/// Test-only, for the reason given on [`BUDGET`]: this predicts what egui will do so a
-/// test can object, rather than deciding anything itself.
+/// Test-only, like [`BUDGET`]: it predicts what egui will lay out so a test can object
+/// to it, and decides nothing itself. The right-hand group is placed by a right-aligned
+/// layout rather than by this arithmetic — measuring the gap by hand looked simpler and
+/// was wrong by one item spacing, which wrapped the tail onto a clipped second row.
 #[cfg(test)]
 pub(crate) fn width(slots: &[Slot]) -> f32 {
     let items = slots.len() as f32;
@@ -687,6 +696,7 @@ pub(crate) fn width(slots: &[Slot]) -> f32 {
         .map(|s| match s {
             Slot::Gap(w) => *w,
             Slot::Speed => SPEED_W,
+            Slot::Spring => 0.0,
             Slot::Button(_) => BUTTON.x,
         })
         .sum();
@@ -730,6 +740,7 @@ mod tests {
             .map(|s| match s {
                 Slot::Gap(_) => "|".to_owned(),
                 Slot::Speed => "speed".to_owned(),
+                Slot::Spring => ">>".to_owned(),
                 Slot::Button(i) => i.caption.to_owned(),
             })
             .collect::<Vec<_>>()
@@ -745,30 +756,36 @@ mod tests {
     fn the_toolbar_is_in_its_documented_order() {
         assert_eq!(
             reading(Bar::default()),
-            "Pause | speed | Media Save Load Write Shot | Setup Debug Full | Reset Power"
+            "Power Reset Pause | speed | Media Save Load Write Shot | Full >> Debug Setup"
         );
     }
 
-    /// Reset and Power are never next to Pause, and never next to Write.
+    /// The ends of the bar are where they were asked to be.
     ///
-    /// Stated as its own rule rather than left implicit in the string above, because the
-    /// reason is a misclick that loses a session's work and the next person to reorder
-    /// the bar should be told, by a failing test, that this pair is not decoration.
+    /// The machine's own switches lead, in hardware order — Power, then RESET, then
+    /// stopping it where it stands — and the two windows are held at the right-hand edge
+    /// with Setup last. Both ends are a deliberate choice rather than a consequence of
+    /// the order things were added, which is the whole reason this file exists.
+    ///
+    /// Worth knowing when changing it: neither Power nor Reset asks for confirmation, and
+    /// Pause is now next to them. The bar this replaced kept them apart for exactly that
+    /// reason.
     #[test]
-    fn nothing_reversible_touches_reset_or_power() {
+    fn the_ends_of_the_bar_are_where_they_were_asked_to_be() {
         let read = reading(Bar::default());
         let words: Vec<&str> = read.split(' ').collect();
-        let reset = words.iter().position(|w| *w == "Reset").expect("Reset");
-        assert_eq!(words[reset - 1], "|", "Reset must open its own group");
-        for risky in ["Pause", "Resume", "Write"] {
-            let at = words.iter().position(|w| *w == risky);
-            if let Some(at) = at {
-                assert!(
-                    at + 1 < reset - 1,
-                    "{risky} sits too close to Reset in {read:?}"
-                );
-            }
-        }
+        assert_eq!(&words[..3], &["Power", "Reset", "Pause"], "in {read:?}");
+        assert_eq!(words.last(), Some(&"Setup"), "Setup goes last in {read:?}");
+        assert_eq!(
+            words[words.len() - 2],
+            "Debug",
+            "Debug sits just before it in {read:?}"
+        );
+        // And they are pushed there, not merely last in the list.
+        assert!(
+            words.contains(&">>"),
+            "the two windows should be held to the right-hand edge: {read:?}"
+        );
     }
 
     /// Pausing changes the word and the icon together.
@@ -782,12 +799,18 @@ mod tests {
             paused: true,
             ..Bar::default()
         });
-        let first = |s: &[Slot]| match &s[0] {
-            Slot::Button(i) => (i.icon, i.caption),
-            _ => panic!("the first slot should be the pause button"),
+        // By action rather than by position: this test is about the button, not about
+        // where in the bar it happens to sit.
+        let pause = |s: Vec<Slot>| {
+            s.into_iter()
+                .find_map(|s| match s {
+                    Slot::Button(i) if i.action == Action::PauseResume => Some((i.icon, i.caption)),
+                    _ => None,
+                })
+                .expect("a pause button")
         };
-        assert_eq!(first(&running), (Icon::Pause, "Pause"));
-        assert_eq!(first(&paused), (Icon::Play, "Resume"));
+        assert_eq!(pause(running), (Icon::Pause, "Pause"));
+        assert_eq!(pause(paused), (Icon::Play, "Resume"));
     }
 
     /// Find a button by its action.
@@ -1018,19 +1041,19 @@ mod tests {
         assert_eq!(
             found,
             vec![
+                "Power",
+                "Reset",
                 "Pause",
                 "Media",
                 "Save",
                 "Load",
                 "Write",
                 "Shot",
+                "Full",
+                "Debug",
                 // The badge count rides along on the label, so the number of changes
                 // waiting on a restart is readable and testable rather than only painted.
                 "Setup (3 waiting)",
-                "Debug",
-                "Full",
-                "Reset",
-                "Power",
             ],
             "the buttons should be in the tree, in order, with their captions"
         );

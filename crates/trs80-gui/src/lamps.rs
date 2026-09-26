@@ -50,6 +50,10 @@ pub enum Which {
     Printer,
     Rs232,
     Clock,
+    /// Not a card: a modification to the keyboard unit itself. It sits after the cards on
+    /// the Expansion Interface and before `Sound`, which is a setting of this window
+    /// rather than anything the machine has.
+    Lowercase,
     Sound,
 }
 
@@ -83,12 +87,13 @@ pub fn row_width(item_spacing: f32) -> f32 {
 }
 
 impl Which {
-    pub const ALL: [Which; 6] = [
+    pub const ALL: [Which; 7] = [
         Which::Floppy,
         Which::Cassette,
         Which::Printer,
         Which::Rs232,
         Which::Clock,
+        Which::Lowercase,
         Which::Sound,
     ];
 
@@ -113,6 +118,7 @@ impl Which {
             Which::Printer => Icon::Printer,
             Which::Rs232 => Icon::Serial,
             Which::Clock => Icon::Clock,
+            Which::Lowercase => Icon::Lowercase,
             Which::Sound => Icon::Speaker,
         }
     }
@@ -121,7 +127,7 @@ impl Which {
     pub fn tab(self) -> Tab {
         match self {
             Which::Floppy | Which::Cassette | Which::Sound => Tab::Storage,
-            Which::Printer | Which::Rs232 | Which::Clock => Tab::Machine,
+            Which::Printer | Which::Rs232 | Which::Clock | Which::Lowercase => Tab::Machine,
         }
     }
 
@@ -133,6 +139,7 @@ impl Which {
             Which::Printer => "printer",
             Which::Rs232 => "RS-232",
             Which::Clock => "clock",
+            Which::Lowercase => "lowercase mod",
             Which::Sound => "sound",
         }
     }
@@ -191,6 +198,13 @@ pub fn level(which: Which, cfg: &MachineConfig, disk: &DiskView, cas: &CassetteV
         Which::Clock => match cfg.ei.map(|e| e.rtc) {
             Some(true) => Level::Idle,
             _ => Level::Absent,
+        },
+        // `Idle` rather than `Live` when it is fitted, which is the same shape the two
+        // cards above use: `Live` means "fitted and carrying something", and a soldered
+        // modification carries nothing. It is fitted or it is not.
+        Which::Lowercase => match cfg.lowercase_mod {
+            true => Level::Idle,
+            false => Level::Absent,
         },
         // Also never `Absent`: this is a window setting rather than a card, so it is off
         // or on. It is dim on every launch, because the audio device is only opened when
@@ -331,6 +345,25 @@ pub fn tip(which: Which, cfg: &MachineConfig, disk: &DiskView, cas: &CassetteVie
                 );
             }
         }
+        // The wording follows the table in `trs80-core/src/video.rs`, which is where this
+        // behaviour is actually decided.
+        Which::Lowercase => {
+            if cfg.lowercase_mod {
+                lines.push("lowercase modification fitted".into());
+                lines.push(
+                    "the video RAM bit the stock board leaves out, and a character \
+                     generator that decodes it, so 60-7F arrive as real lowercase"
+                        .into(),
+                );
+            } else {
+                lines.push("no lowercase modification".into());
+                lines.push(
+                    "the video board regenerates the missing bit, so a stored 60 reads \
+                     back as 20 and lowercase arrives as spaces"
+                        .into(),
+                );
+            }
+        }
         Which::Sound => {
             if cas.audio_on {
                 lines.push("sound on".into());
@@ -450,12 +483,46 @@ mod tests {
     #[test]
     fn a_bare_machine_shows_its_missing_cards_and_only_those() {
         let (cfg, d, c) = (bare(), DiskView::default(), CassetteView::default());
-        for which in [Which::Floppy, Which::Printer, Which::Rs232, Which::Clock] {
+        for which in [
+            Which::Floppy,
+            Which::Printer,
+            Which::Rs232,
+            Which::Clock,
+            Which::Lowercase,
+        ] {
             assert_eq!(lvl(which, &cfg, &d, &c), Level::Absent, "{which:?}");
         }
         for which in [Which::Cassette, Which::Sound] {
             assert_ne!(lvl(which, &cfg, &d, &c), Level::Absent, "{which:?}");
         }
+    }
+
+    /// The lowercase lamp follows the modification, and says different things about it.
+    ///
+    /// A modification is not a card: there is no `EiConfig` to consult and no preset that
+    /// fits it, so this lamp reads a single flag that nothing else in the row reads.
+    #[test]
+    fn the_lowercase_lamp_follows_the_modification() {
+        let (d, c) = (DiskView::default(), CassetteView::default());
+        let off = bare();
+        let on = MachineConfig {
+            lowercase_mod: true,
+            ..bare()
+        };
+        assert_eq!(lvl(Which::Lowercase, &off, &d, &c), Level::Absent);
+        // `Idle`, never `Live`: `Live` is "fitted and carrying something", and a soldered
+        // modification carries nothing.
+        assert_eq!(lvl(Which::Lowercase, &on, &d, &c), Level::Idle);
+
+        let (said_off, said_on) = (
+            tip(Which::Lowercase, &off, &d, &c),
+            tip(Which::Lowercase, &on, &d, &c),
+        );
+        assert_ne!(said_off, said_on, "both states said the same thing");
+        // The half that is worth reading is what happens *without* it, because that is
+        // the state someone is in when their lowercase arrives as spaces.
+        assert!(said_off.contains("spaces"), "{said_off}");
+        assert!(said_on.contains("lowercase"), "{said_on}");
     }
 
     /// A fitted controller with empty drives is `Idle`, not `Absent`.
@@ -623,7 +690,14 @@ mod tests {
     #[test]
     fn every_lamp_says_something_in_every_state() {
         let (d, c) = (DiskView::default(), CassetteView::default());
-        for cfg in [bare(), disked()] {
+        // The third is not a preset: no preset fits the lowercase modification, so
+        // without building one here the fitted half of that lamp's tooltip would never
+        // once be rendered by a test.
+        let lowercase = MachineConfig {
+            lowercase_mod: true,
+            ..disked()
+        };
+        for cfg in [bare(), disked(), lowercase] {
             for which in Which::ALL {
                 let tip = tip(which, &cfg, &d, &c);
                 assert!(!tip.trim().is_empty(), "{which:?} said nothing");

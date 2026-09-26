@@ -1,0 +1,10 @@
+// The header, as a Clang module, so Swift can `import TRS80Core` and get every function
+// in `trs80.h` with no bridging header.
+//
+// A bridging header would also work and is what most projects reach for, but it only
+// exists for an *application* target — a test target cannot have one, and the contract
+// tests need the same symbols. A module works for both.
+module TRS80Core {
+    header "trs80.h"
+    export *
+}

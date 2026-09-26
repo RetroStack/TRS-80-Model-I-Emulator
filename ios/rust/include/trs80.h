@@ -1,0 +1,240 @@
+/*
+ * The TRS-80 Model I emulator, as C.
+ *
+ * Hand-written rather than generated. A generator would be one more tool to install and
+ * one more thing to be out of date, and this surface is small enough to read in one
+ * sitting — which matters, because it is the only description of the boundary that the
+ * Swift compiler actually sees.
+ *
+ * Everything here is pinned against `rust/src/ffi.rs` by `NativeContractTests`, which
+ * reads both files. That is not belt and braces: a C header that disagrees with the
+ * library it describes is not a compile error, it is a wrong call at run time.
+ *
+ * ## Rules
+ *
+ * - A `trs80_t *` comes from `trs80_new` and goes to `trs80_free`, once. NULL is
+ *   accepted everywhere and means "already freed": every function answers with a default
+ *   rather than dereferencing it, because a view's teardown and an object's deinit both
+ *   run in an order nobody chooses.
+ * - Every `char *` returned here must go back to `trs80_string_free`. Swift cannot free a
+ *   Rust allocation — different allocators, and `free()` on one of ours is undefined
+ *   behaviour that usually appears to work.
+ * - A function that can fail says so by its return value and leaves a sentence in
+ *   `trs80_last_error`, which takes it. Errors are prose because they come from six
+ *   crates with six error types, and nothing above would do anything with a code except
+ *   look up the same sentence.
+ * - Nothing here blocks. The machine runs on a thread of its own and these read what it
+ *   last published.
+ */
+
+#ifndef TRS80_H
+#define TRS80_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** An opaque machine. */
+typedef void trs80_t;
+
+/* ---- strings and errors ------------------------------------------------------------ */
+
+/** Free a string this library returned. Safe on NULL. */
+void trs80_string_free(char *s);
+
+/** What went wrong last, or NULL. Takes it: a second call returns NULL. Caller frees. */
+char *trs80_last_error(void);
+
+/* ---- lifetime ---------------------------------------------------------------------- */
+
+/**
+ * Start a machine in `root`, which is where every file it reads or writes must live.
+ *
+ * `config` may be NULL or empty for the default 16K machine, a preset's name such as
+ * "ei-48k-disk", or a whole machine as the JSON `TRS80_TEXT_CONFIG` returns — which is
+ * what lets the settings sheet read one, change a field and hand it back.
+ *
+ * NULL on failure, with the reason in `trs80_last_error`.
+ */
+trs80_t *trs80_new(const char *root, const char *config, bool green, bool scanlines);
+
+/** Stop the machine's thread and free it. Safe on NULL; must be called at most once. */
+void trs80_free(trs80_t *handle);
+
+/**
+ * Power-cycle with a different configuration.
+ *
+ * A Model I sizes its memory once, at power-on, so this is a power cycle rather than a
+ * reconfiguration — and the app says so rather than pretending a running machine could
+ * gain RAM.
+ */
+bool trs80_reconfigure(trs80_t *handle, const char *config);
+
+/* ---- drawing ------------------------------------------------------------------------ */
+
+/** Bytes a frame needs. Ask rather than compute: this is the only place it is decided. */
+size_t trs80_frame_bytes(void);
+
+/** The texture's width in pixels. */
+int trs80_frame_width(void);
+
+/**
+ * The texture's height in pixels, which is **twice** the machine's 192 dot rows.
+ *
+ * A scanline has to be half a dot tall. At one row per dot the dimming could only darken
+ * whole rows of dots, which at four screen pixels per dot is a four-pixel bar under every
+ * four-pixel dot — half the picture, in stripes. The extra rows are resolution, not
+ * geometry: the view still lays out one unit per dot.
+ */
+int trs80_frame_height(void);
+
+/** Copy the current picture, RGBA, into a buffer of at least `trs80_frame_bytes()`. */
+bool trs80_frame(trs80_t *handle, unsigned char *out, size_t len);
+
+/**
+ * The numbers read every frame.
+ *
+ * `longs` takes 8: cycles, PC, SP, halted, paused, wide, vramVersion, audioDropped.
+ * `doubles` takes 3: emulated milliseconds, measured MHz, speed (0.0 meaning Max).
+ *
+ * Two arrays rather than a struct, so the ABI carries no layout both sides must agree on
+ * beyond "eight and three". A struct field reordered on one side only is silent, and this
+ * is the call on the draw path.
+ */
+bool trs80_status(trs80_t *handle, uint64_t *longs, double *doubles);
+
+/** How many lamps there are, so a buffer cannot be short. */
+int trs80_lamp_count(void);
+
+/** The lamps: level in the low two bits, flashing in bit 2. */
+bool trs80_lamps(trs80_t *handle, unsigned char *out);
+
+/** The green tint and the scanlines. Both take effect on the next frame. */
+void trs80_set_look(trs80_t *handle, bool green, bool scanlines);
+
+/* ---- input --------------------------------------------------------------------------- */
+
+/**
+ * One key of the matrix, down or up. `code` is `row * 8 + bit`, as TRS80_TEXT_KEYBOARD
+ * gives it.
+ *
+ * Posted as it happens rather than synthesised with a typing delay: a finger really is on
+ * the key, and the ROM's debounce should see exactly that. SHIFT goes through here too —
+ * it is a position in the matrix, not a modifier this layer applies.
+ */
+void trs80_key(trs80_t *handle, int code, bool down);
+
+/** Release everything held. Call when the app loses focus, or a key sticks down for ever. */
+void trs80_release_all(trs80_t *handle);
+
+/** Type a string with the ROM's own key timings. For paste, not for the drawn keys. */
+void trs80_type(trs80_t *handle, const char *text);
+
+/* ---- running -------------------------------------------------------------------------- */
+
+/**
+ * `hard == false` is the RESET button, wired to the Z80's NMI: on a cassette machine it
+ * warm-starts BASIC with the program still in memory. `true` is the power switch, which
+ * clears the RAM and re-sizes memory. They are genuinely different and the app offers both.
+ */
+void trs80_reset(trs80_t *handle, bool hard);
+
+void trs80_pause(trs80_t *handle);
+void trs80_resume(trs80_t *handle);
+
+/** A multiple of the original 1.774 MHz. 0.0 is as fast as the device can go. */
+void trs80_set_speed(trs80_t *handle, double ratio);
+
+/* ---- sound ----------------------------------------------------------------------------- */
+
+/** Open or close the audio path. Closed on every launch; the sound lamp is the switch. */
+void trs80_set_audio(trs80_t *handle, bool on);
+
+/**
+ * Fill a render block's buffer with mono frames. Returns how many were real; the rest is
+ * silence.
+ *
+ * **Call this only from the audio render block.** It does not block, allocate or take a
+ * lock — a lock there is a priority inversion against a thread the scheduler has promised
+ * the CPU to, and the symptom is a dropout rather than a delay.
+ *
+ * Silence rather than a repeat on an underrun: a repeat is a burst of whatever the game
+ * last played, at full volume, every time the machine is paused.
+ */
+size_t trs80_pull_audio(trs80_t *handle, float *out, size_t frames);
+
+/* ---- files ------------------------------------------------------------------------------ */
+
+/** Operations for `trs80_file`. Pinned against ffi.rs by NativeContractTests. */
+enum {
+    TRS80_OP_INSERT_DISK = 0,
+    TRS80_OP_EJECT_DISK = 1,
+    TRS80_OP_FLUSH_DISKS = 2,
+    TRS80_OP_INSERT_TAPE = 3,
+    TRS80_OP_EJECT_TAPE = 4,
+    TRS80_OP_RECORD = 5,
+    TRS80_OP_STOP_RECORDING = 6,
+    TRS80_OP_SAVE_TAPE = 7,
+    TRS80_OP_SAVE_STATE = 8,
+    TRS80_OP_LOAD_STATE = 9,
+};
+
+/**
+ * Every one-name file operation.
+ *
+ * `name` is relative to the machine's root and **may not leave it**. That is checked in
+ * Rust rather than left to the sandbox: the sandbox's refusal is a permission error that
+ * says nothing useful, and on a jailbroken device there is no refusal at all.
+ */
+bool trs80_file(trs80_t *handle, int op, int index, const char *name);
+
+/** Load a .cmd, .bas or .asm. Returns JSON `{"said": ..., "entry": ...}`. Caller frees. */
+char *trs80_load_program(trs80_t *handle, const char *name);
+
+/** Jump to an address and leave the machine running there. Nothing is pushed or restored. */
+void trs80_start_at(trs80_t *handle, int addr);
+
+/** Write the screen as a PNG and return its path. Caller frees. */
+char *trs80_screenshot(trs80_t *handle, const char *name);
+
+/** Readouts for `trs80_text`. Pinned against ffi.rs by NativeContractTests. */
+enum {
+    TRS80_TEXT_DETAILS = 0,
+    TRS80_TEXT_CONFIG = 1,
+    TRS80_TEXT_SCREEN = 2,
+    TRS80_TEXT_REGISTERS = 3,
+    TRS80_TEXT_DISASM = 4,
+    /** Static: describes the build, so a NULL handle is fine. */
+    TRS80_TEXT_PRESETS = 5,
+    /** Static, likewise: the drawn keyboard's layout. */
+    TRS80_TEXT_KEYBOARD = 6,
+};
+
+/** A readout, as text. Caller frees. `addr` and `count` are only used by DISASM. */
+char *trs80_text(trs80_t *handle, int what, int addr, int count);
+
+/* ---- the debugger ------------------------------------------------------------------------- */
+
+/**
+ * Read memory without disturbing it. Returns how many bytes were written.
+ *
+ * Through the machine's read-only path, so a memory panel open while it runs changes
+ * nothing — a reader going through the CPU's path would acknowledge interrupts and
+ * consume the floppy's data register just by being open.
+ */
+size_t trs80_peek(trs80_t *handle, int addr, unsigned char *out, size_t len);
+
+void trs80_poke(trs80_t *handle, int addr, const unsigned char *data, size_t len);
+
+/** One instruction. */
+void trs80_step(trs80_t *handle);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* TRS80_H */

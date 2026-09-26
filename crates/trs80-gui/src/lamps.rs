@@ -58,6 +58,20 @@ pub enum Level {
     Attention,
 }
 
+/// The box one lamp is drawn in.
+///
+/// Fixed, because the glyphs are not uniform — a cassette is a landscape frame with about
+/// half the ink height of a floppy — so a fixed box keeps the spacing even where the ink
+/// is not. Shared with the status bar, which has to know how wide the six are to hold
+/// them against the right-hand edge.
+pub const BOX_W: f32 = 22.0;
+
+/// How much room the whole row needs, including the gaps egui puts between the six.
+pub fn row_width(item_spacing: f32) -> f32 {
+    let n = Which::ALL.len() as f32;
+    n * BOX_W + (n - 1.0) * item_spacing
+}
+
 impl Which {
     pub const ALL: [Which; 6] = [
         Which::Floppy,
@@ -376,6 +390,21 @@ pub fn color(level: Level, v: &Visuals) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The width the status bar reserves is the width the row actually needs.
+    ///
+    /// The bar holds the lamps against its right-hand edge by padding with everything
+    /// left over *minus* this, so the two have to agree. Counted from `Which::ALL` rather
+    /// than written out, so a seventh lamp moves the padding with it instead of quietly
+    /// pushing one off the edge of the window.
+    #[test]
+    fn the_row_is_as_wide_as_the_lamps_in_it() {
+        let n = Which::ALL.len() as f32;
+        assert_eq!(row_width(0.0), n * BOX_W, "the boxes");
+        // And the gaps between them: one fewer than the lamps.
+        assert_eq!(row_width(8.0) - row_width(0.0), (n - 1.0) * 8.0, "the gaps");
+    }
+
     use trs80_core::{DiskConfig, EiConfig};
     use trs80_host::DiskSlot;
 

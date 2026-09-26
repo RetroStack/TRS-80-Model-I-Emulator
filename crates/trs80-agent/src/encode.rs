@@ -144,6 +144,27 @@ pub fn braille(bmp: &Bitmap) -> String {
     out
 }
 
+/// Encode already-coloured pixels as an RGB PNG.
+///
+/// The window uses this for its screenshots, where the picture has been through the
+/// phosphor colour and the scanline dimming and is no longer one bit per dot. `png`
+/// above stays greyscale and stays the agent's: its output is measured in tokens, and a
+/// third channel would treble that to say the same thing.
+///
+/// `rgb` is three bytes per pixel, row by row, and must be `w * h * 3` long.
+pub fn png_rgb(w: u32, h: u32, rgb: &[u8]) -> Result<Vec<u8>, png::EncodingError> {
+    debug_assert_eq!(rgb.len(), (w * h * 3) as usize);
+    let mut out = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut out, w, h);
+        enc.set_color(png::ColorType::Rgb);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.set_compression(png::Compression::Best);
+        enc.write_header()?.write_image_data(rgb)?;
+    }
+    Ok(out)
+}
+
 /// Encode a bitmap as a greyscale PNG, scaled by an integer factor with
 /// nearest-neighbour so pixel edges stay hard.
 pub fn png(bmp: &Bitmap, scale: u32) -> Result<Vec<u8>, png::EncodingError> {

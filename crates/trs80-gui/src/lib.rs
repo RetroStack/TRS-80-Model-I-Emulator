@@ -326,6 +326,52 @@ fn drive_for_disk(present: &[bool], empty: &[bool]) -> Option<usize> {
 /// The colour the window already uses for anything the user should look twice at.
 const WARN: Color32 = Color32::from_rgb(220, 120, 60);
 
+/// The screen as RGB bytes, shaded the way the window is showing it.
+///
+/// Split out of `save_screenshot` because everything above it is a file dialog: this is
+/// the part that decides what the picture contains, and it is the part worth testing.
+///
+/// Four host pixels to the dot, which is what the screenshot button's tooltip promises.
+/// `shade` has already split every dot into `ROWS_PER_DOT` rows — that is where a
+/// scanline lives — so the vertical scale makes up the difference rather than repeating
+/// rows that already differ.
+fn shaded_rgb(bmp: &Bitmap, fg: Color32, scanlines: bool) -> (usize, usize, Vec<u8>) {
+    const X_SCALE: usize = 4;
+    let y_scale = X_SCALE / ROWS_PER_DOT;
+    let shaded = shade(bmp, fg, scanlines);
+    let (w, h) = (bmp.w * X_SCALE, bmp.h * ROWS_PER_DOT * y_scale);
+    let mut rgb = Vec::with_capacity(w * h * 3);
+    for y in 0..h {
+        let row = (y / y_scale) * bmp.w;
+        for x in 0..w {
+            let c = shaded[row + x / X_SCALE];
+            rgb.extend_from_slice(&[c.r(), c.g(), c.b()]);
+        }
+    }
+    (w, h, rgb)
+}
+
+/// A tooltip drawn on the same colour as the button it belongs to.
+///
+/// `Frame::popup` fills with `window_fill`, which is lighter than a button and made the
+/// tip read as a piece of some other window floating over the bar. Setting it here rather
+/// than in the context's style keeps the change to these buttons: `window_fill` is also
+/// what the debugger and the media library are drawn on.
+///
+/// Both states are offered because a disabled button's tip is the one that says why it is
+/// disabled; each is gated on the button's own state, so at most one ever opens.
+pub(crate) fn tip(ui: &egui::Ui, response: &egui::Response, text: &str) {
+    let frame = egui::Frame::popup(ui.style()).fill(ui.visuals().widgets.inactive.weak_bg_fill);
+    for tooltip in [
+        egui::Tooltip::for_enabled(response),
+        egui::Tooltip::for_disabled(response),
+    ] {
+        let mut tooltip = tooltip;
+        tooltip.popup = tooltip.popup.frame(frame);
+        tooltip.show(|ui| ui.label(text));
+    }
+}
+
 impl App {
     pub fn new(
         session: Session,
@@ -838,11 +884,16 @@ impl App {
         Ok(roms)
     }
 
-    /// The screen as a PNG, through the same encoder the agent uses.
+    /// The screen as a PNG, the way the window is showing it.
     ///
-    /// Rendered from video RAM rather than grabbed from the framebuffer, so what is
-    /// saved is the machine's screen — no scanline dimming, no green tint, no window
-    /// scaling — and it matches what `trs80_screen` would hand an agent.
+    /// Rendered from video RAM rather than grabbed from the framebuffer, so no other
+    /// window and no part of this one can end up in the picture, and the dot grid is
+    /// exact. It then goes through the same phosphor colour and scanline dimming the
+    /// screen does, because what a screenshot is for is showing someone what you are
+    /// looking at — green phosphor and all.
+    ///
+    /// The agent's `trs80_screen` is deliberately not this: it stays one grey channel,
+    /// unshaded, because its output is paid for in tokens.
     pub(crate) fn save_screenshot(&mut self) {
         let Some(path) = rfd::FileDialog::new()
             .set_title("Save screenshot")
@@ -861,7 +912,8 @@ impl App {
             self.chargen.select(view.alt_charset),
             CellRect::FULL,
         );
-        match trs80_agent::encode::png(&bmp, 4) {
+        let (w, h, rgb) = shaded_rgb(&bmp, phosphor(self.green), self.scanlines);
+        match trs80_agent::encode::png_rgb(w as u32, h as u32, &rgb) {
             Ok(bytes) => match std::fs::write(&path, bytes) {
                 Ok(()) => self.say(format!("wrote {}", path.display())),
                 Err(e) => self.fail(e.to_string()),
@@ -1649,11 +1701,8 @@ impl App {
                 .inner;
             // The same text either way: when the button is off, the tip is what is
             // missing, and that is exactly when it is worth reading.
-            if hit
-                .on_hover_text(item.tip)
-                .on_disabled_hover_text(item.tip)
-                .clicked()
-            {
+            tip(ui, &hit, item.tip);
+            if hit.clicked() {
                 *fired = Some(item.action);
             }
         };
@@ -1806,7 +1855,12 @@ impl App {
         // Where a click goes, resolved after the loop: the closure below borrows `ui`,
         // and `self.tab` cannot be assigned from inside it.
         let mut open: Option<settings::setup::Tab> = None;
-        ui.horizontal(|ui| {
+        // Laid out left to right explicitly, not with `ui.horizontal`, which inherits the
+        // direction it is nested in. The bar pins this group to its right-hand edge with
+        // a right-to-left layout, and inheriting that reversed the six — sound first and
+        // the floppy last, which is neither the order they are declared in nor the order
+        // of the machine they describe.
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             for which in lamps::Which::ALL {
                 let level = lamps::level(which, &view.config, &view.disk, &view.cassette);
                 let colour = lamps::color(level, ui.visuals());
@@ -1821,7 +1875,7 @@ impl App {
                 // machine with nothing on screen to show why.
                 let label = egui::Label::new(egui::RichText::new(which.icon()).color(colour))
                     .sense(egui::Sense::CLICK);
-                let size = egui::vec2(22.0, ui.spacing().interact_size.y);
+                let size = egui::vec2(lamps::BOX_W, ui.spacing().interact_size.y);
                 let hit = ui
                     .add_sized(size, label)
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -2142,11 +2196,14 @@ impl eframe::App for App {
             // the settings tab for the peripheral they belong to. The controls that used
             // to be interleaved with these readouts are on the toolbar now.
             //
-            // Still wrapped. It is much shorter than it was, but the status message at
-            // the end has no length limit, and a plain `horizontal` clips whatever runs
-            // past the right edge — silently, with no scrollbar and no hint that
-            // anything is there.
-            ui.horizontal_wrapped(|ui| {
+            // One row, not a wrapped one. It wrapped because it carried twenty-odd items
+            // and a plain `horizontal` clips what runs past the right edge; with the
+            // controls gone there are eight, and wrapping now costs more than it saves —
+            // a right-aligned group inside a wrapped row is offered the remainder of the
+            // *current* row, which is nothing, so the lamps could not be held to the
+            // edge. What made wrapping necessary was the status message, which has no
+            // bound on its length; that is truncated below instead.
+            ui.horizontal(|ui| {
                 // What a drop would do, while the file is still over the window.
                 let hovering: Vec<String> = ctx.input(|i| {
                     i.raw
@@ -2207,20 +2264,41 @@ impl eframe::App for App {
                     view.config.ram.label(),
                     if view.config.has_ei() { "+EI" } else { "" }
                 ));
-                ui.separator();
-                self.lamp_row(ui, &view);
                 if view.running_job {
                     ui.separator();
                     ui.colored_label(Color32::from_rgb(0x60, 0xC0, 0xFF), "agent running");
                 }
                 if let Some(s) = &self.status {
                     ui.separator();
-                    if s.failed {
-                        ui.colored_label(WARN, &s.text);
-                    } else {
-                        ui.label(&s.text);
-                    }
+                    // Truncated, because this is the one thing on the bar with no bound
+                    // on its length: an error naming four drives would otherwise push the
+                    // lamps off the edge of the window. The whole of it is in the
+                    // tooltip.
+                    let text = egui::RichText::new(&s.text);
+                    let text = if s.failed { text.color(WARN) } else { text };
+                    ui.add(egui::Label::new(text).truncate())
+                        .on_hover_text(&s.text);
                 }
+                // The lamps are held against the right-hand edge, under the toolbar's own
+                // right-hand group, so they keep one position while the readouts beside
+                // them change width — the emulated clock alone grows a column at every
+                // power of ten.
+                //
+                // Last, and inside a layout of its own: `right_to_left` claims what is
+                // left of the row and fills it from that edge. Putting the lamps first
+                // and the readouts inside a nested layout also right-aligns them, on
+                // paper — in practice it took the panel's whole height with it and the
+                // status bar grew until the screen was squeezed out of the window.
+                // Pushed to the right-hand edge by a gap of everything that is left,
+                // rather than by a right-to-left layout: the row inside `lamp_row` takes
+                // the whole rect it is offered and draws from *its* left, so aligning the
+                // group to the right left the lamps exactly where they started. The width
+                // of the six is known, so the gap can be.
+                let pad = ui.available_width() - lamps::row_width(ui.spacing().item_spacing.x);
+                if pad > 0.0 {
+                    ui.add_space(pad);
+                }
+                self.lamp_row(ui, &view);
             });
         });
 
@@ -2284,6 +2362,65 @@ pub fn run(
 mod tests {
     use super::*;
     use trs80_core::video::VRAM_LEN;
+
+    /// A screenshot carries the phosphor colour and the scanline dimming.
+    ///
+    /// The picture is rendered from video RAM rather than grabbed off the screen, which
+    /// is what keeps other windows out of it — and that used to mean it came out plain
+    /// white on black however the window was set. What a screenshot is for is showing
+    /// someone what you are looking at, so the two filters have to reach the file.
+    ///
+    /// The agent's encoder is deliberately not covered by this: `trs80_screen` stays one
+    /// grey channel, because its output is paid for in tokens.
+    #[test]
+    fn a_screenshot_is_shaded_the_way_the_window_is() {
+        // One lit dot, which is all this needs: it is the colour of a lit dot that the
+        // two filters change.
+        let mut bmp = trs80_core::video::Bitmap::new(2, 1);
+        bmp.set(0, 0, true);
+
+        let pixel = |rgb: &[u8], w: usize, x: usize, y: usize| {
+            let at = (y * w + x) * 3;
+            (rgb[at], rgb[at + 1], rgb[at + 2])
+        };
+
+        // White phosphor, no scanlines: every sub-row of the lit dot is the same.
+        let (w, h, plain) = shaded_rgb(&bmp, PHOSPHOR, false);
+        // Four host pixels to the dot, in both directions: two of those rows come from
+        // the shading, which splits a dot in half so a scanline has somewhere to live.
+        assert_eq!((w, h), (8, 4));
+        let top = pixel(&plain, w, 0, 0);
+        assert_eq!(top, pixel(&plain, w, 0, 3), "no scanline, no difference");
+        assert_eq!(
+            top,
+            (PHOSPHOR.r(), PHOSPHOR.g(), PHOSPHOR.b()),
+            "a lit dot should be the phosphor colour"
+        );
+        assert_eq!(
+            pixel(&plain, w, 4, 0),
+            (0, 0, 0),
+            "an unlit dot stays black"
+        );
+
+        // Green phosphor: the lit dot is green, and green is not grey.
+        let (_, _, green) = shaded_rgb(&bmp, GREEN, false);
+        let lit = pixel(&green, w, 0, 0);
+        assert_eq!(lit, (GREEN.r(), GREEN.g(), GREEN.b()));
+        assert!(
+            lit.1 > lit.0 && lit.1 > lit.2,
+            "the green tint should actually be green, got {lit:?}"
+        );
+
+        // Scanlines: the lower half of each dot is dimmed, which is where the scan is.
+        let (_, _, scanned) = shaded_rgb(&bmp, PHOSPHOR, true);
+        let bright = pixel(&scanned, w, 0, 0);
+        let dim = pixel(&scanned, w, 0, 3);
+        assert_eq!(bright, top, "the bright half is unchanged");
+        assert!(
+            dim.0 < bright.0 && dim.1 < bright.1 && dim.2 < bright.2,
+            "the dim half should be darker: {dim:?} against {bright:?}"
+        );
+    }
 
     /// A window over a real machine, for the tests that need one.
     ///

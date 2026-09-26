@@ -16,18 +16,37 @@ impl App {
             .default_width(520.0)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if ui.button("Step").clicked() {
+                    // These four had no tooltips at all. "Step" and "At PC" in particular
+                    // are guesses until you press them, and pressing a debugger button to
+                    // find out what it does is the wrong way round.
+                    let step = ui.button("Step");
+                    crate::tip(
+                        ui,
+                        &step,
+                        "run one instruction and stop again, whether or not the machine is paused",
+                    );
+                    if step.clicked() {
                         self.session.with(|c| c.machine.step());
                     }
-                    // "Resume", matching the speed panel: both call `session.resume()`,
+                    // "Resume", matching the toolbar: both call `session.resume()`,
                     // and one action with two names in one window is a puzzle.
-                    if ui.button("Resume").clicked() {
+                    let resume = ui.button("Resume");
+                    crate::tip(ui, &resume, "let the machine run again, at the speed set on the toolbar");
+                    if resume.clicked() {
                         self.session.resume();
                     }
-                    if ui.button("Pause").clicked() {
+                    let pause = ui.button("Pause");
+                    crate::tip(ui, &pause, "stop the machine where it is, leaving everything in place");
+                    if pause.clicked() {
                         self.session.pause();
                     }
-                    if ui.button("At PC").clicked() {
+                    let at_pc = ui.button("At PC");
+                    crate::tip(
+                        ui,
+                        &at_pc,
+                        "point the listing below at whatever the machine is about to execute",
+                    );
+                    if at_pc.clicked() {
                         self.disasm_at = view.pc;
                         // The field is the user's text now, so a button that moves the
                         // address has to write it — otherwise the box goes on showing

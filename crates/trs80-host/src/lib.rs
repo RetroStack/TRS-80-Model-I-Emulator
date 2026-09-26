@@ -33,6 +33,7 @@ pub mod media;
 pub mod pacer;
 mod runner;
 pub mod serial;
+pub mod settings;
 
 pub use runner::{cassette_view, disk_view};
 
@@ -41,6 +42,7 @@ pub use cassette::{Format as TapeFormat, TapeError, TapeHost};
 pub use disk::{DiskError, DiskHost, DriveState};
 pub use dos::{DosError, DosLibrary};
 pub use media::{Crawl, Media, MediaItem, MediaLibrary, Scan};
+pub use settings::{Settings, SettingsError, SETTINGS_FILE};
 // The window needs to name a container and a layout to make a blank disk, and does not
 // depend on `trs80-disk`. Re-exported here for the same reason `TapeFormat` is.
 pub use serial::{Endpoint, SerialError, SerialHost};

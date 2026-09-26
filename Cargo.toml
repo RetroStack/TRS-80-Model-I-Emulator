@@ -45,6 +45,10 @@ trs80-http = { path = "crates/trs80-http" }
 
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 serde_json = "1"
+# The settings file the window saves. TOML rather than the `serde_json` already here,
+# because this one is meant to be opened and read: it carries a banner saying a flag
+# beats it and that deleting it resets everything, and JSON has nowhere to put that.
+toml = "1"
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 thiserror = "2"
 crossbeam-channel = "0.5"

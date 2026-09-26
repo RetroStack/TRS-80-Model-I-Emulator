@@ -46,6 +46,19 @@ impl Speed {
         }
     }
 
+    /// What to write down so [`Speed::parse`] gives this speed back.
+    ///
+    /// Deliberately not [`Speed::label`], which says `"1x (authentic)"` — good to read on a
+    /// status bar and rejected by the parser, so a settings file written from it would fail
+    /// to load the next morning.
+    pub fn spec(&self) -> String {
+        match self {
+            Speed::Paused => "pause".into(),
+            Speed::Unthrottled => "max".into(),
+            Speed::Ratio(r) => format!("{r}x"),
+        }
+    }
+
     pub fn label(&self) -> String {
         match self {
             Speed::Paused => "paused".into(),

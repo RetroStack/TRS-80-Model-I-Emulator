@@ -1,0 +1,358 @@
+package org.retrostack.trs80
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.provider.OpenableColumns
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import org.retrostack.trs80.ui.BarRule
+import org.retrostack.trs80.ui.DebuggerSheet
+import org.retrostack.trs80.ui.Keyboard
+import org.retrostack.trs80.ui.MediaSheet
+import org.retrostack.trs80.ui.Screen
+import org.retrostack.trs80.ui.SettingsSheet
+import org.retrostack.trs80.ui.StatusBar
+import org.retrostack.trs80.ui.Toolbar
+import org.retrostack.trs80.ui.Trs80Theme
+import java.io.File
+
+/**
+ * The one activity.
+ *
+ * ## The lifecycle rules, which are the whole of a mobile port's difficulty
+ *
+ * * **`onStop` pauses the machine.** Not a nicety: Android kills a process that keeps a
+ *   core busy off screen, and a game found paused is better than a game found dead. It
+ *   also stops the battery draining in a pocket.
+ * * **`onStop` writes the disks back.** The process can be killed without warning, and an
+ *   unflushed disk is the one kind of data loss this emulator can cause. Writing on
+ *   `onDestroy` would be too late — that callback is not guaranteed to run.
+ * * **`onStop` releases every key.** Leaving one down means coming back to a machine
+ *   repeating it, which looks like the emulator has hung.
+ * * **The machine survives a configuration change.** `android:configChanges` keeps the
+ *   activity through a rotation and a keyboard being attached, so a thread with a
+ *   1.77 MHz machine on it is not torn down and rebuilt because someone turned the phone.
+ */
+class MainActivity : ComponentActivity() {
+
+    private var machine: Machine? = null
+    private var audio: Audio? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        val prefs = getSharedPreferences("trs80", MODE_PRIVATE)
+        val look = Look(
+            green = prefs.getBoolean("green", false),
+            scanlines = prefs.getBoolean("scanlines", false),
+        )
+        // The machine someone last chose, so the app comes back as they left it. Empty
+        // means the default 16K, which is what most Model I software assumed.
+        val config = prefs.getString("config", "") ?: ""
+        val started = Machine.start(this, config, look)
+        machine = started
+        val pump = Audio(started)
+        audio = pump
+        // Sound is off on a first launch and remembered after that. Off by default is
+        // deliberate: an emulator that made noise the moment it opened would be the wrong
+        // greeting, and the sound lamp says plainly that it is off.
+        if (prefs.getBoolean("sound", false)) pump.start()
+
+        setContent {
+            Trs80Theme {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    Emulator(
+                        machine = started,
+                        audio = audio!!,
+                        onLookChanged = {
+                            prefs.edit()
+                                .putBoolean("green", it.green)
+                                .putBoolean("scanlines", it.scanlines)
+                                .apply()
+                        },
+                        onConfigChanged = { prefs.edit().putString("config", it).apply() },
+                        onSoundChanged = { prefs.edit().putBoolean("sound", it).apply() },
+                    )
+                }
+            }
+        }
+
+        // A file the person opened from a file manager, if this was launched that way.
+        handleIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    /** Copy what a file manager handed us into the library, then put it where it goes. */
+    private fun handleIntent(intent: Intent?) {
+        val uri = intent?.data ?: return
+        val m = machine ?: return
+        lifecycleScope.launch {
+            runCatching {
+                val name = displayName(uri)
+                val inside = copyIntoLibrary(this@MainActivity, uri, name, m.root)
+                when (File(name).extension.lowercase()) {
+                    "dsk", "jv1", "jv3", "dmk" -> m.insertDisk(0, inside)
+                    "cas", "cpt", "wav" -> m.insertTape(0, inside)
+                    else -> m.loadProgram(inside)?.let { m.startAt(it) }
+                }
+            }.onFailure { m.fail(it.message ?: "that file could not be opened") }
+        }
+    }
+
+    private fun displayName(uri: Uri): String {
+        contentResolver.query(uri, null, null, null, null)?.use { c ->
+            val col = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (col >= 0 && c.moveToFirst()) return c.getString(col)
+        }
+        return uri.lastPathSegment?.substringAfterLast('/') ?: "file"
+    }
+
+    override fun onStop() {
+        super.onStop()
+        machine?.let {
+            it.releaseAll()
+            it.flushDisks()
+            it.pause()
+        }
+        audio?.stop()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // Sound comes back if it was on; the machine deliberately does not.
+        if (getSharedPreferences("trs80", MODE_PRIVATE).getBoolean("sound", false)) {
+            audio?.start()
+        }
+        // Deliberately *not* resumed here. Coming back to a machine that is already
+        // running means whatever was on screen has moved on by the time it is looked at,
+        // and a paused emulator with a visible Run button is the clearer of the two. The
+        // toolbar is right there.
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        // The audio pump calls into Rust, so it is stopped and joined before the handle
+        // is freed. Freeing first would be a use-after-free on the audio thread.
+        audio?.stop()
+        audio = null
+        machine?.close()
+        machine = null
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Emulator(
+    machine: Machine,
+    audio: Audio,
+    onLookChanged: (Look) -> Unit,
+    onConfigChanged: (String) -> Unit,
+    onSoundChanged: (Boolean) -> Unit,
+) {
+    val context = LocalContext.current
+    val status by machine.status.collectAsStateWithLifecycle()
+    val lamps by machine.lamps.collectAsStateWithLifecycle()
+    val look by machine.look.collectAsStateWithLifecycle()
+    val message by machine.message.collectAsStateWithLifecycle()
+
+    var generation by remember { mutableLongStateOf(0L) }
+    var sheet by remember { mutableStateOf<Sheet?>(null) }
+    var section by remember { mutableStateOf(Lamp.Section.MACHINE) }
+    var keyboardOpen by remember { mutableStateOf(true) }
+    var files by remember { mutableStateOf(library(machine.root)) }
+    var details by remember { mutableStateOf(JSONObject()) }
+
+    // Tied to this composition, not a `MainScope()` — one of those is never cancelled,
+    // so a copy still running when the sheet closes would keep the activity alive.
+    val scope = rememberCoroutineScope()
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        // Copied in rather than opened where it lies: a `content://` grant does not
+        // survive a reboot, and a disk that cannot be written back after one loses
+        // whatever was saved to it.
+        scope.launch {
+            runCatching {
+                val name = uri.lastPathSegment?.substringAfterLast('/') ?: "file"
+                copyIntoLibrary(context, uri, name, machine.root)
+                files = library(machine.root)
+                machine.say("added ${'$'}name")
+            }.onFailure { machine.fail(it.message ?: "that file could not be added") }
+        }
+    }
+
+    // The frame clock. `poll` returns true when the picture moved, and `generation` is
+    // what makes the canvas recompose — so at a READY prompt, where the machine writes no
+    // video RAM at all, nothing redraws and the phone's GPU stays asleep.
+    LaunchedEffect(machine) {
+        pump(machine) { moved -> if (moved) generation++ }
+    }
+
+    // Kept fresh only while a sheet that reads it is open. It is a JSON round trip, and
+    // doing it every frame would be a needless allocation sixty times a second.
+    LaunchedEffect(sheet, status.cycles / 1_000_000) {
+        if (sheet != null) details = machine.details()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { machine.clearMessage() }
+    }
+
+    val disksDirty = remember(details) {
+        val drives = details.optJSONObject("disk")?.optJSONArray("drives")
+        (0 until (drives?.length() ?: 0)).any { drives!!.getJSONObject(it).optBoolean("dirty") }
+    }
+
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        Toolbar(
+            paused = status.paused,
+            speed = status.speed,
+            disksDirty = disksDirty,
+            onPower = { machine.reset(hard = true) },
+            onReset = { machine.reset(hard = false) },
+            onPlayPause = { if (status.paused) machine.resume() else machine.pause() },
+            onSpeed = { machine.setSpeed(it) },
+            onMedia = {
+                files = library(machine.root)
+                details = machine.details()
+                sheet = Sheet.MEDIA
+            },
+            onSaveState = { machine.saveState("saves/quick.snap") },
+            onLoadState = { machine.loadState("saves/quick.snap") },
+            onWriteDisks = { machine.flushDisks() },
+            onScreenshot = { machine.screenshot() },
+            onKeyboard = { keyboardOpen = !keyboardOpen },
+            onDebug = { sheet = Sheet.DEBUGGER },
+            onSettings = { section = Lamp.Section.MACHINE; sheet = Sheet.SETTINGS },
+        )
+        BarRule()
+
+        Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black)) {
+            Screen(machine, Modifier.fillMaxSize(), generation)
+            if (status.paused) {
+                Text(
+                    "paused",
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
+                )
+            }
+        }
+
+        if (keyboardOpen) {
+            BarRule()
+            Keyboard(machine, Modifier.fillMaxWidth())
+        }
+
+        BarRule()
+        StatusBar(
+            status = status,
+            lamps = lamps,
+            message = message?.text,
+            failed = message?.failed == true,
+            onLamp = { lamp ->
+                // The sound lamp *is* the switch, rather than a link to one. "Why can I
+                // not hear anything" is the question this lamp exists to answer, and the
+                // answer being one tap away on the thing you are already looking at beats
+                // a sheet that has to be found first.
+                if (lamp == Lamp.SOUND) {
+                    if (audio.on) audio.stop() else audio.start()
+                    onSoundChanged(audio.on)
+                    return@StatusBar
+                }
+                section = lamp.section
+                // The two that are about media open media; the rest open setup. Tapping
+                // the floppy lamp because there is no disk in the drive should land on
+                // the drives, not on a list of switches.
+                sheet = if (lamp.section == Lamp.Section.STORAGE) {
+                    files = library(machine.root)
+                    details = machine.details()
+                    Sheet.MEDIA
+                } else {
+                    Sheet.SETTINGS
+                }
+            },
+        )
+    }
+
+    if (sheet != null) {
+        val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(onDismissRequest = { sheet = null }, sheetState = state) {
+            when (sheet) {
+                Sheet.SETTINGS -> SettingsSheet(
+                    machine = machine,
+                    look = look,
+                    section = section,
+                    onLook = {
+                        machine.setLook(it)
+                        onLookChanged(it)
+                        // The look changes the picture without the machine writing a byte
+                        // of video RAM, so nothing else would ask for a redraw.
+                        generation++
+                    },
+                    onClose = {
+                        onConfigChanged(machine.configJson())
+                        sheet = null
+                    },
+                )
+
+                Sheet.MEDIA -> MediaSheet(
+                    machine = machine,
+                    files = files,
+                    details = details,
+                    onPick = { picker.launch(arrayOf("*/*")) },
+                    onClose = { sheet = null },
+                )
+
+                Sheet.DEBUGGER -> DebuggerSheet(
+                    machine = machine,
+                    paused = status.paused,
+                    onClose = { sheet = null },
+                )
+
+                null -> {}
+            }
+        }
+    }
+}
+
+private enum class Sheet { SETTINGS, MEDIA, DEBUGGER }

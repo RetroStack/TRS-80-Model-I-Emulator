@@ -1,0 +1,518 @@
+package org.retrostack.trs80.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Divider
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.json.JSONObject
+import org.retrostack.trs80.Lamp
+import org.retrostack.trs80.Look
+import org.retrostack.trs80.Machine
+import java.io.File
+
+/**
+ * The sheets: settings, media, and the debugger.
+ *
+ * All three are bottom sheets rather than screens, for one reason that matters more on a
+ * phone than anywhere else: the machine is still running behind them, and a full screen
+ * would hide the one thing the person is trying to change something *about*. Putting a
+ * disk in and watching the drive light come on is the whole interaction.
+ */
+
+/** A heading, spelled once. */
+@Composable
+private fun Heading(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+    )
+}
+
+/** A switch with a label and a sentence under it. */
+@Composable
+private fun Toggle(label: String, why: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable { onChange(!checked) }
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label)
+            Text(
+                why,
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+/**
+ * The settings sheet.
+ *
+ * Two halves, and the difference between them is the whole design. The **display**
+ * settings take effect at once, because they are this app's. The **machine** settings do
+ * not: a Model I sizes its memory once at power-on, so changing the RAM or fitting a card
+ * is a power cycle. Apply says so rather than pretending otherwise, and the sheet shows
+ * how many changes are waiting so nobody applies one they have forgotten about.
+ */
+@Composable
+fun SettingsSheet(
+    machine: Machine,
+    look: Look,
+    section: Lamp.Section,
+    onLook: (Look) -> Unit,
+    onClose: () -> Unit,
+) {
+    val config = remember { JSONObject(machine.configJson()) }
+    var edited by remember { mutableStateOf(config.toString()) }
+    val draft = remember(edited) { JSONObject(edited) }
+    val presets = remember { runCatching { Machine.presets() }.getOrDefault(emptyList()) }
+    var presetsOpen by remember { mutableStateOf(false) }
+
+    fun put(vararg path: String, value: Any?) {
+        var node = draft
+        for (key in path.dropLast(1)) {
+            node = node.optJSONObject(key) ?: JSONObject().also { node.put(key, it) }
+        }
+        node.put(path.last(), value)
+        edited = draft.toString()
+    }
+
+    val ei = draft.optJSONObject("ei")
+    val disk = ei?.optJSONObject("disk")
+    val dirty = edited != config.toString()
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(max = 520.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Text("Setup", style = MaterialTheme.typography.titleMedium)
+
+        Heading("Display")
+        Toggle(
+            "Green screen",
+            "For anyone who had a monitor rather than a television",
+            look.green,
+        ) { onLook(look.copy(green = it)) }
+        Toggle(
+            "Scanlines",
+            "A softening between scans, half a dot tall — not a fence",
+            look.scanlines,
+        ) { onLook(look.copy(scanlines = it)) }
+
+        Divider(Modifier.padding(vertical = 10.dp))
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Heading("Machine")
+            Spacer(Modifier.weight(1f))
+            Box {
+                OutlinedButton(onClick = { presetsOpen = true }) { Text("Presets") }
+                DropdownMenu(presetsOpen, onDismissRequest = { presetsOpen = false }) {
+                    presets.forEach { (name, describes) ->
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(name)
+                                    Text(
+                                        describes,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            },
+                            onClick = {
+                                presetsOpen = false
+                                if (machine.reconfigure(name)) onClose()
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        Text(
+            "Changing any of these powers the machine off and on: the ROM sizes memory " +
+                "once, at power-on, so a Model I cannot gain RAM while it is running.",
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        RamRow(draft.optString("ram", "K16")) { put("ram", value = it) }
+
+        Toggle(
+            "Expansion Interface",
+            "Everything above 32K lives on it, and so does every card",
+            ei != null,
+        ) { on ->
+            if (on) {
+                draft.put(
+                    "ei",
+                    JSONObject()
+                        .put("rtc", true)
+                        .put("printer_port", true)
+                        .put("rs232", false)
+                        .put(
+                            "disk",
+                            JSONObject()
+                                .put("fitted", false)
+                                .put("doubler", "None")
+                                .put("drives", org.json.JSONArray()),
+                        ),
+                )
+            } else {
+                draft.remove("ei")
+            }
+            edited = draft.toString()
+        }
+
+        if (ei != null) {
+            Toggle(
+                "Real-time clock",
+                "A 40 Hz interrupt — this machine's only interrupt source",
+                ei.optBoolean("rtc", true),
+            ) { put("ei", "rtc", value = it) }
+            Toggle(
+                "Printer port",
+                "Centronics at 37E8. With nothing listening, LPRINT waits for ever",
+                ei.optBoolean("printer_port", true),
+            ) { put("ei", "printer_port", value = it) }
+            Toggle(
+                "RS-232 card",
+                "Ports E8 to EB",
+                ei.optBoolean("rs232", false),
+            ) { put("ei", "rs232", value = it) }
+            Toggle(
+                "Floppy controller",
+                "An FD1771 at 37EC. With no disk in drive 0 the ROM waits for a boot " +
+                    "sector for ever, which is what the real machine does too",
+                disk?.optBoolean("fitted", false) ?: false,
+            ) { put("ei", "disk", "fitted", value = it) }
+        }
+
+        Toggle(
+            "Lowercase modification",
+            "The video RAM bit the stock board leaves out, and a character generator " +
+                "that decodes it",
+            draft.optBoolean("lowercase_mod", false),
+        ) { put("lowercase_mod", value = it) }
+
+        Spacer(Modifier.padding(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = { if (machine.reconfigure(edited)) onClose() },
+                enabled = dirty,
+            ) { Text(if (dirty) "Apply and restart" else "No changes") }
+            OutlinedButton(onClick = onClose) { Text("Close") }
+        }
+
+        if (section == Lamp.Section.STORAGE) {
+            Text(
+                "Disks and tapes are in Media, on the toolbar.",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+    }
+}
+
+/** The four RAM sizes, which are the ones the machine was sold with. */
+@Composable
+private fun RamRow(current: String, onPick: (String) -> Unit) {
+    Row(
+        Modifier.padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        listOf("K4" to "4K", "K16" to "16K", "K32" to "32K", "K48" to "48K").forEach { (id, label) ->
+            val picked = id == current
+            OutlinedButton(onClick = { onPick(id) }) {
+                Text(
+                    label,
+                    color = if (picked) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurface,
+                    fontWeight = if (picked) FontWeight.Bold else FontWeight.Normal,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The media sheet: what is in the library, and what is in the machine.
+ *
+ * Files arrive through the system document picker and are **copied** into the app's own
+ * storage rather than opened where they lie. Two reasons, and the second is the one that
+ * matters: a `content://` grant does not survive a reboot, so a disk opened in place
+ * could not be written back after one — and a disk that cannot be written back loses
+ * whatever was saved to it.
+ */
+@Composable
+fun MediaSheet(
+    machine: Machine,
+    files: List<File>,
+    details: JSONObject,
+    onPick: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val disk = details.optJSONObject("disk")
+    val diskFitted = disk?.optBoolean("fitted", false) ?: false
+    val drives = disk?.optJSONArray("drives")
+    val decks = details.optJSONObject("cassette")?.optJSONArray("decks")
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(max = 520.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Media", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.weight(1f))
+            Button(onClick = onPick) { Text("Add a file…") }
+        }
+
+        Heading("Drives")
+        if (!diskFitted) {
+            Text(
+                "No floppy controller fitted. Switch one on in Setup — the controller " +
+                    "lives on the Expansion Interface, so that comes with it.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            for (i in 0 until (drives?.length() ?: 0)) {
+                val d = drives!!.getJSONObject(i)
+                val label = if (d.isNull("label")) null else d.getString("label")
+                Slot(
+                    title = "Drive $i",
+                    holding = label,
+                    extra = if (label != null) "track ${d.optInt("track")}" +
+                        (if (d.optBoolean("dirty")) " · written to" else "") else null,
+                    onEject = { machine.ejectDisk(i) },
+                )
+            }
+        }
+
+        Heading("Decks")
+        for (i in 0 until (decks?.length() ?: 0)) {
+            val d = decks!!.getJSONObject(i)
+            val label = if (d.isNull("label")) null else d.getString("label")
+            Slot(
+                title = "Deck $i",
+                holding = label,
+                extra = label?.let { "at %.1fs".format(d.optDouble("at", 0.0)) },
+                onEject = { machine.ejectTape(i) },
+            )
+        }
+
+        Heading("Library")
+        if (files.isEmpty()) {
+            Text(
+                "Nothing here yet. Add a tape, a disk or a program with the button above.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        files.forEach { file ->
+            LibraryRow(file) { action ->
+                val name = "media/${file.name}"
+                when (action) {
+                    Action.DISK -> machine.insertDisk(0, name)
+                    Action.TAPE -> machine.insertTape(0, name)
+                    Action.PROGRAM -> machine.loadProgram(name)?.let { machine.startAt(it) }
+                }
+                onClose()
+            }
+        }
+    }
+}
+
+private enum class Action { DISK, TAPE, PROGRAM }
+
+@Composable
+private fun Slot(title: String, holding: String?, extra: String?, onEject: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, style = Mono, modifier = Modifier.width(64.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                holding ?: "empty",
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = if (holding == null) MaterialTheme.colorScheme.onSurfaceVariant
+                else MaterialTheme.colorScheme.onSurface,
+            )
+            if (extra != null) {
+                Text(extra, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (holding != null) {
+            OutlinedButton(onClick = onEject) { Text("Eject") }
+        }
+    }
+}
+
+/**
+ * One file, with the button that does the right thing with it.
+ *
+ * The extension decides. A `.dsk` goes in a drive, a `.cas` in a deck, a `.cmd` straight
+ * into memory — and the button says which, rather than offering one "Load" that behaves
+ * differently depending on something the person cannot see.
+ */
+@Composable
+private fun LibraryRow(file: File, onLoad: (Action) -> Unit) {
+    val ext = file.extension.lowercase()
+    val action = when (ext) {
+        "dsk", "jv1", "jv3", "dmk" -> Action.DISK
+        "cas", "cpt", "wav" -> Action.TAPE
+        "cmd", "bas", "asm" -> Action.PROGRAM
+        else -> null
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(file.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                human(file.length()),
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        when (action) {
+            Action.DISK -> Button(onClick = { onLoad(action) }) { Text("Insert in drive 0") }
+            Action.TAPE -> Button(onClick = { onLoad(action) }) { Text("Insert in deck 0") }
+            Action.PROGRAM -> Button(onClick = { onLoad(action) }) { Text("Load and start") }
+            // Said rather than hidden: a file that is here and cannot be used is a
+            // question, and a row that silently has no button does not answer it.
+            null -> Text(
+                "not a tape, disk or program",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+private fun human(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> "%.0f KB".format(bytes / 1024.0)
+    else -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
+}
+
+/**
+ * The debugger.
+ *
+ * Registers, a disassembly window and a memory window, refreshed while the machine runs
+ * — which is only safe because every read goes through `peek`, the machine's `&self` path.
+ * A reader that went through the CPU's path would acknowledge interrupts and consume the
+ * floppy's data register just by being open, so opening the debugger to find out why a
+ * driver was stuck would be what stopped it.
+ */
+@Composable
+fun DebuggerSheet(machine: Machine, paused: Boolean, onClose: () -> Unit) {
+    var at by remember { mutableStateOf("") }
+    var memAt by remember { mutableStateOf("3C00") }
+    val pc = machine.status.value.pc
+    val disasmAt = at.toIntOrNull(16) ?: pc
+    val memAddr = memAt.toIntOrNull(16) ?: 0x3C00
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(max = 520.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Debugger", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.weight(1f))
+            IconButton(Icon.STEP, "Step", { machine.step() }, enabled = paused)
+            IconButton(Icon.PLAY, "Run", { machine.resume() }, enabled = paused)
+            IconButton(Icon.PAUSE, "Pause", { machine.pause() }, enabled = !paused)
+            IconButton(Icon.AT_PC, "At PC", { at = "" })
+        }
+
+        Heading("Registers")
+        Text(machine.registers(), style = Mono)
+
+        Heading("Disassembly")
+        OutlinedTextField(
+            value = at,
+            onValueChange = { at = it.filter { c -> c.isLetterOrDigit() }.take(4) },
+            label = { Text("From (hex, blank for PC)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(machine.disassemble(disasmAt, 16), style = Mono)
+
+        Heading("Memory")
+        OutlinedTextField(
+            value = memAt,
+            onValueChange = { memAt = it.filter { c -> c.isLetterOrDigit() }.take(4) },
+            label = { Text("At (hex)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(hexDump(memAddr, machine.peek(memAddr, 128)), style = Mono)
+
+        Spacer(Modifier.padding(6.dp))
+        OutlinedButton(onClick = onClose) { Text("Close") }
+    }
+}
+
+/** Sixteen bytes a line, with the printable characters beside them. */
+private fun hexDump(base: Int, bytes: ByteArray): String = buildString {
+    bytes.toList().chunked(16).forEachIndexed { row, line ->
+        append("%04X  ".format(base + row * 16))
+        line.forEach { append("%02X ".format(it.toInt() and 0xFF)) }
+        repeat(16 - line.size) { append("   ") }
+        append(" ")
+        line.forEach {
+            val c = it.toInt() and 0xFF
+            append(if (c in 0x20..0x7E) c.toChar() else '.')
+        }
+        append('\n')
+    }
+}

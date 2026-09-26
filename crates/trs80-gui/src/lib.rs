@@ -1892,12 +1892,26 @@ impl App {
                         rect.center(),
                         egui::Vec2::splat(lamps::BOX_W),
                     );
-                    ui.painter().extend(icons::shapes(
-                        box_rect,
-                        colour,
-                        ui.visuals().panel_fill,
-                        which.icon(),
-                    ));
+                    match (which.icon(), which.letter()) {
+                        (Some(icon), _) => ui.painter().extend(icons::shapes(
+                            box_rect,
+                            colour,
+                            ui.visuals().panel_fill,
+                            icon,
+                        )),
+                        // Sized to fill the same box the icons do, so the row's weight
+                        // stays even where the ink is a letter rather than a drawing.
+                        (None, Some(text)) => {
+                            ui.painter().text(
+                                box_rect.center(),
+                                egui::Align2::CENTER_CENTER,
+                                text,
+                                egui::FontId::proportional(lamps::BOX_W * 0.8),
+                                colour,
+                            );
+                        }
+                        (None, None) => {}
+                    }
                 }
                 let hit = hit
                     .on_hover_cursor(egui::CursorIcon::PointingHand)

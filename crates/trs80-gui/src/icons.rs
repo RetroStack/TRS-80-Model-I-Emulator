@@ -48,13 +48,12 @@ pub(crate) enum Icon {
     Serial,
     Clock,
     Speaker,
-    Lowercase,
 }
 
 impl Icon {
     /// Every icon, so a test can walk them and the `match` in [`shapes`] cannot rot.
     #[cfg(test)]
-    pub(crate) const ALL: [Icon; 19] = [
+    pub(crate) const ALL: [Icon; 18] = [
         Icon::Pause,
         Icon::Play,
         Icon::Reset,
@@ -73,7 +72,6 @@ impl Icon {
         Icon::Serial,
         Icon::Clock,
         Icon::Speaker,
-        Icon::Lowercase,
     ];
 }
 
@@ -399,15 +397,6 @@ pub(crate) fn shapes(
                 arc(u(r, 0.44, 0.50), r.width() * 0.40, -55.0, 55.0, 14),
                 stroke,
             ),
-        ],
-        // A lowercase `a`, which is what the modification buys.
-        //
-        // A single-storey one: a bowl, and a stem down its right side. The first attempt
-        // added an arc over the top of the bowl, the way a printed `a` has one, and at 22
-        // points that reads as a partial derivative sign rather than a letter.
-        Icon::Lowercase => vec![
-            egui::Shape::circle_stroke(u(r, 0.42, 0.60), r.width() * 0.24, stroke),
-            line(u(r, 0.66, 0.30), u(r, 0.66, 0.84)),
         ],
         // Four corner brackets, arms out to fill the screen and in to leave it.
         Icon::Expand | Icon::Contract => {

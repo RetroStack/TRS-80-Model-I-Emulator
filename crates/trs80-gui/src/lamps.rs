@@ -111,15 +111,30 @@ impl Which {
     /// printer can be a printer.
     /// `pub(crate)`, unlike its neighbours: an [`Icon`] is a drawing detail of this
     /// window, and the glyph this used to return was a `&str` anyone could have read.
-    pub(crate) fn icon(self) -> Icon {
-        match self {
+    pub(crate) fn icon(self) -> Option<Icon> {
+        Some(match self {
             Which::Floppy => Icon::Floppy,
             Which::Cassette => Icon::Cassette,
             Which::Printer => Icon::Printer,
             Which::Rs232 => Icon::Serial,
             Which::Clock => Icon::Clock,
-            Which::Lowercase => Icon::Lowercase,
             Which::Sound => Icon::Speaker,
+            // The one lamp with no icon: see `letter`.
+            Which::Lowercase => return None,
+        })
+    }
+
+    /// The letter this lamp draws instead of an icon, if it draws one.
+    ///
+    /// Only the lowercase modification, and only because a letterform is a font's job.
+    /// It was drawn from primitives first — a bowl and a stem, which is what a
+    /// single-storey `a` is — and it simply looked worse than the letter does. There is
+    /// no font hazard in borrowing one here the way there was for the emoji this row
+    /// used to be: `a` is ASCII, so every font egui can reach has it.
+    pub(crate) fn letter(self) -> Option<&'static str> {
+        match self {
+            Which::Lowercase => Some("a"),
+            _ => None,
         }
     }
 
@@ -705,9 +720,12 @@ mod tests {
                     tip.contains("click to open"),
                     "{which:?} does not say where it goes"
                 );
-                // Every lamp has a picture; `every_icon_draws_inside_its_box` proves each
-                // one actually draws something.
-                let _: Icon = which.icon();
+                // Every lamp draws something: an icon, or — for the one lamp whose
+                // subject is a letterform — a letter.
+                assert!(
+                    which.icon().is_some() || which.letter().is_some(),
+                    "{which:?} has nothing to draw"
+                );
             }
         }
     }

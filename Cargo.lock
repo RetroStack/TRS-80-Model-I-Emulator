@@ -2868,6 +2868,7 @@ dependencies = [
  "trs80-agent",
  "trs80-audio",
  "trs80-core",
+ "trs80-disk",
  "trs80-host",
 ]
 

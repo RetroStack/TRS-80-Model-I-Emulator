@@ -30,3 +30,9 @@ rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal"] 
 [features]
 default = ["audio"]
 audio = ["dep:trs80-audio"]
+
+# Tests only. The window drives disks through `trs80-host`, which re-exports the format
+# and layout types but not the geometry helper that makes a blank surface — and a swap
+# test needs two real images to swap between.
+[dev-dependencies]
+trs80-disk = { workspace = true }

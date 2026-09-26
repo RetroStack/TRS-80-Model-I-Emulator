@@ -173,6 +173,37 @@ fn an_expired_wait_is_a_failed_command() {
     );
 }
 
+/// `--until-pc` waits for an address, and needs no separate `--until pc`.
+///
+/// `until:"pc"` without an address is an error inside the agent, so the address implies
+/// the condition. `002B` is in the ROM's input loop, which a booted machine reaches at
+/// once; a program counter it never reaches must time out instead.
+#[test]
+fn an_address_is_waited_for_and_a_missed_one_times_out() {
+    let (out, ok) = run(&[
+        "run",
+        "--until-pc",
+        "0x002B",
+        "--timeout-ms",
+        "3000",
+        "--no-screen",
+    ]);
+    assert!(ok, "the input loop is reached on any boot: {out}");
+
+    let (out, ok) = run(&[
+        "run",
+        "--until-pc",
+        "0x0000",
+        "--timeout-ms",
+        "500",
+        "--no-screen",
+    ]);
+    assert!(
+        !ok,
+        "0000 is only executed at reset, so waiting for it after boot must expire: {out}"
+    );
+}
+
 /// An unknown condition is rejected by the agent, which owns the list.
 ///
 /// The CLI deliberately keeps no second copy of the accepted words, so this is the

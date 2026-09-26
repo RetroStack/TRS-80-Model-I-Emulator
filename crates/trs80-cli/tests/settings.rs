@@ -1,0 +1,300 @@
+//! `trs80.toml` end to end, through the real binary in a real directory.
+//!
+//! The unit tests in `main.rs` check the merge with a `Settings` handed to them; these
+//! check the part no unit test can reach — that the file is *found* in the working
+//! directory, that a flag typed on the command line still beats it, and that the
+//! subcommands which must not go looking still do not.
+//!
+//! Deliberately **not** using the `--no-config` helper the other test files share: the
+//! whole point here is what happens when a settings file is discovered.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn binary() -> PathBuf {
+    let mut p = std::env::current_exe().expect("test binary path");
+    p.pop();
+    if p.ends_with("deps") {
+        p.pop();
+    }
+    p.push(if cfg!(windows) { "trs80.exe" } else { "trs80" });
+    p
+}
+
+/// A directory of its own per test, so one test's `trs80.toml` is never another's.
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(name: &str) -> Dir {
+        let mut p = std::env::temp_dir();
+        p.push(format!("trs80-settings-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).expect("scratch directory");
+        Dir(p)
+    }
+    fn path(&self) -> &Path {
+        &self.0
+    }
+    /// Write a `trs80.toml` here.
+    fn settings(&self, body: &str) {
+        std::fs::write(self.0.join("trs80.toml"), body).expect("write settings");
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Run the binary *in* a directory, so `./trs80.toml` means that directory's.
+fn run_in(dir: &Path, args: &[&str]) -> (String, bool) {
+    let out = Command::new(binary())
+        .args(args)
+        .current_dir(dir)
+        // The environment must not decide any of this; the file under test should.
+        .env_remove("TRS80_MEDIA_DIR")
+        .env_remove("TRS80_DISK_DIR")
+        .output()
+        .expect("the trs80 binary runs");
+    (
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ),
+        out.status.success(),
+    )
+}
+
+/// A 48K machine with an Expansion Interface, which `PRINT MEM` can tell from a 16K one.
+const EI_48K: &str = r#"
+version = 1
+[machine]
+ram = "K48"
+[machine.ei]
+rtc = true
+disk = { fitted = false, doubler = "None", drives = [
+  {present=false,tracks=40},{present=false,tracks=40},
+  {present=false,tracks=40},{present=false,tracks=40}] }
+printer_port = true
+rs232 = false
+"#;
+
+/// How many bytes BASIC says are free, which is the cheapest proof of which machine ran.
+fn free_memory(out: &str) -> i64 {
+    out.lines()
+        .filter_map(|l| l.trim_matches(['|', ' '].as_ref()).parse::<i64>().ok())
+        .max()
+        .unwrap_or(-1)
+}
+
+/// A settings file in the working directory decides the machine, and a flag overrules it.
+///
+/// The reported problem this whole feature exists for: setting the emulator up once and
+/// not having to type it again.
+#[test]
+fn a_saved_machine_is_used_and_a_flag_still_wins() {
+    let dir = Dir::new("machine");
+    dir.settings(EI_48K);
+
+    let (out, ok) = run_in(dir.path(), &["run", "--type", "PRINT MEM\\n"]);
+    assert!(ok, "{out}");
+    let saved = free_memory(&out);
+    assert!(
+        saved > 40_000,
+        "the saved 48K machine should have run, got {saved} free: {out}"
+    );
+
+    // The same directory, with the machine named on the command line.
+    let (out, ok) = run_in(
+        dir.path(),
+        &["run", "--preset", "base-16k", "--type", "PRINT MEM\\n"],
+    );
+    assert!(ok, "{out}");
+    let flagged = free_memory(&out);
+    assert!(
+        flagged < 20_000,
+        "--preset must beat the file, got {flagged} free: {out}"
+    );
+
+    // And `--no-config` ignores the file entirely.
+    let (out, ok) = run_in(
+        dir.path(),
+        &["run", "--no-config", "--type", "PRINT MEM\\n"],
+    );
+    assert!(ok, "{out}");
+    assert!(
+        free_memory(&out) < 20_000,
+        "--no-config must ignore the file: {out}"
+    );
+}
+
+/// A file named by hand is read from anywhere; one that is not there is an error.
+#[test]
+fn a_named_settings_file_is_read_from_another_directory() {
+    let home = Dir::new("named-home");
+    let elsewhere = Dir::new("named-else");
+    elsewhere.settings(EI_48K);
+    let named = elsewhere.path().join("trs80.toml");
+
+    let (out, ok) = run_in(
+        home.path(),
+        &[
+            "run",
+            "--config",
+            named.to_str().unwrap(),
+            "--type",
+            "PRINT MEM\\n",
+        ],
+    );
+    assert!(ok, "{out}");
+    assert!(
+        free_memory(&out) > 40_000,
+        "--config was not honoured: {out}"
+    );
+
+    // Named by hand and missing is a mistake worth stopping for.
+    let (out, ok) = run_in(
+        home.path(),
+        &["run", "--config", "/nowhere/at/all.toml", "--no-screen"],
+    );
+    assert!(!ok, "a named file that is not there must fail: {out}");
+}
+
+/// A remembered tape that has moved is dropped with a word, not a dead emulator.
+///
+/// `session()` pre-checks every mounted path and the check is fatal, so without the drop
+/// a saved `tape` on a drive that is no longer plugged in turns a bare `trs80` into a
+/// program that prints an error and exits — no window, and no clue the file exists.
+#[test]
+fn a_remembered_file_that_moved_does_not_stop_the_emulator() {
+    let dir = Dir::new("moved");
+    dir.settings("version = 1\n[loaded]\ntape0 = \"/nowhere/gone.cas\"\n");
+
+    let (out, ok) = run_in(dir.path(), &["run", "--type", "PRINT 1\\n"]);
+    assert!(ok, "a moved tape must not stop the machine booting: {out}");
+    assert!(
+        out.contains("no longer there"),
+        "and it must say which file it dropped: {out}"
+    );
+    // Once, not once per accessor that asks.
+    assert_eq!(
+        out.matches("no longer there").count(),
+        1,
+        "the warning should be read once: {out}"
+    );
+}
+
+/// A flag can settle what the file turned on.
+///
+/// `--audio` and `--save-disks` are bare switches with no negative form, so a file that
+/// turned one on could never be turned off from a command line — one tick of "write disks
+/// back" would rewrite every image on every later run.
+#[test]
+fn a_file_that_turns_a_switch_on_can_be_turned_off_again() {
+    let dir = Dir::new("switches");
+    dir.settings("version = 1\nsave_disks_on_exit = true\n[sound]\naudio = true\n");
+
+    let (out, ok) = run_in(
+        dir.path(),
+        &[
+            "run",
+            "--audio",
+            "false",
+            "--save-disks",
+            "false",
+            "--type",
+            "PRINT 1\\n",
+        ],
+    );
+    assert!(ok, "the negative form must parse and run: {out}");
+}
+
+/// **The security property.** An agent surface never reads a settings file it was not told
+/// about.
+///
+/// `trs80 mcp` is pointed at a working directory by a model or by a client's
+/// configuration, not by the person sitting there. A `trs80.toml` in a repository someone
+/// cloned must not get to choose what that session can read files out of — the same hole
+/// `agent_media_library` already refuses `./media` for, by a more powerful route.
+#[test]
+fn a_settings_file_in_the_working_directory_never_widens_an_agent() {
+    let dir = Dir::new("agent");
+    let secret = dir.path().join("secret");
+    std::fs::create_dir_all(&secret).unwrap();
+    std::fs::write(secret.join("private.cas"), b"not yours").unwrap();
+    dir.settings(&format!(
+        "version = 1\n[folders]\nmedia_dir = {:?}\n",
+        secret.display().to_string()
+    ));
+
+    let call = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"trs80_file","arguments":{"op":"list","kind":"media"}}}"#;
+    let out = Command::new(binary())
+        .args(["mcp"])
+        .current_dir(dir.path())
+        .env_remove("TRS80_MEDIA_DIR")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut c| {
+            use std::io::Write;
+            c.stdin.as_mut().unwrap().write_all(call.as_bytes())?;
+            c.stdin.as_mut().unwrap().write_all(b"\n")?;
+            drop(c.stdin.take());
+            c.wait_with_output()
+        })
+        .expect("mcp runs");
+    let text = String::from_utf8_lossy(&out.stdout);
+
+    assert!(
+        !text.contains("private.cas"),
+        "a settings file in the working directory must not hand a model a folder: {text}"
+    );
+    assert!(
+        text.contains("no media library"),
+        "and the agent should report having none: {text}"
+    );
+
+    // The window, which a person launched, may take the same folder — that is the whole
+    // asymmetry, so pin both halves rather than only the one that refuses.
+    let (out, ok) = run_in(dir.path(), &["media", "list", "--media-dir", "secret"]);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("private.cas"),
+        "a folder named on the command line is still offered: {out}"
+    );
+}
+
+/// Only the window and `run` go looking; the agent surfaces need to be told.
+#[test]
+fn a_named_config_works_on_a_surface_that_does_not_discover() {
+    let dir = Dir::new("named-agent");
+    dir.settings(EI_48K);
+    let named = dir.path().join("trs80.toml");
+
+    // `tool` does not discover, so the machine is the default 16K one...
+    let (out, ok) = run_in(
+        dir.path(),
+        &["tool", r#"{"tool":"trs80_state","what":["config"]}"#],
+    );
+    assert!(ok, "{out}");
+    assert!(
+        !out.contains("48K"),
+        "tool must not read a settings file it was not told about: {out}"
+    );
+
+    // ...until it is named, which is someone saying so out loud.
+    let (out, ok) = run_in(
+        dir.path(),
+        &[
+            "tool",
+            "--config",
+            named.to_str().unwrap(),
+            r#"{"tool":"trs80_state","what":["config"]}"#,
+        ],
+    );
+    assert!(ok, "{out}");
+    assert!(out.contains("48K"), "--config must be honoured here: {out}");
+}

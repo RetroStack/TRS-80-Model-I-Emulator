@@ -36,7 +36,7 @@ impl App {
     }
 
     /// The scan, crawling once if this is the first time anyone asked.
-    fn media_items(&mut self) -> &Scan {
+    pub(crate) fn media_items(&mut self) -> &Scan {
         if self.media_scan.is_none() {
             self.media_rescan();
         }
@@ -96,28 +96,9 @@ impl App {
         //
         // Only this branch loads: `media_rescan` assigns `media_pick` directly, so a
         // folder that changes under the window does not put a tape in the machine.
-        let (label, media) = if pick != self.media_pick {
-            self.media_pick = pick;
-            let chosen = {
-                let scan = self.media_items();
-                scan.items
-                    .get(pick)
-                    .map(|i| (i.label.clone(), i.media.clone()))
-            };
-            match chosen {
-                Some((label, media)) => {
-                    if media.why_not().is_none() {
-                        let (_, start) = self.media_action(&media);
-                        self.accept_file(std::path::PathBuf::from(&label), start);
-                    }
-                    // The button below describes the selection, and the selection has just
-                    // moved: the pair read above the combo is the one being replaced.
-                    (label, media)
-                }
-                None => (label, media),
-            }
-        } else {
-            (label, media)
+        let (label, media) = match pick != self.media_pick {
+            true => self.select_media(pick).unwrap_or((label, media)),
+            false => (label, media),
         };
 
         // The action follows the selection, which is what makes one button enough.
@@ -144,6 +125,30 @@ impl App {
         {
             self.show_media = !self.show_media;
         }
+    }
+
+    /// Move the selection to this row and load whatever is there.
+    ///
+    /// Picking *is* the action — the button beside the combo is for loading the row
+    /// already showing. Split out of `media_bar` so the rule can be tested without a
+    /// paint: everything above it is layout, and this is the whole behaviour.
+    ///
+    /// Returns the row it moved to, because the button below the combo describes the
+    /// selection and the pair read above it is the one being replaced.
+    pub(crate) fn select_media(&mut self, pick: usize) -> Option<(String, Media)> {
+        self.media_pick = pick;
+        let (label, media) = {
+            let scan = self.media_items();
+            let item = scan.items.get(pick)?;
+            (item.label.clone(), item.media.clone())
+        };
+        // A `.bin` carries no load address, so it is listed and refused rather than
+        // loaded into a machine that could not run it.
+        if media.why_not().is_none() {
+            let (_, start) = self.media_action(&media);
+            self.accept_file(std::path::PathBuf::from(&label), start);
+        }
+        Some((label, media))
     }
 
     /// What the button says, and whether it should also start the program.

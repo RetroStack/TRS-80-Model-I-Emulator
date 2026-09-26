@@ -2203,6 +2203,243 @@ mod tests {
     use super::*;
     use trs80_core::video::VRAM_LEN;
 
+    /// A window over a real machine, for the tests that need one.
+    ///
+    /// `App` needs a GL context to *paint*, not to be built, so the routing every door
+    /// goes through can be driven here rather than by clicking.
+    fn windowed(config: trs80_core::MachineConfig) -> App {
+        let roms = Roms::embedded();
+        let session = Session::spawn(config, roms.clone(), trs80_host::Speed::Unthrottled)
+            .expect("a machine thread");
+        App::new(
+            session,
+            &roms,
+            trs80_host::MediaLibrary::from_dirs(Vec::new()),
+            trs80_host::Settings::default(),
+            None,
+        )
+    }
+
+    /// A scratch directory that cleans itself up.
+    struct Scratch(std::path::PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Scratch {
+            let mut p = std::env::temp_dir();
+            p.push(format!("trs80-gui-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&p);
+            std::fs::create_dir_all(&p).expect("scratch directory");
+            Scratch(p)
+        }
+        /// A tape file. The container only has to decode: what is on it does not matter
+        /// to a test about which deck it lands in.
+        fn tape(&self, name: &str) -> std::path::PathBuf {
+            let p = self.0.join(name);
+            std::fs::write(&p, vec![0u8; 512]).expect("write tape");
+            p
+        }
+        /// A real blank disk surface, which `DiskHost::insert` will accept.
+        fn disk(&self, name: &str) -> std::path::PathBuf {
+            let p = self.0.join(name);
+            let layout = trs80_disk::Layout::TRSDOS_SD;
+            let image = trs80_disk::geometry::blank_image(&layout);
+            let bytes = trs80_disk::Format::Jv1.write(&image).expect("encode");
+            std::fs::write(&p, bytes).expect("write disk");
+            p
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// What the status bar is saying.
+    fn said(app: &App) -> String {
+        app.status
+            .as_ref()
+            .map(|s| s.text.clone())
+            .unwrap_or_default()
+    }
+
+    /// Picking a second tape replaces the first, rather than refusing.
+    ///
+    /// The reported problem: the window was the only door that refused. Every layer under
+    /// it — `TapeHost::insert`, `Cassette::insert` — has always been replace-and-rewind,
+    /// and the agent's own tape tool has always swapped. The message has to name what came
+    /// out, because that is the one fact the window no longer shows anywhere.
+    #[test]
+    fn a_second_tape_replaces_the_first() {
+        let dir = Scratch::new("tape-swap");
+        let mut app = windowed(trs80_core::MachineConfig::base_16k());
+
+        app.accept_file(dir.tape("first.cas"), false);
+        assert!(said(&app).contains("deck 0"), "{}", said(&app));
+        let loaded = app.session.with(|c| c.tape.decks[0].path.clone());
+        assert!(loaded.is_some(), "the first tape should be in deck 0");
+
+        app.accept_file(dir.tape("second.cas"), false);
+        let msg = said(&app);
+        assert!(msg.contains("second.cas"), "the new tape: {msg}");
+        assert!(msg.contains("replaced"), "and that it replaced one: {msg}");
+        assert!(msg.contains("first.cas"), "naming the old one: {msg}");
+
+        let now = app.session.with(|c| c.tape.decks[0].label.clone());
+        assert_eq!(now, "second.cas", "the deck should hold the new tape");
+        app.session.shutdown();
+    }
+
+    /// Picking a row in the dropdown loads it, with no second click.
+    ///
+    /// The whole point of the control: a game should cost one click from the machine you
+    /// are looking at. The `.bin` in the folder is the other half — it is listed and
+    /// refused, because it carries no load address, so selecting it must put nothing in
+    /// the machine rather than failing loudly.
+    #[test]
+    fn picking_a_row_in_the_dropdown_loads_it() {
+        let dir = Scratch::new("pick");
+        dir.tape("game.cas");
+        std::fs::write(dir.0.join("raw.bin"), vec![0u8; 32]).unwrap();
+
+        let roms = Roms::embedded();
+        let session = Session::spawn(
+            trs80_core::MachineConfig::base_16k(),
+            roms.clone(),
+            trs80_host::Speed::Unthrottled,
+        )
+        .expect("a machine thread");
+        let mut app = App::new(
+            session,
+            &roms,
+            trs80_host::MediaLibrary::from_dirs(vec![dir.0.clone()]),
+            trs80_host::Settings::default(),
+            None,
+        );
+
+        let rows: Vec<(String, trs80_host::Media)> = app
+            .media_items()
+            .items
+            .iter()
+            .map(|i| (i.label.clone(), i.media.clone()))
+            .collect();
+        let tape = rows
+            .iter()
+            .position(|(l, _)| l.ends_with("game.cas"))
+            .expect("the tape should be in the scan");
+        let raw = rows
+            .iter()
+            .position(|(l, _)| l.ends_with("raw.bin"))
+            .expect("the .bin should be listed, not hidden");
+
+        app.select_media(tape);
+        assert_eq!(
+            app.session.with(|c| c.tape.decks[0].label.clone()),
+            "game.cas",
+            "picking a tape should have loaded it"
+        );
+
+        // A `.bin` is listed and refused: selecting it changes nothing.
+        app.select_media(raw);
+        assert_eq!(
+            app.session.with(|c| c.tape.decks[0].label.clone()),
+            "game.cas",
+            "a .bin has no load address and must not disturb the deck"
+        );
+        app.session.shutdown();
+    }
+
+    /// A tape the machine is in the middle of reading is the one swap that is refused.
+    ///
+    /// `Cassette::insert` rewinds, and the ROM's read loop at `0241` spins on the port
+    /// with no BREAK check and no timeout — so a tape pulled out mid-load leaves it on
+    /// the new tape's lead-in for good, recoverable only by Reset. Allowing the swap is
+    /// what created this path, so the guard is part of the same change.
+    #[test]
+    fn a_tape_the_machine_is_reading_is_not_swapped() {
+        let dir = Scratch::new("tape-motor");
+        let mut app = windowed(trs80_core::MachineConfig::base_16k());
+        app.accept_file(dir.tape("playing.cas"), false);
+
+        // Start the motor on the deck the machine selects.
+        app.session.with(|c| {
+            let now = c.machine.cycles();
+            c.machine.cassette_mut().set_motor(now, true);
+        });
+        app.accept_file(dir.tape("intruder.cas"), false);
+
+        let msg = said(&app);
+        assert!(msg.contains("reading"), "it should say why: {msg}");
+        let still = app.session.with(|c| c.tape.decks[0].label.clone());
+        assert_eq!(still, "playing.cas", "the tape must not have changed");
+
+        // With the motor off it swaps as normal, so the guard is narrow.
+        app.session.with(|c| {
+            let now = c.machine.cycles();
+            c.machine.cassette_mut().set_motor(now, false);
+        });
+        app.accept_file(dir.tape("intruder.cas"), false);
+        let now = app.session.with(|c| c.tape.decks[0].label.clone());
+        assert_eq!(now, "intruder.cas");
+        app.session.shutdown();
+    }
+
+    /// A disk swap takes the old one out properly rather than overwriting the slot.
+    ///
+    /// `DiskHost::insert` replaces a drive's path and format without writing anything
+    /// back, so a swap that skipped the eject would drop every sector the machine had
+    /// written. Going through `eject` is what the Storage tab's own button does.
+    #[test]
+    fn a_second_disk_replaces_the_first_through_an_eject() {
+        let dir = Scratch::new("disk-swap");
+        let mut app = windowed(trs80_core::MachineConfig::ei_48k_disk());
+
+        // This machine has two drives on the cable, and a free one always wins over a
+        // swap — so filling both is what it takes to reach the swap at all.
+        app.accept_file(dir.disk("first.dsk"), false);
+        assert_eq!(
+            app.session.with(|c| c.disk.drives[0].label.clone()),
+            "first.dsk"
+        );
+        app.accept_file(dir.disk("second.dsk"), false);
+        assert_eq!(
+            app.session.with(|c| c.disk.drives[1].label.clone()),
+            "second.dsk",
+            "the second disk should take the free drive, not replace the first"
+        );
+
+        // Both full: now it swaps, into the lowest fitted drive.
+        app.accept_file(dir.disk("third.dsk"), false);
+        let msg = said(&app);
+        assert!(msg.contains("third.dsk"), "the new disk: {msg}");
+        assert!(msg.contains("replaced"), "and that it replaced one: {msg}");
+        assert!(msg.contains("first.dsk"), "naming the old one: {msg}");
+
+        let now = app.session.with(|c| c.disk.drives[0].label.clone());
+        assert_eq!(now, "third.dsk", "drive 0 should hold the new disk");
+        // A clean disk reports nothing written back, which is the branch that proves
+        // `eject` ran — `insert` alone could not have told us either way.
+        assert!(
+            !msg.contains("changes written back"),
+            "nothing was dirty: {msg}"
+        );
+        app.session.shutdown();
+    }
+
+    /// A machine with no controller says so rather than pretending to mount.
+    #[test]
+    fn a_disk_needs_a_controller() {
+        let dir = Scratch::new("disk-none");
+        let mut app = windowed(trs80_core::MachineConfig::base_16k());
+        app.accept_file(dir.disk("nowhere.dsk"), false);
+        assert!(
+            said(&app).contains("controller") || said(&app).contains("drive"),
+            "{}",
+            said(&app)
+        );
+        app.session.shutdown();
+    }
+
     /// The window really does write its settings file, and reads back what it wrote.
     ///
     /// `App` needs no GL context to be built — only to paint — so the save path can be

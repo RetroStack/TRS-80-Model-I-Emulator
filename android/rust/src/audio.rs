@@ -1,0 +1,252 @@
+//! A lock-free ring between the machine thread and the platform's audio callback.
+//!
+//! The Model I has no sound chip. What it has is a two-bit DAC on the cassette port,
+//! and every game with sound drives it directly — so "audio" here is the cassette
+//! output, reconstructed into PCM by [`trs80_host::AudioBridge`] and handed to whatever
+//! the platform gives us: `AudioTrack` on Android, a render callback on iOS.
+//!
+//! # Why a ring and not a channel
+//!
+//! [`trs80_host::AudioSink::push`] is called from the machine thread inside a slice, and
+//! its contract is that it must not block and must not allocate. Both platforms call
+//! their side from a real-time audio thread with the same contract in the other
+//! direction. A mutex satisfies neither: the machine thread would occasionally wait on
+//! the audio callback, which is a glitch in the sound *and* a stutter in the emulation.
+//!
+//! So: a single-producer single-consumer ring of `f32`, two atomic indices, no
+//! allocation after construction and no lock on either side. Exactly one thread writes
+//! and exactly one reads, which is what makes the two `Relaxed` loads of one's own index
+//! sound — each side is the only writer of the index it loads that way.
+//!
+//! # What happens when it overruns
+//!
+//! It drops, and counts. An emulator running faster than real time produces samples
+//! faster than a 44.1 kHz device can take them, and the honest options are to drop or to
+//! block the machine. Dropping is right: the bridge has a drift servo that reads
+//! [`RingSink::free`] and resamples to match, so a steady overrun corrects itself within
+//! a fraction of a second, and the counter is there to say whether it ever did not.
+
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::Arc;
+use trs80_host::AudioSink;
+
+/// Frames the ring holds. At 44.1 kHz this is a little under 190 ms — deep enough that
+/// a scheduler hiccup on either side does not break the sound, shallow enough that
+/// pausing the machine does not leave a noticeable tail playing.
+pub const RING_FRAMES: usize = 8192;
+
+/// The shared half: the buffer and its two indices.
+///
+/// `write` is only ever advanced by the machine thread and `read` only by the audio
+/// thread, which is what makes this sound without a lock.
+pub struct Ring {
+    /// `UnsafeCell` would be the textbook choice; a boxed slice of `AtomicU32` holding
+    /// bit patterns keeps the whole thing in safe Rust for the price of one `to_bits`
+    /// per sample, which is free at these rates and means there is no `unsafe` block in
+    /// this file for anyone to have to re-check.
+    buf: Box<[std::sync::atomic::AtomicU32]>,
+    write: AtomicUsize,
+    read: AtomicUsize,
+    /// Frames the producer had to throw away. Never reset; the app reports the delta.
+    dropped: AtomicU64,
+    rate: u32,
+}
+
+impl Ring {
+    pub fn new(rate: u32) -> Arc<Ring> {
+        Arc::new(Ring {
+            buf: (0..RING_FRAMES)
+                .map(|_| std::sync::atomic::AtomicU32::new(0))
+                .collect(),
+            write: AtomicUsize::new(0),
+            read: AtomicUsize::new(0),
+            dropped: AtomicU64::new(0),
+            rate,
+        })
+    }
+
+    pub fn rate(&self) -> u32 {
+        self.rate
+    }
+
+    fn queued(&self) -> usize {
+        self.write
+            .load(Ordering::Acquire)
+            .wrapping_sub(self.read.load(Ordering::Acquire))
+    }
+
+    fn free(&self) -> usize {
+        // One slot is always held back, so a full ring is distinguishable from an empty
+        // one without a third index.
+        RING_FRAMES - 1 - self.queued().min(RING_FRAMES - 1)
+    }
+
+    pub fn dropped(&self) -> u64 {
+        self.dropped.load(Ordering::Relaxed)
+    }
+
+    /// Take up to `out.len()` frames. Returns how many were written; the rest of `out`
+    /// is left alone, and the caller fills it with silence.
+    ///
+    /// The consumer side. Safe to call from a real-time audio callback: no lock, no
+    /// allocation, no syscall.
+    pub fn pull(&self, out: &mut [f32]) -> usize {
+        let read = self.read.load(Ordering::Relaxed);
+        let have = self.queued().min(out.len());
+        for (i, slot) in out.iter_mut().take(have).enumerate() {
+            let at = read.wrapping_add(i) % RING_FRAMES;
+            *slot = f32::from_bits(self.buf[at].load(Ordering::Relaxed));
+        }
+        self.read.store(read.wrapping_add(have), Ordering::Release);
+        have
+    }
+
+    /// Throw away everything queued — for a pause, or a reset.
+    ///
+    /// Called from the app's thread rather than from either end of the ring, which is
+    /// why it moves `read` rather than `write`: the consumer can safely skip forward
+    /// past samples that are already written, whereas rewinding the producer would race
+    /// with a push in flight.
+    pub fn flush(&self) {
+        self.read
+            .store(self.write.load(Ordering::Acquire), Ordering::Release);
+    }
+}
+
+/// The producer end, handed to the host as an [`AudioSink`].
+pub struct RingSink(pub Arc<Ring>);
+
+impl AudioSink for RingSink {
+    fn sample_rate(&self) -> u32 {
+        self.0.rate()
+    }
+
+    fn queued(&self) -> usize {
+        self.0.queued()
+    }
+
+    fn free(&self) -> usize {
+        self.0.free()
+    }
+
+    fn push(&mut self, frames: &[f32]) {
+        let ring = &*self.0;
+        let write = ring.write.load(Ordering::Relaxed);
+        let room = ring.free();
+        let take = frames.len().min(room);
+        for (i, f) in frames.iter().take(take).enumerate() {
+            let at = write.wrapping_add(i) % RING_FRAMES;
+            ring.buf[at].store(f.to_bits(), Ordering::Relaxed);
+        }
+        ring.write
+            .store(write.wrapping_add(take), Ordering::Release);
+        if take < frames.len() {
+            ring.dropped
+                .fetch_add((frames.len() - take) as u64, Ordering::Relaxed);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_goes_in_comes_out_in_order() {
+        let ring = Ring::new(44_100);
+        let mut sink = RingSink(Arc::clone(&ring));
+        sink.push(&[0.25, -0.5, 1.0]);
+        assert_eq!(sink.queued(), 3);
+
+        let mut out = [0.0f32; 4];
+        assert_eq!(ring.pull(&mut out), 3, "only what was pushed");
+        assert_eq!(&out[..3], &[0.25, -0.5, 1.0]);
+        assert_eq!(
+            out[3], 0.0,
+            "the tail must be left for the caller to silence"
+        );
+        assert_eq!(sink.queued(), 0);
+    }
+
+    /// An empty ring reports nothing rather than repeating the last frames.
+    ///
+    /// The failure it guards is a loud one: a consumer that trusted a stale count would
+    /// play whatever was left in the buffer, which is a burst of the last thing the game
+    /// played, at full volume, every time the machine is paused.
+    #[test]
+    fn an_empty_ring_hands_back_nothing() {
+        let ring = Ring::new(44_100);
+        let mut out = [7.0f32; 8];
+        assert_eq!(ring.pull(&mut out), 0);
+        assert_eq!(out, [7.0; 8], "pull must not touch what it did not fill");
+    }
+
+    /// A producer running faster than the consumer drops rather than blocking or
+    /// overwriting unread frames.
+    ///
+    /// This is the normal case at any speed above 1x, not an error path: the bridge's
+    /// drift servo reads `free()` and resamples to match. What must not happen is a
+    /// wrapped write silently corrupting frames the audio thread has not read yet, which
+    /// is audible as a click on every wrap.
+    #[test]
+    fn an_overrun_drops_the_new_frames_and_counts_them() {
+        let ring = Ring::new(44_100);
+        let mut sink = RingSink(Arc::clone(&ring));
+        let batch = vec![1.0f32; RING_FRAMES];
+        sink.push(&batch);
+        assert_eq!(sink.queued(), RING_FRAMES - 1, "one slot is held back");
+        assert_eq!(ring.dropped(), 1);
+        assert_eq!(sink.free(), 0);
+
+        sink.push(&[0.5; 100]);
+        assert_eq!(ring.dropped(), 101);
+
+        // And the frames that *were* accepted are intact — the overrun did not wrap
+        // over them.
+        let mut out = vec![0.0f32; RING_FRAMES];
+        let got = ring.pull(&mut out);
+        assert_eq!(got, RING_FRAMES - 1);
+        assert!(
+            out[..got].iter().all(|&f| f == 1.0),
+            "a wrap corrupted the ring"
+        );
+    }
+
+    /// The indices wrap past `usize::MAX` without the ring losing its place.
+    ///
+    /// They count frames for the life of the process, never modulo the buffer, so that
+    /// `queued()` is a subtraction rather than a branch. That is only sound if the
+    /// subtraction wraps too — which it does, and this pins it, because the failure
+    /// would appear once after days of playing and never in a test that did not ask.
+    #[test]
+    fn the_indices_wrap_without_losing_the_place() {
+        let ring = Ring::new(44_100);
+        let near = usize::MAX - 2;
+        ring.write.store(near, Ordering::Release);
+        ring.read.store(near, Ordering::Release);
+
+        let mut sink = RingSink(Arc::clone(&ring));
+        sink.push(&[1.0, 2.0, 3.0, 4.0, 5.0]);
+        assert_eq!(sink.queued(), 5, "the count wrapped wrong");
+
+        let mut out = [0.0f32; 5];
+        assert_eq!(ring.pull(&mut out), 5);
+        assert_eq!(out, [1.0, 2.0, 3.0, 4.0, 5.0]);
+    }
+
+    /// Flushing drops what is queued without disturbing the producer.
+    #[test]
+    fn a_flush_empties_the_ring() {
+        let ring = Ring::new(22_050);
+        let mut sink = RingSink(Arc::clone(&ring));
+        sink.push(&[1.0; 64]);
+        ring.flush();
+        assert_eq!(sink.queued(), 0);
+        let mut out = [0.0f32; 8];
+        assert_eq!(ring.pull(&mut out), 0);
+        // And the ring still works afterwards.
+        sink.push(&[0.5; 4]);
+        assert_eq!(ring.pull(&mut out), 4);
+        assert_eq!(&out[..4], &[0.5; 4]);
+    }
+}

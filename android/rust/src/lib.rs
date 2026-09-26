@@ -10,7 +10,10 @@
 //! and the audio ring on the host; what is left to go wrong on a device is the type
 //! conversion, which is the part a compiler checks.
 
+pub mod audio;
 pub mod frame;
+pub mod keys;
+pub mod lamps;
 
 pub use frame::Look;
 

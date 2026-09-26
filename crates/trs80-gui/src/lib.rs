@@ -2552,6 +2552,11 @@ mod tests {
             ("debugger.rs", include_str!("debugger.rs")),
             ("library.rs", include_str!("library.rs")),
             ("keymap.rs", include_str!("keymap.rs")),
+            // `lamps.rs` was missing from this list, so the six lamp glyphs it draws
+            // were unchecked — while its own doc comment said this test covered them.
+            // The one file in `src/` that the gate did not see, and the one holding the
+            // largest run of non-ASCII literals in the crate.
+            ("lamps.rs", include_str!("lamps.rs")),
             ("settings/mod.rs", include_str!("settings/mod.rs")),
             ("settings/setup.rs", include_str!("settings/setup.rs")),
             ("settings/model.rs", include_str!("settings/model.rs")),

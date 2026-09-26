@@ -29,25 +29,23 @@ pub enum Tab {
     General,
     Storage,
     Program,
-    Roms,
+    Video,
     Display,
     Input,
-    Advanced,
 }
 
 impl Tab {
     // General first: it is about the emulator rather than the machine, and what it saves
     // spans every tab after it. The selected tab still starts on Machine, which is what
     // the window is for.
-    pub const ALL: [Tab; 8] = [
+    pub const ALL: [Tab; 7] = [
         Tab::General,
         Tab::Machine,
-        Tab::Roms,
+        Tab::Video,
         Tab::Storage,
         Tab::Program,
         Tab::Display,
         Tab::Input,
-        Tab::Advanced,
     ];
 
     pub fn title(self) -> &'static str {
@@ -55,10 +53,9 @@ impl Tab {
             Tab::Machine => "Machine",
             Tab::Storage => "Storage",
             Tab::Program => "Program",
-            Tab::Roms => "ROMs",
+            Tab::Video => "Video",
             Tab::Display => "Display",
             Tab::Input => "Input",
-            Tab::Advanced => "Advanced",
             Tab::General => "General",
         }
     }
@@ -125,11 +122,10 @@ impl App {
             Tab::Machine => self.machine_tab(ui),
             Tab::Storage => self.storage_tab(ui, view),
             Tab::Program => self.program_tab(ui, view),
-            Tab::Roms => self.roms_tab(ui),
+            Tab::Video => self.video_tab(ui),
             Tab::Display => self.display_tab(ui, view),
             Tab::General => self.general_tab(ui),
             Tab::Input => self.input_tab(ui),
-            Tab::Advanced => self.advanced_tab(ui),
         });
     }
 
@@ -241,6 +237,47 @@ impl App {
                 self.model.set(Edit::Lowercase(on));
             }
             ui.end_row();
+        });
+
+        Self::group(ui, "Memory at power-on");
+        Self::grid("machine-memory").show(ui, |ui| {
+                self.row(ui, Field::RamFill, "RAM at power-on");
+                ui.vertical(|ui| {
+                    let now = self.model.config().ram_fill;
+                    if ui.radio(matches!(now, RamFill::Zero), "zeroed").clicked() {
+                        self.model.set(Edit::RamFill(RamFill::Zero));
+                    }
+                    ui.horizontal(|ui| {
+                        let mut byte = match now {
+                            RamFill::Pattern(b) => b,
+                            _ => 0xE5,
+                        };
+                        if ui
+                            .radio(matches!(now, RamFill::Pattern(_)), "one byte throughout")
+                            .clicked()
+                        {
+                            self.model.set(Edit::RamFill(RamFill::Pattern(byte)));
+                        }
+                        if matches!(now, RamFill::Pattern(_)) {
+                            let mut v = byte as u32;
+                            if ui
+                                .add(egui::DragValue::new(&mut v).range(0..=255).hexadecimal(2, false, true))
+                                .changed()
+                            {
+                                byte = v as u8;
+                                self.model.set(Edit::RamFill(RamFill::Pattern(byte)));
+                            }
+                        }
+                    });
+                    if ui
+                        .radio(matches!(now, RamFill::Random { .. }), "random")
+                        .on_hover_text("what a real machine holds at power-on, and what a program that reads uninitialised memory will trip over")
+                        .clicked()
+                    {
+                        self.model.set(Edit::RamFill(RamFill::Random { seed: 1 }));
+                    }
+                });
+                ui.end_row();
         });
 
         Self::group(ui, "Expansion Interface");
@@ -415,30 +452,10 @@ impl App {
             // "do not lose my work when I quit" is a different one. Until this box
             // existed the second was answered by a line on stderr that nobody launching
             // from an icon ever sees.
-            ui.checkbox(&mut self.write_back_on_exit, "…and when the window closes")
-                .on_hover_text(
-                    "the same write-back, run on the way out — this is what --save-disks \
-                 does on the command line",
-                );
         });
-
-        ui.horizontal(|ui| {
-            ui.label("Look for images in");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.disk_dir)
-                    .desired_width(240.0)
-                    .hint_text("$TRS80_DISK_DIR, then ./disks"),
-            )
-            .on_hover_text("searched first, the same order `--disk-dir` uses");
-            if ui.small_button("Browse…").clicked() {
-                if let Some(dir) = rfd::FileDialog::new()
-                    .set_title("Disk library")
-                    .pick_folder()
-                {
-                    self.disk_dir = dir.display().to_string();
-                }
-            }
-        });
+        // The "…and when the window closes" tick that used to sit beside that button is
+        // on General now, next to the other thing that happens when the window closes.
+        // The folder these images are looked for in is there too, beside the media one.
 
         ui.separator();
         self.cassette_panel(ui);
@@ -588,7 +605,51 @@ impl App {
         );
     }
 
-    fn roms_tab(&mut self, ui: &mut egui::Ui) {
+    /// A folder field with a Browse button. Two of them now, spelled once.
+    fn folder_row(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str, help: &str) {
+        ui.horizontal(|ui| {
+            ui.label(label);
+            ui.add(
+                egui::TextEdit::singleline(value)
+                    .desired_width(240.0)
+                    .hint_text(hint),
+            )
+            .on_hover_text(help);
+            if ui.small_button("Browse…").clicked() {
+                if let Some(dir) = rfd::FileDialog::new().set_title(label).pick_folder() {
+                    *value = dir.display().to_string();
+                }
+            }
+        });
+    }
+
+    /// Everything that decides what reaches the screen: the ROM, the generators that
+    /// turn bytes into glyphs, and the timing of the cell they are drawn in.
+    ///
+    /// This was called "ROMs" and held no ROM — two character generators and a jumper.
+    /// The system ROM is the one thing a person would look here for, and it was the one
+    /// thing the window never said a word about.
+    fn video_tab(&mut self, ui: &mut egui::Ui) {
+        Self::group(ui, "System ROM");
+        // Read-only. The window holds ROMs as bytes with no way to load a file — every
+        // ROM this program reads is read at startup from a flag — so offering a picker
+        // here would need `rebuild_roms` to grow file I/O and a failure path. Saying
+        // which ROM is running is worth doing on its own; changing it is a separate job.
+        match (&self.started.roms.system, &self.started.roms.system_image) {
+            (Some([a, b]), _) => {
+                ui.small(format!("A: {}", a.display()));
+                ui.small(format!("B: {}", b.display()));
+            }
+            (None, Some(p)) => {
+                ui.small(format!("Combined image: {}", p.display()));
+            }
+            (None, None) => {
+                ui.small("Level II BASIC v1.3, built in.");
+            }
+        }
+        ui.small("Set with --rom A B or --rom-image on the command line.");
+
+        Self::group(ui, "Character generators");
         egui::Grid::new("roms")
             .num_columns(2)
             .spacing([16.0, 6.0])
@@ -617,6 +678,35 @@ impl App {
                 }
                 ui.end_row();
             });
+
+        Self::group(ui, "Timing");
+        Self::grid("video-timing").show(ui, |ui| {
+            self.row(ui, Field::AllowWide, "Wide mode");
+            let mut wide = self.model.config().video.allow_wide;
+            if ui
+                .checkbox(&mut wide, "honour port FF bit 3")
+                .on_hover_text("32 double-width columns, which some programs switch to")
+                .changed()
+            {
+                self.model.set(Edit::AllowWide(wide));
+            }
+            ui.end_row();
+
+            self.row(ui, Field::GlyphLine, "Glyph first line");
+            let mut first = self.model.config().video.glyph_first_line as u32;
+            if ui
+                .add(egui::DragValue::new(&mut first).range(0..=4))
+                .on_hover_text(
+                    "which of the twelve scanlines of a cell the eight glyph rows \
+                         start on. 0 is top-aligned, which leaves the inter-line gap \
+                         real hardware shows.",
+                )
+                .changed()
+            {
+                self.model.set(Edit::GlyphFirstLine(first as u8));
+            }
+            ui.end_row();
+        });
     }
 
     fn charset_row(&mut self, ui: &mut egui::Ui, salt: &str, second: bool) {
@@ -729,8 +819,49 @@ impl App {
     /// folders, the picture, the sound and what is loaded — so filing it under any single
     /// tab would describe only a fraction of what the tick does.
     fn general_tab(&mut self, ui: &mut egui::Ui) {
+        let save_to = self.save_to.clone();
+
+        // Both things that happen on the way out, under one heading. They were a tab
+        // apart — settings here, disks on Storage — which is two answers to one
+        // question, and saying "when the window closes" twice is the same fault again.
+        Self::group(ui, "When the window closes");
+        if save_to.is_some() {
+            ui.checkbox(&mut self.save_on_exit, "Save these settings")
+                .on_hover_text(
+                    "the machine, the folders, the picture, the sound and what is \
+                     loaded. A command-line flag always beats the file.",
+                );
+        }
+        ui.checkbox(
+            &mut self.write_back_on_exit,
+            "Write modified disks back to the files they came from",
+        )
+        .on_hover_text(
+            "the same write-back the Storage tab's button does, run on the way out — \
+             this is what --save-disks does on the command line",
+        );
+
+        Self::group(ui, "Folders");
+        // Both of them, because they are the same kind of thing and are saved together.
+        // The disk one lived on Storage; the media one was only ever in the F8 window,
+        // so the setup window never mentioned it at all.
+        Self::folder_row(
+            ui,
+            "Disk images",
+            &mut self.disk_dir,
+            "$TRS80_DISK_DIR, then ./disks",
+            "searched first, the same order `--disk-dir` uses",
+        );
+        Self::folder_row(
+            ui,
+            "Media",
+            &mut self.media_dir,
+            "$TRS80_MEDIA_DIR, then ./media",
+            "the tapes, disks and programs the Media dropdown offers — `--media-dir`",
+        );
+
         Self::group(ui, "Saved settings");
-        let Some(path) = self.save_to.clone() else {
+        let Some(path) = save_to else {
             // Nothing to offer rather than a tick that would do nothing: a run started
             // with --no-config, or the courtesy window over `trs80 mcp`, owns no file.
             ui.small(
@@ -740,14 +871,6 @@ impl App {
             return;
         };
         let shown = path.display().to_string();
-        ui.checkbox(
-            &mut self.save_on_exit,
-            "Save these settings when the window closes",
-        )
-        .on_hover_text(format!(
-            "the machine, the folders, the picture, the sound and what is loaded, \
-             written to {shown}. A command-line flag always beats the file."
-        ));
         let pressed = ui
             .button("Save settings now")
             .on_hover_text(format!(
@@ -818,78 +941,6 @@ impl App {
             "On macOS the function keys are brightness and volume unless \"use F1, F2, \
              etc. as standard function keys\" is on, or you hold fn.",
         );
-    }
-
-    fn advanced_tab(&mut self, ui: &mut egui::Ui) {
-        Self::group(ui, "Memory");
-        Self::grid("advanced-memory").show(ui, |ui| {
-                self.row(ui, Field::RamFill, "RAM at power-on");
-                ui.vertical(|ui| {
-                    let now = self.model.config().ram_fill;
-                    if ui.radio(matches!(now, RamFill::Zero), "zeroed").clicked() {
-                        self.model.set(Edit::RamFill(RamFill::Zero));
-                    }
-                    ui.horizontal(|ui| {
-                        let mut byte = match now {
-                            RamFill::Pattern(b) => b,
-                            _ => 0xE5,
-                        };
-                        if ui
-                            .radio(matches!(now, RamFill::Pattern(_)), "one byte throughout")
-                            .clicked()
-                        {
-                            self.model.set(Edit::RamFill(RamFill::Pattern(byte)));
-                        }
-                        if matches!(now, RamFill::Pattern(_)) {
-                            let mut v = byte as u32;
-                            if ui
-                                .add(egui::DragValue::new(&mut v).range(0..=255).hexadecimal(2, false, true))
-                                .changed()
-                            {
-                                byte = v as u8;
-                                self.model.set(Edit::RamFill(RamFill::Pattern(byte)));
-                            }
-                        }
-                    });
-                    if ui
-                        .radio(matches!(now, RamFill::Random { .. }), "random")
-                        .on_hover_text("what a real machine holds at power-on, and what a program that reads uninitialised memory will trip over")
-                        .clicked()
-                    {
-                        self.model.set(Edit::RamFill(RamFill::Random { seed: 1 }));
-                    }
-                });
-                ui.end_row();
-        });
-
-        Self::group(ui, "Video timing");
-        Self::grid("advanced-video").show(ui, |ui| {
-            self.row(ui, Field::AllowWide, "Wide mode");
-            let mut wide = self.model.config().video.allow_wide;
-            if ui
-                .checkbox(&mut wide, "honour port FF bit 3")
-                .on_hover_text("32 double-width columns, which some programs switch to")
-                .changed()
-            {
-                self.model.set(Edit::AllowWide(wide));
-            }
-            ui.end_row();
-
-            self.row(ui, Field::GlyphLine, "Glyph first line");
-            let mut first = self.model.config().video.glyph_first_line as u32;
-            if ui
-                .add(egui::DragValue::new(&mut first).range(0..=4))
-                .on_hover_text(
-                    "which of the twelve scanlines of a cell the eight glyph rows \
-                         start on. 0 is top-aligned, which leaves the inter-line gap \
-                         real hardware shows.",
-                )
-                .changed()
-            {
-                self.model.set(Edit::GlyphFirstLine(first as u8));
-            }
-            ui.end_row();
-        });
     }
 
     /// What Apply will do, and the buttons that do it.

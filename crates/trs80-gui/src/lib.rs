@@ -1865,7 +1865,7 @@ impl eframe::App for App {
         if self.save_on_exit {
             self.save_settings();
         }
-        // Ticked in the Storage tab, and the only chance to honour it. `try_with` rather
+        // Ticked on the General tab, and the only chance to honour it. `try_with` rather
         // than `with`: the machine thread is being torn down around us, and a `with` on a
         // mailbox nobody is reading again would hang the process on the way out instead
         // of saving anything.
@@ -1901,7 +1901,7 @@ impl eframe::App for App {
         if !dirty.is_empty() {
             eprintln!(
                 "trs80: {} was written to and has not been saved; \
-                 tick \"Write disks back when the window closes\" on the Storage tab, \
+                 tick \"Write modified disks back\" on the General tab, \
                  or press Write all disks back beside it",
                 dirty.join(", ")
             );

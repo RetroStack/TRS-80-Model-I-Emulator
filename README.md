@@ -111,7 +111,7 @@ Images are looked for in `--disk-dir`, then `$TRS80_DISK_DIR`, then `./disks`; `
 where` prints that path and what it found in each.
 
 **Settings that stick.** Tick "Save these settings when the window closes" on the setup
-window's Display tab, or press "Save settings now" beside it, and the emulator writes
+window's General tab, or press "Save settings now" beside it, and the emulator writes
 `trs80.toml` in the directory it was started from — the machine, the folders below, the
 picture, the sound and what was loaded. A bare `trs80` there then comes up the way you
 left it.

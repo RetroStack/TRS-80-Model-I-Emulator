@@ -38,7 +38,7 @@ pub const SETTINGS_VERSION: u32 = 1;
 /// The banner written above every saved file.
 const BANNER: &str = "\
 # Written by the TRS-80 emulator when \"Save these settings when the window closes\" is
-# ticked on the setup window's Display tab.
+# ticked on the setup window's General tab.
 #
 # A command-line flag always beats anything in here. Delete this file to go back to the
 # defaults, or start with --no-config to ignore it once.

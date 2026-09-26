@@ -58,8 +58,24 @@ pub enum Severity {
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
+#[non_exhaustive]
 pub struct Diagnostic {
     pub line: usize,
+    /// Where on the line the problem is, as a **0-based byte offset** into `source` — the
+    /// same convention [`lex::Spanned::col`] and [`lex::LexError::col`] use.
+    ///
+    /// `None` far more often than you would hope, and deliberately so. Only the lexer
+    /// reports a position: everything the two passes find travels as `Result<_, String>`
+    /// through [`Pass::line`], [`expr::Parser`] and `inst`'s `EncResult`, none of which
+    /// carry one. Those columns are recovered afterwards from the wording of the message
+    /// (see `subject`), and recovery that is not certain reports nothing at all.
+    ///
+    /// A caret on the wrong token is worse than no caret: it sends someone to study a line
+    /// that is fine, and they believe it, because the tool sounded sure.
+    pub col: Option<usize>,
+    /// How many bytes from `col` the problem covers. `0` means "no better idea than the
+    /// whole line", which is also what every `col: None` diagnostic carries.
+    pub len: usize,
     pub severity: Severity,
     pub message: String,
     pub source: String,
@@ -71,7 +87,13 @@ impl core::fmt::Display for Diagnostic {
             Severity::Error => "error",
             Severity::Warning => "warning",
         };
-        write!(f, "line {}: {what}: {}", self.line, self.message)?;
+        // 1-based for a person: `col` is an offset into a byte slice, but "column 0" is
+        // not a thing anyone says about a line of text, and every other compiler counts
+        // from one here.
+        match self.col {
+            Some(col) => write!(f, "line {}, column {}: {what}: {}", self.line, col + 1, self.message)?,
+            None => write!(f, "line {}: {what}: {}", self.line, self.message)?,
+        }
         // Bounded, because this line is echoed back to whoever asked — including a
         // language model, through `trs80_file op:"load" kind:"asm"`. Assembling a file
         // that is not assembly quotes its contents in the error, which turns the tool
@@ -359,6 +381,10 @@ pub fn assemble(src: &str, mut opts: Options) -> Result<Assembly, Vec<Diagnostic
                 Some(l) => diag(l, Severity::Warning, message),
                 None => Diagnostic {
                     line: 0,
+                    // An overlap that could not be attributed to any line has no line to
+                    // point into either.
+                    col: None,
+                    len: 0,
                     severity: Severity::Warning,
                     message,
                     source: String::new(),
@@ -381,11 +407,100 @@ pub fn assemble(src: &str, mut opts: Options) -> Result<Assembly, Vec<Diagnostic
 impl core::error::Error for Diagnostic {}
 
 fn diag(l: &SrcLine, severity: Severity, message: impl Into<String>) -> Diagnostic {
+    let message = message.into();
+    let (col, len) = locate(l, &message).unzip_or_default();
     Diagnostic {
         line: l.number,
+        col,
+        len,
         severity,
-        message: message.into(),
+        message,
         source: l.text.clone(),
+    }
+}
+
+/// The identifier a message is about, read out of the message's own wording.
+///
+/// The two passes throw positions away — `Pass::line`, `expr::Parser::expr` and `inst`'s
+/// public `EncResult` all return `Result<_, String>` — so there is nothing to thread
+/// through. What there *is* is the message, and these messages name the token they are
+/// about. Recovering it from there costs nothing and breaks no published signature.
+///
+/// Only the shapes the assembler actually produces are recognised, rather than anything
+/// resembling a word. A general "find any word that is also a token" rule would happily
+/// match `A` in "LD needs a register pair" and point at a register that is not the
+/// problem. Better to return nothing for a message this does not know.
+fn subject(message: &str) -> Option<&str> {
+    // `Tok`'s Display already wraps an identifier in backticks, so any message built from
+    // a token says which one — as long as it says it once. Two pairs is two plausible
+    // carets and no way to choose between them.
+    // Splitting on a backtick puts the quoted runs at the odd indices, so `skip(1)` then
+    // `step_by(2)` walks exactly the candidates and nothing else.
+    let mut quoted = message.split('`').skip(1).step_by(2);
+    match (quoted.next(), quoted.next()) {
+        (Some(one), None) => return Some(one),
+        // Two candidates and no way to choose between them.
+        (Some(_), Some(_)) => return None,
+        (None, _) => {}
+    }
+    // The three shapes built from a bare `&str` rather than from a token.
+    for prefix in ["unknown instruction ", "unknown directive "] {
+        if let Some(rest) = message.strip_prefix(prefix) {
+            return Some(rest);
+        }
+    }
+    message.strip_suffix(" is not defined")
+}
+
+/// Where on the line that identifier is, if exactly one token is it.
+///
+/// Case-insensitively, because a mnemonic reaches the message already upper-cased
+/// (`inst::encode` does that at its door) while the source may well be lower-case.
+///
+/// **Exactly one, or nothing.** `LD A,FOO+FOO` names `FOO` twice and there is no reason to
+/// prefer either; underlining the first would be a guess dressed as a fact.
+fn locate(l: &SrcLine, message: &str) -> Option<(usize, usize)> {
+    let want = subject(message)?.trim();
+    if want.is_empty() {
+        return None;
+    }
+    let mut found = None;
+    for s in &l.toks {
+        let Some(len) = spelt(&s.tok, want) else { continue };
+        if found.is_some() {
+            return None;
+        }
+        found = Some((s.col, len));
+    }
+    found
+}
+
+/// How wide `tok` is in the source, if it is the thing `want` names.
+///
+/// Only the tokens whose source spelling survived lexing can answer. `Tok::Num` threw the
+/// text away — `100`, `64h` and `$40` all arrive as the same `i64` — and `Tok::Str`
+/// collapsed its doubled quotes, so neither can say how many bytes it occupied.
+fn spelt(tok: &Tok, want: &str) -> Option<usize> {
+    match tok {
+        Tok::Ident(name) if name.eq_ignore_ascii_case(want) => Some(name.len()),
+        Tok::Punct(c) if want.len() == 1 && want.starts_with(*c) => Some(1),
+        Tok::Here if want == "$" => Some(1),
+        _ => None,
+    }
+}
+
+/// `Option<(a, b)>` to `(Option<a>, b)`, with `0` for the length there is no better guess
+/// for. A free function only because `Option::unzip` does not exist for this shape.
+trait UnzipOrDefault {
+    fn unzip_or_default(self) -> (Option<usize>, usize);
+}
+
+impl UnzipOrDefault for Option<(usize, usize)> {
+    fn unzip_or_default(self) -> (Option<usize>, usize) {
+        match self {
+            Some((col, len)) => (Some(col), len),
+            None => (None, 0),
+        }
     }
 }
 
@@ -403,6 +518,9 @@ fn flatten(
             Err(e) => {
                 errors.push(Diagnostic {
                     line: i + 1,
+                    // The one position the assembler has always known and always dropped.
+                    col: Some(e.col),
+                    len: 0,
                     severity: Severity::Error,
                     message: e.message,
                     source: text.to_string(),
@@ -419,20 +537,28 @@ fn flatten(
             included,
             included.and_then(|p| toks.get(p + 1).map(|s| &s.tok)),
         ) {
+            // The filename, which `pos + 1` already had to find in order to read it. On
+            // an INCLUDE it is the last thing on the line, so `len: 0` — underline to the
+            // end — covers it exactly.
+            let at = toks.get(pos + 1).map(|s| s.col);
             if depth > 8 {
                 errors.push(Diagnostic {
                     line: i + 1,
+                    col: at,
+                    len: 0,
                     severity: Severity::Error,
                     message: "INCLUDE nested too deeply".to_string(),
                     source: text.to_string(),
                 });
                 continue;
             }
-            let _ = pos;
+
             let path = String::from_utf8_lossy(name).into_owned();
             if !include_names_a_neighbour(&path) {
                 errors.push(Diagnostic {
                     line: i + 1,
+                    col: at,
+                    len: 0,
                     severity: Severity::Error,
                     message: format!(
                         "INCLUDE {path:?} must name a file beside the source, \
@@ -447,6 +573,8 @@ fn flatten(
                 Some(body) => flatten(&body, opts, out, errors, depth + 1),
                 None => errors.push(Diagnostic {
                     line: i + 1,
+                    col: at,
+                    len: 0,
                     severity: Severity::Error,
                     message: format!("cannot resolve INCLUDE {path:?}"),
                     source: text.to_string(),
@@ -953,6 +1081,118 @@ mod tests {
 
     fn err(src: &str) -> String {
         format!("{}", assemble(src, Options::default()).unwrap_err()[0])
+    }
+
+    /// Every diagnostic, for the tests that care where one points rather than what it says.
+    fn diags(src: &str) -> Vec<Diagnostic> {
+        assemble(src, Options::default()).unwrap_err()
+    }
+
+    /// What a diagnostic underlines, read back out of the line it came from.
+    ///
+    /// Asserting on the *text* rather than on a number is the point: a hand-counted column
+    /// is a second thing to get wrong, and a test that says `Some(6)` does not say why.
+    fn underlined(d: &Diagnostic) -> &str {
+        let col = d.col.expect("this diagnostic should have found a column");
+        let end = if d.len == 0 {
+            d.source.len()
+        } else {
+            col + d.len
+        };
+        &d.source[col..end]
+    }
+
+    /// The lexer has always known the column. Until now the assembler threw it away.
+    #[test]
+    fn a_lex_error_reports_the_column_it_found_the_problem_at() {
+        let d = &diags("\tDEFM \"abc\n")[0];
+        assert!(
+            d.message.contains("unterminated"),
+            "wrong error for this test: {}",
+            d.message
+        );
+        assert_eq!(
+            underlined(d), "\"abc",
+            "an unterminated string should point at the quote that opened it"
+        );
+    }
+
+    /// The column for everything the two passes find, recovered from the message's wording.
+    ///
+    /// These are the errors people actually make. They travel as `Result<_, String>`
+    /// through `Pass::line`, `expr::Parser` and `inst`'s public `EncResult`, so there is no
+    /// position to thread through — only the message, which names the token it is about.
+    #[test]
+    fn the_column_heuristic_finds_the_offending_token() {
+        // A symbol that never resolves: the commonest error there is.
+        let d = &diags("\tLD A,FOO\n")[0];
+        assert!(d.message.contains("is not defined"), "{}", d.message);
+        assert_eq!(underlined(d), "FOO");
+
+        // A mnemonic that does not exist. It reaches the message upper-cased by
+        // `inst::encode`, while the source here is lower-case — hence the case-insensitive
+        // compare.
+        let d = &diags("\tldx a\n")[0];
+        assert!(d.message.contains("unknown instruction"), "{}", d.message);
+        assert_eq!(underlined(d), "ldx");
+
+        // Punctuation, reached through `Tok`'s Display, which backticks what it quotes.
+        let d = &diags("\tLD A,)\n")[0];
+        assert!(d.message.contains('`'), "{}", d.message);
+        assert_eq!(underlined(d), ")");
+    }
+
+    /// A message this cannot place reports nothing, and a name it could place twice reports
+    /// nothing either.
+    ///
+    /// **This is the property that makes the heuristic safe to ship.** A caret on the wrong
+    /// token is worse than no caret: the editor scrolls somewhere, underlines a line that is
+    /// fine, and is believed. So the rule is exactly one match or none — never a guess, and
+    /// never a confident `0`.
+    #[test]
+    fn a_message_it_cannot_place_reports_no_column() {
+        // Named twice on one line, with no reason to prefer either.
+        let d = &diags("\tLD HL,FOO+FOO\n")[0];
+        assert!(d.message.contains("is not defined"), "{}", d.message);
+        assert_eq!(
+            d.col, None,
+            "two candidates is two plausible carets: {}",
+            d.message
+        );
+        assert_eq!(d.len, 0, "no column means no extent either");
+
+        // A message that names no token at all.
+        assert_eq!(subject("expected an instruction"), None);
+        // Two backticked tokens: ambiguous, so neither.
+        assert_eq!(subject("`A` and `B` disagree"), None);
+        // And a number, whose source spelling lexing threw away.
+        assert_eq!(spelt(&Tok::Num(64), "64"), None);
+    }
+
+    /// An INCLUDE that cannot be resolved points at the filename, not at the whole line.
+    #[test]
+    fn an_include_error_points_at_the_filename() {
+        let src = "\tINCLUDE \"nowhere.asm\"\n";
+        let d = &diags(src)[0];
+        assert!(d.message.contains("cannot resolve"), "{}", d.message);
+        assert_eq!(underlined(d), "\"nowhere.asm\"");
+    }
+
+    /// A column is shown to a person counting from one, because nobody says "column 0".
+    #[test]
+    fn the_message_names_the_column_when_it_has_one() {
+        // `\tLD A,FOO` puts FOO at byte 6, which is column 7 to a person.
+        assert!(
+            err("\tLD A,FOO\n").starts_with("line 1, column 7: error:"),
+            "{}",
+            err("\tLD A,FOO\n")
+        );
+        // And a diagnostic with no column still reads as it always did.
+        assert!(
+            err("\tLD HL,FOO+FOO\n").starts_with("line 1: error:"),
+            "{}",
+            err("\tLD HL,FOO+FOO\n")
+        );
     }
 
     /// The first thing the warning channel ever carried. Before this the vector was

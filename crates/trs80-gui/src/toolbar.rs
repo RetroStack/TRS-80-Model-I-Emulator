@@ -46,6 +46,26 @@ pub(crate) enum Icon {
     Contract,
 }
 
+impl Icon {
+    /// Every icon, so a test can walk them and the `match` in [`shapes`] cannot rot.
+    #[cfg(test)]
+    pub(crate) const ALL: [Icon; 13] = [
+        Icon::Pause,
+        Icon::Play,
+        Icon::Reset,
+        Icon::Power,
+        Icon::Cassette,
+        Icon::StateSave,
+        Icon::StateLoad,
+        Icon::DiskWrite,
+        Icon::Camera,
+        Icon::Gear,
+        Icon::Chip,
+        Icon::Expand,
+        Icon::Contract,
+    ];
+}
+
 /// The size of one button. Wide enough for a five-character caption at [`CAPTION`],
 /// which `every_caption_fits_its_button` holds us to.
 pub(crate) const BUTTON: egui::Vec2 = egui::vec2(40.0, 46.0);
@@ -62,6 +82,16 @@ pub(crate) const ITEM_GAP: f32 = 6.0;
 pub(crate) const GROUP_GAP: f32 = 10.0;
 /// The speed group: a slider with its readout and two buttons under it.
 pub(crate) const SPEED_W: f32 = 175.0;
+/// How wide the bar may be before it wraps to a second row.
+///
+/// The window opens `SCREEN_W * PIXEL_ASPECT * 4.0` wide — about 799 points — and a top
+/// panel's frame takes 8 of them at each side. `the_toolbar_fits_the_window_it_opens_in`
+/// checks both halves of that: that the buttons fit this, and that this fits the window.
+///
+/// Nothing at runtime reads it — the bar is laid out by egui, not by arithmetic here. It
+/// exists so the arithmetic is checked, which is why it and [`width`] are test-only.
+#[cfg(test)]
+pub(crate) const BUDGET: f32 = 782.0;
 
 /// A point inside an icon's box, in fractions of it, y downwards.
 ///
@@ -642,5 +672,390 @@ pub(crate) fn speed_caption(speed: trs80_host::Speed) -> String {
         // The one ratio worth naming rather than measuring.
         Speed::Ratio(r) if (r - 1.0).abs() < 1e-9 => "1x".to_owned(),
         Speed::Ratio(r) => format!("{r:.2}x"),
+    }
+}
+
+/// How wide the bar wants to be, which is what keeps it on one row.
+///
+/// Test-only, for the reason given on [`BUDGET`]: this predicts what egui will do so a
+/// test can object, rather than deciding anything itself.
+#[cfg(test)]
+pub(crate) fn width(slots: &[Slot]) -> f32 {
+    let items = slots.len() as f32;
+    let widgets: f32 = slots
+        .iter()
+        .map(|s| match s {
+            Slot::Gap(w) => *w,
+            Slot::Speed => SPEED_W,
+            Slot::Button(_) => BUTTON.x,
+        })
+        .sum();
+    // egui puts `item_spacing.x` between every pair, gaps included.
+    widgets + ITEM_GAP * (items - 1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every icon draws something, and stays inside the box it was given.
+    ///
+    /// Both halves matter. An empty `Vec` is what a half-written `match` arm returns, and
+    /// an icon that overruns its box paints across the button beside it — which, on a bar
+    /// of identical frames, looks like a rendering fault rather than a layout one.
+    #[test]
+    fn every_icon_draws_inside_its_box() {
+        let r = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::Vec2::splat(ICON_BOX));
+        for icon in Icon::ALL {
+            let shapes = shapes(r, egui::Color32::WHITE, egui::Color32::BLACK, icon);
+            assert!(!shapes.is_empty(), "{icon:?} drew nothing");
+            for shape in &shapes {
+                let b = shape.visual_bounding_rect();
+                // A stroke straddles the path it follows, so the ink reaches half a
+                // stroke past the geometry. Testing against the bare rect would fail
+                // every icon that touches its own edge.
+                let room = r.expand(STROKE);
+                assert!(
+                    room.contains_rect(b),
+                    "{icon:?} draws outside its box: {b:?} is not inside {room:?}"
+                );
+            }
+        }
+    }
+
+    /// What the bar reads as, left to right, with `|` for a gap.
+    fn reading(bar: Bar) -> String {
+        slots(bar)
+            .iter()
+            .map(|s| match s {
+                Slot::Gap(_) => "|".to_owned(),
+                Slot::Speed => "speed".to_owned(),
+                Slot::Button(i) => i.caption.to_owned(),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// The order the module doc argues for, held still.
+    ///
+    /// This is the whole point of the change — "arrange them in logical order" — and
+    /// without it the arrangement is one careless edit from drifting back into the order
+    /// things were added in, which is how the status bar got the way it was.
+    #[test]
+    fn the_toolbar_is_in_its_documented_order() {
+        assert_eq!(
+            reading(Bar::default()),
+            "Pause | speed | Media Save Load Write Shot | Setup Debug Full | Reset Power"
+        );
+    }
+
+    /// Reset and Power are never next to Pause, and never next to Write.
+    ///
+    /// Stated as its own rule rather than left implicit in the string above, because the
+    /// reason is a misclick that loses a session's work and the next person to reorder
+    /// the bar should be told, by a failing test, that this pair is not decoration.
+    #[test]
+    fn nothing_reversible_touches_reset_or_power() {
+        let read = reading(Bar::default());
+        let words: Vec<&str> = read.split(' ').collect();
+        let reset = words.iter().position(|w| *w == "Reset").expect("Reset");
+        assert_eq!(words[reset - 1], "|", "Reset must open its own group");
+        for risky in ["Pause", "Resume", "Write"] {
+            let at = words.iter().position(|w| *w == risky);
+            if let Some(at) = at {
+                assert!(
+                    at + 1 < reset - 1,
+                    "{risky} sits too close to Reset in {read:?}"
+                );
+            }
+        }
+    }
+
+    /// Pausing changes the word and the icon together.
+    ///
+    /// They are read as one control, and a Pause button that says "Pause" while showing a
+    /// play triangle is worse than either half alone.
+    #[test]
+    fn pausing_changes_both_the_icon_and_the_word() {
+        let running = slots(Bar::default());
+        let paused = slots(Bar {
+            paused: true,
+            ..Bar::default()
+        });
+        let first = |s: &[Slot]| match &s[0] {
+            Slot::Button(i) => (i.icon, i.caption),
+            _ => panic!("the first slot should be the pause button"),
+        };
+        assert_eq!(first(&running), (Icon::Pause, "Pause"));
+        assert_eq!(first(&paused), (Icon::Play, "Resume"));
+    }
+
+    /// Find a button by its action.
+    fn find(bar: Bar, want: Action) -> Item {
+        slots(bar)
+            .into_iter()
+            .find_map(|s| match s {
+                Slot::Button(i) if i.action == want => Some(i),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no button for {want:?}"))
+    }
+
+    /// A button with nothing to act on is off, and its tooltip says what is missing.
+    ///
+    /// The Program tab disables Save when the slot field is empty, and the F6 and F7 keys
+    /// do nothing in that state — so a toolbar button that looked ready and then failed
+    /// would be the only thing in the window claiming otherwise. Write disks is the same
+    /// argument with a sharper edge: with nothing mounted it used to report "disks written
+    /// back" having written nothing.
+    #[test]
+    fn a_button_with_nothing_to_act_on_is_off_and_says_why() {
+        let idle = Bar::default();
+        for action in [Action::SaveSlot, Action::LoadSlot, Action::WriteDisks] {
+            let item = find(idle, action);
+            assert!(!item.enabled, "{action:?} should be off with nothing to do");
+            assert!(
+                !item.tip.is_empty(),
+                "{action:?} should explain what is missing"
+            );
+        }
+
+        let ready = Bar {
+            slot_named: true,
+            disks_dirty: true,
+            ..Bar::default()
+        };
+        for action in [Action::SaveSlot, Action::LoadSlot, Action::WriteDisks] {
+            assert!(
+                find(ready, action).enabled,
+                "{action:?} should be on once there is something to do"
+            );
+        }
+        // The two tooltips differ, or the disabled one is not explaining anything.
+        assert_ne!(
+            find(idle, Action::WriteDisks).tip,
+            find(ready, Action::WriteDisks).tip
+        );
+    }
+
+    /// No tooltip promises a key that does not exist.
+    ///
+    /// Pause, Power, Write disks and Screenshot have no hotkey — `hotkeys` handles F1 to
+    /// F10 and none of them is one of these. A tooltip naming an F-key for them would be
+    /// documentation of a feature that is not there, which is worse than saying nothing.
+    #[test]
+    fn no_tooltip_invents_a_hotkey() {
+        let bar = Bar {
+            slot_named: true,
+            disks_dirty: true,
+            ..Bar::default()
+        };
+        for action in [
+            Action::PauseResume,
+            Action::Power,
+            Action::WriteDisks,
+            Action::Screenshot,
+        ] {
+            let tip = find(bar, action).tip;
+            let invented = tip
+                .as_bytes()
+                .windows(2)
+                .any(|w| w[0] == b'F' && w[1].is_ascii_digit());
+            assert!(
+                !invented,
+                "{action:?} has no hotkey, but its tip says {tip:?}"
+            );
+        }
+        // And the ones that do have a key say so, or the rule above is vacuous.
+        for (action, key) in [
+            (Action::Reset, "F5"),
+            (Action::Media, "F8"),
+            (Action::Debugger, "F9"),
+            (Action::Setup, "F10"),
+            (Action::SaveSlot, "F6"),
+            (Action::LoadSlot, "F7"),
+        ] {
+            let tip = find(bar, action).tip;
+            assert!(tip.contains(key), "{action:?} should name {key}: {tip:?}");
+        }
+    }
+
+    /// The bar fits the window it opens in, on one row.
+    ///
+    /// Both halves are checked, because either one alone is a half-truth: that the
+    /// buttons fit the budget, and that the budget fits the window the emulator actually
+    /// opens. egui's defaults do not fit here — `item_spacing.x` alone is 8, which over
+    /// this many widgets is more than the slack — so the bar sets its own spacing, and
+    /// this is what stops a twelfth button or a wider one from silently wrapping the row.
+    #[test]
+    fn the_toolbar_fits_the_window_it_opens_in() {
+        let wide = width(&slots(Bar {
+            // The widest the bar ever gets: "Resume" is longer than "Pause", and a badge
+            // costs nothing in layout.
+            paused: true,
+            ..Bar::default()
+        }));
+        assert!(
+            wide <= BUDGET,
+            "the toolbar wants {wide} points and the budget is {BUDGET}"
+        );
+        let window = trs80_core::video::SCREEN_W as f32 * crate::PIXEL_ASPECT * 4.0;
+        // A top panel's frame takes 8 points at each side.
+        assert!(
+            BUDGET <= window - 16.0,
+            "the budget is {BUDGET} but the window opens {window} wide"
+        );
+    }
+
+    /// The speed readout never outgrows the space the bar measured for it.
+    ///
+    /// It is a monospace field in a fixed-width group, so a seventh character does not
+    /// wrap — it shoves the two buttons beside it sideways, every frame, for as long as
+    /// the slider is moving. That is the fault the bottom bar's padding existed to stop.
+    #[test]
+    fn the_speed_readout_stays_six_characters() {
+        use trs80_host::Speed;
+        let mut widest = String::new();
+        for speed in [
+            Speed::Paused,
+            Speed::Unthrottled,
+            Speed::AUTHENTIC,
+            Speed::Ratio(0.1),
+            Speed::Ratio(0.25),
+            Speed::Ratio(4.0),
+            // The extremes of the slider, and the kind of value a drag lands on.
+            Speed::Ratio(20.0),
+            Speed::Ratio(5.833_333_5),
+            Speed::Ratio(19.999_999),
+        ] {
+            let text = speed_caption(speed);
+            assert!(
+                text.chars().count() <= 6,
+                "{speed:?} renders as {text:?}, which is {} characters",
+                text.chars().count()
+            );
+            if text.len() > widest.len() {
+                widest = text;
+            }
+        }
+        // And it really does use the room, or the field is padded wider than it needs.
+        assert_eq!(widest.chars().count(), 6, "widest was {widest:?}");
+    }
+
+    /// Every caption fits on its button, measured with the font that will draw it.
+    ///
+    /// The caption is painted rather than laid out as a widget, so egui will not shrink
+    /// or wrap it — an over-long one would print across the next button's icon. It is
+    /// clipped as a backstop; this is what turns the mistake into a failing test instead.
+    #[test]
+    fn every_caption_fits_its_button() {
+        let ctx = egui::Context::default();
+        // One empty pass builds the font atlas; `Context::fonts` panics before it, and
+        // `run` is `#[must_use]`, so the result has to be bound for CI's `-D warnings`.
+        let _ = ctx.run(Default::default(), |_| {});
+        // Both states, so "Resume" is measured as well as "Pause".
+        for paused in [false, true] {
+            for slot in slots(Bar {
+                paused,
+                ..Bar::default()
+            }) {
+                let Slot::Button(item) = slot else { continue };
+                let w = ctx.fonts(|f| {
+                    f.layout_no_wrap(
+                        item.caption.to_owned(),
+                        egui::FontId::proportional(CAPTION),
+                        egui::Color32::WHITE,
+                    )
+                    .size()
+                    .x
+                });
+                assert!(
+                    w <= BUTTON.x - 4.0,
+                    "the caption {:?} is {w} points wide and the button is {}",
+                    item.caption,
+                    BUTTON.x
+                );
+            }
+        }
+    }
+
+    /// Every button reaches the accessibility tree, with its caption on it.
+    ///
+    /// This is the one that makes `widget_info` in `icon_button` load-bearing rather than
+    /// decorative. A `Sense::CLICK` widget builds no node by itself and a painted caption
+    /// is a shape, not a widget — so without that call a screen reader finds an empty
+    /// toolbar, and so would the snapshot test that reads the same tree.
+    #[test]
+    fn every_button_reaches_the_accessibility_tree() {
+        use egui_kittest::kittest::NodeT;
+
+        let bar = Bar {
+            pending: 3,
+            slot_named: true,
+            disks_dirty: true,
+            ..Bar::default()
+        };
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(900.0, 80.0))
+            .build_ui(|ui| {
+                ui.horizontal(|ui| {
+                    for slot in slots(bar) {
+                        if let Slot::Button(item) = slot {
+                            icon_button(ui, item.icon, item.caption, item.state);
+                        }
+                    }
+                });
+            });
+        harness.run();
+
+        let found: Vec<String> = harness
+            .root()
+            .children_recursive()
+            .map(|n| n.accesskit_node())
+            .filter(|n| n.role() == egui::accesskit::Role::Button)
+            .filter_map(|n| n.label())
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                "Pause",
+                "Media",
+                "Save",
+                "Load",
+                "Write",
+                "Shot",
+                // The badge count rides along on the label, so the number of changes
+                // waiting on a restart is readable and testable rather than only painted.
+                "Setup (3 waiting)",
+                "Debug",
+                "Full",
+                "Reset",
+                "Power",
+            ],
+            "the buttons should be in the tree, in order, with their captions"
+        );
+    }
+
+    /// The icons are drawn, so nothing in this module can put a glyph on the bar.
+    ///
+    /// The whole reason for drawing them is that two of the fonts egui reaches are
+    /// unreliable on at least one machine. A `RichText` icon sneaked in later would look
+    /// fine here and render as an empty box there, and `every_glyph_the_window_draws…`
+    /// only proves a character is in a font, not that the font works.
+    #[test]
+    fn no_icon_is_a_character() {
+        let src = include_str!("toolbar.rs");
+        // Skip the prose: the module doc has to be able to talk about the fonts.
+        for (n, line) in src.lines().enumerate() {
+            let code = line.trim_start();
+            if code.starts_with("//") {
+                continue;
+            }
+            assert!(
+                code.is_ascii(),
+                "toolbar.rs:{} has a non-ASCII character in code: {code:?}",
+                n + 1
+            );
+        }
     }
 }

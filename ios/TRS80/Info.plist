@@ -1,0 +1,146 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleDisplayName</key>
+    <string>TRS-80</string>
+    <key>CFBundleName</key>
+    <string>TRS-80 Model I</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+
+    <!--
+        An empty launch screen, declared rather than generated.
+        `GENERATE_INFOPLIST_FILE` is off — this file is written by hand — so the
+        `INFOPLIST_KEY_UILaunchScreen_Generation` build setting is inert, and without this
+        key the app is refused full-screen layout on some devices and the build warns.
+
+        Empty on purpose: the first thing drawn is a black tube, and a splash screen that
+        showed anything else would be a flash of something that is not the app.
+    -->
+    <key>UILaunchScreen</key>
+    <dict/>
+
+    <!--
+        One scene. Two windows would be two views of the *same* machine, since the app owns
+        exactly one — which on an iPad would look like a second emulator and behave like a
+        mirror. Until there is a reason for two machines, one window is the honest answer.
+    -->
+    <key>UIApplicationSceneManifest</key>
+    <dict>
+        <key>UIApplicationSupportsMultipleScenes</key>
+        <false/>
+    </dict>
+
+    <!--
+        Landscape only on a phone: 64 characters by 16 lines is 4 : 1, and held upright the
+        picture is a strip with a keyboard below it. An iPad keeps every orientation,
+        because there it is a window on a desk and the machine fits either way.
+    -->
+    <key>UISupportedInterfaceOrientations</key>
+    <array>
+        <string>UIInterfaceOrientationLandscapeLeft</string>
+        <string>UIInterfaceOrientationLandscapeRight</string>
+    </array>
+    <key>UISupportedInterfaceOrientations~ipad</key>
+    <array>
+        <string>UIInterfaceOrientationPortrait</string>
+        <string>UIInterfaceOrientationPortraitUpsideDown</string>
+        <string>UIInterfaceOrientationLandscapeLeft</string>
+        <string>UIInterfaceOrientationLandscapeRight</string>
+    </array>
+
+    <!--
+        The Files app can open the app's own Documents directory, so a disk written inside
+        the emulator can be got back out — and one can be dropped in without the picker.
+        For an emulator whose whole point is other people's software, hiding the library
+        would be a strange thing to do.
+    -->
+    <key>UIFileSharingEnabled</key>
+    <true/>
+    <key>LSSupportsOpeningDocumentsInPlace</key>
+    <true/>
+
+    <!--
+        Opening a tape, a disk or a program from Files or from another app.
+
+        The Model I's formats have no registered uniform type identifiers, so these are
+        declared here — imported rather than exported, because this app did not invent any
+        of them and claiming to own them would be wrong.
+    -->
+    <key>UTImportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>org.retrostack.trs80.cassette</string>
+            <key>UTTypeDescription</key>
+            <string>TRS-80 cassette image</string>
+            <key>UTTypeConformsTo</key>
+            <array><string>public.data</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array><string>cas</string><string>cpt</string></array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>org.retrostack.trs80.disk</string>
+            <key>UTTypeDescription</key>
+            <string>TRS-80 floppy disk image</string>
+            <key>UTTypeConformsTo</key>
+            <array><string>public.data</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>dsk</string><string>jv1</string>
+                    <string>jv3</string><string>dmk</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>org.retrostack.trs80.program</string>
+            <key>UTTypeDescription</key>
+            <string>TRS-80 program</string>
+            <key>UTTypeConformsTo</key>
+            <array><string>public.data</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array><string>cmd</string></array>
+            </dict>
+        </dict>
+    </array>
+
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>TRS-80 media</string>
+            <key>LSHandlerRank</key>
+            <string>Owner</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>org.retrostack.trs80.cassette</string>
+                <string>org.retrostack.trs80.disk</string>
+                <string>org.retrostack.trs80.program</string>
+            </array>
+        </dict>
+    </array>
+
+    <!--
+        No permission strings, because the app asks for no permission. Files arrive through
+        the document picker, which grants one file rather than access to storage, and there
+        is no camera, microphone, location or network use to describe.
+
+        `.ambient` audio needs no entitlement and no background mode: the emulator makes no
+        sound when it is not on screen, because it is not running when it is not on screen.
+    -->
+    <key>ITSAppUsesNonExemptEncryption</key>
+    <false/>
+</dict>
+</plist>

@@ -1768,6 +1768,12 @@ impl App {
             |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.spacing_mut().slider_width = toolbar::SPEED_W - 24.0;
+                // The rail is painted in `widgets.inactive.bg_fill`, which is the colour
+                // the bar itself is now filled with — so the slider lost its track and
+                // became a handle floating on nothing. `extreme_bg_color` is what egui
+                // uses for the inside of a text box: an inset groove, which is exactly
+                // what a rail should look like against a raised bar.
+                ui.visuals_mut().widgets.inactive.bg_fill = ui.visuals().extreme_bg_color;
                 let mut ratio = match view.speed {
                     Speed::Ratio(r) => r,
                     // `max` and `paused` are not points on this scale. The handle parks at
@@ -1780,7 +1786,11 @@ impl App {
                     .add(
                         egui::Slider::new(&mut ratio, 0.1..=20.0)
                             .logarithmic(true)
-                            .show_value(false),
+                            .show_value(false)
+                            // Fill the rail up to the handle. Two cues rather than one:
+                            // the groove says "there is a track here" and the fill says
+                            // "and it is set this far along".
+                            .trailing_fill(true),
                     )
                     .on_hover_text(
                         "speed — F1 quarter · F2 authentic · F3 four times · F4 unthrottled",
@@ -2224,6 +2234,7 @@ impl eframe::App for App {
         // `interact_size.y` plus its margins — 22 points — and a 46-point row of buttons
         // would be sliced in half for exactly one frame on the way up.
         egui::TopBottomPanel::top("toolbar")
+            .frame(toolbar::bar_frame(&ctx.style()))
             .default_height(TOOLBAR_H)
             .show(ctx, |ui| self.toolbar_ui(ui, &view));
 

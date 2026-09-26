@@ -50,6 +50,17 @@ pub(crate) const SPEED_W: f32 = 175.0;
 #[cfg(test)]
 pub(crate) const BUDGET: f32 = 782.0;
 
+/// The surface a row of these buttons is drawn on.
+///
+/// The same fill the buttons use, so the bar and the buttons on it are one surface. They
+/// were a panel's `window_fill` under buttons of `weak_bg_fill` — two greys a few steps
+/// apart, which reads as an unfinished strip rather than as a bar.
+///
+/// Shared with the debugger, so its row and this one cannot drift.
+pub(crate) fn bar_frame(style: &egui::Style) -> egui::Frame {
+    egui::Frame::side_top_panel(style).fill(style.visuals.widgets.inactive.weak_bg_fill)
+}
+
 /// How a button is being shown.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct State {

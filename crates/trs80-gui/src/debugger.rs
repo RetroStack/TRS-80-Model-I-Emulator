@@ -3,6 +3,7 @@
 //! Split out of `lib.rs` alongside the settings panel, and kept apart from it because
 //! the two share nothing but `App` itself.
 
+use crate::icons::Icon;
 use crate::App;
 use eframe::egui;
 use trs80_agent::symbols;
@@ -15,44 +16,73 @@ impl App {
             .open(&mut open)
             .default_width(520.0)
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    // These four had no tooltips at all. "Step" and "At PC" in particular
-                    // are guesses until you press them, and pressing a debugger button to
-                    // find out what it does is the wrong way round.
-                    let step = ui.button("Step");
-                    crate::tip(
-                        ui,
-                        &step,
-                        "run one instruction and stop again, whether or not the machine is paused",
-                    );
-                    if step.clicked() {
-                        self.session.with(|c| c.machine.step());
-                    }
-                    // "Resume", matching the toolbar: both call `session.resume()`,
-                    // and one action with two names in one window is a puzzle.
-                    let resume = ui.button("Resume");
-                    crate::tip(ui, &resume, "let the machine run again, at the speed set on the toolbar");
-                    if resume.clicked() {
-                        self.session.resume();
-                    }
-                    let pause = ui.button("Pause");
-                    crate::tip(ui, &pause, "stop the machine where it is, leaving everything in place");
-                    if pause.clicked() {
-                        self.session.pause();
-                    }
-                    let at_pc = ui.button("At PC");
-                    crate::tip(
-                        ui,
-                        &at_pc,
-                        "point the listing below at whatever the machine is about to execute",
-                    );
-                    if at_pc.clicked() {
-                        self.disasm_at = view.pc;
-                        // The field is the user's text now, so a button that moves the
-                        // address has to write it — otherwise the box goes on showing
-                        // where the view used to be.
-                        self.disasm_text = format!("{:04X}", view.pc);
-                    }
+                // A toolbar, drawn like the main window's and on the same surface, so
+                // the two windows look like one program. These were plain text buttons —
+                // the last row in the emulator that was not.
+                crate::toolbar::bar_frame(&ctx.style()).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = crate::toolbar::ITEM_GAP;
+                        let mut pressed = None;
+                        for (icon, caption, tip) in [
+                            // "Step" and "At PC" in particular are guesses until you press
+                            // them, and pressing a debugger button to find out what it does
+                            // is the wrong way round.
+                            (
+                                Icon::Step,
+                                "Step",
+                                "run one instruction and stop again, whether or not the machine is paused",
+                            ),
+                            // "Resume", matching the main toolbar: both call
+                            // `session.resume()`, and one action with two names in one
+                            // program is a puzzle.
+                            (
+                                Icon::Play,
+                                "Resume",
+                                "let the machine run again, at the speed set on the toolbar",
+                            ),
+                            (
+                                Icon::Pause,
+                                "Pause",
+                                "stop the machine where it is, leaving everything in place",
+                            ),
+                            (
+                                Icon::AtPc,
+                                "At PC",
+                                "point the listing below at whatever the machine is about to execute",
+                            ),
+                        ] {
+                            let hit = crate::toolbar::icon_button(
+                                ui,
+                                icon,
+                                caption,
+                                crate::toolbar::State::default(),
+                            );
+                            crate::tip(ui, &hit, tip);
+                            if hit.clicked() {
+                                pressed = Some(caption);
+                            }
+                        }
+                        // After the loop, for the reason `lamp_row` does the same: the
+                        // closure has `ui` borrowed and `self.session` cannot be touched
+                        // from inside it.
+                        match pressed {
+                            Some("Step") => {
+                                // `step` returns the cycles it took, which nothing here
+                                // wants.
+                                let _ = self.session.with(|c| c.machine.step());
+                            }
+                            Some("Resume") => self.session.resume(),
+                            Some("Pause") => self.session.pause(),
+                            Some("At PC") => {
+                                self.disasm_at = view.pc;
+                                // The field is the user's text now, so a button that moves
+                                // the address has to write it — otherwise the box goes on
+                                // showing where the view used to be.
+                                self.disasm_text = format!("{:04X}", view.pc);
+                            }
+                            _ => {}
+                        }
+                    });
                 });
 
                 let regs = self.session.with(|c| {

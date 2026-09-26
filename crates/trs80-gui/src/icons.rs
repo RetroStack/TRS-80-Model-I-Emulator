@@ -48,12 +48,15 @@ pub(crate) enum Icon {
     Serial,
     Clock,
     Speaker,
+    // The debugger.
+    Step,
+    AtPc,
 }
 
 impl Icon {
     /// Every icon, so a test can walk them and the `match` in [`shapes`] cannot rot.
     #[cfg(test)]
-    pub(crate) const ALL: [Icon; 18] = [
+    pub(crate) const ALL: [Icon; 20] = [
         Icon::Pause,
         Icon::Play,
         Icon::Reset,
@@ -72,6 +75,8 @@ impl Icon {
         Icon::Serial,
         Icon::Clock,
         Icon::Speaker,
+        Icon::Step,
+        Icon::AtPc,
     ];
 }
 
@@ -174,13 +179,21 @@ pub(crate) fn shapes(
                 arc(centre, radius, 35.0, 330.0, 26),
                 stroke,
             )];
-            // The tangent at 330 degrees, which is where the head points.
+            // The head sits at the end of the arc, opening back along the way the arc
+            // came. `arc` runs clockwise as the angle increases, so the direction of
+            // travel at the end is the angle plus ninety degrees — `head` then lays the
+            // barbs 140 degrees either side of that, which puts them behind the tip.
+            //
+            // Minus ninety here first, which is the tangent pointing the other way: the
+            // barbs came out in front of the tip and the arrow read as though it were
+            // flying backwards.
+            let end = 330f32;
             v.extend(head(
                 egui::pos2(
-                    centre.x + radius * 330f32.to_radians().cos(),
-                    centre.y + radius * 330f32.to_radians().sin(),
+                    centre.x + radius * end.to_radians().cos(),
+                    centre.y + radius * end.to_radians().sin(),
                 ),
-                330.0 - 90.0,
+                end + 90.0,
                 r.width() * 0.22,
                 stroke,
             ));
@@ -398,6 +411,27 @@ pub(crate) fn shapes(
                 stroke,
             ),
         ],
+        // One instruction: an arrow that stops at a bar.
+        Icon::Step => {
+            let mut v = vec![
+                line(u(r, 0.12, 0.50), u(r, 0.62, 0.50)),
+                egui::Shape::rect_filled(
+                    egui::Rect::from_min_max(u(r, 0.76, 0.18), u(r, 0.88, 0.82)),
+                    egui::CornerRadius::same(1),
+                    colour,
+                ),
+            ];
+            v.extend(head(u(r, 0.62, 0.50), 0.0, r.width() * 0.20, stroke));
+            v
+        }
+        // Where the machine is about to execute: a crosshair on the listing.
+        Icon::AtPc => vec![
+            egui::Shape::circle_stroke(centre, r.width() * 0.26, stroke),
+            line(u(r, 0.50, 0.04), u(r, 0.50, 0.20)),
+            line(u(r, 0.50, 0.80), u(r, 0.50, 0.96)),
+            line(u(r, 0.04, 0.50), u(r, 0.20, 0.50)),
+            line(u(r, 0.80, 0.50), u(r, 0.96, 0.50)),
+        ],
         // Four corner brackets, arms out to fill the screen and in to leave it.
         Icon::Expand | Icon::Contract => {
             let out = icon == Icon::Expand;
@@ -455,6 +489,44 @@ mod tests {
                     "{icon:?} draws outside its box: {b:?} is not inside {room:?}"
                 );
             }
+        }
+    }
+
+    /// The reset arrow's head is at the front, pointing the way the arc travels.
+    ///
+    /// It shipped pointing the other way: the barbs were laid 140 degrees either side of
+    /// the *reversed* tangent, which put them in front of the tip and made the arrow read
+    /// as though it were flying backwards. Checked by arithmetic rather than by eye,
+    /// because the two versions differ by one sign and look equally deliberate in a
+    /// screenshot.
+    #[test]
+    fn the_reset_arrow_points_the_way_it_travels() {
+        let r = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::Vec2::splat(22.0));
+        let shapes = shapes(r, egui::Color32::WHITE, egui::Color32::BLACK, Icon::Reset);
+
+        // The arc is the first shape; the last two are the barbs.
+        let egui::Shape::Path(arc) = &shapes[0] else {
+            panic!("the arc should come first");
+        };
+        let tip = *arc.points.last().expect("the arc has an end");
+        // Where the arc was heading when it got there.
+        let before = arc.points[arc.points.len() - 2];
+        let travel = tip - before;
+
+        for shape in &shapes[shapes.len() - 2..] {
+            let egui::Shape::LineSegment { points, .. } = shape else {
+                panic!("the head should be two line segments");
+            };
+            assert!(
+                (points[0] - tip).length() < 0.01,
+                "a barb should start at the tip"
+            );
+            // Behind the tip: a barb that leans forward is the bug this test exists for.
+            let barb = points[1] - tip;
+            assert!(
+                barb.dot(travel) < 0.0,
+                "the barb {barb:?} leans along the travel {travel:?} instead of against it"
+            );
         }
     }
 

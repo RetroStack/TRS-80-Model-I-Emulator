@@ -1,0 +1,47 @@
+# Deliberately its own workspace root.
+#
+# This crate sits inside the emulator repository's directory but is *not* a member of its
+# workspace — that one is `members = ["crates/*"]`, which this does not match, and without
+# the empty `[workspace]` table below Cargo would walk up, find that manifest, see this
+# package missing from it and refuse to build. Detaching also keeps the Apple targets'
+# lockfile and target directory out of the desktop build.
+[workspace]
+
+[package]
+name = "trs80-ios"
+description = "The C ABI between the TRS-80 Model I emulator and the iOS app"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+
+[lib]
+# `staticlib` for the device and the simulator, so the emulator links into the app binary
+# and there is no dynamic library to sign, embed or have rejected at review. `rlib` so
+# `cargo test` can reach the portable half on the development machine: the C entry points
+# are a thin shell, and everything they call is ordinary Rust that is tested on the host.
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+trs80-core = { path = "../../crates/trs80-core" }
+trs80-host = { path = "../../crates/trs80-host" }
+trs80-tape = { path = "../../crates/trs80-tape" }
+trs80-disk = { path = "../../crates/trs80-disk" }
+trs80-basic = { path = "../../crates/trs80-basic" }
+trs80-asm = { path = "../../crates/trs80-asm" }
+# The agent surface, for loading a .cmd, a .bas or a .asm and for encoding a PNG. Not
+# because a phone has an agent on it, but because assembling, tokenising and unpacking
+# already live there — this way a program loaded on a phone arrives exactly as it does
+# from the command line, and there is one implementation of each format rather than two.
+trs80-agent = { path = "../../crates/trs80-agent" }
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+serde_json = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+# Not `panic = "abort"`, unlike a dynamic library would want: a `staticlib` linked into a
+# Swift binary keeps its own unwinder, and aborting inside a `catch_unwind` at the ABI
+# boundary would turn a recoverable mistake into a crash report.
+opt-level = 3

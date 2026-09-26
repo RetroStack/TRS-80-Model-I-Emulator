@@ -1,0 +1,20 @@
+# Xcode
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xcworkspace/xcuserdata/
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Rust
+rust/target/
+
+# Signing material never goes in the repository. See README.md.
+*.p12
+*.mobileprovision
+*.certSigningRequest
+ExportOptions.plist

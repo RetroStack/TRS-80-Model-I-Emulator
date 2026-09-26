@@ -1,0 +1,993 @@
+//! The machine, and everything the app can ask it to do.
+//!
+//! One object with a plain-Rust surface. The binding layer above — JNI here, a C ABI on
+//! the other platform — does nothing but convert types: every decision about what a
+//! button *means* is made in this file, so the two platforms cannot drift into behaving
+//! differently, and all of it is reachable from `cargo test` on a development machine
+//! with no device attached.
+//!
+//! # What runs where
+//!
+//! [`trs80_host::Session`] already owns the hard part: the machine runs on a thread of
+//! its own, paced against wall-clock time, and publishes a [`MachineView`] once a slice.
+//! Nothing here blocks the UI thread waiting for it. The app calls [`Emu::frame`] when it
+//! is ready to draw, reads whatever the last publish left, and returns.
+//!
+//! That also settles a question a mobile port has and a desktop one does not: what
+//! happens when the app goes to the background. The machine is paused rather than left
+//! running, because a phone will kill a process that keeps a core busy while it is not on
+//! screen, and a game that was running is better found paused than found dead.
+//!
+//! # Errors are strings
+//!
+//! Every fallible call returns `Result<_, String>` and the binding layer turns the `Err`
+//! into an exception or a null. This is not laziness about error types: these messages
+//! are shown to a person, they come from six different crates with six different error
+//! enums, and nothing on either platform would do anything with a code except look up
+//! the same sentence.
+
+use crate::audio::{Ring, RingSink};
+use crate::frame::{self, Look, FRAME_BYTES};
+use crate::keys;
+use crate::lamps;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use trs80_core::{CellRect, CharGen, MachineConfig, Roms, TextEncoding};
+use trs80_host::{MachineView, Session, Speed};
+
+/// The numbers the app reads every frame.
+///
+/// A flat struct of scalars rather than JSON: this crosses the boundary sixty times a
+/// second, and everything richer than this — the disk drives, the decks, the settings —
+/// is asked for only when a panel is open and goes as JSON instead.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Status {
+    pub cycles: u64,
+    pub millis: f64,
+    pub measured_mhz: f64,
+    pub pc: u16,
+    pub sp: u16,
+    pub halted: bool,
+    pub paused: bool,
+    /// `0.0` means unthrottled; the app shows "Max".
+    pub speed: f64,
+    pub wide: bool,
+    /// The screen texture's version, so the app can skip an upload when nothing moved.
+    pub vram_version: u64,
+}
+
+/// How fast the machine is asked to go, as the app's slider expresses it.
+///
+/// `0.0` is Max — the app's slider runs 0.1 to 20 and then has a Max detent past the
+/// end, which is the desktop window's arrangement too.
+fn speed_of(ratio: f64) -> Speed {
+    match ratio {
+        r if r <= 0.0 => Speed::Unthrottled,
+        r => Speed::Ratio(r),
+    }
+}
+
+pub struct Emu {
+    session: Session,
+    roms: Roms,
+    chargen: CharGen,
+    /// One buffer for the life of the object. Allocating a frame per draw would be
+    /// 590 KB of churn sixty times a second, which on a phone is a visible battery cost
+    /// before it is a performance one.
+    pixels: Vec<u8>,
+    look: Look,
+    /// What `pixels` currently holds, so a redraw with nothing changed costs nothing.
+    drawn: Option<(u64, bool, bool, Look)>,
+    audio: Option<Arc<Ring>>,
+    /// Where files the app hands us are allowed to come from. On both platforms this is
+    /// the app's own sandbox — a phone has no `--media-dir`, and a path that escaped it
+    /// would be refused by the operating system anyway.
+    root: PathBuf,
+    /// The speed the app last asked for, `0.0` for Max.
+    ///
+    /// Reported in preference to the published view's, for the reason `paused` below
+    /// gives: the view is a slice behind, and a slider that sprang back to where it was
+    /// for one frame after every drag would be unusable. It is also what a reconfigure
+    /// carries over, so changing the RAM size does not silently drop the machine back to
+    /// 1x.
+    speed: f64,
+    /// Whether the app has asked for a pause.
+    ///
+    /// Reported in preference to the published view's `paused`, which is a slice behind:
+    /// the machine thread publishes at the *end* of a slice, so a button reading the view
+    /// stays lit for up to 16 ms after it was pressed. On a desktop that is invisible; on
+    /// a phone, where the press already has touch latency in front of it, it reads as a
+    /// button that did not take.
+    paused: bool,
+}
+
+impl Emu {
+    /// Start a machine.
+    ///
+    /// `root` is the app's storage directory: media, snapshots and anything written back
+    /// live under it, and it is the only place this object will read or write.
+    pub fn new(cfg: MachineConfig, root: PathBuf, look: Look) -> Result<Emu, String> {
+        let roms = Roms::embedded();
+        let chargen = CharGen::new(&roms).ok_or_else(|| {
+            "this build has no character generator, so there is nothing to draw with".to_string()
+        })?;
+        let session = Session::spawn(cfg, roms.clone(), Speed::AUTHENTIC)
+            .map_err(|e| format!("the machine would not start: {e}"))?;
+        Ok(Emu {
+            session,
+            roms,
+            chargen,
+            pixels: vec![0u8; FRAME_BYTES],
+            look,
+            drawn: None,
+            audio: None,
+            root,
+            speed: 1.0,
+            paused: false,
+        })
+    }
+
+    /// Throw this machine away and start another with a different configuration.
+    ///
+    /// A Model I cannot gain RAM or an Expansion Interface while it is running, and
+    /// pretending otherwise would be a lie with consequences — the ROM sizes memory once,
+    /// at power-on. So the settings sheet's Apply is a power cycle, and says so.
+    pub fn reconfigure(&mut self, cfg: MachineConfig) -> Result<(), String> {
+        let audio_was = self.audio.is_some();
+        let mut next = Emu::new(cfg, self.root.clone(), self.look)?;
+        if audio_was {
+            next.set_audio(true)?;
+        }
+        next.set_speed(self.speed);
+        if self.paused {
+            next.pause();
+        }
+        // Swap rather than assign field by field: the old session's thread is shut down
+        // by `Drop`, and doing it in the wrong order would leave two machines running.
+        let old = std::mem::replace(self, next);
+        old.session.shutdown();
+        Ok(())
+    }
+
+    pub fn config(&self) -> MachineConfig {
+        self.session.view().config.clone()
+    }
+
+    /// The machine, as JSON.
+    ///
+    /// Straight through serde rather than a hand-written schema. `MachineConfig` already
+    /// derives `Serialize` for the settings file the desktop window saves, so the app's
+    /// settings sheet reads and writes exactly the structure the core defines — a field
+    /// added there appears here with nothing to keep in step, and the alternative was a
+    /// second description of the same machine that would silently fall behind it.
+    pub fn config_json(&self) -> String {
+        serde_json::to_string(&self.config()).unwrap_or_else(|e| format!("{{\"error\":\"{e}\"}}"))
+    }
+
+    /// Parse a machine from JSON, refusing one that cannot exist.
+    ///
+    /// `validate` is the check that matters and it is the core's: 48K without an
+    /// Expansion Interface is not a machine anyone can build, because everything above
+    /// `7FFF` lives on the EI bus. The settings sheet can offer the combination — it is
+    /// two independent switches — so it has to be refused with the reason attached.
+    pub fn config_of_json(text: &str) -> Result<MachineConfig, String> {
+        let cfg: MachineConfig =
+            serde_json::from_str(text).map_err(|e| format!("not a machine: {e}"))?;
+        cfg.validate().map_err(|e| e.to_string())?;
+        Ok(cfg)
+    }
+
+    /// One of the named machines, for the app's preset list.
+    pub fn preset(name: &str) -> Result<MachineConfig, String> {
+        MachineConfig::preset(name).ok_or_else(|| {
+            format!(
+                "no machine called {name}; this build knows {}",
+                MachineConfig::PRESETS.join(", ")
+            )
+        })
+    }
+
+    /// Every preset, with the sentence each one uses to describe itself.
+    ///
+    /// The description is the core's `describe`, not a string in the app: it is derived
+    /// from the configuration, so a machine list on a phone cannot say something the
+    /// machine will not do.
+    pub fn presets_json() -> String {
+        let list: Vec<serde_json::Value> = MachineConfig::PRESETS
+            .iter()
+            .filter_map(|name| {
+                MachineConfig::preset(name)
+                    .map(|cfg| serde_json::json!({ "name": name, "describes": cfg.describe() }))
+            })
+            .collect();
+        serde_json::Value::Array(list).to_string()
+    }
+
+    /// The drawn keyboard's layout, for the app to lay out and label.
+    ///
+    /// From [`crate::keys`], so both platforms draw the same keyboard and neither can
+    /// invent a key the matrix does not have. The app decides how a cap *looks*; it does
+    /// not decide what is on it.
+    pub fn keyboard_json() -> String {
+        let rows: Vec<serde_json::Value> = crate::keys::ROWS
+            .iter()
+            .map(|row| {
+                let caps: Vec<serde_json::Value> = row
+                    .iter()
+                    .map(|c| {
+                        serde_json::json!({
+                            "code": c.key as u8,
+                            "label": c.label,
+                            "shifted": c.shifted,
+                            "units": c.units,
+                        })
+                    })
+                    .collect();
+                serde_json::Value::Array(caps)
+            })
+            .collect();
+        serde_json::Value::Array(rows).to_string()
+    }
+
+    fn view(&self) -> impl std::ops::Deref<Target = Arc<MachineView>> + '_ {
+        self.session.view()
+    }
+
+    // ---- what the app draws ---------------------------------------------------------
+
+    pub fn status(&self) -> Status {
+        let v = self.view();
+        Status {
+            cycles: v.cycles,
+            millis: v.millis,
+            measured_mhz: v.measured_mhz,
+            pc: v.pc,
+            sp: v.sp,
+            halted: v.halted,
+            paused: self.paused,
+            speed: self.speed,
+            wide: v.wide,
+            vram_version: v.vram_version,
+        }
+    }
+
+    pub fn lamps(&self) -> [u8; 7] {
+        lamps::row(&self.view(), self.audio.is_some())
+    }
+
+    pub fn look(&self) -> Look {
+        self.look
+    }
+
+    pub fn set_look(&mut self, look: Look) {
+        self.look = look;
+    }
+
+    /// The current picture, as RGBA rows.
+    ///
+    /// Rebuilt only when something that changes it has changed — the video RAM, the
+    /// width, the second character generator, or one of the two display toggles. The
+    /// cache used to key on the video RAM alone in the desktop window, and both toggles
+    /// were therefore dead exactly when someone was looking at them: at a `READY` prompt
+    /// the machine writes no video RAM at all, so nothing rebuilt the texture and neither
+    /// switch appeared to do anything.
+    pub fn frame(&mut self) -> &[u8] {
+        let (vram, version, wide, alt, lowercase, video) = {
+            let v = self.view();
+            (
+                v.vram,
+                v.vram_version,
+                v.wide,
+                v.alt_charset,
+                v.config.lowercase_mod,
+                v.config.video,
+            )
+        };
+        let key = (version, wide, alt, self.look);
+        if self.drawn != Some(key) {
+            self.drawn = Some(key);
+            frame::draw(
+                &vram,
+                wide,
+                lowercase,
+                &video,
+                self.chargen.select(alt),
+                self.look,
+                &mut self.pixels,
+            );
+        }
+        &self.pixels
+    }
+
+    /// What is on the screen, as text — for the share sheet, and for a screen reader.
+    pub fn screen_text(&self) -> String {
+        self.session
+            .screen_text(CellRect::FULL, TextEncoding::Ascii, true)
+    }
+
+    // ---- what the app can press -----------------------------------------------------
+
+    /// One key of the matrix, down or up.
+    ///
+    /// Posted as it happens rather than synthesised with a typing delay: a finger really
+    /// is on the key, and the ROM's debounce should see exactly that. `SHIFT` goes
+    /// through here too — it is a position in the matrix, not a modifier this layer
+    /// applies, and a shift synthesised into the same scan as its letter would be seen as
+    /// neither.
+    pub fn key(&self, code: u8, down: bool) -> Result<(), String> {
+        let key =
+            keys::from_code(code).ok_or_else(|| format!("no key at matrix position {code}"))?;
+        self.session.post(move |c| {
+            c.machine.post_input(
+                trs80_core::InputSource::Human,
+                trs80_core::InputKind::Key { key, down },
+            )
+        });
+        Ok(())
+    }
+
+    /// Everything currently held down, released.
+    ///
+    /// The app calls this when it loses focus. Without it, going to the background with a
+    /// finger on a key leaves that key down for ever, and the machine comes back
+    /// repeating it.
+    pub fn release_all(&self) {
+        self.session.post(|c| {
+            c.machine.post_input(
+                trs80_core::InputSource::Human,
+                trs80_core::InputKind::ReleaseAll,
+            )
+        });
+    }
+
+    /// Type a string, with the key-down and key-up timings the ROM expects.
+    ///
+    /// For paste, and for the app's own shortcuts. Unlike [`Emu::key`] this *is*
+    /// synthesised, because nobody is holding anything: the timings come from the core so
+    /// that a paste is read the same way the command line's `--type` is.
+    pub fn type_text(&self, text: &str) -> Result<(), String> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        let lowercase = self.view().config.lowercase_mod;
+        let text = text.to_string();
+        // Expanded on the machine thread rather than here, because the timings are
+        // cycle-stamped from *now* and "now" is a number only that thread can read
+        // without racing. Doing it here and adding the cycle count afterwards would
+        // schedule the first keystroke in the past whenever a slice landed in between.
+        self.session.post(move |c| {
+            let start = c.machine.cycles();
+            let timing = trs80_core::keyboard::TypingTiming::default();
+            let (events, _end) =
+                trs80_core::keyboard::expand_text(&text, start, &timing, lowercase);
+            for ev in events {
+                c.machine.schedule_input(trs80_core::ScheduledInput {
+                    at: ev.at,
+                    source: trs80_core::InputSource::Human,
+                    kind: trs80_core::InputKind::Key {
+                        key: ev.key,
+                        down: ev.down,
+                    },
+                });
+            }
+        });
+        Ok(())
+    }
+
+    /// The RESET button, or the power switch.
+    ///
+    /// They are genuinely different on a Model I and the app offers both. RESET is wired
+    /// to the Z80's NMI, so on a cassette machine it warm-starts BASIC with the program
+    /// still in memory; power-cycling clears the RAM and re-sizes memory. Offering only
+    /// one would either lose someone's program or fail to clear a machine that had
+    /// wedged.
+    pub fn reset(&self, hard: bool) {
+        self.session.reset(hard);
+        if let Some(ring) = &self.audio {
+            // Whatever was queued belongs to the machine that just went away.
+            ring.flush();
+        }
+    }
+
+    pub fn pause(&mut self) {
+        self.paused = true;
+        self.session.pause();
+        if let Some(ring) = &self.audio {
+            ring.flush();
+        }
+    }
+
+    pub fn resume(&mut self) {
+        self.paused = false;
+        self.session.resume();
+    }
+
+    pub fn set_speed(&mut self, ratio: f64) {
+        self.speed = ratio.max(0.0);
+        self.session.set_speed(speed_of(ratio));
+    }
+
+    // ---- sound ----------------------------------------------------------------------
+
+    /// Open or close the audio path.
+    ///
+    /// Closed on every launch, which is deliberate and is what the sound lamp is for: a
+    /// phone that made noise the moment it was opened would be the wrong default, and
+    /// "why can I not hear anything" has a visible answer in the status row.
+    ///
+    /// The cassette-port *capture* runs either way, so a recording still works and the
+    /// app can still say what was played with the sound off.
+    pub fn set_audio(&mut self, on: bool) -> Result<(), String> {
+        match (on, &self.audio) {
+            (true, None) => {
+                let ring = Ring::new(44_100);
+                let sink = RingSink(Arc::clone(&ring));
+                self.session.with(|c| c.set_audio(Some(Box::new(sink))));
+                self.audio = Some(ring);
+            }
+            (false, Some(_)) => {
+                self.session.with(|c| c.set_audio(None));
+                self.audio = None;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub fn audio_on(&self) -> bool {
+        self.audio.is_some()
+    }
+
+    /// Fill an audio callback's buffer. Returns how many frames were real; the caller
+    /// silences the rest.
+    ///
+    /// Silence rather than the last frames repeated: an underrun is a gap, and a
+    /// consumer that looped its buffer would play a burst of whatever the game last
+    /// produced, at full volume, every time the machine was paused.
+    pub fn pull_audio(&self, out: &mut [f32]) -> usize {
+        match &self.audio {
+            Some(ring) => {
+                let n = ring.pull(out);
+                out[n..].fill(0.0);
+                n
+            }
+            None => {
+                out.fill(0.0);
+                0
+            }
+        }
+    }
+
+    /// Frames the machine produced faster than the device could take them.
+    ///
+    /// Not an error on its own: above 1x the machine always outruns a 44.1 kHz device,
+    /// and the bridge's drift servo resamples to match within a fraction of a second.
+    /// Worth showing only if it keeps climbing at 1x, which means the device is starved.
+    pub fn audio_dropped(&self) -> u64 {
+        self.audio.as_ref().map_or(0, |r| r.dropped())
+    }
+
+    // ---- files ----------------------------------------------------------------------
+
+    /// Resolve a name the app handed us against the app's own storage.
+    ///
+    /// Everything that reaches a file goes through here. A phone has no media folder to
+    /// point at and no command line to point it with, so the sandbox *is* the library —
+    /// and a path that tried to leave it is refused here rather than relied on being
+    /// refused by the operating system, because the operating system's refusal is a
+    /// permission error that says nothing useful.
+    pub fn resolve(&self, name: &str) -> Result<PathBuf, String> {
+        let root = self
+            .root
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", self.root.display()))?;
+        // `join` with an absolute path returns that path, which is what makes an
+        // absolute name land outside the root and be refused two lines down.
+        let joined = root.join(Path::new(name));
+        let norm = normalise(&joined);
+        if norm.file_name().is_none() {
+            return Err(format!("{name}: not a file name"));
+        }
+        if !norm.starts_with(&root) {
+            return Err(format!("{name}: outside this app's storage"));
+        }
+        // Lexical first, then the filesystem — in that order, and both.
+        //
+        // Lexically, because a save names a file that does not exist yet and may name a
+        // folder that does not either, so `canonicalize` on its own would refuse
+        // perfectly good names. Then the filesystem where it can answer, because a
+        // lexical check cannot see a symbolic link: `saves` could point anywhere, and
+        // `saves/game.cas` looks entirely reasonable until you follow it.
+        if let Some(dir) = norm.parent() {
+            if let Ok(real) = dir.canonicalize() {
+                if !real.starts_with(&root) {
+                    return Err(format!("{name}: outside this app's storage"));
+                }
+            }
+        }
+        Ok(norm)
+    }
+
+    pub fn insert_disk(&self, drive: usize, name: &str) -> Result<(), String> {
+        let path = self.resolve(name)?;
+        self.session
+            .with(move |c| c.disk.insert(&mut c.machine, drive, &path))
+            .map_err(|e| format!("{name}: {e}"))
+    }
+
+    pub fn eject_disk(&self, drive: usize) -> Result<bool, String> {
+        self.session
+            .with(move |c| c.disk.eject(&mut c.machine, drive))
+            .map_err(|e| e.to_string())
+    }
+
+    /// Write every changed disk back to the file it came from.
+    ///
+    /// The app calls this when it goes to the background as well as from the toolbar,
+    /// because a phone can kill the process without warning and an unflushed disk is the
+    /// one kind of data loss this emulator can actually cause.
+    pub fn flush_disks(&self) -> Result<usize, String> {
+        let results = self.session.with(|c| c.disk.flush_all(&mut c.machine));
+        let mut written = 0;
+        let mut failed: Vec<String> = Vec::new();
+        for (drive, r) in results {
+            match r {
+                Ok(true) => written += 1,
+                Ok(false) => {}
+                Err(e) => failed.push(format!("drive {drive}: {e}")),
+            }
+        }
+        match failed.is_empty() {
+            true => Ok(written),
+            false => Err(failed.join("; ")),
+        }
+    }
+
+    pub fn insert_tape(&self, deck: usize, name: &str) -> Result<(), String> {
+        let path = self.resolve(name)?;
+        self.session
+            .with(move |c| c.tape.insert(&mut c.machine, deck, &path))
+            .map_err(|e| format!("{name}: {e}"))
+    }
+
+    pub fn eject_tape(&self, deck: usize) {
+        self.session
+            .with(move |c| c.tape.eject(&mut c.machine, deck));
+    }
+
+    /// Arm the recorder on a deck, so what the machine writes is captured.
+    pub fn record(&self, deck: usize) {
+        self.session.with(move |c| {
+            let now = c.machine.cycles();
+            c.tape.arm(deck, now)
+        });
+    }
+
+    pub fn stop_recording(&self) {
+        self.session.with(|c| c.tape.disarm());
+    }
+
+    /// Write the recording out. The format comes from the name's extension.
+    pub fn save_tape(&self, name: &str) -> Result<usize, String> {
+        let path = self.resolve(name)?;
+        self.session
+            .with(move |c| c.tape.save(&path))
+            .map_err(|e| format!("{name}: {e}"))
+    }
+
+    // ---- programs, snapshots and pictures -------------------------------------------
+
+    /// Load a `.cmd`, `.bas` or `.asm` straight into memory.
+    ///
+    /// Through the agent surface, which is where assembling, tokenising and unpacking
+    /// already live — so a program loaded on a phone arrives exactly as it would from the
+    /// command line, and there is one implementation of each format rather than three.
+    ///
+    /// Returns the entry point where the format carries one, which the app offers to
+    /// jump to. A `.bas` has none: `RUN` is how a person starts one.
+    pub fn load_program(&self, name: &str) -> Result<(String, Option<u16>), String> {
+        let path = self.resolve(name)?;
+        let kind = trs80_host::media::program_kind(&path).ok_or_else(|| {
+            format!("{name}: not a program this machine can load — source is .asm or .bas, and a built program is .cmd")
+        })?;
+        if self.view().paused {
+            return Err("the machine is paused — resume it first".into());
+        }
+        let (Some(dir), Some(file)) = (path.parent(), path.file_name()) else {
+            return Err(format!("{name}: no directory to load from"));
+        };
+        let root =
+            trs80_agent::root::Root::new(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut agent = trs80_agent::Agent::with_root(self.session.clone(), &self.roms, root)
+            .map_err(|e| e.to_string())?;
+        let reply = agent
+            .dispatch(trs80_agent::Request::Trs80File(trs80_agent::FileReq {
+                op: "load".into(),
+                kind: Some(kind.into()),
+                path: Some(file.into()),
+                ..Default::default()
+            }))
+            .map_err(|e| e.to_string())?;
+        Ok((reply.to_text().trim().to_string(), reply.entry()))
+    }
+
+    /// Jump to an address and leave the machine running there.
+    ///
+    /// A jump, not a call: nothing is pushed and nothing is restored, which is what a
+    /// freshly loaded game wants.
+    pub fn start_at(&self, addr: u16) -> Result<(), String> {
+        let mut agent =
+            trs80_agent::Agent::new(self.session.clone(), &self.roms).map_err(|e| e.to_string())?;
+        agent
+            .dispatch(trs80_agent::Request::Trs80Run(Box::new(
+                trs80_agent::RunReq {
+                    start: Some(format!("0x{addr:04X}")),
+                    ..Default::default()
+                },
+            )))
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn save_state(&self, name: &str) -> Result<(), String> {
+        let path = self.resolve(name)?;
+        let snap = self.session.with(|c| c.machine.snapshot());
+        let bytes = postcard_encode(&snap)?;
+        std::fs::write(&path, bytes).map_err(|e| format!("{name}: {e}"))
+    }
+
+    pub fn load_state(&self, name: &str) -> Result<(), String> {
+        let path = self.resolve(name)?;
+        let bytes = std::fs::read(&path).map_err(|e| format!("{name}: {e}"))?;
+        let snap: trs80_core::Snapshot =
+            postcard::from_bytes(&bytes).map_err(|e| format!("{name}: not a snapshot: {e}"))?;
+        // `Machine::restore` re-attaches the ROM, the tapes and the disk images itself —
+        // none of them are in a snapshot, which is why a checkpoint is 17 KB rather than
+        // 130 KB — so there is nothing to put back here.
+        self.session
+            .with(move |c| c.machine.restore(&snap))
+            .map_err(|e| format!("{name}: {e}"))?;
+        if let Some(ring) = &self.audio {
+            // The restore rewound the clock; what is queued is from a timeline that no
+            // longer exists.
+            ring.flush();
+        }
+        Ok(())
+    }
+
+    /// The screen as a PNG, with the phosphor colour and the scanlines on it.
+    ///
+    /// The picture the person is looking at, not a clean render of the video RAM — a
+    /// screenshot that quietly dropped the green tint would be a screenshot of a machine
+    /// nobody was using.
+    pub fn screenshot(&mut self, name: &str) -> Result<PathBuf, String> {
+        let path = self.resolve(name)?;
+        let pixels = {
+            self.frame();
+            &self.pixels
+        };
+        let w = frame::SCREEN_W;
+        let h = frame::SCREEN_H * frame::ROWS_PER_DOT;
+        // RGB rather than RGBA: every pixel is opaque, and a third of the bytes are an
+        // alpha channel that is always 255.
+        let mut rgb = Vec::with_capacity(w * h * 3);
+        for px in pixels.chunks_exact(4).take(w * h) {
+            rgb.extend_from_slice(&px[..3]);
+        }
+        let png = trs80_agent::encode::png_rgb(w as u32, h as u32, &rgb)
+            .map_err(|e| format!("cannot encode the picture: {e}"))?;
+        std::fs::write(&path, png).map_err(|e| format!("{name}: {e}"))?;
+        Ok(path)
+    }
+
+    /// Everything a panel needs, as JSON.
+    ///
+    /// The drives, the decks, the serial card and the configuration, in one crossing.
+    /// These are read when a sheet is open rather than every frame, so one string beats
+    /// thirty accessors — and the app's model can be a data class it decodes rather than
+    /// thirty calls it has to keep in order.
+    pub fn details(&self) -> String {
+        let v = self.view();
+        let cfg = &v.config;
+        let drives: Vec<serde_json::Value> = v
+            .disk
+            .drives
+            .iter()
+            .enumerate()
+            .map(|(i, slot)| match slot {
+                Some(d) => serde_json::json!({
+                    "drive": i,
+                    "label": d.label,
+                    "track": d.track,
+                    "writeProtect": d.write_protect,
+                    "dirty": d.dirty,
+                    "selected": v.disk.select & (1 << i) != 0,
+                }),
+                None => serde_json::json!({ "drive": i, "label": serde_json::Value::Null }),
+            })
+            .collect();
+        let decks: Vec<serde_json::Value> = v
+            .cassette
+            .decks
+            .iter()
+            .enumerate()
+            .map(|(i, d)| match d {
+                Some((label, at)) => serde_json::json!({ "deck": i, "label": label, "at": at }),
+                None => serde_json::json!({ "deck": i, "label": serde_json::Value::Null }),
+            })
+            .collect();
+        serde_json::json!({
+            "machine": {
+                "ram": format!("{:?}", cfg.ram),
+                "ei": cfg.ei.is_some(),
+                "rtc": cfg.ei.map(|e| e.rtc).unwrap_or(false),
+                "printerPort": cfg.ei.map(|e| e.printer_port).unwrap_or(false),
+                "rs232": cfg.ei.map(|e| e.rs232).unwrap_or(false),
+                "diskFitted": cfg.ei.map(|e| e.disk.fitted).unwrap_or(false),
+                // From the drive specs, never a constant: an empty slot in the view covers
+                // both "no such drive" and "that drive is empty", so the panel cannot tell
+                // them apart without this, and would list four empty drives on a two-drive
+                // machine — sending someone looking for a drive to put a disk in.
+                "drivesPresent": lamps::drives_present(cfg),
+                "doubler": cfg.ei.map(|e| format!("{:?}", e.disk.doubler)).unwrap_or_else(|| "None".into()),
+                "lowercaseMod": cfg.lowercase_mod,
+                "printer": format!("{:?}", cfg.printer),
+                "allowWide": cfg.video.allow_wide,
+            },
+            "disk": {
+                "fitted": v.disk.fitted,
+                "motor": v.disk.motor,
+                "doubleDensity": v.disk.double_density,
+                "side": v.disk.side,
+                "drives": drives,
+            },
+            "cassette": {
+                "decks": decks,
+                "motor": v.cassette.motor,
+                "unit": v.cassette.unit,
+                "recording": v.cassette.recording,
+                "dropped": v.cassette.dropped,
+            },
+            "display": { "green": self.look.green, "scanlines": self.look.scanlines },
+            "audio": { "on": self.audio_on(), "dropped": self.audio_dropped() },
+        })
+        .to_string()
+    }
+
+    // ---- the debugger ---------------------------------------------------------------
+
+    /// Registers and flags, as the agent surface reports them.
+    ///
+    /// Through the agent rather than reading `c.machine.cpu` here, so the phone's
+    /// debugger and the desktop's show the same fields with the same names. A second
+    /// formatter would drift, and this one is already tested.
+    pub fn registers(&self) -> String {
+        self.ask(trs80_agent::Request::Trs80State(trs80_agent::StateReq {
+            what: Some(vec!["cpu".into()]),
+            ..Default::default()
+        }))
+    }
+
+    /// A window of disassembly starting at an address.
+    pub fn disassemble(&self, at: u16, lines: usize) -> String {
+        self.ask(trs80_agent::Request::Trs80Mem(trs80_agent::MemReq {
+            addr: format!("0x{at:04X}"),
+            // Three bytes an instruction is the Z80's average; the disassembler stops at
+            // the byte count, so this over-asks slightly and the caller takes what it
+            // wants. Asking for exactly `lines` bytes would return a third of the window.
+            len: Some((lines * 3).min(u16::MAX as usize) as u16),
+            format: Some("disasm".into()),
+            ..Default::default()
+        }))
+    }
+
+    /// One agent request, with its error rendered the same way as its answer.
+    ///
+    /// The debugger panels show whatever comes back, and a failure that arrived as an
+    /// empty string would look like a machine with no registers rather than a mistake.
+    fn ask(&self, req: trs80_agent::Request) -> String {
+        let mut agent = match trs80_agent::Agent::new(self.session.clone(), &self.roms) {
+            Ok(a) => a,
+            Err(e) => return format!("error: {e}"),
+        };
+        match agent.dispatch(req) {
+            Ok(r) => r.to_text(),
+            Err(e) => format!("error: {e}"),
+        }
+    }
+
+    /// Read memory without disturbing it.
+    ///
+    /// Through `peek`, which is `&self` on the machine precisely so that looking does not
+    /// change anything. The memory panel refreshes while the machine runs, and a reader
+    /// that went through the CPU's path would acknowledge interrupts and consume the
+    /// floppy data register just by being open.
+    pub fn peek(&self, addr: u16, len: usize) -> Vec<u8> {
+        self.session.with(move |c| {
+            (0..len)
+                .map(|i| c.machine.hw.peek(addr.wrapping_add(i as u16)))
+                .collect()
+        })
+    }
+
+    pub fn poke(&self, addr: u16, bytes: Vec<u8>) {
+        self.session.with(move |c| {
+            for (i, b) in bytes.iter().enumerate() {
+                c.machine.poke(addr.wrapping_add(i as u16), *b);
+            }
+        });
+    }
+
+    /// One instruction.
+    pub fn step(&self) {
+        self.session.with(|c| {
+            c.machine.step();
+        });
+    }
+
+    pub fn shutdown(self) {
+        self.session.shutdown();
+    }
+}
+
+/// Resolve `.` and `..` textually, without touching the filesystem.
+///
+/// A `..` at the top is dropped rather than escaping: the result then stays inside the
+/// root and the caller's `starts_with` passes, which is why the caller *also* checks the
+/// real path where one exists. Doing it the other way — letting `..` climb and relying on
+/// the check — would be equivalent, but this way a stray `..` in an otherwise fine name
+/// is forgiving rather than fatal.
+fn normalise(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn postcard_encode(snap: &trs80_core::Snapshot) -> Result<Vec<u8>, String> {
+    postcard::to_allocvec(snap).map_err(|e| format!("cannot write a snapshot: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_root(name: &str) -> PathBuf {
+        let mut p = std::env::temp_dir();
+        p.push(format!("trs80-android-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).expect("scratch directory");
+        p
+    }
+
+    fn emu(name: &str) -> Emu {
+        Emu::new(MachineConfig::base_16k(), temp_root(name), Look::default())
+            .expect("a machine starts")
+    }
+
+    /// The sandbox holds: a name that tries to walk out is refused, by this code rather
+    /// than by the operating system.
+    ///
+    /// **The security property of the whole port.** Both platforms hand this object names
+    /// that came from a document picker, and the app's storage is the only place it has
+    /// any business reading. Relying on the sandbox to refuse would mean a permission
+    /// error that says nothing about what went wrong, and on a rooted or jailbroken device
+    /// would mean no refusal at all.
+    #[test]
+    fn a_name_cannot_walk_out_of_the_apps_storage() {
+        let e = emu("sandbox");
+        assert!(e.resolve("game.cas").is_ok(), "an ordinary name is fine");
+        assert!(
+            e.resolve("saves/../game.cas").is_ok(),
+            "and one that walks out and back again still lands inside"
+        );
+
+        for bad in ["../secret.cas", "../../etc/passwd", "/etc/passwd"] {
+            let got = e.resolve(bad);
+            assert!(got.is_err(), "{bad} was allowed: {got:?}");
+            assert!(
+                got.unwrap_err().contains("outside") || bad.starts_with('/'),
+                "{bad} should say why it was refused"
+            );
+        }
+    }
+
+    /// A fresh machine draws a picture, and the same picture twice costs nothing.
+    #[test]
+    fn a_frame_is_built_once_and_reused_until_something_moves() {
+        let mut e = emu("frame");
+        assert_eq!(e.frame().len(), FRAME_BYTES);
+        let first = e.drawn;
+        assert!(
+            first.is_some(),
+            "the first draw should have keyed the cache"
+        );
+        e.frame();
+        assert_eq!(e.drawn, first, "nothing moved, so nothing was rebuilt");
+
+        // A display toggle *must* invalidate it. The desktop window had this wrong: with
+        // the cache keyed on video RAM alone, both toggles were dead at a READY prompt,
+        // which is exactly where someone would be standing when they tried them.
+        e.set_look(Look {
+            green: true,
+            scanlines: false,
+        });
+        e.frame();
+        assert_ne!(e.drawn, first, "the tint did not rebuild the picture");
+    }
+
+    /// A key code that names nothing is refused rather than folded onto a neighbour.
+    #[test]
+    fn an_unknown_key_is_refused() {
+        let e = emu("keys");
+        assert!(e.key(0, true).is_ok(), "@ is a real key");
+        // Rows 3 and 7 are short on the real machine.
+        assert!(e.key(30, true).is_err());
+        assert!(e.key(200, true).is_err());
+    }
+
+    /// Pausing does not lose the speed the machine will come back at.
+    ///
+    /// The slider and the pause button are separate controls, and a pause that dragged
+    /// the slider to zero would make resuming a two-step operation — which on a phone,
+    /// where the slider is small, is a real annoyance.
+    #[test]
+    fn a_pause_keeps_the_speed_it_will_resume_at() {
+        let mut e = emu("speed");
+        e.set_speed(4.0);
+        e.pause();
+        assert!(e.status().paused);
+        e.resume();
+        assert_eq!(e.status().speed, 4.0, "the pause ate the speed");
+
+        // Max is expressed as zero, and is not remembered as a resume speed — resuming
+        // from Max goes back to Max because the session keeps it, and the slider has its
+        // own detent.
+        e.set_speed(0.0);
+        assert_eq!(e.status().speed, 0.0);
+    }
+
+    /// The details blob names the things a panel has to show.
+    ///
+    /// A shape test, not a value test: the app decodes this into a data class, and a
+    /// renamed field is a silently empty panel rather than a compile error.
+    #[test]
+    fn the_details_carry_what_the_panels_read() {
+        let e = emu("details");
+        let json: serde_json::Value =
+            serde_json::from_str(&e.details()).expect("details must be valid JSON");
+        for path in ["machine", "disk", "cassette", "display", "audio"] {
+            assert!(json.get(path).is_some(), "{path} is missing");
+        }
+        assert_eq!(json["machine"]["ram"], "K16");
+        assert_eq!(json["machine"]["ei"], false);
+        assert_eq!(json["disk"]["drives"].as_array().unwrap().len(), 4);
+        assert_eq!(json["cassette"]["decks"].as_array().unwrap().len(), 2);
+        assert_eq!(json["audio"]["on"], false, "sound starts off");
+    }
+
+    /// Sound opens and closes, and the lamp follows it.
+    #[test]
+    fn the_sound_lamp_follows_the_audio_path() {
+        let mut e = emu("audio");
+        // `Sound` is the last lamp; `Idle` is 1 and `Live` is 2.
+        assert_eq!(e.lamps()[6] & 0b11, 1, "sound starts off");
+        e.set_audio(true).unwrap();
+        assert!(e.audio_on());
+        assert_eq!(e.lamps()[6] & 0b11, 2);
+        e.set_audio(false).unwrap();
+        assert_eq!(e.lamps()[6] & 0b11, 1);
+
+        // And with no device open, a pull is silence rather than stale frames.
+        let mut buf = [1.0f32; 16];
+        assert_eq!(e.pull_audio(&mut buf), 0);
+        assert_eq!(buf, [0.0; 16]);
+    }
+}

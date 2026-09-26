@@ -11,10 +11,12 @@
 //! conversion, which is the part a compiler checks.
 
 pub mod audio;
+pub mod emu;
 pub mod frame;
 pub mod keys;
 pub mod lamps;
 
+pub use emu::{Emu, Status};
 pub use frame::Look;
 
 /// Send Rust panics to logcat.

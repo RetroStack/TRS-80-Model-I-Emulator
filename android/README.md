@@ -97,9 +97,21 @@ picture the whole area. That is what it is for.
 ### Testing
 
 ```sh
+./test.sh                      # both of the below, in order
+./test.sh --rust-only          # just the crate, for a quick loop
+```
+
+Or the two halves by hand:
+
+```sh
 cd rust && cargo test          # the emulator bridge: sandbox, frame, lamps, keyboard, audio
 ./gradlew test                 # the JNI contract, on the JVM — no device needed
 ```
+
+`test.sh` exists because nothing outside this folder runs either of them. The repository's
+workflow tests the root workspace, and `rust/Cargo.toml` declares its own empty
+`[workspace]` on purpose so that this folder stays self-contained — which also means no CI
+job has ever compiled a line of it. Running `./test.sh` is what makes these tests real.
 
 Both run without a device. `cargo test` covers everything that decides what the app
 *does*, because that is all in Rust; `./gradlew test` checks the boundary between the two

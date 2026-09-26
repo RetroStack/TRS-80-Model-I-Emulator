@@ -68,9 +68,23 @@ looks in the obvious places first and says so plainly when it cannot find it.
 ### Testing
 
 ```sh
+./test.sh                      # both of the below, picking whichever simulator you have
+./test.sh --rust-only          # just the crate, for a quick loop
+```
+
+Or the two halves by hand:
+
+```sh
 cd rust && cargo test                                   # the emulator bridge
 xcodebuild -scheme TRS80 -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M4)' test
 ```
+
+`test.sh` exists because nothing outside this folder runs either of them. The repository's
+workflow tests the root workspace, and `rust/Cargo.toml` declares its own empty
+`[workspace]` on purpose so that this folder stays self-contained — which also means no CI
+job has ever compiled a line of it. Running `./test.sh` is what makes these tests real. It
+picks whatever iPhone simulator the machine actually has, rather than naming one that a
+later Xcode may not ship.
 
 `cargo test` needs no simulator and covers everything that decides what the app *does*,
 because that is all in Rust: the sandbox rule, the frame cache, the lamp logic, the

@@ -219,6 +219,39 @@ struct MachineArgs {
     /// `LPRINT` hangs, exactly as on a real machine with nothing plugged in.
     #[arg(long)]
     printer: bool,
+    /// Read saved settings from this file instead of looking for ./trs80.toml.
+    ///
+    /// Naming a file is an explicit act, so this works for every subcommand — including
+    /// the ones that never go looking on their own.
+    #[arg(long = "config", value_name = "FILE")]
+    config_file: Option<PathBuf>,
+    /// Ignore any saved settings, including ./trs80.toml.
+    #[arg(long)]
+    no_config: bool,
+    /// The settings this run resolved, filled in by `main` before dispatch.
+    ///
+    /// `#[arg(skip)]` keeps it out of the parser and out of `--help`; it is on
+    /// `MachineArgs` rather than threaded separately so every accessor below can reach
+    /// it without changing five subcommand signatures.
+    #[arg(skip)]
+    settings: Option<trs80_host::Settings>,
+    /// Where those settings came from, absolute, for the window to write back to.
+    #[arg(skip)]
+    settings_path: Option<PathBuf>,
+}
+
+/// Which commands look for `./trs80.toml` without being told to.
+///
+/// The window, and `run`. Not `mcp`, `serve` or `tool`: those are pointed at a working
+/// directory by a model or a script, and a settings file sitting in a repository someone
+/// cloned would then get to choose that session's media folder — the same widening
+/// `agent_media_library` refuses `./media` for, by a more powerful route. They still take
+/// `--config`, which is someone saying so out loud.
+fn discovers_settings(command: &Option<Command>) -> bool {
+    matches!(
+        command,
+        None | Some(Command::Gui(_)) | Some(Command::Run(_))
+    )
 }
 
 /// Turn a value the user typed into one of a fixed set, naming the set when it is not.
@@ -258,6 +291,63 @@ impl MachineArgs {
             None => agent,
         })
     }
+    /// Resolve the saved settings this run should sit on top of.
+    ///
+    /// `--no-config` wins over everything. A file named with `--config` that will not
+    /// parse is a hard error, because the user asked for it by name; a file merely *found*
+    /// is reported and skipped, since it was written by the emulator itself and refusing
+    /// to start over it would strand someone with no idea the file exists.
+    fn load_settings(&mut self, discover: bool) -> Result<()> {
+        if self.no_config {
+            return Ok(());
+        }
+        if let Some(path) = self.config_file.clone() {
+            let found = trs80_host::Settings::read(&path)
+                .with_context(|| format!("reading settings from {}", path.display()))?;
+            self.settings = Some(Self::without_missing_media(found));
+            self.settings_path = Some(path);
+            return Ok(());
+        }
+        if !discover {
+            return Ok(());
+        }
+        match trs80_host::Settings::discover() {
+            Ok(Some((path, found))) => {
+                self.settings = Some(Self::without_missing_media(found));
+                self.settings_path = Some(path);
+            }
+            Ok(None) => {}
+            Err(e) => eprintln!("trs80: ignoring the saved settings: {e}"),
+        }
+        Ok(())
+    }
+
+    /// Drop anything the settings remember loading that is no longer there, once.
+    ///
+    /// A flag naming a missing file is fatal in `session()`, and should be — the user
+    /// typed it. A path in the settings was written down by the emulator itself, possibly
+    /// weeks ago, and letting it stop the window opening would strand someone in front of
+    /// an error about a file they never named, from a file they may not know exists.
+    ///
+    /// Filtered here rather than in the accessors because several of them ask, and the
+    /// warning should be read once rather than once per caller.
+    fn without_missing_media(mut found: trs80_host::Settings) -> trs80_host::Settings {
+        let (kept, dropped) = found.loaded.present();
+        for path in dropped {
+            eprintln!(
+                "trs80: {} is no longer there, so it was not loaded",
+                path.display()
+            );
+        }
+        found.loaded = kept;
+        found
+    }
+
+    /// The saved settings, if this run has any.
+    fn saved(&self) -> Option<&trs80_host::Settings> {
+        self.settings.as_ref()
+    }
+
     /// The machine to start layering flags onto.
     ///
     /// `--preset` when it was given, and otherwise the built-in default. Pulled out of
@@ -265,7 +355,13 @@ impl MachineArgs {
     /// `default_value` gone, `None` is what a bare command line looks like.
     fn base(&self) -> Result<MachineConfig> {
         let Some(name) = &self.preset else {
-            return Ok(MachineConfig::base_16k());
+            // Nothing named: the machine that was saved, or the built-in default. The
+            // saved one is stored whole rather than as a preset name, because the setup
+            // window can build machines no preset describes.
+            return Ok(match self.saved() {
+                Some(c) => (&c.machine).into(),
+                None => MachineConfig::base_16k(),
+            });
         };
         MachineConfig::preset(name).with_context(|| {
             // A name that was documented and is now gone needs to say so. Listing the
@@ -286,7 +382,14 @@ impl MachineArgs {
 
     fn config(&self) -> Result<MachineConfig> {
         let mut cfg = self.base()?;
-        cfg.video.chargen = self.chargen()?;
+        // Only when something actually said so. This used to be an unconditional
+        // assignment from a `chargen()` that answered `GeneratorA` for a silent command
+        // line — which equals every preset's default, so it was invisible with flags
+        // alone, and enough to destroy a saved `Switchable` once a settings file is the
+        // base.
+        if let Some(j) = self.chargen_override()? {
+            cfg.video.chargen = j;
+        }
         if let Some(r) = &self.ram {
             cfg.ram = pick(
                 "RAM size",
@@ -386,12 +489,40 @@ impl MachineArgs {
                 })
         };
 
-        let charset = match (&self.charset, &self.charset_set) {
+        // A flag first, then whatever was saved. Each pair is resolved together so a
+        // saved file path is not half-overridden by a flag naming a built-in set.
+        let saved = self.saved().map(|c| &c.roms);
+        let charset_file = self
+            .charset
+            .clone()
+            .or_else(|| saved.and_then(|r| r.charset.clone()));
+        let charset_named = self
+            .charset_set
+            .clone()
+            .or_else(|| saved.and_then(|r| r.charset_set.clone()));
+        let rom_pair = self
+            .rom
+            .clone()
+            .or_else(|| saved.and_then(|r| r.system.as_ref().map(|p| p.to_vec())));
+        let rom_image = self
+            .rom_image
+            .clone()
+            .or_else(|| saved.and_then(|r| r.system_image.clone()));
+        let charset_b_file = self
+            .charset_b
+            .clone()
+            .or_else(|| saved.and_then(|r| r.charset_b.clone()));
+        let charset_b_named = self
+            .charset_b_set
+            .clone()
+            .or_else(|| saved.and_then(|r| r.charset_b_set.clone()));
+
+        let charset = match (&charset_file, &charset_named) {
             (Some(p), _) => read(p)?,
             (None, Some(s)) => named(s)?,
             (None, None) => Roms::embedded().charset,
         };
-        let mut roms = match (&self.rom, &self.rom_image) {
+        let mut roms = match (&rom_pair, &rom_image) {
             (Some(paths), _) => {
                 let a = read(&paths[0])?;
                 let b = read(&paths[1])?;
@@ -404,7 +535,7 @@ impl MachineArgs {
                 charset_alt: None,
             },
         };
-        match (&self.charset_b, &self.charset_b_set) {
+        match (&charset_b_file, &charset_b_named) {
             (Some(p), _) => roms = roms.with_alt_charset(&read(p)?),
             (None, Some(s)) => roms = roms.with_alt_charset(&named(s)?),
             (None, None) => {}
@@ -415,7 +546,8 @@ impl MachineArgs {
     /// The JP4/JP5 position. A second generator with nothing said about the jumper is
     /// taken to mean the CPU should be able to reach it, which is the only setting that
     /// makes fitting one interesting.
-    fn chargen(&self) -> Result<CharGenJumper> {
+    /// The jumper position a flag asked for, or `None` if none did.
+    fn chargen_override(&self) -> Result<Option<CharGenJumper>> {
         match self.chargen.as_deref() {
             Some(s) => pick(
                 "character generator",
@@ -423,19 +555,21 @@ impl MachineArgs {
                 &CharGenJumper::ALL,
                 CharGenJumper::parse,
                 CharGenJumper::name,
-            ),
+            )
+            .map(Some),
             None if self.charset_b.is_some() || self.charset_b_set.is_some() => {
-                Ok(CharGenJumper::Switchable)
+                Ok(Some(CharGenJumper::Switchable))
             }
-            None => Ok(CharGenJumper::GeneratorA),
+            None => Ok(None),
         }
     }
 
     /// The catalogue search path this command line implies.
     fn dos_library(&self) -> trs80_host::DosLibrary {
         let lib = trs80_host::DosLibrary::from_env();
-        match &self.disk_dir {
-            Some(d) => lib.with_dir(d.clone()),
+        let saved = self.saved().and_then(|c| c.folders.disk_dir.clone());
+        match self.disk_dir.clone().or(saved) {
+            Some(d) => lib.with_dir(d),
             None => lib,
         }
     }
@@ -449,8 +583,10 @@ impl MachineArgs {
     #[cfg(feature = "gui")]
     fn media_library(&self) -> trs80_host::MediaLibrary {
         let lib = trs80_host::MediaLibrary::from_env();
-        match &self.media_dir {
-            Some(d) => lib.with_dir(d.clone()),
+        // The saved folder reaches this one and deliberately not `agent_media_library`.
+        let saved = self.saved().and_then(|c| c.folders.media_dir.clone());
+        match self.media_dir.clone().or(saved) {
+            Some(d) => lib.with_dir(d),
             None => lib,
         }
     }
@@ -460,6 +596,11 @@ impl MachineArgs {
     /// Only what was named explicitly — the flag or the environment variable, never the
     /// implicit `./media`. A stray directory in someone's working directory must not
     /// silently become something a model can read files out of.
+    ///
+    /// For the same reason this does **not** consult the saved settings, even though
+    /// `media_library` does: `./trs80.toml` is a file in that same unvetted working
+    /// directory, so honouring its `media_dir` here would be the identical hole with an
+    /// extra step. `a_saved_media_folder_never_reaches_an_agent` is the guard.
     fn agent_media_library(&self) -> Option<trs80_host::MediaLibrary> {
         match &self.media_dir {
             Some(d) => Some(
@@ -498,16 +639,30 @@ impl MachineArgs {
     /// booting BASIC. A parallel field would have been invisible to all four, and the
     /// machine would have come up at a BASIC prompt holding a DOS it never read.
     fn disks(&self) -> Result<[Option<PathBuf>; 4]> {
+        let saved = self.saved_media();
         let drive0 = match self.dos()? {
+            // `--dos` names drive 0 and wins over anything remembered there. The clash
+            // check in `dos()` stays keyed on `--disk0` the flag, so a disk the emulator
+            // wrote down for itself never produces an error about a flag nobody typed.
             Some((_, path)) => Some(path),
-            None => self.disk0.clone(),
+            None => self.disk0.clone().or_else(|| saved.disk0.clone()),
         };
         Ok([
             drive0,
-            self.disk1.clone(),
-            self.disk2.clone(),
-            self.disk3.clone(),
+            self.disk1.clone().or_else(|| saved.disk1.clone()),
+            self.disk2.clone().or_else(|| saved.disk2.clone()),
+            self.disk3.clone().or_else(|| saved.disk3.clone()),
         ])
+    }
+
+    /// The tape to put in deck 0.
+    fn tape(&self) -> Option<PathBuf> {
+        self.tape.clone().or_else(|| self.saved_media().tape0)
+    }
+
+    /// What the settings remembered being loaded. Already filtered by `load_settings`.
+    fn saved_media(&self) -> trs80_host::settings::Loaded {
+        self.saved().map(|c| c.loaded.clone()).unwrap_or_default()
     }
 
     fn doubler(&self) -> Result<Doubler> {
@@ -519,21 +674,25 @@ impl MachineArgs {
 
     /// The speed to start at. Authentic unless something said otherwise.
     fn speed(&self) -> Result<Speed> {
-        let Some(want) = &self.speed else {
+        let saved = self.saved().and_then(|c| c.speed.clone());
+        let Some(want) = self.speed.clone().or(saved) else {
             return Ok(Speed::AUTHENTIC);
         };
+        let want = &want;
         Speed::parse(want)
             .with_context(|| format!("unknown speed {want:?}; use {}", Speed::ACCEPTS))
     }
 
     /// Whether the cassette port goes to the speakers.
     fn audio_on(&self) -> bool {
-        self.audio.unwrap_or(false)
+        self.audio
+            .unwrap_or_else(|| self.saved().is_some_and(|c| c.sound.audio))
     }
 
     /// Whether mounted disks are written back when the session ends.
     fn saves_disks(&self) -> bool {
-        self.save_disks.unwrap_or(false)
+        self.save_disks
+            .unwrap_or_else(|| self.saved().is_some_and(|c| c.save_disks_on_exit))
     }
 
     fn session(&self) -> Result<Session> {
@@ -558,7 +717,7 @@ impl MachineArgs {
         for path in disks.iter().flatten() {
             readable(path)?;
         }
-        if let Some(path) = &self.tape {
+        if let Some(path) = &self.tape() {
             readable(path)?;
         }
 
@@ -588,8 +747,7 @@ impl MachineArgs {
             #[cfg(not(feature = "audio"))]
             eprintln!("trs80: built without audio support; continuing silently");
         }
-        if let Some(path) = &self.tape {
-            let path = path.clone();
+        if let Some(path) = self.tape() {
             session.with(move |ctx| {
                 let m = &mut ctx.machine;
                 ctx.tape.insert(m, 0, &path)
@@ -933,16 +1091,39 @@ struct ToolArgs {
 }
 
 fn main() -> Result<()> {
-    match Cli::parse().command {
+    let command = Cli::parse().command;
+    // Resolved once, here, so every machine-bearing subcommand gets the same answer and
+    // the "does this one go looking?" rule lives in one place.
+    let discover = discovers_settings(&command);
+    match command {
         // A bare `trs80` opens the window. The common case is a person, and the agent's
         // command is one word away — `gui()` already refuses on a build without the
         // feature, so no second path is needed for the headless build.
-        None => gui(GuiArgs::default()),
-        Some(Command::Run(a)) => run(a),
-        Some(Command::Gui(a)) => gui(a),
-        Some(Command::Mcp(a)) => mcp(a),
-        Some(Command::Tool(a)) => tool(a),
-        Some(Command::Serve(a)) => serve(a),
+        None => {
+            let mut a = GuiArgs::default();
+            a.machine.load_settings(discover)?;
+            gui(a)
+        }
+        Some(Command::Run(mut a)) => {
+            a.machine.load_settings(discover)?;
+            run(a)
+        }
+        Some(Command::Gui(mut a)) => {
+            a.machine.load_settings(discover)?;
+            gui(a)
+        }
+        Some(Command::Mcp(mut a)) => {
+            a.machine.load_settings(discover)?;
+            mcp(a)
+        }
+        Some(Command::Tool(mut a)) => {
+            a.machine.load_settings(discover)?;
+            tool(a)
+        }
+        Some(Command::Serve(mut a)) => {
+            a.machine.load_settings(discover)?;
+            serve(a)
+        }
         Some(Command::Asm(a)) => asm::asm(a),
         Some(Command::Basic(a)) => basic::basic(a),
         Some(Command::Tape(a)) => tape::tape(a),
@@ -1800,6 +1981,172 @@ mod tests {
         assert!(parsed.machine.speed.is_none());
         assert!(parsed.machine.audio.is_none());
         assert!(parsed.machine.save_disks.is_none());
+    }
+
+    /// Settings with a machine in them, for the merge tests.
+    fn saved_ei48() -> trs80_host::Settings {
+        let mut core = MachineConfig::ei_48k();
+        core.video.chargen = CharGenJumper::Switchable;
+        core.ram_fill = trs80_core::config::RamFill::Pattern(0xE5);
+        trs80_host::Settings {
+            machine: (&core).into(),
+            ..Default::default()
+        }
+    }
+
+    /// A flag beats the file, and without one the file is what you get.
+    #[test]
+    fn a_flag_beats_the_saved_settings() {
+        let with_file = MachineArgs {
+            settings: Some(saved_ei48()),
+            ..Default::default()
+        };
+        assert!(
+            with_file.config().unwrap().ei.is_some(),
+            "nothing was typed, so the saved machine should be the base"
+        );
+
+        let overridden = MachineArgs {
+            preset: Some("base-16k".into()),
+            settings: Some(saved_ei48()),
+            ..Default::default()
+        };
+        assert!(
+            overridden.config().unwrap().ei.is_none(),
+            "--preset names the machine and must win"
+        );
+    }
+
+    /// A flag changes what it names and leaves the rest of the saved machine alone.
+    ///
+    /// The regression for `cfg.video.chargen`, which was assigned unconditionally from a
+    /// `chargen()` that answers `GeneratorA` when nothing was said. Invisible while flags
+    /// were the only source, and enough to silently undo a saved jumper once they are not.
+    #[test]
+    fn a_saved_machine_survives_a_flag_that_does_not_name_it() {
+        let args = MachineArgs {
+            ram: Some("32k".into()),
+            settings: Some(saved_ei48()),
+            ..Default::default()
+        };
+        let cfg = args.config().unwrap();
+        assert_eq!(cfg.ram, trs80_core::RamSize::K32, "--ram was typed");
+        assert_eq!(
+            cfg.video.chargen,
+            CharGenJumper::Switchable,
+            "the saved jumper was not named by any flag and must survive"
+        );
+        assert_eq!(cfg.ram_fill, trs80_core::config::RamFill::Pattern(0xE5));
+    }
+
+    /// The saved speed, audio and write-back are defaults, not overrides.
+    #[test]
+    fn the_saved_scalars_fall_through_and_can_be_overridden() {
+        let saved = trs80_host::Settings {
+            speed: Some("4x".into()),
+            sound: trs80_host::settings::Sound { audio: true },
+            save_disks_on_exit: true,
+            ..Default::default()
+        };
+        let from_file = MachineArgs {
+            settings: Some(saved.clone()),
+            ..Default::default()
+        };
+        assert_eq!(from_file.speed().unwrap(), Speed::Ratio(4.0));
+        assert!(from_file.audio_on());
+        assert!(from_file.saves_disks());
+
+        let typed = MachineArgs {
+            speed: Some("max".into()),
+            audio: Some(false),
+            save_disks: Some(false),
+            settings: Some(saved),
+            ..Default::default()
+        };
+        assert_eq!(typed.speed().unwrap(), Speed::Unthrottled);
+        assert!(!typed.audio_on(), "--audio false must settle it");
+        assert!(!typed.saves_disks(), "--save-disks false must settle it");
+    }
+
+    /// A media folder in a settings file never reaches an agent.
+    ///
+    /// The window's picker may take it: a person choosing a file in a window they
+    /// launched is not the thing the sandbox guards. `trs80 mcp` is, and `./trs80.toml`
+    /// lives in the same unvetted working directory that `agent_media_library` already
+    /// refuses to read `./media` out of.
+    #[test]
+    fn a_saved_media_folder_never_reaches_an_agent() {
+        let args = MachineArgs {
+            settings: Some(trs80_host::Settings {
+                folders: trs80_host::settings::Folders {
+                    media_dir: Some(PathBuf::from("/tmp/somebody-elses-folder")),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let reachable = args
+            .agent_media_library()
+            .map(|l| l.dirs().to_vec())
+            .unwrap_or_default();
+        assert!(
+            !reachable
+                .iter()
+                .any(|d| d.ends_with("somebody-elses-folder")),
+            "a settings file must not widen what a model can read: {reachable:?}"
+        );
+    }
+
+    /// Only the window and `run` go looking for a settings file by themselves.
+    #[test]
+    fn only_the_window_and_run_look_for_settings_by_themselves() {
+        let run = Cli::try_parse_from(["trs80", "run"]).unwrap().command;
+        let gui = Cli::try_parse_from(["trs80", "gui"]).unwrap().command;
+        let mcp = Cli::try_parse_from(["trs80", "mcp"]).unwrap().command;
+        let serve = Cli::try_parse_from(["trs80", "serve"]).unwrap().command;
+        let tool = Cli::try_parse_from(["trs80", "tool", "{}"])
+            .unwrap()
+            .command;
+        assert!(discovers_settings(&None), "a bare trs80 opens the window");
+        assert!(discovers_settings(&gui));
+        assert!(discovers_settings(&run));
+        assert!(!discovers_settings(&mcp), "an agent surface must not");
+        assert!(!discovers_settings(&serve));
+        assert!(!discovers_settings(&tool));
+    }
+
+    /// `--no-config` wins, and a named file is read even where discovery is off.
+    #[test]
+    fn a_named_settings_file_is_read_even_where_discovery_is_off() {
+        let mut path = std::env::temp_dir();
+        path.push(format!("trs80-named-{}.toml", std::process::id()));
+        std::fs::write(&path, "speed = \"max\"\n").unwrap();
+
+        let mut named = MachineArgs {
+            config_file: Some(path.clone()),
+            ..Default::default()
+        };
+        named.load_settings(false).unwrap();
+        assert_eq!(named.speed().unwrap(), Speed::Unthrottled);
+
+        let mut refused = MachineArgs {
+            config_file: Some(path.clone()),
+            no_config: true,
+            ..Default::default()
+        };
+        refused.load_settings(true).unwrap();
+        assert!(refused.saved().is_none(), "--no-config wins over --config");
+
+        let mut missing = MachineArgs {
+            config_file: Some(PathBuf::from("/nowhere/at/all.toml")),
+            ..Default::default()
+        };
+        assert!(
+            missing.load_settings(false).is_err(),
+            "a file named by hand that is not there is an error, not a shrug"
+        );
+        let _ = std::fs::remove_file(&path);
     }
 
     /// `--audio` and `--save-disks` can be settled either way.

@@ -52,6 +52,20 @@ BUSY2   LD   A,(37ECH)
         RET
 ";
 
+/// A settings file in whatever directory the test runner happens to sit in must not
+/// decide the answer — the same reason the media tests clear `TRS80_MEDIA_DIR` rather
+/// than merely leaving it unset. Only the five machine-bearing subcommands take the flag.
+fn hermetic(args: &[&str]) -> Vec<String> {
+    let mut out: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+    if matches!(
+        args.first().copied(),
+        Some("run" | "gui" | "mcp" | "serve" | "tool")
+    ) {
+        out.push("--no-config".into());
+    }
+    out
+}
+
 fn binary() -> PathBuf {
     // The integration test binary lives in target/<profile>/deps.
     let mut p = std::env::current_exe().expect("test binary path");
@@ -86,7 +100,7 @@ impl Drop for Scratch {
 
 fn run(args: &[&str]) -> (String, bool) {
     let out = Command::new(binary())
-        .args(args)
+        .args(hermetic(args))
         .output()
         .expect("the trs80 binary runs");
     (

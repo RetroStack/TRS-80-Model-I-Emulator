@@ -247,8 +247,6 @@ pub struct App {
     /// The last crawl. `None` until something asks, and never recomputed in a paint —
     /// `update` repaints every 16 ms and a crawl is a syscall per candidate.
     pub(crate) media_scan: Option<trs80_host::Scan>,
-    /// Which row the status bar's dropdown has selected.
-    pub(crate) media_pick: usize,
     pub(crate) show_media: bool,
     /// The settings this window started from.
     ///
@@ -398,7 +396,6 @@ impl App {
             media_dir,
             media_filter: String::new(),
             media_scan: None,
-            media_pick: 0,
             show_media: false,
             started,
             save_to,
@@ -2141,13 +2138,14 @@ impl eframe::App for App {
             .show(ctx, |ui| self.toolbar_ui(ui, &view));
 
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
-            // Wrapped, not a single row. The bar has always been wider than the window
-            // it defaults to, and a plain `horizontal` clips whatever runs past the
-            // right edge — silently, with no scrollbar and no hint that anything is
-            // there. Which end fell off was pure luck of ordering: promoting the two
-            // time readouts to the speed group pushed Reset and Power over the edge,
-            // and a button you cannot reach is worse than a reading you cannot see.
-            // Wrapping puts the overflow on a second row instead of into the void.
+            // Everything here is read, not pressed — apart from the lamps, which open
+            // the settings tab for the peripheral they belong to. The controls that used
+            // to be interleaved with these readouts are on the toolbar now.
+            //
+            // Still wrapped. It is much shorter than it was, but the status message at
+            // the end has no length limit, and a plain `horizontal` clips whatever runs
+            // past the right edge — silently, with no scrollbar and no hint that
+            // anything is there.
             ui.horizontal_wrapped(|ui| {
                 // What a drop would do, while the file is still over the window.
                 let hovering: Vec<String> = ctx.input(|i| {
@@ -2170,150 +2168,29 @@ impl eframe::App for App {
                 // to an icon nobody could place. An indicator that is always lit is not
                 // an indicator.
                 if typing_into_widget {
-                    ui.colored_label(WARN, "⌨ goes to the panel")
+                    // The keyboard glyph this used to open with was `⌨`, which lives
+                    // only in `emoji-icon-font` — the font this crate has a report of not
+                    // rendering at all on the machine it was written for. The sentence
+                    // never needed it.
+                    ui.colored_label(WARN, "keys go to the panel")
                         .on_hover_text("a field has keyboard focus, so the machine is not seeing these keys; click the screen to type into the machine again");
                     ui.separator();
                 }
-                // Always visible, because the hotkeys that toggle these are documented
-                // *inside* the settings panel — so closing it took the only instructions
-                // for reopening it with it. F9 and F10 still work as accelerators.
-                let pending = self.model.changes().len();
-                if ui
-                    .selectable_label(self.show_setup, "Setup")
-                    .on_hover_text("F10 — the machine itself, its storage, its ROMs and how it is drawn")
-                    .clicked()
-                {
-                    self.show_setup = !self.show_setup;
-                }
-                if pending > 0 {
-                    // `•`, not `●`. The filled circle lives only in Hack, egui's
-                    // *monospace* family, and this is a proportional label — so what
-                    // shipped here was `◻`, epaint's replacement box, in warning orange.
-                    // It was reported as "this red square", which is exactly what it
-                    // looked like.
-                    ui.colored_label(WARN, format!("• {pending}"))
-                        .on_hover_text("changes waiting for a restart");
-                }
-                if ui
-                    .selectable_label(self.show_debugger, "Debugger")
-                    .on_hover_text("F9")
-                    .clicked()
-                {
-                    self.show_debugger = !self.show_debugger;
-                }
-                ui.separator();
-                // Beside Reset and Power rather than in a tab, for the same reason those
-                // are: it acts on the machine you are looking at, and a tab would make it
-                // unreachable while the settings window is closed.
-                self.media_bar(ui);
-                // The way out of full screen, and it has to live here. The Display tab's
-                // button is in the settings window, and macOS puts a full-screen window
-                // on a Space of its own — so the settings window is on a different Space
-                // and cannot be reached from inside the one you are trying to leave. The
-                // status bar is inside the window that goes full screen, so it goes with
-                // it. A hotkey would not have helped: `App::hotkeys` runs with the root
-                // viewport current, so a key pressed in the settings window never
-                // reaches it, and on macOS F11 is already Show Desktop.
-                let full = is_fullscreen(ctx);
-                if ui
-                    .selectable_label(full, "⛶")
-                    .on_hover_text(if full {
-                        "leave full screen — Esc will not, because Esc is BREAK on this machine"
-                    } else {
-                        "fill the screen"
-                    })
-                    .clicked()
-                {
-                    set_fullscreen(ctx, !full);
-                }
-                ui.separator();
-                // Speed, pause and reset stay in the main window rather than moving into
-                // a tab: they act on the machine as it is, you read them against the
-                // screen, and Pause and Power cycle have no hotkey — F5 is a warm reset —
-                // so a tab would have made them unreachable while it was closed.
-                let mut ratio = match view.speed {
-                    Speed::Ratio(r) => r,
-                    _ => 1.0,
-                };
-                if ui
-                    .add(
-                        egui::Slider::new(&mut ratio, 0.1..=20.0)
-                            .logarithmic(true)
-                            .show_value(false)
-                            .text("speed"),
-                    )
-                    .on_hover_text("F1 quarter · F2 authentic · F3 four times · F4 unthrottled")
-                    .changed()
-                {
-                    self.session.set_speed(Speed::Ratio(ratio));
-                }
-                // The slider is `show_value(false)`, so this *is* its value display —
-                // and it also covers the two states a slider cannot show, `max` and
-                // `paused`. It used to sit four separators away among the measurements,
-                // which meant reading what the speed was set to and changing it happened
-                // at opposite ends of the bar.
+                // What the speed setting on the toolbar actually produces: the rate the
+                // machine is managing, and the clock that rate drives. The setting is up
+                // there and the measurement is down here, which is the right way round —
+                // one is a control and the other is a reading — and the toolbar's
+                // readout names the toolbar's setting so the pair can still be compared.
                 //
-                // Padded to a fixed width in a monospace font: the label changes width as
-                // it goes 1x (authentic) → 5.8x → max, and an unpadded one would shove
-                // the two buttons after it sideways while the slider is being dragged.
-                ui.monospace(format!("{:<14}", view.speed.label()))
-                    .on_hover_text("what the speed is set to — the MHz further along is what it is actually managing");
-                // The readout's widest value is "1x (authentic)", which is exactly the
-                // padding, so at its widest it would touch the button after it and the
-                // two would read as one control.
-                ui.add_space(8.0);
-                if ui.small_button("1x").clicked() {
-                    self.session.set_speed(Speed::AUTHENTIC);
-                }
-                if ui.small_button("Max").clicked() {
-                    self.session.set_speed(Speed::Unthrottled);
-                }
-                // What the setting beside them actually produces: the rate the machine
-                // is managing, and the clock that rate drives. They were at the far end
-                // of the bar among the machine's state, so checking whether 5x was
-                // really being reached meant reading one end against the other.
-                //
-                // Both are padded for the same reason the setting is, and more urgently:
-                // the emulated clock reprints ten times a second and grows a column at
-                // every power of ten, so unpadded it shoved everything to its right a
-                // few pixels sideways, continuously, for as long as the window was open.
-                // The number is right-aligned so the decimal point holds still and only
-                // the space in front of it shrinks.
-                ui.separator();
+                // Both are padded: the emulated clock reprints ten times a second and
+                // grows a column at every power of ten, so unpadded it shoved everything
+                // to its right a few pixels sideways, continuously, for as long as the
+                // window was open. The number is right-aligned so the decimal point
+                // holds still and only the space in front of it shrinks.
                 ui.monospace(format!("{:>5.2} MHz", view.measured_mhz))
-                    .on_hover_text("what the machine is really managing, against the setting beside it");
+                    .on_hover_text("what the machine is really managing, against the speed set on the toolbar");
                 ui.monospace(format!("{:>7.1}s emulated", view.millis / 1000.0))
-                    .on_hover_text("time as the machine experiences it, which runs at the speed on the left rather than at the clock on the wall");
-                // Three groups, not one run of six. Speed changes how fast the machine
-                // you have runs; Pause stops it; Reset and Power throw away what is in
-                // it. Pause sat directly against Reset, which is a bad place for the
-                // boundary between "carry on in a moment" and "lose everything".
-                ui.separator();
-                if ui
-                    .small_button(if view.paused { "Resume" } else { "Pause" })
-                    .clicked()
-                {
-                    if view.paused {
-                        self.session.resume();
-                    } else {
-                        self.session.pause();
-                    }
-                }
-                ui.separator();
-                if ui
-                    .small_button("Reset")
-                    .on_hover_text("F5 — the RESET button, a warm start")
-                    .clicked()
-                {
-                    self.session.reset(false);
-                }
-                if ui
-                    .small_button("Power")
-                    .on_hover_text("a power cycle, which is not the same as the RESET button")
-                    .clicked()
-                {
-                    self.session.reset(true);
-                }
+                    .on_hover_text("time as the machine experiences it, which runs at the speed set on the toolbar rather than at the clock on the wall");
                 ui.separator();
                 ui.monospace(format!("PC {:04X}", view.pc));
                 // Without this a halted machine is indistinguishable from a running
@@ -2495,14 +2372,17 @@ mod tests {
         app.session.shutdown();
     }
 
-    /// Picking a row in the dropdown loads it, with no second click.
+    /// A listed file that cannot be loaded is refused, and the one beside it loads.
     ///
-    /// The whole point of the control: a game should cost one click from the machine you
-    /// are looking at. The `.bin` in the folder is the other half — it is listed and
-    /// refused, because it carries no load address, so selecting it must put nothing in
-    /// the machine rather than failing loudly.
+    /// This used to drive `select_media`, the dropdown's pick-is-the-load rule, which
+    /// went with the dropdown. The rule that survived it is the media window's: every row
+    /// asks `Media::why_not` first, and a file that answers gets a disabled button
+    /// carrying the reason instead of a load that fails afterwards. A `.bin` is the case
+    /// worth pinning — it is deliberately *listed* rather than hidden, because a file you
+    /// can see and cannot use is less confusing than one that vanished, but it carries no
+    /// load address and must never reach the machine.
     #[test]
-    fn picking_a_row_in_the_dropdown_loads_it() {
+    fn a_listed_file_that_cannot_be_loaded_is_refused() {
         let dir = Scratch::new("pick");
         dir.tape("game.cas");
         std::fs::write(dir.0.join("raw.bin"), vec![0u8; 32]).unwrap();
@@ -2528,28 +2408,35 @@ mod tests {
             .iter()
             .map(|i| (i.label.clone(), i.media.clone()))
             .collect();
-        let tape = rows
-            .iter()
-            .position(|(l, _)| l.ends_with("game.cas"))
-            .expect("the tape should be in the scan");
-        let raw = rows
-            .iter()
-            .position(|(l, _)| l.ends_with("raw.bin"))
-            .expect("the .bin should be listed, not hidden");
+        let find = |name: &str| {
+            rows.iter()
+                .find(|(l, _)| l.ends_with(name))
+                .unwrap_or_else(|| panic!("{name} should be in the scan"))
+        };
 
-        app.select_media(tape);
+        // The gate the window's rows are drawn from.
+        let (raw_label, raw) = find("raw.bin");
+        assert!(
+            raw.why_not().is_some(),
+            "a .bin carries no load address and should be refused with a reason"
+        );
+        let (tape_label, tape) = find("game.cas");
+        assert!(tape.why_not().is_none(), "a .cas is loadable");
+
+        // And the button behind that gate does load it.
+        app.accept_file(std::path::PathBuf::from(tape_label), false);
         assert_eq!(
             app.session.with(|c| c.tape.decks[0].label.clone()),
             "game.cas",
-            "picking a tape should have loaded it"
+            "the tape should be in the deck"
         );
 
-        // A `.bin` is listed and refused: selecting it changes nothing.
-        app.select_media(raw);
+        // The refused one leaves the deck alone even if it is pressed anyway.
+        app.accept_file(std::path::PathBuf::from(raw_label), false);
         assert_eq!(
             app.session.with(|c| c.tape.decks[0].label.clone()),
             "game.cas",
-            "a .bin has no load address and must not disturb the deck"
+            "a .bin must not disturb the deck"
         );
         app.session.shutdown();
     }

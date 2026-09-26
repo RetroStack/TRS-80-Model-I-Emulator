@@ -784,7 +784,7 @@ impl App {
                 "Full screen"
             })
             .on_hover_text(
-                "the ⛶ button on the status bar does this too, and is the one to use: \
+                "the Full button on the toolbar does this too, and is the one to use: \
                  macOS puts a full-screen window on a Space of its own, so this window \
                  is on a different Space and out of reach from inside it. Esc will not \
                  leave it either — Esc is BREAK on this machine.",

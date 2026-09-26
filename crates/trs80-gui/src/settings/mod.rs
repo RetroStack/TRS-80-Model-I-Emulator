@@ -7,8 +7,9 @@
 //! and a plan for what a rebuild costs ([`restart`]).
 //!
 //! What the machine *is* lives in that window, because changing any of it means building
-//! a new machine. What the machine is *doing* — speed, pause, reset — stayed in the main
-//! window's status bar, where it can be read against the screen.
+//! a new machine. What the machine is *doing* — speed, pause, reset — is on the main
+//! window's toolbar, where it can be read against the screen; the status bar underneath
+//! is a readout.
 //!
 //! # Which tab a setting belongs on
 //!

@@ -1,9 +1,13 @@
 //! The media library: a folder of tapes, disks and programs, and one click to load one.
 //!
-//! Two controls that are really one. In the status bar, beside Reset and Power, a
-//! dropdown and a button that does the right thing with whatever is selected — that is
-//! the whole feature for someone who wants to play a game. Behind `More…` a window with
-//! the folder, a filter and a row per file, for someone with more than a screenful.
+//! One window, opened by the Media button on the toolbar or by F8: the folder, a filter,
+//! and a row per file with a button that does the right thing with it — insert a tape,
+//! mount a disk, load and start a program.
+//!
+//! There used to be a dropdown on the status bar as well, where picking a row *was* the
+//! load. It went when the actions moved to the toolbar: at 250 points it was the widest
+//! thing on a bar with no room to spare, and one button that opens this window says the
+//! same thing in 40.
 //!
 //! # Why the scan is cached
 //!
@@ -31,8 +35,6 @@ impl App {
     /// Crawl, and keep the result until something asks for a fresh one.
     pub(crate) fn media_rescan(&mut self) {
         self.media_scan = Some(self.library().scan());
-        // The selection is an index into the old list, which no longer means anything.
-        self.media_pick = 0;
     }
 
     /// The scan, crawling once if this is the first time anyone asked.
@@ -41,114 +43,6 @@ impl App {
             self.media_rescan();
         }
         self.media_scan.as_ref().expect("just filled in")
-    }
-
-    /// The status bar's group: what is selected, and one button that acts on it.
-    ///
-    /// A dropdown rather than a button that opens a chooser, because picking a game
-    /// should cost one click from the machine you are looking at — the same reasoning
-    /// that keeps Pause, Reset and Power out here rather than in a tab.
-    pub(crate) fn media_bar(&mut self, ui: &mut egui::Ui) {
-        let empty = self.media_items().items.is_empty();
-        if empty {
-            // Nothing to offer and nowhere to point: say which flag would help rather
-            // than showing a dead dropdown.
-            if ui
-                .button("Media…")
-                .on_hover_text(
-                    "F8 — no media folder yet. Name one with --media-dir, \
-                     $TRS80_MEDIA_DIR, or in this window",
-                )
-                .clicked()
-            {
-                self.show_media = !self.show_media;
-            }
-            return;
-        }
-
-        let pick = self.media_pick;
-        let (label, media) = {
-            let scan = self.media_items();
-            let item = &scan.items[pick.min(scan.items.len() - 1)];
-            (item.label.clone(), item.media.clone())
-        };
-
-        ui.label("Media");
-        let mut pick = pick;
-        // `from_id_salt`, never `from_label`: the label is its own widget here, and
-        // deriving the id from the text would tie two same-named combos together.
-        egui::ComboBox::from_id_salt("media")
-            .selected_text(short(&label))
-            .width(200.0)
-            .show_ui(ui, |ui| {
-                let items: Vec<(String, String)> = self
-                    .media_scan
-                    .iter()
-                    .flat_map(|s| s.items.iter())
-                    .map(|i| (i.label.clone(), i.media.tag().to_string()))
-                    .collect();
-                for (n, (name, tag)) in items.iter().enumerate() {
-                    ui.selectable_value(&mut pick, n, format!("{name}  ·  {tag}"));
-                }
-            });
-        // Picking is the action. The button beside it stays, for loading the selection
-        // already showing — choosing the same entry again fires nothing.
-        //
-        // Only this branch loads: `media_rescan` assigns `media_pick` directly, so a
-        // folder that changes under the window does not put a tape in the machine.
-        let (label, media) = match pick != self.media_pick {
-            true => self.select_media(pick).unwrap_or((label, media)),
-            false => (label, media),
-        };
-
-        // The action follows the selection, which is what makes one button enough.
-        match media.why_not() {
-            Some(why) => {
-                ui.add_enabled(false, egui::Button::new("Load"))
-                    .on_disabled_hover_text(why);
-            }
-            None => {
-                let (text, start) = self.media_action(&media);
-                if ui
-                    .button(text)
-                    .on_hover_text(self.media_hint(&media))
-                    .clicked()
-                {
-                    self.accept_file(std::path::PathBuf::from(&label), start);
-                }
-            }
-        }
-        if ui
-            .selectable_label(self.show_media, "More…")
-            .on_hover_text("F8 — the whole folder, with a filter")
-            .clicked()
-        {
-            self.show_media = !self.show_media;
-        }
-    }
-
-    /// Move the selection to this row and load whatever is there.
-    ///
-    /// Picking *is* the action — the button beside the combo is for loading the row
-    /// already showing. Split out of `media_bar` so the rule can be tested without a
-    /// paint: everything above it is layout, and this is the whole behaviour.
-    ///
-    /// Returns the row it moved to, because the button below the combo describes the
-    /// selection and the pair read above it is the one being replaced.
-    pub(crate) fn select_media(&mut self, pick: usize) -> Option<(String, Media)> {
-        self.media_pick = pick;
-        let (label, media) = {
-            let scan = self.media_items();
-            let item = scan.items.get(pick)?;
-            (item.label.clone(), item.media.clone())
-        };
-        // A `.bin` carries no load address, so it is listed and refused rather than
-        // loaded into a machine that could not run it.
-        if media.why_not().is_none() {
-            let (_, start) = self.media_action(&media);
-            self.accept_file(std::path::PathBuf::from(&label), start);
-        }
-        Some((label, media))
     }
 
     /// What the button says, and whether it should also start the program.
@@ -383,30 +277,9 @@ fn human(bytes: u64) -> String {
     }
 }
 
-/// The tail of a long label, which is the half that identifies it.
-fn short(label: &str) -> String {
-    const MAX: usize = 30;
-    let n = label.chars().count();
-    if n <= MAX {
-        return label.to_string();
-    }
-    let tail: String = label.chars().skip(n - MAX + 1).collect();
-    format!("…{tail}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_long_label_keeps_its_tail() {
-        assert_eq!(short("short.cas"), "short.cas");
-        let long = "a/very/long/directory/name/that/goes/on/game.cas";
-        let cut = short(long);
-        assert!(cut.starts_with('…'), "{cut}");
-        assert!(cut.ends_with("game.cas"), "{cut}");
-        assert_eq!(cut.chars().count(), 30);
-    }
 
     /// Each kind gets the heading a person would look under.
     #[test]

@@ -45,7 +45,8 @@ machine's input queue, or the ROM's debounce would swallow it.
 | panel | |
 |---|---|
 | the screen | integer-scaled, squeezed to `PIXEL_ASPECT = 0.52` — the real board's dots are twice as tall as they are wide — with optional scanline gaps and green phosphor |
-| status bar | measured MHz, speed, emulated seconds, `PC`, the RAM and Expansion Interface configuration, and a marker while an agent is running |
+| toolbar | the machine's switches (power, RESET, pause), the speed slider, what goes in and comes out (media, state slots, disk write-back, screenshot), full screen, and — held at the right-hand edge — the debugger and the machine setup. Icons are drawn from primitives rather than typed as glyphs, because two of the fonts egui bundles are unreliable on some machines |
+| status bar | read-only, apart from the lamps: measured MHz, emulated seconds, `PC`, the RAM and Expansion Interface configuration, a lamp per peripheral that opens the tab configuring it, and a marker while an agent is running |
 | settings (**F10**) | machine configuration and restart — RAM, Expansion Interface, controller, doubler and drive count — speed, both cassette decks with record, save and eject, the four floppy drives with head track, write protect and write-back, the speaker checkbox, display options, keyboard mode, RESET and power cycle |
 | debugger (**F9**) | step and run, the registers with the nearest ROM symbol, disassembly at an address, and a memory dump — all from `trs80-agent`, so it shows exactly what an agent would be told |
 

@@ -132,11 +132,11 @@ reads: the key does not exist.
 **A folder of your own** is a separate thing: `--media-dir`, then `$TRS80_MEDIA_DIR`, then
 `./media`, crawled a few levels deep for anything the machine reads — tapes, disks, `.cmd`
 programs and `.asm` source. `trs80 media list` shows what it found and `trs80 media where`
-shows where it looked. Point `--media-dir` at a folder of games and the window offers them
-in a dropdown beside Reset and Power, the browser view gets the same list, and an agent
-reaches them with `trs80_file kind:"media"`. Picking one in that dropdown loads it there and
-then: a tape replaces whatever is in the deck, and a disk is written back to the file it came
-from before it comes out. A tape the machine is in the middle of reading is the one swap that
+shows where it looked. Point `--media-dir` at a folder of games and the
+**Media** button on the window's toolbar lists them, the browser view gets the same list,
+and an agent reaches them with `trs80_file kind:"media"`. A row loads with one click: a
+tape replaces whatever is in the deck, and a disk is written back to the file it came from
+before it comes out. A tape the machine is in the middle of reading is the one swap that
 is refused — rewinding the tape under the ROM's read loop wedges it. A `.bin` is listed and refused: it carries no
 load address, so nothing can load it. `dos fetch` uses whatever downloader
 the machine already has — curl, wget, or PowerShell — so no build of this emulator links
@@ -187,8 +187,15 @@ port, which is not always something you want to hear, and a headless run should 
 silent. The capture behind it runs regardless, so an agent can ask what was played
 either way.
 
-In the window: **F1–F4** speed, **F5** the RESET button, **F8** the media folder, **F9**
-the debugger, **F10** the control panel. **Esc** is BREAK, **Home** is CLEAR, **Backspace** is the left
+The window's toolbar runs left to right from the machine's own switches — power, RESET,
+pause — through the speed slider to what goes in and out of it, with the debugger and the
+machine setup held at the right-hand edge. Everything on it has a tooltip, and the bottom
+bar is a readout: the measured clock, emulated time, `PC`, the memory fitted, and a lamp
+per peripheral that opens the tab which configures it.
+
+By key: **F1–F4** speed, **F5** the RESET button, **F6**/**F7** save and restore the state
+slot named on the Program tab, **F8** the media folder, **F9** the debugger, **F10** the
+machine setup. **Esc** is BREAK, **Home** is CLEAR, **Backspace** is the left
 arrow.
 
 For Claude Code, `.mcp.json` in this directory already points at the built binary, so

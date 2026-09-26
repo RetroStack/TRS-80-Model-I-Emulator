@@ -151,6 +151,25 @@ pub struct Assembly {
     pub symbols: Vec<Symbol>,
     pub listing: String,
     pub warnings: Vec<Diagnostic>,
+    /// Which address each line of source assembled to, in source order.
+    ///
+    /// Only lines that emitted bytes appear. A comment, a label on its own, an `EQU` or an
+    /// `ORG` produces no address because there is none to show: nothing of it is in memory.
+    pub line_addr: Vec<LineAddr>,
+}
+
+/// One line of source, and where its bytes went.
+///
+/// The listing has always carried this — it is the `7D00  3E 05` down its left margin —
+/// but only as text, so the only way to get at it was to parse the listing back. That would
+/// be a second description of the same fact, free to disagree with the first.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct LineAddr {
+    /// 1-based, matching [`Diagnostic::line`].
+    pub line: usize,
+    pub pc: u16,
+    /// How many bytes this line emitted. Never 0: a line that emitted none is not listed.
+    pub len: u16,
 }
 
 /// Resolves an `INCLUDE` name to source text. Supplied by the caller so this crate
@@ -401,6 +420,7 @@ pub fn assemble(src: &str, mut opts: Options) -> Result<Assembly, Vec<Diagnostic
         symbols,
         listing: pass2.listing,
         warnings,
+        line_addr: pass2.line_addr,
     })
 }
 
@@ -599,6 +619,7 @@ struct Pass {
     listing: String,
     warnings: Vec<Diagnostic>,
     line_pc: BTreeMap<usize, u16>,
+    line_addr: Vec<LineAddr>,
     done: bool,
 }
 
@@ -614,6 +635,7 @@ impl Pass {
             listing: String::new(),
             warnings: Vec::new(),
             line_pc: BTreeMap::new(),
+            line_addr: Vec::new(),
             done: false,
         }
     }
@@ -1017,6 +1039,17 @@ impl Pass {
             return;
         }
         let addr = self.line_pc.get(&l.number).copied().unwrap_or(self.pc);
+        // The same address and the same count the listing is about to print, kept as
+        // numbers rather than only as text. `record` is the one choke point every emitting
+        // line passes through, and it runs on the second pass only — `lenient` returned
+        // above — so this is pass 2's answer, in source order, with no duplicates.
+        if !bytes.is_empty() {
+            self.line_addr.push(LineAddr {
+                line: l.number,
+                pc: addr,
+                len: bytes.len() as u16,
+            });
+        }
         let mut hex = String::new();
         for (i, b) in bytes.iter().take(4).enumerate() {
             if i > 0 {
@@ -1167,6 +1200,53 @@ mod tests {
         assert_eq!(subject("`A` and `B` disagree"), None);
         // And a number, whose source spelling lexing threw away.
         assert_eq!(spelt(&Tok::Num(64), "64"), None);
+    }
+
+    /// `line_addr` and the listing are the same fact, so they are checked against each
+    /// other rather than against a hand-written table.
+    ///
+    /// The listing has carried these addresses all along, as text down its left margin. The
+    /// only way to reach them was to parse it back, which would be a second description of
+    /// the same fact and free to drift from the first. This asserts they cannot.
+    #[test]
+    fn line_addr_matches_the_listing() {
+        let src = "\tORG 7D00h\nSTART:\tLD A,5\n\tCALL SUB\n\tORG 8000h\nSUB:\tRET\n\tEND START\n";
+        let a = assemble(src, Options::default()).expect("this assembles");
+
+        // Source order, one entry per line at most.
+        assert!(
+            a.line_addr.windows(2).all(|w| w[0].line < w[1].line),
+            "{:?}",
+            a.line_addr
+        );
+
+        // Every emitted byte is accounted for by exactly one line, and nothing else is.
+        let listed: usize = a.line_addr.iter().map(|l| l.len as usize).sum();
+        let emitted: usize = a.image.segments.iter().map(|s| s.bytes.len()).sum();
+        assert_eq!(listed, emitted, "{:?}", a.line_addr);
+
+        // Both origins show up, so this is a map and not one flat run.
+        assert!(a.line_addr.iter().any(|l| l.pc == 0x7D00), "{:?}", a.line_addr);
+        assert!(a.line_addr.iter().any(|l| l.pc == 0x8000), "{:?}", a.line_addr);
+
+        // An `ORG`, an `END` and a label on its own emit nothing, so they are absent —
+        // there is no address to show for a line that put nothing in memory.
+        let lines: Vec<usize> = a.line_addr.iter().map(|l| l.line).collect();
+        assert_eq!(lines, vec![2, 3, 5], "{:?}", a.line_addr);
+
+        // And the listing's left margin agrees, line by line.
+        for la in &a.line_addr {
+            let text = src.lines().nth(la.line - 1).expect("the line exists").trim_end();
+            let row = a
+                .listing
+                .lines()
+                .find(|r| r.ends_with(text))
+                .unwrap_or_else(|| panic!("no listing row for line {}", la.line));
+            assert!(
+                row.starts_with(&format!("{:04X}", la.pc)),
+                "listing says {row:?} but line_addr says {la:?}"
+            );
+        }
     }
 
     /// An INCLUDE that cannot be resolved points at the filename, not at the whole line.

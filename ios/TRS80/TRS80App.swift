@@ -1,0 +1,84 @@
+import SwiftUI
+
+@main
+struct TRS80App: App {
+    @State private var machine: Machine?
+    @State private var audio: Audio?
+    @State private var failure: String?
+    /// Whether `start` has run at all, so the failure view is not shown for the frame
+    /// before it does. Without it every launch flashes "the machine would not start".
+    @State private var tried = false
+
+    var body: some Scene {
+        WindowGroup {
+            if let machine, let audio {
+                ContentView(machine: machine, audio: audio)
+                    // The machine's thread and the audio graph are torn down in order:
+                    // the engine first, because its render block calls into the same
+                    // handle, and only then the machine itself.
+                    .onDisappear {
+                        audio.stop()
+                        machine.close()
+                    }
+            } else if tried {
+                StartupFailure(reason: failure)
+            } else {
+                // One frame, at most: the machine starts in a few milliseconds and the
+                // ROM's own boot is what takes time after that.
+                Color(.systemBackground)
+                    .ignoresSafeArea()
+                    .task { start() }
+            }
+        }
+    }
+
+    private func start() {
+        guard machine == nil else { return }
+        defer { tried = true }
+        let look = Look(
+            green: UserDefaults.standard.bool(forKey: "green"),
+            scanlines: UserDefaults.standard.bool(forKey: "scanlines")
+        )
+        let config = UserDefaults.standard.string(forKey: "config") ?? ""
+        guard let started = Machine(config: config, look: look) else {
+            // A saved machine that this build refuses — because a preset was renamed, or
+            // the configuration was written by a newer version — must not be a permanent
+            // brick. Say so, drop it, and come back as a plain 16K machine next launch.
+            failure = Native.lastError ?? "the machine would not start"
+            UserDefaults.standard.removeObject(forKey: "config")
+            return
+        }
+        machine = started
+        audio = Audio(machine: started)
+    }
+}
+
+/// What is shown if the machine cannot be started at all.
+///
+/// Not a blank screen and not a crash. The reason is the emulator's own sentence, and the
+/// saved machine has already been dropped — so relaunching gives a working 16K machine
+/// rather than the same failure for ever.
+struct StartupFailure: View {
+    let reason: String?
+
+    var body: some View {
+        VStack(spacing: 12) {
+            IconShape(icon: .power)
+                .frame(width: 48, height: 48)
+                .foregroundStyle(.secondary)
+            Text("The machine would not start")
+                .font(.headline)
+            if let reason {
+                Text(reason)
+                    .font(.readout)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.secondary)
+            }
+            Text("The saved machine has been cleared. Open the app again for a 16K machine.")
+                .font(.caption)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+        }
+        .padding(32)
+    }
+}

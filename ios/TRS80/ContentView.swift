@@ -1,0 +1,225 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// The emulator, assembled.
+struct ContentView: View {
+    let machine: Machine
+    let audio: Audio
+
+    @AppStorage("green") private var green = false
+    @AppStorage("scanlines") private var scanlines = false
+    @AppStorage("sound") private var soundWanted = false
+    /// The machine someone last chose, so the app comes back as they left it.
+    @AppStorage("config") private var savedConfig = ""
+
+    @State private var generation: UInt64 = 0
+    @State private var sheet: Sheet?
+    @State private var keyboardShown = true
+    @State private var files: [URL] = []
+    @State private var details: [String: Any] = [:]
+    @State private var picking = false
+
+    @Environment(\.scenePhase) private var phase
+
+    private enum Sheet: String, Identifiable {
+        case settings, media, debugger
+        var id: String { rawValue }
+    }
+
+    private var disksDirty: Bool {
+        let drives = (details["disk"] as? [String: Any])?["drives"] as? [[String: Any]] ?? []
+        return drives.contains { $0["dirty"] as? Bool == true }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ToolbarView(
+                paused: machine.status.paused,
+                speed: machine.status.speed,
+                disksDirty: disksDirty,
+                keyboardShown: keyboardShown,
+                onPower: { machine.reset(hard: true) },
+                onReset: { machine.reset(hard: false) },
+                onPlayPause: {
+                    machine.status.paused ? machine.resume() : machine.pause()
+                },
+                onSpeed: { machine.setSpeed($0) },
+                onMedia: {
+                    refreshPanels()
+                    sheet = .media
+                },
+                onSaveState: { machine.saveState("saves/quick.snap") },
+                onLoadState: { machine.loadState("saves/quick.snap") },
+                onWriteDisks: {
+                    machine.flushDisks()
+                    refreshPanels()
+                },
+                onScreenshot: { machine.screenshot() },
+                onKeyboard: { keyboardShown.toggle() },
+                onDebug: { sheet = .debugger },
+                onSettings: { sheet = .settings }
+            )
+            BarRule()
+
+            ZStack(alignment: .topTrailing) {
+                ScreenView(machine: machine, generation: generation)
+                if machine.status.paused {
+                    Text("paused")
+                        .font(.readout)
+                        .foregroundStyle(.tint)
+                        .padding(10)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if keyboardShown {
+                BarRule()
+                KeyboardView(machine: machine)
+            }
+
+            BarRule()
+            StatusBarView(
+                status: machine.status,
+                lamps: machine.lamps,
+                message: machine.message,
+                onLamp: tapped
+            )
+        }
+        .ignoresSafeArea(.keyboard)
+        .background(Color(.systemBackground))
+        // The frame clock. Sixty times a second is matched to the display rather than to
+        // the machine: the emulator's own pacing is Rust's business, and looking faster
+        // than the panel refreshes buys nothing.
+        .task {
+            while !Task.isCancelled {
+                if machine.poll() { generation &+= 1 }
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+        }
+        .onChange(of: phase) { _, next in background(next) }
+        .onChange(of: green) { _, _ in applyLook() }
+        .onChange(of: scanlines) { _, _ in applyLook() }
+        .sheet(item: $sheet) { which in
+            switch which {
+            case .settings:
+                SettingsSheet(
+                    machine: machine,
+                    look: Binding(
+                        get: { Look(green: green, scanlines: scanlines) },
+                        set: { green = $0.green; scanlines = $0.scanlines }
+                    ),
+                    onApplied: {
+                        savedConfig = machine.configJSON()
+                        refreshPanels()
+                    }
+                )
+
+            case .media:
+                MediaSheet(
+                    machine: machine,
+                    files: files,
+                    details: details,
+                    onPick: { picking = true },
+                    onChanged: refreshPanels
+                )
+
+            case .debugger:
+                DebuggerSheet(machine: machine, paused: machine.status.paused)
+            }
+        }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.data]) { result in
+            switch result {
+            case .success(let url):
+                do {
+                    let name = try copyIntoLibrary(url, root: machine.root)
+                    files = library(in: machine.root)
+                    machine.say("added \(url.lastPathComponent)")
+                    _ = name
+                } catch {
+                    machine.fail("that file could not be added: \(error.localizedDescription)")
+                }
+            case .failure(let error):
+                machine.fail(error.localizedDescription)
+            }
+        }
+        // A file opened from Files, or shared from another app.
+        .onOpenURL { url in open(url) }
+        .task {
+            files = library(in: machine.root)
+            refreshPanels()
+            if soundWanted { audio.start() }
+        }
+    }
+
+    // MARK: - Actions
+
+    private func tapped(_ lamp: Lamp) {
+        // The sound lamp *is* the switch, rather than a link to one. "Why can I not hear
+        // anything" is the question this lamp exists to answer, and the answer being one
+        // tap away on the thing you are already looking at beats a sheet to be found first.
+        if lamp == .sound {
+            audio.on ? audio.stop() : audio.start()
+            soundWanted = audio.on
+            return
+        }
+        refreshPanels()
+        sheet = lamp.section == .storage ? .media : .settings
+    }
+
+    private func applyLook() {
+        machine.setLook(Look(green: green, scanlines: scanlines))
+        // The look changes the picture without the machine writing a byte of video RAM, so
+        // nothing else would ask for a redraw. This is the mistake the desktop build made
+        // and fixed: with the cache keyed on video RAM alone, both options were dead
+        // exactly at a READY prompt — which is where someone stands when they try them.
+        generation &+= 1
+    }
+
+    private func refreshPanels() {
+        details = machine.details()
+        files = library(in: machine.root)
+    }
+
+    private func open(_ url: URL) {
+        do {
+            let name = try copyIntoLibrary(url, root: machine.root)
+            switch url.pathExtension.lowercased() {
+            case "dsk", "jv1", "jv3", "dmk": machine.insertDisk(0, name)
+            case "cas", "cpt", "wav": machine.insertTape(0, name)
+            default:
+                if let entry = machine.loadProgram(name) { machine.start(at: entry) }
+            }
+            refreshPanels()
+        } catch {
+            machine.fail("that file could not be opened: \(error.localizedDescription)")
+        }
+    }
+
+    /// The lifecycle, which is the whole of a mobile port's difficulty.
+    ///
+    /// * **Leaving pauses the machine.** iOS suspends a backgrounded app within seconds and
+    ///   terminates one that keeps a core busy; a game found paused is better than a game
+    ///   found dead, and a phone in a pocket stops draining.
+    /// * **Leaving writes the disks back.** The process can be terminated without warning,
+    ///   and an unflushed disk is the one kind of data loss this emulator can cause. Doing
+    ///   it at `deinit` would be too late — that is not guaranteed to run.
+    /// * **Leaving releases every key.** Otherwise the machine comes back repeating one,
+    ///   which looks exactly like a hang.
+    /// * **Coming back does not resume the machine.** Returning to one that has already
+    ///   moved on is worse than returning to a paused one with a visible Run button, and
+    ///   the toolbar is right there. Sound does come back, because that is a setting rather
+    ///   than a state.
+    private func background(_ next: ScenePhase) {
+        switch next {
+        case .active:
+            if soundWanted { audio.start() }
+        case .inactive, .background:
+            machine.releaseAll()
+            machine.flushDisks()
+            machine.pause()
+            audio.stop()
+        @unknown default:
+            break
+        }
+    }
+}

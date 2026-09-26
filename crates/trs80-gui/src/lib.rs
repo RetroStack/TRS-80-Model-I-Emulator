@@ -1865,23 +1865,44 @@ impl App {
             for which in lamps::Which::ALL {
                 let level = lamps::level(which, &view.config, &view.disk, &view.cassette);
                 let colour = lamps::color(level, ui.visuals());
-                // A uniform box per lamp, because the glyphs are not uniform: `📼` is a
-                // landscape frame with about half the ink height of `💾`. Fixing the box
-                // keeps the spacing even even where the ink is not.
+                // A uniform box per lamp. It mattered more when these were emoji, whose
+                // ink heights differ wildly, but it still fixes the spacing and it is
+                // what the status bar measures to hold the row against its right edge.
                 //
                 // `Sense::CLICK`, not `Sense::click()` — the latter is `CLICK |
                 // FOCUSABLE`, and the screen widget above already carries that scar: a
                 // focusable widget lets Tab park focus on it, after which
                 // `wants_keyboard_input()` is true and `handle_input` silences the
                 // machine with nothing on screen to show why.
-                let label = egui::Label::new(egui::RichText::new(which.icon()).color(colour))
-                    .sense(egui::Sense::CLICK);
                 let size = egui::vec2(lamps::BOX_W, ui.spacing().interact_size.y);
-                let hit = ui
-                    .add_sized(size, label)
+                let (rect, hit) = ui.allocate_exact_size(size, egui::Sense::CLICK);
+                // The lamps say what the machine has; a screen reader should hear that
+                // too, and a painted icon carries no text of its own.
+                hit.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::WidgetType::Button,
+                        ui.is_enabled(),
+                        which.name(),
+                    )
+                });
+                if ui.is_rect_visible(rect) {
+                    // Square and centred: the row's box is taller than it is wide, and an
+                    // icon drawn to the full box would be an oval among circles.
+                    let box_rect = egui::Rect::from_center_size(
+                        rect.center(),
+                        egui::Vec2::splat(lamps::BOX_W),
+                    );
+                    ui.painter().extend(icons::shapes(
+                        box_rect,
+                        colour,
+                        ui.visuals().panel_fill,
+                        which.icon(),
+                    ));
+                }
+                let hit = hit
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     // `on_hover_ui`, so the tooltip is formatted only while someone is
-                    // reading it. The bar redraws every 16 ms and six freshly built
+                    // reading it. The bar redraws every 16 ms and a row of freshly built
                     // strings a frame would be pure garbage.
                     .on_hover_ui(|ui| {
                         ui.label(lamps::tip(which, &view.config, &view.disk, &view.cassette));

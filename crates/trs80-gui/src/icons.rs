@@ -25,7 +25,8 @@ pub(crate) const STROKE: f32 = 1.5;
 ///
 /// Several are drawn as the hardware itself, because this is a machine with that hardware
 /// on the desk beside it: [`Icon::Cassette`] is a tape shell with two reels,
-/// [`Icon::DiskWrite`] a floppy and [`Icon::Chip`] a 14-pin IC.
+/// [`Icon::Floppy`] a 3.5-inch disk, [`Icon::Chip`] a 14-pin IC and [`Icon::Serial`] the
+/// D-shell of an RS-232 plug.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Icon {
     Pause,
@@ -41,12 +42,18 @@ pub(crate) enum Icon {
     Chip,
     Expand,
     Contract,
+    // The lamps along the status bar.
+    Floppy,
+    Printer,
+    Serial,
+    Clock,
+    Speaker,
 }
 
 impl Icon {
     /// Every icon, so a test can walk them and the `match` in [`shapes`] cannot rot.
     #[cfg(test)]
-    pub(crate) const ALL: [Icon; 13] = [
+    pub(crate) const ALL: [Icon; 18] = [
         Icon::Pause,
         Icon::Play,
         Icon::Reset,
@@ -60,6 +67,11 @@ impl Icon {
         Icon::Chip,
         Icon::Expand,
         Icon::Contract,
+        Icon::Floppy,
+        Icon::Printer,
+        Icon::Serial,
+        Icon::Clock,
+        Icon::Speaker,
     ];
 }
 
@@ -289,6 +301,103 @@ pub(crate) fn shapes(
             }
             v
         }
+        // A 3.5-inch disk, with no chevron on it: the lamp says a disk is *there*, and
+        // the toolbar's `DiskWrite` is the same body with an arrow pressed into it.
+        Icon::Floppy => {
+            let mut v = floppy(r, stroke);
+            // The label, which is what tells the two apart at a glance.
+            v.push(egui::Shape::rect_stroke(
+                egui::Rect::from_min_max(u(r, 0.30, 0.52), u(r, 0.70, 0.86)),
+                egui::CornerRadius::ZERO,
+                stroke,
+                egui::StrokeKind::Inside,
+            ));
+            v
+        }
+        // A printer, at last. The lamp used to be a sheet of paper because the obvious
+        // character is in none of the fonts egui bundles; drawing it settles that.
+        Icon::Printer => vec![
+            // The paper going in, behind the body.
+            egui::Shape::rect_stroke(
+                egui::Rect::from_min_max(u(r, 0.26, 0.08), u(r, 0.74, 0.32)),
+                egui::CornerRadius::ZERO,
+                stroke,
+                egui::StrokeKind::Inside,
+            ),
+            egui::Shape::rect_stroke(
+                egui::Rect::from_min_max(u(r, 0.10, 0.32), u(r, 0.90, 0.66)),
+                egui::CornerRadius::same(1),
+                stroke,
+                egui::StrokeKind::Inside,
+            ),
+            // And the page coming out of the front.
+            egui::Shape::rect_filled(
+                egui::Rect::from_min_max(u(r, 0.26, 0.66), u(r, 0.74, 0.92)),
+                egui::CornerRadius::ZERO,
+                bg,
+            ),
+            egui::Shape::rect_stroke(
+                egui::Rect::from_min_max(u(r, 0.26, 0.66), u(r, 0.74, 0.92)),
+                egui::CornerRadius::ZERO,
+                stroke,
+                egui::StrokeKind::Inside,
+            ),
+        ],
+        // The D-shell of an RS-232 plug, seen end on.
+        //
+        // Three pins, not the nine a DE-9 really has: at 22 points nine dots inside a
+        // trapezium stop being a connector and become a waffle. Three reads as "pins"
+        // and leaves the shell its shape.
+        Icon::Serial => {
+            let mut v = vec![egui::Shape::line(
+                vec![
+                    u(r, 0.08, 0.30),
+                    u(r, 0.92, 0.30),
+                    u(r, 0.78, 0.70),
+                    u(r, 0.22, 0.70),
+                    u(r, 0.08, 0.30),
+                ],
+                stroke,
+            )];
+            for i in 0..3 {
+                v.push(egui::Shape::circle_filled(
+                    u(r, 0.30 + i as f32 * 0.20, 0.50),
+                    r.width() * 0.055,
+                    colour,
+                ));
+            }
+            v
+        }
+        // A clock face with its hands at ten past ten, which is where every clock in a
+        // catalogue points: the two hands are furthest apart and neither hides the other.
+        Icon::Clock => vec![
+            egui::Shape::circle_stroke(centre, r.width() * 0.38, stroke),
+            line(centre, u(r, 0.32, 0.30)),
+            line(centre, u(r, 0.70, 0.26)),
+        ],
+        // A speaker: the cone, and two arcs of sound leaving it.
+        Icon::Speaker => vec![
+            egui::Shape::convex_polygon(
+                vec![
+                    u(r, 0.10, 0.38),
+                    u(r, 0.26, 0.38),
+                    u(r, 0.44, 0.18),
+                    u(r, 0.44, 0.82),
+                    u(r, 0.26, 0.62),
+                    u(r, 0.10, 0.62),
+                ],
+                colour,
+                egui::Stroke::NONE,
+            ),
+            egui::Shape::line(
+                arc(u(r, 0.44, 0.50), r.width() * 0.22, -55.0, 55.0, 12),
+                stroke,
+            ),
+            egui::Shape::line(
+                arc(u(r, 0.44, 0.50), r.width() * 0.40, -55.0, 55.0, 14),
+                stroke,
+            ),
+        ],
         // Four corner brackets, arms out to fill the screen and in to leave it.
         Icon::Expand | Icon::Contract => {
             let out = icon == Icon::Expand;

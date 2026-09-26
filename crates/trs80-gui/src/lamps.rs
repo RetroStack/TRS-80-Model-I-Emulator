@@ -12,6 +12,15 @@
 //! `Default` and a kilobyte of video RAM inline, and a test should not have to build a
 //! machine to ask whether the RS-232 lamp is lit.
 //!
+//! ## Drawn, not typed
+//!
+//! The icons come from [`crate::icons`], which paints them from lines and arcs. They were
+//! emoji until the toolbar arrived with drawn ones beside them, and the change fixed more
+//! than the mismatch: the printer lamp had been a sheet of paper because no font egui
+//! bundles carries a printer, and the whole set had been restricted to one font because
+//! another renders at the wrong scale — and did not render at all on the machine this was
+//! written for.
+//!
 //! ## Presence, not activity
 //!
 //! A lamp's level is driven by what is *in* the machine, never by the motor lines. The
@@ -23,6 +32,7 @@
 //! That is also why nothing here needs a clock: with presence driving the level there is
 //! no flicker to damp, and the whole module stays a function of its arguments.
 
+use crate::icons::Icon;
 use crate::settings::model::Printer;
 use crate::settings::setup::Tab;
 use eframe::egui::{Color32, Visuals};
@@ -82,26 +92,28 @@ impl Which {
         Which::Sound,
     ];
 
-    /// The glyph, which is checked rather than chosen.
+    /// What is drawn in the lamp's box.
     ///
-    /// Every one of these is in **NotoEmoji**, and that is not a coincidence. `🖨`
-    /// U+1F5A8, the obvious printer, is in none of egui's bundled fonts. `⎙` U+2399 and
-    /// `🖶` U+1F5B6 exist but only in `emoji-icon-font`, which is a different font at a
-    /// different tweak scale — it renders noticeably taller than its neighbours, and it
-    /// did not render at all for the person who asked for these. So `📄`, printed output
-    /// rather than the printer, stands in. A legible stand-in beats a correct glyph that
-    /// arrives as a replacement box.
+    /// These used to be emoji, and the comment here used to be an argument about which
+    /// font carried which character. Two of the six were compromises: `🖨` U+1F5A8, the
+    /// obvious printer, is in none of the fonts egui bundles, so `📄` — printed output
+    /// rather than the printer — stood in for it; and the whole set was restricted to
+    /// NotoEmoji because a glyph from `emoji-icon-font` renders at a different scale and
+    /// "did not render at all for the person who asked for these".
     ///
-    /// `every_glyph_the_window_draws_exists_in_the_font` in `lib.rs` covers these along
-    /// with everything else the window draws.
-    pub fn icon(self) -> &'static str {
+    /// Drawing them retires both problems at once: there is no font to be missing from,
+    /// the ink density is uniform so the levels read the same on every lamp, and the
+    /// printer can be a printer.
+    /// `pub(crate)`, unlike its neighbours: an [`Icon`] is a drawing detail of this
+    /// window, and the glyph this used to return was a `&str` anyone could have read.
+    pub(crate) fn icon(self) -> Icon {
         match self {
-            Which::Floppy => "💾",
-            Which::Cassette => "📼",
-            Which::Printer => "📄",
-            Which::Rs232 => "🔌",
-            Which::Clock => "🕐",
-            Which::Sound => "🔊",
+            Which::Floppy => Icon::Floppy,
+            Which::Cassette => Icon::Cassette,
+            Which::Printer => Icon::Printer,
+            Which::Rs232 => Icon::Serial,
+            Which::Clock => Icon::Clock,
+            Which::Sound => Icon::Speaker,
         }
     }
 
@@ -357,12 +369,12 @@ pub fn tip(which: Which, cfg: &MachineConfig, disk: &DiskView, cas: &CassetteVie
 /// 3:1 floor in both themes.
 pub fn color(level: Level, v: &Visuals) -> Color32 {
     match level {
-        // Ghosted much harder than `weak_text_color`, and for a reason a screenshot made
-        // obvious: these glyphs have wildly different ink densities. `📼` and `🔊` are
-        // solid shapes, `💾 📄 🔌 🕐` are line art, so at `weak`'s 0.6 alpha a solid
-        // absent lamp still looked darker than a line-art idle one — the colour said one
-        // thing and the glyph said another. At 0.3 the fitted/not-fitted split reads
-        // regardless of which glyph carries it.
+        // Ghosted much harder than `weak_text_color`. The reason was originally that the
+        // emoji these used to be had wildly different ink densities — a solid absent lamp
+        // looked darker than a line-art idle one at `weak`'s 0.6 alpha, so the colour said
+        // one thing and the picture another. The icons are drawn and uniform now, but 0.3
+        // stays: it is what makes fitted and not-fitted read apart at 22 points, which
+        // 0.6 never quite did.
         Level::Absent => v.text_color().gamma_multiply(0.3),
         Level::Idle => v.text_color(),
         Level::Live => {
@@ -619,7 +631,9 @@ mod tests {
                     tip.contains("click to open"),
                     "{which:?} does not say where it goes"
                 );
-                assert!(!which.icon().is_empty());
+                // Every lamp has a picture; `every_icon_draws_inside_its_box` proves each
+                // one actually draws something.
+                let _: Icon = which.icon();
             }
         }
     }

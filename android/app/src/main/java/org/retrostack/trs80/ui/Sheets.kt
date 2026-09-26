@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Divider
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -137,7 +137,7 @@ fun SettingsSheet(
             look.scanlines,
         ) { onLook(look.copy(scanlines = it)) }
 
-        Divider(Modifier.padding(vertical = 10.dp))
+        HorizontalDivider(Modifier.padding(vertical = 10.dp))
 
         Row(verticalAlignment = Alignment.CenterVertically) {
             Heading("Machine")

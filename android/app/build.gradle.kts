@@ -6,6 +6,49 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// ---------------------------------------------------------------------------------
+// Which architectures to build
+// ---------------------------------------------------------------------------------
+//
+// Declared before `android { }` because a Kotlin build script initialises its
+// top-level values in source order, and the `ndk { }` block below reads them.
+
+val abiTargets = mapOf(
+    "arm64-v8a" to "aarch64-linux-android",
+    "armeabi-v7a" to "armv7-linux-androideabi",
+    "x86_64" to "x86_64-linux-android",
+    "x86" to "i686-linux-android",
+)
+
+/**
+ * Which ABIs to build. All four unless `-Ptrs80.abis=` narrows it.
+ *
+ * This matters more here than it would for a normal app. The native half is an *emulator*
+ * — a cycle-accurate Z80 with `lto = "thin"` and `codegen-units = 1` — and a full
+ * optimised build of it takes minutes per architecture. Building all four to put the
+ * result on one emulator, which needs exactly one, multiplies every edit-run cycle by four
+ * for no benefit at all.
+ *
+ *     ./gradlew installDebug -Ptrs80.abis=x86_64      an Intel Mac's emulator
+ *     ./gradlew installDebug -Ptrs80.abis=arm64-v8a   an Apple silicon emulator, or a phone
+ *
+ * A release build is left alone deliberately: `bundleRelease` with an ABI missing produces
+ * an app bundle that installs fine and then crashes on the devices it left out, which is
+ * exactly the kind of mistake that reaches a store. Narrowing is opt-in, per invocation,
+ * and never sticks.
+ */
+val wantedAbis: List<String> = (findProperty("trs80.abis") as String?)
+    ?.split(',')
+    ?.map { it.trim() }
+    ?.filter { it.isNotEmpty() }
+    ?.also { asked ->
+        val unknown = asked - abiTargets.keys
+        require(unknown.isEmpty()) {
+            "unknown ABI(s) $unknown — this project builds ${abiTargets.keys}"
+        }
+    }
+    ?: abiTargets.keys.toList()
+
 android {
     namespace = "org.retrostack.trs80"
     compileSdk = 35
@@ -26,7 +69,9 @@ android {
             // The four the Play Store serves. `armeabi-v7a` is still a third of the
             // installed base in some markets and the emulator runs perfectly well on it;
             // the two x86 ABIs are for the Android emulator and for Chromebooks.
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+            //
+            // Narrowed by `-Ptrs80.abis=` during development — see `wantedAbis` below.
+            abiFilters += wantedAbis
         }
     }
 
@@ -112,19 +157,16 @@ dependencies {
 val rustDir = layout.projectDirectory.dir("../rust")
 val jniLibsDir = layout.buildDirectory.dir("rustJniLibs")
 
-val abiTargets = mapOf(
-    "arm64-v8a" to "aarch64-linux-android",
-    "armeabi-v7a" to "armv7-linux-androideabi",
-    "x86_64" to "x86_64-linux-android",
-    "x86" to "i686-linux-android",
-)
-
 fun cargoNdkExecutable(): String =
     if (OperatingSystem.current().isWindows) "cargo-ndk.exe" else "cargo-ndk"
 
 val buildRust by tasks.registering {
     group = "build"
-    description = "Builds the emulator's Rust library for every Android ABI"
+    description = "Builds the emulator's Rust library for each wanted Android ABI"
+
+    // Part of the key, so narrowing the ABIs and widening them again actually rebuilds
+    // rather than handing back a cached directory with one architecture in it.
+    inputs.property("abis", wantedAbis)
 
     // Everything the output depends on: this crate and the emulator crates it uses.
     inputs.dir(rustDir)
@@ -137,8 +179,9 @@ val buildRust by tasks.registering {
         val out = jniLibsDir.get().asFile
         out.mkdirs()
 
+        logger.lifecycle("building the emulator for ${wantedAbis.joinToString(", ")} ($profile)")
         val args = mutableListOf("ndk")
-        abiTargets.keys.forEach { args += listOf("-t", it) }
+        wantedAbis.forEach { args += listOf("-t", it) }
         args += listOf("-o", out.absolutePath, "--platform", "26", "build")
         if (release) args += "--release"
 
@@ -161,7 +204,7 @@ val buildRust by tasks.registering {
 
                 If that says "no such subcommand: ndk", the build needs:
                   cargo install cargo-ndk
-                  rustup target add ${abiTargets.values.joinToString(" ")}
+                  rustup target add ${wantedAbis.mapNotNull { abiTargets[it] }.joinToString(" ")}
                 and ANDROID_NDK_HOME pointing at an installed NDK. See README.md.
                 """.trimIndent()
             )

@@ -19,6 +19,8 @@ pub mod lamps;
 pub use emu::{Emu, Status};
 pub use frame::Look;
 
+mod jni_bridge;
+
 /// Send Rust panics to logcat.
 ///
 /// Called once from `Native`'s static initialiser, straight after `System.loadLibrary`.

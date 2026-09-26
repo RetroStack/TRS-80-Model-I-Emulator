@@ -1,0 +1,615 @@
+//! The JNI surface. Type conversion, and nothing else.
+//!
+//! Every method here does the same three things: take the handle back as a reference,
+//! call one method on [`Emu`], and turn the answer into something Java can hold. No
+//! decision about what the emulator *does* is made in this file — that is all in
+//! [`crate::emu`], where it can be tested on a development machine with no device
+//! attached.
+//!
+//! # The handle
+//!
+//! Kotlin holds a `long`: a `Box<Emu>` leaked by [`nativeNew`] and reclaimed by
+//! [`nativeFree`]. That is the only arrangement that works when the Java side owns the
+//! lifetime and can drop its reference at a moment the Rust side does not choose.
+//!
+//! A zero handle means "already freed" and every entry point returns a default rather
+//! than dereferencing it. This is not defensive padding: `Activity.onDestroy` and a
+//! finaliser both run, in an order the runtime picks, and a configuration change —
+//! rotating the phone — destroys and recreates the activity while the process lives on.
+//!
+//! # Errors
+//!
+//! A failure is thrown as a `java.lang.RuntimeException` carrying the message the
+//! emulator produced, because Kotlin's `try`/`catch` is what the app already uses and a
+//! sentinel return would have to be checked at forty call sites. Anything that returns a
+//! string returns `null` on failure *and* throws, so a caller that forgets to catch
+//! still gets a null rather than a plausible-looking empty answer.
+
+use crate::emu::Emu;
+use crate::frame::Look;
+use jni::objects::{JByteArray, JClass, JFloatArray, JObject, JString};
+use jni::sys::{jboolean, jbyte, jdouble, jfloat, jint, jlong, JNI_FALSE, JNI_TRUE};
+use jni::JNIEnv;
+use std::path::PathBuf;
+
+/// Borrow the machine behind a handle, or do nothing.
+///
+/// A macro rather than a function because the "do nothing" value differs per entry point
+/// and a closure would have to be generic over it anyway.
+macro_rules! emu {
+    // The `void` entry points, which need a bare `return` rather than `return ()`.
+    ($handle:expr) => {
+        match unsafe { ($handle as *mut Emu).as_mut() } {
+            Some(e) => e,
+            None => return,
+        }
+    };
+    ($handle:expr, $fallback:expr) => {
+        match unsafe { ($handle as *mut Emu).as_mut() } {
+            Some(e) => e,
+            None => return $fallback,
+        }
+    };
+}
+
+/// Throw, and return the fallback.
+fn throw<T>(env: &mut JNIEnv, message: &str, fallback: T) -> T {
+    // If throwing itself fails there is nothing useful left to do: the JVM is in a state
+    // where it cannot accept an exception, which it reports on its own.
+    let _ = env.throw_new("java/lang/RuntimeException", message);
+    fallback
+}
+
+fn rust_string(env: &mut JNIEnv, s: &JString) -> Option<String> {
+    env.get_string(s).ok().map(|s| s.into())
+}
+
+/// A Rust string back to Java, or null.
+fn java_string<'a>(env: &mut JNIEnv<'a>, s: &str) -> JString<'a> {
+    match env.new_string(s) {
+        Ok(j) => j,
+        // Out of memory in the JVM's string table. Null is the honest answer and the
+        // pending exception the JVM raised is left in place.
+        Err(_) => JString::from(JObject::null()),
+    }
+}
+
+// ---- lifetime -----------------------------------------------------------------------
+
+/// Start a machine. `configJson` may be empty for the default, or a preset's name, or a
+/// whole `MachineConfig` as JSON.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeNew(
+    mut env: JNIEnv,
+    _class: JClass,
+    root: JString,
+    config: JString,
+    green: jboolean,
+    scanlines: jboolean,
+) -> jlong {
+    let Some(root) = rust_string(&mut env, &root) else {
+        return throw(&mut env, "no storage directory was given", 0);
+    };
+    let spec = rust_string(&mut env, &config).unwrap_or_default();
+    let cfg = match spec.trim() {
+        "" => trs80_core::MachineConfig::base_16k(),
+        // A name or a document. The distinction is the first character, because a
+        // machine is always an object and a preset never starts with a brace.
+        s if s.starts_with('{') => match Emu::config_of_json(s) {
+            Ok(c) => c,
+            Err(e) => return throw(&mut env, &e, 0),
+        },
+        name => match Emu::preset(name) {
+            Ok(c) => c,
+            Err(e) => return throw(&mut env, &e, 0),
+        },
+    };
+    let look = Look {
+        green: green == JNI_TRUE,
+        scanlines: scanlines == JNI_TRUE,
+    };
+    match Emu::new(cfg, PathBuf::from(root), look) {
+        Ok(e) => Box::into_raw(Box::new(e)) as jlong,
+        Err(e) => throw(&mut env, &e, 0),
+    }
+}
+
+/// Stop the machine thread and free everything.
+///
+/// Idempotent: a zero handle is a no-op, so `onDestroy` and a finaliser can both call it.
+/// The app zeroes its own field immediately after, which is what stops a *second*
+/// non-zero call — this side cannot, because it is given the handle by value.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeFree(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
+    if handle == 0 {
+        return;
+    }
+    let emu = unsafe { Box::from_raw(handle as *mut Emu) };
+    emu.shutdown();
+}
+
+/// Replace the machine with one built from a different configuration.
+///
+/// Returns the new handle; the old one is freed and must not be used again. A power
+/// cycle, not a reconfiguration — a Model I cannot gain RAM while it is running, because
+/// the ROM sizes memory once at power-on.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeReconfigure(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    config: JString,
+) -> jboolean {
+    let emu = emu!(handle, JNI_FALSE);
+    let Some(text) = rust_string(&mut env, &config) else {
+        return throw(&mut env, "no machine was given", JNI_FALSE);
+    };
+    let cfg = match text.trim() {
+        s if s.starts_with('{') => Emu::config_of_json(s),
+        name => Emu::preset(name),
+    };
+    match cfg.and_then(|c| emu.reconfigure(c)) {
+        Ok(()) => JNI_TRUE,
+        Err(e) => throw(&mut env, &e, JNI_FALSE),
+    }
+}
+
+// ---- drawing ------------------------------------------------------------------------
+
+/// Copy the current picture into a direct `ByteBuffer`.
+///
+/// A direct buffer, allocated once by the app and reused, so a frame is one `memcpy`
+/// into memory the Java heap does not own. The alternative — returning a `byte[]` — is a
+/// 590 KB allocation and a garbage collection sixty times a second, which on a phone is
+/// a visible battery cost before it is a stutter.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeFrame(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    buffer: JObject,
+) -> jboolean {
+    let emu = emu!(handle, JNI_FALSE);
+    // Converted once: `JByteBuffer` is not `Copy`, and both questions have to be asked
+    // of the same object.
+    let buffer = jni::objects::JByteBuffer::from(buffer);
+    let Ok(out) = env.get_direct_buffer_address(&buffer) else {
+        return throw(
+            &mut env,
+            "the frame buffer is not a direct ByteBuffer",
+            JNI_FALSE,
+        );
+    };
+    let Ok(len) = env.get_direct_buffer_capacity(&buffer) else {
+        return throw(&mut env, "the frame buffer has no capacity", JNI_FALSE);
+    };
+    let pixels = emu.frame();
+    if len < pixels.len() {
+        return throw(
+            &mut env,
+            "the frame buffer is too small for a picture",
+            JNI_FALSE,
+        );
+    }
+    // Sound by the two checks above: the buffer is direct — `get_direct_buffer_address`
+    // fails otherwise — and it is at least as long as what is being written. The JVM
+    // guarantees a direct buffer's address is stable for the buffer's life, so nothing
+    // can move underneath this while it runs.
+    unsafe { std::ptr::copy_nonoverlapping(pixels.as_ptr(), out, pixels.len()) };
+    JNI_TRUE
+}
+
+/// Fill a `long[8]` and a `double[3]` with the numbers the app reads every frame.
+///
+/// Two arrays rather than a boxed object, because this is the one call on the draw path
+/// and allocating a `Status` per frame would put the same garbage pressure back that the
+/// direct buffer above avoids.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeStatus(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    longs: JObject,
+    doubles: JObject,
+) -> jboolean {
+    let emu = emu!(handle, JNI_FALSE);
+    let s = emu.status();
+    let longs = jni::objects::JLongArray::from(longs);
+    let doubles = jni::objects::JDoubleArray::from(doubles);
+    let l: [jlong; 8] = [
+        s.cycles as jlong,
+        s.pc as jlong,
+        s.sp as jlong,
+        s.halted as jlong,
+        s.paused as jlong,
+        s.wide as jlong,
+        s.vram_version as jlong,
+        emu.audio_dropped() as jlong,
+    ];
+    let d: [jdouble; 3] = [s.millis, s.measured_mhz, s.speed];
+    if env.set_long_array_region(&longs, 0, &l).is_err()
+        || env.set_double_array_region(&doubles, 0, &d).is_err()
+    {
+        return throw(&mut env, "the status arrays are too small", JNI_FALSE);
+    }
+    JNI_TRUE
+}
+
+/// The seven lamps, a byte each: level in the low two bits, flashing in bit 2.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeLamps<'a>(
+    env: JNIEnv<'a>,
+    _class: JClass,
+    handle: jlong,
+) -> JByteArray<'a> {
+    let empty = JByteArray::from(JObject::null());
+    let emu = emu!(handle, empty);
+    let row = emu.lamps();
+    let signed: [jbyte; 7] = std::array::from_fn(|i| row[i] as jbyte);
+    match env.new_byte_array(7) {
+        Ok(arr) => {
+            let _ = env.set_byte_array_region(&arr, 0, &signed);
+            arr
+        }
+        Err(_) => JByteArray::from(JObject::null()),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeSetLook(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    green: jboolean,
+    scanlines: jboolean,
+) {
+    let emu = emu!(handle);
+    emu.set_look(Look {
+        green: green == JNI_TRUE,
+        scanlines: scanlines == JNI_TRUE,
+    });
+}
+
+// ---- input --------------------------------------------------------------------------
+
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeKey(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    code: jint,
+    down: jboolean,
+) {
+    let emu = emu!(handle);
+    if let Err(e) = emu.key(code as u8, down == JNI_TRUE) {
+        throw(&mut env, &e, ());
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeReleaseAll(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
+    emu!(handle).release_all();
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeType(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    text: JString,
+) {
+    let emu = emu!(handle);
+    let Some(text) = rust_string(&mut env, &text) else {
+        return;
+    };
+    if let Err(e) = emu.type_text(&text) {
+        throw(&mut env, &e, ());
+    }
+}
+
+// ---- running ------------------------------------------------------------------------
+
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeReset(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    hard: jboolean,
+) {
+    emu!(handle).reset(hard == JNI_TRUE);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativePause(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
+    emu!(handle).pause();
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeResume(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
+    emu!(handle).resume();
+}
+
+/// `0.0` is Max; anything else is a multiple of the original machine's 1.774 MHz.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeSetSpeed(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    ratio: jdouble,
+) {
+    emu!(handle).set_speed(ratio);
+}
+
+// ---- sound --------------------------------------------------------------------------
+
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeSetAudio(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    on: jboolean,
+) {
+    let emu = emu!(handle);
+    if let Err(e) = emu.set_audio(on == JNI_TRUE) {
+        throw(&mut env, &e, ());
+    }
+}
+
+/// Fill an audio callback's buffer. Returns how many frames were real.
+///
+/// Called from `AudioTrack`'s writer thread, not the UI thread, and it must not block or
+/// allocate — which is why the ring behind it is lock-free and why this does nothing but
+/// copy. Whatever is not filled is silence, never a repeat of the last frames: a repeat
+/// is a burst of whatever the game last played, at full volume, on every underrun.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativePullAudio(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    out: JFloatArray,
+    frames: jint,
+) -> jint {
+    let emu = emu!(handle, 0);
+    let want = frames.max(0) as usize;
+    let mut buf = vec![0.0f32; want];
+    let got = emu.pull_audio(&mut buf);
+    let floats: Vec<jfloat> = buf.into_iter().map(|f| f as jfloat).collect();
+    match env.set_float_array_region(&out, 0, &floats) {
+        Ok(()) => got as jint,
+        Err(_) => 0,
+    }
+}
+
+// ---- media, files and panels --------------------------------------------------------
+
+/// Every call that takes one name and returns nothing.
+///
+/// A table rather than sixteen near-identical functions. The operation crosses as a
+/// small integer because it is the app's own enum on the other side, and a string would
+/// have to be parsed on the hot side of a boundary for no benefit.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeFile(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    op: jint,
+    index: jint,
+    name: JString,
+) -> jboolean {
+    let emu = emu!(handle, JNI_FALSE);
+    let name = rust_string(&mut env, &name).unwrap_or_default();
+    let slot = index.max(0) as usize;
+    let done = match op {
+        OP_INSERT_DISK => emu.insert_disk(slot, &name).map(|_| ()),
+        OP_EJECT_DISK => emu.eject_disk(slot).map(|_| ()),
+        OP_FLUSH_DISKS => emu.flush_disks().map(|_| ()),
+        OP_INSERT_TAPE => emu.insert_tape(slot, &name),
+        OP_EJECT_TAPE => {
+            emu.eject_tape(slot);
+            Ok(())
+        }
+        OP_RECORD => {
+            emu.record(slot);
+            Ok(())
+        }
+        OP_STOP_RECORDING => {
+            emu.stop_recording();
+            Ok(())
+        }
+        OP_SAVE_TAPE => emu.save_tape(&name).map(|_| ()),
+        OP_SAVE_STATE => emu.save_state(&name),
+        OP_LOAD_STATE => emu.load_state(&name),
+        other => Err(format!("no file operation numbered {other}")),
+    };
+    match done {
+        Ok(()) => JNI_TRUE,
+        Err(e) => throw(&mut env, &e, JNI_FALSE),
+    }
+}
+
+/// Must match `Native.Op` in Kotlin. Checked by a test on the Kotlin side rather than
+/// here, because here they are only numbers.
+const OP_INSERT_DISK: jint = 0;
+const OP_EJECT_DISK: jint = 1;
+const OP_FLUSH_DISKS: jint = 2;
+const OP_INSERT_TAPE: jint = 3;
+const OP_EJECT_TAPE: jint = 4;
+const OP_RECORD: jint = 5;
+const OP_STOP_RECORDING: jint = 6;
+const OP_SAVE_TAPE: jint = 7;
+const OP_SAVE_STATE: jint = 8;
+const OP_LOAD_STATE: jint = 9;
+
+/// Load a `.cmd`, `.bas` or `.asm`. Returns JSON: what happened, and where to start.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeLoadProgram<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass,
+    handle: jlong,
+    name: JString,
+) -> JString<'a> {
+    let null = JString::from(JObject::null());
+    let emu = emu!(handle, null);
+    let Some(name) = rust_string(&mut env, &name) else {
+        return throw(
+            &mut env,
+            "no program was named",
+            JString::from(JObject::null()),
+        );
+    };
+    match emu.load_program(&name) {
+        Ok((said, entry)) => {
+            let json = serde_json::json!({ "said": said, "entry": entry }).to_string();
+            java_string(&mut env, &json)
+        }
+        Err(e) => throw(&mut env, &e, JString::from(JObject::null())),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeStartAt(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    addr: jint,
+) {
+    let emu = emu!(handle);
+    if let Err(e) = emu.start_at(addr as u16) {
+        throw(&mut env, &e, ());
+    }
+}
+
+/// Write the screen out as a PNG and return where it landed.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeScreenshot<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass,
+    handle: jlong,
+    name: JString,
+) -> JString<'a> {
+    let null = JString::from(JObject::null());
+    let emu = emu!(handle, null);
+    let Some(name) = rust_string(&mut env, &name) else {
+        return throw(
+            &mut env,
+            "no file was named",
+            JString::from(JObject::null()),
+        );
+    };
+    match emu.screenshot(&name) {
+        Ok(p) => java_string(&mut env, &p.display().to_string()),
+        Err(e) => throw(&mut env, &e, JString::from(JObject::null())),
+    }
+}
+
+/// Every call that takes nothing and returns a string.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeText<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass,
+    handle: jlong,
+    what: jint,
+    addr: jint,
+    count: jint,
+) -> JString<'a> {
+    // The two that are static: they describe the build rather than a machine, so they
+    // answer with no handle at all and the app can ask before it starts one.
+    let text = match what {
+        TEXT_PRESETS => return java_string(&mut env, &Emu::presets_json()),
+        TEXT_KEYBOARD => return java_string(&mut env, &Emu::keyboard_json()),
+        _ => {
+            let emu = emu!(handle, JString::from(JObject::null()));
+            match what {
+                TEXT_DETAILS => emu.details(),
+                TEXT_CONFIG => emu.config_json(),
+                TEXT_SCREEN => emu.screen_text(),
+                TEXT_REGISTERS => emu.registers(),
+                TEXT_DISASM => emu.disassemble(addr as u16, count.max(1) as usize),
+                other => {
+                    return throw(
+                        &mut env,
+                        &format!("no readout numbered {other}"),
+                        JString::from(JObject::null()),
+                    )
+                }
+            }
+        }
+    };
+    java_string(&mut env, &text)
+}
+
+/// Must match `Native.Text` in Kotlin.
+const TEXT_DETAILS: jint = 0;
+const TEXT_CONFIG: jint = 1;
+const TEXT_SCREEN: jint = 2;
+const TEXT_REGISTERS: jint = 3;
+const TEXT_DISASM: jint = 4;
+const TEXT_PRESETS: jint = 5;
+const TEXT_KEYBOARD: jint = 6;
+
+// ---- the debugger -------------------------------------------------------------------
+
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativePeek<'a>(
+    env: JNIEnv<'a>,
+    _class: JClass,
+    handle: jlong,
+    addr: jint,
+    len: jint,
+) -> JByteArray<'a> {
+    let null = JByteArray::from(JObject::null());
+    let emu = emu!(handle, null);
+    let bytes = emu.peek(addr as u16, len.clamp(0, 0x10000) as usize);
+    let signed: Vec<jbyte> = bytes.iter().map(|b| *b as jbyte).collect();
+    match env.new_byte_array(signed.len() as i32) {
+        Ok(arr) => {
+            let _ = env.set_byte_array_region(&arr, 0, &signed);
+            arr
+        }
+        Err(_) => JByteArray::from(JObject::null()),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativePoke(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    addr: jint,
+    data: JByteArray,
+) {
+    let emu = emu!(handle);
+    let Ok(len) = env.get_array_length(&data) else {
+        return;
+    };
+    let mut signed = vec![0i8; len as usize];
+    if env.get_byte_array_region(&data, 0, &mut signed).is_err() {
+        return;
+    }
+    emu.poke(addr as u16, signed.into_iter().map(|b| b as u8).collect());
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeStep(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
+    emu!(handle).step();
+}

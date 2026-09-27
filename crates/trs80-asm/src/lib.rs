@@ -92,7 +92,13 @@ impl core::fmt::Display for Diagnostic {
         // not a thing anyone says about a line of text, and every other compiler counts
         // from one here.
         match self.col {
-            Some(col) => write!(f, "line {}, column {}: {what}: {}", self.line, col + 1, self.message)?,
+            Some(col) => write!(
+                f,
+                "line {}, column {}: {what}: {}",
+                self.line,
+                col + 1,
+                self.message
+            )?,
             None => write!(f, "line {}: {what}: {}", self.line, self.message)?,
         }
         // Bounded, because this line is echoed back to whoever asked — including a
@@ -487,7 +493,9 @@ fn locate(l: &SrcLine, message: &str) -> Option<(usize, usize)> {
     }
     let mut found = None;
     for s in &l.toks {
-        let Some(len) = spelt(&s.tok, want) else { continue };
+        let Some(len) = spelt(&s.tok, want) else {
+            continue;
+        };
         if found.is_some() {
             return None;
         }
@@ -1146,7 +1154,8 @@ mod tests {
             d.message
         );
         assert_eq!(
-            underlined(d), "\"abc",
+            underlined(d),
+            "\"abc",
             "an unterminated string should point at the quote that opened it"
         );
     }
@@ -1227,8 +1236,16 @@ mod tests {
         assert_eq!(listed, emitted, "{:?}", a.line_addr);
 
         // Both origins show up, so this is a map and not one flat run.
-        assert!(a.line_addr.iter().any(|l| l.pc == 0x7D00), "{:?}", a.line_addr);
-        assert!(a.line_addr.iter().any(|l| l.pc == 0x8000), "{:?}", a.line_addr);
+        assert!(
+            a.line_addr.iter().any(|l| l.pc == 0x7D00),
+            "{:?}",
+            a.line_addr
+        );
+        assert!(
+            a.line_addr.iter().any(|l| l.pc == 0x8000),
+            "{:?}",
+            a.line_addr
+        );
 
         // An `ORG`, an `END` and a label on its own emit nothing, so they are absent —
         // there is no address to show for a line that put nothing in memory.
@@ -1237,7 +1254,11 @@ mod tests {
 
         // And the listing's left margin agrees, line by line.
         for la in &a.line_addr {
-            let text = src.lines().nth(la.line - 1).expect("the line exists").trim_end();
+            let text = src
+                .lines()
+                .nth(la.line - 1)
+                .expect("the line exists")
+                .trim_end();
             let row = a
                 .listing
                 .lines()

@@ -644,8 +644,15 @@ mod tests {
     /// because the text still has to be drawn, and drawing nothing is not an option.
     #[test]
     fn what_does_not_lex_becomes_bad_to_the_end_of_the_line() {
-        for src in ["\tDEFM \"unterminated", "\tDEFB &Z1", "\tDEFB 99999999999999999999"] {
-            assert!(line(src).is_err(), "this test needs a line that fails: {src:?}");
+        for src in [
+            "\tDEFM \"unterminated",
+            "\tDEFB &Z1",
+            "\tDEFB 99999999999999999999",
+        ] {
+            assert!(
+                line(src).is_err(),
+                "this test needs a line that fails: {src:?}"
+            );
             let ps = pieces(src);
             let last = ps.last().unwrap_or_else(|| panic!("no pieces for {src:?}"));
             assert_eq!(last.kind, PieceKind::Bad, "{src:?}: {ps:?}");

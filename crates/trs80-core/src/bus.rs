@@ -1050,11 +1050,7 @@ mod tests {
             }
 
             for (addr, want) in expected {
-                assert_eq!(
-                    region(addr, top),
-                    want,
-                    "{addr:04X} on a {ram:?} machine"
-                );
+                assert_eq!(region(addr, top), want, "{addr:04X} on a {ram:?} machine");
 
                 // A value the hardware is unlikely to be showing on its own — the floppy
                 // controller answers 80 with no drive selected, and an idle keyboard row

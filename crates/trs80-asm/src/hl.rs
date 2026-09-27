@@ -90,10 +90,9 @@ pub fn spans(line: &str) -> Vec<Span> {
     if let Some(&first) = real.first() {
         let p = pieces[first];
         if p.kind == PieceKind::Ident {
-            let next_is_colon = real
-                .get(1)
-                .map(|&i| pieces[i])
-                .is_some_and(|n| n.kind == PieceKind::Punct && &line[n.start..n.start + n.len] == ":");
+            let next_is_colon = real.get(1).map(|&i| pieces[i]).is_some_and(|n| {
+                n.kind == PieceKind::Punct && &line[n.start..n.start + n.len] == ":"
+            });
             // At the left margin, or followed by a colon. Both are how a label is written,
             // and a line indented with neither is an instruction with no label.
             if p.start == 0 || next_is_colon {

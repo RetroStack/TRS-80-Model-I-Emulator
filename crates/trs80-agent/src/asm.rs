@@ -545,7 +545,9 @@ mod tests {
         let b = built("\tINCLUDE\t\"other.asm\"\n\tRET\n", 0x7D00, K16);
         assert!(!b.report.ok);
         assert!(
-            b.report.problems[0].message.contains("cannot resolve INCLUDE"),
+            b.report.problems[0]
+                .message
+                .contains("cannot resolve INCLUDE"),
             "{:?}",
             b.report.problems
         );
@@ -624,7 +626,11 @@ mod tests {
     /// The gutter's data survives the trip, and the report is JSON a phone can read.
     #[test]
     fn the_report_carries_the_gutter_and_round_trips_as_json() {
-        let b = built("\tORG\t7D00h\nGO:\tLD\tA,5\n\tRET\n\tEND\tGO\n", 0x7D00, K16);
+        let b = built(
+            "\tORG\t7D00h\nGO:\tLD\tA,5\n\tRET\n\tEND\tGO\n",
+            0x7D00,
+            K16,
+        );
         assert_eq!(
             b.report.line_addr.iter().map(|l| l.pc).collect::<Vec<_>>(),
             vec![0x7D00, 0x7D02],

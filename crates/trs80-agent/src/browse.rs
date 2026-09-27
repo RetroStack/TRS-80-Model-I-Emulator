@@ -119,8 +119,9 @@ pub enum Needle {
 impl Needle {
     /// One syntax for all three front ends.
     ///
-    /// `"SCORE"` in quotes is text; a leading `=` is a 16-bit word (`=7D00`, or any spelling
-    /// [`parse_addr`](crate::encode::parse_addr) takes); anything else is hex bytes (`3E 05`).
+    /// `"SCORE"` in quotes is text; a leading `=` is a 16-bit word in hex (`=7D00`, or the marked
+    /// spellings [`parse_addr`](crate::encode::parse_addr) takes, such as `=7D00h`); anything else
+    /// is hex bytes (`3E 05`).
     /// Quotes are the marker rather than a mode, because `FADE` is a legitimate pair of bytes and
     /// a legitimate thing to look for as text.
     pub fn parse(s: &str) -> Option<Needle> {
@@ -139,13 +140,16 @@ impl Needle {
             });
         }
         if let Some(rest) = s.strip_prefix('=') {
-            // `parse_addr` first, so every spelling it takes works here too — and then bare hex,
-            // because `=` has already said this is an address and addresses in this machine are
-            // written in hex. Without the fallback `=7D00` is not a number at all: `parse_addr`
-            // ends by trying decimal, and `7D00` is not decimal.
+            // Bare digits are hex, like every byte and address beside this field. They used to go
+            // to `parse_addr` first, which reads a bare number as decimal whenever it can — so
+            // `=7D00` found 7D00h, because it is not decimal, while `=1234` quietly looked for
+            // 04D2h. The marked spellings (`0x1234`, `$1234`, `1234h`) still work, through
+            // `parse_addr`. More than sixteen bits is refused rather than cut down to some.
             let rest = rest.trim();
-            return crate::encode::parse_addr(rest)
-                .or_else(|| u32::from_str_radix(rest, 16).ok())
+            return u32::from_str_radix(rest, 16)
+                .ok()
+                .or_else(|| crate::encode::parse_addr(rest))
+                .filter(|&v| v <= 0xFFFF)
                 .map(|v| Needle::Word(v as u16));
         }
         crate::encode::parse_hex(s)
@@ -389,6 +393,27 @@ mod tests {
         let word = Needle::parse("=7D00").expect("a word");
         assert_eq!(find_next(&word, 0, &peek), Some(0x6200));
         assert_eq!(word.len(), 2);
+    }
+
+    /// A word's bare digits are hex, whichever digits they happen to be.
+    ///
+    /// `=1234` is 1234h, as every number beside the find field is. It used to be decimal 1234 —
+    /// because it *can* be read as decimal, where `=7D00` cannot — so two words that look alike
+    /// searched in two different bases.
+    #[test]
+    fn a_word_is_hex_whatever_its_digits() {
+        for spelling in ["=1234", "=1234h", "=0x1234", "=$1234", "= 1234"] {
+            assert_eq!(
+                Needle::parse(spelling),
+                Some(Needle::Word(0x1234)),
+                "{spelling}"
+            );
+        }
+        assert_eq!(
+            Needle::parse("=12345"),
+            None,
+            "seventeen bits is not a word"
+        );
     }
 
     /// Find-again wraps the space exactly once and then gives up.

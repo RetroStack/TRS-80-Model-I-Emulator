@@ -48,7 +48,18 @@ rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
 ```
 
 Xcode 16 or later. Nothing else: no CocoaPods, no Swift Package dependencies, no
-XCFramework to fetch.
+XCFramework to fetch. On an Intel Mac only `x86_64-apple-ios` is needed for the simulator;
+`aarch64-apple-ios-sim` is the Apple silicon equivalent.
+
+**An installed Xcode is not necessarily the selected one.** `xcode-select -p` can point at
+`/Library/Developer/CommandLineTools`, and then `xcodebuild` refuses with "requires Xcode" even
+though Xcode is in `/Applications`. `./test.sh` finds it and sets `DEVELOPER_DIR` for itself, so
+it needs nothing from you; pointing `xcode-select` at Xcode is the permanent fix and needs
+`sudo`, which is why the script does not depend on it:
+
+```sh
+sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+```
 
 ### Then
 
@@ -95,6 +106,25 @@ cover the boundary between the two languages, which nothing else checks — see 
 
 Run the Xcode tests on the **simulator**. The contract tests read `ffi.rs` and `trs80.h`
 from the build machine's filesystem, which the simulator shares and a device does not.
+
+### What has actually been run, and what has not
+
+Worth stating plainly, because "it compiles" and "it works" are different claims and the gap is
+where this port's remaining risk lives.
+
+Run: the app builds, installs, launches and passes its 14 tests in an iOS 26.3 simulator
+(iPhone 17 Pro, on an Intel host, Xcode 26.3), and the arm64 device slice builds and links
+(`xcodebuild build -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO`).
+
+Not run: everything a simulator cannot be honest about — the audio session against a real
+silent switch, the document picker and share sheet, suspend-and-flush when the system takes the
+app away, and the Z80's speed on real hardware. None of those are covered by a passing test
+suite, and a green `./test.sh` should not be read as covering them.
+
+One thing to know about the test bundle: `libtrs80_ios.a` is linked into `TRS80Tests` as well
+as into the app, so `LibraryTests` exercises the bundle's own copy of the emulator rather than
+the app's. Harmless — they are built from the same source in the same build — but it means these
+tests check the library, not the app's instance of it.
 
 ---
 

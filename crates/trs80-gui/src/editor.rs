@@ -88,6 +88,10 @@ pub(crate) struct Editor {
     /// Without it, a stopped machine would be scrolled back to every frame and there would be no
     /// way to look anywhere else while it is stopped.
     seen_pc: Option<u16>,
+    /// Which of the bottom panel's tabs is showing.
+    pub(crate) pane: crate::browser::Pane,
+    /// The memory browser's own state.
+    pub(crate) memory: crate::browser::Memory,
 }
 
 /// A place in the text, as a problem describes it.
@@ -126,6 +130,8 @@ impl Default for Editor {
             loaded: false,
             show: None,
             seen_pc: None,
+            pane: crate::browser::Pane::default(),
+            memory: crate::browser::Memory::default(),
         }
     }
 }
@@ -373,7 +379,7 @@ impl App {
                         ui.separator();
                         toggled = self.editor_ui(ui, view);
                         ui.separator();
-                        self.editor_report(ui);
+                        self.editor_panel(ui, view);
                     });
                 self.show_editor = open;
             } else {
@@ -391,7 +397,7 @@ impl App {
                 egui::TopBottomPanel::bottom("editor-report")
                     .resizable(true)
                     .default_height(190.0)
-                    .show(ctx, |ui| self.editor_report(ui));
+                    .show(ctx, |ui| self.editor_panel(ui, view));
                 egui::CentralPanel::default().show(ctx, |ui| toggled = self.editor_ui(ui, view));
                 if ctx.input(|i| i.viewport().close_requested()) {
                     self.show_editor = false;
@@ -776,6 +782,19 @@ impl App {
             ui.style_mut().override_font_id = Some(egui::FontId::monospace(FONT - 2.0));
             ui.label(view.regs.text().replace('\n', "   "));
         });
+    }
+
+    /// The bottom panel: the report, the memory browser, or the watch list.
+    fn editor_panel(&mut self, ui: &mut egui::Ui, view: &MachineView) {
+        self.editor_pane_tabs(ui);
+        egui::ScrollArea::vertical()
+            .id_salt("editor-panel")
+            .auto_shrink([false, false])
+            .show(ui, |ui| match self.editor.pane {
+                crate::browser::Pane::Report => self.editor_report(ui),
+                crate::browser::Pane::Memory => self.memory_pane(ui, view),
+                crate::browser::Pane::Watch => self.watch_pane(ui, view),
+            });
     }
 
     /// Where the bytes go, and what is wrong.

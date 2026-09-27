@@ -5,6 +5,7 @@
 //! same handle an agent holds, which is what lets a person type into the window while
 //! an agent is working.
 
+mod browser;
 mod debugger;
 mod editor;
 mod icons;
@@ -2875,6 +2876,7 @@ mod tests {
             ("lib.rs", include_str!("lib.rs")),
             ("debugger.rs", include_str!("debugger.rs")),
             ("editor.rs", include_str!("editor.rs")),
+            ("browser.rs", include_str!("browser.rs")),
             ("library.rs", include_str!("library.rs")),
             ("keymap.rs", include_str!("keymap.rs")),
             // `lamps.rs` was missing from this list, so the six lamp glyphs it draws

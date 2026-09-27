@@ -24,6 +24,95 @@ struct Look: Equatable {
     var scanlines = false
 }
 
+/// What the editor draws while debugging, decoded from `Native.Text.debug`.
+///
+/// Decided in Rust — see `emu.rs` — and only drawn here: which lines hold breakpoints, which line
+/// the processor is on, and why it stopped are all answers that side gives.
+struct Debug: Equatable {
+    var paused = false
+    var pc = 0
+    /// Why the machine stopped, when it stopped itself: a breakpoint or a watchpoint.
+    var stopped: String?
+    /// The source line the processor is on, when this source is what is in the machine.
+    var line: Int?
+    /// Every line with a breakpoint mark, ascending.
+    var breaks: [Int] = []
+    /// Whether the marks can be trusted; when not, `note` says why.
+    var live = false
+    var note = ""
+    /// Three lines, one rendering shared by every front end.
+    var registers = ""
+    var watches: [Watch] = []
+
+    /// A watched range; `write` true for writes, false for reads.
+    struct Watch: Equatable, Hashable {
+        var lo: Int
+        var hi: Int
+        var write: Bool
+    }
+
+    static func of(_ json: String) -> Debug {
+        let o = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
+        return Debug(
+            paused: o["paused"] as? Bool ?? false,
+            pc: o["pc"] as? Int ?? 0,
+            stopped: o["stopped"] as? String,
+            line: o["line"] as? Int,
+            breaks: o["breaks"] as? [Int] ?? [],
+            live: o["live"] as? Bool ?? false,
+            note: o["note"] as? String ?? "",
+            registers: o["registers"] as? String ?? "",
+            watches: (o["watches"] as? [[String: Any]] ?? []).map {
+                Watch(
+                    lo: $0["lo"] as? Int ?? 0,
+                    hi: $0["hi"] as? Int ?? 0,
+                    write: $0["write"] as? Bool ?? false
+                )
+            }
+        )
+    }
+}
+
+/// A page of the memory browser, decoded from `trs80_memory`.
+///
+/// The character column and every reading of the cursor's bytes are Rust's, so this page shows
+/// the same bytes the same way as every other front end.
+struct MemoryPage: Equatable {
+    var at = 0
+    var rows: [Row] = []
+    /// One line naming every reading of the cursor's bytes.
+    var values = ""
+    /// What the cursor's little-endian word points at, taken as an address.
+    var pointsAt = ""
+    /// The cursor's little-endian word, for following it as an address.
+    var word = 0
+
+    /// One row: its address, its bytes, and the bytes as the machine would draw them.
+    struct Row: Equatable, Hashable {
+        var addr: Int
+        var bytes: [Int]
+        var text: String
+    }
+
+    static func of(_ json: String) -> MemoryPage {
+        let o = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
+        let v = o["values"] as? [String: Any] ?? [:]
+        return MemoryPage(
+            at: o["at"] as? Int ?? 0,
+            rows: (o["rows"] as? [[String: Any]] ?? []).map {
+                Row(
+                    addr: $0["addr"] as? Int ?? 0,
+                    bytes: $0["bytes"] as? [Int] ?? [],
+                    text: $0["text"] as? String ?? ""
+                )
+            },
+            values: v["note"] as? String ?? "",
+            pointsAt: v["points_at"] as? String ?? "",
+            word: v["word_le"] as? Int ?? 0
+        )
+    }
+}
+
 /// The emulator, owned by the app.
 ///
 /// Nothing else holds the handle. The thread rules are the awkward part of any native port
@@ -254,7 +343,8 @@ final class Machine {
 
     // ---- writing assembly -------------------------------------------------------------
 
-    /// Assembles `src`; with `inject` puts it in the machine, and with `run` starts it.
+    /// Assembles `src`; with `inject` puts it in the machine, and with `run` starts it. `inject`
+    /// alone is Load: in, pointed at the entry, and waiting there.
     func assemble(_ src: String, origin: Int, inject: Bool, run: Bool) -> String {
         guard let h = handle else { return "{}" }
         return src.withCString {
@@ -483,6 +573,47 @@ final class Machine {
     }
 
     func step() { call { trs80_step($0) } }
+    func stepOver() { call { trs80_step_over($0) } }
+
+    // MARK: - The debugger in the editor
+
+    /// The editor's buffer changed; `newDocument` when it is a different file altogether.
+    func edited(newDocument: Bool) { call { trs80_edited($0, newDocument) } }
+
+    /// A tap on a line number. Returns the line that changed, or 0 if the machine is gone.
+    @discardableResult
+    func toggleBreak(_ line: Int) -> Int {
+        guard let h = handle else { return 0 }
+        return Int(trs80_toggle_break(UnsafeMutableRawPointer(h), Int32(line)))
+    }
+
+    /// Watch a range for writes or reads, or stop watching it.
+    func watch(_ lo: Int, _ hi: Int, write: Bool, on: Bool) {
+        call { trs80_watch($0, Int32(lo), Int32(hi), write, on) }
+    }
+
+    /// What the editor draws while debugging.
+    func debug() -> Debug { Debug.of(text(.debug) ?? "{}") }
+
+    /// A page of memory, with what the bytes at `cursor` read as.
+    func memory(at: Int, rows: Int, width: Int, cursor: Int) -> MemoryPage {
+        guard let h = handle else { return MemoryPage() }
+        let json = Native.takingString(
+            trs80_memory(
+                UnsafeMutableRawPointer(h), Int32(at), Int32(rows), Int32(width), Int32(cursor)
+            )
+        )
+        return MemoryPage.of(json ?? "{}")
+    }
+
+    /// Where `needle` next appears at or after `from`, or nil for nowhere. A needle that cannot
+    /// be read is nil too, with the reason — which says how to write one — in `message`.
+    func find(_ needle: String, from: Int) -> Int? {
+        guard let h = handle else { return nil }
+        let at = needle.withCString { trs80_find(UnsafeMutableRawPointer(h), $0, Int32(from)) }
+        if at == -2 { fail(Native.lastError ?? "that cannot be looked for") }
+        return at >= 0 ? Int(at) : nil
+    }
 
     /// Power-cycle with a different machine. `true` when it took.
     ///

@@ -322,6 +322,11 @@ enum {
     TRS80_TEXT_PAD_KEYS = 7,
     /** The two syntax palettes. Static: it describes the language, not a machine. */
     TRS80_TEXT_SYNTAX = 8,
+    /**
+     * What the editor draws while debugging, as JSON: its breakpoints, the line the processor
+     * is on, why it stopped, the registers and the watches.
+     */
+    TRS80_TEXT_DEBUG = 9,
 };
 
 /** A readout, as text. Caller frees. `addr` and `count` are only used by DISASM. */
@@ -340,8 +345,59 @@ size_t trs80_peek(trs80_t *handle, int addr, unsigned char *out, size_t len);
 
 void trs80_poke(trs80_t *handle, int addr, const unsigned char *data, size_t len);
 
-/** One instruction. */
+/**
+ * One instruction, and stay stopped. Pauses first, so a step pressed while the machine runs
+ * stops it rather than nudging a running machine.
+ */
 void trs80_step(trs80_t *handle);
+
+/**
+ * One line: a call, a restart or a block move runs to the instruction after it, rather than
+ * diving into the routine. The machine may run while it does.
+ */
+void trs80_step_over(trs80_t *handle);
+
+/* ---- the debugger in the editor ----------------------------------------------------------- */
+
+/*
+ * The editor's breakpoints are lines of its source, kept here rather than in the app: where a
+ * tap on a comment lands, when a mark becomes a breakpoint in the machine and which breakpoints
+ * are the editor's own are all decided below this. The app says which line was tapped and when
+ * the buffer changed, and reads back TRS80_TEXT_DEBUG to draw.
+ *
+ * `trs80_assemble` with `inject` and not `run` is Load: the bytes go in, the processor is
+ * pointed at the entry, and the machine waits there.
+ */
+
+/** The buffer changed. `new_document` when it is a different file, which forgets the marks. */
+void trs80_edited(trs80_t *handle, bool new_document);
+
+/**
+ * A tap on a line number: set a breakpoint there or take one away. Returns the line that
+ * changed — the next line that emits anything, when the tap was on one that does not.
+ */
+int trs80_toggle_break(trs80_t *handle, int line);
+
+/**
+ * Watch a range for writes or reads, or stop watching it. The machine stops on the
+ * instruction after the one that touched it. Watches are part of a saved state, so loading
+ * one replaces them; breakpoints are not, and are left alone.
+ */
+void trs80_watch(trs80_t *handle, int lo, int hi, bool write, bool on);
+
+/**
+ * A page of `rows` rows of `width` bytes from `at`, as JSON, with what the bytes at `cursor`
+ * read as — unsigned, signed, both byte orders, and what the word points at. The character
+ * column is the machine's own set. Caller frees.
+ */
+char *trs80_memory(trs80_t *handle, int at, int rows, int width, int cursor);
+
+/**
+ * Where `needle` next appears at or after `from`, wrapping once. `3E 05` is bytes, `"SCORE"`
+ * in quotes is text as the machine draws it, `=7D00` is a 16-bit word. -1 for nowhere; -2 when
+ * the needle cannot be read, with the reason in trs80_last_error.
+ */
+int trs80_find(trs80_t *handle, const char *needle, int from);
 
 #ifdef __cplusplus
 }

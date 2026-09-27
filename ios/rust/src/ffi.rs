@@ -757,6 +757,7 @@ pub extern "C" fn trs80_text(
                     TEXT_SCREEN => emu.screen_text(),
                     TEXT_REGISTERS => emu.registers(),
                     TEXT_DISASM => emu.disassemble(addr as u16, count.max(1) as usize),
+                    TEXT_DEBUG => emu.debug_json(),
                     other => {
                         remember(format!("no readout numbered {other}"));
                         return std::ptr::null_mut();
@@ -781,6 +782,9 @@ pub const TEXT_KEYBOARD: c_int = 6;
 pub const TEXT_PAD_KEYS: c_int = 7;
 /// The two syntax palettes. Static: it describes the language, not a machine.
 pub const TEXT_SYNTAX: c_int = 8;
+/// What the editor draws while debugging: its breakpoints, the line the processor is on, why it
+/// stopped, the registers and the watches.
+pub const TEXT_DEBUG: c_int = 9;
 
 // ---- the debugger ---------------------------------------------------------------------
 
@@ -835,6 +839,93 @@ pub extern "C" fn trs80_step(handle: *mut c_void) {
     guarded((), || emu!(handle).step())
 }
 
+/// One line: a call, a restart or a block move runs to the instruction after it.
+#[no_mangle]
+pub extern "C" fn trs80_step_over(handle: *mut c_void) {
+    guarded((), || emu!(handle).step_over())
+}
+
+// ---- the debugger in the editor ---------------------------------------------------------
+
+/// The editor's buffer changed; `new_document` when it is a different file altogether.
+#[no_mangle]
+pub extern "C" fn trs80_edited(handle: *mut c_void, new_document: bool) {
+    guarded((), || emu!(handle).edited(new_document))
+}
+
+/// A tap on a line number. Returns the line that changed, which is the next line that emits
+/// anything when the tap was on one that does not; 0 for a freed machine.
+#[no_mangle]
+pub extern "C" fn trs80_toggle_break(handle: *mut c_void, line: c_int) -> c_int {
+    guarded(0, || {
+        emu!(handle, 0).toggle_break(line.max(1) as u32) as c_int
+    })
+}
+
+/// Watch a range for writes or reads, or stop watching it.
+#[no_mangle]
+pub extern "C" fn trs80_watch(handle: *mut c_void, lo: c_int, hi: c_int, write: bool, on: bool) {
+    guarded((), || {
+        emu!(handle).watch(
+            lo.clamp(0, 0xFFFF) as u16,
+            hi.clamp(0, 0xFFFF) as u16,
+            write,
+            on,
+        )
+    })
+}
+
+/// A page of memory as JSON, with what the bytes at `cursor` read as. The caller frees it.
+#[no_mangle]
+pub extern "C" fn trs80_memory(
+    handle: *mut c_void,
+    at: c_int,
+    rows: c_int,
+    width: c_int,
+    cursor: c_int,
+) -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        let emu = emu!(handle, std::ptr::null_mut());
+        hand_over(emu.memory(
+            at as u16,
+            rows.clamp(1, 0xFFFF) as u16,
+            width.clamp(1, 0xFFFF) as u16,
+            cursor as u16,
+        ))
+    })
+}
+
+/// Where `needle` next appears at or after `from`.
+///
+/// -1 for nowhere. -2 when the needle cannot be read, with the reason — which says how to write
+/// one — in `trs80_last_error`.
+///
+/// # Safety
+///
+/// `needle` must be null or a valid NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_find(
+    handle: *mut c_void,
+    needle: *const c_char,
+    from: c_int,
+) -> c_int {
+    guarded(-1, || {
+        let emu = emu!(handle, -1);
+        let Some(needle) = borrow(needle) else {
+            remember("nothing to look for");
+            return -2;
+        };
+        match emu.find(needle, from as u16) {
+            Ok(Some(at)) => at as c_int,
+            Ok(None) => -1,
+            Err(e) => {
+                remember(e);
+                -2
+            }
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -872,10 +963,18 @@ mod tests {
             assert!(!trs80_file(null, OP_FLUSH_DISKS, 0, std::ptr::null()));
             assert!(trs80_text(null, TEXT_DETAILS, 0, 0).is_null());
             assert_eq!(trs80_peek(null, 0, lamps.as_mut_ptr(), 7), 0);
+            assert!(trs80_text(null, TEXT_DEBUG, 0, 0).is_null());
+            assert!(trs80_memory(null, 0, 8, 8, 0).is_null());
+            let needle = CString::new("3E 05").unwrap();
+            assert_eq!(trs80_find(null, needle.as_ptr(), 0), -1);
+            assert_eq!(trs80_toggle_break(null, 3), 0);
             // And the ones that return nothing simply return.
             trs80_key(null, 0, true, 0);
             trs80_reset(null, false);
             trs80_step(null);
+            trs80_step_over(null);
+            trs80_edited(null, true);
+            trs80_watch(null, 0x3C00, 0x3FFF, true, true);
             trs80_free(null);
         }
     }
@@ -1011,5 +1110,59 @@ mod tests {
             );
             assert!(text.len() > 10, "readout {what} is empty");
         }
+    }
+
+    /// The debugger's calls work through the ABI: a mark, a load, the readout, and a search.
+    ///
+    /// The behaviour is `emu.rs`'s and tested there; this checks the crossing — that each call
+    /// reaches it, and that an unreadable search is a -2 with a sentence rather than a -1 that
+    /// would read as "not found".
+    #[test]
+    fn the_debugger_crosses_the_abi() {
+        let root = root("debug");
+        let handle = unsafe { trs80_new(root.as_ptr(), std::ptr::null(), false, false) };
+        assert!(!handle.is_null());
+
+        assert_eq!(trs80_toggle_break(handle, 3), 3);
+        let src = CString::new("\tORG\t7D00h\nGO:\tDI\n\tLD\tA,5\n\tEND\tGO\n").unwrap();
+        let out = unsafe { trs80_assemble(handle, src.as_ptr(), 0x7D00, true, false) };
+        assert!(!out.is_null());
+        unsafe { trs80_string_free(out) };
+
+        let json = trs80_text(handle, TEXT_DEBUG, 0, 0);
+        assert!(
+            !json.is_null(),
+            "the debug readout needs a machine and has one"
+        );
+        let text = unsafe { CStr::from_ptr(json) }
+            .to_str()
+            .unwrap()
+            .to_string();
+        unsafe { trs80_string_free(json) };
+        let debug: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+        assert_eq!(debug["breaks"], serde_json::json!([3]), "{debug}");
+
+        let page = trs80_memory(handle, 0x7D00, 1, 8, 0x7D00);
+        assert!(!page.is_null());
+        let text = unsafe { CStr::from_ptr(page) }
+            .to_str()
+            .unwrap()
+            .to_string();
+        unsafe { trs80_string_free(page) };
+        let page: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+        assert_eq!(page["rows"][0]["bytes"][0], 0xF3, "the DI that was loaded");
+
+        let found = CString::new("3E 05").unwrap();
+        assert_eq!(
+            unsafe { trs80_find(handle, found.as_ptr(), 0x7000) },
+            0x7D01
+        );
+        let nonsense = CString::new("not hex").unwrap();
+        assert_eq!(unsafe { trs80_find(handle, nonsense.as_ptr(), 0) }, -2);
+        let why = trs80_last_error();
+        assert!(!why.is_null(), "an unreadable search leaves its reason");
+        unsafe { trs80_string_free(why) };
+
+        unsafe { trs80_free(handle) };
     }
 }

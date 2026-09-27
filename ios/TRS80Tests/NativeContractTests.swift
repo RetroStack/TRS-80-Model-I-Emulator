@@ -111,9 +111,30 @@ struct NativeContractTests {
             ("TEXT_DISASM", .disassembly),
             ("TEXT_PRESETS", .presets),
             ("TEXT_KEYBOARD", .keyboard),
+            ("TEXT_DEBUG", .debug),
         ]
         for (name, text) in pairs {
             #expect(try Self.constant(name, in: ffi) == Int(text.rawValue), "\(name)")
+        }
+    }
+
+    /// The header's numbers are the library's numbers.
+    ///
+    /// The Swift enums are checked against `ffi.rs` above, but the header carries a third copy of
+    /// every readout and operation — `TRS80_TEXT_*` and `TRS80_OP_*` — which the header's own
+    /// comment says is pinned and which nothing compared. Renumbering one there passed every other
+    /// test here, and anything written against the header's names would have asked for the wrong
+    /// readout.
+    @Test("The header numbers its readouts and operations as the library does")
+    func headerConstants() throws {
+        let ffi = try Self.source("src/ffi.rs")
+        let header = try Self.source("include/trs80.h")
+
+        let pairs = try Regex(#"TRS80_((?:TEXT|OP)_\w+)\s*=\s*(\d+)"#)
+            .matchesAsPairs(in: header)
+        #expect(pairs.count >= 20, "the header's readouts and operations were not found")
+        for (name, value) in pairs {
+            #expect(try Self.constant(name, in: ffi) == value, "TRS80_\(name)")
         }
     }
 
@@ -330,6 +351,16 @@ private extension Regex where Output == AnyRegexOutput {
     func matchesAsStrings(in text: String, group: Int) throws -> [String] {
         text.matches(of: self).compactMap { match in
             match[group].range.map { String(text[$0]) }
+        }
+    }
+
+    /// Every match's first group as a name and its second as a number.
+    func matchesAsPairs(in text: String) throws -> [(String, Int)] {
+        text.matches(of: self).compactMap { match in
+            guard let name = match[1].range, let value = match[2].range,
+                  let number = Int(text[value])
+            else { return nil }
+            return (String(text[name]), number)
         }
     }
 }

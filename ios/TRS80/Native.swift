@@ -87,6 +87,10 @@ enum Native {
 
         /// The editor's two colour tables, light and dark. Static — it describes the language.
         case syntax = 8
+
+        /// What the editor draws while debugging, as JSON: its breakpoint lines, the line the
+        /// processor is on, why it stopped, the registers and the watches.
+        case debug = 9
     }
 
     // MARK: - Facts about the build

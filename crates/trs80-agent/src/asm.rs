@@ -229,6 +229,202 @@ pub fn map_state(map: &LineMap, edited: bool, loaded: bool) -> MapState {
     }
 }
 
+/// Breakpoints the way an editor holds them: lines of source, armed at whatever addresses the last
+/// build to reach the machine gave those lines.
+///
+/// Lines rather than addresses, which is the whole design. They survive a failed build, where there
+/// are no addresses at all; they survive editing; and they are resolved again every time a build is
+/// loaded — so re-assembling at a different origin moves the breakpoints with the code, instead of
+/// leaving them pointing at whatever is there now.
+///
+/// Every editor keeps exactly this state and needs exactly these rules — which line a click lands
+/// on, when a mark becomes a breakpoint in the machine, and which breakpoints are the editor's own
+/// to take away — so they are kept once, here, beside the map they depend on.
+#[derive(Clone, Debug, Default)]
+pub struct SourceBreaks {
+    /// The lines a breakpoint has been asked for, whether or not the machine holds one yet.
+    lines: std::collections::BTreeSet<u32>,
+    /// Each line that is armed, and the address it was armed at.
+    ///
+    /// Remembered rather than worked out again, for two reasons. `Breakpoints::clear` takes every
+    /// breakpoint including any an agent set, so the editor takes back only its own, by address.
+    /// And the map changes under an armed line — the buffer is edited, or rebuilt and not yet
+    /// loaded — so the address a line resolves to *now* need not be the one it was armed at.
+    armed: Vec<(u32, u16)>,
+    /// Which line each address belongs to, from the last build.
+    map: LineMap,
+    /// Whether the buffer has changed since that build.
+    ///
+    /// Not "differs from the file on disk". A file opened and compiled is clean and mapped; one
+    /// keystroke later it is still clean and no longer mapped.
+    edited: bool,
+    /// Whether that build's bytes reached the machine.
+    loaded: bool,
+}
+
+impl SourceBreaks {
+    /// A build happened. Its map replaces the last one whether or not it assembled — a failed build
+    /// has no addresses, which is what [`MapState::None`] says — and nothing of it is loaded yet.
+    ///
+    /// A mark set on a line that emits nothing moves to the line it will actually stop on, now that
+    /// there is a map to say which that is. Left where it was clicked, the dot would sit beside a
+    /// comment while the machine stopped three lines further down.
+    pub fn built(&mut self, report: &Report) {
+        self.map = LineMap::of(report);
+        self.edited = false;
+        self.loaded = false;
+        if !self.map.is_empty() {
+            let map = &self.map;
+            let land = |l: u32| map.addr_of_line(l).map_or(l, |(landed, _)| landed);
+            self.lines = self.lines.iter().map(|&l| land(l)).collect();
+            // The armed record moves with its mark. The address stays what it was — that is still
+            // what the machine holds until this build is loaded — but it now belongs to the line
+            // the mark is drawn on, so taking the mark away takes the breakpoint with it.
+            for entry in &mut self.armed {
+                entry.0 = land(entry.0);
+            }
+        }
+    }
+
+    /// That build is in the machine: arm every line at the address it was given.
+    ///
+    /// Only now. Before this, an address from the map holds whatever was there before, and a
+    /// breakpoint armed on it would stop somewhere unrelated.
+    pub fn loaded(&mut self, session: &Session) {
+        self.loaded = true;
+        self.rearm(session);
+    }
+
+    /// The buffer changed, so the map's line numbers may no longer describe it.
+    pub fn edited(&mut self) {
+        self.edited = true;
+    }
+
+    /// A different document. Its line numbers mean nothing here, so the marks and the map go.
+    ///
+    /// The *armed addresses* are left alone, deliberately. They are real breakpoints in a real
+    /// machine, and opening a file is not a reason to disarm something the machine is holding; the
+    /// next build to be loaded takes them back.
+    pub fn forget(&mut self) {
+        self.lines.clear();
+        self.map = LineMap::default();
+        self.edited = false;
+        self.loaded = false;
+    }
+
+    /// Ask for a breakpoint on a line, or take one away. Answers the line that changed.
+    ///
+    /// A click on a mark takes that mark away. Anywhere else, the line lands where
+    /// [`LineMap::addr_of_line`] sends it — a comment, a bare label or an `ORG` lands on the next
+    /// line that emits, because that is where the instruction is — and toggles the mark there, so
+    /// a second click on the same blank line undoes the first.
+    ///
+    /// Taking a mark away disarms it at once, whatever the map is worth: the address it was armed
+    /// at is remembered, so nothing has to be guessed. Setting one arms it at once only when the
+    /// map is live; otherwise the mark stands and [`state`](Self::state) says why it is not doing
+    /// anything yet.
+    pub fn toggle(&mut self, line: u32, session: &Session) -> u32 {
+        let landed = if self.lines.contains(&line) {
+            line
+        } else {
+            self.map
+                .addr_of_line(line)
+                .map_or(line, |(landed, _)| landed)
+        };
+        if self.lines.remove(&landed) {
+            self.disarm(landed, session);
+        } else {
+            self.lines.insert(landed);
+            if self.state() == MapState::Live {
+                self.rearm(session);
+            }
+        }
+        landed
+    }
+
+    /// What the marks are worth at this moment.
+    pub fn state(&self) -> MapState {
+        map_state(&self.map, self.edited, self.loaded)
+    }
+
+    pub fn map(&self) -> &LineMap {
+        &self.map
+    }
+
+    pub fn contains(&self, line: u32) -> bool {
+        self.lines.contains(&line)
+    }
+
+    /// Every marked line, ascending.
+    pub fn lines(&self) -> impl Iterator<Item = u32> + '_ {
+        self.lines.iter().copied()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
+
+    /// The line the processor is about to execute, when this source is what is in the machine.
+    ///
+    /// Only when the map is live. With a stale one the line numbers no longer describe the buffer,
+    /// and a confident highlight on the wrong line is worse than none.
+    pub fn line_at(&self, pc: u16) -> Option<u32> {
+        match self.state() {
+            MapState::Live => self.map.line_at(pc),
+            _ => None,
+        }
+    }
+
+    /// Put every line's breakpoint into the machine, and take this editor's old ones out.
+    ///
+    /// A line that resolves to the same address as last time stays armed rather than flickering
+    /// off and on, which matters because the machine may be running.
+    fn rearm(&mut self, session: &Session) {
+        let old = std::mem::take(&mut self.armed);
+        let wanted: Vec<(u32, u16)> = self
+            .lines
+            .iter()
+            .filter_map(|&l| self.map.addr_of_line(l).map(|(_, at)| (l, at)))
+            .collect();
+        self.armed = wanted.clone();
+        session.with(move |ctx| {
+            for &(_, at) in &old {
+                if !wanted.iter().any(|&(_, w)| w == at) {
+                    ctx.machine.breakpoints.remove(at);
+                }
+            }
+            for &(_, at) in &wanted {
+                ctx.machine.breakpoints.add(at);
+            }
+        });
+    }
+
+    /// Take one line's breakpoints out of the machine — every address armed for it, unless another
+    /// line still holds the same one.
+    ///
+    /// More than one only after two marks have landed on the same line, which a rebuild can do.
+    fn disarm(&mut self, line: u32, session: &Session) {
+        let gone: Vec<u16> = self
+            .armed
+            .iter()
+            .filter(|&&(l, _)| l == line)
+            .map(|&(_, at)| at)
+            .collect();
+        self.armed.retain(|&(l, _)| l != line);
+        let free: Vec<u16> = gone
+            .into_iter()
+            .filter(|&at| !self.armed.iter().any(|&(_, a)| a == at))
+            .collect();
+        if !free.is_empty() {
+            session.with(move |ctx| {
+                for at in free {
+                    ctx.machine.breakpoints.remove(at);
+                }
+            });
+        }
+    }
+}
+
 /// Everything an editor needs to show after pressing Compile.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Report {
@@ -522,8 +718,16 @@ pub fn load(session: &Session, built: &Built, start: Start) -> Loaded {
     let started = match (start, image.entry, lost.is_empty()) {
         // A jump, not a call: nothing pushed and nothing to return to, which is what a freshly
         // loaded program wants. The same thing `trs80_run`'s `start` does.
+        //
+        // And let go, in the same mailbox turn. A machine stopped at a breakpoint is the usual
+        // state to press this in — having just fixed what the breakpoint showed — and moving the
+        // program counter without resuming left "running at 7D00" on screen over a machine that
+        // was not running at all.
         (Start::Run, Some(at), true) => {
-            session.with(move |ctx| ctx.machine.cpu.pc = at);
+            session.with(move |ctx| {
+                ctx.machine.cpu.pc = at;
+                ctx.resume();
+            });
             Some(at)
         }
         // The same jump, and then held there. Paused inside the one mailbox turn that moved the
@@ -897,19 +1101,39 @@ mod tests {
         );
     }
 
-    /// A build that does land, lands — and `run` sends the machine to its entry point.
+    /// A build that does land, lands — and `run` sends the machine to its entry point and lets it
+    /// go, even from a machine that was stopped.
     #[test]
     fn a_program_that_fits_is_written_and_started() {
         let s = session(RamSize::K16);
-        let b = built("\tORG\t7D00h\nGO:\tDEFB\t0C9h\n\tEND\tGO\n", 0x7D00, K16);
+        assert!(
+            s.with(|c| c.pacer.is_paused()),
+            "the fixture starts stopped"
+        );
+        // Interrupts off, then a loop on the spot: once it is running, the program counter can
+        // only be at the loop.
+        let b = built(
+            "\tORG\t7D00h\nGO:\tDI\nHERE:\tJR\tHERE\n\tEND\tGO\n",
+            0x7D00,
+            K16,
+        );
         assert!(b.loadable(), "{:?}", b.report.segments);
 
         let loaded = load(&s, &b, Start::Run);
         assert!(loaded.lost.is_empty(), "{:?}", loaded.lost);
         assert_eq!(loaded.entry, Some(0x7D00));
         assert_eq!(loaded.started, Some(0x7D00));
-        assert_eq!(s.with(|c| c.machine.cpu.pc), 0x7D00);
-        assert_eq!(s.with(|c| c.machine.peek(0x7D00)), 0xC9);
+        assert_eq!(s.with(|c| c.machine.peek(0x7D00)), 0xF3);
+        assert!(!s.with(|c| c.pacer.is_paused()), "run means running");
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while s.with(|c| c.machine.cpu.pc) != 0x7D01 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "it never reached the loop, so it did not run from the entry"
+            );
+            std::thread::yield_now();
+        }
 
         // The labels came out too, so a disassembly around it reads properly.
         assert!(labels(&b).contains(&(0x7D00u16, "GO".to_string())));
@@ -967,5 +1191,221 @@ mod tests {
         let json = serde_json::to_string(&b.report).expect("serialises");
         let back: Report = serde_json::from_str(&json).expect("and comes back");
         assert_eq!(back, b.report);
+    }
+
+    /// 1 ORG, 2 comment, 3 `LD` at 7D00, 4 `INC` at 7D02, 5 `JR` at 7D03, 6 END.
+    const LOOP: &str =
+        "\tORG\t7D00h\n; a comment\nSTART:\tLD\tA,1\n\tINC\tA\n\tJR\tSTART\n\tEND\tSTART\n";
+
+    fn armed(s: &Session, at: u16) -> bool {
+        s.with(move |c| c.machine.breakpoints.contains(at))
+    }
+
+    /// Build and load `src`, and tell the marks so, the way an editor's Load button does.
+    fn build_and_load(s: &Session, marks: &mut SourceBreaks, src: &str) {
+        let b = built(src, 0x7D00, K16);
+        marks.built(&b.report);
+        let loaded = load(s, &b, Start::Leave);
+        assert!(loaded.lost.is_empty(), "the fixture must load: {loaded:?}");
+        marks.loaded(s);
+    }
+
+    /// A mark is a line until a build is in the machine, and a breakpoint after.
+    ///
+    /// Compile alone writes nothing, so arming against its addresses would stop in whatever was
+    /// already there — which is why a mark waits for the load.
+    #[test]
+    fn a_mark_becomes_a_breakpoint_only_when_its_build_is_loaded() {
+        let s = session(RamSize::K16);
+        let mut marks = SourceBreaks::default();
+
+        marks.toggle(4, &s);
+        assert!(marks.contains(4), "kept with no build at all");
+        assert_eq!(marks.state(), MapState::None);
+        assert!(!armed(&s, 0x7D02));
+
+        let b = built(LOOP, 0x7D00, K16);
+        marks.built(&b.report);
+        assert_eq!(marks.state(), MapState::NotLoaded);
+        assert!(!armed(&s, 0x7D02), "compiled is not loaded");
+
+        load(&s, &b, Start::Leave);
+        marks.loaded(&s);
+        assert_eq!(marks.state(), MapState::Live);
+        assert!(
+            armed(&s, 0x7D02),
+            "armed at the INC once it is really there"
+        );
+    }
+
+    /// A click on a line that emits nothing marks the line that does, and says which.
+    #[test]
+    fn a_click_on_a_comment_marks_the_instruction_below_it() {
+        let s = session(RamSize::K16);
+        let mut marks = SourceBreaks::default();
+        build_and_load(&s, &mut marks, LOOP);
+
+        assert_eq!(marks.toggle(2, &s), 3, "the comment lands on the LD");
+        assert!(marks.contains(3) && !marks.contains(2));
+        assert!(armed(&s, 0x7D00), "armed at once, because the map is live");
+
+        // The same blank click again undoes it, rather than doing nothing.
+        assert_eq!(marks.toggle(2, &s), 3);
+        assert!(marks.is_empty());
+        assert!(!armed(&s, 0x7D00), "and the machine lets go of it");
+    }
+
+    /// A mark set before there was a map moves to where it will stop, once there is one.
+    ///
+    /// Left beside the comment it was clicked on, the dot would say one line while the machine
+    /// stopped on another.
+    #[test]
+    fn a_build_moves_a_mark_onto_the_line_it_will_stop_on() {
+        let s = session(RamSize::K16);
+        let mut marks = SourceBreaks::default();
+        marks.toggle(2, &s);
+        assert!(
+            marks.contains(2),
+            "no map yet, so it stays where it was clicked"
+        );
+
+        build_and_load(&s, &mut marks, LOOP);
+        assert_eq!(marks.lines().collect::<Vec<_>>(), vec![3]);
+        assert!(armed(&s, 0x7D00));
+
+        // And a click on the dot where it is now drawn takes it away.
+        marks.toggle(3, &s);
+        assert!(marks.is_empty());
+        assert!(!armed(&s, 0x7D00));
+    }
+
+    /// Taking a mark away while the map is stale still disarms it.
+    ///
+    /// The address it was armed at is remembered, so there is nothing to guess. Before, a mark
+    /// removed after an edit left the machine stopping on a line with no dot beside it.
+    #[test]
+    fn a_mark_taken_away_after_an_edit_stops_nothing() {
+        let s = session(RamSize::K16);
+        let mut marks = SourceBreaks::default();
+        build_and_load(&s, &mut marks, LOOP);
+        marks.toggle(5, &s);
+        assert!(armed(&s, 0x7D03));
+
+        marks.edited();
+        assert_eq!(marks.state(), MapState::SourceChanged);
+        marks.toggle(5, &s);
+        assert!(
+            !armed(&s, 0x7D03),
+            "removed while stale, and disarmed all the same"
+        );
+
+        // Rebuilt but not loaded is stale in the other direction: the old program is what runs.
+        marks.toggle(5, &s);
+        let b = built(&format!("; one more line\n{LOOP}"), 0x7D00, K16);
+        marks.built(&b.report);
+        assert!(!armed(&s, 0x7D03), "set while stale is not armed");
+    }
+
+    /// A mark that a rebuild moves takes its breakpoint with it.
+    ///
+    /// Rebuilt and not yet loaded, the old program is still what runs, so the old address is still
+    /// right — and taking the mark away from the line it moved to must still find it.
+    #[test]
+    fn a_moved_mark_still_owns_its_breakpoint() {
+        let s = session(RamSize::K16);
+        let mut marks = SourceBreaks::default();
+        build_and_load(&s, &mut marks, LOOP);
+        marks.toggle(3, &s);
+        assert!(armed(&s, 0x7D00));
+
+        // Line 3 is now the comment, so the mark lands on the LD at line 4.
+        let edited = "\tORG\t7D00h\n; a comment\n; and another\nSTART:\tLD\tA,1\n\tEND\tSTART\n";
+        marks.built(&built(edited, 0x7D00, K16).report);
+        assert_eq!(marks.lines().collect::<Vec<_>>(), vec![4]);
+
+        marks.toggle(4, &s);
+        assert!(
+            !armed(&s, 0x7D00),
+            "the old program's breakpoint went with the mark"
+        );
+    }
+
+    /// Re-assembling at another origin moves the breakpoint with the code.
+    #[test]
+    fn a_load_at_a_new_origin_moves_every_breakpoint_with_the_code() {
+        let s = session(RamSize::K16);
+        let mut marks = SourceBreaks::default();
+        build_and_load(&s, &mut marks, LOOP);
+        marks.toggle(4, &s);
+        assert!(armed(&s, 0x7D02));
+
+        build_and_load(&s, &mut marks, &LOOP.replace("7D00h", "7E00h"));
+        assert!(armed(&s, 0x7E02), "armed where the INC is now");
+        assert!(!armed(&s, 0x7D02), "and gone from where it was");
+    }
+
+    /// The editor takes back its own breakpoints and nobody else's.
+    ///
+    /// `Breakpoints::clear` would take an agent's too, and a debugger that quietly disarms
+    /// somebody else's work is worse than one that leaves a mark behind.
+    #[test]
+    fn a_rebuild_leaves_other_breakpoints_alone() {
+        let s = session(RamSize::K16);
+        s.with(|c| c.machine.breakpoints.add(0x0049));
+        let mut marks = SourceBreaks::default();
+        build_and_load(&s, &mut marks, LOOP);
+        marks.toggle(4, &s);
+        marks.toggle(4, &s);
+        build_and_load(&s, &mut marks, LOOP);
+
+        assert!(
+            armed(&s, 0x0049),
+            "an agent's breakpoint survived the editor"
+        );
+        assert!(!armed(&s, 0x7D02));
+    }
+
+    /// Another document forgets the marks, and the next load takes back what they armed.
+    ///
+    /// Not at once: opening a file changes nothing in the machine, and the old program's
+    /// breakpoints are still real breakpoints in it.
+    #[test]
+    fn opening_another_document_forgets_its_marks_but_not_the_machine() {
+        let s = session(RamSize::K16);
+        let mut marks = SourceBreaks::default();
+        build_and_load(&s, &mut marks, LOOP);
+        marks.toggle(4, &s);
+
+        marks.forget();
+        assert!(marks.is_empty());
+        assert_eq!(marks.state(), MapState::None);
+        assert!(armed(&s, 0x7D02), "the machine still holds it");
+
+        build_and_load(&s, &mut marks, "\tORG\t7E00h\n\tRET\n\tEND\n");
+        assert!(!armed(&s, 0x7D02), "the next load takes it back");
+    }
+
+    /// The current line is only claimed when the map describes what is in the machine.
+    #[test]
+    fn the_current_line_is_only_known_while_the_map_is_live() {
+        let s = session(RamSize::K16);
+        let mut marks = SourceBreaks::default();
+        assert_eq!(marks.line_at(0x7D02), None, "no map");
+
+        let b = built(LOOP, 0x7D00, K16);
+        marks.built(&b.report);
+        assert_eq!(marks.line_at(0x7D02), None, "compiled, not loaded");
+
+        load(&s, &b, Start::Leave);
+        marks.loaded(&s);
+        assert_eq!(marks.line_at(0x7D02), Some(4));
+        assert_eq!(
+            marks.line_at(0x7D04),
+            Some(5),
+            "inside the JR's second byte"
+        );
+
+        marks.edited();
+        assert_eq!(marks.line_at(0x7D02), None, "edited since");
     }
 }

@@ -61,26 +61,12 @@ pub(crate) struct Editor {
     jump: Option<Spot>,
     /// Set by Compile & run, cleared when the text area next draws without taking focus.
     release_keyboard: bool,
-    /// The lines a breakpoint has been asked for, whether or not one exists in the machine yet.
+    /// The breakpoints, as lines of source, with the map that says where each one is.
     ///
-    /// Source lines, not addresses, which is the whole design. They survive a failed build (where
-    /// there are no addresses at all), they survive editing, and they are re-resolved against the
-    /// new addresses every time a build reaches the machine — so re-assembling at a different
-    /// origin moves the breakpoints with the code instead of leaving them pointing at whatever is
-    /// now there.
-    pub(crate) breaks: std::collections::BTreeSet<u32>,
-    /// The addresses this editor armed, so it can take its own back without disturbing any an
-    /// agent set. `Breakpoints::clear` takes everybody's.
-    armed: Vec<u16>,
-    /// Which line each address belongs to, from the last build.
-    pub(crate) map: trs80_agent::asm::LineMap,
-    /// Whether the buffer has changed since that build.
-    ///
-    /// Not the same as `dirty`, which means "differs from the file on disk". A file opened and
-    /// compiled is clean and mapped; one keystroke later it is still clean and no longer mapped.
-    pub(crate) edited_since_build: bool,
-    /// Whether that build's bytes reached the machine.
-    pub(crate) loaded: bool,
+    /// Lines rather than addresses, so they survive a failed build and move with the code when it
+    /// is re-assembled somewhere else. The rules are shared with every other editor and live with
+    /// the map, in `trs80-agent`.
+    pub(crate) breaks: trs80_agent::asm::SourceBreaks,
     /// A line to scroll to once, without taking the caret or the keyboard.
     show: Option<u32>,
     /// The program counter the view last scrolled to.
@@ -123,11 +109,7 @@ impl Default for Editor {
             built: None,
             jump: None,
             release_keyboard: false,
-            breaks: std::collections::BTreeSet::new(),
-            armed: Vec::new(),
-            map: trs80_agent::asm::LineMap::default(),
-            edited_since_build: false,
-            loaded: false,
+            breaks: trs80_agent::asm::SourceBreaks::default(),
             show: None,
             seen_pc: None,
             pane: crate::browser::Pane::default(),
@@ -169,19 +151,8 @@ impl Editor {
         // pointing at lines that are no longer there.
         self.built = None;
         self.jump = None;
-        // A different document's line numbers mean nothing here, so the map goes — but the
-        // *armed addresses* are left alone deliberately. They are real breakpoints in a real
-        // machine, and opening a file is not a reason to disarm something the machine is holding.
-        // The line marks go, because line 40 of this file is not line 40 of the last one.
-        self.map = trs80_agent::asm::LineMap::default();
-        self.breaks.clear();
-        self.edited_since_build = false;
-        self.loaded = false;
-    }
-
-    /// What the gutter's marks are worth at this moment.
-    pub(crate) fn map_state(&self) -> trs80_agent::asm::MapState {
-        trs80_agent::asm::map_state(&self.map, self.edited_since_build, self.loaded)
+        // Line 40 of this file is not line 40 of the last one. The machine keeps what it holds.
+        self.breaks.forget();
     }
 }
 
@@ -470,58 +441,13 @@ impl App {
         });
     }
 
-    /// Put this editor's breakpoints into the machine, and take its old ones out.
-    ///
-    /// Only its own: `Breakpoints::clear` takes every breakpoint including any an agent set, and a
-    /// debugger that quietly disarms somebody else's work is worse than one that leaves a stale
-    /// mark behind. So the addresses armed last time are remembered and removed by name.
-    ///
-    /// Called after a build reaches the machine, which is also when re-assembling at a different
-    /// origin moves every breakpoint with the code.
-    fn editor_rearm(&mut self) {
-        let old = std::mem::take(&mut self.editor.armed);
-        let wanted: Vec<u16> = self
-            .editor
-            .breaks
-            .iter()
-            .filter_map(|&line| self.editor.map.addr_of_line(line).map(|(_, at)| at))
-            .collect();
-        let armed = wanted.clone();
-        self.session.with(move |ctx| {
-            for a in &old {
-                // Only if it is still ours to take: a line that resolves to the same address this
-                // time round should stay armed rather than flicker off and on.
-                if !wanted.contains(a) {
-                    ctx.machine.breakpoints.remove(*a);
-                }
-            }
-            for a in &wanted {
-                ctx.machine.breakpoints.add(*a);
-            }
-        });
-        self.editor.armed = armed;
-    }
-
     /// Ask for a breakpoint on a source line, or take one away.
     ///
     /// The line is what is remembered; the address follows from the map, and may not exist yet.
-    /// A click on a line that emits nothing — a comment, a bare label, an `ORG` — lands on the next
-    /// line that does, because that is where the instruction actually is.
+    /// Where a click lands and when it is armed are [`SourceBreaks`](trs80_agent::asm::SourceBreaks)'
+    /// rules, shared with every other editor.
     pub(crate) fn editor_toggle_break(&mut self, line: u32) {
-        let landed = self
-            .editor
-            .map
-            .addr_of_line(line)
-            .map(|(l, _)| l)
-            .unwrap_or(line);
-        if !self.editor.breaks.remove(&landed) {
-            self.editor.breaks.insert(landed);
-        }
-        // Armed at once when there is a map and the bytes are in the machine; otherwise the mark
-        // stands and the note below the buffer says why it is not doing anything yet.
-        if self.editor.map_state() == trs80_agent::asm::MapState::Live {
-            self.editor_rearm();
-        }
+        self.editor.breaks.toggle(line, &self.session);
     }
 
     /// Show a source the rest of the window has just loaded.
@@ -564,9 +490,7 @@ impl App {
         // The map is this build's, whether or not the build succeeded — a failed one has no
         // addresses at all, which is what `MapState::None` says. Either way the buffer now matches
         // a build, so the "edited since" mark is cleared here rather than at each exit.
-        self.editor.map = trs80_agent::asm::LineMap::of(&built.report);
-        self.editor.edited_since_build = false;
-        self.editor.loaded = false;
+        self.editor.breaks.built(&built.report);
 
         let report = &built.report;
         if !report.ok {
@@ -617,8 +541,7 @@ impl App {
         if loaded.lost.is_empty() {
             // Only now: before this, an address from the map holds whatever was there before, and
             // arming a breakpoint on it would stop somewhere unrelated.
-            self.editor.loaded = true;
-            self.editor_rearm();
+            self.editor.breaks.loaded(&self.session);
         }
         match (loaded.lost.is_empty(), loaded.started) {
             (true, Some(at)) if start == trs80_agent::asm::Start::AtEntry => {
@@ -749,7 +672,7 @@ impl App {
                 Some("Step") => self.session.step(),
                 Some("Over") => self.session.step_over(),
                 Some("Show PC") => {
-                    if let Some(line) = self.editor.map.line_at(view.pc) {
+                    if let Some(line) = self.editor.breaks.map().line_at(view.pc) {
                         self.editor.show = Some(line);
                     }
                 }
@@ -763,7 +686,8 @@ impl App {
                 Some(stop) => {
                     let at = self
                         .editor
-                        .map
+                        .breaks
+                        .map()
                         .line_at(stop.at)
                         .map(|l| format!(" (line {l})"))
                         .unwrap_or_default();
@@ -803,7 +727,7 @@ impl App {
         // their colour. A breakpoint drawn beside a line whose number has moved is the one case
         // where the editor knows something the reader cannot see.
         if !self.editor.breaks.is_empty() {
-            let note = trs80_agent::asm::map_note(self.editor.map_state());
+            let note = trs80_agent::asm::map_note(self.editor.breaks.state());
             if !note.is_empty() {
                 ui.horizontal(|ui| {
                     ui.colored_label(crate::WARN, format!("breakpoints: {note}"));
@@ -925,22 +849,15 @@ impl App {
                     highlighter,
                     jump,
                     release_keyboard: release,
-                    edited_since_build: edited,
-                    loaded,
                     breaks,
-                    map,
                     show,
                     seen_pc,
                     ..
                 } = &mut self.editor;
 
-                // Worked out here, before `text` is borrowed by the `TextEdit`.
-                //
-                // Only when the map is live: with a stale map the line numbers no longer describe
-                // this buffer, and a confident band on the wrong line is worse than none.
-                let live = trs80_agent::asm::map_state(map, *edited, *loaded)
-                    == trs80_agent::asm::MapState::Live;
-                let here = if live { map.line_at(view.pc) } else { None };
+                // Worked out here, before `text` is borrowed by the `TextEdit`. Only when the map is
+                // live, which `line_at` sees to.
+                let here = breaks.line_at(view.pc);
                 // Follow the program counter whenever the machine is at rest and it has moved — a
                 // breakpoint, a step, a Load. Keyed on the program counter, so each move scrolls
                 // once and the view is otherwise left where the reader put it.
@@ -1002,7 +919,7 @@ impl App {
                         // A different thing from `dirty`: the line numbers in the map no longer
                         // describe this buffer, which is what the note under the buffer says and
                         // what stops a gutter mark being trusted.
-                        *edited = true;
+                        breaks.edited();
                     }
 
                     // `Sense::CLICK`, never `Sense::click()`. The latter is `CLICK | FOCUSABLE`,
@@ -1029,8 +946,6 @@ impl App {
                     );
                     let marks = Marks {
                         breaks,
-                        map,
-                        state: trs80_agent::asm::map_state(map, *edited, *loaded),
                         pointer: hit.interact_pointer_pos().filter(|_| hit.clicked()),
                         hover: hit.hover_pos(),
                     };
@@ -1264,9 +1179,7 @@ fn paint_gutter(
 /// A borrowed bundle rather than four more arguments, and it keeps `paint_gutter` free of any
 /// opinion about what a breakpoint is.
 struct Marks<'a> {
-    breaks: &'a std::collections::BTreeSet<u32>,
-    map: &'a trs80_agent::asm::LineMap,
-    state: trs80_agent::asm::MapState,
+    breaks: &'a trs80_agent::asm::SourceBreaks,
     /// Where a click landed this frame, if one did.
     pointer: Option<egui::Pos2>,
     /// Where the pointer is resting, for the faint mark that shows a click would land there.
@@ -1277,20 +1190,21 @@ impl Marks<'_> {
     fn addr_of(&self, line: u32) -> Option<u16> {
         // Only a line that emitted something shows an address of its own. A comment shows nothing,
         // rather than the address of the instruction below it, which would read as a lie.
-        self.map
+        self.breaks
+            .map()
             .addr_of_line(line)
             .filter(|(landed, _)| *landed == line)
             .map(|(_, at)| at)
     }
 
     fn broken(&self, line: u32) -> bool {
-        self.breaks.contains(&line)
+        self.breaks.contains(line)
     }
 
     /// Dim when the marks cannot be trusted, which is the honest way to show a stale map: the
     /// breakpoints are still real, but the lines they are drawn beside may have moved.
     fn dot_colour(&self, ui: &egui::Ui) -> egui::Color32 {
-        match self.state {
+        match self.breaks.state() {
             trs80_agent::asm::MapState::Live => crate::WARN,
             _ => ui.visuals().weak_text_color(),
         }
@@ -1569,11 +1483,11 @@ mod tests {
         // Line 2 is the comment; the instruction is on line 3 at 7D00.
         app.editor_toggle_break(2);
         assert!(
-            app.editor.breaks.contains(&3),
+            app.editor.breaks.contains(3),
             "recorded against the line that emits"
         );
         assert!(
-            !app.editor.breaks.contains(&2),
+            !app.editor.breaks.contains(2),
             "and not against the comment"
         );
         assert!(
@@ -1653,16 +1567,16 @@ mod tests {
         // Nothing compiled yet: the line is recorded and nothing is armed, because there is no
         // address to arm and guessing one would stop somewhere unrelated.
         app.editor_toggle_break(2);
-        assert!(app.editor.breaks.contains(&2));
+        assert!(app.editor.breaks.contains(2));
         assert_eq!(app.session.with(|c| c.machine.breakpoints.count()), 0);
-        assert_eq!(app.editor.map_state(), trs80_agent::asm::MapState::None);
+        assert_eq!(app.editor.breaks.state(), trs80_agent::asm::MapState::None);
 
         app.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
         assert!(
             app.session.with(|c| c.machine.breakpoints.contains(0x7D00)),
             "the compile is what gives the line an address"
         );
-        assert_eq!(app.editor.map_state(), trs80_agent::asm::MapState::Live);
+        assert_eq!(app.editor.breaks.state(), trs80_agent::asm::MapState::Live);
     }
 
     /// Compile alone leaves the breakpoint unarmed, and says why.
@@ -1677,17 +1591,17 @@ mod tests {
         app.editor_compile(None);
         app.editor_toggle_break(2);
 
-        assert!(app.editor.breaks.contains(&2), "the mark is there");
+        assert!(app.editor.breaks.contains(2), "the mark is there");
         assert_eq!(
             app.session.with(|c| c.machine.breakpoints.count()),
             0,
             "but nothing is armed against bytes that were never written"
         );
         assert_eq!(
-            app.editor.map_state(),
+            app.editor.breaks.state(),
             trs80_agent::asm::MapState::NotLoaded
         );
-        assert!(trs80_agent::asm::map_note(app.editor.map_state()).contains("not loaded"));
+        assert!(trs80_agent::asm::map_note(app.editor.breaks.state()).contains("not loaded"));
     }
 
     /// Load stops at the entry point without executing anything.
@@ -1940,15 +1854,24 @@ mod tests {
         assert!(text.contains("entry 7D00"), "{text}");
     }
 
-    /// Compile & run writes it and jumps to it.
+    /// Compile & run writes it, jumps to it, and lets the machine go — this window's machine
+    /// starts stopped, which is also the state a breakpoint leaves it in.
     #[test]
     fn compile_and_run_loads_it_and_starts_it() {
         let mut app = app();
-        app.editor.text = "\tORG\t7D00h\nGO:\tDEFB\t0C9h\n\tEND\tGO\n".into();
+        // Interrupts off, then a loop on the spot, so a running machine can only be at the loop.
+        app.editor.text = "\tORG\t7D00h\nGO:\tDI\nHERE:\tJR\tHERE\n\tEND\tGO\n".into();
         app.editor_compile(Some(trs80_agent::asm::Start::Run));
 
-        assert_eq!(app.session.with(|c| c.machine.peek(0x7D00)), 0xC9);
-        assert_eq!(app.session.with(|c| c.machine.cpu.pc), 0x7D00);
+        assert_eq!(app.session.with(|c| c.machine.peek(0x7D00)), 0xF3);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while app.session.with(|c| c.machine.cpu.pc) != 0x7D01 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "it never reached the loop, so it is not running from the entry"
+            );
+            std::thread::yield_now();
+        }
         // And it hands the keyboard back, because a game you cannot type into is not running
         // as far as anyone watching is concerned.
         assert!(app.editor.release_keyboard);

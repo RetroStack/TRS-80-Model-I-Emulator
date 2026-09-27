@@ -33,8 +33,21 @@ use crate::lamps;
 use crate::pad;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
+use trs80_agent::asm::{MapState, SourceBreaks, Start};
+use trs80_agent::browse;
 use trs80_core::{CellRect, CharGen, MachineConfig, Roms, TextEncoding};
 use trs80_host::{MachineView, Session, Speed};
+
+/// How long a press of Pause or Run is believed over what the machine last published.
+///
+/// The machine publishes at the end of a slice, so for up to one slice after a press the view
+/// still describes the machine as it was — and a button reading the view stays lit after it was
+/// pressed. That is invisible on a desktop and, on a phone, where the press already has touch
+/// latency in front of it, reads as a button that did not take. Past this, the view is the truth:
+/// the machine also stops *itself* now, on a breakpoint, and a flag that only the app could set
+/// would go on saying "running" at a machine that had stopped.
+const ANSWER: Duration = Duration::from_millis(250);
 
 /// The numbers the app reads every frame.
 ///
@@ -92,14 +105,18 @@ pub struct Emu {
     /// carries over, so changing the RAM size does not silently drop the machine back to
     /// 1x.
     speed: f64,
-    /// Whether the app has asked for a pause.
+    /// Whether the app last asked for a pause, and when.
     ///
-    /// Reported in preference to the published view's `paused`, which is a slice behind:
-    /// the machine thread publishes at the *end* of a slice, so a button reading the view
-    /// stays lit for up to 16 ms after it was pressed. On a desktop that is invisible; on
-    /// a phone, where the press already has touch latency in front of it, it reads as a
-    /// button that did not take.
+    /// Reported in preference to the published view's `paused` for [`ANSWER`] after the press,
+    /// and not after — see there for both halves of why.
     paused: bool,
+    asked: Option<Instant>,
+    /// The editor's breakpoints, as lines of its source.
+    ///
+    /// Held here rather than in the app, like the pad: where a tap on a line lands, when a mark
+    /// becomes a breakpoint in the machine, and which breakpoints are the editor's own to take
+    /// back are all decided by [`SourceBreaks`], and the app only says which line was tapped.
+    breaks: SourceBreaks,
     /// The game pad's configuration, and what it is currently holding.
     ///
     /// Held here rather than in the app because the app only ever sends raw gestures — where
@@ -135,6 +152,8 @@ impl Emu {
             root,
             speed: 1.0,
             paused: false,
+            asked: None,
+            breaks: SourceBreaks::default(),
             pad: pad::Pad::default(),
             stick_held: 0,
             buttons_held: 0,
@@ -153,7 +172,7 @@ impl Emu {
             next.set_audio(true)?;
         }
         next.set_speed(self.speed);
-        if self.paused {
+        if self.status().paused {
             next.pause();
         }
         // Swap rather than assign field by field: the old session's thread is shut down
@@ -284,7 +303,10 @@ impl Emu {
             pc: v.pc,
             sp: v.sp,
             halted: v.halted,
-            paused: self.paused,
+            paused: match self.asked {
+                Some(at) if at.elapsed() < ANSWER => self.paused,
+                _ => v.paused,
+            },
             speed: self.speed,
             wide: v.wide,
             vram_version: v.vram_version,
@@ -376,25 +398,39 @@ impl Emu {
     /// load a program that would not all arrive, and neither of those is something an app
     /// should be re-deciding in two languages.
     ///
+    /// The three buttons are the three combinations that mean something. `inject` false is
+    /// Compile, which writes nothing. `inject` and `run` is Compile & run. `inject` alone is
+    /// Load: the bytes go in, the processor is pointed at the entry, and the machine stays
+    /// stopped there — which is where a debugger starts, because Compile writes nothing and so a
+    /// breakpoint set after it would point at whatever was already in memory.
+    ///
+    /// Every build also becomes the editor's map from lines to addresses, and a build that
+    /// reaches the machine arms the editor's breakpoints against it.
+    ///
     /// Never fails. A failed assembly is not an error condition in an editor, it is the
     /// normal state of a file somebody is halfway through typing — so the problems come back
     /// as data, each with its own line and column, rather than as one flattened sentence.
-    pub fn assemble(&self, src: &str, origin: u16, inject: bool, run: bool) -> String {
+    pub fn assemble(&mut self, src: &str, origin: u16, inject: bool, run: bool) -> String {
         let ram_top = self.session.with(|c| c.machine.config().ram.top());
         // No INCLUDE resolver, deliberately. With an include, a diagnostic's line is an
         // offset into the flattened stream rather than into the file on screen, so tapping a
         // problem would scroll somewhere wrong. It fails honestly instead.
         let built = trs80_agent::asm::build(src, origin, ram_top, None);
+        self.breaks.built(&built.report);
 
         let mut out = serde_json::json!({ "report": built.report });
         if inject {
             if built.loadable() {
-                let start = if run {
-                    trs80_agent::asm::Start::Run
-                } else {
-                    trs80_agent::asm::Start::Leave
-                };
+                let start = if run { Start::Run } else { Start::AtEntry };
                 let loaded = trs80_agent::asm::load(&self.session, &built, start);
+                if loaded.lost.is_empty() {
+                    self.breaks.loaded(&self.session);
+                }
+                if start == Start::AtEntry && loaded.started.is_some() {
+                    // Stopped by the load itself, inside the machine thread — so this is what
+                    // the app asked for as far as the status row is concerned.
+                    self.asked(true);
+                }
                 out["loaded"] = serde_json::json!(loaded);
             } else {
                 // Nothing is written unless all of it would stay written. Half-loading a
@@ -605,7 +641,7 @@ impl Emu {
     }
 
     pub fn pause(&mut self) {
-        self.paused = true;
+        self.asked(true);
         self.session.pause();
         if let Some(ring) = &self.audio {
             ring.flush();
@@ -613,8 +649,15 @@ impl Emu {
     }
 
     pub fn resume(&mut self) {
-        self.paused = false;
+        self.asked(false);
         self.session.resume();
+    }
+
+    /// Remember what the app asked for, so [`status`](Self::status) can answer with it until the
+    /// machine has had time to say so itself.
+    fn asked(&mut self, paused: bool) {
+        self.paused = paused;
+        self.asked = Some(Instant::now());
     }
 
     pub fn set_speed(&mut self, ratio: f64) {
@@ -805,7 +848,11 @@ impl Emu {
         let kind = trs80_host::media::program_kind(&path).ok_or_else(|| {
             format!("{name}: not a program this machine can load — source is .asm or .bas, and a built program is .cmd")
         })?;
-        if self.view().paused {
+        // Only BASIC needs the machine running: its program is typed in and tokenised by the
+        // ROM itself. A `.cmd` or an `.asm` is written straight into memory, which a stopped
+        // machine takes perfectly well — and refusing it would mean a breakpoint anywhere broke
+        // the media library until somebody found the Run button.
+        if kind == "bas" && self.status().paused {
             return Err("the machine is paused — resume it first".into());
         }
         let (Some(dir), Some(file)) = (path.parent(), path.file_name()) else {
@@ -971,16 +1018,13 @@ impl Emu {
 
     // ---- the debugger ---------------------------------------------------------------
 
-    /// Registers and flags, as the agent surface reports them.
+    /// Registers, flags, the shadow set and the top of the stack.
     ///
-    /// Through the agent rather than reading `c.machine.cpu` here, so the phone's
-    /// debugger and the desktop's show the same fields with the same names. A second
-    /// formatter would drift, and this one is already tested.
+    /// The core's own rendering, the one every front end shows, read from the published view —
+    /// so it costs no trip to the machine thread and no agent, where it used to cost both on
+    /// every refresh.
     pub fn registers(&self) -> String {
-        self.ask(trs80_agent::Request::Trs80State(trs80_agent::StateReq {
-            what: Some(vec!["cpu".into()]),
-            ..Default::default()
-        }))
+        self.view().regs.text()
     }
 
     /// A window of disassembly starting at an address.
@@ -1033,11 +1077,114 @@ impl Emu {
         });
     }
 
-    /// One instruction.
-    pub fn step(&self) {
-        self.session.with(|c| {
-            c.machine.step();
+    /// One instruction, and stay stopped.
+    ///
+    /// Through the session's own verb, which pauses first — so a step pressed while the machine
+    /// runs stops it rather than nudging a running machine — and which forgets the last stop, so
+    /// a breakpoint note does not outlive the step away from it.
+    pub fn step(&mut self) {
+        self.asked(true);
+        self.session.step();
+    }
+
+    /// One line: a call, a restart or a block move runs to the instruction after it.
+    ///
+    /// Without it, stepping a program that calls the ROM to print a character dives into the ROM
+    /// for thousands of instructions, far from any line of the source. The machine may run while
+    /// it does, so this asks for nothing on the app's behalf and leaves the status row to the
+    /// machine.
+    pub fn step_over(&mut self) {
+        self.session.step_over();
+    }
+
+    // ---- the debugger in the editor -------------------------------------------------
+
+    /// The editor's buffer changed. `new_document` is a different file altogether.
+    ///
+    /// An edit makes the map stale — its line numbers may no longer describe the buffer — and a
+    /// different document makes the marks meaningless, because line 40 of this file is not line 40
+    /// of the last one. Only the app sees either happen, so it says so.
+    pub fn edited(&mut self, new_document: bool) {
+        if new_document {
+            self.breaks.forget();
+        } else {
+            self.breaks.edited();
+        }
+    }
+
+    /// A tap on a line number: set a breakpoint there, or take one away. Answers the line that
+    /// changed, which is the next line that emits anything when the tap was on one that does not.
+    pub fn toggle_break(&mut self, line: u32) -> u32 {
+        self.breaks.toggle(line.max(1), &self.session)
+    }
+
+    /// Everything the editor draws while debugging, as JSON.
+    ///
+    /// One crossing for the whole strip — the marks, the line to highlight, why the machine
+    /// stopped, the registers and the watches — asked for while the editor is open, rather than
+    /// a call per item on a panel that refreshes as the machine runs.
+    pub fn debug_json(&self) -> String {
+        let paused = self.status().paused;
+        let v = self.view();
+        let state = self.breaks.state();
+        let watches: Vec<serde_json::Value> = v
+            .watches
+            .iter()
+            .map(|&(lo, hi, write)| serde_json::json!({ "lo": lo, "hi": hi, "write": write }))
+            .collect();
+        serde_json::json!({
+            "paused": paused,
+            "pc": v.pc,
+            // Why it stopped, when it stopped itself: a breakpoint or a watchpoint. Null for a
+            // machine that is running, or that somebody paused.
+            "stopped": v.stopped.map(|s| s.note()),
+            // The line the processor is on — only when this source is what is in the machine.
+            "line": self.breaks.line_at(v.pc),
+            "breaks": self.breaks.lines().collect::<Vec<u32>>(),
+            // Whether the marks can be trusted, and if not, one sentence saying why.
+            "live": state == MapState::Live,
+            "note": trs80_agent::asm::map_note(state),
+            "registers": v.regs.text(),
+            "watches": watches,
+        })
+        .to_string()
+    }
+
+    /// Watch a range for writes or reads, or stop watching it.
+    ///
+    /// The machine stops on the instruction after the one that touched it. Watches live in the
+    /// machine's snapshot where breakpoints do not, so loading a saved state replaces them.
+    pub fn watch(&self, lo: u16, hi: u16, write: bool, on: bool) {
+        self.session.watch(lo.min(hi), lo.max(hi), write, on);
+    }
+
+    /// A page of memory for the browser, with what the bytes at `cursor` read as.
+    ///
+    /// The paging, the character column and the value readings are all `browse`'s, so this shows
+    /// the same bytes the same way as every other front end — and the character column is the
+    /// machine's own set, so a block-graphics byte shows as the shape the screen would draw.
+    pub fn memory(&self, at: u16, rows: u16, width: u16, cursor: u16) -> String {
+        let ram_top = self.view().config.ram.top();
+        let (rows, width) = (rows.clamp(1, 64), width.clamp(1, 32));
+        let page = self.session.with(move |c| {
+            let mut page = browse::page(at, rows, width, ram_top, |a| c.machine.peek(a));
+            page.values = browse::values(cursor, ram_top, |a| c.machine.peek(a));
+            page
         });
+        serde_json::to_string(&page).unwrap_or_else(|e| format!("{{\"error\":\"{e}\"}}"))
+    }
+
+    /// The next place `needle` appears at or after `from`, wrapping once. `None` when nowhere.
+    ///
+    /// One syntax for every front end: `3E 05` is bytes, `"SCORE"` in quotes is text in the
+    /// machine's character set, `=7D00` is a 16-bit word stored the way the processor stores it.
+    pub fn find(&self, needle: &str, from: u16) -> Result<Option<u16>, String> {
+        let needle = browse::Needle::parse(needle).ok_or_else(|| {
+            format!("cannot look for {needle:?}: write bytes as 3E 05, text as \"SCORE\", or a word as =7D00")
+        })?;
+        Ok(self
+            .session
+            .with(move |c| browse::find_next(&needle, from, |a| c.machine.peek(a))))
     }
 
     pub fn shutdown(self) {
@@ -1213,7 +1360,7 @@ mod tests {
     /// lean on while fixing errors.
     #[test]
     fn compiling_does_not_touch_the_machine_and_injecting_does() {
-        let e = emu("compile");
+        let mut e = emu("compile");
         let src = "\tORG\t7D00h\nGO:\tDEFB\t0C9h\n\tEND\tGO\n";
 
         let report: serde_json::Value =
@@ -1237,7 +1384,7 @@ mod tests {
     /// Half-loading turns a readable message into a hung machine.
     #[test]
     fn a_program_that_would_not_fit_is_refused_and_says_why() {
-        let e = emu("nofit");
+        let mut e = emu("nofit");
         // The test machine is 16K, so RAM stops at 7FFF.
         let out: serde_json::Value =
             serde_json::from_str(&e.assemble("\tORG\t9000h\n\tDEFB\t1,2,3\n", 0x7D00, true, true))
@@ -1257,7 +1404,7 @@ mod tests {
     /// Every error comes back separately, with somewhere to put the caret.
     #[test]
     fn errors_come_back_one_by_one() {
-        let e = emu("errors");
+        let mut e = emu("errors");
         let out: serde_json::Value = serde_json::from_str(&e.assemble(
             "\tLD\tA,MISSA\n\tLD\tB,MISSB\n\tLD\tC,MISSC\n",
             0x7D00,
@@ -1288,5 +1435,223 @@ mod tests {
         // And the sandbox rule still applies, extension or not.
         assert!(e.read_source("../escape.asm").is_err());
         assert!(e.write_source("/tmp/escape.asm", "x").is_err());
+    }
+
+    /// 1 ORG, 2 `DI` at 7D00, 3 `LD` at 7D01, 4 `INC` at 7D03, 5 `JR` at 7D04, 6 END.
+    const LOOP: &str =
+        "\tORG\t7D00h\nSTART:\tDI\n\tLD\tA,1\nLOOP:\tINC\tA\n\tJR\tLOOP\n\tEND\tSTART\n";
+
+    /// The debug readout, once `ok` says it shows what the test is waiting for.
+    ///
+    /// Waited for rather than read once: the machine publishes at the end of a slice, and every
+    /// verb here is posted to it rather than run in place.
+    fn until(e: &Emu, what: &str, ok: impl Fn(&serde_json::Value) -> bool) -> serde_json::Value {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let json: serde_json::Value =
+                serde_json::from_str(&e.debug_json()).expect("the readout is JSON");
+            if ok(&json) {
+                return json;
+            }
+            assert!(Instant::now() < deadline, "never saw {what}: {json}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// **The debugger's whole promise, end to end:** a tap on a line, Load, Run — and the
+    /// machine stops on that line, says why, and the editor knows which line to highlight.
+    #[test]
+    fn a_breakpoint_on_a_line_stops_the_machine_there_and_says_so() {
+        let mut e = emu("breakpoint");
+        assert_eq!(e.toggle_break(4), 4, "no build yet, so the mark stays put");
+
+        // Load: the bytes go in and the machine waits at the entry, on line 2.
+        let out: serde_json::Value =
+            serde_json::from_str(&e.assemble(LOOP, 0x7D00, true, false)).expect("json");
+        assert_eq!(out["loaded"]["started"], 0x7D00, "{out}");
+        let at_entry = until(&e, "the machine waiting at the entry", |j| {
+            j["paused"] == true && j["line"] == 2
+        });
+        assert_eq!(at_entry["live"], true, "{at_entry}");
+        assert_eq!(at_entry["breaks"], serde_json::json!([4]));
+        assert!(at_entry["stopped"].is_null(), "waiting is not a stop");
+
+        e.resume();
+        let stopped = until(&e, "the stop at line 4", |j| {
+            j["paused"] == true && j["line"] == 4
+        });
+        assert!(
+            stopped["stopped"]
+                .as_str()
+                .unwrap_or("")
+                .contains("breakpoint"),
+            "it should say why it stopped: {stopped}"
+        );
+        assert!(e.status().paused, "and the status row agrees");
+        assert!(
+            stopped["registers"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("PC=7D03"),
+            "{stopped}"
+        );
+    }
+
+    /// Step moves one instruction and the highlighted line moves with it — through the
+    /// breakpoint the machine is sitting on, rather than stopping on it again.
+    #[test]
+    fn stepping_follows_the_source_line_by_line() {
+        let mut e = emu("step");
+        e.toggle_break(4);
+        e.assemble(LOOP, 0x7D00, true, false);
+        e.resume();
+        until(&e, "the stop at line 4", |j| {
+            j["line"] == 4 && j["paused"] == true
+        });
+
+        e.step();
+        let next = until(&e, "line 5", |j| j["line"] == 5);
+        assert!(
+            next["stopped"].is_null(),
+            "a step is not a breakpoint: {next}"
+        );
+        e.step();
+        until(&e, "back round to line 4", |j| j["line"] == 4);
+        e.step();
+        until(&e, "and on past it", |j| j["line"] == 5);
+    }
+
+    /// Taking a mark away takes the breakpoint away: the program runs through the line.
+    #[test]
+    fn a_mark_taken_away_stops_nothing() {
+        let mut e = emu("unmark");
+        e.toggle_break(4);
+        e.assemble(LOOP, 0x7D00, true, false);
+        e.resume();
+        until(&e, "the stop at line 4", |j| {
+            j["line"] == 4 && j["paused"] == true
+        });
+
+        assert_eq!(e.toggle_break(4), 4);
+        e.resume();
+        std::thread::sleep(ANSWER + Duration::from_millis(100));
+        let j: serde_json::Value = serde_json::from_str(&e.debug_json()).unwrap();
+        assert_eq!(j["paused"], false, "nothing should have stopped it: {j}");
+        assert_eq!(j["breaks"], serde_json::json!([]));
+    }
+
+    /// Another document forgets the marks; an edit makes them untrustworthy and says so.
+    #[test]
+    fn the_editor_says_when_its_marks_cannot_be_trusted() {
+        let mut e = emu("stale");
+        e.toggle_break(4);
+        e.assemble(LOOP, 0x7D00, true, false);
+        let live = until(&e, "a live map", |j| j["live"] == true);
+        assert_eq!(live["note"], "");
+
+        e.edited(false);
+        let stale: serde_json::Value = serde_json::from_str(&e.debug_json()).unwrap();
+        assert_eq!(stale["live"], false);
+        assert!(
+            stale["note"].as_str().unwrap_or("").contains("edited"),
+            "{stale}"
+        );
+        assert!(stale["line"].is_null(), "no highlight from a stale map");
+        assert_eq!(stale["breaks"], serde_json::json!([4]), "the mark stands");
+
+        e.edited(true);
+        let fresh: serde_json::Value = serde_json::from_str(&e.debug_json()).unwrap();
+        assert_eq!(
+            fresh["breaks"],
+            serde_json::json!([]),
+            "a new file has no marks"
+        );
+    }
+
+    /// A stopped machine still loads a program from the library; only BASIC needs it running.
+    ///
+    /// Refusing every load while paused made any breakpoint break the media sheet.
+    #[test]
+    fn a_stopped_machine_loads_a_program_but_not_basic() {
+        let mut e = emu("loadpaused");
+        let media = e.root.join("media");
+        std::fs::create_dir_all(&media).unwrap();
+        std::fs::write(media.join("go.asm"), "\tORG\t7D00h\nGO:\tRET\n\tEND\tGO\n").unwrap();
+        std::fs::write(media.join("hello.bas"), "10 PRINT 1\n").unwrap();
+
+        e.pause();
+        std::thread::sleep(ANSWER + Duration::from_millis(50));
+        assert!(e.status().paused);
+
+        let (_, entry) = e
+            .load_program("media/go.asm")
+            .expect("assembly loads while stopped");
+        assert_eq!(entry, Some(0x7D00));
+        assert_eq!(e.session.with(|c| c.machine.peek(0x7D00)), 0xC9);
+
+        let refused = e.load_program("media/hello.bas").unwrap_err();
+        assert!(refused.contains("paused"), "{refused}");
+    }
+
+    /// The browser's page is the machine's bytes, and Find finds them.
+    #[test]
+    fn the_memory_page_shows_what_is_there_and_find_finds_it() {
+        let e = emu("memory");
+        e.poke(0x7D00, vec![0x3E, 0x05, 0x34, 0x12]);
+
+        let page: serde_json::Value =
+            serde_json::from_str(&e.memory(0x7D00, 2, 8, 0x7D02)).expect("json");
+        assert_eq!(page["rows"].as_array().unwrap().len(), 2);
+        assert_eq!(page["rows"][0]["addr"], 0x7D00);
+        assert_eq!(page["rows"][0]["bytes"][0], 0x3E);
+        assert_eq!(page["rows"][1]["addr"], 0x7D08, "eight to a row, as asked");
+        // The values are the cursor's, not the page's first byte.
+        assert_eq!(page["values"]["addr"], 0x7D02);
+        assert_eq!(page["values"]["word_le"], 0x1234);
+
+        assert_eq!(e.find("3E 05", 0x7000), Ok(Some(0x7D00)));
+        assert_eq!(e.find("=1234", 0x7000), Ok(Some(0x7D02)));
+        let unreadable = e.find("not hex", 0).unwrap_err();
+        assert!(
+            unreadable.contains("3E 05"),
+            "it should say how: {unreadable}"
+        );
+    }
+
+    /// A watch set here is in the machine, and in the readout the editor draws.
+    #[test]
+    fn a_watch_is_listed_where_the_editor_can_show_it() {
+        let e = emu("watch");
+        e.watch(0x3FFF, 0x3C00, true, true);
+        let j = until(&e, "the watch", |j| {
+            j["watches"].as_array().is_some_and(|w| !w.is_empty())
+        });
+        assert_eq!(
+            j["watches"],
+            serde_json::json!([{ "lo": 0x3C00, "hi": 0x3FFF, "write": true }]),
+            "given backwards, stored the right way round"
+        );
+
+        e.watch(0x3C00, 0x3FFF, true, false);
+        until(&e, "no watches", |j| {
+            j["watches"].as_array().is_some_and(|w| w.is_empty())
+        });
+    }
+
+    /// A pause the machine took itself shows as paused, once the press window has passed.
+    ///
+    /// The app's own flag used to be the whole answer, so a machine stopped by a breakpoint went
+    /// on showing a Pause button — the one control that could not do anything.
+    #[test]
+    fn a_machine_that_stops_itself_reads_as_paused() {
+        let mut e = emu("selfstop");
+        e.resume();
+        assert!(!e.status().paused);
+        e.session.with(|c| c.pause());
+        std::thread::sleep(ANSWER + Duration::from_millis(50));
+        assert!(
+            e.status().paused,
+            "the machine's own pause was not reported"
+        );
     }
 }

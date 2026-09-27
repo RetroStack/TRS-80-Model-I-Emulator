@@ -718,6 +718,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeText<'a>(
                 TEXT_SCREEN => emu.screen_text(),
                 TEXT_REGISTERS => emu.registers(),
                 TEXT_DISASM => emu.disassemble(addr as u16, count.max(1) as usize),
+                TEXT_DEBUG => emu.debug_json(),
                 other => {
                     return throw(
                         &mut env,
@@ -744,6 +745,9 @@ const TEXT_KEYBOARD: jint = 6;
 const TEXT_PAD_KEYS: jint = 7;
 /// The two syntax palettes. Static: it describes the language, not a machine.
 const TEXT_SYNTAX: jint = 8;
+/// What the editor draws while debugging: its breakpoints, the line the processor is on, why it
+/// stopped, the registers and the watches.
+const TEXT_DEBUG: jint = 9;
 
 // ---- the debugger -------------------------------------------------------------------
 
@@ -794,4 +798,100 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeStep(
     handle: jlong,
 ) {
     emu!(handle).step();
+}
+
+/// One line: a call, a restart or a block move runs to the instruction after it.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeStepOver(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
+    emu!(handle).step_over();
+}
+
+// ---- the debugger in the editor -----------------------------------------------------
+
+/// The editor's buffer changed; `newDocument` when it is a different file altogether.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeEdited(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    new_document: jboolean,
+) {
+    emu!(handle).edited(new_document == JNI_TRUE);
+}
+
+/// A tap on a line number. Returns the line that changed, which is the next line that emits
+/// anything when the tap was on one that does not.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeToggleBreak(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    line: jint,
+) -> jint {
+    emu!(handle, 0).toggle_break(line.max(1) as u32) as jint
+}
+
+/// Watch a range for writes or reads, or stop watching it.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeWatch(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    lo: jint,
+    hi: jint,
+    write: jboolean,
+    on: jboolean,
+) {
+    emu!(handle).watch(
+        lo.clamp(0, 0xFFFF) as u16,
+        hi.clamp(0, 0xFFFF) as u16,
+        write == JNI_TRUE,
+        on == JNI_TRUE,
+    );
+}
+
+/// A page of memory as JSON, with what the bytes at `cursor` read as.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeMemory<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass,
+    handle: jlong,
+    at: jint,
+    rows: jint,
+    width: jint,
+    cursor: jint,
+) -> JString<'a> {
+    let emu = emu!(handle, JString::from(JObject::null()));
+    let json = emu.memory(
+        at as u16,
+        rows.clamp(1, 0xFFFF) as u16,
+        width.clamp(1, 0xFFFF) as u16,
+        cursor as u16,
+    );
+    java_string(&mut env, &json)
+}
+
+/// Where `needle` next appears at or after `from`, or -1 for nowhere. Throws when the needle
+/// cannot be read, with the reason — which says how to write one.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeFind(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    needle: JString,
+    from: jint,
+) -> jint {
+    let Some(needle) = rust_string(&mut env, &needle) else {
+        return throw(&mut env, "nothing to look for", -1);
+    };
+    let emu = emu!(handle, -1);
+    match emu.find(&needle, from as u16) {
+        Ok(Some(at)) => at as jint,
+        Ok(None) => -1,
+        Err(e) => throw(&mut env, &e, -1),
+    }
 }

@@ -111,8 +111,10 @@ object Native {
      *
      * One call rather than three, because *which button was pressed* is a decision and it
      * belongs in Rust: Compile alone changes nothing, and Compile & run refuses to load a
-     * program that would not all arrive. Never throws for a failed assembly — the problems
-     * are the result, each with its own line and column.
+     * program that would not all arrive. [inject] without [run] is Load: the bytes go in, the
+     * processor is pointed at the entry, and the machine waits there — where debugging starts.
+     * Never throws for a failed assembly — the problems are the result, each with its own line
+     * and column.
      */
     external fun nativeAssemble(
         handle: Long,
@@ -233,7 +235,49 @@ object Native {
 
     external fun nativePeek(handle: Long, addr: Int, len: Int): ByteArray?
     external fun nativePoke(handle: Long, addr: Int, data: ByteArray)
+
+    /** One instruction, and stay stopped. Pauses first, so it stops a running machine. */
     external fun nativeStep(handle: Long)
+
+    /** One line: a call, a restart or a block move runs to the instruction after it. */
+    external fun nativeStepOver(handle: Long)
+
+    // ---- the debugger in the editor ------------------------------------------------
+
+    /**
+     * The editor's buffer changed. [newDocument] when it is a different file, which forgets the
+     * breakpoint marks — line 40 of this file is not line 40 of the last one.
+     *
+     * The marks are lines of source kept in Rust, like the pad: where a tap on a comment lands,
+     * when a mark becomes a breakpoint in the machine and which breakpoints are the editor's own
+     * are decided there. This side says what happened and reads [Text.DEBUG] to draw.
+     */
+    external fun nativeEdited(handle: Long, newDocument: Boolean)
+
+    /**
+     * A tap on a line number: sets a breakpoint there or takes one away. Returns the line that
+     * changed — the next line that emits anything, when the tap was on one that does not.
+     */
+    external fun nativeToggleBreak(handle: Long, line: Int): Int
+
+    /**
+     * Watches a range for writes or reads, or stops watching it. The machine stops on the
+     * instruction after the one that touched it.
+     */
+    external fun nativeWatch(handle: Long, lo: Int, hi: Int, write: Boolean, on: Boolean)
+
+    /**
+     * [rows] rows of [width] bytes from [at], as JSON, with what the bytes at [cursor] read as.
+     * The character column is the machine's own set, not ASCII.
+     */
+    external fun nativeMemory(handle: Long, at: Int, rows: Int, width: Int, cursor: Int): String?
+
+    /**
+     * Where [needle] next appears at or after [from], wrapping once; -1 for nowhere. `3E 05` is
+     * bytes, `"SCORE"` in quotes is text as the machine draws it, `=7D00` is a 16-bit word.
+     * Throws when the needle cannot be read, with a message saying how to write one.
+     */
+    external fun nativeFind(handle: Long, needle: String, from: Int): Int
 
     // ---- the numbers both sides agree on ------------------------------------------
 
@@ -281,6 +325,12 @@ object Native {
 
         /** The two syntax palettes. Static: it describes the language, not a machine. */
         const val SYNTAX = 8
+
+        /**
+         * What the editor draws while debugging, as JSON: its breakpoint lines, the line the
+         * processor is on, why it stopped, the registers and the watches.
+         */
+        const val DEBUG = 9
     }
 
     /** Emulated dots across the screen: 64 characters of 6. */

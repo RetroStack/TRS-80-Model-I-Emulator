@@ -38,6 +38,99 @@ data class Status(
 data class Look(val green: Boolean = false, val scanlines: Boolean = false)
 
 /**
+ * What the editor draws while debugging, decoded from [Native.Text.DEBUG].
+ *
+ * Decided in Rust — see `emu.rs` — and only drawn here: which lines hold breakpoints, which line
+ * the processor is on, and why it stopped are all answers that side gives.
+ */
+@Immutable
+data class Debug(
+    val paused: Boolean = false,
+    val pc: Int = 0,
+    /** Why the machine stopped, when it stopped itself: a breakpoint or a watchpoint. */
+    val stopped: String? = null,
+    /** The source line the processor is on, when this source is what is in the machine. */
+    val line: Int? = null,
+    /** Every line with a breakpoint mark, ascending. */
+    val breaks: List<Int> = emptyList(),
+    /** Whether the marks can be trusted; when not, [note] says why. */
+    val live: Boolean = false,
+    val note: String = "",
+    /** Three lines, one rendering shared by every front end. */
+    val registers: String = "",
+    val watches: List<Watch> = emptyList(),
+) {
+    /** A watched range; [write] true for writes, false for reads. */
+    data class Watch(val lo: Int, val hi: Int, val write: Boolean)
+
+    companion object {
+        fun of(json: String): Debug {
+            val o = runCatching { JSONObject(json) }.getOrDefault(JSONObject())
+            val breaks = o.optJSONArray("breaks") ?: JSONArray()
+            val watches = o.optJSONArray("watches") ?: JSONArray()
+            return Debug(
+                paused = o.optBoolean("paused"),
+                pc = o.optInt("pc"),
+                stopped = if (o.isNull("stopped")) null else o.optString("stopped"),
+                line = if (o.isNull("line")) null else o.optInt("line"),
+                breaks = (0 until breaks.length()).map { breaks.getInt(it) },
+                live = o.optBoolean("live"),
+                note = o.optString("note"),
+                registers = o.optString("registers"),
+                watches = (0 until watches.length()).map {
+                    val w = watches.getJSONObject(it)
+                    Watch(w.optInt("lo"), w.optInt("hi"), w.optBoolean("write"))
+                },
+            )
+        }
+    }
+}
+
+/**
+ * A page of the memory browser, decoded from [Native.nativeMemory].
+ *
+ * The character column and every reading of the cursor's bytes are Rust's, so this page shows
+ * the same bytes the same way as every other front end.
+ */
+@Immutable
+data class MemoryPage(
+    val at: Int = 0,
+    val rows: List<Row> = emptyList(),
+    /** One line naming every reading of the cursor's bytes. */
+    val values: String = "",
+    /** What the cursor's little-endian word points at, taken as an address. */
+    val pointsAt: String = "",
+    /** The cursor's little-endian word, for following it as an address. */
+    val word: Int = 0,
+) {
+    /** One row: its address, its bytes, and the bytes as the machine would draw them. */
+    data class Row(val addr: Int, val bytes: List<Int>, val text: String)
+
+    companion object {
+        fun of(json: String): MemoryPage {
+            val o = runCatching { JSONObject(json) }.getOrDefault(JSONObject())
+            val rows = o.optJSONArray("rows") ?: JSONArray()
+            val v = o.optJSONObject("values") ?: JSONObject()
+            return MemoryPage(
+                at = o.optInt("at"),
+                rows = (0 until rows.length()).map { i ->
+                    val r = rows.getJSONObject(i)
+                    val b = r.optJSONArray("bytes") ?: JSONArray()
+                    Row(
+                        addr = r.optInt("addr"),
+                        bytes = (0 until b.length()).map { b.getInt(it) },
+                        text = r.optString("text"),
+                    )
+                },
+                values = v.optString("note"),
+                pointsAt = v.optString("points_at"),
+                word = v.optInt("word_le"),
+            )
+        }
+    }
+}
+
+/**
  * The emulator, owned by the app.
  *
  * Everything the UI touches goes through here, and nothing else holds the native handle.
@@ -141,7 +234,10 @@ class Machine private constructor(
 
     // ---- writing assembly -------------------------------------------------------------
 
-    /** Assembles [src]; with [inject] puts it in the machine, and with [run] starts it. */
+    /**
+     * Assembles [src]; with [inject] puts it in the machine, and with [run] starts it. [inject]
+     * alone is Load: in, pointed at the entry, and waiting there.
+     */
     fun assemble(src: String, origin: Int, inject: Boolean, run: Boolean): String =
         guardValue("{}") { Native.nativeAssemble(handle, src, origin, inject, run) ?: "{}" }
 
@@ -261,6 +357,34 @@ class Machine private constructor(
 
     fun poke(addr: Int, data: ByteArray) = guard { Native.nativePoke(handle, addr, data) }
     fun step() = guard { Native.nativeStep(handle) }
+    fun stepOver() = guard { Native.nativeStepOver(handle) }
+
+    // ---- the debugger in the editor ------------------------------------------------------
+
+    /** The editor's buffer changed; [newDocument] when it is a different file altogether. */
+    fun edited(newDocument: Boolean) = guard { Native.nativeEdited(handle, newDocument) }
+
+    /** A tap on a line number. Returns the line that changed, or 0 if the machine is gone. */
+    fun toggleBreak(line: Int): Int = guardValue(0) { Native.nativeToggleBreak(handle, line) }
+
+    /** Watches a range for writes or reads, or stops watching it. */
+    fun watch(lo: Int, hi: Int, write: Boolean, on: Boolean) =
+        guard { Native.nativeWatch(handle, lo, hi, write, on) }
+
+    /** What the editor draws while debugging. */
+    fun debug(): Debug = Debug.of(text(Native.Text.DEBUG) ?: "{}")
+
+    /** A page of memory, with what the bytes at [cursor] read as. */
+    fun memory(at: Int, rows: Int, width: Int, cursor: Int): MemoryPage = MemoryPage.of(
+        guardValue("{}") { Native.nativeMemory(handle, at, rows, width, cursor) ?: "{}" },
+    )
+
+    /**
+     * Where [needle] next appears at or after [from], or null for nowhere. A needle that cannot
+     * be read is null too, with the reason — which says how to write one — in [message].
+     */
+    fun find(needle: String, from: Int): Int? =
+        guardValue(null) { Native.nativeFind(handle, needle, from).takeIf { it >= 0 } }
 
     /**
      * Power-cycles with a different machine.

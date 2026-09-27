@@ -1,0 +1,304 @@
+package org.retrostack.trs80.ui
+
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.retrostack.trs80.Machine
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * A two-handed game pad, drawn over the screen.
+ *
+ * A joystick under the left thumb for the arrow keys, and two buttons under the right for
+ * whatever the game uses to fire — `SPACE` and `CLEAR` unless they have been changed.
+ *
+ * ## It does not work out which key the thumb is on
+ *
+ * Every gesture goes straight to Rust as a position, and what comes back is what is held.
+ * The dead zone, the eight sectors and the hysteresis that stops a thumb on a boundary
+ * chattering the matrix are all in `pad.rs`, where a test can reach them without a device in
+ * anyone's hand. Drawn held state comes from [Machine.padLit] for the same reason: it is what
+ * was actually posted, including the second key of a diagonal, which nothing here would know
+ * about.
+ *
+ * ## It posts on a plane of its own
+ *
+ * The pad and the drawn keyboard both have arrows and both have `SPACE`. Posting as one
+ * source, a thumb lifting off the pad's SPACE would release the space bar the other hand was
+ * holding — so the pad posts as `SOURCE_PAD` and the matrix wire-ORs the two, exactly as two
+ * parallel switches on one key would be. That is handled below this, in `Emu::pad_*`.
+ */
+@Composable
+fun BoxScope.GamePad(
+    machine: Machine,
+    pad: Machine.Pad,
+    shift: ShiftLatch,
+    modifier: Modifier = Modifier,
+) {
+    if (!pad.on || pad.buttons.isEmpty()) return
+
+    val haptics = LocalHapticFeedback.current
+    // What the machine says is held, refreshed after every gesture rather than polled. A
+    // frame-by-frame poll would cross the boundary sixty times a second to learn nothing.
+    var lit by remember { mutableLongStateOf(0L) }
+    val alpha = (pad.opacity.coerceIn(20, 100)) / 100f
+    val scale = (pad.scale.coerceIn(70, 140)) / 100f
+    val stickSize = (150 * scale).dp
+    val buttonSize = (76 * scale).dp
+
+    // A thumb on the pad means the keyboard's sticky shift is not what was wanted: it would
+    // otherwise ride along on every pad key and stay latched for ever, since only a keyboard
+    // cap coming up ever releases it.
+    fun used() {
+        shift.release()
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+    }
+
+    val stickSide = if (pad.leftHanded) Alignment.BottomEnd else Alignment.BottomStart
+    val buttonSide = if (pad.leftHanded) Alignment.BottomStart else Alignment.BottomEnd
+
+    Stick(
+        machine = machine,
+        pad = pad,
+        lit = lit,
+        alpha = alpha,
+        onLit = { lit = it },
+        onUsed = { used() },
+        modifier = modifier
+            .align(stickSide)
+            .padding(18.dp)
+            .size(stickSize),
+    )
+
+    Buttons(
+        machine = machine,
+        pad = pad,
+        lit = lit,
+        alpha = alpha,
+        size = buttonSize,
+        onLit = { lit = it },
+        onUsed = { used() },
+        modifier = Modifier
+            .align(buttonSide)
+            .padding(18.dp),
+    )
+}
+
+/** The eight-way stick: a ring, a hub, and the thumb's own position drawn on top. */
+@Composable
+private fun Stick(
+    machine: Machine,
+    pad: Machine.Pad,
+    lit: Long,
+    alpha: Float,
+    onLit: (Long) -> Unit,
+    onUsed: () -> Unit,
+    modifier: Modifier,
+) {
+    var thumb by remember { mutableLongStateOf(0L) }
+    val ink = Color.White.copy(alpha = alpha)
+    val dim = Color.White.copy(alpha = alpha * 0.35f)
+
+    Box(
+        modifier
+            .semantics { contentDescription = "joystick" }
+            .drawBehind {
+                val r = min(size.width, size.height) / 2f
+                val centre = Offset(size.width / 2f, size.height / 2f)
+                drawCircle(Color.Black.copy(alpha = alpha * 0.45f), r, centre)
+                drawCircle(dim, r, centre, style = Stroke(width = 2.dp.toPx()))
+                // The dead zone, drawn, so its size is not a mystery when it is changed.
+                drawCircle(
+                    dim,
+                    r * (pad.deadZone.coerceIn(10, 50) / 100f),
+                    centre,
+                    style = Stroke(width = 1.dp.toPx()),
+                )
+                // Where the thumb is, unpacked from the two shorts it was stored in.
+                val hasThumb = thumb != 0L
+                val tx = ((thumb shr 16) and 0xFFFF).toShort() / 1000f
+                val ty = (thumb and 0xFFFF).toShort() / 1000f
+                val at = if (hasThumb) centre + Offset(tx * r, ty * r) else centre
+                drawCircle(ink, r * 0.30f, at)
+            }
+            .pointerInput(pad) {
+                awaitEachGesture {
+                    val first = awaitFirstDown(requireUnconsumed = false)
+                    onUsed()
+                    val r = min(size.width, size.height) / 2f
+                    val centre = Offset(size.width / 2f, size.height / 2f)
+
+                    fun send(at: Offset) {
+                        val dx = ((at.x - centre.x) / r).coerceIn(-1f, 1f)
+                        val dy = ((at.y - centre.y) / r).coerceIn(-1f, 1f)
+                        machine.padStick(dx, dy)
+                        onLit(machine.padLit())
+                        thumb = pack(dx, dy)
+                    }
+
+                    send(first.position)
+                    first.consume()
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val touch = event.changes.firstOrNull { it.id == first.id } ?: break
+                        if (!touch.pressed) break
+                        send(touch.position)
+                        touch.consume()
+                    }
+                    // Straight back to the middle: a thumb that left the screen, or slid off
+                    // the edge of it, is not still pointing anywhere.
+                    machine.padStick(0f, 0f)
+                    onLit(machine.padLit())
+                    thumb = 0L
+                }
+            }
+    ) {
+        // The four legends, so a remapped stick says what it now does.
+        Arrow(pad.stick.up, lit, alpha, Alignment.TopCenter)
+        Arrow(pad.stick.down, lit, alpha, Alignment.BottomCenter)
+        Arrow(pad.stick.left, lit, alpha, Alignment.CenterStart)
+        Arrow(pad.stick.right, lit, alpha, Alignment.CenterEnd)
+    }
+}
+
+/** One of the stick's four legends, lit when that key is actually down. */
+@Composable
+private fun BoxScope.Arrow(code: Int, lit: Long, alpha: Float, where: Alignment) {
+    val down = lit and (1L shl (code and 63)) != 0L
+    val label = remember(code) { Machine.labelOf(code) }
+    androidx.compose.material3.Text(
+        label,
+        color = Color.White.copy(alpha = if (down) alpha else alpha * 0.55f),
+        fontSize = 13.sp,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.align(where).padding(6.dp),
+    )
+}
+
+/** The right hand's buttons, bottom one first because that is where the thumb rests. */
+@Composable
+private fun Buttons(
+    machine: Machine,
+    pad: Machine.Pad,
+    lit: Long,
+    alpha: Float,
+    size: androidx.compose.ui.unit.Dp,
+    onLit: (Long) -> Unit,
+    onUsed: () -> Unit,
+    modifier: Modifier,
+) {
+    androidx.compose.foundation.layout.Column(
+        modifier,
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        // Drawn top-down, so the list is reversed: `buttons[0]` is the bottom one.
+        pad.buttons.indices.reversed().forEach { i ->
+            val button = pad.buttons[i]
+            val down = lit and (1L shl (button.code and 63)) != 0L
+            PadButton(
+                label = button.label,
+                down = down,
+                alpha = alpha,
+                size = size,
+                onDown = {
+                    onUsed()
+                    machine.padButton(i, true)
+                    onLit(machine.padLit())
+                },
+                onUp = {
+                    machine.padButton(i, false)
+                    onLit(machine.padLit())
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun PadButton(
+    label: String,
+    down: Boolean,
+    alpha: Float,
+    size: androidx.compose.ui.unit.Dp,
+    onDown: () -> Unit,
+    onUp: () -> Unit,
+) {
+    val measurer = rememberTextMeasurer()
+    val ink = Color.White.copy(alpha = alpha)
+    Box(
+        Modifier
+            .size(size)
+            .semantics { contentDescription = label }
+            .drawBehind {
+                val r = min(size.toPx(), this.size.height) / 2f
+                val centre = Offset(this.size.width / 2f, this.size.height / 2f)
+                drawCircle(
+                    Color.Black.copy(alpha = alpha * if (down) 0.75f else 0.45f),
+                    r,
+                    centre,
+                )
+                drawCircle(ink, r, centre, style = Stroke(width = 2.dp.toPx()))
+                val style = TextStyle(color = ink, fontSize = 13.sp, textAlign = TextAlign.Center)
+                val laid = measurer.measure(label, style)
+                drawText(
+                    laid,
+                    topLeft = centre - Offset(laid.size.width / 2f, laid.size.height / 2f),
+                )
+            }
+            .pointerInput(label) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false).also { it.consume() }
+                    onDown()
+                    // Waits for the finger to lift *or* to be cancelled, and releases either
+                    // way. Without that, a button under a finger that slid off stays down.
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        if (event.changes.none { it.pressed }) break
+                        event.changes.forEach { it.consume() }
+                    }
+                    onUp()
+                }
+            }
+    )
+}
+
+/**
+ * Two fractions in one `Long`, as thousandths.
+ *
+ * Only so that the thumb's position can live in a `mutableLongStateOf` and not box a pair of
+ * floats on every touch move — which is sixty allocations a second for the whole time a
+ * thumb is on the stick.
+ */
+private fun pack(dx: Float, dy: Float): Long {
+    val x = (dx * 1000).roundToInt().coerceIn(-1000, 1000).toShort().toInt() and 0xFFFF
+    val y = (dy * 1000).roundToInt().coerceIn(-1000, 1000).toShort().toInt() and 0xFFFF
+    return (x.toLong() shl 16) or y.toLong()
+}

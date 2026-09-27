@@ -18,6 +18,9 @@ struct ContentView: View {
     /// Held here rather than inside `KeyboardView`, so the game pad can clear it too — see
     /// `ShiftLatch`. `@State` on a reference type keeps one instance across redraws.
     @State private var shift: ShiftLatch
+    /// The pad as the machine has it. Stored in Rust, which repairs anything a preference
+    /// store hands back that no longer makes sense, so this is always usable.
+    @State private var pad = Machine.Pad.of("{}")
     @State private var files: [URL] = []
     @State private var details: [String: Any] = [:]
     @State private var picking = false
@@ -30,10 +33,11 @@ struct ContentView: View {
         self.machine = machine
         self.audio = audio
         _shift = State(initialValue: ShiftLatch(machine: machine))
+        _pad = State(initialValue: Machine.Pad.of(machine.padJSON()))
     }
 
     private enum Sheet: String, Identifiable {
-        case settings, media, debugger
+        case settings, media, debugger, pad
         var id: String { rawValue }
     }
 
@@ -67,6 +71,7 @@ struct ContentView: View {
                 },
                 onScreenshot: { machine.screenshot() },
                 onKeyboard: { keyboardShown.toggle() },
+                onPad: { sheet = .pad },
                 onDebug: { sheet = .debugger },
                 onSettings: { sheet = .settings }
             )
@@ -74,6 +79,9 @@ struct ContentView: View {
 
             ZStack(alignment: .topTrailing) {
                 ScreenView(machine: machine, generation: generation)
+                // Over the screen and nothing else: a pad that covered the status bar would
+                // hide the lamps, which are how you tell what the machine is doing.
+                GamePadView(machine: machine, pad: pad, shift: shift)
                 if machine.status.paused {
                     Text("paused")
                         .font(.readout)
@@ -133,6 +141,9 @@ struct ContentView: View {
                     onPick: { picking = true },
                     onChanged: refreshPanels
                 )
+
+            case .pad:
+                PadSheet(machine: machine, pad: $pad)
 
             case .debugger:
                 DebuggerSheet(machine: machine, paused: machine.status.paused)

@@ -42,8 +42,10 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.retrostack.trs80.ui.BarRule
 import org.retrostack.trs80.ui.DebuggerSheet
+import org.retrostack.trs80.ui.GamePad
 import org.retrostack.trs80.ui.Keyboard
 import org.retrostack.trs80.ui.MediaSheet
+import org.retrostack.trs80.ui.PadSheet
 import org.retrostack.trs80.ui.Screen
 import org.retrostack.trs80.ui.ShiftLatch
 import org.retrostack.trs80.ui.SettingsSheet
@@ -203,6 +205,9 @@ private fun Emulator(
     // Held here rather than inside `Keyboard`, so the game pad can clear it too — see
     // [ShiftLatch]. Keyed on the machine: a restart is a new matrix with nothing held.
     val shift = remember(machine) { ShiftLatch(machine) }
+    // The pad as the machine has it. Stored in Rust, which repairs anything a preference
+    // store hands back that no longer makes sense, so this is always usable.
+    var pad by remember(machine) { mutableStateOf(Machine.Pad.of(machine.padJson())) }
     var files by remember { mutableStateOf(library(machine.root)) }
     var details by remember { mutableStateOf(JSONObject()) }
 
@@ -266,6 +271,7 @@ private fun Emulator(
             onWriteDisks = { machine.flushDisks() },
             onScreenshot = { machine.screenshot() },
             onKeyboard = { keyboardOpen = !keyboardOpen },
+            onPad = { sheet = Sheet.PAD },
             onDebug = { sheet = Sheet.DEBUGGER },
             onSettings = { section = Lamp.Section.MACHINE; sheet = Sheet.SETTINGS },
         )
@@ -280,6 +286,9 @@ private fun Emulator(
                     modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
                 )
             }
+            // Over the screen and nothing else: a pad that covered the status bar would hide
+            // the lamps, which are how you tell what the machine is doing.
+            GamePad(machine, pad, shift)
         }
 
         if (keyboardOpen) {
@@ -339,6 +348,8 @@ private fun Emulator(
                     },
                 )
 
+                Sheet.PAD -> PadSheet(machine, pad) { pad = it }
+
                 Sheet.MEDIA -> MediaSheet(
                     machine = machine,
                     files = files,
@@ -359,4 +370,4 @@ private fun Emulator(
     }
 }
 
-private enum class Sheet { SETTINGS, MEDIA, DEBUGGER }
+private enum class Sheet { SETTINGS, MEDIA, DEBUGGER, PAD }

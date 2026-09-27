@@ -28,7 +28,7 @@ import kotlin.math.sin
 enum class Icon {
     POWER, RESET, PAUSE, PLAY, MEDIA, SAVE_STATE, LOAD_STATE, WRITE_DISKS,
     CAMERA, GEAR, CHIP, KEYBOARD, FLOPPY, PRINTER, SERIAL, CLOCK, SPEAKER,
-    STEP, AT_PC, EJECT, RECORD,
+    STEP, AT_PC, EJECT, RECORD, GAMEPAD,
 }
 
 /** Relative stroke width: a fraction of the box, so it scales with the icon. */
@@ -200,6 +200,14 @@ fun DrawScope.drawIcon(icon: Icon, rect: Rect, color: Color) {
                 for (col in 0 until 4) line(0.18f + col * 0.17f, y, 0.26f + col * 0.17f, y)
             }
             line(0.32f, 0.63f, 0.68f, 0.63f)
+        }
+
+        // A game pad: a stick on the left, two buttons on the right.
+        Icon.GAMEPAD -> {
+            dot(0.30f, 0.52f, 0.20f, fill = false)
+            dot(0.30f, 0.52f, 0.07f, fill = true)
+            dot(0.70f, 0.38f, 0.09f, fill = false)
+            dot(0.70f, 0.66f, 0.09f, fill = true)
         }
 
         // A 5¼-inch floppy: the sleeve, the label and the hub.

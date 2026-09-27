@@ -153,6 +153,33 @@ enum Native {
         case char = 0, digit = 1, command = 2, arrow = 3, space = 4, shift = 5
     }
 
+    /// One key a game-pad control can be given.
+    struct Assignable: Identifiable, Hashable {
+        let code: Int
+        let label: String
+        var id: Int { code }
+    }
+
+    /// Every key a game-pad control can be given, in the order to offer them.
+    ///
+    /// From the same table the drawn keyboard is built from, so the picker cannot offer a key
+    /// the matrix does not have — and cannot miss one it does.
+    static func assignable() -> [Assignable] {
+        guard let json = takingString(trs80_text(nil, Text.padKeys.rawValue, 0, 0)),
+              let data = json.data(using: .utf8),
+              let items = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
+        else { return [] }
+        return items.compactMap { item in
+            guard let code = item["code"] as? Int else { return nil }
+            return Assignable(code: code, label: item["label"] as? String ?? "?")
+        }
+    }
+
+    /// What is printed on a key, for a pad legend. Falls back to the code itself.
+    static func label(of code: Int) -> String {
+        assignable().first { $0.code == code }?.label ?? String(code)
+    }
+
     /// The machine's own colours, decided in Rust so both platforms draw one keyboard.
     struct Palette: Hashable {
         let cap: Color

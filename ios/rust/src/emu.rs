@@ -389,7 +389,12 @@ impl Emu {
         let mut out = serde_json::json!({ "report": built.report });
         if inject {
             if built.loadable() {
-                let loaded = trs80_agent::asm::load(&self.session, &built, run);
+                let start = if run {
+                    trs80_agent::asm::Start::Run
+                } else {
+                    trs80_agent::asm::Start::Leave
+                };
+                let loaded = trs80_agent::asm::load(&self.session, &built, start);
                 out["loaded"] = serde_json::json!(loaded);
             } else {
                 // Nothing is written unless all of it would stay written. Half-loading a

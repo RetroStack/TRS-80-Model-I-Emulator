@@ -368,7 +368,7 @@ impl Agent {
                     return Err(bad(text.trim_end().to_string()));
                 }
 
-                let loaded = crate::asm::load(&self.session, &built, false);
+                let loaded = crate::asm::load(&self.session, &built, crate::asm::Start::Leave);
                 // Labels for the code just written, so `trs80_mem as:"disasm"` reads
                 // the way the ROM around it already does. Replaces the previous set:
                 // assembling again means the old code is gone.

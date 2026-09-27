@@ -460,6 +460,26 @@ pub fn placement(org: u16, len: usize, ram_top: u16) -> Placement {
     }
 }
 
+/// What to do with the program counter once the bytes are in.
+///
+/// A `bool` could say "write it" and "write it and run it" and had no way to say the third thing,
+/// which is the one a debugger needs: put it in memory and stand at the front door without opening
+/// it. Without that, setting a breakpoint and continuing has nowhere to begin — Compile writes
+/// nothing at all, so a breakpoint would point at whatever was in RAM beforehand.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum Start {
+    /// Write the bytes and leave the processor where it was.
+    #[default]
+    Leave,
+    /// Write the bytes, point the processor at the entry, and stay stopped.
+    ///
+    /// Setting the program counter rather than arming a breakpoint at the entry: there is nothing
+    /// to disarm afterwards, and it cannot be mistaken for a breakpoint somebody set.
+    AtEntry,
+    /// Write the bytes and run from the entry.
+    Run,
+}
+
 /// Put a build into the machine, and optionally send it there.
 ///
 /// **Reads every segment back.** `Machine::write_bytes` goes through `poke`, which drops a
@@ -470,7 +490,7 @@ pub fn placement(org: u16, len: usize, ram_top: u16) -> Placement {
 ///
 /// Writes through `poke`, not the CPU's path: loading a program is not the machine touching
 /// its own hardware, and the activity lamps must not flash for it.
-pub fn load(session: &Session, built: &Built, run: bool) -> Loaded {
+pub fn load(session: &Session, built: &Built, start: Start) -> Loaded {
     let Some(image) = &built.image else {
         return Loaded {
             wrote: 0,
@@ -499,11 +519,20 @@ pub fn load(session: &Session, built: &Built, run: bool) -> Loaded {
 
     // Only jump if all of it arrived. Starting a program that is missing a piece is a way to
     // turn a clear error message into a hung machine.
-    let started = match (run, image.entry, lost.is_empty()) {
-        (true, Some(at), true) => {
-            // A jump, not a call: nothing pushed and nothing to return to, which is what a
-            // freshly loaded program wants. The same thing `trs80_run`'s `start` does.
+    let started = match (start, image.entry, lost.is_empty()) {
+        // A jump, not a call: nothing pushed and nothing to return to, which is what a freshly
+        // loaded program wants. The same thing `trs80_run`'s `start` does.
+        (Start::Run, Some(at), true) => {
             session.with(move |ctx| ctx.machine.cpu.pc = at);
+            Some(at)
+        }
+        // The same jump, and then held there. Paused inside the one mailbox turn that moved the
+        // program counter, so no instruction can run between the two.
+        (Start::AtEntry, Some(at), true) => {
+            session.with(move |ctx| {
+                ctx.machine.cpu.pc = at;
+                ctx.pause();
+            });
             Some(at)
         }
         _ => None,
@@ -534,6 +563,32 @@ mod tests {
 
     fn built(src: &str, origin: u16, ram_top: u16) -> Built {
         build(src, origin, ram_top, None)
+    }
+
+    /// `Start::AtEntry` writes the bytes, points the processor at the entry, and holds it.
+    ///
+    /// The third answer a `bool` could not give. Both halves matter: the program counter has to
+    /// move, or a continue would run from wherever the machine happened to be, and the machine has
+    /// to stay stopped, or the program would be past the first breakpoint before one could be set.
+    #[test]
+    fn loading_at_the_entry_does_not_execute_it() {
+        let s = session(RamSize::K16);
+        let b = built("\tORG\t7D00h\n\tLD\tA,5\n\tEND\t7D00h\n", 0x7D00, K16);
+        s.with(|c| c.machine.cpu.a = 0xAA);
+
+        let loaded = load(&s, &b, Start::AtEntry);
+
+        assert_eq!(loaded.started, Some(0x7D00), "it reports where it stopped");
+        assert_eq!(s.with(|c| c.machine.cpu.pc), 0x7D00, "at the front door");
+        assert_eq!(
+            s.with(|c| c.machine.cpu.a),
+            0xAA,
+            "and did not go through it"
+        );
+        assert!(
+            s.with(|c| c.pacer.is_paused()),
+            "held, so a breakpoint can be set first"
+        );
     }
 
     fn map_of(src: &str) -> LineMap {
@@ -833,7 +888,7 @@ mod tests {
         assert!(b.report.ok, "{:?}", b.report.problems);
         assert!(!b.report.all_lands(), "the report should already know");
 
-        let loaded = load(&s, &b, false);
+        let loaded = load(&s, &b, Start::Leave);
         assert_eq!(loaded.wrote, 3, "it tried to write three bytes");
         assert_eq!(
             loaded.lost,
@@ -849,7 +904,7 @@ mod tests {
         let b = built("\tORG\t7D00h\nGO:\tDEFB\t0C9h\n\tEND\tGO\n", 0x7D00, K16);
         assert!(b.loadable(), "{:?}", b.report.segments);
 
-        let loaded = load(&s, &b, true);
+        let loaded = load(&s, &b, Start::Run);
         assert!(loaded.lost.is_empty(), "{:?}", loaded.lost);
         assert_eq!(loaded.entry, Some(0x7D00));
         assert_eq!(loaded.started, Some(0x7D00));
@@ -867,7 +922,7 @@ mod tests {
         let s = session(RamSize::K16);
         let before = s.with(|c| c.machine.cpu.pc);
         let b = built("\tORG\t9000h\nGO:\tDEFB\t0C9h\n\tEND\tGO\n", 0x7D00, K16);
-        let loaded = load(&s, &b, true);
+        let loaded = load(&s, &b, Start::Run);
         assert!(!loaded.lost.is_empty());
         assert_eq!(loaded.started, None);
         assert_eq!(s.with(|c| c.machine.cpu.pc), before);
@@ -885,7 +940,7 @@ mod tests {
         let b = built("\tORG\t37E0h\n\tDEFB\t1,2,3,4\n", 0x7D00, K16);
         assert!(!b.report.all_lands(), "the latches never store");
 
-        load(&s, &b, false);
+        load(&s, &b, Start::Leave);
         let a = s.with(|c| c.machine.hw.activity);
         assert_eq!(a.floppy, None, "{a:?}");
         assert_eq!(a.cassette, None, "{a:?}");

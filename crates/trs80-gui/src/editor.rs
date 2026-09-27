@@ -370,29 +370,38 @@ impl App {
             )
             .on_hover_text("where a source with no ORG of its own is assembled");
             ui.separator();
-            // Two buttons, not one with a tick box: whether to run it is a decision made at
+            // Three buttons, not one with a tick box: what to do with it is a decision made at
             // the moment of pressing, and a mode you have to check first is a mode you get
             // wrong. Compile alone changes nothing in the machine, which is what makes it
-            // safe to lean on while fixing errors.
+            // safe to lean on while fixing errors; the middle one is where debugging starts.
             if ui
                 .button("Compile")
                 .on_hover_text("assemble it and say where it would go, without loading anything")
                 .clicked()
             {
-                self.editor_compile(false);
+                self.editor_compile(None);
             }
             let ready = !self.editor.text.trim().is_empty();
+            if ui
+                .add_enabled(ready, egui::Button::new("Load"))
+                .on_hover_text(
+                    "assemble it, put it in the machine, and stop at its entry point without \
+                     running it - where stepping through it starts",
+                )
+                .clicked()
+            {
+                self.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
+            }
             if ui
                 .add_enabled(ready, egui::Button::new("Compile & run"))
                 .on_hover_text("assemble it, put it in the machine, and jump to its entry point")
                 .clicked()
             {
-                self.editor_compile(true);
+                self.editor_compile(Some(trs80_agent::asm::Start::Run));
             }
         });
     }
 
-    /// Assemble what is in the buffer, and optionally hand it to the machine.
     /// Show a source the rest of the window has just loaded.
     ///
     /// Loading an `.asm` from the media library assembles it into the machine, which used
@@ -416,7 +425,8 @@ impl App {
         Ok(())
     }
 
-    fn editor_compile(&mut self, run: bool) {
+    /// Assemble what is in the buffer, and hand it to the machine as `start` asks.
+    fn editor_compile(&mut self, start: Option<trs80_agent::asm::Start>) {
         let typed = self.editor.origin.trim();
         let Some(origin) = trs80_agent::encode::parse_addr(typed).filter(|a| *a <= 0xFFFF) else {
             self.fail(format!(
@@ -450,7 +460,7 @@ impl App {
             return;
         }
 
-        if !run {
+        let Some(start) = start else {
             let where_to = match report.segments.first() {
                 Some(s) => s.note.clone(),
                 None => "nothing to load".to_owned(),
@@ -458,7 +468,7 @@ impl App {
             self.say(format!("assembled {} bytes - {where_to}", report.bytes));
             self.editor.built = Some(built);
             return;
-        }
+        };
 
         // Nothing is written unless all of it would stay written. Half-loading a program turns
         // a readable message into a hung machine.
@@ -474,8 +484,17 @@ impl App {
             return;
         }
 
-        let loaded = trs80_agent::asm::load(&self.session, &built, true);
+        let loaded = trs80_agent::asm::load(&self.session, &built, start);
         match (loaded.lost.is_empty(), loaded.started) {
+            (true, Some(at)) if start == trs80_agent::asm::Start::AtEntry => {
+                // The keyboard is *not* given back here, unlike the running case: nothing is
+                // running to type into, and the next thing anybody does is step or continue,
+                // which are in this window.
+                self.say(format!(
+                    "loaded {} bytes, stopped at {at:04X} - continue or step from here",
+                    loaded.wrote
+                ));
+            }
             (true, Some(at)) => {
                 // The machine cannot be typed into while a text field here holds the focus —
                 // `handle_input` stands aside on `wants_keyboard_input`, and one `Context`
@@ -854,6 +873,39 @@ mod tests {
         );
     }
 
+    /// Load stops at the entry point without executing anything.
+    ///
+    /// The mode a debugger starts in, and the distinction that matters: Compile & run leaves the
+    /// program running, so by the time anyone looks the program counter is wherever it got to.
+    /// Load puts it at the front door and holds it there.
+    #[test]
+    fn load_stops_at_the_entry_without_running_it() {
+        let mut app = app();
+        app.editor.set_text(
+            "\tORG\t7D00h\n\tLD\tA,5\n\tINC\tA\nSTART:\tJP\tSTART\n\tEND\t7D00h\n".to_owned(),
+            None,
+        );
+        // A value of our own in A, so that "the LD did not run" is an observation rather than a
+        // guess: a Z80 powers up with A=FF, which is not a useful thing to compare against.
+        app.session.with(|c| c.machine.cpu.a = 0xAA);
+        app.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
+
+        // The bytes arrived.
+        assert_eq!(app.session.with(|c| c.machine.peek(0x7D00)), 0x3E, "LD A,n");
+        // The processor is at the entry, and has not run it.
+        assert_eq!(app.session.with(|c| c.machine.cpu.pc), 0x7D00);
+        assert_eq!(
+            app.session.with(|c| c.machine.cpu.a),
+            0xAA,
+            "the LD must not have executed"
+        );
+        // And the machine is held, so a breakpoint set now is armed before anything moves.
+        assert!(
+            app.session.with(|c| c.pacer.is_paused()),
+            "Load leaves it stopped"
+        );
+    }
+
     /// A source the library loads replaces an untouched buffer, and never typed-in work.
     ///
     /// The rule matters because the two are not equally recoverable: anything the library
@@ -1055,7 +1107,7 @@ mod tests {
         app.editor.text = "\tORG\t7D00h\nGO:\tDEFB\t0C9h\n\tEND\tGO\n".into();
         let before = app.session.with(|c| c.machine.peek(0x7D00));
 
-        app.editor_compile(false);
+        app.editor_compile(None);
         assert_eq!(
             app.session.with(|c| c.machine.peek(0x7D00)),
             before,
@@ -1076,7 +1128,7 @@ mod tests {
     fn compile_and_run_loads_it_and_starts_it() {
         let mut app = app();
         app.editor.text = "\tORG\t7D00h\nGO:\tDEFB\t0C9h\n\tEND\tGO\n".into();
-        app.editor_compile(true);
+        app.editor_compile(Some(trs80_agent::asm::Start::Run));
 
         assert_eq!(app.session.with(|c| c.machine.peek(0x7D00)), 0xC9);
         assert_eq!(app.session.with(|c| c.machine.cpu.pc), 0x7D00);
@@ -1093,7 +1145,7 @@ mod tests {
         let mut app = app();
         // This window's machine is 16K, so RAM stops at 7FFF.
         app.editor.text = "\tORG\t9000h\nGO:\tDEFB\t1,2,3\n\tEND\tGO\n".into();
-        app.editor_compile(true);
+        app.editor_compile(Some(trs80_agent::asm::Start::Run));
 
         assert_eq!(
             app.session.with(|c| c.machine.peek(0x9000)),
@@ -1114,7 +1166,7 @@ mod tests {
     fn every_error_gets_a_row_in_the_list() {
         let mut app = app();
         app.editor.text = "\tLD\tA,MISSA\n\tLD\tB,MISSB\n\tLD\tC,MISSC\n".into();
-        app.editor_compile(false);
+        app.editor_compile(None);
 
         let text = report_text(&mut app);
         for name in ["MISSA", "MISSB", "MISSC"] {
@@ -1138,7 +1190,7 @@ mod tests {
         let mut app = app();
         app.editor.text = "\tRET\n".into();
         app.editor.origin = "seven".into();
-        app.editor_compile(false);
+        app.editor_compile(None);
 
         let status = app.status.as_ref().expect("it should have said something");
         assert!(status.failed, "{}", status.text);
@@ -1208,7 +1260,7 @@ mod tests {
     fn opening_a_file_forgets_the_last_report() {
         let mut app = app();
         app.editor.text = "\tRET\n".into();
-        app.editor_compile(false);
+        app.editor_compile(None);
         assert!(app.editor.built.is_some());
 
         app.editor.set_text("\tNOP\n".into(), None);

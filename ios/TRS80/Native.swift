@@ -80,6 +80,9 @@ enum Native {
 
         /// The drawn keyboard's layout, likewise static.
         case keyboard = 6
+
+        /// Every key a game-pad control can be given. Static, like the keyboard.
+        case padKeys = 7
     }
 
     // MARK: - Facts about the build

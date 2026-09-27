@@ -321,6 +321,17 @@ pub fn caps() -> impl Iterator<Item = (usize, Cap)> {
         .flat_map(|(row, keys)| keys.iter().map(move |c| (row, *c)))
 }
 
+/// What is printed on the cap for a matrix position, if the drawn keyboard has one.
+///
+/// Used to name a game-pad button after the key it posts, so a pad configured to `CLEAR`
+/// says CLEAR on it without the app keeping a second table of legends.
+pub fn label_of(code: u8) -> Option<&'static str> {
+    ROWS.iter()
+        .flat_map(|row| row.iter())
+        .find(|c| c.key as u8 == code)
+        .map(|c| c.label)
+}
+
 /// The matrix position a key code names, for the app's key-down and key-up calls.
 ///
 /// The app passes the raw discriminant across the boundary, which is the matrix position

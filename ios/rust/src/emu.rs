@@ -29,6 +29,7 @@ use crate::audio::{Ring, RingSink};
 use crate::frame::{self, Look, FRAME_BYTES};
 use crate::keys;
 use crate::lamps;
+use crate::pad;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use trs80_core::{CellRect, CharGen, MachineConfig, Roms, TextEncoding};
@@ -99,6 +100,16 @@ pub struct Emu {
     /// a phone, where the press already has touch latency in front of it, it reads as a
     /// button that did not take.
     paused: bool,
+    /// The game pad's configuration, and what it is currently holding.
+    ///
+    /// Held here rather than in the app because the app only ever sends raw gestures — where
+    /// the thumb is, and whether a button is down. Everything that turns that into keys is in
+    /// [`crate::pad`], where a test can reach it.
+    pad: pad::Pad,
+    /// The stick's keys and the buttons' keys, kept apart so that moving the stick cannot
+    /// release a button the other thumb is holding.
+    stick_held: u64,
+    buttons_held: u64,
 }
 
 impl Emu {
@@ -124,6 +135,9 @@ impl Emu {
             root,
             speed: 1.0,
             paused: false,
+            pad: pad::Pad::default(),
+            stick_held: 0,
+            buttons_held: 0,
         })
     }
 
@@ -351,6 +365,92 @@ impl Emu {
                 .post_input(plane, trs80_core::InputKind::Key { key, down })
         });
         Ok(())
+    }
+
+    // ---- the game pad ---------------------------------------------------------------
+
+    /// How the pad is configured.
+    pub fn pad(&self) -> &pad::Pad {
+        &self.pad
+    }
+
+    /// Take a stored pad, put right anything that is not, and say what had to change.
+    ///
+    /// Releases whatever the old one was holding first. A remapped button whose key was never
+    /// let go would stick down for ever, and the only way out would be to restart the app.
+    pub fn set_pad(&mut self, json: &str) -> Vec<String> {
+        self.pad_release();
+        let mut next = pad::Pad::from_json(json);
+        let fixed = next.repair();
+        self.pad = next;
+        fixed
+    }
+
+    /// Where the thumb is on the stick, as a fraction of its radius from the centre.
+    ///
+    /// `dy` is negative upwards — screen coordinates, which is what both platforms' touch
+    /// APIs hand over.
+    pub fn pad_stick(&mut self, dx: f32, dy: f32) {
+        let next = self.pad.stick_mask(dx, dy, self.stick_held);
+        self.change(self.stick_held, next);
+        self.stick_held = next;
+    }
+
+    /// One of the buttons under the right thumb. `index` 0 is the bottom one.
+    pub fn pad_button(&mut self, index: usize, down: bool) {
+        let Some(button) = self.pad.buttons.get(index) else {
+            return;
+        };
+        let bit = 1u64 << (button.code & 63);
+        let next = if down {
+            self.buttons_held | bit
+        } else {
+            self.buttons_held & !bit
+        };
+        self.change(self.buttons_held, next);
+        self.buttons_held = next;
+    }
+
+    /// Everything the pad is holding, released. For a thumb that left the screen, and for the
+    /// app going to the background.
+    pub fn pad_release(&mut self) {
+        self.change(self.stick_held, 0);
+        self.change(self.buttons_held, 0);
+        self.stick_held = 0;
+        self.buttons_held = 0;
+    }
+
+    /// What the pad is holding, for the app to draw pressed.
+    ///
+    /// Read back rather than tracked in the app, so what is drawn held is what is actually
+    /// posted — including the second key of a diagonal, which no gesture handler would know
+    /// about on its own.
+    pub fn pad_lit(&self) -> u64 {
+        self.stick_held | self.buttons_held
+    }
+
+    /// Post the difference between two masks, and nothing else.
+    ///
+    /// Only the edges: a stick held in one direction across a hundred frames posts one key
+    /// down and, a hundred frames later, one key up. Re-posting every frame would work, but it
+    /// would also mean the ROM's debounce saw a key being pressed sixty times a second.
+    fn change(&self, from: u64, to: u64) {
+        for code in 0..64u8 {
+            let bit = 1u64 << code;
+            if from & bit == to & bit {
+                continue;
+            }
+            let Some(key) = keys::from_code(code) else {
+                continue;
+            };
+            let down = to & bit != 0;
+            self.session.post(move |c| {
+                c.machine.post_input(
+                    keys::Source::Pad.input(),
+                    trs80_core::InputKind::Key { key, down },
+                )
+            });
+        }
     }
 
     /// Everything currently held down, released.

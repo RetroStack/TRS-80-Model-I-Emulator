@@ -104,6 +104,45 @@ object Native {
     /** The game pad drawn over the screen. */
     const val SOURCE_PAD = 1
 
+    // ---- the game pad ---------------------------------------------------------------
+
+    /**
+     * Stores a pad, and returns what had to be put right, one line per repair.
+     *
+     * A stored pad may have been written by an older version or hand-edited, so a blob that
+     * makes no sense is **repaired rather than refused**: an unmappable key falls back to its
+     * default and a slider value out of range is clamped. Refusing it would leave somebody
+     * with an overlay that does nothing and no way to find out why. `""` when nothing changed.
+     */
+    external fun nativeSetPad(handle: Long, json: String): String?
+
+    /** How the pad is configured now, as the same JSON [nativeSetPad] takes. */
+    external fun nativePadJson(handle: Long): String?
+
+    /**
+     * Where the thumb is on the stick, as a fraction of its radius from the centre. [dy] is
+     * negative upwards, which is what a pointer event gives.
+     *
+     * Only the gesture crosses: the dead zone, the sector geometry and the hysteresis that
+     * stops a thumb on a boundary chattering the matrix all live in Rust, where they can be
+     * tested without a device.
+     */
+    external fun nativePadStick(handle: Long, dx: Float, dy: Float)
+
+    /** One of the right-hand buttons. Index 0 is the bottom one, where the thumb rests. */
+    external fun nativePadButton(handle: Long, index: Int, down: Boolean)
+
+    /** Everything the pad is holding, released. */
+    external fun nativePadRelease(handle: Long)
+
+    /**
+     * What the pad is holding, as a mask of matrix positions, for the app to draw pressed.
+     *
+     * Read back rather than tracked here, so what is drawn held is what is actually posted —
+     * including the second key of a diagonal, which no gesture handler would know about.
+     */
+    external fun nativePadLit(handle: Long): Long
+
     /**
      * Releases everything held, on every source. Called when the app loses focus, so a key
      * cannot stick — and every source, or the app comes back from the background with the game
@@ -204,6 +243,9 @@ object Native {
 
         /** The drawn keyboard's layout, likewise static. */
         const val KEYBOARD = 6
+
+        /** Every key a game-pad control can be given. Static, like [KEYBOARD]. */
+        const val PAD_KEYS = 7
     }
 
     /** Emulated dots across the screen: 64 characters of 6. */

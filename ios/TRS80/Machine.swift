@@ -176,6 +176,47 @@ final class Machine {
     /// One key of the matrix, from one of the two controls that can reach it.
     ///
     /// The default is the drawn keyboard, because that is every caller but the game pad.
+    // ---- the game pad ---------------------------------------------------------------
+
+    /// Stores a pad; returns what had to be put right, one line per repair, or `""`.
+    ///
+    /// A blob that makes no sense is repaired rather than refused, so this never fails —
+    /// refusing would leave somebody with an overlay that does nothing and no way to find
+    /// out why.
+    @discardableResult
+    func setPad(_ json: String) -> String {
+        guard let h = handle else { return "" }
+        return json.withCString {
+            Native.takingString(trs80_set_pad(UnsafeMutableRawPointer(h), $0))
+        } ?? ""
+    }
+
+    /// How the pad is configured now.
+    func padJSON() -> String {
+        guard let h = handle else { return "{}" }
+        return Native.takingString(trs80_pad_json(UnsafeMutableRawPointer(h))) ?? "{}"
+    }
+
+    /// Where the thumb is on the stick, as a fraction of its radius. `dy` is negative up.
+    func padStick(dx: Float, dy: Float) { call { trs80_pad_stick($0, dx, dy) } }
+
+    /// One of the right-hand buttons. Index 0 is the bottom one.
+    func padButton(_ index: Int, down: Bool) {
+        call { trs80_pad_button($0, Int32(index), down) }
+    }
+
+    /// Everything the pad is holding, released.
+    func padRelease() { call { trs80_pad_release($0) } }
+
+    /// What the pad is holding, as a mask of matrix positions, for drawing.
+    ///
+    /// Read back rather than tracked here, so what is drawn held is what is actually posted —
+    /// including the second key of a diagonal, which no gesture handler would know about.
+    func padLit() -> UInt64 {
+        guard let h = handle else { return 0 }
+        return trs80_pad_lit(UnsafeMutableRawPointer(h))
+    }
+
     func key(_ code: Int32, down: Bool, source: KeySource = .keyboard) {
         call { trs80_key($0, code, down, source.rawValue) }
     }

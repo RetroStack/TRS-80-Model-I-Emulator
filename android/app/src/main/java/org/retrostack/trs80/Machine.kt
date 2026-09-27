@@ -138,6 +138,28 @@ class Machine private constructor(
     fun key(code: Int, down: Boolean, source: Int = Native.SOURCE_KEYBOARD) =
         guard { Native.nativeKey(handle, code, down, source) }
     fun releaseAll() = guard { Native.nativeReleaseAll(handle) }
+
+    // ---- the game pad ---------------------------------------------------------------
+
+    /** Stores a pad; returns what had to be put right, one line per repair, or `""`. */
+    fun setPad(json: String): String =
+        guardValue("") { Native.nativeSetPad(handle, json) ?: "" }
+
+    /** How the pad is configured now. */
+    fun padJson(): String = guardValue("{}") { Native.nativePadJson(handle) ?: "{}" }
+
+    /** Where the thumb is on the stick, as a fraction of its radius. [dy] is negative up. */
+    fun padStick(dx: Float, dy: Float) = guard { Native.nativePadStick(handle, dx, dy) }
+
+    /** One of the right-hand buttons. Index 0 is the bottom one. */
+    fun padButton(index: Int, down: Boolean) =
+        guard { Native.nativePadButton(handle, index, down) }
+
+    /** Everything the pad is holding, released. */
+    fun padRelease() = guard { Native.nativePadRelease(handle) }
+
+    /** What the pad is holding, as a mask of matrix positions, for drawing. */
+    fun padLit(): Long = guardValue(0L) { Native.nativePadLit(handle) }
     fun type(text: String) = guard { Native.nativeType(handle, text) }
 
     fun reset(hard: Boolean) = guard {

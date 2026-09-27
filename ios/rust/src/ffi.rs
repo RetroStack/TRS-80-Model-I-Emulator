@@ -354,6 +354,58 @@ pub extern "C" fn trs80_key(handle: *mut c_void, code: c_int, down: bool, source
     })
 }
 
+// ---- the game pad -------------------------------------------------------------------
+
+/// Store a pad, and return what had to be put right as one line per repair.
+///
+/// A blob that makes no sense is repaired rather than refused — see `pad::Pad::repair`.
+/// The caller owns the string and frees it with `trs80_string_free`.
+///
+/// # Safety
+///
+/// `handle` must be valid or null; `json` a valid NUL-terminated string or null.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_set_pad(handle: *mut c_void, json: *const c_char) -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        let emu = emu!(handle, std::ptr::null_mut());
+        let text = borrow(json).unwrap_or("").to_string();
+        hand_over(emu.set_pad(&text).join("\n"))
+    })
+}
+
+/// How the pad is configured now, as the same JSON `trs80_set_pad` takes.
+#[no_mangle]
+pub extern "C" fn trs80_pad_json(handle: *mut c_void) -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        let emu = emu!(handle, std::ptr::null_mut());
+        hand_over(emu.pad().to_json())
+    })
+}
+
+/// Where the thumb is on the stick, as a fraction of its radius. `dy` is negative upwards.
+#[no_mangle]
+pub extern "C" fn trs80_pad_stick(handle: *mut c_void, dx: c_float, dy: c_float) {
+    guarded((), || emu!(handle).pad_stick(dx, dy))
+}
+
+/// One of the right-hand buttons. Index 0 is the bottom one.
+#[no_mangle]
+pub extern "C" fn trs80_pad_button(handle: *mut c_void, index: c_int, down: bool) {
+    guarded((), || emu!(handle).pad_button(index.max(0) as usize, down))
+}
+
+/// Everything the pad is holding, released.
+#[no_mangle]
+pub extern "C" fn trs80_pad_release(handle: *mut c_void) {
+    guarded((), || emu!(handle).pad_release())
+}
+
+/// What the pad is holding, as a mask of matrix positions, for the app to draw pressed.
+#[no_mangle]
+pub extern "C" fn trs80_pad_lit(handle: *mut c_void) -> u64 {
+    guarded(0, || emu!(handle, 0).pad_lit())
+}
+
 /// Release everything held.
 ///
 /// Called when the app loses focus: without it, backgrounding with a finger on a key
@@ -592,6 +644,7 @@ pub extern "C" fn trs80_text(
         let text = match what {
             TEXT_PRESETS => return hand_over(Emu::presets_json()),
             TEXT_KEYBOARD => return hand_over(Emu::keyboard_json()),
+            TEXT_PAD_KEYS => return hand_over(crate::pad::assignable_json()),
             _ => {
                 let emu = emu!(handle, std::ptr::null_mut());
                 match what {
@@ -619,6 +672,9 @@ pub const TEXT_REGISTERS: c_int = 3;
 pub const TEXT_DISASM: c_int = 4;
 pub const TEXT_PRESETS: c_int = 5;
 pub const TEXT_KEYBOARD: c_int = 6;
+/// Every key a game-pad control can be given. Static, like the keyboard: it describes the
+/// machine, not a running one.
+pub const TEXT_PAD_KEYS: c_int = 7;
 
 // ---- the debugger ---------------------------------------------------------------------
 

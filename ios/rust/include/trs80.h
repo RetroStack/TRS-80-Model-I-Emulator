@@ -139,6 +139,48 @@ void trs80_key(trs80_t *handle, int code, bool down, int source);
 /** The game pad drawn over the screen. */
 #define TRS80_SOURCE_PAD 1
 
+/* ---- the game pad ---------------------------------------------------------------- */
+
+/**
+ * Store a pad, and return what had to be put right as one line per repair.
+ *
+ * A stored pad may have been written by an older version, hand-edited or truncated, so a
+ * blob that makes no sense is **repaired rather than refused**: an unmappable key falls back
+ * to its default and a slider value out of range is clamped. Refusing it would leave someone
+ * with an overlay that does nothing and no way to find out why.
+ *
+ * Returns "" when nothing had to change. The caller owns the string and frees it with
+ * trs80_string_free.
+ */
+char *trs80_set_pad(trs80_t *handle, const char *json);
+
+/** How the pad is configured now, as the same JSON trs80_set_pad takes. */
+char *trs80_pad_json(trs80_t *handle);
+
+/**
+ * Where the thumb is on the stick, as a fraction of its radius from the centre. `dy` is
+ * negative upwards, which is what UIKit hands over.
+ *
+ * Only the gesture crosses: the dead zone, the sector geometry and the hysteresis that stops
+ * a thumb on a boundary chattering the matrix all live in Rust, where they can be tested.
+ */
+void trs80_pad_stick(trs80_t *handle, float dx, float dy);
+
+/** One of the right-hand buttons. Index 0 is the bottom one, where the thumb rests. */
+void trs80_pad_button(trs80_t *handle, int index, bool down);
+
+/** Everything the pad is holding, released. */
+void trs80_pad_release(trs80_t *handle);
+
+/**
+ * What the pad is holding, as a mask of matrix positions, for the app to draw pressed.
+ *
+ * Read back rather than tracked in the app, so what is drawn held is what is actually
+ * posted — including the second key of a diagonal, which no gesture handler would know
+ * about on its own.
+ */
+uint64_t trs80_pad_lit(trs80_t *handle);
+
 /**
  * Release everything held, on every source. Call when the app loses focus, or a key sticks
  * down for ever.
@@ -229,6 +271,8 @@ enum {
     TRS80_TEXT_PRESETS = 5,
     /** Static, likewise: the drawn keyboard's layout. */
     TRS80_TEXT_KEYBOARD = 6,
+    /** Every key a game-pad control can be given. Static, like the keyboard. */
+    TRS80_TEXT_PAD_KEYS = 7,
 };
 
 /** A readout, as text. Caller frees. `addr` and `count` are only used by DISASM. */

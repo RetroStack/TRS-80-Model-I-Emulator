@@ -296,6 +296,82 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeKey(
     }
 }
 
+// ---- the game pad -------------------------------------------------------------------
+
+/// Store a pad, and return what had to be put right as one line per repair.
+///
+/// A blob that makes no sense is repaired rather than refused — see `pad::Pad::repair`.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeSetPad<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass<'a>,
+    handle: jlong,
+    json: JString<'a>,
+) -> JString<'a> {
+    let text = match env.get_string(&json) {
+        Ok(s) => String::from(s),
+        Err(_) => String::new(),
+    };
+    let emu = emu!(handle, JString::from(JObject::null()));
+    java_string(&mut env, &emu.set_pad(&text).join("\n"))
+}
+
+/// How the pad is configured now, as the same JSON `nativeSetPad` takes.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativePadJson<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass<'a>,
+    handle: jlong,
+) -> JString<'a> {
+    let emu = emu!(handle, JString::from(JObject::null()));
+    let json = emu.pad().to_json();
+    java_string(&mut env, &json)
+}
+
+/// Where the thumb is on the stick, as a fraction of its radius. `dy` is negative upwards.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativePadStick(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    dx: jfloat,
+    dy: jfloat,
+) {
+    emu!(handle).pad_stick(dx, dy);
+}
+
+/// One of the right-hand buttons. Index 0 is the bottom one.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativePadButton(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    index: jint,
+    down: jboolean,
+) {
+    emu!(handle).pad_button(index.max(0) as usize, down == JNI_TRUE);
+}
+
+/// Everything the pad is holding, released.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativePadRelease(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
+    emu!(handle).pad_release();
+}
+
+/// What the pad is holding, as a mask of matrix positions, for the app to draw pressed.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativePadLit(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jlong {
+    emu!(handle, 0).pad_lit() as jlong
+}
+
 #[no_mangle]
 pub extern "system" fn Java_org_retrostack_trs80_Native_nativeReleaseAll(
     _env: JNIEnv,
@@ -539,6 +615,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeText<'a>(
     let text = match what {
         TEXT_PRESETS => return java_string(&mut env, &Emu::presets_json()),
         TEXT_KEYBOARD => return java_string(&mut env, &Emu::keyboard_json()),
+        TEXT_PAD_KEYS => return java_string(&mut env, &crate::pad::assignable_json()),
         _ => {
             let emu = emu!(handle, JString::from(JObject::null()));
             match what {
@@ -568,6 +645,9 @@ const TEXT_REGISTERS: jint = 3;
 const TEXT_DISASM: jint = 4;
 const TEXT_PRESETS: jint = 5;
 const TEXT_KEYBOARD: jint = 6;
+/// Every key a game-pad control can be given. Static, like the keyboard: it describes the
+/// machine, not a running one.
+const TEXT_PAD_KEYS: jint = 7;
 
 // ---- the debugger -------------------------------------------------------------------
 

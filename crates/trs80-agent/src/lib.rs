@@ -18,6 +18,7 @@
 //! optimisations that turned out to cost *more* than they saved.
 
 pub mod asm;
+pub mod browse;
 pub mod encode;
 pub mod root;
 pub mod symbols;

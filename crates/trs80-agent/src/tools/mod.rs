@@ -1252,6 +1252,25 @@ impl Agent {
     // ---- trs80_debug --------------------------------------------------------
 
     fn debug(&mut self, r: DebugReq) -> Result<Response, ToolError> {
+        // An address that was given but could not be read is a different mistake from one that was
+        // not given, and saying "break needs an address" to somebody who wrote `03E3` sends them
+        // looking for a missing argument. `parse_addr` ends by trying decimal, so a bare hex string
+        // is not an address at all — which is exactly the mistake worth naming.
+        let said = |what: &str, s: &str| {
+            bad(format!(
+                "could not read {what} {s:?}; write it as 03E3h, 0x03E3, $03E3 or in decimal"
+            ))
+        };
+        if let Some(s) = r.addr.as_deref() {
+            if encode::parse_addr(s).is_none() {
+                return Err(said("the address", s));
+            }
+        }
+        if let Some(s) = r.end.as_deref() {
+            if encode::parse_addr(s).is_none() {
+                return Err(said("the end address", s));
+            }
+        }
         let addr = r
             .addr
             .as_deref()

@@ -105,6 +105,25 @@ pub struct MachineView {
     /// Emulated megahertz actually achieved, for a status readout.
     pub measured_mhz: f64,
     pub config: MachineConfig,
+    /// Every register, the flags decoded, the shadow set and the top of the stack.
+    ///
+    /// In the view rather than fetched on demand, which is the opposite of what it looks like it
+    /// should be. It is about 48 bytes against the kilobyte of video RAM this view already copies
+    /// on every publish — and putting it here removes three blocking mailbox round trips *per
+    /// frame* from the desktop debugger window, and a freshly built agent plus a round trip per
+    /// frame from both phones. A paused machine publishes its view before it blocks waiting for
+    /// work, so a stopped machine's registers here are exact, which is the only case where
+    /// exactness matters.
+    pub regs: trs80_core::Registers,
+    /// Every armed breakpoint, ascending.
+    ///
+    /// An `Arc` rather than a `Vec` because every reader clones this view every frame. Rebuilt on
+    /// each publish, which is 1,024 word tests and one small allocation — cheap enough not to
+    /// warrant a generation counter, and it is what lets an editor draw a gutter full of
+    /// breakpoint marks without asking the machine thread anything.
+    pub breaks: std::sync::Arc<[u16]>,
+    /// Every watched range: `(low, high, watches_writes)`, reads first.
+    pub watches: std::sync::Arc<[(u16, u16, bool)]>,
     /// Why the machine is stopped, when it decided that for itself rather than being asked.
     ///
     /// `None` covers both "running" and "paused because somebody pressed Pause": this is the
@@ -595,6 +614,35 @@ mod tests {
 
     fn session(speed: Speed) -> Session {
         Session::spawn(MachineConfig::base_16k(), Roms::embedded(), speed).unwrap()
+    }
+
+    /// The published view carries the registers, the breakpoints and the watches.
+    ///
+    /// This is what lets a front end draw a register panel and a gutter full of breakpoint marks
+    /// without a mailbox round trip per frame. The desktop debugger window made three of those
+    /// per frame before, each blocking the window until the machine thread finished its slice.
+    #[test]
+    fn the_view_carries_enough_to_draw_a_debugger() {
+        let s = session(Speed::Paused);
+        s.with(|c| {
+            c.machine.cpu.pc = 0x7D00;
+            c.machine.cpu.sp = 0x7FF0;
+            c.machine.breakpoints.add(0x7D10);
+            c.machine.breakpoints.add(0x7D04);
+            c.machine.hw.watch.watch_write(0x3C00, 0x3FFF);
+        });
+        // One publish happens per slice; a paused machine publishes before it blocks.
+        s.step();
+        std::thread::sleep(Duration::from_millis(50));
+
+        let v = s.view();
+        assert_eq!(v.regs.sp, 0x7FF0, "the registers ride in the view");
+        assert_eq!(
+            v.breaks.as_ref(),
+            &[0x7D04, 0x7D10],
+            "every armed breakpoint, ascending"
+        );
+        assert_eq!(v.watches.as_ref(), &[(0x3C00, 0x3FFF, true)]);
     }
 
     /// A breakpoint the machine reaches parks it, instead of spinning a core for ever.

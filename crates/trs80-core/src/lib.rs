@@ -40,6 +40,7 @@ pub mod disk;
 pub mod dos;
 pub mod keyboard;
 pub mod machine;
+pub mod regs;
 pub mod roms;
 pub mod serial;
 pub mod video;
@@ -50,7 +51,7 @@ pub use config::{
     CharGenJumper, ConfigError, DiskConfig, Doubler, EiConfig, MachineConfig, PrinterConfig,
     RamFill, RamSize, VideoConfig,
 };
-pub use debug::{Breakpoints, Trace, TraceEntry, WatchHit, Watchpoints};
+pub use debug::{Breakpoints, Cause, Stopped, Trace, TraceEntry, WatchHit, Watchpoints};
 pub use disk::{Controller, Drive, DriveSpec, Fdc};
 pub use dos::Dos;
 pub use keyboard::{InputSource, Key, Keyboard, TypingTiming};
@@ -58,6 +59,7 @@ pub use machine::{
     InputKind, Machine, RunOutcome, ScheduledInput, Snapshot, SnapshotError, Stop, StopReason,
     StopSet,
 };
+pub use regs::{Flags, Registers, STACK_WORDS};
 pub use roms::{CharSet, Roms};
 pub use serial::Serial;
 pub use trs80_disk::{Density, DiskImage};

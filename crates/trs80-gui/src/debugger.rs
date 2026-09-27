@@ -67,10 +67,14 @@ impl App {
                         // from inside it.
                         match pressed {
                             Some("Step") => {
-                                // `step` returns the cycles it took, which nothing here
-                                // wants.
-                                let _ = self.session.with(|c| c.machine.step());
+                                // Through the session's own verb, which pauses first. This used
+                                // to step a running machine without stopping it, so the button's
+                                // tooltip — "and stop again" — was not true when it mattered.
+                                self.session.step();
                             }
+                            // Resume, not a bare unpause: the runner steps off a breakpoint the
+                            // machine is being held on, so this makes progress even when the stop
+                            // was a breakpoint on the very instruction the PC is sitting at.
                             Some("Resume") => self.session.resume(),
                             Some("Pause") => self.session.pause(),
                             Some("At PC") => {
@@ -85,15 +89,18 @@ impl App {
                     });
                 });
 
-                let regs = self.session.with(|c| {
-                    let cpu = &c.machine.cpu;
-                    format!(
-                        "PC {:04X}  SP {:04X}  AF {:04X}  BC {:04X}\nDE {:04X}  HL {:04X}  IX {:04X}  IY {:04X}\nI {:02X}  R {:02X}  IM {}  IFF1 {}",
-                        cpu.pc, cpu.sp, cpu.af(), cpu.bc(), cpu.de(), cpu.hl(), cpu.ix, cpu.iy,
-                        cpu.i, cpu.r, cpu.im, cpu.iff1 as u8
-                    )
-                });
-                ui.monospace(regs);
+                // From the published view, not a mailbox round trip. This window used to make
+                // three of those per frame — registers, disassembly, memory — each of which
+                // blocks the window until the machine thread finishes its slice. The registers
+                // ride in the view now, and they arrived with the flags, the shadow set and the
+                // top of the stack, which this window never showed.
+                // Why it is stopped, when it stopped itself. One sentence, written in the core
+                // so that this window, the editor and both phones cannot describe the same stop
+                // three different ways.
+                if let Some(stop) = &view.stopped {
+                    ui.colored_label(crate::WARN, stop.note());
+                }
+                ui.monospace(view.regs.text());
                 if let Some((base, name, off)) = symbols::nearest(view.pc) {
                     if off < 0x200 {
                         ui.small(format!("{base:04X}+{off:X}  {name}"));

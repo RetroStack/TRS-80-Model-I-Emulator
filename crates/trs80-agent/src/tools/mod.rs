@@ -522,10 +522,20 @@ impl Agent {
             ),
         };
         text.push('\n');
+        // Deliberately one compact line rather than the three `Registers::text` gives: this is a
+        // result line, not a readout. The flags come from the shared decoder, so the one thing
+        // that could disagree with the rest of the program about what `F` means cannot.
         text.push_str(&format!(
-            "AF={:02X}{:02X} BC={:02X}{:02X} DE={:02X}{:02X} HL={:02X}{:02X} \
-             IX={:04X} IY={:04X} SP={:04X}",
-            cpu.a, cpu.f, cpu.b, cpu.c, cpu.d, cpu.e, cpu.h, cpu.l, cpu.ix, cpu.iy, cpu.sp
+            "AF={:04X} BC={:04X} DE={:04X} HL={:04X} \
+             IX={:04X} IY={:04X} SP={:04X} F={}",
+            cpu.af(),
+            cpu.bc(),
+            cpu.de(),
+            cpu.hl(),
+            cpu.ix,
+            cpu.iy,
+            cpu.sp,
+            trs80_core::Flags::of(cpu.f).text()
         ));
 
         // An unbalanced stack is the commonest bug in hand-written Z80 and is otherwise
@@ -926,27 +936,11 @@ impl Agent {
             // the two — so the symbol annotation regularly named a different routine
             // than the PC printed directly above it.
             let (s, pc) = self.session.with(|ctx| {
-                let c = &ctx.machine.cpu;
-                (
-                    format!(
-                        "PC={:04X} SP={:04X} AF={:04X} BC={:04X} DE={:04X} HL={:04X} \
-                         IX={:04X} IY={:04X} I={:02X} R={:02X} IM={} IFF1={} halted={}",
-                        c.pc,
-                        c.sp,
-                        c.af(),
-                        c.bc(),
-                        c.de(),
-                        c.hl(),
-                        c.ix,
-                        c.iy,
-                        c.i,
-                        c.r,
-                        c.im,
-                        c.iff1 as u8,
-                        c.halted as u8
-                    ),
-                    c.pc,
-                )
+                // One formatter, in `trs80-core::regs`, shared with the desktop debugger and both
+                // phones. Its first line is byte-for-byte what this readout has always printed;
+                // the flags, the shadow set and the top of the stack are new lines below it.
+                let r = trs80_core::Registers::of(&ctx.machine);
+                (r.text(), r.pc)
             });
             out.push_str(&s);
             // The same PC the registers above were read with. Asking again took a

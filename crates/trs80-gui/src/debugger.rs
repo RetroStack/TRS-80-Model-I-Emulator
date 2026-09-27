@@ -32,6 +32,12 @@ impl App {
                                 "Step",
                                 "run one instruction and stop again, whether or not the machine is paused",
                             ),
+                            (
+                                Icon::Over,
+                                "Over",
+                                "run one line: a call, a restart or a block move runs to the next \
+                                 instruction instead of being stepped into",
+                            ),
                             // "Resume", matching the main toolbar: both call
                             // `session.resume()`, and one action with two names in one
                             // program is a puzzle.
@@ -72,6 +78,7 @@ impl App {
                                 // tooltip — "and stop again" — was not true when it mattered.
                                 self.session.step();
                             }
+                            Some("Over") => self.session.step_over(),
                             // Resume, not a bare unpause: the runner steps off a breakpoint the
                             // machine is being held on, so this makes progress even when the stop
                             // was a breakpoint on the very instruction the PC is sitting at.

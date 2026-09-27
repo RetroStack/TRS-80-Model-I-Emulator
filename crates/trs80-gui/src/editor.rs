@@ -83,11 +83,11 @@ pub(crate) struct Editor {
     pub(crate) loaded: bool,
     /// A line to scroll to once, without taking the caret or the keyboard.
     show: Option<u32>,
-    /// The cycle of the last stop already scrolled to.
+    /// The program counter the view last scrolled to.
     ///
     /// Without it, a stopped machine would be scrolled back to every frame and there would be no
     /// way to look anywhere else while it is stopped.
-    seen_stop: Option<u64>,
+    seen_pc: Option<u16>,
 }
 
 /// A place in the text, as a problem describes it.
@@ -125,7 +125,7 @@ impl Default for Editor {
             edited_since_build: false,
             loaded: false,
             show: None,
-            seen_stop: None,
+            seen_pc: None,
         }
     }
 }
@@ -711,7 +711,13 @@ impl App {
                 (
                     Icon::Step,
                     "Step",
-                    "run one instruction and stop again, whether or not it is already stopped",
+                    "run one instruction and stop again - into a subroutine, if it is a call",
+                ),
+                (
+                    Icon::Over,
+                    "Over",
+                    "run one line: a call, a restart or a block move runs to the next instruction \
+                     instead of being stepped into",
                 ),
                 (
                     Icon::AtPc,
@@ -735,6 +741,7 @@ impl App {
                 Some("Continue") => self.session.resume(),
                 Some("Pause") => self.session.pause(),
                 Some("Step") => self.session.step(),
+                Some("Over") => self.session.step_over(),
                 Some("Show PC") => {
                     if let Some(line) = self.editor.map.line_at(view.pc) {
                         self.editor.show = Some(line);
@@ -904,7 +911,7 @@ impl App {
                     breaks,
                     map,
                     show,
-                    seen_stop,
+                    seen_pc,
                     ..
                 } = &mut self.editor;
 
@@ -915,17 +922,24 @@ impl App {
                 let live = trs80_agent::asm::map_state(map, *edited, *loaded)
                     == trs80_agent::asm::MapState::Live;
                 let here = if live { map.line_at(view.pc) } else { None };
-                // A stop is scrolled to once, keyed on the cycle it happened at, so that a stopped
-                // machine does not drag the view back every frame.
-                if let Some(stop) = &view.stopped {
-                    if *seen_stop != Some(stop.cycle) {
-                        *seen_stop = Some(stop.cycle);
+                // Follow the program counter whenever the machine is at rest and it has moved — a
+                // breakpoint, a step, a Load. Keyed on the program counter, so each move scrolls
+                // once and the view is otherwise left where the reader put it.
+                //
+                // The first version followed only *breakpoint* stops, and a step deliberately
+                // clears the stop record — so stepping moved the machine and left the editor
+                // looking at the line it had already left, which read as stepping not following
+                // the code at all. While running it follows nothing: scrolling a view to wherever
+                // the program counter happens to be sixty times a second is unreadable.
+                if view.paused {
+                    if *seen_pc != Some(view.pc) {
+                        *seen_pc = Some(view.pc);
                         if let Some(line) = here {
                             *show = Some(line);
                         }
                     }
                 } else {
-                    *seen_stop = None;
+                    *seen_pc = None;
                 }
                 // Resolved before `text` is borrowed by `TextEdit`.
                 let jump = jump.take().and_then(|spot| locate_in(text, spot));
@@ -977,12 +991,29 @@ impl App {
                     // `wants_keyboard_input` is true and the machine goes deaf with nothing on
                     // screen to say why. The screen widget, the lamp row and the toolbar all carry
                     // this same scar.
-                    let hit = ui.interact(gutter, gutter_id, egui::Sense::CLICK);
+                    //
+                    // On the *visible band*, not the reserved column. The column is one viewport
+                    // tall and anchored to the top of the document — the same trap the line numbers
+                    // fell into — so after any scrolling it sat above the screen and no click
+                    // anywhere in the gutter registered.
+                    let band = gutter_band(gutter, ui.clip_rect());
+                    let hit = ui
+                        .interact(band, gutter_id, egui::Sense::CLICK)
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    // Said in words, because nothing about a column of numbers says it can be
+                    // clicked. That is the reason the first version was reported as having no way
+                    // to set a breakpoint at all.
+                    crate::tip(
+                        ui,
+                        &hit,
+                        "click a line number to set or clear a breakpoint there",
+                    );
                     let marks = Marks {
                         breaks,
                         map,
                         state: trs80_agent::asm::map_state(map, *edited, *loaded),
                         pointer: hit.interact_pointer_pos().filter(|_| hit.clicked()),
+                        hover: hit.hover_pos(),
                     };
                     let toggled = paint_gutter(ui, gutter, &out, &marks);
 
@@ -1185,13 +1216,25 @@ fn paint_gutter(
         }
         // The click, resolved against the row the pointer is actually over rather than by
         // dividing by the font size: a row that the font substituted into is not `FONT` tall.
-        if let Some(at) = marks.pointer {
-            if at.x <= band.left() + 24.0
+        //
+        // Anywhere across the gutter's width. The first version only took the leftmost 24 points,
+        // which is left of where the numbers are drawn — so clicking a number, the one place anybody
+        // would click, did nothing.
+        let over = |at: egui::Pos2| {
+            band.x_range().contains(at.x)
                 && at.y >= out.galley_pos.y + row.min_y()
                 && at.y < out.galley_pos.y + row.max_y()
-            {
-                clicked = Some(line);
-            }
+        };
+        if marks.pointer.is_some_and(over) {
+            clicked = Some(line);
+        }
+        // Where a dot would go, shown faintly under the pointer before anything is clicked.
+        if !marks.broken(line) && marks.hover.is_some_and(over) {
+            painter.circle_stroke(
+                egui::pos2(band.left() + 10.0, y),
+                4.0,
+                egui::Stroke::new(1.0_f32, dim),
+            );
         }
     }
     clicked
@@ -1207,6 +1250,8 @@ struct Marks<'a> {
     state: trs80_agent::asm::MapState,
     /// Where a click landed this frame, if one did.
     pointer: Option<egui::Pos2>,
+    /// Where the pointer is resting, for the faint mark that shows a click would land there.
+    hover: Option<egui::Pos2>,
 }
 
 impl Marks<'_> {
@@ -1274,6 +1319,153 @@ mod tests {
         assert!(
             !column.y_range().contains(4200.0),
             "the column alone would have culled it"
+        );
+    }
+
+    /// Press and release the primary button at `pos`, the way a real click arrives: over two frames.
+    fn click(harness: &mut egui_kittest::Harness<'_>, pos: egui::Pos2) {
+        let input = harness.input_mut();
+        input.events.push(egui::Event::PointerMoved(pos));
+        input.events.push(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.run();
+        harness.input_mut().events.push(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.run();
+    }
+
+    /// Clicking a line number in the gutter asks for a breakpoint on that line.
+    ///
+    /// Through a real pointer event, which the first version of the gutter was never tested with:
+    /// its tests called the toggle directly, and the click itself only worked in the leftmost 24
+    /// points — left of where the numbers are drawn — so clicking a number, the obvious target, did
+    /// nothing at all. This test clicks where a person would.
+    #[test]
+    fn clicking_a_line_number_asks_for_a_breakpoint_on_that_line() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        let mut app = app();
+        app.editor.set_text(
+            "\tORG\t7D00h\n\tLD\tA,5\n\tINC\tA\n\tEND\t7D00h\n".to_owned(),
+            None,
+        );
+        app.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
+        let view = (*app.session.view()).clone();
+
+        let origin: Rc<Cell<Option<egui::Pos2>>> = Rc::default();
+        let hit: Rc<Cell<Option<u32>>> = Rc::default();
+        let (o, h) = (origin.clone(), hit.clone());
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(760.0, 400.0))
+            .build_ui(move |ui| {
+                if o.get().is_none() {
+                    o.set(Some(ui.max_rect().min));
+                }
+                if let Some(line) = app.editor_ui(ui, &view) {
+                    h.set(Some(line));
+                }
+            });
+        harness.run();
+        let top = origin.get().expect("the editor was drawn");
+
+        // Down the gutter over the line numbers, one small step at a time, collecting which line
+        // each click lands on. Probing rather than computing the row positions, so the test does
+        // not depend on the text edit's margins or the font's metrics.
+        let mut lines = Vec::new();
+        for dy in (2..70).step_by(3) {
+            click(&mut harness, egui::pos2(top.x + 28.0, top.y + dy as f32));
+            if let Some(line) = hit.take() {
+                lines.push(line);
+            }
+        }
+        assert!(
+            lines.contains(&1) && lines.contains(&2) && lines.contains(&3),
+            "clicking down the line numbers should reach lines 1, 2 and 3; got {lines:?}"
+        );
+        assert!(
+            lines.windows(2).all(|w| w[0] <= w[1]),
+            "lower on the screen must never be an earlier line: {lines:?}"
+        );
+    }
+
+    /// A breakpoint can be set far down a long file, after scrolling.
+    ///
+    /// The case that was reported: the gutter's click area had the same flaw the line numbers had
+    /// — one viewport tall and anchored to the top of the document — so once the view scrolled, no
+    /// click in the gutter registered at all. This scrolls a long source well past its first
+    /// screenful and clicks the numbers that are on screen then.
+    #[test]
+    fn a_breakpoint_can_be_set_after_scrolling_down_a_long_file() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        let mut app = app();
+        // Two hundred instructions, far more than one screen at any sensible size.
+        let mut src = "\tORG\t7000h\n".to_owned();
+        for _ in 0..200 {
+            src.push_str("\tINC\tA\n");
+        }
+        src.push_str("\tEND\t7000h\n");
+        app.editor.set_text(src, None);
+        app.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
+        let view = (*app.session.view()).clone();
+
+        let origin: Rc<Cell<Option<egui::Pos2>>> = Rc::default();
+        let hit: Rc<Cell<Option<u32>>> = Rc::default();
+        let (o, h) = (origin.clone(), hit.clone());
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(760.0, 300.0))
+            .build_ui(move |ui| {
+                if o.get().is_none() {
+                    o.set(Some(ui.max_rect().min));
+                }
+                if let Some(line) = app.editor_ui(ui, &view) {
+                    h.set(Some(line));
+                }
+            });
+        harness.run();
+        let top = origin.get().expect("the editor was drawn");
+
+        // Scroll a long way down, with the pointer over the text.
+        let over_text = egui::pos2(top.x + 300.0, top.y + 100.0);
+        for _ in 0..10 {
+            let input = harness.input_mut();
+            input.events.push(egui::Event::PointerMoved(over_text));
+            input.events.push(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: egui::vec2(0.0, -10.0),
+                modifiers: egui::Modifiers::NONE,
+            });
+            // A scroll is animated, so it keeps asking for frames; `run` would give up on it.
+            harness.run_steps(30);
+        }
+
+        // Now click down the visible line numbers.
+        let mut lines = Vec::new();
+        for dy in (4..280).step_by(9) {
+            click(&mut harness, egui::pos2(top.x + 28.0, top.y + dy as f32));
+            if let Some(line) = hit.take() {
+                lines.push(line);
+            }
+        }
+        assert!(
+            !lines.is_empty(),
+            "after scrolling, clicking the gutter must still set a breakpoint"
+        );
+        let first_screen = 300 / 14;
+        assert!(
+            lines.iter().any(|&l| l > first_screen as u32 + 5),
+            "the lines reached should be well past the first screenful (about {first_screen}); got \
+             {lines:?}"
         );
     }
 

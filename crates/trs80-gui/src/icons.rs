@@ -50,6 +50,7 @@ pub(crate) enum Icon {
     Speaker,
     // The debugger.
     Step,
+    Over,
     AtPc,
     // The assembler.
     Listing,
@@ -58,7 +59,7 @@ pub(crate) enum Icon {
 impl Icon {
     /// Every icon, so a test can walk them and the `match` in [`shapes`] cannot rot.
     #[cfg(test)]
-    pub(crate) const ALL: [Icon; 21] = [
+    pub(crate) const ALL: [Icon; 22] = [
         Icon::Pause,
         Icon::Play,
         Icon::Reset,
@@ -78,6 +79,7 @@ impl Icon {
         Icon::Clock,
         Icon::Speaker,
         Icon::Step,
+        Icon::Over,
         Icon::AtPc,
         Icon::Listing,
     ];
@@ -425,6 +427,21 @@ pub(crate) fn shapes(
                 ),
             ];
             v.extend(head(u(r, 0.62, 0.50), 0.0, r.width() * 0.20, stroke));
+            v
+        }
+        // An arrow arcing over a dot and landing beyond it: the call that is jumped rather than
+        // gone into. Step's arrow runs *to* a bar; this one goes over the thing in the way, which
+        // is the whole difference between the two buttons and the only thing worth drawing.
+        Icon::Over => {
+            let centre = u(r, 0.50, 0.62);
+            let radius = r.width() * 0.34;
+            let path = arc(centre, radius, 180.0, 360.0, 12);
+            let tip = *path.last().unwrap_or(&centre);
+            let mut v = vec![
+                egui::Shape::line(path, stroke),
+                egui::Shape::circle_filled(u(r, 0.50, 0.80), r.width() * 0.08, colour),
+            ];
+            v.extend(head(tip, 90.0, r.width() * 0.18, stroke));
             v
         }
         // A page of source with a caret on it. Not a pencil over a sheet: at 22 points the

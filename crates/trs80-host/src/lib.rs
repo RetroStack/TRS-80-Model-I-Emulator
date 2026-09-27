@@ -253,6 +253,9 @@ pub struct Ctx {
     /// it there would erase the news as it arrived. The rule is: a stop is news until the
     /// machine is let go again.
     pub(crate) last_stop: Option<trs80_core::debug::Stopped>,
+    /// A breakpoint armed for one hit by a step over: its address, and whether somebody had
+    /// already put one there — so taking it away afterwards does not take theirs.
+    pub(crate) once: Option<(u16, bool)>,
 }
 
 impl Ctx {
@@ -269,6 +272,15 @@ impl Ctx {
             // has been read by now or never will be, and leaving the record in place would
             // have a front end still reporting a breakpoint while the program ran on.
             self.last_stop = None;
+        }
+    }
+
+    /// Take back a step-over's one-shot breakpoint, unless somebody had already put one there.
+    pub(crate) fn cancel_once(&mut self) {
+        if let Some((at, was)) = self.once.take() {
+            if !was {
+                self.machine.breakpoints.remove(at);
+            }
         }
     }
 
@@ -564,6 +576,40 @@ impl Session {
         });
     }
 
+    /// One instruction — or, if it is a call, the whole call — and stay stopped.
+    ///
+    /// Without this, stepping a program that calls a ROM routine to print a character or read a
+    /// key dives into the ROM and stays there for thousands of instructions, far from any line of
+    /// the source — which is indistinguishable, from the editor, from stepping not following the
+    /// code at all.
+    ///
+    /// A call, a restart, or a repeating block instruction (`LDIR` and its family) is run to the
+    /// instruction after it by arming a breakpoint there for one hit and letting the machine go.
+    /// Not a blocking run, which is how the agent steps over: a front end calls this from inside a
+    /// frame, and a subroutine that takes a second would freeze the window for that second.
+    /// Anything else is an ordinary step.
+    pub fn step_over(&self) {
+        self.post(|ctx| {
+            ctx.pause();
+            ctx.last_stop = None;
+            ctx.cancel_once();
+            let pc = ctx.machine.cpu.pc;
+            match over_length(&ctx.machine, pc) {
+                Some(len) => {
+                    let back = pc.wrapping_add(len);
+                    let was = !ctx.machine.breakpoints.add(back);
+                    ctx.once = Some((back, was));
+                    // Resume, and the runner's own step-off handles the case where the call is
+                    // itself sitting on a breakpoint.
+                    ctx.resume();
+                }
+                None => {
+                    ctx.machine.step();
+                }
+            }
+        });
+    }
+
     /// One instruction, and stay stopped.
     ///
     /// Pauses first, so the tooltip the debugger window has always shown — "run one instruction
@@ -572,6 +618,7 @@ impl Session {
         self.post(|ctx| {
             ctx.pause();
             ctx.last_stop = None;
+            ctx.cancel_once();
             ctx.machine.step();
         });
     }
@@ -603,6 +650,26 @@ impl Session {
         if let Some(h) = self.join.lock().ok().and_then(|mut g| g.take()) {
             let _ = h.join();
         }
+    }
+}
+
+/// How long the instruction at `pc` is, if a step over should run it to completion.
+///
+/// A call or a restart, which go somewhere and come back; and the repeating block instructions,
+/// which run until a counter reaches zero and would otherwise take one step per byte moved. Decided
+/// from the opcode bytes alone, through `peek`, which touches no hardware.
+fn over_length(m: &trs80_core::Machine, pc: u16) -> Option<u16> {
+    match m.peek(pc) {
+        // CALL nn, and CALL cc,nn for every condition.
+        0xCD | 0xC4 | 0xCC | 0xD4 | 0xDC | 0xE4 | 0xEC | 0xF4 | 0xFC => Some(3),
+        // RST n.
+        0xC7 | 0xCF | 0xD7 | 0xDF | 0xE7 | 0xEF | 0xF7 | 0xFF => Some(1),
+        // LDIR LDDR CPIR CPDR INIR INDR OTIR OTDR.
+        0xED => match m.peek(pc.wrapping_add(1)) {
+            0xB0 | 0xB8 | 0xB1 | 0xB9 | 0xB2 | 0xBA | 0xB3 | 0xBB => Some(2),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -643,6 +710,84 @@ mod tests {
             "every armed breakpoint, ascending"
         );
         assert_eq!(v.watches.as_ref(), &[(0x3C00, 0x3FFF, true)]);
+    }
+
+    /// Wait until the machine is at rest, up to five seconds.
+    fn settle(s: &Session) {
+        let mut waited = Duration::ZERO;
+        std::thread::sleep(Duration::from_millis(20));
+        while !s.view().paused && waited < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(10));
+            waited += Duration::from_millis(10);
+        }
+    }
+
+    /// Step over a call runs the whole subroutine and stops on the instruction after it.
+    ///
+    /// The case that makes stepping through a program usable at all: a program that calls a
+    /// routine, stepped with a plain Step, dives into it and stays there. And the stop it comes to
+    /// is reported as an ordinary pause, not as a breakpoint nobody placed.
+    #[test]
+    fn step_over_runs_a_call_and_stops_after_it() {
+        let s = session(Speed::Paused);
+        // 7D00  CALL 7D10     ; the call to step over
+        // 7D03  INC  A        ; where step over must stop
+        // 7D10  LD   A,42h
+        // 7D12  RET
+        s.with(|c| {
+            c.machine.write_bytes(0x7D00, &[0xCD, 0x10, 0x7D, 0x3C]);
+            c.machine.write_bytes(0x7D10, &[0x3E, 0x42, 0xC9]);
+            c.machine.cpu.pc = 0x7D00;
+            c.machine.cpu.sp = 0x7F00;
+        });
+
+        s.step_over();
+        settle(&s);
+
+        let v = s.view();
+        assert_eq!(v.pc, 0x7D03, "stopped on the instruction after the call");
+        assert_eq!(v.regs.af >> 8, 0x42, "and the subroutine did run");
+        assert!(
+            v.stopped.is_none(),
+            "the end of a step is not a breakpoint stop"
+        );
+        assert!(
+            !s.with(|c| c.machine.breakpoints.contains(0x7D03)),
+            "the one-shot is gone once it has done its job"
+        );
+    }
+
+    /// A step over on an ordinary instruction is a step.
+    #[test]
+    fn step_over_on_anything_else_is_a_step() {
+        let s = session(Speed::Paused);
+        s.with(|c| {
+            c.machine.write_bytes(0x7D00, &[0x3C, 0x3C]); // INC A, INC A
+            c.machine.cpu.pc = 0x7D00;
+        });
+        s.step_over();
+        settle(&s);
+        assert_eq!(s.view().pc, 0x7D01, "one instruction, no more");
+    }
+
+    /// A step over leaves a breakpoint somebody already had at the return address where it was.
+    #[test]
+    fn step_over_keeps_a_breakpoint_that_was_already_there() {
+        let s = session(Speed::Paused);
+        s.with(|c| {
+            c.machine.write_bytes(0x7D00, &[0xCD, 0x10, 0x7D, 0x3C]);
+            c.machine.write_bytes(0x7D10, &[0xC9]);
+            c.machine.cpu.pc = 0x7D00;
+            c.machine.cpu.sp = 0x7F00;
+            c.machine.breakpoints.add(0x7D03);
+        });
+        s.step_over();
+        settle(&s);
+        assert_eq!(s.view().pc, 0x7D03);
+        assert!(
+            s.with(|c| c.machine.breakpoints.contains(0x7D03)),
+            "the user's own breakpoint must survive the step over that passed through it"
+        );
     }
 
     /// A breakpoint the machine reaches parks it, instead of spinning a core for ever.

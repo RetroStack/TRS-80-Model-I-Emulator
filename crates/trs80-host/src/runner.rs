@@ -57,6 +57,7 @@ pub(crate) fn run(
             speed
         },
         last_stop: None,
+        once: None,
     };
     // Before the first slice, not merely before the first message: anything that has
     // to be true at power-on cannot be posted through the mailbox.
@@ -187,12 +188,26 @@ pub(crate) fn run(
         // speed would otherwise undo the pause taken here.
         if let Some(cause) = outcome.reason.cause() {
             let at = ctx.machine.cpu.pc;
-            ctx.last_stop = Some(trs80_core::debug::Stopped {
-                cause,
-                at,
-                cycle: ctx.machine.cycles(),
-            });
-            if matches!(cause, trs80_core::debug::Cause::Breakpoint) {
+            // Reaching a step over's own one-shot is the end of a step, not a breakpoint anybody
+            // set, so it is not reported as one: the machine simply comes to rest there, and a
+            // front end following the program counter shows the line. Saying "stopped at
+            // breakpoint" for a breakpoint the reader never placed would be a small lie.
+            let stepped_over = matches!(cause, trs80_core::debug::Cause::Breakpoint)
+                && matches!(ctx.once, Some((o, false)) if o == at);
+            // A step over's breakpoint has done its one job whether it was reached or something
+            // else stopped the machine first — a breakpoint inside the subroutine, say. Either way
+            // it goes, unless somebody had one there already; leaving it would stop a later
+            // continue at the return address for no reason the reader could see.
+            ctx.cancel_once();
+            if !stepped_over {
+                ctx.last_stop = Some(trs80_core::debug::Stopped {
+                    cause,
+                    at,
+                    cycle: ctx.machine.cycles(),
+                });
+            }
+            // Held only if a breakpoint is still there to step off; the one-shot has just gone.
+            if ctx.machine.breakpoints.contains(at) {
                 hold_at = Some(at);
             }
             ctx.pause();

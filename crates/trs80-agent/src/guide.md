@@ -66,8 +66,9 @@ the point. A few things to know:
 - The header's `idle` afterwards means no run is in flight, not that the program stopped.
 - `until:"idle"` never matches code that does not scan the keyboard. Watch a started
   program with `until_text`, `ms`, or `until:"change"`; type to it with `settle:"none"`.
-- A breakpoint reached while the program free-runs holds the machine there until you
-  `step` or `unbreak` it.
+- A breakpoint reached while the program free-runs stops the machine on that instruction,
+  and the header reads `breakpoint`. The next run or `step` goes on from it rather than
+  stopping there again; `unbreak` it to stop stopping.
 - To get out: `reset:"soft"` warm-starts BASIC with memory intact, or load a checkpoint.
 
 Then look:

@@ -47,12 +47,27 @@ rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-and
 cargo install cargo-ndk
 ```
 
-and an NDK installed through Android Studio's SDK Manager, with `ANDROID_NDK_HOME`
-pointing at it — for example:
+an NDK installed through Android Studio's SDK Manager or `sdkmanager`, and a JDK 17 or newer.
+
+**Nothing needs exporting.** The build knows where the SDK is — from `local.properties`'
+`sdk.dir` or `$ANDROID_HOME` — and takes the newest NDK installed underneath it, so
+`ANDROID_NDK_HOME` is honoured if set and worked out if not. It also runs the `cargo` that has
+`cargo-ndk` *beside* it rather than the first one on the PATH, because a machine with two Cargo
+homes otherwise fails with `no such subcommand: ndk`, which reads as a missing plugin and is
+not one. Both paths are printed when the library is built, so a wrong NDK is visible rather
+than inferred.
+
+**A Homebrew JDK on macOS is keg-only.** `brew install openjdk@17` installs a working JDK and
+deliberately does not symlink it, so `java`, `/usr/libexec/java_home` and Gradle all fail to
+find it. `./test.sh` looks inside the keg and needs nothing from you; a bare `./gradlew` does
+not, and wants either Homebrew's own one-line fix —
 
 ```sh
-export ANDROID_NDK_HOME="$HOME/Library/Android/sdk/ndk/27.1.12297006"
+sudo ln -sfn /usr/local/opt/openjdk@17/libexec/openjdk.jdk \
+             /Library/Java/JavaVirtualMachines/openjdk-17.jdk
 ```
+
+— or `JAVA_HOME` set in your shell. Android Studio supplies its own JDK and needs neither.
 
 ### Then
 

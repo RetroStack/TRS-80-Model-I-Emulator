@@ -157,8 +157,78 @@ dependencies {
 val rustDir = layout.projectDirectory.dir("../rust")
 val jniLibsDir = layout.buildDirectory.dir("rustJniLibs")
 
-fun cargoNdkExecutable(): String =
-    if (OperatingSystem.current().isWindows) "cargo-ndk.exe" else "cargo-ndk"
+fun exeName(stem: String): String =
+    if (OperatingSystem.current().isWindows) "$stem.exe" else stem
+
+/**
+ * The directory holding a `cargo` that has `cargo-ndk` **beside it**.
+ *
+ * Not "a `cargo` on the PATH". A machine can easily have two Cargo homes — this one does —
+ * and a `cargo` without `cargo-ndk` next to it fails with `no such subcommand: ndk`, which
+ * reads as "the plugin is not installed" and sends people to `cargo install` when the real
+ * problem is which of the two was found first. Requiring both in one directory is the
+ * invariant that actually holds, and it is why this looks for a pair rather than a program.
+ *
+ * Also: Gradle runs inside a long-lived daemon, whose environment was frozen when it started.
+ * So the PATH is *not* a reliable source here, and the explicit candidates come first — the
+ * same places `rust/build-rust.sh` and `test.sh` look.
+ */
+fun cargoHome(): File? {
+    val candidates = buildList {
+        System.getenv("CARGO_HOME")?.let { add(File(it, "bin")) }
+        add(File(System.getProperty("user.home"), ".cargo/bin"))
+        add(File("/opt/homebrew/bin"))
+        add(File("/usr/local/bin"))
+        System.getenv("PATH")?.split(File.pathSeparator)?.forEach { add(File(it)) }
+    }
+    return candidates.firstOrNull { dir ->
+        File(dir, exeName("cargo")).canExecute() && File(dir, exeName("cargo-ndk")).canExecute()
+    }
+}
+
+/**
+ * The NDK to build against, worked out rather than demanded from the environment.
+ *
+ * `ANDROID_NDK_HOME` used to be a prerequisite written down in the README. It need not be:
+ * the SDK's location is already known (`local.properties`' `sdk.dir`, or `ANDROID_HOME`, both
+ * of which `android.sdkDirectory` honours), and an installed NDK lives under it.
+ *
+ * Deliberately **not** `android.ndkVersion` / `android.ndkDirectory`. AGP compiles no native
+ * code in this project — only `cargo-ndk` needs an NDK — and pinning `ndkVersion` makes AGP
+ * insist on one exact version and fail on a machine that has a different one installed.
+ * Scanning is both more permissive and more honest about what is required.
+ */
+fun ndkHome(sdk: File): File? {
+    for (name in listOf("ANDROID_NDK_HOME", "ANDROID_NDK_ROOT", "NDK_HOME")) {
+        val set = System.getenv(name) ?: continue
+        if (File(set, "source.properties").isFile) return File(set)
+    }
+    val installed = File(sdk, "ndk").listFiles()
+        ?.filter { File(it, "source.properties").isFile }
+        ?: emptyList()
+    // Component-wise and numeric, so 27.1.12297006 beats 9.x — which a string sort does not.
+    fun parts(dir: File): List<Long> = dir.name.split('.').map { it.toLongOrNull() ?: -1L }
+    val newest = installed.maxWithOrNull(
+        Comparator { a, b ->
+            val one = parts(a)
+            val two = parts(b)
+            for (i in 0 until maxOf(one.size, two.size)) {
+                val order = one.getOrElse(i) { -1L }.compareTo(two.getOrElse(i) { -1L })
+                if (order != 0) return@Comparator order
+            }
+            0
+        }
+    )
+    if (newest != null) return newest
+    val bundle = File(sdk, "ndk-bundle")
+    return if (File(bundle, "source.properties").isFile) bundle else null
+}
+
+// Resolved here, at configuration time, and captured into the task's action below: reaching
+// into `android { }` or the environment from inside a task action is what makes a build
+// unable to use the configuration cache later.
+val cargoBin = cargoHome()
+val ndkDir = ndkHome(android.sdkDirectory)
 
 val buildRust by tasks.registering {
     group = "build"
@@ -179,7 +249,39 @@ val buildRust by tasks.registering {
         val out = jniLibsDir.get().asFile
         out.mkdirs()
 
+        if (cargoBin == null) {
+            throw GradleException(
+                """
+                No `cargo` with `cargo-ndk` beside it was found.
+
+                The Rust library is built by `cargo ndk`, so both have to live in the same
+                directory — a `cargo` on its own fails with `no such subcommand: ndk`, which
+                looks like a missing plugin and is usually a second Cargo home being found
+                first. Looked in ${'$'}CARGO_HOME/bin, ~/.cargo/bin, /opt/homebrew/bin,
+                /usr/local/bin and every PATH entry.
+
+                  cargo install cargo-ndk
+                  rustup target add ${wantedAbis.mapNotNull { abiTargets[it] }.joinToString(" ")}
+                """.trimIndent()
+            )
+        }
+        if (ndkDir == null) {
+            throw GradleException(
+                """
+                No NDK was found under ${android.sdkDirectory}/ndk.
+
+                Nothing needs to be exported — the build works the SDK's location out from
+                `local.properties` or ${'$'}ANDROID_HOME and takes the newest NDK installed
+                under it. There simply is not one. Install it from Android Studio, or:
+
+                  sdkmanager --install "ndk;27.1.12297006"
+                """.trimIndent()
+            )
+        }
+
         logger.lifecycle("building the emulator for ${wantedAbis.joinToString(", ")} ($profile)")
+        logger.lifecycle("  cargo: ${File(cargoBin, exeName("cargo")).absolutePath}")
+        logger.lifecycle("  ndk:   ${ndkDir.absolutePath}")
         val args = mutableListOf("ndk")
         wantedAbis.forEach { args += listOf("-t", it) }
         args += listOf("-o", out.absolutePath, "--platform", "26", "build")
@@ -187,25 +289,34 @@ val buildRust by tasks.registering {
 
         val result = providers.exec {
             workingDir = rustDir.asFile
-            commandLine = listOf("cargo") + args
+            // The absolute cargo, not the name: see `cargoHome()` for why the PATH cannot be
+            // trusted to pick between two Cargo homes.
+            commandLine = listOf(File(cargoBin, exeName("cargo")).absolutePath) + args
+            // Set on this process rather than asked of the developer's shell. `environment`
+            // changes one key and leaves the rest inherited.
+            environment("ANDROID_NDK_HOME", ndkDir.absolutePath)
+            environment(
+                "PATH",
+                cargoBin.absolutePath + File.pathSeparator + (System.getenv("PATH") ?: "")
+            )
             isIgnoreExitValue = true
         }
         val code = result.result.get().exitValue
         if (code != 0) {
-            // The two things that are actually wrong, said plainly. A raw Cargo failure
-            // here is usually "cargo-ndk is not installed", and the message Cargo gives
-            // for that is `no such subcommand`, which sends people looking in the wrong
-            // place.
+            // Said plainly, with what was actually used. Missing tools are caught above, so
+            // a failure here is the compiler's, and the two paths are what a reader needs in
+            // order to tell a wrong NDK from broken Rust.
             throw GradleException(
                 """
                 The Rust library ($profile) did not build.
 
                 ${result.standardError.asText.get().trim()}
 
-                If that says "no such subcommand: ndk", the build needs:
-                  cargo install cargo-ndk
+                cargo: ${File(cargoBin, exeName("cargo")).absolutePath}
+                ndk:   ${ndkDir.absolutePath}
+
+                If it names a missing target:
                   rustup target add ${wantedAbis.mapNotNull { abiTargets[it] }.joinToString(" ")}
-                and ANDROID_NDK_HOME pointing at an installed NDK. See README.md.
                 """.trimIndent()
             )
         }

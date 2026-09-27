@@ -836,14 +836,16 @@ mod tests {
     /// been started.
     #[test]
     fn the_presets_and_the_keyboard_need_no_machine() {
-        for what in [TEXT_PRESETS, TEXT_KEYBOARD] {
+        // The presets are a list; the keyboard is an object, because it carries the scale
+        // every row shares and the machine's colours as well as the rows themselves.
+        for (what, opens) in [(TEXT_PRESETS, '['), (TEXT_KEYBOARD, '{')] {
             let p = trs80_text(std::ptr::null_mut(), what, 0, 0);
             assert!(!p.is_null(), "readout {what} needed a machine");
             let text = unsafe { CStr::from_ptr(p) }.to_str().unwrap().to_string();
             unsafe { trs80_string_free(p) };
             assert!(
-                text.starts_with('['),
-                "readout {what} is not a list: {text}"
+                text.starts_with(opens),
+                "readout {what} should start with {opens:?}: {text}"
             );
             assert!(text.len() > 10, "readout {what} is empty");
         }

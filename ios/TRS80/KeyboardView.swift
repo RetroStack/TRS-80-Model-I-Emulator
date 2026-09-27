@@ -66,23 +66,31 @@ struct KeyboardView: View {
     let machine: Machine
     let shift: ShiftLatch
 
-    @State private var rows: [[Native.Cap]] = []
+    @State private var layout = Native.Layout(width: 1, rows: [], palette: Native.deadLayoutPalette)
     @State private var held: Set<Int32> = []
 
     private var shifted: Bool { shift.on }
 
     var body: some View {
         VStack(spacing: 3) {
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+            ForEach(Array(layout.rows.enumerated()), id: \.offset) { _, row in
                 GeometryReader { geometry in
-                    let units = CGFloat(row.reduce(0) { $0 + $1.units })
+                    // Every row is measured against the *widest* row, not against its own
+                    // width. Measured per row, each row stretches to fill the panel and the
+                    // columns stop lining up — which is most of what makes a drawn keyboard
+                    // read as a phone keypad rather than as a keyboard.
+                    let slots = row.reduce(0) { $0 + $1.units + $1.indent }
+                    let slack = layout.width - slots
                     let gaps = CGFloat(max(row.count - 1, 0)) * 3
-                    let perUnit = (geometry.size.width - gaps) / max(units, 1)
+                    let perUnit = (geometry.size.width - gaps) / CGFloat(max(layout.width, 1))
                     HStack(spacing: 3) {
                         ForEach(row) { cap in
+                            if cap.indent > 0 {
+                                Spacer().frame(width: perUnit * CGFloat(cap.indent))
+                            }
                             KeyCap(
                                 cap: cap,
-                                shifted: shifted,
+                                palette: layout.palette,
                                 lit: held.contains(cap.code)
                                     || (shifted && cap.code == shiftCode),
                                 width: perUnit * CGFloat(cap.units),
@@ -90,15 +98,19 @@ struct KeyboardView: View {
                                 onUp: { up(cap) }
                             )
                         }
+                        // The bare case at the right-hand end of a row that is not widest.
+                        if slack > 0 {
+                            Spacer().frame(width: perUnit * CGFloat(slack))
+                        }
                     }
                 }
                 .frame(height: 44)
             }
         }
-        .padding(4)
-        .background(Palette.bar)
+        .padding(5)
+        .background(layout.palette.case_)
         .task {
-            if rows.isEmpty { rows = Native.keyboard() }
+            if layout.rows.isEmpty { layout = Native.keyboard() }
         }
     }
 
@@ -124,39 +136,82 @@ struct KeyboardView: View {
 
 private struct KeyCap: View {
     let cap: Native.Cap
-    let shifted: Bool
+    let palette: Native.Palette
     let lit: Bool
     let width: CGFloat
     let onDown: () -> Void
     let onUp: () -> Void
 
-    /// What is printed: the shifted legend while shift is held, if there is one to show.
-    private var text: String {
-        shifted && !cap.shifted.isEmpty ? cap.shifted : cap.label
+    @State private var down = false
+
+    /// Command keys are marked apart from the letters, as they are on the machine.
+    private var face: Color {
+        if lit || down { return palette.lit }
+        return cap.family == .char || cap.family == .digit ? palette.cap : palette.capCommand
     }
 
-    private var wordy: Bool { text.count > 2 }
+    /// A word rather than a character: BREAK, CLEAR, ENTER, SHIFT, SPACE.
+    private var wordy: Bool { cap.label.count > 2 }
+
+    /// Both legends at once on the keys that have two, the shifted one small and above —
+    /// which is how the real caps are printed. Swapping the legend in only while shift was
+    /// held made `SHIFT`-`2` being `"` invisible until after you had committed to it.
+    private var twoLegends: Bool { !cap.shifted.isEmpty }
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 6)
-            .fill(lit ? Color.accentColor : Color(.systemBackground))
-            .overlay(
-                Text(text)
-                    .font(.system(size: wordy ? 10 : 16, weight: wordy ? .medium : .regular))
-                    .foregroundStyle(lit ? Color.white : Color.primary)
+        ZStack {
+            face
+            // A moulded cap: a lit top and left edge, a shaded bottom and right.
+            GeometryReader { g in
+                Path { p in
+                    p.move(to: CGPoint(x: 0, y: g.size.height))
+                    p.addLine(to: CGPoint(x: 0, y: 0))
+                    p.addLine(to: CGPoint(x: g.size.width, y: 0))
+                }
+                .stroke(palette.bevelLight, lineWidth: 1)
+                Path { p in
+                    p.move(to: CGPoint(x: 0, y: g.size.height))
+                    p.addLine(to: CGPoint(x: g.size.width, y: g.size.height))
+                    p.addLine(to: CGPoint(x: g.size.width, y: 0))
+                }
+                .stroke(palette.bevelDark, lineWidth: 1)
+            }
+            if twoLegends {
+                VStack(spacing: 0) {
+                    Text(cap.shifted)
+                        .font(.system(size: 9))
+                        .foregroundStyle(palette.legendSmall)
+                    Text(cap.label)
+                        .font(.system(size: 15))
+                        .foregroundStyle(palette.legend)
+                }
+                .lineLimit(1)
+            } else {
+                Text(cap.label)
+                    .font(.system(size: wordy ? 10 : 17, weight: wordy ? .medium : .regular))
+                    .foregroundStyle(palette.legend)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                    .padding(.horizontal, 2)
-            )
-            .frame(width: width)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in onDown() }
-                    .onEnded { _ in onUp() }
-            )
-            .sensoryFeedback(.impact(weight: .light), trigger: lit)
-            .accessibilityLabel(cap.label)
-            .accessibilityAddTraits(.isKeyboardKey)
+                    .minimumScaleFactor(0.7)
+            }
+        }
+        .frame(width: width, height: 44)
+        // Nearly square, with a small radius. Phone-keypad rounding is the single biggest
+        // thing that stops this reading as a 1977 keyboard.
+        .clipShape(RoundedRectangle(cornerRadius: 3))
+        .contentShape(Rectangle())
+        .accessibilityLabel(twoLegends ? "\(cap.label) \(cap.shifted)" : cap.label)
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in
+                    guard !down else { return }
+                    down = true
+                    onDown()
+                }
+                .onEnded { _ in
+                    guard down else { return }
+                    down = false
+                    onUp()
+                }
+        )
     }
 }

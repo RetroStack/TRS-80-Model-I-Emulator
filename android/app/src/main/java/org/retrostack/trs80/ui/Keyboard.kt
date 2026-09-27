@@ -6,11 +6,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -20,9 +20,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -61,25 +65,35 @@ import org.retrostack.trs80.Machine
  */
 @Composable
 fun Keyboard(machine: Machine, shift: ShiftLatch, modifier: Modifier = Modifier) {
-    val rows = remember { runCatching { Machine.keyboard() }.getOrDefault(emptyList()) }
+    val layout = remember {
+        runCatching { Machine.keyboard() }
+            .getOrDefault(Machine.Layout(1, emptyList(), DEAD_PALETTE))
+    }
     val shifted = shift.on
     val haptics = LocalHapticFeedback.current
 
     Column(
         modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(horizontal = 4.dp, vertical = 4.dp),
+            .background(Color(layout.palette.case))
+            .padding(horizontal = 5.dp, vertical = 5.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        rows.forEach { row ->
+        layout.rows.forEach { row ->
+            // Every row is weighted against the *widest* row, not against its own width.
+            // Laid out per row, each row stretches to fill the panel and the columns stop
+            // lining up — which is most of what makes a drawn keyboard read as a phone
+            // keypad rather than as a keyboard.
+            val slack = layout.width - row.sumOf { it.units + it.indent }
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 row.forEach { cap ->
+                    if (cap.indent > 0) Spacer(Modifier.weight(cap.indent.toFloat()))
                     Cap(
                         cap = cap,
+                        palette = layout.palette,
                         shifted = shifted,
                         held = shifted && cap.code == SHIFT_CODE,
                         modifier = Modifier.weight(cap.units.toFloat()),
@@ -102,6 +116,8 @@ fun Keyboard(machine: Machine, shift: ShiftLatch, modifier: Modifier = Modifier)
                         },
                     )
                 }
+                // The bare case at the right-hand end of a row that is not the widest.
+                if (slack > 0) Spacer(Modifier.weight(slack.toFloat()))
             }
         }
     }
@@ -141,25 +157,39 @@ class ShiftLatch(private val machine: Machine) {
 @Composable
 private fun Cap(
     cap: Machine.Cap,
+    palette: Machine.Palette,
     shifted: Boolean,
     held: Boolean,
     modifier: Modifier,
     onDown: () -> Unit,
     onUp: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
     var down by remember { mutableStateOf(false) }
     val lit = down || held
-    // What is printed: the shifted legend when shift is held and there is one to show.
-    val text = if (shifted && cap.shifted.isNotEmpty()) cap.shifted else cap.label
-    val wordy = text.length > 2
+    // Command keys are marked apart from the letters, as they are on the machine.
+    val face = when {
+        lit -> Color(palette.lit)
+        cap.family == Machine.Family.CHAR || cap.family == Machine.Family.DIGIT ->
+            Color(palette.cap)
+        else -> Color(palette.capCommand)
+    }
+    val legend = Color(palette.legend)
+    // A word rather than a character: BREAK, CLEAR, ENTER, SHIFT, SPACE.
+    val wordy = cap.label.length > 2
+    // Both legends at once on the keys that have two, the shifted one small and above —
+    // which is how the real caps are printed. The old behaviour swapped the legend in only
+    // while shift was held, so `SHIFT`-`2` being `"` was invisible until after you had
+    // committed to it.
+    val twoLegends = cap.shifted.isNotEmpty()
 
     Box(
         modifier
             .height(46.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (lit) colors.primary else colors.surface)
-            .pointerInput(cap.code) {
+            // Nearly square, with a small radius. Phone-keypad rounding is the single
+            // biggest thing that stops this reading as a 1977 keyboard.
+            .clip(RoundedCornerShape(3.dp))
+            .drawBehind { bevel(face, Color(palette.bevelLight), Color(palette.bevelDark)) }
+            .pointerInput(cap.id) {
                 detectTapGestures(
                     onPress = {
                         down = true
@@ -173,16 +203,67 @@ private fun Cap(
                     }
                 )
             }
-            .semantics { contentDescription = cap.label },
+            .semantics {
+                contentDescription =
+                    if (twoLegends) "${cap.label} ${cap.shifted}" else cap.label
+            },
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text,
-            color = if (lit) colors.onPrimary else colors.onSurface,
-            fontSize = if (wordy) 10.sp else 16.sp,
-            fontWeight = if (wordy) FontWeight.Medium else FontWeight.Normal,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-        )
+        if (twoLegends) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    cap.shifted,
+                    color = Color(palette.legendSmall),
+                    fontSize = 9.sp,
+                    maxLines = 1,
+                )
+                Text(
+                    cap.label,
+                    color = legend,
+                    fontSize = 15.sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                )
+            }
+        } else {
+            Text(
+                cap.label,
+                color = legend,
+                fontSize = if (wordy) 10.sp else 17.sp,
+                fontWeight = if (wordy) FontWeight.Medium else FontWeight.Normal,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+            )
+        }
     }
 }
+
+/// A moulded cap: the face, a lit top and left edge, a shaded bottom and right.
+///
+/// Drawn rather than built from nested `Box`es. There are 58 caps on screen and each would
+/// otherwise cost two more layout nodes, measured and placed on every recomposition, for
+/// two one-pixel lines.
+private fun DrawScope.bevel(face: Color, light: Color, dark: Color) {
+    drawRect(face)
+    val w = 1.dp.toPx()
+    drawLine(light, Offset(0f, 0f), Offset(size.width, 0f), w)
+    drawLine(light, Offset(0f, 0f), Offset(0f, size.height), w)
+    drawLine(dark, Offset(0f, size.height - w), Offset(size.width, size.height - w), w)
+    drawLine(dark, Offset(size.width - w, 0f), Offset(size.width - w, size.height), w)
+}
+
+/// What to draw if the layout could not be read at all — which would mean the native library
+/// failed to load, and a blank panel says that more honestly than a keyboard of black keys.
+private val DEAD_PALETTE = Machine.Palette(
+    case = 0xFF303030,
+    cap = 0xFF303030,
+    capCommand = 0xFF303030,
+    legend = 0xFF808080,
+    legendSmall = 0xFF808080,
+    bevelLight = 0xFF303030,
+    bevelDark = 0xFF303030,
+    lit = 0xFF505050,
+)

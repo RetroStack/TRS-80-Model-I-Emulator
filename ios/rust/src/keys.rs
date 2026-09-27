@@ -84,6 +84,25 @@ impl Source {
     }
 }
 
+/// What kind of key a cap is, so a view can style it without knowing which key it is.
+///
+/// The real machine's caps are not all alike: the commands are marked differently from the
+/// letters, and the arrows are a cluster of their own. Deciding that here rather than by
+/// matching on `Key` in two apps keeps one answer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum Family {
+    /// A letter, or `@`.
+    Char = 0,
+    /// A digit or a punctuation key — the ones with two legends on them.
+    Digit = 1,
+    /// `BREAK`, `CLEAR`, `ENTER`.
+    Command = 2,
+    Arrow = 3,
+    Space = 4,
+    Shift = 5,
+}
+
 /// One key on the drawn keyboard.
 #[derive(Clone, Copy, Debug)]
 pub struct Cap {
@@ -97,14 +116,68 @@ pub struct Cap {
     /// Width in quarter-key units, so a layout can be laid out with integer arithmetic
     /// and still give `SPACE` and `ENTER` the room they have on the real machine.
     pub units: u8,
+    /// Quarter-units of bare case before this cap.
+    ///
+    /// The real rows are staggered, the way a typewriter's are, and without that no amount
+    /// of colour makes a drawn keyboard look like one. Only the first cap of a row carries
+    /// a non-zero value.
+    pub indent: u8,
+    pub family: Family,
 }
 
+/// The machine's own colours, so the two platforms cannot draw different keyboards.
+///
+/// `0xAARRGGBB`, which is what both `Color(...)` in Compose and a `Color(red:green:blue:)`
+/// in SwiftUI can be built from without either side inventing a shade.
+#[derive(Clone, Copy, Debug)]
+pub struct Palette {
+    /// The case the keys sit in: the Model I's light silver-grey.
+    pub case: u32,
+    /// A letter or digit cap.
+    pub cap: u32,
+    /// `BREAK`, `CLEAR`, `ENTER`, `SHIFT` — marked apart from the letters, as they are on
+    /// the machine.
+    pub cap_command: u32,
+    /// The main legend.
+    pub legend: u32,
+    /// The shifted legend, printed small above the main one.
+    pub legend_small: u32,
+    /// The lit top and left edge of a cap, and the shaded bottom and right.
+    pub bevel_light: u32,
+    pub bevel_dark: u32,
+    /// A cap with a finger on it.
+    pub lit: u32,
+}
+
+/// The Model I's keyboard, as colours.
+pub const PALETTE: Palette = Palette {
+    case: 0xFFC9C6BC,
+    cap: 0xFF3A3A3C,
+    cap_command: 0xFF4A4A4E,
+    legend: 0xFFF2F2F0,
+    legend_small: 0xFFB9B9B5,
+    bevel_light: 0xFF5C5C60,
+    bevel_dark: 0xFF1E1E20,
+    lit: 0xFF8C8C92,
+};
+
+/// A letter, one unit wide.
 const fn cap(key: Key, label: &'static str, shifted: &'static str) -> Cap {
     Cap {
         key,
         label,
         shifted,
         units: 4,
+        indent: 0,
+        family: Family::Char,
+    }
+}
+
+/// A digit or a punctuation key — the ones that carry two legends.
+const fn num(key: Key, label: &'static str, shifted: &'static str) -> Cap {
+    Cap {
+        family: Family::Digit,
+        ..cap(key, label, shifted)
     }
 }
 
@@ -114,8 +187,53 @@ const fn wide(key: Key, label: &'static str, units: u8) -> Cap {
         label,
         shifted: "",
         units,
+        indent: 0,
+        family: Family::Command,
     }
 }
+
+const fn arrow(key: Key, label: &'static str) -> Cap {
+    Cap {
+        family: Family::Arrow,
+        ..wide(key, label, 4)
+    }
+}
+
+const fn shift() -> Cap {
+    Cap {
+        family: Family::Shift,
+        ..wide(Key::Shift, "SHIFT", 6)
+    }
+}
+
+/// The same cap, pushed right by `indent` quarter-units of bare case.
+const fn stagger(c: Cap, indent: u8) -> Cap {
+    Cap { indent, ..c }
+}
+
+/// How wide the widest row is, in quarter-units, including its indent.
+///
+/// Every row is drawn to **this** scale rather than to its own width. Laid out per row, each
+/// row stretches to fill the panel and the columns stop lining up — which is most of what
+/// makes a drawn keyboard look like a phone keypad instead of a keyboard.
+pub const ROW_UNITS: u16 = {
+    let mut widest = 0u16;
+    let mut r = 0;
+    while r < ROWS.len() {
+        let row = ROWS[r];
+        let mut total = 0u16;
+        let mut c = 0;
+        while c < row.len() {
+            total += row[c].units as u16 + row[c].indent as u16;
+            c += 1;
+        }
+        if total > widest {
+            widest = total;
+        }
+        r += 1;
+    }
+    widest
+};
 
 /// The five rows, in the order they sit on the machine.
 ///
@@ -124,22 +242,22 @@ const fn wide(key: Key, label: &'static str, units: u8) -> Cap {
 /// kind of mistake that only shows up when someone tries to type a string in BASIC.
 pub const ROWS: [&[Cap]; 5] = [
     &[
-        cap(Key::Num1, "1", "!"),
-        cap(Key::Num2, "2", "\""),
-        cap(Key::Num3, "3", "#"),
-        cap(Key::Num4, "4", "$"),
-        cap(Key::Num5, "5", "%"),
-        cap(Key::Num6, "6", "&"),
-        cap(Key::Num7, "7", "'"),
-        cap(Key::Num8, "8", "("),
-        cap(Key::Num9, "9", ")"),
-        cap(Key::Num0, "0", ""),
-        cap(Key::Colon, ":", "*"),
-        cap(Key::Minus, "-", "="),
+        num(Key::Num1, "1", "!"),
+        num(Key::Num2, "2", "\""),
+        num(Key::Num3, "3", "#"),
+        num(Key::Num4, "4", "$"),
+        num(Key::Num5, "5", "%"),
+        num(Key::Num6, "6", "&"),
+        num(Key::Num7, "7", "'"),
+        num(Key::Num8, "8", "("),
+        num(Key::Num9, "9", ")"),
+        num(Key::Num0, "0", ""),
+        num(Key::Colon, ":", "*"),
+        num(Key::Minus, "-", "="),
         wide(Key::Break, "BREAK", 6),
     ],
     &[
-        cap(Key::Q, "Q", ""),
+        stagger(cap(Key::Q, "Q", ""), 2),
         cap(Key::W, "W", ""),
         cap(Key::E, "E", ""),
         cap(Key::R, "R", ""),
@@ -150,11 +268,11 @@ pub const ROWS: [&[Cap]; 5] = [
         cap(Key::O, "O", ""),
         cap(Key::P, "P", ""),
         cap(Key::At, "@", ""),
-        wide(Key::Up, "\u{2191}", 4),
+        arrow(Key::Up, "\u{2191}"),
         wide(Key::Clear, "CLEAR", 6),
     ],
     &[
-        cap(Key::A, "A", ""),
+        stagger(cap(Key::A, "A", ""), 3),
         cap(Key::S, "S", ""),
         cap(Key::D, "D", ""),
         cap(Key::F, "F", ""),
@@ -163,13 +281,13 @@ pub const ROWS: [&[Cap]; 5] = [
         cap(Key::J, "J", ""),
         cap(Key::K, "K", ""),
         cap(Key::L, "L", ""),
-        cap(Key::Semicolon, ";", "+"),
+        num(Key::Semicolon, ";", "+"),
         wide(Key::Enter, "ENTER", 8),
-        wide(Key::Left, "\u{2190}", 4),
-        wide(Key::Right, "\u{2192}", 4),
+        arrow(Key::Left, "\u{2190}"),
+        arrow(Key::Right, "\u{2192}"),
     ],
     &[
-        wide(Key::Shift, "SHIFT", 6),
+        shift(),
         cap(Key::Z, "Z", ""),
         cap(Key::X, "X", ""),
         cap(Key::C, "C", ""),
@@ -177,12 +295,23 @@ pub const ROWS: [&[Cap]; 5] = [
         cap(Key::B, "B", ""),
         cap(Key::N, "N", ""),
         cap(Key::M, "M", ""),
-        cap(Key::Comma, ",", "<"),
-        cap(Key::Period, ".", ">"),
-        cap(Key::Slash, "/", "?"),
-        wide(Key::Down, "\u{2193}", 4),
+        num(Key::Comma, ",", "<"),
+        num(Key::Period, ".", ">"),
+        num(Key::Slash, "/", "?"),
+        // The second SHIFT, at the right-hand end of the letter rows as it is on the
+        // machine. Both switches are wired to one matrix position, which is why
+        // `only_shift_repeats` allows this one code to appear twice and nothing else to.
+        shift(),
+        arrow(Key::Down, "\u{2193}"),
     ],
-    &[wide(Key::Space, "SPACE", 40)],
+    // Centred under the letters, the way a space bar is.
+    &[stagger(
+        Cap {
+            family: Family::Space,
+            ..wide(Key::Space, "SPACE", 40)
+        },
+        8,
+    )],
 ];
 
 /// Every key on the drawn keyboard, flattened, in row order.
@@ -288,20 +417,95 @@ mod tests {
         );
     }
 
-    /// And it offers nothing twice.
+    /// And it offers nothing twice — except `SHIFT`, which the machine itself has twice.
     ///
-    /// Two caps for one key is not harmless: the app tracks which are held down, and a
-    /// finger lifted from one would release a key the other is still holding.
+    /// The Model I has a shift key at each end of the letter rows, both wired to one matrix
+    /// position, so the drawn keyboard has two caps carrying code 56. Every other code must
+    /// still appear exactly once.
+    ///
+    /// **This is not a weakening of the old rule, it is the same rule with one stated
+    /// exception**, and it is the only guard there is:
+    /// `the_drawn_keyboard_can_reach_every_key` collects codes into a `BTreeSet` and is
+    /// therefore blind to duplicates, so a typo that put `A` on two caps would pass it.
+    ///
+    /// The reason the old rule existed — "a finger lifted from one would release a key the
+    /// other is still holding" — does not apply here, and that is worth being explicit
+    /// about rather than assuming. Shift never enters the held set: it is a latch, held in
+    /// `ShiftLatch` on both platforms, so both caps share one state and one post. A second
+    /// cap for any *other* key would still be the bug the old rule described.
     #[test]
-    fn no_key_appears_on_two_caps() {
+    fn only_shift_repeats() {
         let mut seen = BTreeSet::new();
+        let mut shifts = 0;
         for (row, c) in caps() {
+            if c.key == Key::Shift {
+                shifts += 1;
+                assert_eq!(
+                    c.family,
+                    Family::Shift,
+                    "a cap carrying code 56 must be styled as a shift key (row {row})"
+                );
+                continue;
+            }
             assert!(
                 seen.insert(c.key as u8),
                 "{:?} appears twice (row {row})",
                 c.key
             );
         }
+        assert_eq!(shifts, 2, "the machine has two shift keys, left and right");
+    }
+
+    /// Every cap is one of the kinds a view knows how to draw, and the kinds match the keys.
+    #[test]
+    fn a_caps_family_matches_what_it_is() {
+        for (row, c) in caps() {
+            let want = match c.key {
+                Key::Shift => Family::Shift,
+                Key::Space => Family::Space,
+                Key::Up | Key::Down | Key::Left | Key::Right => Family::Arrow,
+                Key::Enter | Key::Clear | Key::Break => Family::Command,
+                // Everything with a second legend is a digit or punctuation key; the
+                // letters and `@` have none.
+                _ if !c.shifted.is_empty() => Family::Digit,
+                _ => c.family,
+            };
+            assert_eq!(c.family, want, "{:?} in row {row}", c.key);
+        }
+    }
+
+    /// Rows are drawn to one scale, and the indents stagger them the way a typewriter's are.
+    #[test]
+    fn the_rows_are_staggered_and_share_one_scale() {
+        let widest = ROWS
+            .iter()
+            .map(|r| {
+                r.iter()
+                    .map(|c| c.units as u16 + c.indent as u16)
+                    .sum::<u16>()
+            })
+            .max()
+            .expect("there are rows");
+        assert_eq!(ROW_UNITS, widest, "ROW_UNITS must be the widest row");
+
+        // Only the first cap of a row may be indented: an indent anywhere else would be a
+        // gap in the middle of a row, which is not a thing this keyboard has.
+        for (r, row) in ROWS.iter().enumerate() {
+            for (c, capped) in row.iter().enumerate().skip(1) {
+                assert_eq!(capped.indent, 0, "row {r} cap {c} is indented mid-row");
+            }
+        }
+
+        // The letter rows step right, as they do on the machine.
+        assert_eq!(ROWS[0][0].indent, 0, "the number row is flush left");
+        assert!(
+            ROWS[1][0].indent < ROWS[2][0].indent,
+            "QWERTY is indented less than ASDF"
+        );
+        assert!(
+            ROWS[4][0].indent > 0,
+            "the space bar is centred, not flush left"
+        );
     }
 
     /// The code the app sends is the matrix position, and the gaps name nothing.

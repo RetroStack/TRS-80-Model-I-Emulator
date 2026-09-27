@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import TRS80Core
 
 /// Which control is pressing a key.
@@ -125,12 +126,47 @@ enum Native {
     }
 
     /// One key on the drawn keyboard. `units` is quarter-key widths.
+    /// One key on the drawn keyboard.
+    ///
+    /// `id` is its place in the layout and **not** its matrix code. The machine has two shift
+    /// keys wired to position 56, so two caps carry that code — and a `ForEach` keyed by code
+    /// would have two rows claiming the same identity, which SwiftUI reports as "ID 56 occurs
+    /// multiple times" and then attaches gesture state to whichever it feels like.
     struct Cap: Identifiable, Hashable {
+        let id: Int
         let code: Int32
         let label: String
         let shifted: String
         let units: Int
-        var id: Int32 { code }
+        /// Quarter-units of bare case before this cap — the row stagger.
+        let indent: Int
+        let family: Family
+    }
+
+    /// What kind of key a cap is, so a view can style it without knowing which key it is.
+    ///
+    /// Mirrors `keys::Family`'s discriminants; an unknown one is drawn as a letter.
+    enum Family: Int, Hashable {
+        case char = 0, digit = 1, command = 2, arrow = 3, space = 4, shift = 5
+    }
+
+    /// The machine's own colours, decided in Rust so both platforms draw one keyboard.
+    struct Palette: Hashable {
+        let cap: Color
+        let capCommand: Color
+        let legend: Color
+        let legendSmall: Color
+        let bevelLight: Color
+        let bevelDark: Color
+        let lit: Color
+        let case_: Color
+    }
+
+    /// The whole drawn keyboard: its rows, the scale they share, and its colours.
+    struct Layout {
+        let width: Int
+        let rows: [[Cap]]
+        let palette: Palette
     }
 
     /// The drawn keyboard's layout, from Rust.
@@ -138,19 +174,77 @@ enum Native {
     /// In Rust, not here, so the app cannot invent a key the matrix does not have and both
     /// platforms show the same keyboard. The app decides how a cap *looks*; it does not
     /// decide what is on it.
-    static func keyboard() -> [[Cap]] {
+    static func keyboard() -> Layout {
+        let dead = Layout(width: 1, rows: [], palette: deadLayoutPalette)
         guard let json = takingString(trs80_text(nil, Text.keyboard.rawValue, 0, 0)),
               let data = json.data(using: .utf8),
-              let rows = try? JSONSerialization.jsonObject(with: data) as? [[[String: Any]]]
-        else { return [] }
-        return rows.map { row in
-            row.compactMap { cap in
-                guard let code = cap["code"] as? Int,
+              let top = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let rows = top["rows"] as? [[[String: Any]]]
+        else { return dead }
+
+        let caps = rows.map { row in
+            row.compactMap { cap -> Cap? in
+                guard let id = cap["id"] as? Int,
+                      let code = cap["code"] as? Int,
                       let label = cap["label"] as? String,
                       let shifted = cap["shifted"] as? String,
                       let units = cap["units"] as? Int else { return nil }
-                return Cap(code: Int32(code), label: label, shifted: shifted, units: units)
+                return Cap(
+                    id: id,
+                    code: Int32(code),
+                    label: label,
+                    shifted: shifted,
+                    units: units,
+                    indent: cap["indent"] as? Int ?? 0,
+                    family: Family(rawValue: cap["family"] as? Int ?? 0) ?? .char
+                )
             }
         }
+
+        let p = top["palette"] as? [String: Any] ?? [:]
+        func colour(_ name: String) -> Color { Color(argb: p[name] as? UInt32 ?? 0xFF00_0000) }
+        return Layout(
+            // The widest row, so every row is drawn to one scale and the columns line up.
+            width: max(top["width"] as? Int ?? 1, 1),
+            rows: caps,
+            palette: Palette(
+                cap: colour("cap"),
+                capCommand: colour("capCommand"),
+                legend: colour("legend"),
+                legendSmall: colour("legendSmall"),
+                bevelLight: colour("bevelLight"),
+                bevelDark: colour("bevelDark"),
+                lit: colour("lit"),
+                case_: colour("case")
+            )
+        )
+    }
+
+    /// What to draw if the layout could not be read at all — which would mean the library
+    /// failed to load, and a blank panel says that more honestly than a keyboard of black keys.
+    static let deadLayoutPalette = Palette(
+        cap: Color(argb: 0xFF30_3030),
+        capCommand: Color(argb: 0xFF30_3030),
+        legend: Color(argb: 0xFF80_8080),
+        legendSmall: Color(argb: 0xFF80_8080),
+        bevelLight: Color(argb: 0xFF30_3030),
+        bevelDark: Color(argb: 0xFF30_3030),
+        lit: Color(argb: 0xFF50_5050),
+        case_: Color(argb: 0xFF30_3030)
+    )
+}
+
+extension Color {
+    /// A colour the way Rust hands it over: `0xAARRGGBB`.
+    ///
+    /// One decoder, so neither platform can invent a shade the other does not have.
+    init(argb: UInt32) {
+        self.init(
+            .sRGB,
+            red: Double((argb >> 16) & 0xFF) / 255,
+            green: Double((argb >> 8) & 0xFF) / 255,
+            blue: Double(argb & 0xFF) / 255,
+            opacity: Double((argb >> 24) & 0xFF) / 255
+        )
     }
 }

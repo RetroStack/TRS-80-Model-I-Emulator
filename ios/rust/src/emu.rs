@@ -209,24 +209,50 @@ impl Emu {
     /// invent a key the matrix does not have. The app decides how a cap *looks*; it does
     /// not decide what is on it.
     pub fn keyboard_json() -> String {
-        let rows: Vec<serde_json::Value> = crate::keys::ROWS
+        use crate::keys::{PALETTE, ROWS, ROW_UNITS};
+        // A running number across the whole layout, so a view has a stable identity for each
+        // cap that is *not* the matrix code. It cannot be the code: the machine has two shift
+        // keys wired to position 56, and a list keyed by code would have two rows claiming
+        // the same identity.
+        let mut id = 0u32;
+        let rows: Vec<serde_json::Value> = ROWS
             .iter()
             .map(|row| {
                 let caps: Vec<serde_json::Value> = row
                     .iter()
                     .map(|c| {
+                        id += 1;
                         serde_json::json!({
+                            "id": id,
                             "code": c.key as u8,
                             "label": c.label,
                             "shifted": c.shifted,
                             "units": c.units,
+                            "indent": c.indent,
+                            "family": c.family as u8,
                         })
                     })
                     .collect();
                 serde_json::Value::Array(caps)
             })
             .collect();
-        serde_json::Value::Array(rows).to_string()
+        serde_json::json!({
+            // Every row is drawn to this scale rather than to its own width, or the columns
+            // do not line up and the result reads as a keypad rather than a keyboard.
+            "width": ROW_UNITS,
+            "rows": rows,
+            "palette": {
+                "case": PALETTE.case,
+                "cap": PALETTE.cap,
+                "capCommand": PALETTE.cap_command,
+                "legend": PALETTE.legend,
+                "legendSmall": PALETTE.legend_small,
+                "bevelLight": PALETTE.bevel_light,
+                "bevelDark": PALETTE.bevel_dark,
+                "lit": PALETTE.lit,
+            },
+        })
+        .to_string()
     }
 
     fn view(&self) -> impl std::ops::Deref<Target = Arc<MachineView>> + '_ {

@@ -16,7 +16,7 @@ and a Compose app.
 | Machine | 4K / 16K / 32K / 48K, with or without an Expansion Interface |
 | Cards | Real-time clock, floppy controller, printer port, RS-232, lowercase modification |
 | Display | 64 × 16 with the machine's own dot shape, 32-column wide mode, green-screen and scanline options |
-| Keyboard | The Model I's own layout, drawn — including `@`, `BREAK`, `CLEAR` and the arrows |
+| Keyboard | The Model I's own layout, drawn to look like it — staggered rows, charcoal caps with both legends printed, two `SHIFT` keys, and `@`, `BREAK`, `CLEAR` and the arrows where the machine has them |
 | Storage | Tapes (`.cas`, `.cpt`, `.wav`) and disks (`.dsk`, `.jv1`, `.jv3`, `.dmk`), written back |
 | Programs | `.cmd` unpacked, `.bas` tokenised and `.asm` assembled straight into memory |
 | Sound | The cassette-port DAC, which is what every Model I game with sound uses |
@@ -158,9 +158,10 @@ the lamps are in the same order. It runs on the JVM, so it runs in a plain `./gr
 
 ### Things that are decided in Rust on purpose
 
-* **The keyboard layout.** In `keys.rs`, so the drawn keyboard cannot invent a key the
-  matrix does not have, and so both platforms show the same one. The app decides how a cap
-  looks; it does not decide what is on it.
+* **The keyboard layout, and its colours.** In `keys.rs`, so the drawn keyboard cannot
+  invent a key the matrix does not have, and so both platforms show the same one. The table carries the row
+  stagger, each cap's kind and the machine's own palette, so the app decides how a cap is
+  *drawn* and nothing about what is on it or what colour it is.
 * **The lamps.** Which lamp is lit, and whether it is flashing, is one table rather than
   two.
 * **The machine's configuration.** It crosses as the core's own serde JSON, so a field

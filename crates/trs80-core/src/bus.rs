@@ -48,6 +48,85 @@ pub const EI_BASE: u16 = 0x37E0;
 pub const EI_END: u16 = 0x37FF;
 pub const RAM_BASE: u16 = 0x4000;
 
+/// What is at an address, for anything that has to say so before writing there.
+///
+/// The map itself lives in this file — the constants above, and the `match` in
+/// [`Hardware::poke`] that dispatches on them — so this does too. Anywhere else it would be
+/// a second copy of the map, free to fall out of step with the one that decides what
+/// actually happens.
+///
+/// The reason it exists is the assembly editor: someone typing `ORG 3C00h` on a 16K machine
+/// has written something that assembles perfectly and then draws on the screen instead of
+/// running, and nothing told them. Answering "what is there" needs both this and the
+/// machine's RAM size, which is why [`region`] takes one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Region {
+    /// `0000-2FFF`. Level II BASIC. Writes are ignored — no fault, no effect.
+    Rom,
+    /// Decoded by nothing. Reads float, writes go nowhere.
+    Unmapped,
+    /// `37E0-37FF`, the Expansion Interface latches.
+    EiLatch,
+    /// `3800-3BFF`, the keyboard matrix. Read-only.
+    Keyboard,
+    /// `3C00-3FFF`, the screen.
+    Video,
+    /// Installed RAM.
+    Ram,
+    /// RAM on a bigger machine than this one. The address is real; this machine has no
+    /// memory there.
+    AboveRam,
+}
+
+impl Region {
+    /// Whether a byte written here stays written.
+    ///
+    /// [`Region::EiLatch`] is `false`, and that is the interesting one: a write there is
+    /// *acted on* — it selects a drive, clicks the cassette relay, hands a byte to the
+    /// printer, loads the floppy controller's command register — and then there is nothing
+    /// to read back. So it neither sticks nor is harmless, which is why [`Region::describe`]
+    /// does not call it either.
+    pub const fn writable(self) -> bool {
+        matches!(self, Region::Ram | Region::Video)
+    }
+
+    /// What to tell somebody who is about to put bytes here.
+    pub const fn describe(self) -> &'static str {
+        match self {
+            Region::Rom => "ROM — writes here are ignored, so nothing would load",
+            Region::Unmapped => "not decoded by anything — nothing would load",
+            Region::EiLatch => {
+                "the Expansion Interface latches — writing here works the hardware \
+                 instead of storing anything, and will hang the machine"
+            }
+            Region::Keyboard => "the keyboard matrix, which is read-only — nothing would load",
+            Region::Video => "video RAM — this would draw on the screen, not run",
+            Region::Ram => "RAM",
+            Region::AboveRam => "past the top of this machine's RAM — nothing would load",
+        }
+    }
+}
+
+/// What is at `addr` on a machine whose RAM ends at `ram_top`.
+///
+/// Mirrors [`Hardware::poke`]'s dispatch arm for arm. `region_matches_the_bus` in this file
+/// checks that claim by poking a byte into every region of every RAM size and comparing what
+/// sticks against [`Region::writable`], so the two cannot drift apart quietly.
+pub const fn region(addr: u16, ram_top: u16) -> Region {
+    match addr {
+        0x0000..=ROM_END => Region::Rom,
+        EI_BASE..=EI_END => Region::EiLatch,
+        KEYBOARD_BASE..=KEYBOARD_END => Region::Keyboard,
+        a if a >= VRAM_BASE && (a as usize) < VRAM_BASE as usize + VRAM_LEN => Region::Video,
+        a if a >= RAM_BASE && a <= ram_top => Region::Ram,
+        // Above the RAM this machine has, rather than merely undecoded: the address is a
+        // real one on a larger machine, and saying so is the difference between "you need
+        // more memory" and "that address does not exist".
+        a if a >= RAM_BASE => Region::AboveRam,
+        _ => Region::Unmapped,
+    }
+}
+
 /// The four latch groups `Z39` decodes, as [`Hardware::ei_group`] returns them.
 const EI_IRQ: u8 = 0x00;
 const EI_CASSETTE: u8 = 0x04;
@@ -918,6 +997,74 @@ mod tests {
 
     fn hw(cfg: MachineConfig) -> Hardware {
         Hardware::new(cfg, &test_roms())
+    }
+
+    /// **`region` is checked against the bus, not against a table.**
+    ///
+    /// The whole point of putting it in this file is that it describes the same map
+    /// `poke` dispatches on. A test listing the boundaries again would pass happily while
+    /// both descriptions were wrong together. So this pokes a byte into every region of
+    /// every RAM size and asks the machine what stuck, then compares that against
+    /// `Region::writable()`.
+    #[test]
+    fn region_matches_the_bus() {
+        use crate::config::RamSize;
+
+        for ram in [RamSize::K4, RamSize::K16, RamSize::K32, RamSize::K48] {
+            let top = ram.top();
+            // 32K and 48K are physically on the Expansion Interface bus, so they are not
+            // legal on a bare keyboard unit.
+            let mut cfg = if ram.needs_ei() {
+                MachineConfig::ei_48k()
+            } else {
+                MachineConfig::base_16k()
+            };
+            cfg.ram = ram;
+
+            let mut expected = alloc::vec![
+                (0x0000u16, Region::Rom),
+                (ROM_END, Region::Rom),
+                (0x3000, Region::Unmapped),
+                (EI_BASE - 1, Region::Unmapped),
+                (EI_BASE, Region::EiLatch),
+                (EI_END, Region::EiLatch),
+                (KEYBOARD_BASE, Region::Keyboard),
+                (KEYBOARD_END, Region::Keyboard),
+                (VRAM_BASE, Region::Video),
+                (VRAM_BASE + VRAM_LEN as u16 - 1, Region::Video),
+                (RAM_BASE, Region::Ram),
+                (top, Region::Ram),
+            ];
+            // 48K reaches FFFF, so there is nothing above it to ask about.
+            if top < u16::MAX {
+                expected.push((top + 1, Region::AboveRam));
+                expected.push((u16::MAX, Region::AboveRam));
+            }
+
+            for (addr, want) in expected {
+                assert_eq!(
+                    region(addr, top),
+                    want,
+                    "{addr:04X} on a {ram:?} machine"
+                );
+
+                // A value the hardware is unlikely to be showing on its own: the floppy
+                // controller answers 80 with no drive selected, and an idle keyboard row
+                // reads 00.
+                const PROBE: u8 = 0x5A;
+                let mut h = hw(cfg.clone());
+                h.poke(addr, PROBE);
+                let stuck = h.peek(addr) == PROBE;
+                assert_eq!(
+                    stuck,
+                    want.writable(),
+                    "{addr:04X} on a {ram:?} machine is {want:?}, which claims \
+                     writable() == {}, but poking it {} stick",
+                    want.writable(),
+                    if stuck { "did" } else { "did not" }
+                );
+            }
+        }
     }
 
     /// An expanded machine with every card fitted, for the activity tests below.

@@ -1374,3 +1374,90 @@ fn a_run_that_hits_its_ceiling_reports_it() {
 
     a.session.shutdown();
 }
+
+/// **A silent failure, now audible.** Assembling above the installed RAM used to report
+/// success and load nothing at all.
+///
+/// The `("load", "cmd")` arm has read its writes back since it was written, with a comment
+/// explaining that `poke` drops a write to RAM that is not fitted and says nothing. The
+/// `asm` arm never did.
+#[test]
+fn assembling_above_the_installed_ram_says_so() {
+    let mut a = booted();
+    // The default machine here is 16K, so RAM ends at 7FFF.
+    let out = load_asm(&mut a, " ORG 9000h\nGO: DEFB 1,2,3\n END GO\n");
+    assert!(
+        out.contains("9000-9002 did not store"),
+        "it has to name the range that vanished: {out}"
+    );
+    assert!(
+        out.contains("past the top"),
+        "and say why, in terms of this machine: {out}"
+    );
+    // The bytes really are not there.
+    let mem = call(
+        &mut a,
+        Request::Trs80Mem(MemReq {
+            addr: "0x9000".into(),
+            len: Some(3),
+            ..Default::default()
+        }),
+    );
+    assert!(!mem.contains("01 02 03"), "{mem}");
+    a.session.shutdown();
+}
+
+/// Video RAM assembles perfectly and is still the wrong place, so the reply says which —
+/// and then the readback catches something I had not expected it to.
+///
+/// I wrote this test expecting "draw on the screen" and *no* lost range, on the grounds that
+/// video RAM is memory and stores what you put in it. It does not. Without the lowercase
+/// modification video RAM is **seven bits wide**: `Video::write` drops `D6` and
+/// `Video::read` regenerates it, so `DEFB 1,2,3` reads back as 65, 66, 67. Machine code is
+/// full of bytes with bit 6 clear, so a program assembled into video RAM is not merely in
+/// the wrong place — it is corrupted on the way in, and the readback is what notices.
+#[test]
+fn assembling_into_video_ram_is_called_out() {
+    let mut a = booted();
+    let out = load_asm(&mut a, " ORG 3C00h\nGO: DEFB 1,2,3\n END GO\n");
+    assert!(
+        out.contains("draw on the screen"),
+        "this is not where a program goes: {out}"
+    );
+    assert!(
+        out.contains("3C00-3C02 did not store"),
+        "and seven-bit video RAM cannot even hold these bytes: {out}"
+    );
+    a.session.shutdown();
+}
+
+/// Every error, not the first eight joined into one sentence.
+///
+/// This is the specific defect that made the old path unusable for an editor: a list you
+/// click through needs each problem separately, with its own line.
+#[test]
+fn every_assembly_error_is_reported_not_just_the_first_eight() {
+    let mut a = booted();
+    let mut src = String::from(" ORG 7D00h\n");
+    for i in 0..12 {
+        src.push_str(&format!(" LD A,MISSING{i}\n"));
+    }
+    let e = a
+        .dispatch(Request::Trs80File(FileReq {
+            op: "load".into(),
+            kind: Some("asm".into()),
+            source: Some(src),
+            ..Default::default()
+        }))
+        .expect_err("twelve undefined symbols is a failure");
+    let text = e.to_string();
+    for i in 0..12 {
+        assert!(
+            text.contains(&format!("MISSING{i}")),
+            "MISSING{i} is missing from the report: {text}"
+        );
+    }
+    // And each one carries a column, so a caller can point at the token.
+    assert!(text.contains("column "), "{text}");
+    a.session.shutdown();
+}

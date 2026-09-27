@@ -79,13 +79,21 @@ pub enum Region {
 }
 
 impl Region {
-    /// Whether a byte written here stays written.
+    /// Whether a byte written here is accepted at all.
     ///
-    /// [`Region::EiLatch`] is `false`, and that is the interesting one: a write there is
-    /// *acted on* — it selects a drive, clicks the cassette relay, hands a byte to the
-    /// printer, loads the floppy controller's command register — and then there is nothing
-    /// to read back. So it neither sticks nor is harmless, which is why [`Region::describe`]
-    /// does not call it either.
+    /// Two things this does *not* promise, both of which matter to a caller deciding where to
+    /// put a program:
+    ///
+    /// - [`Region::EiLatch`] is `false`, and that is the interesting one: a write there is
+    ///   *acted on* — it selects a drive, clicks the cassette relay, hands a byte to the
+    ///   printer, loads the floppy controller's command register — and then there is nothing
+    ///   to read back. So it neither sticks nor is harmless, which is why
+    ///   [`Region::describe`] does not call it either.
+    /// - [`Region::Video`] is `true`, but video RAM is **seven bits wide** without the
+    ///   lowercase modification: `Video::write` drops `D6` and `Video::read` regenerates it,
+    ///   so a byte with bit 6 clear reads back with it set. Machine code is full of such
+    ///   bytes, which is why a caller that needs certainty reads its writes back rather than
+    ///   trusting this.
     pub const fn writable(self) -> bool {
         matches!(self, Region::Ram | Region::Video)
     }
@@ -1048,10 +1056,14 @@ mod tests {
                     "{addr:04X} on a {ram:?} machine"
                 );
 
-                // A value the hardware is unlikely to be showing on its own: the floppy
+                // A value the hardware is unlikely to be showing on its own — the floppy
                 // controller answers 80 with no drive selected, and an idle keyboard row
-                // reads 00.
+                // reads 00 — and, not by accident, one with **bit 6 set**. Video RAM is
+                // seven bits wide without the lowercase mod: `Video::write` drops D6 and
+                // `Video::read` puts it back, so a probe with bit 6 clear would read back
+                // changed and this test would call video RAM unwritable.
                 const PROBE: u8 = 0x5A;
+                assert_eq!(PROBE & 0x40, 0x40, "see the comment above");
                 let mut h = hw(cfg.clone());
                 h.poke(addr, PROBE);
                 let stuck = h.peek(addr) == PROBE;

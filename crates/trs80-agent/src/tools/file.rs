@@ -332,63 +332,74 @@ impl Agent {
                     .as_ref()
                     .and_then(|p| p.parent())
                     .map(|p| p.to_path_buf());
-                let opts = trs80_asm::Options {
-                    origin: match &r.name {
-                        Some(s) => encode::parse_addr(s)
-                            .ok_or_else(|| bad(format!("origin {s:?}: hex needs a marker")))?
-                            as u16,
-                        None => trs80_asm::Options::default().origin,
-                    },
-                    include: dir.map(|d| -> trs80_asm::IncludeResolver {
+                let origin = match &r.name {
+                    Some(s) => encode::parse_addr(s)
+                        .ok_or_else(|| bad(format!("origin {s:?}: hex needs a marker")))?
+                        as u16,
+                    None => trs80_asm::Options::default().origin,
+                };
+                let ram_top = self.session.with(|ctx| ctx.machine.config().ram.top());
+                let built = crate::asm::build(
+                    &src,
+                    origin,
+                    ram_top,
+                    dir.map(|d| -> trs80_asm::IncludeResolver {
                         Box::new(move |name: &str| std::fs::read_to_string(d.join(name)).ok())
                     }),
-                };
-                let asm = trs80_asm::assemble(&src, opts).map_err(|e| {
-                    bad(e
+                );
+
+                // Every error, not the first eight joined into a sentence. A caller that
+                // cannot glance at the source is the one that most needs all of them, and
+                // this arm used to hand back `.take(8).join("\n")`.
+                if !built.report.ok {
+                    const SHOWN: usize = 20;
+                    let mut text: String = built
+                        .report
+                        .problems
                         .iter()
-                        .take(8)
-                        .map(|d| d.to_string())
-                        .collect::<Vec<_>>()
-                        .join("\n"))
-                })?;
-                let mut wrote = 0usize;
-                for seg in &asm.image.segments {
-                    let (org, bytes) = (seg.org, seg.bytes.clone());
-                    wrote += bytes.len();
-                    self.session
-                        .with(move |ctx| ctx.machine.write_bytes(org, &bytes));
+                        .take(SHOWN)
+                        .map(|p| format!("{}\n", problem_line(p)))
+                        .collect();
+                    let hidden = built.report.problems.len().saturating_sub(SHOWN) as u32
+                        + built.report.truncated;
+                    if hidden > 0 {
+                        text.push_str(&format!("... and {hidden} more\n"));
+                    }
+                    return Err(bad(text.trim_end().to_string()));
                 }
+
+                let loaded = crate::asm::load(&self.session, &built, false);
                 // Labels for the code just written, so `trs80_mem as:"disasm"` reads
                 // the way the ROM around it already does. Replaces the previous set:
                 // assembling again means the old code is gone.
-                self.symbols.set(
-                    asm.symbols
-                        .iter()
-                        .filter(|s| s.is_address)
-                        .map(|s| (s.value as u16, s.name.clone())),
-                );
+                self.symbols.set(crate::asm::labels(&built).iter().cloned());
                 self.seen = None;
-                let entry = asm
-                    .image
+
+                let report = &built.report;
+                let entry = report
                     .entry
                     .map(|e| format!(" entry={e:04X}"))
                     .unwrap_or_default();
-                // The same facts, typed. The prose above stays: a person reading the
-                // CLI wants it, and tooling.rs asserts on it.
+                // The same facts, typed — now including where each segment went, which
+                // this arm used to discard, and what did not stay written.
                 data = Some(serde_json::json!({
-                    "entry": asm.image.entry,
-                    "bytes": wrote,
-                    "segments": asm.image.segments.len(),
+                    "entry": report.entry,
+                    "bytes": loaded.wrote,
+                    "segments": report.segments.len(),
+                    "placements": report.segments,
+                    "not_stored": loaded.lost,
+                    "origin": report.origin,
+                    "ram_top": report.ram_top,
                 }));
                 // The names, not just how many. A caller that has just assembled
                 // something needs the addresses to call and to read.
-                let mut names: Vec<&trs80_asm::Symbol> =
-                    asm.symbols.iter().filter(|s| s.is_address).collect();
+                let mut names: Vec<&crate::asm::SymRow> =
+                    report.symbols.iter().filter(|s| s.is_address).collect();
                 names.sort_by_key(|s| s.value);
                 let listed: Vec<String> = names
                     .iter()
                     .take(24)
-                    .map(|s| format!("{}={:04X}", s.name, s.value as u16))
+                    .map(|s| format!("{}={:04X}", s.name, s.value))
                     .collect();
                 let more = names.len().saturating_sub(listed.len());
                 // Warnings first, because they change what the rest of the reply means:
@@ -396,15 +407,34 @@ impl Agent {
                 // others. A model is the one caller that cannot glance at the source to
                 // notice, so dropping these — as this arm did — left it with no signal
                 // at all. Bounded like the error path above it.
-                let warned: String = asm
-                    .warnings
+                let warned: String = report
+                    .problems
                     .iter()
                     .take(8)
-                    .map(|w| format!("{w}\n"))
+                    .map(|p| format!("{}\n", problem_line(p)))
                     .collect();
+                // Where the bytes would not run, and where they did not stay. The `cmd`
+                // arm has read its writes back since it was written; this one never did,
+                // so assembling above the installed RAM reported success and loaded
+                // nothing at all.
+                let placed: String = report
+                    .segments
+                    .iter()
+                    .filter(|s| !s.lands)
+                    .map(|s| format!("\n{}", s.note))
+                    .collect();
+                let missing = if loaded.lost.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "\n{} did not store, so the program is incomplete",
+                        loaded.lost.join(", ")
+                    )
+                };
                 format!(
-                    "{warned}assembled {wrote} bytes into {} segment(s){entry}\n{}{}",
-                    asm.image.segments.len(),
+                    "{warned}assembled {} bytes into {} segment(s){entry}{placed}{missing}\n{}{}",
+                    loaded.wrote,
+                    report.segments.len(),
                     listed.join(" "),
                     if more > 0 {
                         format!(" ... and {more} more")
@@ -628,6 +658,33 @@ impl Agent {
 ///
 /// `Media` says what a file *is*; the file tool is keyed on the container name for
 /// tapes, so a `.wav` is `"wav"` and not `"tape"`.
+/// One problem on one line, the way `trs80_asm::Diagnostic` prints itself.
+///
+/// The type crossing this arm is now `asm::Problem`, which has no `Display` of its own
+/// because it also has to serialise as JSON for a front end to render. The source echo stays
+/// bounded for the reason the assembler bounds it: assembling a file that is not assembly
+/// would otherwise quote its contents back, which turns this tool into a way of reading a
+/// file it was never asked to read.
+fn problem_line(p: &crate::asm::Problem) -> String {
+    let what = match p.severity {
+        crate::asm::Severity::Error => "error",
+        crate::asm::Severity::Warning => "warning",
+    };
+    let mut out = match p.col {
+        Some(col) => format!("line {}, column {}: {what}: {}", p.line, col + 1, p.message),
+        None => format!("line {}: {what}: {}", p.line, p.message),
+    };
+    const ECHO: usize = 60;
+    let src = p.source.trim_end();
+    if !src.trim().is_empty() {
+        match src.char_indices().nth(ECHO) {
+            Some((cut, _)) => out.push_str(&format!("\n  {}…", &src[..cut])),
+            None => out.push_str(&format!("\n  {src}")),
+        }
+    }
+    out
+}
+
 fn concrete_kind(media: &trs80_host::Media, path: &std::path::Path) -> &'static str {
     match media {
         trs80_host::Media::Program(kind) => kind,

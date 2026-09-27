@@ -59,6 +59,26 @@ pub(crate) struct Editor {
     jump: Option<Spot>,
     /// Set by Compile & run, cleared when the text area next draws without taking focus.
     release_keyboard: bool,
+    /// The lines a breakpoint has been asked for, whether or not one exists in the machine yet.
+    ///
+    /// Source lines, not addresses, which is the whole design. They survive a failed build (where
+    /// there are no addresses at all), they survive editing, and they are re-resolved against the
+    /// new addresses every time a build reaches the machine — so re-assembling at a different
+    /// origin moves the breakpoints with the code instead of leaving them pointing at whatever is
+    /// now there.
+    pub(crate) breaks: std::collections::BTreeSet<u32>,
+    /// The addresses this editor armed, so it can take its own back without disturbing any an
+    /// agent set. `Breakpoints::clear` takes everybody's.
+    armed: Vec<u16>,
+    /// Which line each address belongs to, from the last build.
+    pub(crate) map: trs80_agent::asm::LineMap,
+    /// Whether the buffer has changed since that build.
+    ///
+    /// Not the same as `dirty`, which means "differs from the file on disk". A file opened and
+    /// compiled is clean and mapped; one keystroke later it is still clean and no longer mapped.
+    pub(crate) edited_since_build: bool,
+    /// Whether that build's bytes reached the machine.
+    pub(crate) loaded: bool,
 }
 
 /// A place in the text, as a problem describes it.
@@ -90,6 +110,11 @@ impl Default for Editor {
             built: None,
             jump: None,
             release_keyboard: false,
+            breaks: std::collections::BTreeSet::new(),
+            armed: Vec::new(),
+            map: trs80_agent::asm::LineMap::default(),
+            edited_since_build: false,
+            loaded: false,
         }
     }
 }
@@ -127,6 +152,19 @@ impl Editor {
         // pointing at lines that are no longer there.
         self.built = None;
         self.jump = None;
+        // A different document's line numbers mean nothing here, so the map goes — but the
+        // *armed addresses* are left alone deliberately. They are real breakpoints in a real
+        // machine, and opening a file is not a reason to disarm something the machine is holding.
+        // The line marks go, because line 40 of this file is not line 40 of the last one.
+        self.map = trs80_agent::asm::LineMap::default();
+        self.breaks.clear();
+        self.edited_since_build = false;
+        self.loaded = false;
+    }
+
+    /// What the gutter's marks are worth at this moment.
+    pub(crate) fn map_state(&self) -> trs80_agent::asm::MapState {
+        trs80_agent::asm::map_state(&self.map, self.edited_since_build, self.loaded)
     }
 }
 
@@ -307,6 +345,9 @@ impl App {
         let builder = egui::ViewportBuilder::default()
             .with_title(self.editor.title())
             .with_inner_size([760.0, 620.0]);
+        // Collected from whichever branch drew, and acted on after it: toggling a breakpoint
+        // touches the session, which the drawing closures cannot do while they hold `self.editor`.
+        let mut toggled = None;
         ctx.show_viewport_immediate(id, builder, |ctx, class| {
             if class == egui::ViewportClass::Embedded {
                 // No multi-window backend. Covering the machine is worse than a separate
@@ -318,7 +359,7 @@ impl App {
                     .show(ctx, |ui| {
                         self.editor_bar(ui);
                         ui.separator();
-                        self.editor_ui(ui);
+                        toggled = self.editor_ui(ui);
                         ui.separator();
                         self.editor_report(ui);
                     });
@@ -333,12 +374,15 @@ impl App {
                     .resizable(true)
                     .default_height(190.0)
                     .show(ctx, |ui| self.editor_report(ui));
-                egui::CentralPanel::default().show(ctx, |ui| self.editor_ui(ui));
+                egui::CentralPanel::default().show(ctx, |ui| toggled = self.editor_ui(ui));
                 if ctx.input(|i| i.viewport().close_requested()) {
                     self.show_editor = false;
                 }
             }
         });
+        if let Some(line) = toggled {
+            self.editor_toggle_break(line);
+        }
     }
 
     /// Open, Save, and where the bytes will go.
@@ -402,6 +446,60 @@ impl App {
         });
     }
 
+    /// Put this editor's breakpoints into the machine, and take its old ones out.
+    ///
+    /// Only its own: `Breakpoints::clear` takes every breakpoint including any an agent set, and a
+    /// debugger that quietly disarms somebody else's work is worse than one that leaves a stale
+    /// mark behind. So the addresses armed last time are remembered and removed by name.
+    ///
+    /// Called after a build reaches the machine, which is also when re-assembling at a different
+    /// origin moves every breakpoint with the code.
+    fn editor_rearm(&mut self) {
+        let old = std::mem::take(&mut self.editor.armed);
+        let wanted: Vec<u16> = self
+            .editor
+            .breaks
+            .iter()
+            .filter_map(|&line| self.editor.map.addr_of_line(line).map(|(_, at)| at))
+            .collect();
+        let armed = wanted.clone();
+        self.session.with(move |ctx| {
+            for a in &old {
+                // Only if it is still ours to take: a line that resolves to the same address this
+                // time round should stay armed rather than flicker off and on.
+                if !wanted.contains(a) {
+                    ctx.machine.breakpoints.remove(*a);
+                }
+            }
+            for a in &wanted {
+                ctx.machine.breakpoints.add(*a);
+            }
+        });
+        self.editor.armed = armed;
+    }
+
+    /// Ask for a breakpoint on a source line, or take one away.
+    ///
+    /// The line is what is remembered; the address follows from the map, and may not exist yet.
+    /// A click on a line that emits nothing — a comment, a bare label, an `ORG` — lands on the next
+    /// line that does, because that is where the instruction actually is.
+    pub(crate) fn editor_toggle_break(&mut self, line: u32) {
+        let landed = self
+            .editor
+            .map
+            .addr_of_line(line)
+            .map(|(l, _)| l)
+            .unwrap_or(line);
+        if !self.editor.breaks.remove(&landed) {
+            self.editor.breaks.insert(landed);
+        }
+        // Armed at once when there is a map and the bytes are in the machine; otherwise the mark
+        // stands and the note below the buffer says why it is not doing anything yet.
+        if self.editor.map_state() == trs80_agent::asm::MapState::Live {
+            self.editor_rearm();
+        }
+    }
+
     /// Show a source the rest of the window has just loaded.
     ///
     /// Loading an `.asm` from the media library assembles it into the machine, which used
@@ -438,6 +536,13 @@ impl App {
         // of the memory map is that 7D00h is fine on one machine and off the end of another.
         let ram_top = self.session.with(|ctx| ctx.machine.config().ram.top());
         let built = trs80_agent::asm::build(&self.editor.text, origin as u16, ram_top, None);
+
+        // The map is this build's, whether or not the build succeeded — a failed one has no
+        // addresses at all, which is what `MapState::None` says. Either way the buffer now matches
+        // a build, so the "edited since" mark is cleared here rather than at each exit.
+        self.editor.map = trs80_agent::asm::LineMap::of(&built.report);
+        self.editor.edited_since_build = false;
+        self.editor.loaded = false;
 
         let report = &built.report;
         if !report.ok {
@@ -485,6 +590,12 @@ impl App {
         }
 
         let loaded = trs80_agent::asm::load(&self.session, &built, start);
+        if loaded.lost.is_empty() {
+            // Only now: before this, an address from the map holds whatever was there before, and
+            // arming a breakpoint on it would stop somewhere unrelated.
+            self.editor.loaded = true;
+            self.editor_rearm();
+        }
         match (loaded.lost.is_empty(), loaded.started) {
             (true, Some(at)) if start == trs80_agent::asm::Start::AtEntry => {
                 // The keyboard is *not* given back here, unlike the running case: nothing is
@@ -562,6 +673,17 @@ impl App {
 
     /// Where the bytes go, and what is wrong.
     fn editor_report(&mut self, ui: &mut egui::Ui) {
+        // What the gutter's marks are worth, said in words rather than left to be inferred from
+        // their colour. A breakpoint drawn beside a line whose number has moved is the one case
+        // where the editor knows something the reader cannot see.
+        if !self.editor.breaks.is_empty() {
+            let note = trs80_agent::asm::map_note(self.editor.map_state());
+            if !note.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.colored_label(crate::WARN, format!("breakpoints: {note}"));
+                });
+            }
+        }
         let Some(built) = &self.editor.built else {
             ui.horizontal(|ui| {
                 ui.small("Compile to see where this would land in the machine.");
@@ -656,7 +778,12 @@ impl App {
     }
 
     /// The gutter and the text.
-    fn editor_ui(&mut self, ui: &mut egui::Ui) {
+    /// Draw the buffer. Answers the gutter line that was clicked, if one was.
+    ///
+    /// Answered rather than acted on, because arming a breakpoint touches the session and the
+    /// closure above holds `self.editor` borrowed — the same reason `lamp_row` and the debugger's
+    /// toolbar defer their actions past the end of their closures.
+    fn editor_ui(&mut self, ui: &mut egui::Ui) -> Option<u32> {
         egui::ScrollArea::both()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -672,6 +799,10 @@ impl App {
                     highlighter,
                     jump,
                     release_keyboard: release,
+                    edited_since_build: edited,
+                    loaded,
+                    breaks,
+                    map,
                     ..
                 } = &mut self.editor;
                 // Resolved before `text` is borrowed by `TextEdit`.
@@ -686,7 +817,11 @@ impl App {
                     // Reserved first, painted last: the numbers cannot be drawn until the
                     // galley says where the rows ended up, and the galley does not exist
                     // until the text has been laid out.
-                    let (_, gutter) =
+                    //
+                    // The `Id` is kept now. `allocate_space` has always returned one and it was
+                    // thrown away; it is what `ui.interact` needs in order to make the gutter
+                    // clickable without putting a widget there.
+                    let (gutter_id, gutter) =
                         ui.allocate_space(egui::vec2(GUTTER, ui.available_height().max(FONT)));
 
                     let out = egui::TextEdit::multiline(text)
@@ -698,9 +833,25 @@ impl App {
                         .show(ui);
                     if out.response.changed() {
                         *dirty = true;
+                        // A different thing from `dirty`: the line numbers in the map no longer
+                        // describe this buffer, which is what the note under the buffer says and
+                        // what stops a gutter mark being trusted.
+                        *edited = true;
                     }
 
-                    paint_gutter(ui, gutter, &out);
+                    // `Sense::CLICK`, never `Sense::click()`. The latter is `CLICK | FOCUSABLE`,
+                    // and one focusable widget here would let Tab park in the gutter — after which
+                    // `wants_keyboard_input` is true and the machine goes deaf with nothing on
+                    // screen to say why. The screen widget, the lamp row and the toolbar all carry
+                    // this same scar.
+                    let hit = ui.interact(gutter, gutter_id, egui::Sense::CLICK);
+                    let marks = Marks {
+                        breaks,
+                        map,
+                        state: trs80_agent::asm::map_state(map, *edited, *loaded),
+                        pointer: hit.interact_pointer_pos().filter(|_| hit.clicked()),
+                    };
+                    let toggled = paint_gutter(ui, gutter, &out, &marks);
                     if let Some((from, len)) = jump {
                         go_to(ui, &out, from, len);
                     }
@@ -709,8 +860,11 @@ impl App {
                         // `Context` serves both windows.
                         ui.memory_mut(|m| m.stop_text_input());
                     }
-                });
-            });
+                    toggled
+                })
+                .inner
+            })
+            .inner
     }
 }
 
@@ -810,15 +964,25 @@ fn gutter_band(column: egui::Rect, view: egui::Rect) -> egui::Rect {
 ///
 /// Only the rows on screen are drawn, which is what keeps a 2,644-line file costing a screenful:
 /// the cull is against the viewport, not the document.
-fn paint_gutter(ui: &egui::Ui, rect: egui::Rect, out: &egui::widgets::text_edit::TextEditOutput) {
+fn paint_gutter(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    out: &egui::widgets::text_edit::TextEditOutput,
+    marks: &Marks,
+) -> Option<u32> {
     let band = gutter_band(rect, ui.clip_rect());
     if band.height() <= 0.0 {
-        return;
+        return None;
     }
     let painter = ui.painter().with_clip_rect(band);
     let dim = ui.visuals().weak_text_color();
     let font = egui::FontId::monospace(FONT);
+    // A hair smaller, because a four-digit address next to a five-digit line number in the same
+    // size reads as one eight-digit number.
+    let small = egui::FontId::monospace(FONT - 2.0);
+    let mut clicked = None;
     for (n, row) in out.galley.rows.iter().enumerate() {
+        let line = n as u32 + 1;
         let y = out.galley_pos.y + row.min_y() + row.height() / 2.0;
         if y < band.top() - FONT || y > band.bottom() + FONT {
             continue;
@@ -826,10 +990,75 @@ fn paint_gutter(ui: &egui::Ui, rect: egui::Rect, out: &egui::widgets::text_edit:
         painter.text(
             egui::pos2(band.left() + 34.0, y),
             egui::Align2::RIGHT_CENTER,
-            (n + 1).to_string(),
+            line.to_string(),
             font.clone(),
             dim,
         );
+        // The address this line assembled to, in the part of the gutter its own documented width
+        // has always left room for and nothing has ever drawn in.
+        if let Some(at) = marks.addr_of(line) {
+            painter.text(
+                egui::pos2(band.left() + 80.0, y),
+                egui::Align2::RIGHT_CENTER,
+                format!("{at:04X}"),
+                small.clone(),
+                marks.address_colour(ui),
+            );
+        }
+        if marks.broken(line) {
+            painter.circle_filled(egui::pos2(band.left() + 10.0, y), 4.0, marks.dot_colour(ui));
+        }
+        // The click, resolved against the row the pointer is actually over rather than by
+        // dividing by the font size: a row that the font substituted into is not `FONT` tall.
+        if let Some(at) = marks.pointer {
+            if at.x <= band.left() + 24.0
+                && at.y >= out.galley_pos.y + row.min_y()
+                && at.y < out.galley_pos.y + row.max_y()
+            {
+                clicked = Some(line);
+            }
+        }
+    }
+    clicked
+}
+
+/// What the gutter has to draw beyond the line numbers, and where the pointer is.
+///
+/// A borrowed bundle rather than four more arguments, and it keeps `paint_gutter` free of any
+/// opinion about what a breakpoint is.
+struct Marks<'a> {
+    breaks: &'a std::collections::BTreeSet<u32>,
+    map: &'a trs80_agent::asm::LineMap,
+    state: trs80_agent::asm::MapState,
+    /// Where a click landed this frame, if one did.
+    pointer: Option<egui::Pos2>,
+}
+
+impl Marks<'_> {
+    fn addr_of(&self, line: u32) -> Option<u16> {
+        // Only a line that emitted something shows an address of its own. A comment shows nothing,
+        // rather than the address of the instruction below it, which would read as a lie.
+        self.map
+            .addr_of_line(line)
+            .filter(|(landed, _)| *landed == line)
+            .map(|(_, at)| at)
+    }
+
+    fn broken(&self, line: u32) -> bool {
+        self.breaks.contains(&line)
+    }
+
+    /// Dim when the marks cannot be trusted, which is the honest way to show a stale map: the
+    /// breakpoints are still real, but the lines they are drawn beside may have moved.
+    fn dot_colour(&self, ui: &egui::Ui) -> egui::Color32 {
+        match self.state {
+            trs80_agent::asm::MapState::Live => crate::WARN,
+            _ => ui.visuals().weak_text_color(),
+        }
+    }
+
+    fn address_colour(&self, ui: &egui::Ui) -> egui::Color32 {
+        ui.visuals().weak_text_color()
     }
 }
 
@@ -871,6 +1100,143 @@ mod tests {
             !column.y_range().contains(4200.0),
             "the column alone would have culled it"
         );
+    }
+
+    /// A breakpoint asked for on a line that emits nothing lands on the next line that does.
+    ///
+    /// And it is *recorded* against the line it landed on, not the line that was clicked, so the
+    /// mark in the gutter appears where the breakpoint really is.
+    #[test]
+    fn a_breakpoint_on_a_blank_line_lands_on_the_next_instruction() {
+        let mut app = app();
+        app.editor.set_text(
+            "\tORG\t7D00h\n; a comment\n\tLD\tA,5\n\tEND\t7D00h\n".to_owned(),
+            None,
+        );
+        app.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
+
+        // Line 2 is the comment; the instruction is on line 3 at 7D00.
+        app.editor_toggle_break(2);
+        assert!(
+            app.editor.breaks.contains(&3),
+            "recorded against the line that emits"
+        );
+        assert!(
+            !app.editor.breaks.contains(&2),
+            "and not against the comment"
+        );
+        assert!(
+            app.session.with(|c| c.machine.breakpoints.contains(0x7D00)),
+            "armed at the instruction's address"
+        );
+
+        // Clicking the same place again takes it away, from the machine as well as the gutter.
+        app.editor_toggle_break(2);
+        assert!(app.editor.breaks.is_empty());
+        assert!(!app.session.with(|c| c.machine.breakpoints.contains(0x7D00)));
+    }
+
+    /// Re-assembling at a different origin moves the breakpoints with the code.
+    ///
+    /// Which is the reason breakpoints are kept as source lines rather than as addresses: the line
+    /// is what somebody chose, and the address is a consequence of where it was assembled.
+    #[test]
+    fn re_assembling_somewhere_else_moves_the_breakpoints() {
+        let mut app = app();
+        app.editor
+            .set_text("\tORG\t7D00h\n\tLD\tA,5\n\tEND\t7D00h\n".to_owned(), None);
+        app.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
+        app.editor_toggle_break(2);
+        assert!(app.session.with(|c| c.machine.breakpoints.contains(0x7D00)));
+
+        // The same source, assembled higher up — but still inside this 16K machine's RAM, which
+        // ends at 7FFF. `ORG 8000h` would be refused by the load, and rightly.
+        app.editor.origin = "7E00h".to_owned();
+        app.editor
+            .set_text("\tORG\t7E00h\n\tLD\tA,5\n\tEND\t7E00h\n".to_owned(), None);
+        app.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
+        // `set_text` cleared the line marks, because a new document's line 2 is not this one's —
+        // so ask again and check it lands in the new place and not the old.
+        app.editor_toggle_break(2);
+        assert!(
+            app.session.with(|c| c.machine.breakpoints.contains(0x7E00)),
+            "armed where the code is now"
+        );
+        assert!(
+            !app.session.with(|c| c.machine.breakpoints.contains(0x7D00)),
+            "and not where it used to be"
+        );
+    }
+
+    /// Arming this editor's breakpoints never disturbs one somebody else set.
+    ///
+    /// `Breakpoints::clear` takes everybody's, including an agent's, so the editor removes its own
+    /// by name. A debugger that quietly disarms another tool's work is worse than a stale mark.
+    #[test]
+    fn the_editor_only_ever_takes_back_its_own_breakpoints() {
+        let mut app = app();
+        // Somebody else's, at an address this source never mentions.
+        app.session.with(|c| {
+            c.machine.breakpoints.add(0x03E3);
+        });
+
+        app.editor
+            .set_text("\tORG\t7D00h\n\tLD\tA,5\n\tEND\t7D00h\n".to_owned(), None);
+        app.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
+        app.editor_toggle_break(2);
+        app.editor_toggle_break(2);
+
+        assert!(
+            app.session.with(|c| c.machine.breakpoints.contains(0x03E3)),
+            "the other breakpoint must survive everything the editor does"
+        );
+    }
+
+    /// A breakpoint asked for before there is a map is remembered, and armed when there is one.
+    #[test]
+    fn a_breakpoint_set_before_compiling_is_armed_by_the_compile() {
+        let mut app = app();
+        app.editor
+            .set_text("\tORG\t7D00h\n\tLD\tA,5\n\tEND\t7D00h\n".to_owned(), None);
+
+        // Nothing compiled yet: the line is recorded and nothing is armed, because there is no
+        // address to arm and guessing one would stop somewhere unrelated.
+        app.editor_toggle_break(2);
+        assert!(app.editor.breaks.contains(&2));
+        assert_eq!(app.session.with(|c| c.machine.breakpoints.count()), 0);
+        assert_eq!(app.editor.map_state(), trs80_agent::asm::MapState::None);
+
+        app.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
+        assert!(
+            app.session.with(|c| c.machine.breakpoints.contains(0x7D00)),
+            "the compile is what gives the line an address"
+        );
+        assert_eq!(app.editor.map_state(), trs80_agent::asm::MapState::Live);
+    }
+
+    /// Compile alone leaves the breakpoint unarmed, and says why.
+    ///
+    /// Compile deliberately writes nothing, so an address from that build holds whatever was there
+    /// before. Arming it would stop the machine somewhere with no relation to the source.
+    #[test]
+    fn a_breakpoint_from_an_unloaded_build_is_not_armed() {
+        let mut app = app();
+        app.editor
+            .set_text("\tORG\t7D00h\n\tLD\tA,5\n\tEND\t7D00h\n".to_owned(), None);
+        app.editor_compile(None);
+        app.editor_toggle_break(2);
+
+        assert!(app.editor.breaks.contains(&2), "the mark is there");
+        assert_eq!(
+            app.session.with(|c| c.machine.breakpoints.count()),
+            0,
+            "but nothing is armed against bytes that were never written"
+        );
+        assert_eq!(
+            app.editor.map_state(),
+            trs80_agent::asm::MapState::NotLoaded
+        );
+        assert!(trs80_agent::asm::map_note(app.editor.map_state()).contains("not loaded"));
     }
 
     /// Load stops at the entry point without executing anything.

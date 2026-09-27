@@ -16,8 +16,8 @@
 //! error message.
 
 use serde::{Deserialize, Serialize};
-use trs80_core::video::{code_to_char, TextEncoding};
 use trs80_core::region;
+use trs80_core::video::{code_to_char, TextEncoding};
 
 /// One line of a dump: the address, the bytes, and what the machine would show for them.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]

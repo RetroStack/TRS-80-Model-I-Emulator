@@ -108,6 +108,16 @@ impl Editor {
         format!("TRS-80 assembler - {name}{mark}")
     }
 
+    /// Can this buffer be replaced without losing work?
+    ///
+    /// An untouched buffer is one nobody has typed into: either it is empty, or it is a
+    /// file opened and not edited since. Used by the media library to put a source it has
+    /// just loaded in front of you, which it must not do over the top of something you
+    /// were writing.
+    fn untouched(&self) -> bool {
+        !self.dirty && (self.path.is_some() || self.text.trim().is_empty())
+    }
+
     fn set_text(&mut self, text: String, path: Option<PathBuf>) {
         self.text = text;
         self.path = path;
@@ -383,6 +393,29 @@ impl App {
     }
 
     /// Assemble what is in the buffer, and optionally hand it to the machine.
+    /// Show a source the rest of the window has just loaded.
+    ///
+    /// Loading an `.asm` from the media library assembles it into the machine, which used
+    /// to leave the editor empty and the source nowhere on screen — so the obvious next
+    /// thing, looking at what was just loaded, meant opening it a second time by hand.
+    ///
+    /// It refuses over unsaved work. Anything the library loads can be opened again, and a
+    /// buffer somebody was typing into cannot; if the two disagree, the typing wins and the
+    /// caller is told why.
+    pub(crate) fn editor_preload(&mut self, path: &std::path::Path) -> Result<(), String> {
+        if !self.editor.untouched() {
+            return Err(format!(
+                "{} was loaded, but the editor has unsaved changes and was left alone",
+                path.file_name()
+                    .unwrap_or(path.as_os_str())
+                    .to_string_lossy()
+            ));
+        }
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        self.editor.set_text(text, Some(path.to_path_buf()));
+        Ok(())
+    }
+
     fn editor_compile(&mut self, run: bool) {
         let typed = self.editor.origin.trim();
         let Some(origin) = trs80_agent::encode::parse_addr(typed).filter(|a| *a <= 0xFFFF) else {
@@ -733,25 +766,46 @@ fn go_to(ui: &egui::Ui, out: &egui::widgets::text_edit::TextEditOutput, from: us
     ui.scroll_to_rect(at.union(to), Some(egui::Align::Center));
 }
 
+/// Where the numbers are drawn: the gutter's column, and the viewport's rows.
+///
+/// The two rectangles come from different places and only one of them is right for each axis.
+/// `column` is what was reserved beside the text, and it is the authority on *x*. It is not the
+/// authority on *y*: it was allocated inside the scroll area with the height that was available
+/// at the time, so it is one viewport tall and anchored to the top of the document, and it
+/// scrolls away with the content. `view` — the scroll area's clip rectangle — is the part of the
+/// document actually on screen, in the same coordinates the galley reports, so it is the
+/// authority on *y*.
+///
+/// Getting this wrong is what made the numbers appear only on the first screenful and then
+/// vanish as soon as anything scrolled: every row below the first viewport was culled against a
+/// band that had scrolled off the top.
+fn gutter_band(column: egui::Rect, view: egui::Rect) -> egui::Rect {
+    egui::Rect::from_x_y_ranges(column.x_range(), view.y_range())
+}
+
 /// Line numbers, pinned to the rows the galley actually laid out.
 ///
 /// Taken from the galley rather than counted from the top, so a row that is not `FONT` points
 /// tall — anything the font substitutes into, at any scale — still gets its number beside it
 /// rather than slowly drifting away from it.
+///
+/// Only the rows on screen are drawn, which is what keeps a 2,644-line file costing a screenful:
+/// the cull is against the viewport, not the document.
 fn paint_gutter(ui: &egui::Ui, rect: egui::Rect, out: &egui::widgets::text_edit::TextEditOutput) {
-    if !ui.is_rect_visible(rect) {
+    let band = gutter_band(rect, ui.clip_rect());
+    if band.height() <= 0.0 {
         return;
     }
-    let painter = ui.painter().with_clip_rect(rect);
+    let painter = ui.painter().with_clip_rect(band);
     let dim = ui.visuals().weak_text_color();
     let font = egui::FontId::monospace(FONT);
     for (n, row) in out.galley.rows.iter().enumerate() {
         let y = out.galley_pos.y + row.min_y() + row.height() / 2.0;
-        if y < rect.top() - FONT || y > rect.bottom() + FONT {
+        if y < band.top() - FONT || y > band.bottom() + FONT {
             continue;
         }
         painter.text(
-            egui::pos2(rect.left() + 34.0, y),
+            egui::pos2(band.left() + 34.0, y),
             egui::Align2::RIGHT_CENTER,
             (n + 1).to_string(),
             font.clone(),
@@ -763,6 +817,81 @@ fn paint_gutter(ui: &egui::Ui, rect: egui::Rect, out: &egui::widgets::text_edit:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The numbers follow the viewport, not the column that was reserved for them.
+    ///
+    /// The regression this pins: the gutter's rectangle is allocated inside the scroll area, so
+    /// it is one viewport tall and anchored to the top of the *document*. Once anything scrolled,
+    /// that rectangle sat above the screen, every row was culled against it, and the line numbers
+    /// simply stopped — they were only ever visible on the first screenful.
+    #[test]
+    fn the_numbers_follow_the_viewport_and_not_the_column() {
+        // A document scrolled a long way down: the column still starts at y = 0, the viewport
+        // is showing rows around y = 4000.
+        let column = egui::Rect::from_min_size(egui::pos2(10.0, 0.0), egui::vec2(GUTTER, 480.0));
+        let view = egui::Rect::from_min_size(egui::pos2(10.0, 4000.0), egui::vec2(900.0, 480.0));
+        let band = gutter_band(column, view);
+
+        // x from the column, y from the viewport.
+        assert_eq!(band.left(), column.left(), "the column decides x");
+        assert_eq!(band.right(), column.right(), "the column decides the width");
+        assert_eq!(band.top(), view.top(), "the viewport decides y");
+        assert_eq!(
+            band.bottom(),
+            view.bottom(),
+            "the viewport decides the height"
+        );
+
+        // And the rows on screen are inside it, which is what was broken: a row at y = 4200 is
+        // visible, and against the column alone it was not.
+        assert!(
+            band.y_range().contains(4200.0),
+            "a visible row must be in the band"
+        );
+        assert!(
+            !column.y_range().contains(4200.0),
+            "the column alone would have culled it"
+        );
+    }
+
+    /// A source the library loads replaces an untouched buffer, and never typed-in work.
+    ///
+    /// The rule matters because the two are not equally recoverable: anything the library
+    /// loaded can be loaded again, and a buffer somebody was halfway through cannot.
+    #[test]
+    fn a_loaded_source_never_overwrites_unsaved_work() {
+        let mut e = Editor::default();
+        assert!(e.untouched(), "a new editor holds nothing worth keeping");
+
+        // The template, or anything opened and not edited, is replaceable.
+        e.set_text("\tORG\t7D00h\n".into(), Some(PathBuf::from("/tmp/one.asm")));
+        assert!(
+            e.untouched(),
+            "an opened file nobody has edited is replaceable"
+        );
+
+        // One keystroke is not.
+        e.dirty = true;
+        assert!(!e.untouched(), "an edited buffer is not replaceable");
+
+        // Nor is text typed into a buffer that was never a file.
+        let fresh = Editor {
+            text: "LD A,1".into(),
+            ..Editor::default()
+        };
+        assert!(
+            !fresh.untouched(),
+            "text typed with nowhere to save it is the least recoverable of all"
+        );
+    }
+
+    /// An unscrolled editor still numbers its first row.
+    #[test]
+    fn the_first_row_is_numbered_before_anything_scrolls() {
+        let column = egui::Rect::from_min_size(egui::pos2(10.0, 30.0), egui::vec2(GUTTER, 480.0));
+        let band = gutter_band(column, column);
+        assert!(band.y_range().contains(30.0 + FONT / 2.0));
+    }
 
     /// A source long enough to be worth caching: as many lines as the largest of the sample
     /// games, and shaped like real assembly.

@@ -1131,7 +1131,17 @@ impl App {
                     self.run_from = format!("{entry:04X}");
                 }
                 self.drawn = None;
-                self.say(reply.to_text().trim().to_string());
+                let mut note = reply.to_text().trim().to_string();
+                // A source that was just assembled into the machine is the source you are
+                // most likely to want to read next, so it goes into the editor too. Only a
+                // source: a `.cmd` has nothing to show and a `.bas` is tokenised, not text.
+                if kind == "asm" {
+                    if let Err(why) = self.editor_preload(path) {
+                        note.push_str(" - ");
+                        note.push_str(&why);
+                    }
+                }
+                self.say(note);
             }
             Err(e) => self.fail(e.to_string()),
         }

@@ -164,12 +164,22 @@ impl Agent {
                 ctx.machine.waiting_for_a_key(),
             )
         });
+        // Read from the published view rather than through another mailbox turn: it is the
+        // runner that records a stop, and the view is republished the moment it does.
+        let stopped = self.session.stopped();
         // What the *machine* is doing. This used to read `running_job` — whether an
         // agent run was in flight — and call everything else `idle`, so a BASIC program
         // executing flat out between two tool calls was reported as idle. That is not a
         // stale reading but a different question: `running_job` describes the caller,
         // and a caller deciding whether to wait needs to know about the machine.
-        let state = if halted {
+        // A machine held on a breakpoint used to report `running`, which was the least useful
+        // thing it could have said: it was neither running nor paused by anyone's request.
+        let state = if let Some(s) = &stopped {
+            match s.cause {
+                trs80_core::debug::Cause::Breakpoint => "breakpoint",
+                trs80_core::debug::Cause::Watchpoint(_) => "watch",
+            }
+        } else if halted {
             "halted"
         } else if paused {
             "paused"

@@ -116,6 +116,22 @@ pub enum StopReason {
     Halted,
 }
 
+impl StopReason {
+    /// The durable record this reason deserves, if any.
+    ///
+    /// `Deadline` is a slice ending, and `Condition` belongs to whoever asked for it. `Halted`
+    /// is deliberately not here either: a processor sitting in `HALT` waiting for the real-time
+    /// clock is a machine working correctly, `halted` is already published, and holding the
+    /// machine for it would change what `until:"halt"` means for every existing caller.
+    pub fn cause(&self) -> Option<crate::debug::Cause> {
+        match self {
+            StopReason::Breakpoint(_) => Some(crate::debug::Cause::Breakpoint),
+            StopReason::Watchpoint(h) => Some(crate::debug::Cause::Watchpoint(*h)),
+            StopReason::Deadline | StopReason::Condition(_) | StopReason::Halted => None,
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct RunOutcome {
     pub reason: StopReason,
@@ -388,6 +404,12 @@ impl Machine {
         self.record_trace();
         let n = self.cpu.step(&mut self.hw);
         self.hw.cycle = self.cpu.cycles;
+        // Whatever this instruction touched, it is not news: a step is a deliberate act and
+        // the caller watched it happen. Left in place, the hit would surface as a stop on the
+        // next run that happens to be watching — minutes later, pointing at an instruction
+        // that ran long ago. `run_slice` takes it in the same way, but only when the stop set
+        // asked for watchpoints, so stepping is where it would otherwise accumulate.
+        self.hw.watch_hit = None;
         self.apply_due_inputs();
         self.service_schedule();
         self.maybe_interrupt();

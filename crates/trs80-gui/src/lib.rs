@@ -1102,8 +1102,13 @@ impl App {
                 path.display()
             ));
         };
-        if self.session.view().paused {
-            return self.fail("the machine is paused — resume it first");
+        // Only a `.bas` needs the machine running: it is typed in through the keyboard, so a
+        // paused machine would swallow every keystroke. An `.asm` or a `.cmd` is written
+        // straight into memory and does not care. That distinction matters now that a
+        // breakpoint parks the machine — refusing everything would mean hitting a breakpoint
+        // silently broke the media library, with a message about something nobody did.
+        if kind == "bas" && self.session.view().paused {
+            return self.fail("a BASIC program is typed in, so the machine has to be running");
         }
         let (Some(dir), Some(file)) = (path.parent(), path.file_name()) else {
             return self.fail(format!("{}: no directory to load from", path.display()));
@@ -1258,8 +1263,12 @@ impl App {
         // One guard, here. `load_program` used to be the only path that checked, so an
         // inserted disk would report "press F5 to boot it" on a machine that was not
         // going to run at all.
-        if self.session.view().paused {
-            return self.fail("the machine is paused — resume it first");
+        // A paused machine can still be given a disk, a tape or a program that is written
+        // straight into memory; `load_program` makes the one distinction that matters, for
+        // `.bas`. This guard used to refuse everything, which after a breakpoint stop would
+        // have made the whole library unusable.
+        if start && self.session.view().paused {
+            return self.fail("the machine is paused, so it cannot be started — resume it first");
         }
         // A label from the media library rather than a path: resolve it there. The
         // library is the only thing that turns one into a path, and it checks the answer

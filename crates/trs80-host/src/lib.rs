@@ -105,6 +105,12 @@ pub struct MachineView {
     /// Emulated megahertz actually achieved, for a status readout.
     pub measured_mhz: f64,
     pub config: MachineConfig,
+    /// Why the machine is stopped, when it decided that for itself rather than being asked.
+    ///
+    /// `None` covers both "running" and "paused because somebody pressed Pause": this is the
+    /// record of a *breakpoint or watchpoint*, and it is what lets a front end tell the two
+    /// apart without interrupting the machine thread to ask.
+    pub stopped: Option<trs80_core::debug::Stopped>,
     /// Set while a long agent-driven run is in flight.
     pub running_job: bool,
     pub cassette: CassetteView,
@@ -222,6 +228,12 @@ pub struct Ctx {
     /// capture above still runs, so an agent can ask what was played either way.
     pub audio: Option<AudioBridge>,
     resume_speed: Speed,
+    /// The stop the machine decided on for itself, held until something lets it go.
+    ///
+    /// Not cleared by [`pause`](Self::pause) — the auto-pause *is* what sets it, so clearing
+    /// it there would erase the news as it arrived. The rule is: a stop is news until the
+    /// machine is let go again.
+    pub(crate) last_stop: Option<trs80_core::debug::Stopped>,
 }
 
 impl Ctx {
@@ -234,7 +246,23 @@ impl Ctx {
         self.pacer.set_speed(s, c);
         if s != Speed::Paused {
             self.resume_speed = s;
+            // Letting the machine go is what makes a stop old news. Anything that stopped it
+            // has been read by now or never will be, and leaving the record in place would
+            // have a front end still reporting a breakpoint while the program ran on.
+            self.last_stop = None;
         }
+    }
+
+    /// Change speed for the duration of one run, without changing what Resume will do.
+    ///
+    /// A turbo run overrides the speed and puts it back afterwards. Going through
+    /// [`set_speed`](Self::set_speed) for that made the override the speed to resume at — and
+    /// since putting `Speed::Paused` back does not update it, a run taken while the machine
+    /// was paused left `resume_speed` at `Unthrottled`, so the next Resume ran the machine
+    /// flat out instead of at the speed the person had chosen.
+    pub(crate) fn override_speed(&mut self, s: Speed) {
+        let c = self.machine.cycles();
+        self.pacer.set_speed(s, c);
     }
 
     pub fn pause(&mut self) {
@@ -332,6 +360,7 @@ impl Session {
             &machine,
             &Pacer::new(speed, 0),
             false,
+            None,
         )));
         // Bounded, so a runaway producer applies backpressure instead of growing the
         // queue without limit.
@@ -477,6 +506,57 @@ impl Session {
         self.post(|ctx| ctx.resume());
     }
 
+    /// Whether the machine is stopped, and why, when it decided that for itself.
+    ///
+    /// Read from the published view, so it costs nothing and never interrupts the machine.
+    pub fn stopped(&self) -> Option<trs80_core::debug::Stopped> {
+        self.view().stopped
+    }
+
+    /// Arm a breakpoint if it is not armed, disarm it if it is; posts, so it does not block.
+    pub fn toggle_break(&self, addr: u16) {
+        self.post(move |ctx| {
+            ctx.machine.breakpoints.toggle(addr);
+        });
+    }
+
+    /// Disarm every breakpoint.
+    ///
+    /// Takes them all, including any an agent set — which is why a caller that owns a set of
+    /// them should remove its own rather than reach for this.
+    pub fn clear_breaks(&self) {
+        self.post(|ctx| ctx.machine.breakpoints.clear());
+    }
+
+    /// Watch a range for reads or writes, or stop watching it.
+    pub fn watch(&self, lo: u16, hi: u16, write: bool, on: bool) {
+        self.post(move |ctx| {
+            if on {
+                if write {
+                    ctx.machine.hw.watch.watch_write(lo, hi);
+                } else {
+                    ctx.machine.hw.watch.watch_read(lo, hi);
+                }
+                // A hit recorded while nothing was listening is not news about this watch.
+                ctx.machine.hw.watch_hit = None;
+            } else {
+                ctx.machine.hw.watch.remove(lo, hi, write);
+            }
+        });
+    }
+
+    /// One instruction, and stay stopped.
+    ///
+    /// Pauses first, so the tooltip the debugger window has always shown — "run one instruction
+    /// and stop again" — is true even when the machine was running when it was pressed.
+    pub fn step(&self) {
+        self.post(|ctx| {
+            ctx.pause();
+            ctx.last_stop = None;
+            ctx.machine.step();
+        });
+    }
+
     /// Power-on reset, or the front-panel RESET button (which is an NMI, and warm
     /// starts BASIC with the program in memory intact).
     pub fn reset(&self, hard: bool) {
@@ -515,6 +595,112 @@ mod tests {
 
     fn session(speed: Speed) -> Session {
         Session::spawn(MachineConfig::base_16k(), Roms::embedded(), speed).unwrap()
+    }
+
+    /// A breakpoint the machine reaches parks it, instead of spinning a core for ever.
+    ///
+    /// This is the defect, stated as work *not* done rather than as CPU time, which a test
+    /// cannot measure portably. Before: `run_to_cycle` returned `Breakpoint` after zero cycles,
+    /// the outcome was discarded, the pacer found its deadline already behind it and never
+    /// slept, and the loop ran flat out with `paused` false and nothing saying why.
+    #[test]
+    fn a_breakpoint_reached_while_free_running_parks_the_machine() {
+        let s = session(Speed::Unthrottled);
+        // 03E3 is the ROM's keyboard driver — the boot sequence reaches it almost at once.
+        s.with(|c| {
+            c.machine.breakpoints.add(0x03E3);
+        });
+
+        let mut waited = Duration::ZERO;
+        while s.view().stopped.is_none() && waited < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(10));
+            waited += Duration::from_millis(10);
+        }
+
+        let view = s.view();
+        let stop = view
+            .stopped
+            .expect("the machine should have stopped at the breakpoint");
+        assert_eq!(stop.at, 0x03E3, "it stopped somewhere else");
+        assert!(
+            matches!(stop.cause, trs80_core::debug::Cause::Breakpoint),
+            "the cause should be the breakpoint, not {:?}",
+            stop.cause
+        );
+        assert!(
+            view.paused,
+            "a machine held at a breakpoint is paused, and must say so"
+        );
+        assert_eq!(
+            view.pc, 0x03E3,
+            "stopped before the instruction, not after it"
+        );
+
+        // And it is genuinely at rest: no cycles go by while it is held. That is the half of
+        // the bug a reader cannot see — it used to hold *by running as fast as it could*.
+        let before = s.view().cycles;
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(
+            before,
+            s.view().cycles,
+            "a parked machine must not be executing"
+        );
+    }
+
+    /// Letting a held machine go makes progress, rather than stopping on the same address.
+    ///
+    /// The reason this needs a test at all: a breakpoint is tested *before* the instruction at
+    /// the program counter, and nothing suppresses the one already under it — so a plain resume
+    /// returned `Breakpoint` again after zero cycles. Every Resume button in the project would
+    /// have appeared to do nothing.
+    #[test]
+    fn letting_a_held_machine_go_gets_past_the_breakpoint() {
+        let s = session(Speed::Unthrottled);
+        s.with(|c| {
+            c.machine.breakpoints.add(0x03E3);
+        });
+        let mut waited = Duration::ZERO;
+        while s.view().stopped.is_none() && waited < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(10));
+            waited += Duration::from_millis(10);
+        }
+        assert!(s.view().stopped.is_some(), "never reached the breakpoint");
+        let held_at = s.view().cycles;
+
+        s.resume();
+        std::thread::sleep(Duration::from_millis(100));
+
+        assert!(
+            s.view().cycles > held_at,
+            "resuming from a breakpoint must execute something"
+        );
+        // Still armed: continuing past a breakpoint does not disarm it, so a loop stops again.
+        assert!(
+            s.with(|c| c.machine.breakpoints.contains(0x03E3)),
+            "continuing must not disarm the breakpoint"
+        );
+    }
+
+    /// A turbo run taken while the machine is paused does not change what Resume does.
+    ///
+    /// The trap: the turbo override used to go through `set_speed`, which remembers the speed
+    /// to resume at. Putting `Speed::Paused` back afterwards does not update that memory, so the
+    /// override stuck and the next Resume ran the machine flat out instead of at 1.77 MHz.
+    #[test]
+    fn a_turbo_run_leaves_the_speed_a_resume_will_choose_alone() {
+        let s = session(Speed::AUTHENTIC);
+        s.pause();
+        std::thread::sleep(Duration::from_millis(20));
+
+        let _ = s.run(RunRequest::for_cycles(10_000).paced());
+        s.resume();
+        std::thread::sleep(Duration::from_millis(20));
+
+        assert_eq!(
+            s.view().speed,
+            Speed::AUTHENTIC,
+            "Resume should restore the speed that was chosen, not a run's override"
+        );
     }
 
     #[test]

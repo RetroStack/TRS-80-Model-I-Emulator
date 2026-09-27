@@ -56,6 +56,7 @@ pub(crate) fn run(
         } else {
             speed
         },
+        last_stop: None,
     };
     // Before the first slice, not merely before the first message: anything that has
     // to be true at power-on cannot be posted through the mailbox.
@@ -63,6 +64,28 @@ pub(crate) fn run(
         job(&mut ctx);
     }
     let mut pending: Option<PendingRun> = None;
+    // The address the machine is being held at, if it stopped on a breakpoint there.
+    //
+    // This is the whole of "continue means step off the breakpoint first", and it lives here
+    // rather than in a front end because a breakpoint is tested *before* the instruction at the
+    // program counter and nothing suppresses the one already under it. A bare resume would
+    // return `Breakpoint` after zero cycles, for ever — so every Resume button, the play button
+    // on both phones, an agent's run request and a freshly loaded program that starts on a
+    // breakpoint would each appear to do nothing. One check here fixes all of them, and no
+    // front end has to know.
+    let mut hold_at: Option<u16> = None;
+    // Built once: a `StopSet` owns a `Vec`, and this is per slice.
+    //
+    // The empty one is the ordinary case. The other exists because `run_slice` only takes a
+    // watch hit when the stop set asked for watchpoints — and the free-running path passed an
+    // empty set, so every watchpoint anyone set was ignored unless an agent run happened to be
+    // in flight. Inferred from the armed ranges, the way the agent's own run infers it, rather
+    // than made a setting nobody would find.
+    //
+    // Deliberately not `Stop::Halted`: a processor sitting in `HALT` waiting for the real-time
+    // clock is a machine working correctly, and `halted` is already published.
+    let nothing = StopSet::new();
+    let watching = StopSet::new().with(trs80_core::Stop::Watchpoint);
 
     loop {
         // 1. Drain the mailbox without blocking.
@@ -100,12 +123,33 @@ pub(crate) fn run(
         // `run_slice`, not `run_until`: the run began when the request arrived, and
         // this is one slice of it. `run_until` would re-date it to now, which makes
         // every "quiet for this long" condition measure against a single slice.
+        // Step off a breakpoint the machine is being held on, before anything else can look
+        // at it. Reached on every path that lets the machine go — a Resume button, an agent's
+        // run request, a program loaded to start at an address that has a breakpoint on it —
+        // because they all end up here.
+        if let Some(at) = hold_at.take() {
+            if ctx.machine.cpu.pc == at && ctx.machine.breakpoints.contains(at) {
+                // `step` ignores breakpoints, which is exactly what makes it the right first
+                // move. One instruction, then the slice below runs normally and will stop again
+                // at the next breakpoint it reaches — including this one, next time round.
+                ctx.machine.step();
+            }
+        }
+
         let outcome = match pending.as_ref() {
             Some(p) => {
                 let (stops, from, polls) = (&p.stops, p.started_at, p.polls_at_start);
                 ctx.machine.run_slice(stops, target, from, polls)
             }
-            None => ctx.machine.run_to_cycle(target),
+            None => {
+                let stops = if ctx.machine.hw.watch.is_empty() {
+                    &nothing
+                } else {
+                    &watching
+                };
+                let polls = ctx.machine.hw.keyboard_polls;
+                ctx.machine.run_slice(stops, target, now, polls)
+            }
         };
 
         // 4. Finish the pending run if it is done.
@@ -121,7 +165,7 @@ pub(crate) fn run(
                     job(&mut ctx);
                 }
                 if let Some(s) = p.restore_speed {
-                    ctx.set_speed(s);
+                    ctx.override_speed(s);
                 }
                 let _ = p.reply.send(RunOutcome {
                     reason: outcome.reason.clone(),
@@ -129,6 +173,29 @@ pub(crate) fn run(
                     cycles: ctx.machine.cycles(),
                 });
             }
+        }
+
+        // 4b. A stop the machine decided on for itself is recorded, and the machine parked.
+        //
+        // Without this the loop spun a core flat out: a breakpoint is tested before the
+        // instruction at the program counter, so the machine did not advance, nothing cleared
+        // the condition, the next slice returned the same stop after zero cycles, and the pacer
+        // — seeing an unchanged cycle count with a deadline already behind it — never slept.
+        // `paused` stayed false, the measured speed collapsed, and no front end was told why.
+        //
+        // After the pending run's reply and its speed restore, not before: restoring a run's
+        // speed would otherwise undo the pause taken here.
+        if let Some(cause) = outcome.reason.cause() {
+            let at = ctx.machine.cpu.pc;
+            ctx.last_stop = Some(trs80_core::debug::Stopped {
+                cause,
+                at,
+                cycle: ctx.machine.cycles(),
+            });
+            if matches!(cause, trs80_core::debug::Cause::Breakpoint) {
+                hold_at = Some(at);
+            }
+            ctx.pause();
         }
 
         // 5. Publish, collect side-channel output, then pace.
@@ -182,7 +249,7 @@ fn start_run(
             job(ctx);
         }
         if let Some(s) = old.restore_speed {
-            ctx.set_speed(s);
+            ctx.override_speed(s);
         }
         let _ = old.reply.send(RunOutcome {
             reason: StopReason::Deadline,
@@ -202,7 +269,9 @@ fn start_run(
     let restore_speed = match req.pace {
         Pace::Turbo if ctx.pacer.speed() != Speed::Unthrottled => {
             let old = ctx.pacer.speed();
-            ctx.set_speed(Speed::Unthrottled);
+            // `override_speed`, not `set_speed`: this is a speed for the duration of one run
+            // and must not become the speed a later Resume chooses. See its doc comment.
+            ctx.override_speed(Speed::Unthrottled);
             Some(old)
         }
         _ => {
@@ -228,7 +297,7 @@ fn start_run(
 }
 
 fn publish(ctx: &Ctx, view: &ArcSwap<MachineView>, running_job: bool) {
-    let mut v = build_view(&ctx.machine, &ctx.pacer, running_job);
+    let mut v = build_view(&ctx.machine, &ctx.pacer, running_job, ctx.last_stop);
     v.cassette = cassette_view(ctx);
     v.disk = disk_view(ctx);
     view.store(Arc::new(v));
@@ -292,7 +361,12 @@ pub fn disk_view(ctx: &Ctx) -> DiskView {
     }
 }
 
-pub(crate) fn build_view(m: &Machine, pacer: &Pacer, running_job: bool) -> MachineView {
+pub(crate) fn build_view(
+    m: &Machine,
+    pacer: &Pacer,
+    running_job: bool,
+    stopped: Option<trs80_core::debug::Stopped>,
+) -> MachineView {
     MachineView {
         cycles: m.cycles(),
         millis: m.millis(),
@@ -308,6 +382,7 @@ pub(crate) fn build_view(m: &Machine, pacer: &Pacer, running_job: bool) -> Machi
         paused: pacer.is_paused(),
         measured_mhz: pacer.measured_mhz(),
         config: m.config().clone(),
+        stopped,
         running_job,
         cassette: CassetteView::default(),
         disk: DiskView::default(),
@@ -336,7 +411,7 @@ mod tests {
         m.reset();
         let pacer = Pacer::new(Speed::Unthrottled, 0);
         assert_eq!(
-            build_view(&m, &pacer, false).activity.cassette,
+            build_view(&m, &pacer, false, None).activity.cassette,
             None,
             "a machine that has run nothing reported traffic"
         );
@@ -354,7 +429,7 @@ mod tests {
         let at_out = m.cycles();
         m.step(); // OUT (FF),A
 
-        let v = build_view(&m, &pacer, false);
+        let v = build_view(&m, &pacer, false, None);
         assert_eq!(
             v.activity.cassette,
             Some(at_out),

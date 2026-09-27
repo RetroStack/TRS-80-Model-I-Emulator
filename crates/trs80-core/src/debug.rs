@@ -68,6 +68,45 @@ impl Breakpoints {
         self.count = 0;
     }
 
+    /// Arm it if it is not, disarm it if it is; answers whether it is armed now.
+    ///
+    /// The gutter's only verb. Three front ends would otherwise each decide whether a click
+    /// adds or removes, and one of them would get it wrong.
+    pub fn toggle(&mut self, addr: u16) -> bool {
+        if self.contains(addr) {
+            self.remove(addr);
+            false
+        } else {
+            self.add(addr);
+            true
+        }
+    }
+
+    pub fn count(&self) -> usize {
+        self.count
+    }
+
+    /// Every armed address, ascending.
+    ///
+    /// Skips whole empty words, so a machine with two breakpoints costs 1,024 word tests
+    /// rather than 65,536 bit tests. That matters because a UI asks once a frame: [`list`]
+    /// walked every address in the space, which is fine once and not sixty times a second.
+    ///
+    /// [`list`]: Self::list
+    pub fn iter(&self) -> impl Iterator<Item = u16> + '_ {
+        self.bits.iter().enumerate().flat_map(|(w, &word)| {
+            let mut rest = word;
+            core::iter::from_fn(move || {
+                if rest == 0 {
+                    return None;
+                }
+                let bit = rest.trailing_zeros();
+                rest &= rest - 1;
+                Some((w * 64 + bit as usize) as u16)
+            })
+        })
+    }
+
     pub fn list(&self) -> Vec<u16> {
         (0..=u16::MAX).filter(|&a| self.contains(a)).collect()
     }
@@ -208,6 +247,49 @@ mod tests {
     }
 }
 
+/// Why the machine came to rest, and where.
+///
+/// Distinct from [`StopReason`](crate::StopReason), which is one run's answer to its own
+/// caller and is gone the moment that caller has read it. This is the durable record a front
+/// end reads at its leisure: the machine is *held* here until something lets it go.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Stopped {
+    pub cause: Cause,
+    /// For a breakpoint, the instruction that has **not** run — breakpoints are tested before
+    /// the instruction at the program counter. For a watchpoint, the instruction *after* the
+    /// access, because a watch is tested after the access has happened. The difference is
+    /// visible to anyone highlighting a line, so it is stated here rather than discovered.
+    pub at: u16,
+    pub cycle: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Cause {
+    Breakpoint,
+    Watchpoint(WatchHit),
+}
+
+impl Stopped {
+    /// One sentence, in ASCII, written once for three front ends and the agent's header.
+    ///
+    /// ASCII because a desktop window draws it, and a string produced in this crate is not
+    /// covered by the font gate that checks the window's own literals.
+    pub fn note(&self) -> alloc::string::String {
+        use alloc::format;
+        match self.cause {
+            Cause::Breakpoint => format!("stopped at breakpoint {:04X}", self.at),
+            Cause::Watchpoint(h) if h.write => format!(
+                "wrote {:02X} to {:04X} - stopped at {:04X}, the instruction after it",
+                h.value, h.addr, self.at
+            ),
+            Cause::Watchpoint(h) => format!(
+                "read {:02X} from {:04X} - stopped at {:04X}, the instruction after it",
+                h.value, h.addr, self.at
+            ),
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct WatchHit {
     pub addr: u16,
@@ -255,6 +337,44 @@ impl Watchpoints {
         let r = self.reads.iter().map(|&(lo, hi)| (lo, hi, false));
         let w = self.writes.iter().map(|&(lo, hi)| (lo, hi, true));
         r.chain(w).collect()
+    }
+
+    /// Stop watching one range, exactly as it was given. Answers whether it was there.
+    ///
+    /// Without this the only way back from a watch was [`clear`](Self::clear), which takes
+    /// every range including ones something else set — so a UI listing them had no way to
+    /// take one back, and would have had to keep a shadow list that any other caller could
+    /// silently invalidate.
+    pub fn remove(&mut self, lo: u16, hi: u16, write: bool) -> bool {
+        let ranges = if write {
+            &mut self.writes
+        } else {
+            &mut self.reads
+        };
+        let before = ranges.len();
+        ranges.retain(|&r| r != (lo, hi));
+        let went = ranges.len() != before;
+        self.rearm();
+        went
+    }
+
+    /// Watch it if it is not watched, stop if it is; answers whether it is watched now.
+    pub fn toggle(&mut self, lo: u16, hi: u16, write: bool) -> bool {
+        if self.remove(lo, hi, write) {
+            false
+        } else {
+            if write {
+                self.watch_write(lo, hi);
+            } else {
+                self.watch_read(lo, hi);
+            }
+            true
+        }
+    }
+
+    /// How many ranges are watched, reads and writes together.
+    pub fn len(&self) -> usize {
+        self.reads.len() + self.writes.len()
     }
 
     fn rearm(&mut self) {

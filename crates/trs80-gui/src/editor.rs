@@ -31,12 +31,14 @@
 //! job from a per-line span cache, which makes one keystroke re-run `hl::spans` on one line.
 //! `one_keystroke_relexes_one_line` holds that to a count rather than to a stopwatch.
 
+use crate::icons::Icon;
 use crate::{App, WARN};
 use egui::text::LayoutJob;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use trs80_asm::hl::{self, Kind};
+use trs80_host::MachineView;
 
 /// The editor's own state.
 pub(crate) struct Editor {
@@ -79,6 +81,13 @@ pub(crate) struct Editor {
     pub(crate) edited_since_build: bool,
     /// Whether that build's bytes reached the machine.
     pub(crate) loaded: bool,
+    /// A line to scroll to once, without taking the caret or the keyboard.
+    show: Option<u32>,
+    /// The cycle of the last stop already scrolled to.
+    ///
+    /// Without it, a stopped machine would be scrolled back to every frame and there would be no
+    /// way to look anywhere else while it is stopped.
+    seen_stop: Option<u64>,
 }
 
 /// A place in the text, as a problem describes it.
@@ -115,6 +124,8 @@ impl Default for Editor {
             map: trs80_agent::asm::LineMap::default(),
             edited_since_build: false,
             loaded: false,
+            show: None,
+            seen_stop: None,
         }
     }
 }
@@ -337,7 +348,7 @@ fn colour(ui: &egui::Ui, kind: Kind) -> egui::Color32 {
 }
 
 impl App {
-    pub(crate) fn editor_window(&mut self, ctx: &egui::Context) {
+    pub(crate) fn editor_window(&mut self, ctx: &egui::Context, view: &MachineView) {
         if !self.show_editor {
             return;
         }
@@ -358,8 +369,9 @@ impl App {
                     .default_width(700.0)
                     .show(ctx, |ui| {
                         self.editor_bar(ui);
+                        self.editor_debug_bar(ui, view);
                         ui.separator();
-                        toggled = self.editor_ui(ui);
+                        toggled = self.editor_ui(ui, view);
                         ui.separator();
                         self.editor_report(ui);
                     });
@@ -368,13 +380,19 @@ impl App {
                 egui::TopBottomPanel::top("editor-bar")
                     .frame(crate::toolbar::bar_frame(&ctx.style()))
                     .show(ctx, |ui| self.editor_bar(ui));
+                // A second strip under the first rather than more buttons on it: writing and
+                // debugging are different jobs, and the second row is only useful once something
+                // has been built.
+                egui::TopBottomPanel::top("editor-debug")
+                    .frame(crate::toolbar::bar_frame(&ctx.style()))
+                    .show(ctx, |ui| self.editor_debug_bar(ui, view));
                 // Resizable, because the balance between source and report is a matter of
                 // what you are doing: writing wants the text, fixing wants the list.
                 egui::TopBottomPanel::bottom("editor-report")
                     .resizable(true)
                     .default_height(190.0)
                     .show(ctx, |ui| self.editor_report(ui));
-                egui::CentralPanel::default().show(ctx, |ui| toggled = self.editor_ui(ui));
+                egui::CentralPanel::default().show(ctx, |ui| toggled = self.editor_ui(ui, view));
                 if ctx.input(|i| i.viewport().close_requested()) {
                     self.show_editor = false;
                 }
@@ -671,6 +689,88 @@ impl App {
         }
     }
 
+    /// Run, step, and what the processor is doing — beside the source it is doing it to.
+    ///
+    /// The controls and the readout are the debugger window's, rendered here as well, so that the
+    /// two cannot come to disagree about what Step means or how a register is spelled.
+    fn editor_debug_bar(&mut self, ui: &mut egui::Ui, view: &MachineView) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = crate::toolbar::ITEM_GAP;
+            let mut pressed = None;
+            for (icon, caption, tip) in [
+                (
+                    Icon::Play,
+                    "Continue",
+                    "let it run on - past the breakpoint it is standing on, if it is",
+                ),
+                (
+                    Icon::Pause,
+                    "Pause",
+                    "stop it where it is, leaving everything in place",
+                ),
+                (
+                    Icon::Step,
+                    "Step",
+                    "run one instruction and stop again, whether or not it is already stopped",
+                ),
+                (
+                    Icon::AtPc,
+                    "Show PC",
+                    "scroll to the line the machine is about to execute",
+                ),
+            ] {
+                let hit = crate::toolbar::icon_button(
+                    ui,
+                    icon,
+                    caption,
+                    crate::toolbar::State::default(),
+                );
+                crate::tip(ui, &hit, tip);
+                if hit.clicked() {
+                    pressed = Some(caption);
+                }
+            }
+            // After the loop: `ui` is borrowed inside it and the session cannot be touched there.
+            match pressed {
+                Some("Continue") => self.session.resume(),
+                Some("Pause") => self.session.pause(),
+                Some("Step") => self.session.step(),
+                Some("Show PC") => {
+                    if let Some(line) = self.editor.map.line_at(view.pc) {
+                        self.editor.show = Some(line);
+                    }
+                }
+                _ => {}
+            }
+
+            ui.separator();
+            // Why it stopped, or where it is. One line either way, so the strip does not change
+            // height as the machine starts and stops.
+            match &view.stopped {
+                Some(stop) => {
+                    let at = self
+                        .editor
+                        .map
+                        .line_at(stop.at)
+                        .map(|l| format!(" (line {l})"))
+                        .unwrap_or_default();
+                    ui.colored_label(WARN, format!("{}{at}", stop.note()));
+                }
+                None if view.paused => {
+                    ui.small(format!("paused at {:04X}", view.pc));
+                }
+                None => {
+                    ui.small(format!("running - PC {:04X}", view.pc));
+                }
+            }
+        });
+        // The registers, from the published view, so this costs no round trip to the machine.
+        ui.horizontal_wrapped(|ui| {
+            ui.style_mut().override_font_id = Some(egui::FontId::monospace(FONT - 2.0));
+            ui.label(view.regs.text().replace('\n', "   "));
+        });
+    }
+
     /// Where the bytes go, and what is wrong.
     fn editor_report(&mut self, ui: &mut egui::Ui) {
         // What the gutter's marks are worth, said in words rather than left to be inferred from
@@ -783,7 +883,7 @@ impl App {
     /// Answered rather than acted on, because arming a breakpoint touches the session and the
     /// closure above holds `self.editor` borrowed — the same reason `lamp_row` and the debugger's
     /// toolbar defer their actions past the end of their closures.
-    fn editor_ui(&mut self, ui: &mut egui::Ui) -> Option<u32> {
+    fn editor_ui(&mut self, ui: &mut egui::Ui, view: &MachineView) -> Option<u32> {
         egui::ScrollArea::both()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -803,8 +903,30 @@ impl App {
                     loaded,
                     breaks,
                     map,
+                    show,
+                    seen_stop,
                     ..
                 } = &mut self.editor;
+
+                // Worked out here, before `text` is borrowed by the `TextEdit`.
+                //
+                // Only when the map is live: with a stale map the line numbers no longer describe
+                // this buffer, and a confident band on the wrong line is worse than none.
+                let live = trs80_agent::asm::map_state(map, *edited, *loaded)
+                    == trs80_agent::asm::MapState::Live;
+                let here = if live { map.line_at(view.pc) } else { None };
+                // A stop is scrolled to once, keyed on the cycle it happened at, so that a stopped
+                // machine does not drag the view back every frame.
+                if let Some(stop) = &view.stopped {
+                    if *seen_stop != Some(stop.cycle) {
+                        *seen_stop = Some(stop.cycle);
+                        if let Some(line) = here {
+                            *show = Some(line);
+                        }
+                    }
+                } else {
+                    *seen_stop = None;
+                }
                 // Resolved before `text` is borrowed by `TextEdit`.
                 let jump = jump.take().and_then(|spot| locate_in(text, spot));
 
@@ -823,6 +945,17 @@ impl App {
                     // clickable without putting a widget there.
                     let (gutter_id, gutter) =
                         ui.allocate_space(egui::vec2(GUTTER, ui.available_height().max(FONT)));
+
+                    // A place in the paint list, reserved *before* the text is drawn and filled
+                    // in after. `ui.painter()` appends, so a band added afterwards would cover the
+                    // glyphs; and the band cannot be worked out until the galley exists, because
+                    // only the galley knows where a row ended up. Hence the two halves.
+                    //
+                    // Deliberately not a `LayoutSection` in the job: the galley is cached on
+                    // (content, wrap width, theme), so a highlight encoded in the layout would
+                    // freeze at whichever line was current when the galley was built, and moving
+                    // the program counter would not move it.
+                    let band_slot = ui.painter().add(egui::Shape::Noop);
 
                     let out = egui::TextEdit::multiline(text)
                         .font(egui::TextStyle::Monospace)
@@ -852,8 +985,33 @@ impl App {
                         pointer: hit.interact_pointer_pos().filter(|_| hit.clicked()),
                     };
                     let toggled = paint_gutter(ui, gutter, &out, &marks);
+
+                    // The line the machine is about to execute, if this source is what is there.
+                    if let Some(line) = here {
+                        if let Some(row) = out.galley.rows.get(line as usize - 1) {
+                            let y = out.galley_pos.y + row.min_y();
+                            let band = egui::Rect::from_min_size(
+                                egui::pos2(out.galley_pos.x, y),
+                                egui::vec2(ui.clip_rect().width(), row.height()),
+                            );
+                            ui.painter().set(
+                                band_slot,
+                                egui::Shape::rect_filled(band, 2.0, WARN.gamma_multiply(0.18)),
+                            );
+                        }
+                    }
+
                     if let Some((from, len)) = jump {
                         go_to(ui, &out, from, len);
+                    }
+                    // A stop scrolls once, and never takes the keyboard. `go_to` is for a click on
+                    // a problem, where the caret should follow because you are about to type; a
+                    // breakpoint hit is something that happened while you were watching the
+                    // machine, and taking focus here would silence the machine at the very moment
+                    // it stopped — `handle_input` stands aside whenever anything in this crate
+                    // holds focus, and one `Context` serves both windows.
+                    if let Some(line) = show.take() {
+                        show_line(ui, &out, line);
                     }
                     if std::mem::take(release) {
                         // The machine is deaf while anything here holds the focus, and one
@@ -937,6 +1095,23 @@ fn go_to(ui: &egui::Ui, out: &egui::widgets::text_edit::TextEditOutput, from: us
         .pos_from_cursor(b)
         .translate(out.galley_pos.to_vec2());
     ui.scroll_to_rect(at.union(to), Some(egui::Align::Center));
+}
+
+/// Scroll a line into view without taking the keyboard or moving the caret.
+///
+/// [`go_to`] is the other half of this pair and does both, which is right for a click on a problem:
+/// the caret should follow, because you are about to type there. A stop at a breakpoint is not a
+/// click — it happens while you are watching the machine — and stealing focus would make the machine
+/// deaf at exactly the moment it stopped.
+fn show_line(ui: &egui::Ui, out: &egui::widgets::text_edit::TextEditOutput, line: u32) {
+    let Some(row) = out.galley.rows.get(line as usize - 1) else {
+        return;
+    };
+    let at = egui::Rect::from_min_size(
+        egui::pos2(out.galley_pos.x, out.galley_pos.y + row.min_y()),
+        egui::vec2(8.0, row.height()),
+    );
+    ui.scroll_to_rect(at, Some(egui::Align::Center));
 }
 
 /// Where the numbers are drawn: the gutter's column, and the viewport's rows.
@@ -1099,6 +1274,71 @@ mod tests {
         assert!(
             !column.y_range().contains(4200.0),
             "the column alone would have culled it"
+        );
+    }
+
+    /// Moving the program counter costs no re-layout.
+    ///
+    /// The constraint this pins: the galley is cached on (content, wrap width, theme), so a current
+    /// line encoded as a `LayoutSection` in the job would either freeze at whichever line was
+    /// current when the galley was built, or — if the key were widened to include it — re-lay the
+    /// whole document on every single step. Painting a shape instead costs nothing, and this test is
+    /// what stops somebody "simplifying" it back into the layout.
+    #[test]
+    fn the_current_line_costs_no_relayout() {
+        let mut h = Highlighter::default();
+        let src = long_source();
+
+        // Both layouts inside one closure, because the harness holds the borrow for its lifetime.
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(700.0, 400.0))
+            .build_ui(|ui| {
+                let first = h.layout(ui, &src, f32::INFINITY);
+                let after_first = h.misses;
+                assert!(after_first > 0, "the first layout does the work");
+
+                // Again, as a step would: the same text, width and theme, with the machine
+                // somewhere else entirely.
+                let again = h.layout(ui, &src, f32::INFINITY);
+                assert!(
+                    Arc::ptr_eq(&first, &again),
+                    "the very same galley, not an equal one"
+                );
+                assert_eq!(
+                    h.misses, after_first,
+                    "a repaint with the machine somewhere else must not re-classify anything"
+                );
+            });
+        harness.run();
+    }
+
+    /// A stop scrolls to its line without taking the keyboard.
+    ///
+    /// If it took focus, `handle_input` would stand aside and the machine would go deaf — at the
+    /// exact moment somebody wants to look at why it stopped and then let it go again.
+    #[test]
+    fn a_stop_does_not_take_the_keyboard() {
+        let mut app = app();
+        app.editor.set_text(
+            "\tORG\t7D00h\n\tLD\tA,5\n\tINC\tA\n\tEND\t7D00h\n".to_owned(),
+            None,
+        );
+        app.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
+        app.editor_toggle_break(3);
+        app.show_editor = true;
+
+        // Draw the editor with the machine stopped on line 3.
+        let view = (*app.session.view()).clone();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(760.0, 620.0))
+            .build_ui(|ui| {
+                let _ = app.editor_ui(ui, &view);
+            });
+        harness.run();
+
+        assert!(
+            !harness.ctx.wants_keyboard_input(),
+            "scrolling to a stopped line must not put the caret in the buffer"
         );
     }
 

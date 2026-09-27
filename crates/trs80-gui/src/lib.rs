@@ -2406,7 +2406,7 @@ impl eframe::App for App {
         if self.show_media {
             self.media_window(ctx);
         }
-        self.editor_window(ctx);
+        self.editor_window(ctx, &view);
         self.setup_window(ctx, &view);
 
         // After every panel has drawn, so the work is not done with a `Ui` borrowed and

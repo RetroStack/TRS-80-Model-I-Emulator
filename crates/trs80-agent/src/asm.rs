@@ -107,6 +107,128 @@ pub struct LineAddr {
     pub len: u16,
 }
 
+/// The line-to-address map, with the two rules a source-level debugger needs.
+///
+/// [`Report::line_addr`] is the raw material and is not enough on its own. It is ascending by
+/// *line* and has an entry only for lines that emitted bytes — so a click on a comment, a bare
+/// label, an `ORG`, an `EQU` or an `END` finds nothing, and a lookup by address cannot binary
+/// search it at all, because two `ORG`s make it non-monotonic in `pc`.
+///
+/// Both rules live here so that three front ends share them rather than each inventing one.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub struct LineMap {
+    /// Ascending by line, as the assembler reports it.
+    rows: Vec<LineAddr>,
+    /// The same rows ordered by address: `(pc, end, line)`, `end` exclusive.
+    ///
+    /// A second ordering rather than a search over the first, for the reason above. On an
+    /// overlap — a source that `ORG`s backwards over itself, which the assembler warns about
+    /// rather than refusing — the **later** line wins, because that is the one whose bytes are
+    /// actually in memory.
+    by_pc: Vec<(u16, u16, u32)>,
+}
+
+impl LineMap {
+    pub fn of(report: &Report) -> LineMap {
+        let rows = report.line_addr.clone();
+        let mut by_pc: Vec<(u16, u16, u32)> = rows
+            .iter()
+            // `len` is documented as never zero, and is a `u16` holding a count that `DS` can
+            // make 65,536 — which truncates to 0. Such a row covers no address it can name, so
+            // it is dropped from the address lookup rather than silently claiming one byte.
+            .filter(|r| r.len > 0)
+            .map(|r| (r.pc, r.pc.saturating_add(r.len), r.line))
+            .collect();
+        // Sorted by address, then by line, so that the last writer of an overlapping address is
+        // the last match found.
+        by_pc.sort_by_key(|&(pc, _, line)| (pc, line));
+        LineMap { rows, by_pc }
+    }
+
+    /// Where a breakpoint asked for on `line` belongs: that line, or the first line after it
+    /// that emitted anything. Answers the line it landed on as well as the address.
+    ///
+    /// This is the rule the whole type exists for. Half the lines in a source emit nothing, and
+    /// a click on one of them has to do something better than nothing.
+    pub fn addr_of_line(&self, line: u32) -> Option<(u32, u16)> {
+        self.rows
+            .iter()
+            .find(|r| r.line >= line)
+            .map(|r| (r.line, r.pc))
+    }
+
+    /// Which line an address is inside — the line whose bytes cover it.
+    ///
+    /// By range rather than by equality: one line can own thousands of addresses, because `DS`
+    /// emits real fill bytes.
+    pub fn line_at(&self, addr: u16) -> Option<u32> {
+        self.by_pc
+            .iter()
+            .rfind(|&&(pc, end, _)| addr >= pc && addr < end)
+            .map(|&(_, _, line)| line)
+    }
+
+    /// Every line that can hold a breakpoint, with its address, for a gutter to mark.
+    pub fn emitting(&self) -> impl Iterator<Item = (u32, u16)> + '_ {
+        self.rows.iter().map(|r| (r.line, r.pc))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+}
+
+/// What a map is worth at this moment.
+///
+/// The verdict, not the detection: each front end observes "has the buffer changed since the
+/// build" in the one place it can, and they all agree here about what that means.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum MapState {
+    /// The build matches the buffer, and its bytes are in the machine.
+    Live,
+    /// The build matches the buffer, but was never loaded — so the addresses hold whatever was
+    /// there before. This is the normal state of a breakpoint set while fixing errors, because
+    /// Compile deliberately writes nothing.
+    NotLoaded,
+    /// The buffer has been edited since the build, so line numbers no longer line up.
+    SourceChanged,
+    /// There is no map: nothing has been built, or the build failed. An `INCLUDE` lands here —
+    /// the editors cannot resolve one, so the build fails and there is nothing to map.
+    None,
+}
+
+/// What a `MapState` should be shown as. Empty when there is nothing to say.
+///
+/// One wording for three front ends, and ASCII, because a desktop window draws it.
+pub fn map_note(state: MapState) -> &'static str {
+    match state {
+        MapState::Live => "",
+        MapState::NotLoaded => "compiled but not loaded - these addresses hold something else",
+        MapState::SourceChanged => "edited since compiling - the line numbers no longer match",
+        MapState::None => "no addresses: compile it first (a source with INCLUDE cannot be mapped)",
+    }
+}
+
+/// The verdict from the two things a front end can see.
+///
+/// `edited` is "the buffer has changed since this build", which is not the same as the desktop's
+/// existing `dirty` — that one means "differs from the file on disk".
+pub fn map_state(map: &LineMap, edited: bool, loaded: bool) -> MapState {
+    if map.is_empty() {
+        MapState::None
+    } else if edited {
+        MapState::SourceChanged
+    } else if !loaded {
+        MapState::NotLoaded
+    } else {
+        MapState::Live
+    }
+}
+
 /// Everything an editor needs to show after pressing Compile.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Report {
@@ -412,6 +534,155 @@ mod tests {
 
     fn built(src: &str, origin: u16, ram_top: u16) -> Built {
         build(src, origin, ram_top, None)
+    }
+
+    fn map_of(src: &str) -> LineMap {
+        let b = built(src, 0x7D00, K16);
+        assert!(
+            b.report.ok,
+            "the fixture must assemble: {:?}",
+            b.report.problems
+        );
+        LineMap::of(&b.report)
+    }
+
+    /// A breakpoint asked for on a line that emits nothing slides to the next line that does.
+    ///
+    /// The rule the whole type exists for. Half the lines in a real source — comments, bare
+    /// labels, `ORG`, `EQU`, `END` — have no address at all, and a click on one has to land
+    /// somewhere better than nowhere.
+    #[test]
+    fn a_line_that_emits_nothing_lands_on_the_next_one_that_does() {
+        // 1 ORG, 2 comment, 3 EQU, 4 label alone, 5 LD, 6 blank, 7 INC, 8 END
+        let map = map_of(
+            "\tORG\t7D00h\n\
+             ; nothing here\n\
+             FIVE\tEQU\t5\n\
+             START:\n\
+             \tLD\tA,FIVE\n\
+             \n\
+             \tINC\tA\n\
+             \tEND\n",
+        );
+
+        // The two lines that emit are 5 and 7.
+        assert_eq!(map.addr_of_line(5), Some((5, 0x7D00)), "the LD itself");
+        assert_eq!(map.addr_of_line(7), Some((7, 0x7D02)), "the INC itself");
+
+        // Everything above the LD slides down to it, and says so by naming line 5.
+        for line in 1..=4 {
+            assert_eq!(
+                map.addr_of_line(line),
+                Some((5, 0x7D00)),
+                "line {line} should slide to the first line that emits"
+            );
+        }
+        // And line 6, the blank, slides to the INC.
+        assert_eq!(map.addr_of_line(6), Some((7, 0x7D02)));
+        // Past the last emitting line there is nowhere to go, and it says so rather than
+        // guessing at the end of the program.
+        assert_eq!(
+            map.addr_of_line(8),
+            None,
+            "END emits nothing and has nothing after it"
+        );
+        assert_eq!(map.addr_of_line(99), None);
+    }
+
+    /// An address inside a multi-byte line belongs to that line.
+    #[test]
+    fn an_address_inside_an_instruction_belongs_to_its_line() {
+        // `LD HL,nn` is three bytes, so 7D01 and 7D02 are both inside line 2.
+        let map = map_of("\tORG\t7D00h\n\tLD\tHL,1234h\n\tINC\tA\n");
+        assert_eq!(map.line_at(0x7D00), Some(2));
+        assert_eq!(
+            map.line_at(0x7D01),
+            Some(2),
+            "the middle of the instruction"
+        );
+        assert_eq!(map.line_at(0x7D02), Some(2), "and its last byte");
+        assert_eq!(map.line_at(0x7D03), Some(3), "the next line starts here");
+        assert_eq!(map.line_at(0x4000), None, "nothing was assembled there");
+    }
+
+    /// A `DS` block owns every address it reserves, not just its first.
+    ///
+    /// Which is why the address lookup is by range: one line can own thousands of bytes, and
+    /// stopping anywhere inside them is stopping on that line.
+    #[test]
+    fn a_reserved_block_owns_every_address_in_it() {
+        let map = map_of("\tORG\t7D00h\n\tDEFS\t100h\n\tINC\tA\n");
+        assert_eq!(map.line_at(0x7D00), Some(2));
+        assert_eq!(map.line_at(0x7DFF), Some(2), "the last byte of the block");
+        assert_eq!(map.line_at(0x7E00), Some(3), "and the line after it");
+    }
+
+    /// Two `ORG`s map both ways, and an overlap prefers the line whose bytes are in memory.
+    ///
+    /// The assembler only *warns* about a source that writes over itself, so this is a case a
+    /// map has to have an answer for rather than one it can refuse.
+    #[test]
+    fn two_origins_map_both_ways_and_the_later_line_wins_an_overlap() {
+        let map = map_of("\tORG\t7D00h\n\tINC\tA\n\tORG\t8000h\n\tINC\tB\n");
+        assert_eq!(map.addr_of_line(2), Some((2, 0x7D00)));
+        assert_eq!(map.addr_of_line(4), Some((4, 0x8000)));
+        assert_eq!(map.line_at(0x7D00), Some(2));
+        assert_eq!(
+            map.line_at(0x8000),
+            Some(4),
+            "an address is not searched by line order"
+        );
+
+        // Backwards over itself: line 4 writes where line 2 did, and memory holds line 4's byte.
+        let over = map_of("\tORG\t7D00h\n\tINC\tA\n\tORG\t7D00h\n\tINC\tB\n");
+        assert_eq!(
+            over.line_at(0x7D00),
+            Some(4),
+            "the later line is the one actually in memory"
+        );
+    }
+
+    /// A build that failed has no map, and the verdict says so rather than pointing anywhere.
+    #[test]
+    fn a_failed_build_has_no_map_at_all() {
+        let b = built("\tORG\t7D00h\n\tLD\tA,(NOWHERE)\n", 0x7D00, K16);
+        assert!(!b.report.ok, "this fixture must fail");
+        let map = LineMap::of(&b.report);
+        assert!(map.is_empty(), "a failed build emits no addresses");
+        assert_eq!(map.addr_of_line(2), None);
+        assert_eq!(map_state(&map, false, false), MapState::None);
+        assert!(map_note(MapState::None).contains("compile it first"));
+    }
+
+    /// The verdict covers the three states a live map can be in, in the order that matters.
+    #[test]
+    fn the_verdict_says_which_of_the_three_problems_it_is() {
+        let map = map_of("\tORG\t7D00h\n\tINC\tA\n");
+        assert_eq!(map_state(&map, false, true), MapState::Live);
+        assert_eq!(map_state(&map, false, false), MapState::NotLoaded);
+        assert_eq!(map_state(&map, true, true), MapState::SourceChanged);
+        // Edited *and* never loaded: the edit is the more useful thing to say, because it is
+        // the one that makes the line numbers wrong rather than merely the addresses stale.
+        assert_eq!(map_state(&map, true, false), MapState::SourceChanged);
+        assert_eq!(
+            map_note(MapState::Live),
+            "",
+            "nothing to say when it is right"
+        );
+    }
+
+    /// The map crosses a boundary, because both phones decode it rather than reimplement it.
+    #[test]
+    fn the_map_round_trips_as_json() {
+        let map = map_of("\tORG\t7D00h\n\tLD\tHL,1234h\n\tINC\tA\n");
+        let json = serde_json::to_string(&map).expect("serialises");
+        let back: LineMap = serde_json::from_str(&json).expect("and comes back");
+        assert_eq!(back, map);
+        assert_eq!(
+            back.line_at(0x7D01),
+            Some(2),
+            "and still answers after the trip"
+        );
     }
 
     /// A paused machine. `Speed::Unthrottled` means the CPU is executing as fast as the host

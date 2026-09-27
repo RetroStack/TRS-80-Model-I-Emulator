@@ -668,24 +668,19 @@ fun DebuggerSheet(machine: Machine, paused: Boolean, onClose: () -> Unit) {
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        Text(hexDump(memAddr, machine.peek(memAddr, 128)), style = Mono)
+        // The browser's page, so the character column is the machine's own set: a graphics byte
+        // shows as the shape the screen would draw rather than as a dot.
+        val page = machine.memory(memAddr, 8, 16, memAddr)
+        Text(
+            page.rows.joinToString("\n") { row ->
+                hex4(row.addr) + "  " +
+                    row.bytes.joinToString(" ") { it.toString(16).uppercase().padStart(2, '0') } +
+                    "  " + row.text
+            },
+            style = Mono,
+        )
 
         Spacer(Modifier.padding(6.dp))
         OutlinedButton(onClick = onClose) { Text("Close") }
-    }
-}
-
-/** Sixteen bytes a line, with the printable characters beside them. */
-private fun hexDump(base: Int, bytes: ByteArray): String = buildString {
-    bytes.toList().chunked(16).forEachIndexed { row, line ->
-        append("%04X  ".format(base + row * 16))
-        line.forEach { append("%02X ".format(it.toInt() and 0xFF)) }
-        repeat(16 - line.size) { append("   ") }
-        append(" ")
-        line.forEach {
-            val c = it.toInt() and 0xFF
-            append(if (c in 0x20..0x7E) c.toChar() else '.')
-        }
-        append('\n')
     }
 }

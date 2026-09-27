@@ -449,22 +449,16 @@ struct DebuggerSheet: View {
         }
     }
 
-    /// Sixteen bytes a line, with the printable characters beside them.
+    /// Sixteen bytes a line, with the machine's own characters beside them.
+    ///
+    /// The browser's page rather than a dump of its own, so a graphics byte shows as the shape
+    /// the screen would draw instead of as a dot.
     private func dump(from address: Int) -> String {
-        let bytes = machine.peek(address, 128)
-        var out = ""
-        for (row, line) in stride(from: 0, to: bytes.count, by: 16).map({
-            Array(bytes[$0..<min($0 + 16, bytes.count)])
-        }).enumerated() {
-            out += String(format: "%04X  ", address + row * 16)
-            for byte in line { out += String(format: "%02X ", byte) }
-            out += String(repeating: "   ", count: 16 - line.count) + " "
-            for byte in line {
-                out.append(byte >= 0x20 && byte <= 0x7E ? Character(UnicodeScalar(byte)) : ".")
-            }
-            out += "\n"
-        }
-        return out
+        machine.memory(at: address, rows: 8, width: 16, cursor: address).rows.map { row in
+            hex4(row.addr) + "  "
+                + row.bytes.map { String(format: "%02X", $0) }.joined(separator: " ")
+                + "  " + row.text
+        }.joined(separator: "\n")
     }
 }
 

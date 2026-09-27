@@ -58,6 +58,12 @@ class EditorState {
 
     /** The buffer as it was when the sheet last closed, put back when it opens. */
     var text: String = TEMPLATE
+
+    /** Which of the report, the memory browser and the watch list is showing. */
+    var pane by mutableStateOf(Pane.REPORT)
+
+    /** The memory browser's page, cursor and fields. */
+    val memory = MemoryState()
 }
 
 /**
@@ -85,6 +91,10 @@ fun EditorSheet(machine: Machine, state: EditorState, status: Status) {
     // the registers go by. Keyed on the program counter only while paused, or a running machine
     // would restart this sixty times a second.
     LaunchedEffect(status.paused, status.pc.takeIf { status.paused }, asked) {
+        debug = machine.debug()
+        // Once more when the machine has had a slice to act on it: a watch or a breakpoint is
+        // posted to the machine thread and reaches the published view a moment later.
+        delay(100)
         debug = machine.debug()
         if (!status.paused) {
             while (true) {
@@ -258,44 +268,49 @@ fun EditorSheet(machine: Machine, state: EditorState, status: Status) {
             )
         }
 
-        state.report?.let { out ->
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 180.dp)
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                // Where the bytes would go, and whether that is anywhere useful.
-                out.segments.forEach { segment ->
-                    Text(
-                        segment.note,
-                        color = if (segment.lands) colors.onSurfaceVariant else colors.error,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                    )
-                }
-                // One tappable row per problem, because "go to the mistake" is the only thing
-                // anybody wants to do with one.
-                out.problems.forEach { problem ->
-                    Text(
-                        "${problem.line}:${problem.column + 1}  ${problem.message}",
-                        color = if (problem.error) colors.error else colors.onSurfaceVariant,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                view?.goTo(problem.line, problem.column, problem.length)
-                            }
-                            .padding(vertical = 4.dp),
-                    )
-                }
-                if (out.truncated > 0) {
-                    Text(
-                        "... and ${out.truncated} more, not listed",
-                        color = colors.error,
-                        fontSize = 11.sp,
-                    )
+        PaneTabs(state.pane) { state.pane = it }
+        when (state.pane) {
+            Pane.MEMORY -> MemoryPane(machine, state.memory, debug)
+            Pane.WATCH -> WatchPane(machine, state.memory, debug) { asked++ }
+            Pane.REPORT -> state.report?.let { out ->
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 180.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    // Where the bytes would go, and whether that is anywhere useful.
+                    out.segments.forEach { segment ->
+                        Text(
+                            segment.note,
+                            color = if (segment.lands) colors.onSurfaceVariant else colors.error,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                        )
+                    }
+                    // One tappable row per problem, because "go to the mistake" is the only thing
+                    // anybody wants to do with one.
+                    out.problems.forEach { problem ->
+                        Text(
+                            "${problem.line}:${problem.column + 1}  ${problem.message}",
+                            color = if (problem.error) colors.error else colors.onSurfaceVariant,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    view?.goTo(problem.line, problem.column, problem.length)
+                                }
+                                .padding(vertical = 4.dp),
+                        )
+                    }
+                    if (out.truncated > 0) {
+                        Text(
+                            "... and ${out.truncated} more, not listed",
+                            color = colors.error,
+                            fontSize = 11.sp,
+                        )
+                    }
                 }
             }
         }

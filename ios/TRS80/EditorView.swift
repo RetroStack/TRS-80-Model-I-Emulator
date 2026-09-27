@@ -13,6 +13,10 @@ final class EditorModel {
     var build: Build?
     var note: String?
     var failed = false
+    /// Which of the report, the memory browser and the watch list is showing.
+    var pane = Pane.report
+    /// The memory browser's page, cursor and fields.
+    let memory = MemoryState()
 }
 
 /// The assembly editor, and the debugger in it.
@@ -151,8 +155,20 @@ struct EditorView: View {
                             .foregroundStyle(model.failed ? Color.red : Color.secondary)
                     }
 
-                    if let build = model.build {
-                        report(build)
+                    Picker("Panel", selection: $model.pane) {
+                        ForEach(Pane.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+
+                    switch model.pane {
+                    case .report:
+                        if let build = model.build { report(build) }
+                    case .memory:
+                        MemoryPane(machine: machine, memory: model.memory, debug: debug)
+                    case .watch:
+                        WatchPane(machine: machine, memory: model.memory, debug: debug) {
+                            asked += 1
+                        }
                     }
                 }
                 .padding()
@@ -167,6 +183,10 @@ struct EditorView: View {
         // At every stop and every step; while the machine runs, twice a second is enough to watch
         // the registers go by.
         .task(id: Poll(paused: paused, at: pausedAt, asked: asked)) {
+            debug = machine.debug()
+            // Once more when the machine has had a slice to act on it: a watch or a breakpoint is
+            // posted to the machine thread and reaches the published view a moment later.
+            try? await Task.sleep(for: .milliseconds(100))
             debug = machine.debug()
             guard !paused else { return }
             while !Task.isCancelled {

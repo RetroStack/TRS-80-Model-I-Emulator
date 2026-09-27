@@ -1135,6 +1135,10 @@ impl Emu {
         serde_json::json!({
             "paused": paused,
             "pc": v.pc,
+            // The two other places a memory browser is asked to go: the top of the stack, and
+            // where HL points.
+            "sp": v.regs.sp,
+            "hl": v.regs.hl,
             // Why it stopped, when it stopped itself: a breakpoint or a watchpoint. Null for a
             // machine that is running, or that somebody paused.
             "stopped": v.stopped.map(|s| s.note()),
@@ -1473,6 +1477,7 @@ mod tests {
             j["paused"] == true && j["line"] == 2
         });
         assert_eq!(at_entry["live"], true, "{at_entry}");
+        assert!(at_entry["sp"].is_number() && at_entry["hl"].is_number(), "{at_entry}");
         assert_eq!(at_entry["breaks"], serde_json::json!([4]));
         assert!(at_entry["stopped"].is_null(), "waiting is not a stop");
 

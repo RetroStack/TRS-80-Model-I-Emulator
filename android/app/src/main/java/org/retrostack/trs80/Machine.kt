@@ -47,6 +47,9 @@ data class Look(val green: Boolean = false, val scanlines: Boolean = false)
 data class Debug(
     val paused: Boolean = false,
     val pc: Int = 0,
+    /** The top of the stack, and where HL points: the other two places a browser is sent. */
+    val sp: Int = 0,
+    val hl: Int = 0,
     /** Why the machine stopped, when it stopped itself: a breakpoint or a watchpoint. */
     val stopped: String? = null,
     /** The source line the processor is on, when this source is what is in the machine. */
@@ -71,6 +74,8 @@ data class Debug(
             return Debug(
                 paused = o.optBoolean("paused"),
                 pc = o.optInt("pc"),
+                sp = o.optInt("sp"),
+                hl = o.optInt("hl"),
                 stopped = if (o.isNull("stopped")) null else o.optString("stopped"),
                 line = if (o.isNull("line")) null else o.optInt("line"),
                 breaks = (0 until breaks.length()).map { breaks.getInt(it) },
@@ -380,11 +385,13 @@ class Machine private constructor(
     )
 
     /**
-     * Where [needle] next appears at or after [from], or null for nowhere. A needle that cannot
-     * be read is null too, with the reason — which says how to write one — in [message].
+     * Where [needle] next appears at or after [from]: a success holding null for nowhere, and a
+     * failure — carrying a message that says how to write one — for a needle that cannot be read.
+     * The two are different answers and a search box has to be able to tell them apart.
      */
-    fun find(needle: String, from: Int): Int? =
-        guardValue(null) { Native.nativeFind(handle, needle, from).takeIf { it >= 0 } }
+    fun find(needle: String, from: Int): Result<Int?> =
+        if (closed) Result.success(null)
+        else runCatching { Native.nativeFind(handle, needle, from).takeIf { it >= 0 } }
 
     /**
      * Power-cycles with a different machine.

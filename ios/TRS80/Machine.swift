@@ -31,6 +31,9 @@ struct Look: Equatable {
 struct Debug: Equatable {
     var paused = false
     var pc = 0
+    /// The top of the stack, and where HL points: the other two places a browser is sent.
+    var sp = 0
+    var hl = 0
     /// Why the machine stopped, when it stopped itself: a breakpoint or a watchpoint.
     var stopped: String?
     /// The source line the processor is on, when this source is what is in the machine.
@@ -56,6 +59,8 @@ struct Debug: Equatable {
         return Debug(
             paused: o["paused"] as? Bool ?? false,
             pc: o["pc"] as? Int ?? 0,
+            sp: o["sp"] as? Int ?? 0,
+            hl: o["hl"] as? Int ?? 0,
             stopped: o["stopped"] as? String,
             line: o["line"] as? Int,
             breaks: o["breaks"] as? [Int] ?? [],
@@ -606,13 +611,21 @@ final class Machine {
         return MemoryPage.of(json ?? "{}")
     }
 
-    /// Where `needle` next appears at or after `from`, or nil for nowhere. A needle that cannot
-    /// be read is nil too, with the reason — which says how to write one — in `message`.
-    func find(_ needle: String, from: Int) -> Int? {
-        guard let h = handle else { return nil }
+    /// A search that could not be read, and the sentence saying how to write one.
+    struct Unreadable: Error {
+        let why: String
+    }
+
+    /// Where `needle` next appears at or after `from`: nil for nowhere, and a failure carrying
+    /// a sentence for a needle that cannot be read. The two are different answers, and a search
+    /// box has to be able to tell them apart.
+    func find(_ needle: String, from: Int) -> Result<Int?, Unreadable> {
+        guard let h = handle else { return .success(nil) }
         let at = needle.withCString { trs80_find(UnsafeMutableRawPointer(h), $0, Int32(from)) }
-        if at == -2 { fail(Native.lastError ?? "that cannot be looked for") }
-        return at >= 0 ? Int(at) : nil
+        if at == -2 {
+            return .failure(Unreadable(why: Native.lastError ?? "that cannot be looked for"))
+        }
+        return .success(at >= 0 ? Int(at) : nil)
     }
 
     /// Power-cycle with a different machine. `true` when it took.

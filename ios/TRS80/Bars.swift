@@ -26,6 +26,7 @@ struct ToolbarView: View {
     var onScreenshot: () -> Void
     var onKeyboard: () -> Void
     var onPad: () -> Void
+    var onEditor: () -> Void
     var onDebug: () -> Void
     var onSettings: () -> Void
 
@@ -59,6 +60,7 @@ struct ToolbarView: View {
 
             IconButton(icon: .keyboard, caption: "Keys", selected: keyboardShown, action: onKeyboard)
             IconButton(icon: .gamepad, caption: "Pad", action: onPad)
+            IconButton(icon: .listing, caption: "Code", action: onEditor)
             IconButton(icon: .chip, caption: "Debug", action: onDebug)
             IconButton(icon: .gear, caption: "Setup", action: onSettings)
         }

@@ -18,7 +18,7 @@ import SwiftUI
 enum Icon: CaseIterable {
     case power, reset, pause, play, media, saveState, loadState, writeDisks
     case camera, gear, chip, keyboard, floppy, printer, serial, clock, speaker
-    case step, atPC, eject, record, gamepad
+    case step, atPC, eject, record, gamepad, listing
 }
 
 /// An icon as a SwiftUI view.
@@ -197,6 +197,14 @@ func draw(_ icon: Icon, in rect: CGRect, context: inout GraphicsContext) {
             }
         }
         line(0.32, 0.63, 0.68, 0.63)
+
+    // A page of source with a caret on it — what says this one can be typed in.
+    case .listing:
+        box(0.22, 0.06, 0.56, 0.88)
+        line(0.32, 0.26, 0.68, 0.26)
+        line(0.32, 0.42, 0.58, 0.42)
+        line(0.32, 0.58, 0.66, 0.58)
+        box(0.32, 0.70, 0.08, 0.14, filled: true)
 
     // A game pad: a stick on the left, two buttons on the right.
     case .gamepad:

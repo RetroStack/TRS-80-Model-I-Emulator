@@ -130,6 +130,7 @@ android/
     src/frame.rs     video RAM to RGBA: phosphor, scanlines
     src/lamps.rs     the seven status lamps: presence, and activity
     src/keys.rs      the Model I keyboard, as data
+    src/pad.rs       the game pad: its mapping, and where the thumb is pointing
     src/audio.rs     a lock-free ring to the audio device
     src/jni_bridge.rs   type conversion, and nothing else
   app/           The Compose app

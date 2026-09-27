@@ -354,6 +354,86 @@ pub extern "C" fn trs80_key(handle: *mut c_void, code: c_int, down: bool, source
     })
 }
 
+// ---- writing assembly ---------------------------------------------------------------
+
+/// Assemble a buffer, and optionally put it in the machine. Returns the report as JSON.
+///
+/// Never fails for a failed assembly: the problems are the result, each with its own line and
+/// column, rather than one flattened sentence. The caller owns the string and frees it with
+/// `trs80_string_free`.
+///
+/// # Safety
+///
+/// `handle` must be valid or null; `src` a valid NUL-terminated string or null.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_assemble(
+    handle: *mut c_void,
+    src: *const c_char,
+    origin: c_int,
+    inject: bool,
+    run: bool,
+) -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        let emu = emu!(handle, std::ptr::null_mut());
+        let text = borrow(src).unwrap_or("");
+        hand_over(emu.assemble(text, origin.clamp(0, 0xFFFF) as u16, inject, run))
+    })
+}
+
+/// Read a source file out of the app's storage. Null on failure, with the reason in
+/// [`trs80_last_error`].
+///
+/// # Safety
+///
+/// `handle` must be valid or null; `name` a valid NUL-terminated string or null.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_read_source(
+    handle: *mut c_void,
+    name: *const c_char,
+) -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        let emu = emu!(handle, std::ptr::null_mut());
+        let Some(name) = borrow(name) else {
+            remember("no file was named");
+            return std::ptr::null_mut();
+        };
+        match emu.read_source(name) {
+            Ok(text) => hand_over(text),
+            Err(e) => {
+                remember(e);
+                std::ptr::null_mut()
+            }
+        }
+    })
+}
+
+/// Write one back.
+///
+/// # Safety
+///
+/// `handle` must be valid or null; `name` and `text` valid NUL-terminated strings or null.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_write_source(
+    handle: *mut c_void,
+    name: *const c_char,
+    text: *const c_char,
+) -> bool {
+    guarded(false, || {
+        let emu = emu!(handle, false);
+        let (Some(name), Some(text)) = (borrow(name), borrow(text)) else {
+            remember("a name and some text are both needed");
+            return false;
+        };
+        match emu.write_source(name, text) {
+            Ok(()) => true,
+            Err(e) => {
+                remember(e);
+                false
+            }
+        }
+    })
+}
+
 // ---- the game pad -------------------------------------------------------------------
 
 /// Store a pad, and return what had to be put right as one line per repair.

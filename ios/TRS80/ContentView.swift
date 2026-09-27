@@ -37,7 +37,7 @@ struct ContentView: View {
     }
 
     private enum Sheet: String, Identifiable {
-        case settings, media, debugger, pad
+        case settings, media, debugger, pad, editor
         var id: String { rawValue }
     }
 
@@ -72,6 +72,7 @@ struct ContentView: View {
                 onScreenshot: { machine.screenshot() },
                 onKeyboard: { keyboardShown.toggle() },
                 onPad: { sheet = .pad },
+                onEditor: { sheet = .editor },
                 onDebug: { sheet = .debugger },
                 onSettings: { sheet = .settings }
             )
@@ -144,6 +145,9 @@ struct ContentView: View {
 
             case .pad:
                 PadSheet(machine: machine, pad: $pad)
+
+            case .editor:
+                EditorView(machine: machine)
 
             case .debugger:
                 DebuggerSheet(machine: machine, paused: machine.status.paused)

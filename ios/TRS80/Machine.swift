@@ -252,6 +252,53 @@ final class Machine {
         }
     }
 
+    // ---- writing assembly -------------------------------------------------------------
+
+    /// Assembles `src`; with `inject` puts it in the machine, and with `run` starts it.
+    func assemble(_ src: String, origin: Int, inject: Bool, run: Bool) -> String {
+        guard let h = handle else { return "{}" }
+        return src.withCString {
+            Native.takingString(
+                trs80_assemble(UnsafeMutableRawPointer(h), $0, Int32(origin), inject, run)
+            )
+        } ?? "{}"
+    }
+
+    /// Reads a source file, or nil if it could not be read — the reason is in `message`.
+    func readSource(_ name: String) -> String? {
+        guard let h = handle else { return nil }
+        let text = name.withCString {
+            Native.takingString(trs80_read_source(UnsafeMutableRawPointer(h), $0))
+        }
+        if text == nil { fail(Native.lastError ?? "that file could not be read") }
+        return text
+    }
+
+    /// Writes one back.
+    @discardableResult
+    func writeSource(_ name: String, _ text: String) -> Bool {
+        guard let h = handle else { return false }
+        let ok = name.withCString { n in
+            text.withCString { t in
+                trs80_write_source(UnsafeMutableRawPointer(h), n, t)
+            }
+        }
+        if !ok { fail(Native.lastError ?? "that file could not be written") }
+        return ok
+    }
+
+    /// The assembly already in the app's storage, so a file can be opened without a picker.
+    func sourceFiles() -> [String] {
+        let exts: Set<String> = ["asm", "z80", "s", "mac"]
+        return ["src", "media"].flatMap { dir -> [String] in
+            let at = root.appendingPathComponent(dir)
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: at.path)) ?? []
+            return names
+                .filter { exts.contains(($0 as NSString).pathExtension.lowercased()) }
+                .map { "\(dir)/\($0)" }
+        }.sorted()
+    }
+
     // ---- the game pad ---------------------------------------------------------------
 
     /// Stores a pad; returns what had to be put right, one line per repair, or `""`.

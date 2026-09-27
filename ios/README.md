@@ -107,6 +107,7 @@ ios/
     src/frame.rs     video RAM to RGBA: phosphor, scanlines
     src/lamps.rs     the seven status lamps: presence, and activity
     src/keys.rs      the Model I keyboard, as data
+    src/pad.rs       the game pad: its mapping, and where the thumb is pointing
     src/audio.rs     a lock-free ring to the audio device
     src/ffi.rs       type conversion, and nothing else
     include/trs80.h  the boundary, hand-written and pinned by a test

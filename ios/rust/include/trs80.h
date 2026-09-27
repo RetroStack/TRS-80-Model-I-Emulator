@@ -139,6 +139,35 @@ void trs80_key(trs80_t *handle, int code, bool down, int source);
 /** The game pad drawn over the screen. */
 #define TRS80_SOURCE_PAD 1
 
+/* ---- writing assembly -------------------------------------------------------------- */
+
+/**
+ * Assemble a buffer, and optionally put it in the machine. Returns the report as JSON.
+ *
+ * One call rather than three, because *which button was pressed* is a decision: with
+ * `inject` false nothing in the machine changes at all, and with it true a program that
+ * would not all arrive is refused whole rather than half-loaded — which would turn a
+ * readable message into a hung machine.
+ *
+ * Never fails for a failed assembly. A file somebody is halfway through typing does not
+ * assemble, and that is the normal case, so the problems come back as data — each with its
+ * own line, column and extent — rather than as one flattened sentence.
+ *
+ * The caller owns the string and frees it with trs80_string_free.
+ */
+char *trs80_assemble(trs80_t *handle, const char *src, int origin, bool inject, bool run);
+
+/**
+ * Read a source file out of the app's storage. Null on failure, with the reason in
+ * trs80_last_error.
+ *
+ * Only assembly, and only inside the sandbox — both enforced below this, not here.
+ */
+char *trs80_read_source(trs80_t *handle, const char *name);
+
+/** Write one back. False on failure, with the reason in trs80_last_error. */
+bool trs80_write_source(trs80_t *handle, const char *name, const char *text);
+
 /* ---- the game pad ---------------------------------------------------------------- */
 
 /**

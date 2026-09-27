@@ -172,6 +172,7 @@ pub(crate) enum Action {
     Screenshot,
     Setup,
     Debugger,
+    Editor,
     Fullscreen,
 }
 
@@ -209,6 +210,7 @@ pub(crate) struct Bar {
     pub(crate) fullscreen: bool,
     pub(crate) setup_open: bool,
     pub(crate) debugger_open: bool,
+    pub(crate) editor_open: bool,
     pub(crate) media_open: bool,
     /// Changes waiting on a restart, shown as a badge on Setup.
     pub(crate) pending: usize,
@@ -227,8 +229,8 @@ pub(crate) struct Bar {
 ///
 /// It reads left to right as the machine does: **its switches** (Power, Reset, Pause),
 /// **how fast it runs**, **what goes in and comes out**, **how the window is shown**, and
-/// then, held against the right-hand edge, **the two windows you open to look inside it**,
-/// with Setup last.
+/// then, held against the right-hand edge, **the three windows you open beside it** — one to
+/// write a program in, one to watch it run, one to build the machine — with Setup last.
 pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
     let button = |icon, caption, tip, action, state, enabled| {
         Slot::Button(Item {
@@ -352,8 +354,19 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
             held(bar.fullscreen),
             true,
         ),
-        // The two windows, held against the right-hand edge with Setup last.
+        // The windows, held against the right-hand edge with Setup last.
         Slot::Spring,
+        button(
+            Icon::Listing,
+            // Not "Write": the disk button already has that caption, and
+            // `every_button_reaches_the_accessibility_tree` compares the row by caption, so
+            // two the same would make one of them unnameable to a screen reader.
+            "Code",
+            "F12 - write assembly, compile it, and run it here",
+            Action::Editor,
+            held(bar.editor_open),
+            true,
+        ),
         button(
             Icon::Chip,
             "Debug",
@@ -444,7 +457,7 @@ mod tests {
     fn the_toolbar_is_in_its_documented_order() {
         assert_eq!(
             reading(Bar::default()),
-            "Power Reset Pause | speed | Media Save Load Write Shot | Full >> Debug Setup"
+            "Power Reset Pause | speed | Media Save Load Write Shot | Full >> Code Debug Setup"
         );
     }
 
@@ -738,6 +751,7 @@ mod tests {
                 "Write",
                 "Shot",
                 "Full",
+                "Code",
                 "Debug",
                 // The badge count rides along on the label, so the number of changes
                 // waiting on a restart is readable and testable rather than only painted.

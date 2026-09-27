@@ -6,6 +6,7 @@
 //! an agent is working.
 
 mod debugger;
+mod editor;
 mod icons;
 pub mod keymap;
 pub mod lamps;
@@ -199,6 +200,9 @@ pub struct App {
     /// A built-in ROM chosen at the window, applied on "restart machine". `None` means
     /// keep whatever this window was started with, which may have come from files.
     show_debugger: bool,
+    show_editor: bool,
+    /// The assembly editor's buffer, its file, and the caches that make a long one typeable.
+    editor: editor::Editor,
     scanlines: bool,
     green: bool,
     status: Option<Status>,
@@ -426,6 +430,8 @@ impl App {
             state_path: String::new(),
             integer_scale,
             show_debugger: false,
+            show_editor: false,
+            editor: editor::Editor::default(),
             scanlines,
             green,
             status: None,
@@ -534,6 +540,7 @@ impl App {
                                 | egui::Key::F8
                                 | egui::Key::F9
                                 | egui::Key::F10
+                                | egui::Key::F12
                         ) {
                             continue;
                         }
@@ -643,6 +650,11 @@ impl App {
         }
         if pressed(egui::Key::F10) {
             self.show_setup = !self.show_setup;
+        }
+        // F11 is the window manager's on most desktops, so the editor takes F12 — the only
+        // function key this window had left.
+        if pressed(egui::Key::F12) {
+            self.show_editor = !self.show_editor;
         }
         // Quick save and quick restore, which is the whole point of a slot. The name is
         // whatever the Program tab's field says, so the keys and the buttons act on the
@@ -1684,6 +1696,7 @@ impl App {
             fullscreen: is_fullscreen(ui.ctx()),
             setup_open: self.show_setup,
             debugger_open: self.show_debugger,
+            editor_open: self.show_editor,
             media_open: self.show_media,
             pending: self.model.changes().len(),
             // F6 and F7 do nothing without a name, so the buttons that share their job
@@ -1840,6 +1853,7 @@ impl App {
             toolbar::Action::Screenshot => self.save_screenshot(),
             toolbar::Action::Setup => self.show_setup = !self.show_setup,
             toolbar::Action::Debugger => self.show_debugger = !self.show_debugger,
+            toolbar::Action::Editor => self.show_editor = !self.show_editor,
             toolbar::Action::Fullscreen => set_fullscreen(ctx, !is_fullscreen(ctx)),
         }
     }
@@ -2373,6 +2387,7 @@ impl eframe::App for App {
         if self.show_media {
             self.media_window(ctx);
         }
+        self.editor_window(ctx);
         self.setup_window(ctx, &view);
 
         // After every panel has drawn, so the work is not done with a `Ui` borrowed and
@@ -2840,6 +2855,7 @@ mod tests {
         const SOURCES: &[(&str, &str)] = &[
             ("lib.rs", include_str!("lib.rs")),
             ("debugger.rs", include_str!("debugger.rs")),
+            ("editor.rs", include_str!("editor.rs")),
             ("library.rs", include_str!("library.rs")),
             ("keymap.rs", include_str!("keymap.rs")),
             // `lamps.rs` was missing from this list, so the six lamp glyphs it draws

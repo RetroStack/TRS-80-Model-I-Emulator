@@ -51,12 +51,14 @@ pub(crate) enum Icon {
     // The debugger.
     Step,
     AtPc,
+    // The assembler.
+    Listing,
 }
 
 impl Icon {
     /// Every icon, so a test can walk them and the `match` in [`shapes`] cannot rot.
     #[cfg(test)]
-    pub(crate) const ALL: [Icon; 20] = [
+    pub(crate) const ALL: [Icon; 21] = [
         Icon::Pause,
         Icon::Play,
         Icon::Reset,
@@ -77,6 +79,7 @@ impl Icon {
         Icon::Speaker,
         Icon::Step,
         Icon::AtPc,
+        Icon::Listing,
     ];
 }
 
@@ -422,6 +425,28 @@ pub(crate) fn shapes(
                 ),
             ];
             v.extend(head(u(r, 0.62, 0.50), 0.0, r.width() * 0.20, stroke));
+            v
+        }
+        // A page of source with a caret on it. Not a pencil over a sheet: at 22 points the
+        // pencil is four pixels of diagonal and the whole thing reads as a smudge.
+        Icon::Listing => {
+            let page = egui::Rect::from_min_max(u(r, 0.22, 0.06), u(r, 0.78, 0.94));
+            let mut v = vec![egui::Shape::rect_stroke(
+                page,
+                egui::CornerRadius::same(1),
+                stroke,
+                egui::StrokeKind::Inside,
+            )];
+            // Three lines of text, ragged on the right as real source is.
+            for (y, to) in [(0.26, 0.68), (0.42, 0.58), (0.58, 0.66)] {
+                v.push(line(u(r, 0.32, y), u(r, to, y)));
+            }
+            // And the caret, which is what says this one can be typed in.
+            v.push(egui::Shape::rect_filled(
+                egui::Rect::from_min_max(u(r, 0.32, 0.70), u(r, 0.40, 0.84)),
+                egui::CornerRadius::ZERO,
+                colour,
+            ));
             v
         }
         // Where the machine is about to execute: a crosshair on the listing.

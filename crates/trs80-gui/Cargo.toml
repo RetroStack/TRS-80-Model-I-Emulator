@@ -11,6 +11,9 @@ repository.workspace = true
 trs80-core = { workspace = true }
 trs80-host = { workspace = true }
 trs80-agent = { workspace = true }
+# The editor colours what it shows and compiles what you typed, and both answers come from
+# the assembler rather than from a second opinion kept here.
+trs80-asm = { workspace = true }
 # Optional so the window can be built on a machine with no audio development
 # headers — on Linux cpal links ALSA through pkg-config, which is the one native
 # dependency in the whole workspace that a cross build cannot satisfy by itself.

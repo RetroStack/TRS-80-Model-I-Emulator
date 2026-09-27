@@ -77,11 +77,35 @@ if ! java -version >/dev/null 2>&1; then
     exit 0
 fi
 
+# The JVM tests do not load the native library — they read the Rust *source* and compare it
+# against the Kotlin — but the Gradle task graph still builds it, and building it needs a Rust
+# Android target for every ABI. A machine set up to test rather than to ship usually has one.
+# So ask rustup which are installed and build only those, instead of failing on the three that
+# are not.
+abis=""
+if command -v rustup >/dev/null 2>&1; then
+    installed=$(rustup target list --installed 2>/dev/null || true)
+    for pair in arm64-v8a:aarch64-linux-android armeabi-v7a:armv7-linux-androideabi \
+                x86_64:x86_64-linux-android x86:i686-linux-android; do
+        if printf '%s\n' "$installed" | grep -qx "${pair#*:}"; then
+            abis="${abis:+$abis,}${pair%%:*}"
+        fi
+    done
+    if [ -z "$abis" ]; then
+        echo
+        echo "note: no Android Rust target is installed, so the app's JVM tests were not run."
+        echo "      rustup target add x86_64-linux-android  (or the ABI your device uses)."
+        echo "      The Rust tests above have already passed; they are the ones that cover"
+        echo "      the emulator."
+        exit 0
+    fi
+fi
+
 echo
 echo "==> the app's JVM tests"
 # `testDebugUnitTest` and not `test`: the release variant's tests are the same tests
 # against a minified build, which is a packaging question and not one these tests ask.
-(cd "$here" && ./gradlew --console=plain testDebugUnitTest)
+(cd "$here" && ./gradlew --console=plain testDebugUnitTest ${abis:+-Ptrs80.abis=$abis})
 
 echo
 echo "the crate and the app both passed."

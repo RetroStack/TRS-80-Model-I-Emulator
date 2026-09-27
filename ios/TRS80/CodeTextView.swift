@@ -38,11 +38,27 @@ struct CodeTextView: UIViewRepresentable {
     @Binding var text: String
     /// Set to move the caret; cleared once it has been acted on.
     @Binding var jump: Jump?
+    /// Set to scroll a line into view *without* moving the caret; cleared once acted on.
+    @Binding var show: Int?
     /// A colour per syntax kind; `nil` entries keep the ordinary text colour. Empty turns
     /// colouring off altogether, which is what a library that failed to load leaves.
     var palette: [UIColor?] = []
     /// The text colour everything uncoloured is drawn in.
     var ink: UIColor = .label
+    /// The lines holding a breakpoint mark, 1-based.
+    var breaks: Set<Int> = []
+    /// Whether the marks can be trusted. Solid when they can; hollow when the source has been
+    /// edited since it was compiled, or was never loaded — the breakpoints are still real, but the
+    /// lines they are drawn beside may not be where they are.
+    var live = false
+    /// The line the processor is about to execute, 1-based, drawn as a band behind the text.
+    var current: Int?
+    /// The marks' colour, and the band's.
+    var mark: UIColor = .systemRed
+    /// A tap on a line number, with the 1-based line it was on.
+    var onGutterTap: (Int) -> Void = { _ in }
+    /// The buffer changed by typing — not when `text` was replaced from outside.
+    var onEdited: () -> Void = {}
 
     /// Where to put the caret, as the assembler describes it.
     struct Jump: Equatable {
@@ -63,10 +79,16 @@ struct CodeTextView: UIViewRepresentable {
         // one set afterwards would leave the first screenful uncoloured until it scrolled.
         view.colourist = context.coordinator
         view.textView.text = text
+        let coordinator = context.coordinator
+        view.onTap = { [weak coordinator] line in coordinator?.parent.onGutterTap(line) }
         return view
     }
 
     func updateUIView(_ view: Gutter, context: Context) {
+        // The coordinator was made with the first copy of this struct; the closures and values in
+        // later copies are the current ones.
+        context.coordinator.parent = self
+        view.marks(breaks: breaks, live: live, current: current, colour: mark)
         if context.coordinator.paint(palette: palette, ink: ink) {
             // A theme flip changes every paragraph, and the delegate is only asked about
             // paragraphs the storage says changed. Re-setting the text is the honest way to
@@ -81,10 +103,14 @@ struct CodeTextView: UIViewRepresentable {
             // about and may drop.
             DispatchQueue.main.async { self.jump = nil }
         }
+        if let show {
+            view.show(line: show)
+            DispatchQueue.main.async { self.show = nil }
+        }
     }
 
     final class Coordinator: NSObject, UITextViewDelegate, NSTextContentStorageDelegate {
-        private let parent: CodeTextView
+        fileprivate(set) var parent: CodeTextView
         private var palette: [UIColor?] = []
         private var ink: UIColor = .label
         private let font = UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)
@@ -93,6 +119,7 @@ struct CodeTextView: UIViewRepresentable {
 
         func textViewDidChange(_ textView: UITextView) {
             parent.text = textView.text ?? ""
+            parent.onEdited()
             (textView.superview as? Gutter)?.setNeedsLayout()
         }
 
@@ -148,8 +175,14 @@ struct CodeTextView: UIViewRepresentable {
     }
 
     /// The text view and its line numbers.
+    ///
+    /// The numbers sit in a strip of their own beside the text view rather than over its left
+    /// inset. Over the inset, a tap on a number was a tap on the text: it moved the caret to the
+    /// start of the line and raised the keyboard — so the strip could not be where a breakpoint
+    /// is set. Beside it, a tap is the strip's alone.
     final class Gutter: UIView {
-        private static let width: CGFloat = 44
+        /// Room for a breakpoint dot and a four-digit line number.
+        fileprivate static let width: CGFloat = 52
 
         let textView: UITextView = {
             let view = UITextView()
@@ -163,7 +196,7 @@ struct CodeTextView: UIViewRepresentable {
             view.smartInsertDeleteType = .no
             view.isFindInteractionEnabled = true
             view.backgroundColor = .clear
-            view.textContainerInset = UIEdgeInsets(top: 6, left: Gutter.width, bottom: 6, right: 6)
+            view.textContainerInset = UIEdgeInsets(top: 6, left: 4, bottom: 6, right: 6)
             // No wrapping: assembly is written in columns, and a wrapped line would put the
             // gutter's numbers against the wrong rows.
             view.textContainer.lineBreakMode = .byClipping
@@ -179,6 +212,12 @@ struct CodeTextView: UIViewRepresentable {
         }()
 
         private let numbers = NumberStrip()
+
+        /// The current line's band, behind the text view so the glyphs are drawn over it.
+        private let band = UIView()
+
+        /// A tap on a line number.
+        var onTap: (Int) -> Void = { _ in }
 
         /// Who colours the paragraphs. Held here because `NSTextContentStorage` keeps its
         /// delegate weakly, and the coordinator is otherwise only owned by SwiftUI.
@@ -203,12 +242,52 @@ struct CodeTextView: UIViewRepresentable {
 
         override init(frame: CGRect) {
             super.init(frame: frame)
+            band.isUserInteractionEnabled = false
+            band.isHidden = true
+            addSubview(band)
             addSubview(textView)
             addSubview(numbers)
-            numbers.isUserInteractionEnabled = false
             numbers.backgroundColor = .clear
             numbers.textView = textView
+            numbers.band = band
+            numbers.addGestureRecognizer(
+                UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
+            )
+            // The strip is no longer part of the text view, so a drag that starts on it would
+            // otherwise move nothing. It moves the text, as it did when the numbers sat over it.
+            numbers.addGestureRecognizer(
+                UIPanGestureRecognizer(target: self, action: #selector(dragged(_:)))
+            )
             textView.addObserver(numbers, forKeyPath: "contentOffset", options: [.new], context: nil)
+        }
+
+        @objc private func tapped(_ tap: UITapGestureRecognizer) {
+            if let line = line(at: tap.location(in: numbers).y) { onTap(line) }
+        }
+
+        /// The 1-based line at a height in this view, or nil below the last one.
+        func line(at y: CGFloat) -> Int? {
+            numbers.line(at: y)
+        }
+
+        @objc private func dragged(_ pan: UIPanGestureRecognizer) {
+            let dy = pan.translation(in: numbers).y
+            pan.setTranslation(.zero, in: numbers)
+            let inset = textView.adjustedContentInset
+            let most = max(-inset.top, textView.contentSize.height - textView.bounds.height + inset.bottom)
+            textView.contentOffset.y = min(max(textView.contentOffset.y - dy, -inset.top), most)
+        }
+
+        /// The breakpoint marks and the current line, redrawn only when one of them changed.
+        func marks(breaks: Set<Int>, live: Bool, current: Int?, colour: UIColor) {
+            if numbers.breaks == breaks && numbers.live == live && numbers.current == current
+                && numbers.colour == colour { return }
+            numbers.breaks = breaks
+            numbers.live = live
+            numbers.current = current
+            numbers.colour = colour
+            band.backgroundColor = colour.withAlphaComponent(0.18)
+            numbers.setNeedsDisplay()
         }
 
         @available(*, unavailable)
@@ -220,9 +299,32 @@ struct CodeTextView: UIViewRepresentable {
 
         override func layoutSubviews() {
             super.layoutSubviews()
-            textView.frame = bounds
+            textView.frame = CGRect(
+                x: Gutter.width,
+                y: 0,
+                width: max(bounds.width - Gutter.width, 0),
+                height: bounds.height
+            )
             numbers.frame = CGRect(x: 0, y: 0, width: Gutter.width, height: bounds.height)
             numbers.setNeedsDisplay()
+        }
+
+        /// Scroll `line` into view, without moving the caret and without the keyboard.
+        ///
+        /// Unlike `go(to:)`, which is for a tap on a problem — you are about to type there. This
+        /// is for the machine stopping, which happened while you were watching it, and raising
+        /// the keyboard over the screen at that moment would hide what the stop was for.
+        func show(line: Int) {
+            let text = textView.text ?? ""
+            var at = 0
+            var n = 1
+            for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
+                if n == line { break }
+                at += String(raw).utf16.count + 1
+                n += 1
+            }
+            let length = (text as NSString).length
+            textView.scrollRangeToVisible(NSRange(location: min(at, length), length: 0))
         }
 
         /// Put the caret on a line and column, and scroll it into view.
@@ -256,9 +358,40 @@ struct CodeTextView: UIViewRepresentable {
         }
     }
 
-    /// The line numbers, drawn against the rows the layout actually produced.
+    /// The line numbers, drawn against the rows the layout actually produced, with the
+    /// breakpoint marks beside them.
     final class NumberStrip: UIView {
         weak var textView: UITextView?
+        /// The current line's band, which lives behind the text view and is placed from here,
+        /// where the rows are already being walked.
+        weak var band: UIView?
+        var breaks: Set<Int> = []
+        var live = false
+        var current: Int?
+        var colour: UIColor = .systemRed
+
+        /// The 1-based line at a height in this strip, or nil below the last one.
+        func line(at y: CGFloat) -> Int? {
+            guard let textView,
+                  let manager = textView.textLayoutManager,
+                  let content = manager.textContentManager
+            else { return nil }
+            let inside = CGPoint(
+                x: 0,
+                y: y + textView.contentOffset.y - textView.textContainerInset.top
+            )
+            guard inside.y >= 0,
+                  let fragment = manager.textLayoutFragment(for: inside),
+                  inside.y <= fragment.layoutFragmentFrame.maxY
+            else { return nil }
+            let offset = content.offset(
+                from: content.documentRange.location,
+                to: fragment.rangeInElement.location
+            )
+            let text = (textView.text ?? "") as NSString
+            let head = text.substring(to: min(max(offset, 0), text.length))
+            return head.reduce(1) { $1 == "\n" ? $0 + 1 : $0 }
+        }
 
         override func observeValue(
             forKeyPath keyPath: String?,
@@ -281,7 +414,9 @@ struct CodeTextView: UIViewRepresentable {
                 .foregroundColor: UIColor.secondaryLabel,
             ]
             let offset = textView.contentOffset.y
+            let inset = textView.textContainerInset.top
             var line = 1
+            var banded = false
 
             // TextKit 2 lays out only what is on screen, so this visits what is on screen —
             // which is why a 2,644-line file costs the same as a ten-line one.
@@ -297,15 +432,40 @@ struct CodeTextView: UIViewRepresentable {
                     text.draw(
                         at: CGPoint(
                             x: bounds.width - size.width - 6,
-                            y: top - offset + textView.textContainerInset.top
+                            y: top - offset + inset
                         ),
                         withAttributes: style
                     )
+                    if breaks.contains(line) {
+                        let middle = (top + bottom) / 2 - offset + inset
+                        let dot = UIBezierPath(
+                            ovalIn: CGRect(x: 5, y: middle - 4, width: 8, height: 8)
+                        )
+                        if live {
+                            colour.setFill()
+                            dot.fill()
+                        } else {
+                            colour.withAlphaComponent(0.6).setStroke()
+                            dot.lineWidth = 1.5
+                            dot.stroke()
+                        }
+                    }
+                    if line == current, let band, let host = band.superview {
+                        band.frame = CGRect(
+                            x: frame.maxX,
+                            y: top - offset + inset,
+                            width: host.bounds.width - frame.maxX,
+                            height: bottom - top
+                        )
+                        band.isHidden = false
+                        banded = true
+                    }
                 }
                 line += 1
                 _ = content
                 return top - offset <= bounds.height + 40
             }
+            if !banded { band?.isHidden = true }
         }
     }
 }

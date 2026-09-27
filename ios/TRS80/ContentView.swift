@@ -24,6 +24,10 @@ struct ContentView: View {
     @State private var files: [URL] = []
     @State private var details: [String: Any] = [:]
     @State private var picking = false
+    /// Out here rather than in the sheet, which is built afresh each time it opens.
+    @State private var editor = EditorModel()
+    /// The editor's height, which opens at half so the screen stays in view.
+    @State private var editorDetent = PresentationDetent.medium
 
     @Environment(\.scenePhase) private var phase
 
@@ -147,7 +151,17 @@ struct ContentView: View {
                 PadSheet(machine: machine, pad: $pad)
 
             case .editor:
-                EditorView(machine: machine)
+                // The one sheet you need to see past: stepping through code whose output is
+                // hidden is not debugging. So it opens at half height with the machine live above
+                // it — the screen watched and the keyboard usable — and drags up for writing.
+                EditorView(
+                    machine: machine,
+                    model: editor,
+                    paused: machine.status.paused,
+                    pausedAt: machine.status.paused ? machine.status.pc : nil
+                )
+                .presentationDetents([.medium, .large], selection: $editorDetent)
+                .presentationBackgroundInteraction(.enabled(upThrough: .medium))
 
             case .debugger:
                 DebuggerSheet(machine: machine, paused: machine.status.paused)

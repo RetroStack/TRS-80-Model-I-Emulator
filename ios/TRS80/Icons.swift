@@ -18,7 +18,7 @@ import SwiftUI
 enum Icon: CaseIterable {
     case power, reset, pause, play, media, saveState, loadState, writeDisks
     case camera, gear, chip, keyboard, floppy, printer, serial, clock, speaker
-    case step, atPC, eject, record, gamepad, listing
+    case step, over, atPC, eject, record, gamepad, listing
 }
 
 /// An icon as a SwiftUI view.
@@ -244,6 +244,22 @@ func draw(_ icon: Icon, in rect: CGRect, context: inout GraphicsContext) {
         line(0.16, 0.5, 0.62, 0.5)
         head(p(0.62, 0.5), 0, s * 0.18)
         line(0.78, 0.24, 0.78, 0.76)
+
+    // An arc that jumps over a dot and comes down past it: a call run to the line after it,
+    // rather than stepped into. The desktop's drawing, so the two read as one control.
+    case .over:
+        let centre = p(0.5, 0.62)
+        var path = Path()
+        path.addArc(
+            center: centre,
+            radius: s * 0.34,
+            startAngle: .degrees(180),
+            endAngle: .degrees(360),
+            clockwise: false
+        )
+        stroke(path)
+        head(CGPoint(x: centre.x + s * 0.34, y: centre.y), 90, s * 0.18)
+        dot(0.5, 0.80, 0.08)
 
     // A crosshair: go to where the program counter is.
     case .atPC:

@@ -39,6 +39,7 @@ extern crate alloc;
 extern crate std;
 
 pub mod expr;
+pub mod hl;
 pub mod inst;
 pub mod lex;
 pub mod out;
@@ -271,7 +272,7 @@ impl Ctx for EvalCtx<'_> {
 /// Directives that take no label and produce no bytes.
 const IGNORED: &[&str] = &["TITLE", "PAGE", "SUBTTL", "PSECT", "NAME", "LIST", "NOLIST"];
 
-fn is_directive(name: &str) -> bool {
+pub(crate) fn is_directive(name: &str) -> bool {
     let u = name.trim_start_matches('.').to_ascii_uppercase();
     matches!(
         u.as_str(),

@@ -228,6 +228,180 @@ pub fn line(src: &str) -> Result<Vec<Spanned>, LexError> {
     Ok(out)
 }
 
+/// What a run of bytes in a line is, without saying yet what it *means*.
+///
+/// [`Piece`] is [`Spanned`]'s counterpart for anyone who has to put the line back on a
+/// screen rather than assemble it. Three things make [`line`] unusable for that, and all
+/// three are deliberate on its part:
+///
+/// - **No extents.** `Spanned` has a start and no end, and the end cannot be recovered from
+///   the token: `Tok::Num` has thrown the source text away — `100`, `64h` and `$40` all
+///   arrive as the same `i64` — and `Tok::Str` has collapsed its doubled quotes.
+/// - **No comments.** `;` breaks out of the loop and a `*` or `;` in column one returns
+///   nothing at all, so the one thing most worth greying out is invisible.
+/// - **No whitespace**, which a gutter and a caret both need to agree with the text about.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PieceKind {
+    /// A label, mnemonic, directive, register or symbol — [`line`] cannot tell these apart
+    /// either. Which one it is is [`crate::hl`]'s question.
+    Ident,
+    Num,
+    Str,
+    Punct,
+    Comment,
+    Space,
+    /// From where the line stopped making sense to the end of it. [`line`] would have
+    /// returned `Err` here and given up on the whole line; a screen still has to draw it.
+    Bad,
+}
+
+/// A run of bytes in one line, and what kind of run it is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Piece {
+    pub kind: PieceKind,
+    /// 0-based byte offset, the same as [`Spanned::col`].
+    pub start: usize,
+    pub len: usize,
+}
+
+/// Scan one line into pieces, keeping everything — comments, whitespace and all.
+///
+/// Never fails. Where [`line`] returns `Err` and abandons the line, this marks the rest of
+/// it [`PieceKind::Bad`] and stops, because a text view still has to draw those bytes.
+///
+/// This is a second scanner beside [`line`] rather than a refactor of it. `line` is the
+/// assembler's hot path, run twice over every line of every source; widening `Spanned` to
+/// carry extents and trivia would slow the thing that matters for the sake of the thing
+/// that does not. The two are pinned to each other by a test instead —
+/// `pieces_and_line_see_the_same_tokens` — which is the arrangement that keeps a
+/// highlighter from quietly disagreeing with the compiler about where a token is.
+pub fn pieces(src: &str) -> Vec<Piece> {
+    let b = src.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    let mut push = |kind: PieceKind, start: usize, end: usize| {
+        if end > start {
+            out.push(Piece {
+                kind,
+                start,
+                len: end - start,
+            });
+        }
+    };
+
+    // A `*` or `;` in column one is a whole-line comment — the same rule `line` applies by
+    // returning no tokens for it.
+    if matches!(b.first(), Some(b'*') | Some(b';')) {
+        push(PieceKind::Comment, 0, b.len());
+        return out;
+    }
+
+    while i < b.len() {
+        let c = b[i];
+        let start = i;
+        match c {
+            b' ' | b'\t' | b'\r' => {
+                while i < b.len() && matches!(b[i], b' ' | b'\t' | b'\r') {
+                    i += 1;
+                }
+                push(PieceKind::Space, start, i);
+            }
+            b';' => {
+                push(PieceKind::Comment, start, b.len());
+                i = b.len();
+            }
+            b'"' | b'\'' => {
+                let quote = c;
+                i += 1;
+                let mut closed = false;
+                while let Some(&ch) = b.get(i) {
+                    if ch != quote {
+                        i += 1;
+                        continue;
+                    }
+                    // A doubled quote is an escaped one, exactly as `line` reads it.
+                    if b.get(i + 1) == Some(&quote) {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    closed = true;
+                    break;
+                }
+                push(
+                    if closed {
+                        PieceKind::Str
+                    } else {
+                        PieceKind::Bad
+                    },
+                    start,
+                    i,
+                );
+            }
+            b'$' => {
+                let digits = b[i + 1..]
+                    .iter()
+                    .take_while(|c| c.is_ascii_hexdigit())
+                    .count();
+                // `$` with hex after it is a number; a bare `$` is the program counter,
+                // which is a value too, so both colour the same way.
+                i += 1 + digits;
+                push(PieceKind::Num, start, i);
+            }
+            b'%' if b.get(i + 1).is_some_and(|c| matches!(c, b'0' | b'1')) => {
+                i += 1;
+                while i < b.len() && matches!(b[i], b'0' | b'1') {
+                    i += 1;
+                }
+                push(PieceKind::Num, start, i);
+            }
+            b'&' => {
+                let radix = match b.get(i + 1).map(|c| c.to_ascii_uppercase()) {
+                    Some(b'H') => 16,
+                    Some(b'B') => 2,
+                    Some(b'O') => 8,
+                    // `line` returns Err here and the whole line is unusable to it.
+                    _ => {
+                        push(PieceKind::Bad, start, b.len());
+                        return out;
+                    }
+                };
+                i += 2;
+                while i < b.len() && digit_val(b[i]).is_some_and(|d| d < radix) {
+                    i += 1;
+                }
+                push(PieceKind::Num, start, i);
+            }
+            c if c.is_ascii_digit() => match number(b, i) {
+                Some((_, next)) => {
+                    i = next;
+                    push(PieceKind::Num, start, i);
+                }
+                None => {
+                    push(PieceKind::Bad, start, b.len());
+                    return out;
+                }
+            },
+            c if is_ident_start(c) => {
+                while i < b.len() && is_ident_body(b[i]) {
+                    i += 1;
+                }
+                // A `'` straight after identifier characters belongs to the identifier, so
+                // `EX AF,AF'` does not open a string and swallow the rest of the line.
+                if b.get(i) == Some(&b'\'') {
+                    i += 1;
+                }
+                push(PieceKind::Ident, start, i);
+            }
+            _ => {
+                i += 1;
+                push(PieceKind::Punct, start, i);
+            }
+        }
+    }
+    out
+}
+
 fn parse_radix(digits: &[u8], radix: i64) -> Option<i64> {
     if digits.is_empty() {
         return None;
@@ -370,6 +544,117 @@ mod tests {
         assert_eq!(toks("$3C00"), vec![Tok::Num(0x3C00)]);
         assert_eq!(toks("$"), vec![Tok::Here]);
         assert_eq!(toks("$+2"), vec![Tok::Here, Tok::Punct('+'), Tok::Num(2)]);
+    }
+
+    /// Lines worth scanning both ways: every shape the lexer has a branch for.
+    const CORPUS: &[&str] = &[
+        "",
+        "; a whole-line comment",
+        "* an EDTASM whole-line comment",
+        "START:\tLD\tA,5\t\t; load it",
+        "\tORG\t7D00h",
+        "LOOP\tDJNZ\tLOOP",
+        "\tLD\tHL,$3C00",
+        "\tLD\tA,(HL)",
+        "\tJP\tNZ,START",
+        "\tRET\tC",
+        "\tEX\tAF,AF'",
+        "\tDEFM\t\"hello\"",
+        "\tDEFM\t\"say \"\"hi\"\"\"",
+        "\tDEFB\t%1010,&HFF,&B11,&O17,0FFh,10",
+        "\tDEFW\t$+2",
+        "\tLD\tA,$",
+        ".LOCAL\tRET",
+        "@AT\tNOP",
+        "\tLD\tIXH,B",
+        "\tBIT\t7,(IX+3)",
+        "NAME\tEQU\t1+2*(3-4)",
+        "\tLD\tA,'x'",
+    ];
+
+    /// **The pin between the two scanners.** Whatever `pieces` thinks is a token, `line`
+    /// must think so too, in the same place and in the same order.
+    ///
+    /// `pieces` is a second scanner over the same grammar, written because `line` throws
+    /// away the extents, the comments and the whitespace a screen needs. Two scanners is a
+    /// standing invitation to drift, and a highlighter that disagrees with the compiler
+    /// about where a token starts puts the caret in the wrong place. This is what stops
+    /// that being discovered by a person instead of by a test.
+    #[test]
+    fn pieces_and_line_see_the_same_tokens() {
+        for src in CORPUS {
+            let Ok(toks) = line(src) else { continue };
+            let scanned: Vec<Piece> = pieces(src)
+                .into_iter()
+                .filter(|p| !matches!(p.kind, PieceKind::Space | PieceKind::Comment))
+                .collect();
+            assert_eq!(
+                scanned.len(),
+                toks.len(),
+                "different token counts for {src:?}\n  pieces {scanned:?}\n  line   {toks:?}"
+            );
+            for (p, t) in scanned.iter().zip(&toks) {
+                assert_eq!(
+                    p.start, t.col,
+                    "different columns for {src:?}: piece {p:?} against token {t:?}"
+                );
+            }
+        }
+    }
+
+    /// Every byte of the line is in exactly one piece, so a caller can paint the whole line
+    /// from them and a caret can be placed anywhere in it.
+    #[test]
+    fn pieces_cover_every_byte_exactly_once() {
+        for src in CORPUS {
+            let ps = pieces(src);
+            let mut at = 0usize;
+            for p in &ps {
+                assert_eq!(p.start, at, "a gap or an overlap in {src:?}: {ps:?}");
+                assert!(p.len > 0, "an empty piece in {src:?}: {ps:?}");
+                at = p.start + p.len;
+            }
+            assert_eq!(at, src.len(), "the tail of {src:?} is uncovered: {ps:?}");
+        }
+    }
+
+    /// A comment is one piece, whether it starts the line or ends it, and `line` sees
+    /// neither.
+    #[test]
+    fn a_comment_is_one_piece_and_runs_to_the_end() {
+        for src in ["; all of it", "* all of it"] {
+            assert_eq!(
+                pieces(src),
+                vec![Piece {
+                    kind: PieceKind::Comment,
+                    start: 0,
+                    len: src.len()
+                }],
+                "{src:?}"
+            );
+            assert!(line(src).unwrap().is_empty(), "{src:?}");
+        }
+        let trailing = pieces("\tNOP\t; and the rest");
+        let comment = trailing.last().expect("a trailing comment is a piece");
+        assert_eq!(comment.kind, PieceKind::Comment);
+        assert_eq!(comment.start + comment.len, "\tNOP\t; and the rest".len());
+    }
+
+    /// Where `line` gives up on the line, `pieces` marks the rest bad and hands it back —
+    /// because the text still has to be drawn, and drawing nothing is not an option.
+    #[test]
+    fn what_does_not_lex_becomes_bad_to_the_end_of_the_line() {
+        for src in ["\tDEFM \"unterminated", "\tDEFB &Z1", "\tDEFB 99999999999999999999"] {
+            assert!(line(src).is_err(), "this test needs a line that fails: {src:?}");
+            let ps = pieces(src);
+            let last = ps.last().unwrap_or_else(|| panic!("no pieces for {src:?}"));
+            assert_eq!(last.kind, PieceKind::Bad, "{src:?}: {ps:?}");
+            assert_eq!(
+                last.start + last.len,
+                src.len(),
+                "bad should run to the end of {src:?}: {ps:?}"
+            );
+        }
     }
 
     /// A number must start with a digit, which is what keeps `0FFh` a number and

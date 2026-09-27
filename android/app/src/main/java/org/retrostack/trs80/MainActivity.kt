@@ -42,6 +42,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.retrostack.trs80.ui.BarRule
 import org.retrostack.trs80.ui.DebuggerSheet
+import org.retrostack.trs80.ui.EditorSheet
 import org.retrostack.trs80.ui.GamePad
 import org.retrostack.trs80.ui.Keyboard
 import org.retrostack.trs80.ui.MediaSheet
@@ -272,6 +273,7 @@ private fun Emulator(
             onScreenshot = { machine.screenshot() },
             onKeyboard = { keyboardOpen = !keyboardOpen },
             onPad = { sheet = Sheet.PAD },
+            onEditor = { sheet = Sheet.EDITOR },
             onDebug = { sheet = Sheet.DEBUGGER },
             onSettings = { section = Lamp.Section.MACHINE; sheet = Sheet.SETTINGS },
         )
@@ -350,6 +352,8 @@ private fun Emulator(
 
                 Sheet.PAD -> PadSheet(machine, pad) { pad = it }
 
+                Sheet.EDITOR -> EditorSheet(machine)
+
                 Sheet.MEDIA -> MediaSheet(
                     machine = machine,
                     files = files,
@@ -370,4 +374,4 @@ private fun Emulator(
     }
 }
 
-private enum class Sheet { SETTINGS, MEDIA, DEBUGGER, PAD }
+private enum class Sheet { SETTINGS, MEDIA, DEBUGGER, PAD, EDITOR }

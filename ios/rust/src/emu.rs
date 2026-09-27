@@ -367,6 +367,85 @@ impl Emu {
         Ok(())
     }
 
+    // ---- writing assembly -----------------------------------------------------------
+
+    /// Assemble a buffer, say where it would land, and optionally put it in the machine.
+    ///
+    /// One call rather than three, because *which button was pressed* is a decision and it
+    /// belongs on this side: Compile alone must change nothing, Compile & run must refuse to
+    /// load a program that would not all arrive, and neither of those is something an app
+    /// should be re-deciding in two languages.
+    ///
+    /// Never fails. A failed assembly is not an error condition in an editor, it is the
+    /// normal state of a file somebody is halfway through typing — so the problems come back
+    /// as data, each with its own line and column, rather than as one flattened sentence.
+    pub fn assemble(&self, src: &str, origin: u16, inject: bool, run: bool) -> String {
+        let ram_top = self.session.with(|c| c.machine.config().ram.top());
+        // No INCLUDE resolver, deliberately. With an include, a diagnostic's line is an
+        // offset into the flattened stream rather than into the file on screen, so tapping a
+        // problem would scroll somewhere wrong. It fails honestly instead.
+        let built = trs80_agent::asm::build(src, origin, ram_top, None);
+
+        let mut out = serde_json::json!({ "report": built.report });
+        if inject {
+            if built.loadable() {
+                let loaded = trs80_agent::asm::load(&self.session, &built, run);
+                out["loaded"] = serde_json::json!(loaded);
+            } else {
+                // Nothing is written unless all of it would stay written. Half-loading a
+                // program turns a readable message into a hung machine.
+                out["refused"] = serde_json::json!(built
+                    .report
+                    .segments
+                    .iter()
+                    .find(|s| !s.lands)
+                    .map(|s| s.note.clone())
+                    .unwrap_or_else(|| "there is nothing to load".to_string()));
+            }
+        }
+        out.to_string()
+    }
+
+    /// Read a source file out of the app's storage.
+    pub fn read_source(&self, name: &str) -> Result<String, String> {
+        let path = self.resolve(name)?;
+        Self::is_source(&path)?;
+        std::fs::read_to_string(&path).map_err(|e| format!("{name}: {e}"))
+    }
+
+    /// Write one back.
+    pub fn write_source(&self, name: &str, text: &str) -> Result<(), String> {
+        let path = self.resolve(name)?;
+        Self::is_source(&path)?;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("{name}: {e}"))?;
+        }
+        std::fs::write(&path, text.as_bytes()).map_err(|e| format!("{name}: {e}"))
+    }
+
+    /// Only assembly, and only inside the sandbox `resolve` already enforces.
+    ///
+    /// The extension check is here rather than in the bridge for the reason the sandbox rule
+    /// is: a boundary is the wrong place to keep a rule, because the next entry point added
+    /// will not have it.
+    fn is_source(path: &std::path::Path) -> Result<(), String> {
+        const EXTS: [&str; 4] = ["asm", "z80", "s", "mac"];
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        if EXTS.contains(&ext.as_str()) {
+            Ok(())
+        } else {
+            Err(format!(
+                "{}: the editor only opens assembly — {}",
+                path.file_name().and_then(|n| n.to_str()).unwrap_or("?"),
+                EXTS.join(", ")
+            ))
+        }
+    }
+
     // ---- the game pad ---------------------------------------------------------------
 
     /// How the pad is configured.
@@ -1124,5 +1203,86 @@ mod tests {
         let mut buf = [1.0f32; 16];
         assert_eq!(e.pull_audio(&mut buf), 0);
         assert_eq!(buf, [0.0; 16]);
+    }
+
+    /// **Compile changes nothing in the machine.** That is what makes it the button you can
+    /// lean on while fixing errors.
+    #[test]
+    fn compiling_does_not_touch_the_machine_and_injecting_does() {
+        let e = emu("compile");
+        let src = "\tORG\t7D00h\nGO:\tDEFB\t0C9h\n\tEND\tGO\n";
+
+        let report: serde_json::Value =
+            serde_json::from_str(&e.assemble(src, 0x7D00, false, false)).expect("json");
+        assert_eq!(report["report"]["ok"], true, "{report}");
+        assert!(report.get("loaded").is_none(), "compile must not load");
+        assert_ne!(
+            e.session.with(|c| c.machine.peek(0x7D00)),
+            0xC9,
+            "compile must not write"
+        );
+
+        let done: serde_json::Value =
+            serde_json::from_str(&e.assemble(src, 0x7D00, true, false)).expect("json");
+        assert_eq!(done["loaded"]["wrote"], 1, "{done}");
+        assert_eq!(e.session.with(|c| c.machine.peek(0x7D00)), 0xC9);
+    }
+
+    /// A program with nowhere to go is refused whole, and says why.
+    ///
+    /// Half-loading turns a readable message into a hung machine.
+    #[test]
+    fn a_program_that_would_not_fit_is_refused_and_says_why() {
+        let e = emu("nofit");
+        // The test machine is 16K, so RAM stops at 7FFF.
+        let out: serde_json::Value =
+            serde_json::from_str(&e.assemble("\tORG\t9000h\n\tDEFB\t1,2,3\n", 0x7D00, true, true))
+                .expect("json");
+        assert_eq!(out["report"]["ok"], true, "it assembles perfectly well");
+        assert!(out.get("loaded").is_none(), "but nothing was loaded");
+        assert!(
+            out["refused"]
+                .as_str()
+                .unwrap_or("")
+                .contains("past the top"),
+            "{out}"
+        );
+        assert_ne!(e.session.with(|c| c.machine.peek(0x9000)), 1);
+    }
+
+    /// Every error comes back separately, with somewhere to put the caret.
+    #[test]
+    fn errors_come_back_one_by_one() {
+        let e = emu("errors");
+        let out: serde_json::Value = serde_json::from_str(&e.assemble(
+            "\tLD\tA,MISSA\n\tLD\tB,MISSB\n\tLD\tC,MISSC\n",
+            0x7D00,
+            false,
+            false,
+        ))
+        .expect("json");
+        assert_eq!(out["report"]["ok"], false);
+        let problems = out["report"]["problems"].as_array().expect("a list");
+        assert_eq!(problems.len(), 3, "{out}");
+        assert_eq!(problems[0]["line"], 1);
+        assert_eq!(problems[2]["line"], 3);
+        assert!(problems[0]["col"].is_number(), "each one can be jumped to");
+    }
+
+    /// The editor opens assembly and nothing else, inside the sandbox.
+    #[test]
+    fn the_editor_only_opens_assembly_and_only_inside_the_sandbox() {
+        let e = emu("sources");
+        assert!(e.write_source("src/hello.asm", "\tRET\n").is_ok());
+        assert_eq!(e.read_source("src/hello.asm").unwrap(), "\tRET\n");
+
+        // Not a source file.
+        let refused = e.write_source("notes.txt", "hello").unwrap_err();
+        assert!(refused.contains("only opens assembly"), "{refused}");
+        assert!(e.read_source("media/disk.dsk").is_err());
+
+        // And the sandbox rule still applies, extension or not.
+        assert!(e.read_source("../escape.asm").is_err());
+        assert!(e.write_source("/tmp/escape.asm", "x").is_err());
     }
 }

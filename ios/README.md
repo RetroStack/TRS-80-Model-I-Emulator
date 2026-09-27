@@ -18,6 +18,7 @@ a SwiftUI app.
 | Display | 64 × 16 with the machine's own dot shape, 32-column wide mode, green-screen and scanline options |
 | Keyboard | The Model I's own layout, drawn to look like it — staggered rows, charcoal caps with both legends printed, two `SHIFT` keys, and `@`, `BREAK`, `CLEAR` and the arrows where the machine has them |
 | Game pad | A joystick for the arrows and two buttons over the screen, both reassignable — SPACE and CLEAR by default |
+| Assembler | Write Z80 assembly, compile it, and see where each segment would land in the machine before loading it |
 | Storage | Tapes (`.cas`, `.cpt`, `.wav`) and disks (`.dsk`, `.jv1`, `.jv3`, `.dmk`), written back |
 | Programs | `.cmd` unpacked, `.bas` tokenised and `.asm` assembled straight into memory |
 | Sound | The cassette-port DAC, which is what every Model I game with sound uses |

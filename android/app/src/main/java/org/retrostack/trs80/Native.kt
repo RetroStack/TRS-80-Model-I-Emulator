@@ -104,6 +104,30 @@ object Native {
     /** The game pad drawn over the screen. */
     const val SOURCE_PAD = 1
 
+    // ---- writing assembly -------------------------------------------------------------
+
+    /**
+     * Assembles a buffer and optionally puts it in the machine. Returns the report as JSON.
+     *
+     * One call rather than three, because *which button was pressed* is a decision and it
+     * belongs in Rust: Compile alone changes nothing, and Compile & run refuses to load a
+     * program that would not all arrive. Never throws for a failed assembly — the problems
+     * are the result, each with its own line and column.
+     */
+    external fun nativeAssemble(
+        handle: Long,
+        src: String,
+        origin: Int,
+        inject: Boolean,
+        run: Boolean,
+    ): String?
+
+    /** Reads a source file out of the app's storage. */
+    external fun nativeReadSource(handle: Long, name: String): String?
+
+    /** Writes one back. */
+    external fun nativeWriteSource(handle: Long, name: String, text: String)
+
     // ---- the game pad ---------------------------------------------------------------
 
     /**

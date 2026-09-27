@@ -296,6 +296,74 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeKey(
     }
 }
 
+// ---- writing assembly ---------------------------------------------------------------
+
+/// Assemble a buffer, and optionally put it in the machine. Returns the report as JSON.
+///
+/// Never throws for a failed assembly: the problems are the result, each with its own line
+/// and column, rather than one flattened sentence.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeAssemble<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass<'a>,
+    handle: jlong,
+    src: JString<'a>,
+    origin: jint,
+    inject: jboolean,
+    run: jboolean,
+) -> JString<'a> {
+    let text = match env.get_string(&src) {
+        Ok(s) => String::from(s),
+        Err(_) => String::new(),
+    };
+    let emu = emu!(handle, JString::from(JObject::null()));
+    let json = emu.assemble(
+        &text,
+        origin.clamp(0, 0xFFFF) as u16,
+        inject == JNI_TRUE,
+        run == JNI_TRUE,
+    );
+    java_string(&mut env, &json)
+}
+
+/// Read a source file out of the app's storage.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeReadSource<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass<'a>,
+    handle: jlong,
+    name: JString<'a>,
+) -> JString<'a> {
+    let name = match env.get_string(&name) {
+        Ok(s) => String::from(s),
+        Err(_) => return JString::from(JObject::null()),
+    };
+    let emu = emu!(handle, JString::from(JObject::null()));
+    match emu.read_source(&name) {
+        Ok(text) => java_string(&mut env, &text),
+        Err(e) => throw(&mut env, &e, JString::from(JObject::null())),
+    }
+}
+
+/// Write one back.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeWriteSource(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    name: JString,
+    text: JString,
+) {
+    let (Ok(name), Ok(text)) = (env.get_string(&name), env.get_string(&text)) else {
+        throw(&mut env, "a name and some text are both needed", ());
+        return;
+    };
+    let emu = emu!(handle);
+    if let Err(e) = emu.write_source(&String::from(name), &String::from(text)) {
+        throw(&mut env, &e, ());
+    }
+}
+
 // ---- the game pad -------------------------------------------------------------------
 
 /// Store a pad, and return what had to be put right as one line per repair.

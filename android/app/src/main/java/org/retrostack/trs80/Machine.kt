@@ -139,6 +139,20 @@ class Machine private constructor(
         guard { Native.nativeKey(handle, code, down, source) }
     fun releaseAll() = guard { Native.nativeReleaseAll(handle) }
 
+    // ---- writing assembly -------------------------------------------------------------
+
+    /** Assembles [src]; with [inject] puts it in the machine, and with [run] starts it. */
+    fun assemble(src: String, origin: Int, inject: Boolean, run: Boolean): String =
+        guardValue("{}") { Native.nativeAssemble(handle, src, origin, inject, run) ?: "{}" }
+
+    /** Reads a source file, or null if it could not be read — the reason is in [message]. */
+    fun readSource(name: String): String? =
+        guardValue(null) { Native.nativeReadSource(handle, name) }
+
+    /** Writes one back. */
+    fun writeSource(name: String, text: String) =
+        guard { Native.nativeWriteSource(handle, name, text) }
+
     // ---- the game pad ---------------------------------------------------------------
 
     /** Stores a pad; returns what had to be put right, one line per repair, or `""`. */

@@ -68,6 +68,7 @@ fun Toolbar(
     onScreenshot: () -> Unit,
     onKeyboard: () -> Unit,
     onPad: () -> Unit,
+    onEditor: () -> Unit,
     onDebug: () -> Unit,
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
@@ -103,6 +104,7 @@ fun Toolbar(
 
         IconButton(Icon.KEYBOARD, "Keys", onKeyboard)
         IconButton(Icon.GAMEPAD, "Pad", onPad)
+        IconButton(Icon.LISTING, "Code", onEditor)
         IconButton(Icon.CHIP, "Debug", onDebug)
         IconButton(Icon.GEAR, "Setup", onSettings)
     }

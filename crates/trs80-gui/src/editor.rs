@@ -51,6 +51,24 @@ pub(crate) struct Editor {
     /// address is not an error while you are typing it.
     pub(crate) origin: String,
     pub(crate) highlighter: Highlighter,
+    /// The last build. `Built` holds the assembled bytes and is not `Clone`, so it is kept
+    /// rather than copied; the editor needs it again if Compile & Run follows Compile.
+    built: Option<trs80_agent::asm::Built>,
+    /// Somewhere to put the caret, asked for by a click on the problem list and acted on when
+    /// the text is next drawn — which is the only moment the galley exists to scroll to.
+    jump: Option<Spot>,
+    /// Set by Compile & run, cleared when the text area next draws without taking focus.
+    release_keyboard: bool,
+}
+
+/// A place in the text, as a problem describes it.
+#[derive(Clone, Copy)]
+struct Spot {
+    /// 1-based, as `Problem::line` is.
+    line: u32,
+    /// A 0-based byte offset into that line, or `None` for the whole line.
+    col: Option<u32>,
+    len: u32,
 }
 
 /// The default origin, written the way the source would write it.
@@ -69,6 +87,9 @@ impl Default for Editor {
             dirty: false,
             origin: default_origin(),
             highlighter: Highlighter::default(),
+            built: None,
+            jump: None,
+            release_keyboard: false,
         }
     }
 }
@@ -92,6 +113,10 @@ impl Editor {
         self.path = path;
         self.dirty = false;
         self.highlighter.forget();
+        // The old report was about the old text. Keeping it would leave a problem list
+        // pointing at lines that are no longer there.
+        self.built = None;
+        self.jump = None;
     }
 }
 
@@ -280,12 +305,24 @@ impl App {
                 egui::Window::new("Assembler")
                     .open(&mut open)
                     .default_width(700.0)
-                    .show(ctx, |ui| self.editor_ui(ui));
+                    .show(ctx, |ui| {
+                        self.editor_bar(ui);
+                        ui.separator();
+                        self.editor_ui(ui);
+                        ui.separator();
+                        self.editor_report(ui);
+                    });
                 self.show_editor = open;
             } else {
                 egui::TopBottomPanel::top("editor-bar")
                     .frame(crate::toolbar::bar_frame(&ctx.style()))
                     .show(ctx, |ui| self.editor_bar(ui));
+                // Resizable, because the balance between source and report is a matter of
+                // what you are doing: writing wants the text, fixing wants the list.
+                egui::TopBottomPanel::bottom("editor-report")
+                    .resizable(true)
+                    .default_height(190.0)
+                    .show(ctx, |ui| self.editor_report(ui));
                 egui::CentralPanel::default().show(ctx, |ui| self.editor_ui(ui));
                 if ctx.input(|i| i.viewport().close_requested()) {
                     self.show_editor = false;
@@ -322,7 +359,116 @@ impl App {
                     .hint_text(default_origin()),
             )
             .on_hover_text("where a source with no ORG of its own is assembled");
+            ui.separator();
+            // Two buttons, not one with a tick box: whether to run it is a decision made at
+            // the moment of pressing, and a mode you have to check first is a mode you get
+            // wrong. Compile alone changes nothing in the machine, which is what makes it
+            // safe to lean on while fixing errors.
+            if ui
+                .button("Compile")
+                .on_hover_text("assemble it and say where it would go, without loading anything")
+                .clicked()
+            {
+                self.editor_compile(false);
+            }
+            let ready = !self.editor.text.trim().is_empty();
+            if ui
+                .add_enabled(ready, egui::Button::new("Compile & run"))
+                .on_hover_text("assemble it, put it in the machine, and jump to its entry point")
+                .clicked()
+            {
+                self.editor_compile(true);
+            }
         });
+    }
+
+    /// Assemble what is in the buffer, and optionally hand it to the machine.
+    fn editor_compile(&mut self, run: bool) {
+        let typed = self.editor.origin.trim();
+        let Some(origin) = trs80_agent::encode::parse_addr(typed).filter(|a| *a <= 0xFFFF) else {
+            self.fail(format!(
+                "origin {typed:?}: hex needs a marker, as in 7D00h or 0x7D00"
+            ));
+            return;
+        };
+        // Against the machine that is actually running, not against a default: the whole point
+        // of the memory map is that 7D00h is fine on one machine and off the end of another.
+        let ram_top = self.session.with(|ctx| ctx.machine.config().ram.top());
+        let built = trs80_agent::asm::build(&self.editor.text, origin as u16, ram_top, None);
+
+        let report = &built.report;
+        if !report.ok {
+            let errors = report
+                .problems
+                .iter()
+                .filter(|p| p.severity == trs80_agent::asm::Severity::Error)
+                .count();
+            self.fail(format!(
+                "{errors} error{}",
+                if errors == 1 { "" } else { "s" }
+            ));
+            // Straight to the first one, which is where you were going anyway.
+            self.editor.jump = report.problems.first().map(|p| Spot {
+                line: p.line,
+                col: p.col,
+                len: p.len,
+            });
+            self.editor.built = Some(built);
+            return;
+        }
+
+        if !run {
+            let where_to = match report.segments.first() {
+                Some(s) => s.note.clone(),
+                None => "nothing to load".to_owned(),
+            };
+            self.say(format!("assembled {} bytes - {where_to}", report.bytes));
+            self.editor.built = Some(built);
+            return;
+        }
+
+        // Nothing is written unless all of it would stay written. Half-loading a program turns
+        // a readable message into a hung machine.
+        if !built.loadable() {
+            let why = report
+                .segments
+                .iter()
+                .find(|s| !s.lands)
+                .map(|s| s.note.clone())
+                .unwrap_or_else(|| "nothing to load".to_owned());
+            self.fail(format!("not loaded: {why}"));
+            self.editor.built = Some(built);
+            return;
+        }
+
+        let loaded = trs80_agent::asm::load(&self.session, &built, true);
+        match (loaded.lost.is_empty(), loaded.started) {
+            (true, Some(at)) => {
+                // The machine cannot be typed into while a text field here holds the focus —
+                // `handle_input` stands aside on `wants_keyboard_input`, and one `Context`
+                // serves both windows. Having just started a game, that is precisely the
+                // wrong state to leave it in.
+                self.editor_release_keyboard();
+                self.say(format!(
+                    "loaded {} bytes, running at {at:04X}",
+                    loaded.wrote
+                ));
+            }
+            (true, None) => self.say(format!(
+                "loaded {} bytes - no END directive, so there is no entry point to jump to",
+                loaded.wrote
+            )),
+            (false, _) => self.fail(format!("{} did not store", loaded.lost.join(", "))),
+        }
+        self.editor.built = Some(built);
+    }
+
+    /// Give the keyboard back to the machine.
+    fn editor_release_keyboard(&mut self) {
+        // Deferred to the next frame's start rather than done here: this runs from inside the
+        // editor's viewport, and the `TextEdit` that holds the focus has not been drawn yet
+        // this frame, so surrendering now would be undone by its own `show`.
+        self.editor.release_keyboard = true;
     }
 
     fn editor_open(&mut self) {
@@ -362,6 +508,101 @@ impl App {
         }
     }
 
+    /// Where the bytes go, and what is wrong.
+    fn editor_report(&mut self, ui: &mut egui::Ui) {
+        let Some(built) = &self.editor.built else {
+            ui.horizontal(|ui| {
+                ui.small("Compile to see where this would land in the machine.");
+            });
+            return;
+        };
+        let report = &built.report;
+
+        // The machine this was measured against, named the way the Setup window names it
+        // rather than as a bare hex number nobody has to hand.
+        ui.horizontal_wrapped(|ui| {
+            ui.small(format!(
+                "{}K machine, RAM to {:04X}, origin {:04X}",
+                (report.ram_top as u32 + 1 - 0x4000) / 1024,
+                report.ram_top,
+                report.origin
+            ));
+            if let Some(entry) = report.entry {
+                ui.small(format!("entry {entry:04X}"));
+            }
+            if report.bytes > 0 {
+                ui.small(format!("{} bytes", report.bytes));
+            }
+        });
+
+        // The memory map: one line per segment, in the colour of whether it would work.
+        for seg in &report.segments {
+            let colour = if seg.lands {
+                ui.visuals().text_color()
+            } else {
+                WARN
+            };
+            ui.horizontal(|ui| {
+                ui.colored_label(
+                    colour,
+                    egui::RichText::new(&seg.note).monospace().size(FONT - 1.0),
+                );
+            });
+        }
+
+        if report.problems.is_empty() {
+            if report.ok {
+                ui.small("No problems.");
+            }
+            return;
+        }
+
+        ui.separator();
+        let mut jump = None;
+        egui::ScrollArea::vertical()
+            .id_salt("editor-problems")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for p in &report.problems {
+                    let error = p.severity == trs80_agent::asm::Severity::Error;
+                    let at = match p.col {
+                        Some(c) => format!("{}:{}", p.line, c + 1),
+                        None => format!("{}", p.line),
+                    };
+                    // One clickable row per problem, because "go to the mistake" is the only
+                    // thing anyone wants to do with one.
+                    let row = ui.selectable_label(
+                        false,
+                        egui::RichText::new(format!("{at:>9}  {}", p.message))
+                            .monospace()
+                            .size(FONT - 1.0)
+                            .color(if error {
+                                WARN
+                            } else {
+                                ui.visuals().text_color()
+                            }),
+                    );
+                    if row.on_hover_text(p.source.trim()).clicked() {
+                        jump = Some(Spot {
+                            line: p.line,
+                            col: p.col,
+                            len: p.len,
+                        });
+                    }
+                }
+                if report.truncated > 0 {
+                    ui.colored_label(
+                        WARN,
+                        format!("... and {} more, not listed", report.truncated),
+                    );
+                }
+            });
+        // Set after the loop: `report` borrows `self.editor` for as long as the rows are drawn.
+        if jump.is_some() {
+            self.editor.jump = jump;
+        }
+    }
+
     /// The gutter and the text.
     fn editor_ui(&mut self, ui: &mut egui::Ui) {
         egui::ScrollArea::both()
@@ -370,12 +611,19 @@ impl App {
                 // Disjoint borrows: the layouter is `&mut dyn FnMut`, so it cannot capture
                 // `self` while `TextEdit` holds `self.editor.text`. Splitting the struct here
                 // is what makes the call compile at all.
+                // The layouter is `&mut dyn FnMut`, so it cannot capture `self` while
+                // `TextEdit` holds `self.editor.text`. Splitting the struct into disjoint
+                // fields here is what makes the call compile at all.
                 let Editor {
                     text,
                     dirty,
                     highlighter,
+                    jump,
+                    release_keyboard: release,
                     ..
                 } = &mut self.editor;
+                // Resolved before `text` is borrowed by `TextEdit`.
+                let jump = jump.take().and_then(|spot| locate_in(text, spot));
 
                 let mut layouter =
                     |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap: f32| -> Arc<egui::Galley> {
@@ -401,9 +649,88 @@ impl App {
                     }
 
                     paint_gutter(ui, gutter, &out);
+                    if let Some((from, len)) = jump {
+                        go_to(ui, &out, from, len);
+                    }
+                    if std::mem::take(release) {
+                        // The machine is deaf while anything here holds the focus, and one
+                        // `Context` serves both windows.
+                        ui.memory_mut(|m| m.stop_text_input());
+                    }
                 });
             });
     }
+}
+
+/// Where a problem's spot is in the text, as a character index and a character count.
+///
+/// Characters and not bytes, because that is what a `CCursor` counts, while a problem's column
+/// is a byte offset into its line — the assembler works in bytes. A comment with an accented
+/// letter in it above the error is enough to make the difference show, and it would put the
+/// caret a character to the left of where it belongs for the rest of the file.
+fn locate_in(text: &str, spot: Spot) -> Option<(usize, usize)> {
+    let mut at = 0usize;
+    for (n, line) in text.split_inclusive('\n').enumerate() {
+        if n as u32 + 1 == spot.line {
+            let bare = line.trim_end_matches(['\n', '\r']);
+            let from = (spot.col.unwrap_or(0) as usize).min(bare.len());
+            // Zero length means "no better idea than the rest of the line", which is also what
+            // every problem with no column carries.
+            let to = match spot.len {
+                0 => bare.len(),
+                n => (from + n as usize).min(bare.len()),
+            };
+            // Byte offsets have to land on character boundaries before they can be counted.
+            let from = floor_char(bare, from);
+            let to = floor_char(bare, to.max(from));
+            return Some((
+                text[..at].chars().count() + bare[..from].chars().count(),
+                bare[from..to].chars().count(),
+            ));
+        }
+        at += line.len();
+    }
+    None
+}
+
+/// The nearest character boundary at or before `byte`.
+///
+/// A column the assembler reported is always on one. A `len` added to it might not be, if the
+/// token it measured ends inside a multi-byte character — and slicing a `str` there panics.
+fn floor_char(s: &str, byte: usize) -> usize {
+    let mut at = byte.min(s.len());
+    while at > 0 && !s.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
+/// Put the caret on a problem, select what it covers, and scroll it into view.
+///
+/// Setting the cursor is not enough on its own: `TextEditState` moves the caret but the scroll
+/// area has no idea anything happened, so on a long file the selection lands somewhere off
+/// screen and the window looks like it ignored the click. `scroll_to_rect` is the other half.
+fn go_to(ui: &egui::Ui, out: &egui::widgets::text_edit::TextEditOutput, from: usize, len: usize) {
+    use egui::text::CCursor;
+    let (a, b) = (CCursor::new(from), CCursor::new(from + len));
+    let mut state = out.state.clone();
+    // Selected rather than merely pointed at, so the offending token is visible as well as
+    // reachable — a bare caret in a wall of monospace is easy to lose.
+    state
+        .cursor
+        .set_char_range(Some(egui::text::CCursorRange::two(a, b)));
+    state.store(ui.ctx(), out.response.id);
+    out.response.request_focus();
+
+    let at = out
+        .galley
+        .pos_from_cursor(a)
+        .translate(out.galley_pos.to_vec2());
+    let to = out
+        .galley
+        .pos_from_cursor(b)
+        .translate(out.galley_pos.to_vec2());
+    ui.scroll_to_rect(at.union(to), Some(egui::Align::Center));
 }
 
 /// Line numbers, pinned to the rows the galley actually laid out.
@@ -544,6 +871,223 @@ mod tests {
 
         e.dirty = true;
         assert!(e.title().ends_with('*'), "{}", e.title());
+    }
+
+    /// A window with a paused machine, built the way the real one is.
+    fn app() -> App {
+        use trs80_core::{MachineConfig, Roms};
+        use trs80_host::{MediaLibrary, Session, Settings, Speed};
+        let roms = Roms::embedded();
+        let session = Session::spawn(MachineConfig::base_16k(), roms.clone(), Speed::Paused)
+            .expect("a machine thread");
+        App::new(
+            session,
+            &roms,
+            MediaLibrary::from_dirs(Vec::new()),
+            Settings::default(),
+            None,
+        )
+    }
+
+    /// What the report panel says, as text, read out of the accessibility tree.
+    ///
+    /// Unlike `settings::setup`'s snapshot, this keeps `Role::TextRun` and reads `value()` as
+    /// well as `label()`. Neither is a preference: this panel is built from `ui.small` and
+    /// `ui.colored_label`, whose own nodes carry no label at all — every word of it lives in a
+    /// `TextRun` child, as that child's *value*. Copying the other test's filter across gave an
+    /// empty tree and a while spent wondering why the panel had drawn nothing.
+    fn report_text(app: &mut App) -> String {
+        use egui_kittest::kittest::NodeT;
+        let mut out = String::new();
+        {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(860.0, 700.0))
+                .build_ui(|ui| app.editor_report(ui));
+            harness.run();
+            for node in harness.root().children_recursive() {
+                let node = node.accesskit_node();
+                for text in [node.label(), node.value().map(|v| v.to_owned())]
+                    .into_iter()
+                    .flatten()
+                {
+                    out.push_str(&text);
+                    out.push('\n');
+                }
+            }
+        }
+        out
+    }
+
+    /// **Compile changes nothing in the machine.** That is what makes it the button you lean
+    /// on while fixing errors, and it is worth a test rather than a comment.
+    #[test]
+    fn compile_alone_does_not_touch_the_machine() {
+        let mut app = app();
+        app.editor.text = "\tORG\t7D00h\nGO:\tDEFB\t0C9h\n\tEND\tGO\n".into();
+        let before = app.session.with(|c| c.machine.peek(0x7D00));
+
+        app.editor_compile(false);
+        assert_eq!(
+            app.session.with(|c| c.machine.peek(0x7D00)),
+            before,
+            "Compile must not write to memory"
+        );
+
+        let text = report_text(&mut app);
+        assert!(
+            text.contains("7D00-7D00"),
+            "it should say where it would go: {text}"
+        );
+        assert!(text.contains("RAM"), "{text}");
+        assert!(text.contains("entry 7D00"), "{text}");
+    }
+
+    /// Compile & run writes it and jumps to it.
+    #[test]
+    fn compile_and_run_loads_it_and_starts_it() {
+        let mut app = app();
+        app.editor.text = "\tORG\t7D00h\nGO:\tDEFB\t0C9h\n\tEND\tGO\n".into();
+        app.editor_compile(true);
+
+        assert_eq!(app.session.with(|c| c.machine.peek(0x7D00)), 0xC9);
+        assert_eq!(app.session.with(|c| c.machine.cpu.pc), 0x7D00);
+        // And it hands the keyboard back, because a game you cannot type into is not running
+        // as far as anyone watching is concerned.
+        assert!(app.editor.release_keyboard);
+    }
+
+    /// A program with nowhere to go is not loaded at all, and says why.
+    ///
+    /// Half-loading turns a readable message into a hung machine.
+    #[test]
+    fn a_program_that_would_not_fit_is_refused_whole() {
+        let mut app = app();
+        // This window's machine is 16K, so RAM stops at 7FFF.
+        app.editor.text = "\tORG\t9000h\nGO:\tDEFB\t1,2,3\n\tEND\tGO\n".into();
+        app.editor_compile(true);
+
+        assert_eq!(
+            app.session.with(|c| c.machine.peek(0x9000)),
+            0xFF,
+            "nothing written"
+        );
+        assert_eq!(app.session.with(|c| c.machine.cpu.pc), 0, "and not started");
+        let status = app.status.as_ref().expect("it should have said something");
+        assert!(status.failed, "{}", status.text);
+        assert!(status.text.contains("not loaded"), "{}", status.text);
+
+        let text = report_text(&mut app);
+        assert!(text.contains("past the top"), "{text}");
+    }
+
+    /// Every error gets its own row, with its own line and column.
+    #[test]
+    fn every_error_gets_a_row_in_the_list() {
+        let mut app = app();
+        app.editor.text = "\tLD\tA,MISSA\n\tLD\tB,MISSB\n\tLD\tC,MISSC\n".into();
+        app.editor_compile(false);
+
+        let text = report_text(&mut app);
+        for name in ["MISSA", "MISSB", "MISSC"] {
+            assert!(text.contains(name), "{name} is not in the list: {text}");
+        }
+        // Positions, so a reader can find them without the click.
+        assert!(text.contains("1:7"), "{text}");
+        assert!(text.contains("3:7"), "{text}");
+
+        // And compiling already asked to jump to the first, which is where you were going.
+        let spot = app
+            .editor
+            .jump
+            .expect("it should offer to go to the first one");
+        assert_eq!(spot.line, 1);
+    }
+
+    /// An origin that is not a number is reported rather than quietly replaced by a default.
+    #[test]
+    fn a_nonsense_origin_is_refused() {
+        let mut app = app();
+        app.editor.text = "\tRET\n".into();
+        app.editor.origin = "seven".into();
+        app.editor_compile(false);
+
+        let status = app.status.as_ref().expect("it should have said something");
+        assert!(status.failed, "{}", status.text);
+        assert!(
+            status.text.contains("hex needs a marker"),
+            "{}",
+            status.text
+        );
+        assert!(app.editor.built.is_none(), "and nothing was assembled");
+    }
+
+    /// The caret lands on the offending token, counted in characters rather than bytes.
+    ///
+    /// A problem's column is a byte offset — the assembler works in bytes — while a `CCursor`
+    /// counts characters. One accented letter in a comment above the error is enough to show
+    /// the difference, and it would shift the caret for the whole rest of the file.
+    #[test]
+    fn a_problem_points_at_its_token_even_past_a_multibyte_character() {
+        let text = "; caf\u{e9} and more\n\tLD\tA,FOO\n";
+        let spot = Spot {
+            line: 2,
+            col: Some(6),
+            len: 3,
+        };
+        let (from, len) = locate_in(text, spot).expect("line 2 exists");
+        let picked: String = text.chars().skip(from).take(len).collect();
+        assert_eq!(picked, "FOO", "byte {from} for {len}");
+    }
+
+    /// A problem with no column selects the whole line, since that is all it knows.
+    #[test]
+    fn a_problem_with_no_column_covers_its_line() {
+        let text = "\tRET\n\tLD\tHL,FOO+FOO\n";
+        let (from, len) = locate_in(
+            text,
+            Spot {
+                line: 2,
+                col: None,
+                len: 0,
+            },
+        )
+        .expect("line 2 exists");
+        let picked: String = text.chars().skip(from).take(len).collect();
+        assert_eq!(picked, "\tLD\tHL,FOO+FOO");
+    }
+
+    /// A byte offset that lands inside a multi-byte character is walked back rather than
+    /// panicking, which is what slicing a `str` there would do.
+    #[test]
+    fn a_column_inside_a_character_does_not_panic() {
+        let text = "\tDEFM\t\"caf\u{e9}\"\n";
+        // 10 is the second byte of the two-byte 'é'.
+        let (from, len) = locate_in(
+            text,
+            Spot {
+                line: 1,
+                col: Some(10),
+                len: 1,
+            },
+        )
+        .expect("line 1 exists");
+        let _ = text.chars().skip(from).take(len).collect::<String>();
+    }
+
+    /// Replacing the buffer drops the old report, which was about the old text.
+    #[test]
+    fn opening_a_file_forgets_the_last_report() {
+        let mut app = app();
+        app.editor.text = "\tRET\n".into();
+        app.editor_compile(false);
+        assert!(app.editor.built.is_some());
+
+        app.editor.set_text("\tNOP\n".into(), None);
+        assert!(
+            app.editor.built.is_none(),
+            "a problem list pointing at lines that are gone is worse than none"
+        );
+        assert!(app.editor.jump.is_none());
     }
 
     /// Laying out a 2,600-line source builds a job whose sections tile the text exactly, and

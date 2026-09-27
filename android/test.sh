@@ -67,6 +67,16 @@ if [ ! -f "$here/local.properties" ] && [ -z "${ANDROID_HOME:-}" ] && [ -z "${AN
     exit 0
 fi
 
+# Gradle needs a JDK, and macOS ships a `java` stub that exists on the PATH and then reports
+# that there is no runtime — so `command -v java` is not the check. Ask it to do something.
+if ! java -version >/dev/null 2>&1; then
+    echo
+    echo "note: no Java runtime, so the app's JVM tests were not run."
+    echo "      Gradle needs a JDK 17 or newer. The Rust tests above have already passed;"
+    echo "      they are the ones that cover the emulator."
+    exit 0
+fi
+
 echo
 echo "==> the app's JVM tests"
 # `testDebugUnitTest` and not `test`: the release variant's tests are the same tests

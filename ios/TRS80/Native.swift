@@ -1,6 +1,19 @@
 import Foundation
 import TRS80Core
 
+/// Which control is pressing a key.
+///
+/// The two reach different planes of the matrix and are wire-OR'd together, exactly as two
+/// parallel switches on one key would be — so a thumb lifting off the pad's SPACE cannot
+/// release the space bar the other hand is holding, and a joystick held up survives the drawn
+/// arrow being tapped.
+///
+/// The numbers are `TRS80_SOURCE_*` in `trs80.h`, and `NativeContractTests` holds them to it.
+enum KeySource: Int32 {
+    case keyboard = 0
+    case pad = 1
+}
+
 /// The emulator's C ABI, wrapped so no call site has to think about memory.
 ///
 /// Three rules live here and nowhere else:

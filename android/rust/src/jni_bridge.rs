@@ -27,6 +27,7 @@
 
 use crate::emu::Emu;
 use crate::frame::Look;
+use crate::keys;
 use jni::objects::{JByteArray, JClass, JFloatArray, JObject, JString};
 use jni::sys::{jboolean, jbyte, jdouble, jfloat, jint, jlong, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
@@ -283,9 +284,14 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeKey(
     handle: jlong,
     code: jint,
     down: jboolean,
+    source: jint,
 ) {
     let emu = emu!(handle);
-    if let Err(e) = emu.key(code as u8, down == JNI_TRUE) {
+    let Some(source) = keys::Source::from_code(source) else {
+        throw(&mut env, &format!("no input source {source}"), ());
+        return;
+    };
+    if let Err(e) = emu.key(code as u8, down == JNI_TRUE, source) {
         throw(&mut env, &e, ());
     }
 }

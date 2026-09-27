@@ -15,11 +15,22 @@ struct ContentView: View {
     @State private var generation: UInt64 = 0
     @State private var sheet: Sheet?
     @State private var keyboardShown = true
+    /// Held here rather than inside `KeyboardView`, so the game pad can clear it too — see
+    /// `ShiftLatch`. `@State` on a reference type keeps one instance across redraws.
+    @State private var shift: ShiftLatch
     @State private var files: [URL] = []
     @State private var details: [String: Any] = [:]
     @State private var picking = false
 
     @Environment(\.scenePhase) private var phase
+
+    /// Written out rather than left to the memberwise one, because `shift` has to be built
+    /// from `machine` and `@State` cannot see another property's value in a default.
+    init(machine: Machine, audio: Audio) {
+        self.machine = machine
+        self.audio = audio
+        _shift = State(initialValue: ShiftLatch(machine: machine))
+    }
 
     private enum Sheet: String, Identifiable {
         case settings, media, debugger
@@ -74,7 +85,7 @@ struct ContentView: View {
 
             if keyboardShown {
                 BarRule()
-                KeyboardView(machine: machine)
+                KeyboardView(machine: machine, shift: shift)
             }
 
             BarRule()

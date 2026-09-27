@@ -60,9 +60,9 @@ import org.retrostack.trs80.Machine
  * click event has already thrown that away.
  */
 @Composable
-fun Keyboard(machine: Machine, modifier: Modifier = Modifier) {
+fun Keyboard(machine: Machine, shift: ShiftLatch, modifier: Modifier = Modifier) {
     val rows = remember { runCatching { Machine.keyboard() }.getOrDefault(emptyList()) }
-    var shifted by remember { mutableStateOf(false) }
+    val shifted = shift.on
     val haptics = LocalHapticFeedback.current
 
     Column(
@@ -87,8 +87,7 @@ fun Keyboard(machine: Machine, modifier: Modifier = Modifier) {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             if (cap.code == SHIFT_CODE) {
                                 // Latching: a tap holds it, a second tap lets it go.
-                                shifted = !shifted
-                                machine.key(SHIFT_CODE, shifted)
+                                shift.toggle()
                             } else {
                                 machine.key(cap.code, true)
                             }
@@ -98,10 +97,7 @@ fun Keyboard(machine: Machine, modifier: Modifier = Modifier) {
                                 machine.key(cap.code, false)
                                 // The latch releases with the key it modified, which is
                                 // what makes one finger enough.
-                                if (shifted) {
-                                    shifted = false
-                                    machine.key(SHIFT_CODE, false)
-                                }
+                                shift.release()
                             }
                         },
                     )
@@ -112,7 +108,35 @@ fun Keyboard(machine: Machine, modifier: Modifier = Modifier) {
 }
 
 /** `SHIFT` is row 7, bit 0 of the matrix. */
-private const val SHIFT_CODE = 56
+const val SHIFT_CODE = 56
+
+/**
+ * The sticky `SHIFT` the drawn keyboard latches, held outside the keyboard so that the game
+ * pad can clear it too.
+ *
+ * It used to be a `remember` inside [Keyboard], which made it unreachable from anywhere else
+ * in the tree. That is a problem the moment a second control exists: the pad posts on its own
+ * plane of the matrix, but `SHIFT` on the keyboard's plane is wire-OR'd in just the same, so a
+ * pad button pressed while shift was latched would send SHIFT plus that key and leave the
+ * latch on indefinitely — nothing but a *keyboard* cap coming up ever released it.
+ */
+class ShiftLatch(private val machine: Machine) {
+    var on by mutableStateOf(false)
+        private set
+
+    /** A tap on a `SHIFT` cap. */
+    fun toggle() {
+        on = !on
+        machine.key(SHIFT_CODE, on)
+    }
+
+    /** Let it go if it is held — when the key it modified comes up, and when the pad is used. */
+    fun release() {
+        if (!on) return
+        on = false
+        machine.key(SHIFT_CODE, false)
+    }
+}
 
 @Composable
 private fun Cap(

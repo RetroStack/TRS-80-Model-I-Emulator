@@ -88,10 +88,27 @@ object Native {
 
     // ---- input --------------------------------------------------------------------
 
-    /** One matrix position, down or up. [code] is `row * 8 + bit`, as [Text.KEYBOARD] gives it. */
-    external fun nativeKey(handle: Long, code: Int, down: Boolean)
+    /**
+     * One matrix position, down or up. [code] is `row * 8 + bit`, as [Text.KEYBOARD] gives it.
+     *
+     * [source] says which control is pressing it — [SOURCE_KEYBOARD] or [SOURCE_PAD]. The two
+     * reach different planes of the matrix and are wire-OR'd together, exactly as two parallel
+     * switches on one key would be, so a thumb lifting off the pad's SPACE cannot release the
+     * space bar the other hand is holding.
+     */
+    external fun nativeKey(handle: Long, code: Int, down: Boolean, source: Int)
 
-    /** Releases everything held. Called when the app loses focus, so a key cannot stick. */
+    /** The drawn keyboard, and anything else a finger presses directly. Mirrors `keys::Source`. */
+    const val SOURCE_KEYBOARD = 0
+
+    /** The game pad drawn over the screen. */
+    const val SOURCE_PAD = 1
+
+    /**
+     * Releases everything held, on every source. Called when the app loses focus, so a key
+     * cannot stick — and every source, or the app comes back from the background with the game
+     * pad still holding whatever it was holding.
+     */
     external fun nativeReleaseAll(handle: Long)
 
     /** Types a string with the ROM's own key timings — for paste, not for the drawn keys. */

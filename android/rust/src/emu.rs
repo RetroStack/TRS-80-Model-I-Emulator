@@ -314,14 +314,15 @@ impl Emu {
     /// through here too — it is a position in the matrix, not a modifier this layer
     /// applies, and a shift synthesised into the same scan as its letter would be seen as
     /// neither.
-    pub fn key(&self, code: u8, down: bool) -> Result<(), String> {
+    /// `source` says which control is pressing it, and the two reach different planes of the
+    /// matrix so that neither can release the other's key — see [`keys::Source`].
+    pub fn key(&self, code: u8, down: bool, source: keys::Source) -> Result<(), String> {
         let key =
             keys::from_code(code).ok_or_else(|| format!("no key at matrix position {code}"))?;
+        let plane = source.input();
         self.session.post(move |c| {
-            c.machine.post_input(
-                trs80_core::InputSource::Human,
-                trs80_core::InputKind::Key { key, down },
-            )
+            c.machine
+                .post_input(plane, trs80_core::InputKind::Key { key, down })
         });
         Ok(())
     }
@@ -332,12 +333,16 @@ impl Emu {
     /// finger on a key leaves that key down for ever, and the machine comes back
     /// repeating it.
     pub fn release_all(&self) {
-        self.session.post(|c| {
-            c.machine.post_input(
-                trs80_core::InputSource::Human,
-                trs80_core::InputKind::ReleaseAll,
-            )
-        });
+        // Every plane, not just the keyboard's. `ReleaseAll` clears the plane it is posted to
+        // and leaves the others alone, so releasing only the keyboard's would bring the app
+        // back from the background with the game pad still holding whatever it was holding.
+        for source in keys::Source::ALL {
+            let plane = source.input();
+            self.session.post(move |c| {
+                c.machine
+                    .post_input(plane, trs80_core::InputKind::ReleaseAll)
+            });
+        }
     }
 
     /// Type a string, with the key-down and key-up timings the ROM expects.
@@ -927,10 +932,13 @@ mod tests {
     #[test]
     fn an_unknown_key_is_refused() {
         let e = emu("keys");
-        assert!(e.key(0, true).is_ok(), "@ is a real key");
+        assert!(
+            e.key(0, true, keys::Source::Keyboard).is_ok(),
+            "@ is a real key"
+        );
         // Rows 3 and 7 are short on the real machine.
-        assert!(e.key(30, true).is_err());
-        assert!(e.key(200, true).is_err());
+        assert!(e.key(30, true, keys::Source::Keyboard).is_err());
+        assert!(e.key(200, true, keys::Source::Keyboard).is_err());
     }
 
     /// Pausing does not lose the speed the machine will come back at.

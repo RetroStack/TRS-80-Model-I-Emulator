@@ -30,6 +30,7 @@ class NativeContractTest {
     }
 
     private val lib: String by lazy { File("../rust/src/lib.rs").readText() }
+    private val keys: String by lazy { File("../rust/src/keys.rs").readText() }
 
     /** `const NAME: jint = 7;` */
     private fun rustConst(name: String): Int {
@@ -61,6 +62,27 @@ class NativeContractTest {
         assertEquals(rustConst("TEXT_DISASM"), Native.Text.DISASM)
         assertEquals(rustConst("TEXT_PRESETS"), Native.Text.PRESETS)
         assertEquals(rustConst("TEXT_KEYBOARD"), Native.Text.KEYBOARD)
+    }
+
+    /**
+     * The two input sources are the same two numbers on both sides.
+     *
+     * These decide *which plane of the matrix* a key press lands on, and the planes are
+     * wire-OR'd rather than checked — so a mismatch does not throw. The pad would simply post
+     * on the keyboard's plane, and the bug this whole arrangement exists to prevent would come
+     * back silently: a thumb lifting off the pad's SPACE releasing the space bar the other hand
+     * is holding.
+     */
+    @Test
+    fun `the input sources have the same numbers on both sides`() {
+        fun variant(name: String): Int {
+            val m = Regex("""$name\s*=\s*(\d+)\s*,""").find(keys)
+            assertTrue("Source::$name is not declared in keys.rs", m != null)
+            return m!!.groupValues[1].toInt()
+        }
+        assertEquals(variant("Keyboard"), Native.SOURCE_KEYBOARD)
+        assertEquals(variant("Pad"), Native.SOURCE_PAD)
+        assertTrue("the two sources must differ", Native.SOURCE_KEYBOARD != Native.SOURCE_PAD)
     }
 
     /**

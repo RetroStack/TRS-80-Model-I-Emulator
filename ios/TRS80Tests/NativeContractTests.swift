@@ -72,6 +72,34 @@ struct NativeContractTests {
         }
     }
 
+    /// These decide *which plane of the matrix* a key press lands on, and the planes are
+    /// wire-OR'd rather than checked — so a mismatch does not fail anywhere. The pad would
+    /// simply post on the keyboard's plane, and the bug this whole arrangement exists to
+    /// prevent would come back silently: a thumb lifting off the pad's SPACE releasing the
+    /// space bar the other hand is holding.
+    @Test("The input sources have the same numbers in Swift, Rust and the header")
+    func inputSources() throws {
+        let keys = try Self.source("src/keys.rs")
+        let header = try Self.source("include/trs80.h")
+
+        for (variant, swift) in [("Keyboard", KeySource.keyboard), ("Pad", KeySource.pad)] {
+            let rust = try #require(
+                try Regex("\(variant)\\s*=\\s*(\\d+)\\s*,")
+                    .firstMatch(in: keys)?[1].substring,
+                "Source::\(variant) is not declared in keys.rs"
+            )
+            #expect(Int(rust) == Int(swift.rawValue), "Source::\(variant)")
+
+            let name = variant == "Keyboard" ? "TRS80_SOURCE_KEYBOARD" : "TRS80_SOURCE_PAD"
+            let inHeader = try #require(
+                try Regex("#define \(name) (\\d+)").firstMatch(in: header)?[1].substring,
+                "\(name) is not defined in trs80.h"
+            )
+            #expect(Int(inHeader) == Int(swift.rawValue), "\(name)")
+        }
+        #expect(KeySource.keyboard != KeySource.pad, "the two sources must differ")
+    }
+
     @Test("Text readouts have the same numbers on both sides")
     func textReadouts() throws {
         let ffi = try Self.source("src/ffi.rs")
@@ -250,7 +278,7 @@ struct LibraryTests {
         #expect(audio.allSatisfy { $0 == 0 })
 
         // And the ones that return nothing simply return.
-        trs80_key(nil, 0, true)
+        trs80_key(nil, 0, true, KeySource.keyboard.rawValue)
         trs80_reset(nil, false)
         trs80_free(nil)
     }

@@ -28,15 +28,48 @@ import SwiftUI
 /// on every desktop. It is still posted as a real matrix position, because the ROM reads
 /// the whole matrix and debounces it — a shift synthesised into the same scan as its
 /// letter would be seen as neither.
+/// `SHIFT` is row 7, bit 0 of the matrix.
+let shiftCode: Int32 = 56
+
+/// The sticky `SHIFT` the drawn keyboard latches, held outside the keyboard so that the game
+/// pad can clear it too.
+///
+/// It used to be `@State` inside `KeyboardView`, which made it unreachable from anywhere else
+/// in the tree. That is a problem the moment a second control exists: the pad posts on its own
+/// plane of the matrix, but `SHIFT` on the keyboard's plane is wire-OR'd in just the same, so a
+/// pad button pressed while shift was latched would send SHIFT plus that key and leave the
+/// latch on indefinitely — nothing but a *keyboard* cap coming up ever released it.
+@Observable
+final class ShiftLatch {
+    private(set) var on = false
+    private let machine: Machine
+
+    init(machine: Machine) {
+        self.machine = machine
+    }
+
+    /// A tap on a `SHIFT` cap.
+    func toggle() {
+        on.toggle()
+        machine.key(shiftCode, down: on)
+    }
+
+    /// Let it go if it is held — when the key it modified comes up, and when the pad is used.
+    func release() {
+        guard on else { return }
+        on = false
+        machine.key(shiftCode, down: false)
+    }
+}
+
 struct KeyboardView: View {
     let machine: Machine
+    let shift: ShiftLatch
 
     @State private var rows: [[Native.Cap]] = []
-    @State private var shifted = false
     @State private var held: Set<Int32> = []
 
-    /// `SHIFT` is row 7, bit 0 of the matrix.
-    private let shiftCode: Int32 = 56
+    private var shifted: Bool { shift.on }
 
     var body: some View {
         VStack(spacing: 3) {
@@ -72,8 +105,7 @@ struct KeyboardView: View {
     private func down(_ cap: Native.Cap) {
         guard !held.contains(cap.code) else { return }
         if cap.code == shiftCode {
-            shifted.toggle()
-            machine.key(shiftCode, down: shifted)
+            shift.toggle()
             return
         }
         held.insert(cap.code)
@@ -86,10 +118,7 @@ struct KeyboardView: View {
         machine.key(cap.code, down: false)
         // The latch releases with the key it modified, which is what makes one finger
         // enough.
-        if shifted {
-            shifted = false
-            machine.key(shiftCode, down: false)
-        }
+        shift.release()
     }
 }
 

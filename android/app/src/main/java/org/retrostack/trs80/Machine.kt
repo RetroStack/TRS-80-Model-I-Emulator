@@ -130,7 +130,13 @@ class Machine private constructor(
 
     // ---- what the toolbar presses ------------------------------------------------
 
-    fun key(code: Int, down: Boolean) = guard { Native.nativeKey(handle, code, down) }
+    /**
+     * One key of the matrix, from one of the two controls that can reach it.
+     *
+     * The default is the drawn keyboard, because that is every caller but the game pad.
+     */
+    fun key(code: Int, down: Boolean, source: Int = Native.SOURCE_KEYBOARD) =
+        guard { Native.nativeKey(handle, code, down, source) }
     fun releaseAll() = guard { Native.nativeReleaseAll(handle) }
     fun type(text: String) = guard { Native.nativeType(handle, text) }
 

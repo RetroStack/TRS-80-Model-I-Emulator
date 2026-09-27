@@ -125,10 +125,27 @@ void trs80_set_look(trs80_t *handle, bool green, bool scanlines);
  * Posted as it happens rather than synthesised with a typing delay: a finger really is on
  * the key, and the ROM's debounce should see exactly that. SHIFT goes through here too —
  * it is a position in the matrix, not a modifier this layer applies.
+ *
+ * `source` says which control is pressing it: TRS80_SOURCE_KEYBOARD for the drawn keys,
+ * TRS80_SOURCE_PAD for the game pad over the screen. The two reach different planes of the
+ * matrix and are wire-OR'd together, exactly as two parallel switches on one key would be —
+ * so a thumb lifting off the pad's SPACE cannot release the space bar the other hand is
+ * holding. An unknown source is refused and recorded rather than silently treated as one.
  */
-void trs80_key(trs80_t *handle, int code, bool down);
+void trs80_key(trs80_t *handle, int code, bool down, int source);
 
-/** Release everything held. Call when the app loses focus, or a key sticks down for ever. */
+/** The drawn keyboard, and anything else a finger presses directly. */
+#define TRS80_SOURCE_KEYBOARD 0
+/** The game pad drawn over the screen. */
+#define TRS80_SOURCE_PAD 1
+
+/**
+ * Release everything held, on every source. Call when the app loses focus, or a key sticks
+ * down for ever.
+ *
+ * Every source, because releasing only the keyboard's plane would bring the app back from
+ * the background with the game pad still holding whatever it was holding.
+ */
 void trs80_release_all(trs80_t *handle);
 
 /** Type a string with the ROM's own key timings. For paste, not for the drawn keys. */

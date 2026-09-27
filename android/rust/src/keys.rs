@@ -22,6 +22,68 @@
 
 use trs80_core::keyboard::Key;
 
+/// Which control is pressing a key.
+///
+/// # Why this exists, and why it is not a reference count
+///
+/// Two surfaces can reach the same matrix position: the drawn keyboard has arrow keys and a
+/// space bar, and so does the game pad over the screen. `Keyboard::set` is a plain bit clear
+/// with no count, so with both posting as one source, lifting a thumb from the pad's SPACE
+/// would release the space bar the other hand is holding — and a joystick held up while the
+/// drawn UP is tapped and released would silently stop the game moving.
+///
+/// The obvious fix is a count of who is holding what. It is also the wrong one, because the
+/// machine already has the right one. `InputSource` exists for exactly this and says so in
+/// its own documentation: *"Sources are wire-OR'd exactly as parallel switches on the real
+/// matrix would be, so an agent releasing a key cannot cancel one a human is physically
+/// holding down."* Two parallel switches on one matrix position is what two controls on one
+/// key physically are.
+///
+/// So the pad gets a plane of its own and the two cannot cancel each other, with no counting
+/// and — importantly — **no change to the snapshot format**. `Keyboard::planes` is
+/// `[[u8; 8]; INPUT_SOURCES]` and is serialised, so adding a fourth source would grow every
+/// saved state, fail `snapshot_format`'s golden length and hash, and need a
+/// `SNAPSHOT_VERSION` bump that invalidates every `.snap` anyone has. Using the third source
+/// that already exists costs nothing at all.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum Source {
+    /// The drawn keyboard, and anything else a finger presses directly.
+    Keyboard = 0,
+    /// The game pad drawn over the screen.
+    Pad = 1,
+}
+
+impl Source {
+    /// Every source, so a test can walk them and the app's constants cannot drift.
+    pub const ALL: [Source; 2] = [Source::Keyboard, Source::Pad];
+
+    /// The number the app passes across the boundary.
+    pub const fn code(self) -> i32 {
+        self as i32
+    }
+
+    pub fn from_code(n: i32) -> Option<Source> {
+        match n {
+            0 => Some(Source::Keyboard),
+            1 => Some(Source::Pad),
+            _ => None,
+        }
+    }
+
+    /// Which plane of the matrix this presses into.
+    ///
+    /// `Script` rather than `Agent` for the pad: `Agent` is what the tool surface uses, and a
+    /// machine driven by a model and a machine driven by a thumb should not share a plane or
+    /// they would be able to release each other's keys — which is the bug this is fixing.
+    pub const fn input(self) -> trs80_core::InputSource {
+        match self {
+            Source::Keyboard => trs80_core::InputSource::Human,
+            Source::Pad => trs80_core::InputSource::Script,
+        }
+    }
+}
+
 /// One key on the drawn keyboard.
 #[derive(Clone, Copy, Debug)]
 pub struct Cap {
@@ -298,5 +360,60 @@ mod tests {
         }
         // And the space bar is the width of ten keys, as it is on the machine.
         assert_eq!(ROWS[4][0].units, 40);
+    }
+
+    /// The two sources reach different planes, so neither can release the other's key.
+    ///
+    /// **The bug this exists for**, as a test: hold UP on the pad, then press and release the
+    /// drawn keyboard's own UP, and the pad must still be holding it.
+    #[test]
+    fn the_pad_and_the_keyboard_do_not_release_each_other() {
+        use trs80_core::keyboard::{Key, Keyboard};
+
+        let mut k = Keyboard::default();
+        k.set(Source::Pad.input(), Key::Up, true);
+        assert!(k.is_down(Key::Up));
+
+        k.set(Source::Keyboard.input(), Key::Up, true);
+        k.set(Source::Keyboard.input(), Key::Up, false);
+        assert!(
+            k.is_down(Key::Up),
+            "a thumb lifting off the drawn arrow must not release the joystick"
+        );
+
+        k.set(Source::Pad.input(), Key::Up, false);
+        assert!(
+            !k.is_down(Key::Up),
+            "and when the joystick lets go, it is up"
+        );
+    }
+
+    /// Releasing everything has to mean everything, or the pad comes back from the background
+    /// still believing it is holding something.
+    #[test]
+    fn releasing_everything_clears_both_planes() {
+        use trs80_core::keyboard::{Key, Keyboard};
+
+        let mut k = Keyboard::default();
+        k.set(Source::Keyboard.input(), Key::A, true);
+        k.set(Source::Pad.input(), Key::Space, true);
+        for s in Source::ALL {
+            k.release_all(s.input());
+        }
+        assert!(!k.any_down(), "both planes, not just the one in front");
+    }
+
+    /// The numbers the app sends are the numbers this understands.
+    #[test]
+    fn every_source_survives_the_trip_as_a_number() {
+        for s in Source::ALL {
+            assert_eq!(Source::from_code(s.code()), Some(s), "{s:?}");
+        }
+        assert_eq!(Source::from_code(2), None, "an unknown source is refused");
+        assert_eq!(Source::from_code(-1), None);
+        // The pad must not share a plane with the tool surface: a model and a thumb driving
+        // the same machine would be able to release each other's keys.
+        assert_ne!(Source::Pad.input(), trs80_core::InputSource::Agent);
+        assert_ne!(Source::Pad.input(), Source::Keyboard.input());
     }
 }

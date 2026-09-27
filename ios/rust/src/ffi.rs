@@ -32,6 +32,7 @@
 
 use crate::emu::Emu;
 use crate::frame::{Look, FRAME_BYTES};
+use crate::keys;
 use std::ffi::{c_char, c_double, c_float, c_int, c_uchar, c_void, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
@@ -340,10 +341,14 @@ pub extern "C" fn trs80_set_look(handle: *mut c_void, green: bool, scanlines: bo
 
 /// One matrix position, down or up. `code` is `row * 8 + bit`.
 #[no_mangle]
-pub extern "C" fn trs80_key(handle: *mut c_void, code: c_int, down: bool) {
+pub extern "C" fn trs80_key(handle: *mut c_void, code: c_int, down: bool, source: c_int) {
     guarded((), || {
         let emu = emu!(handle);
-        if let Err(e) = emu.key(code.clamp(0, 255) as u8, down) {
+        let Some(source) = keys::Source::from_code(source) else {
+            remember(format!("no input source {source}"));
+            return;
+        };
+        if let Err(e) = emu.key(code.clamp(0, 255) as u8, down, source) {
             remember(e);
         }
     })
@@ -706,7 +711,7 @@ mod tests {
             assert!(trs80_text(null, TEXT_DETAILS, 0, 0).is_null());
             assert_eq!(trs80_peek(null, 0, lamps.as_mut_ptr(), 7), 0);
             // And the ones that return nothing simply return.
-            trs80_key(null, 0, true);
+            trs80_key(null, 0, true, 0);
             trs80_reset(null, false);
             trs80_step(null);
             trs80_free(null);

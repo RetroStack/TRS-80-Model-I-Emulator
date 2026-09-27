@@ -45,6 +45,7 @@ import org.retrostack.trs80.ui.DebuggerSheet
 import org.retrostack.trs80.ui.Keyboard
 import org.retrostack.trs80.ui.MediaSheet
 import org.retrostack.trs80.ui.Screen
+import org.retrostack.trs80.ui.ShiftLatch
 import org.retrostack.trs80.ui.SettingsSheet
 import org.retrostack.trs80.ui.StatusBar
 import org.retrostack.trs80.ui.Toolbar
@@ -199,6 +200,9 @@ private fun Emulator(
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     var section by remember { mutableStateOf(Lamp.Section.MACHINE) }
     var keyboardOpen by remember { mutableStateOf(true) }
+    // Held here rather than inside `Keyboard`, so the game pad can clear it too — see
+    // [ShiftLatch]. Keyed on the machine: a restart is a new matrix with nothing held.
+    val shift = remember(machine) { ShiftLatch(machine) }
     var files by remember { mutableStateOf(library(machine.root)) }
     var details by remember { mutableStateOf(JSONObject()) }
 
@@ -280,7 +284,7 @@ private fun Emulator(
 
         if (keyboardOpen) {
             BarRule()
-            Keyboard(machine, Modifier.fillMaxWidth())
+            Keyboard(machine, shift, Modifier.fillMaxWidth())
         }
 
         BarRule()

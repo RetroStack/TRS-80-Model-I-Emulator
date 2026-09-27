@@ -173,7 +173,12 @@ final class Machine {
 
     // MARK: - Controls
 
-    func key(_ code: Int32, down: Bool) { call { trs80_key($0, code, down) } }
+    /// One key of the matrix, from one of the two controls that can reach it.
+    ///
+    /// The default is the drawn keyboard, because that is every caller but the game pad.
+    func key(_ code: Int32, down: Bool, source: KeySource = .keyboard) {
+        call { trs80_key($0, code, down, source.rawValue) }
+    }
     func releaseAll() { call { trs80_release_all($0) } }
     func type(_ text: String) { call { h in text.withCString { trs80_type(h, $0) } } }
 

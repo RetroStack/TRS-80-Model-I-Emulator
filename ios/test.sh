@@ -65,10 +65,16 @@ fi
 # Xcode may simply not be here — this crate builds and tests on any machine with Rust.
 # Saying so and stopping is the honest answer; failing would claim a broken test where
 # there is only a missing toolchain.
-if ! command -v xcodebuild >/dev/null 2>&1; then
+# `xcodebuild` is on the PATH even with only the Command Line Tools installed, where it
+# refuses with "requires Xcode, but active developer directory is a command line tools
+# instance". So ask it to do something rather than asking whether it exists.
+if ! xcodebuild -version >/dev/null 2>&1; then
     echo
-    echo "note: xcodebuild is not on the PATH, so the app's tests were not run."
-    echo "      Install Xcode, or pass --rust-only to skip this check deliberately."
+    echo "note: no usable Xcode, so the app's tests were not run."
+    echo "      \`xcodebuild -version\` says:"
+    xcodebuild -version 2>&1 | sed 's/^/        /'
+    echo "      Install Xcode and point xcode-select at it. The Rust tests above have"
+    echo "      already passed; they are the ones that cover the emulator."
     exit 0
 fi
 

@@ -69,11 +69,60 @@ fi
 
 # Gradle needs a JDK, and macOS ships a `java` stub that exists on the PATH and then reports
 # that there is no runtime — so `command -v java` is not the check. Ask it to do something.
+#
+# And when it says no, hunt before giving up, the same way the cargo hunt above does. On macOS
+# the usual case is not "no JDK" but a Homebrew `openjdk@` keg, which is *keg-only*: installed,
+# working, and deliberately not symlinked into /Library/Java/JavaVirtualMachines, so
+# `/usr/libexec/java_home` cannot see it and neither can Gradle. Note the
+# `libexec/openjdk.jdk/Contents/Home` suffix — a keg root is not a JDK home; it has no `lib`
+# and no `release`, and pointing JAVA_HOME at it produces a confusing failure rather than a
+# clear one.
 if ! java -version >/dev/null 2>&1; then
+    for candidate in \
+        "$(/usr/libexec/java_home -v 17+ 2>/dev/null)" \
+        /usr/local/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home \
+        /usr/local/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home \
+        /usr/local/opt/openjdk/libexec/openjdk.jdk/Contents/Home \
+        /opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home \
+        /opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home \
+        /opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home \
+        /Library/Java/JavaVirtualMachines/*/Contents/Home \
+        "$HOME/Library/Java/JavaVirtualMachines"/*/Contents/Home \
+        /Applications/Android\ Studio.app/Contents/jbr/Contents/Home
+    do
+        [ -x "$candidate/bin/java" ] || continue
+        JAVA_HOME="$candidate"
+        export JAVA_HOME
+        PATH="$JAVA_HOME/bin:$PATH"
+        export PATH
+        break
+    done
+fi
+
+if java -version >/dev/null 2>&1; then
+    # Below 17 the build fails inside AGP with a message about Kotlin's jvmTarget, which sends
+    # people looking at the wrong thing. Say it here instead.
+    major=$(java -version 2>&1 | sed -n '1s/.*version "\([0-9]*\).*/\1/p')
+    if [ -n "$major" ] && [ "$major" -lt 17 ]; then
+        echo
+        echo "note: the JDK found is version $major, and this build needs 17 or newer."
+        echo "      ${JAVA_HOME:-the JDK on the PATH} is too old for AGP 8 and Kotlin 2.1."
+        echo "      The Rust tests above have already passed; they are the ones that cover"
+        echo "      the emulator."
+        exit 0
+    fi
+    if [ -n "${JAVA_HOME:-}" ]; then
+        echo
+        echo "note: using the JDK at $JAVA_HOME"
+    fi
+else
     echo
     echo "note: no Java runtime, so the app's JVM tests were not run."
-    echo "      Gradle needs a JDK 17 or newer. The Rust tests above have already passed;"
-    echo "      they are the ones that cover the emulator."
+    echo "      Gradle needs a JDK 17 or newer. On macOS:  brew install openjdk@17"
+    echo "      — and note a Homebrew JDK is keg-only, so \`java\` will still not find it"
+    echo "      until it is symlinked; this script looks inside the keg regardless."
+    echo "      The Rust tests above have already passed; they are the ones that cover"
+    echo "      the emulator."
     exit 0
 fi
 

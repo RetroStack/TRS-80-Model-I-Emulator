@@ -62,6 +62,40 @@ if [ "$rust_only" = true ]; then
     exit 0
 fi
 
+# `xcode-select` may point at the Command Line Tools while a perfectly good Xcode sits in
+# /Applications — which is exactly what this machine looked like, and what made an earlier
+# reading of this script's note conclude that Xcode was not installed at all. Pointing
+# `xcode-select` at it needs a password, and a test script has no business asking for one.
+# `DEVELOPER_DIR` overrides the selection for this process and every tool it starts, so hunt
+# for an Xcode and use it, the same way the cargo hunt above works.
+#
+# Probed by *doing*, and probed first, so an inherited DEVELOPER_DIR — somebody testing a beta
+# — wins. This has to happen before the `simctl` call below as well as before `xcodebuild`:
+# `simctl` does not exist under the Command Line Tools at all, so with the order the other way
+# round the device list comes back empty and the script reports "no simulator" and exits 0,
+# which is a false pass rather than an honest skip.
+if ! xcodebuild -version >/dev/null 2>&1; then
+    # Read before anything is exported: `xcode-select -p` honours DEVELOPER_DIR too, so asking
+    # afterwards would report the answer we just chose rather than the one that was wrong.
+    selected=$(xcode-select -p 2>/dev/null || echo "nothing")
+    for candidate in /Applications/Xcode.app /Applications/Xcode-*.app \
+                     "$HOME/Applications/Xcode.app" "$HOME/Applications"/Xcode-*.app; do
+        [ -x "$candidate/Contents/Developer/usr/bin/xcodebuild" ] || continue
+        DEVELOPER_DIR="$candidate/Contents/Developer"
+        export DEVELOPER_DIR
+        if xcodebuild -version >/dev/null 2>&1; then
+            echo
+            echo "note: using the Xcode at $candidate"
+            echo "      \`xcode-select -p\` points at $selected, which cannot build."
+            echo "      To make that permanent: sudo xcode-select -s \"\$DEVELOPER_DIR\""
+            break
+        fi
+        # Unset again rather than leaving a broken one in place: a half-installed
+        # Xcode-beta.app would otherwise poison every `xcrun` below as well.
+        unset DEVELOPER_DIR
+    done
+fi
+
 # Xcode may simply not be here — this crate builds and tests on any machine with Rust.
 # Saying so and stopping is the honest answer; failing would claim a broken test where
 # there is only a missing toolchain.
@@ -73,8 +107,14 @@ if ! xcodebuild -version >/dev/null 2>&1; then
     echo "note: no usable Xcode, so the app's tests were not run."
     echo "      \`xcodebuild -version\` says:"
     xcodebuild -version 2>&1 | sed 's/^/        /'
-    echo "      Install Xcode and point xcode-select at it. The Rust tests above have"
-    echo "      already passed; they are the ones that cover the emulator."
+    if [ -d /Applications/Xcode.app ]; then
+        echo "      An Xcode is installed but refused; the line above is the diagnostic."
+    else
+        echo "      Install Xcode from the App Store. The hunt above also looks in"
+        echo "      ~/Applications and at Xcode-*.app, so a beta beside it is found too."
+    fi
+    echo "      The Rust tests above have already passed; they are the ones that cover"
+    echo "      the emulator."
     exit 0
 fi
 

@@ -9,9 +9,12 @@ import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.FrameLayout
+import kotlin.math.abs
 
 /**
  * A plain-text editor for assembly, with line numbers down its left margin.
@@ -41,8 +44,48 @@ import android.widget.FrameLayout
  */
 class CodeEditText(context: Context) : FrameLayout(context) {
 
-    /** Called with the whole buffer whenever it changes. */
-    var onTextChanged: (String) -> Unit = {}
+    /**
+     * Called whenever the buffer changes, and not when [setSource] replaces it.
+     *
+     * Without the text, deliberately: building a string of a 2,644-line buffer on every
+     * keystroke, to hand to a listener that only needs to know *that* something changed, is the
+     * cost `EditText` was chosen to avoid. [source] reads it when it is actually wanted.
+     */
+    var onEdited: () -> Unit = {}
+
+    /** A tap on a line number, with the 1-based line it was on. */
+    var onGutterTap: (Int) -> Unit = {}
+
+    /** The lines holding a breakpoint mark, 1-based. */
+    var breaks: Set<Int> = emptySet()
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    /**
+     * Whether the marks can be trusted. Solid when they can; hollow when the source has been
+     * edited since it was compiled, or was never loaded — the breakpoints are still real, but the
+     * lines they are drawn beside may not be where they are.
+     */
+    var live: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    /** The line the processor is about to execute, 1-based, drawn as a band behind the text. */
+    var current: Int? = null
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
 
     /** One line's spans, as flat `start, length, kind` triples. Set to switch colouring on. */
     var classify: ((String) -> IntArray)? = null
@@ -60,9 +103,22 @@ class CodeEditText(context: Context) : FrameLayout(context) {
      */
     private val recolour = Runnable { colourVisible() }
 
-    private val gutterWidth = dp(44f)
+    /** Room for a breakpoint dot and a four-digit line number. */
+    private val gutterWidth = dp(52f)
 
-    val editor = EditText(context).apply {
+    val editor = object : EditText(context) {
+        // The text scrolls inside the `EditText`, and nothing tells the parent — which draws the
+        // line numbers, the marks and the band. Without this they are drawn once, against the
+        // first screenful, and stay there while the text moves under them.
+        override fun onScrollChanged(horiz: Int, vert: Int, oldHoriz: Int, oldVert: Int) {
+            super.onScrollChanged(horiz, vert, oldHoriz, oldVert)
+            this@CodeEditText.invalidate()
+            // Coloured once the scroll settles: re-spanning every visible line on every frame of
+            // a fling costs a relayout per frame.
+            this@CodeEditText.removeCallbacks(recolour)
+            this@CodeEditText.postDelayed(recolour, DEBOUNCE)
+        }
+    }.apply {
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         typeface = Typeface.MONOSPACE
         gravity = Gravity.TOP or Gravity.START
@@ -83,6 +139,15 @@ class CodeEditText(context: Context) : FrameLayout(context) {
         textAlign = Paint.Align.RIGHT
     }
 
+    private val dot = Paint().apply { isAntiAlias = true }
+    private val band = Paint()
+
+    /** Whether the touch in progress began in the gutter and has not moved far enough to scroll. */
+    private var gutterTouch = false
+    private var downX = 0f
+    private var downY = 0f
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+
     init {
         addView(
             editor,
@@ -94,7 +159,7 @@ class CodeEditText(context: Context) : FrameLayout(context) {
                 override fun afterTextChanged(s: android.text.Editable?) {
                     // The gutter has to keep up with a line being added or removed.
                     invalidate()
-                    onTextChanged(s?.toString() ?: "")
+                    onEdited()
                     removeCallbacks(recolour)
                     postDelayed(recolour, DEBOUNCE)
                 }
@@ -107,10 +172,10 @@ class CodeEditText(context: Context) : FrameLayout(context) {
 
     /** Replace the whole buffer, without reporting it back as an edit. */
     fun setSource(text: String) {
-        val was = onTextChanged
-        onTextChanged = {}
+        val was = onEdited
+        onEdited = {}
         editor.setText(text)
-        onTextChanged = was
+        onEdited = was
         invalidate()
     }
 
@@ -173,13 +238,79 @@ class CodeEditText(context: Context) : FrameLayout(context) {
         }
     }
 
-    /** Colours, which an `AndroidView` cannot read from the Compose theme. */
-    fun paint(text: Int, dim: Int) {
+    /**
+     * Colours, which an `AndroidView` cannot read from the Compose theme. [mark] is the
+     * breakpoints' and the current line's.
+     */
+    fun paint(text: Int, dim: Int, mark: Int) {
         editor.setTextColor(text)
         editor.setHintTextColor(dim)
         numbers.color = dim
         numbers.textSize = editor.textSize * 0.85f
+        dot.color = mark
+        band.color = (mark and 0x00FFFFFF) or (0x30 shl 24)
         invalidate()
+    }
+
+    /**
+     * Scroll [line] into view, a third of the way down, if it is not in view already.
+     *
+     * Without moving the caret and without asking for the keyboard, unlike [goTo]. That one is
+     * for a tap on a problem, where you are about to type; this is for the machine stopping,
+     * which happened while you were watching it — and raising a keyboard over the screen at
+     * that moment would hide the very thing the stop was for.
+     */
+    fun showLine(line: Int) {
+        val layout = editor.layout ?: return
+        if (layout.lineCount == 0) return
+        val row = (line - 1).coerceIn(0, layout.lineCount - 1)
+        val seen = editor.height - editor.totalPaddingTop - editor.totalPaddingBottom
+        val top = layout.getLineTop(row)
+        if (top >= editor.scrollY && layout.getLineBottom(row) <= editor.scrollY + seen) return
+        val most = (layout.height - seen).coerceAtLeast(0)
+        editor.scrollTo(editor.scrollX, (top - seen / 3).coerceIn(0, most))
+    }
+
+    /** The 1-based line at a height in this view, or null below the last one. */
+    private fun lineAt(y: Float): Int? {
+        val layout = editor.layout ?: return null
+        val inside = (y - editor.top - editor.totalPaddingTop + editor.scrollY).toInt()
+        if (inside < 0 || inside > layout.height) return null
+        return layout.getLineForVertical(inside) + 1
+    }
+
+    /**
+     * A tap in the gutter is a breakpoint, and nothing else.
+     *
+     * The gutter is the `EditText`'s own left padding, so the text view sees the touch first —
+     * and a tap there would move the caret to the start of the line and raise the keyboard. So a
+     * touch that starts in the gutter is watched: if it moves past the touch slop it is a scroll
+     * and is left alone; if it lifts without moving, the text view is told the gesture was
+     * cancelled rather than finished, and the tap goes to [onGutterTap] instead.
+     */
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                gutterTouch = ev.x < gutterWidth
+                downX = ev.x
+                downY = ev.y
+            }
+            MotionEvent.ACTION_MOVE -> if (
+                gutterTouch && (abs(ev.x - downX) > slop || abs(ev.y - downY) > slop)
+            ) {
+                gutterTouch = false
+            }
+            MotionEvent.ACTION_UP -> if (gutterTouch) {
+                gutterTouch = false
+                val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+                super.dispatchTouchEvent(cancel)
+                cancel.recycle()
+                lineAt(ev.y)?.let(onGutterTap)
+                return true
+            }
+            MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> gutterTouch = false
+        }
+        return super.dispatchTouchEvent(ev)
     }
 
     /**
@@ -219,11 +350,6 @@ class CodeEditText(context: Context) : FrameLayout(context) {
         }
     }
 
-    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
-        super.onScrollChanged(l, t, oldl, oldt)
-        colourVisible()
-    }
-
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val layout = editor.layout ?: return
@@ -233,9 +359,33 @@ class CodeEditText(context: Context) : FrameLayout(context) {
         val bottom = top + height
         val first = layout.getLineForVertical(top)
         val last = layout.getLineForVertical(bottom)
+        val shift = (editor.paddingTop - editor.scrollY).toFloat()
+
+        // Drawn here, before the `EditText` draws, so the band sits behind the glyphs rather than
+        // over them. The `EditText` has no background of its own to cover it.
+        current?.let { line ->
+            val row = line - 1
+            if (row in first..last) {
+                canvas.drawRect(
+                    gutterWidth.toFloat(),
+                    layout.getLineTop(row) + shift,
+                    width.toFloat(),
+                    layout.getLineBottom(row) + shift,
+                    band,
+                )
+            }
+        }
+
+        val radius = dp(4f).toFloat()
+        dot.style = if (live) Paint.Style.FILL else Paint.Style.STROKE
+        dot.strokeWidth = dp(1.5f).toFloat()
         for (row in first..last) {
-            val y = layout.getLineBaseline(row) - editor.scrollY + editor.paddingTop
-            canvas.drawText("${row + 1}", gutterWidth.toFloat(), y.toFloat(), numbers)
+            val y = layout.getLineBaseline(row) + shift
+            canvas.drawText("${row + 1}", gutterWidth - dp(4f).toFloat(), y, numbers)
+            if ((row + 1) in breaks) {
+                val middle = (layout.getLineTop(row) + layout.getLineBottom(row)) / 2f + shift
+                canvas.drawCircle(dp(9f).toFloat(), middle, radius, dot)
+            }
         }
     }
 

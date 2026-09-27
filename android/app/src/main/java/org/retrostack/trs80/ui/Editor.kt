@@ -19,7 +19,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -30,42 +34,89 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.delay
 import org.json.JSONObject
+import org.retrostack.trs80.Debug
 import org.retrostack.trs80.Machine
+import org.retrostack.trs80.Status
 import java.io.File
 
 /**
- * The assembly editor.
+ * What the editor keeps while it is closed.
  *
- * Two buttons, not one with a tick box: whether to run it is a decision made at the moment
- * of pressing, and a mode you have to check first is a mode you get wrong. **Compile** alone
- * changes nothing in the machine, which is what makes it the button you lean on while fixing
- * errors.
+ * Held by the activity rather than inside the sheet, which is composed from nothing every time
+ * it opens: a source typed, compiled and stopped at a breakpoint would otherwise be gone the
+ * moment the sheet was closed to watch the program run. The breakpoints are not here — they are
+ * lines kept in Rust, beside the machine, and they outlive the sheet on their own.
+ */
+@Stable
+class EditorState {
+    var name by mutableStateOf("src/program.asm")
+    var report by mutableStateOf<Build?>(null)
+    var note by mutableStateOf<String?>(null)
+    var failed by mutableStateOf(false)
+
+    /** The buffer as it was when the sheet last closed, put back when it opens. */
+    var text: String = TEMPLATE
+}
+
+/**
+ * The assembly editor, and the debugger in it.
  *
- * Everything it reports comes from one call — `Machine.assemble` — because *which button was
- * pressed* is a decision and it belongs in Rust: Compile must write nothing, and Compile &
- * run must refuse a program that would not all arrive rather than half-loading it and hanging
- * the machine.
+ * Three buttons, not one with tick boxes: what to do with the program is a decision made at the
+ * moment of pressing, and a mode you have to check first is a mode you get wrong. **Compile**
+ * alone changes nothing in the machine, which is what makes it the button you lean on while
+ * fixing errors. **Load** puts it in and stops at the entry, which is where debugging starts.
+ *
+ * Everything it reports comes from Rust — which button was pressed, where a tap on a line lands,
+ * whether the marks can be trusted and why the machine stopped are all decisions, and they are
+ * made once there rather than here and again in Swift.
  */
 @Composable
-fun EditorSheet(machine: Machine) {
+fun EditorSheet(machine: Machine, state: EditorState, status: Status) {
     val colors = MaterialTheme.colorScheme
     var view by remember { mutableStateOf<CodeEditText?>(null) }
-    var name by remember { mutableStateOf("src/program.asm") }
-    var report by remember { mutableStateOf<Build?>(null) }
-    var note by remember { mutableStateOf<String?>(null) }
-    var failed by remember { mutableStateOf(false) }
     val sources = remember(machine) { sourcesIn(machine.root) }
+    var debug by remember { mutableStateOf(Debug()) }
+    // Moved on by anything here that changes what the readout would say, so it is read again.
+    var asked by remember { mutableIntStateOf(0) }
+
+    // At every stop and every step; while the machine runs, twice a second is enough to watch
+    // the registers go by. Keyed on the program counter only while paused, or a running machine
+    // would restart this sixty times a second.
+    LaunchedEffect(status.paused, status.pc.takeIf { status.paused }, asked) {
+        debug = machine.debug()
+        if (!status.paused) {
+            while (true) {
+                delay(500)
+                debug = machine.debug()
+            }
+        }
+    }
+
+    // Follow the program counter whenever the machine is at rest and it has moved — a
+    // breakpoint, a step, a Load — once per move, so the view is otherwise left where the reader
+    // put it. While it runs this follows nothing: chasing the program counter sixty times a
+    // second is unreadable.
+    LaunchedEffect(debug.paused, debug.pc) {
+        if (debug.paused) debug.line?.let { view?.showLine(it) }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { view?.let { state.text = it.source() } }
+    }
 
     fun say(text: String, wrong: Boolean = false) {
-        note = text
-        failed = wrong
+        state.note = text
+        state.failed = wrong
     }
 
     fun build(inject: Boolean, run: Boolean) {
         val editor = view ?: return
         val out = Build.of(machine.assemble(editor.source(), ORIGIN, inject, run))
-        report = out
+        state.report = out
+        asked++
+        val at = out.started?.let { it.toString(16).uppercase().padStart(4, '0') }
         when {
             !out.ok -> {
                 say("${out.errors} error${if (out.errors == 1) "" else "s"}", wrong = true)
@@ -73,9 +124,13 @@ fun EditorSheet(machine: Machine) {
                 out.problems.firstOrNull()?.let { editor.goTo(it.line, it.column, it.length) }
             }
             out.refused != null -> say("not loaded: ${out.refused}", wrong = true)
-            out.wrote != null -> say("loaded ${out.wrote} bytes" + (out.started?.let {
-                ", running at ${it.toString(16).uppercase().padStart(4, '0')}"
-            } ?: ""))
+            out.wrote != null && !run -> say(
+                if (at != null) "loaded ${out.wrote} bytes, stopped at $at - step or continue"
+                else "loaded ${out.wrote} bytes - no END directive, so nowhere to stop",
+            )
+            out.wrote != null -> say(
+                "loaded ${out.wrote} bytes" + (at?.let { ", running at $it" } ?: ""),
+            )
             else -> say("assembled ${out.bytes} bytes - ${out.where}")
         }
     }
@@ -83,24 +138,35 @@ fun EditorSheet(machine: Machine) {
     Column(
         Modifier
             .fillMaxWidth()
-            .heightIn(max = 560.dp)
+            // Scrolls as a whole, so what is below the source — the registers, the report — can
+            // be reached on a screen too short for all of it. The source scrolls itself: a drag
+            // that starts on the text moves the text, and one anywhere else moves the sheet.
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
-        Text("Assembler", style = MaterialTheme.typography.titleMedium)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Assembler", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.weight(1f))
+            OutlinedButton(onClick = {
+                view?.let { machine.writeSource(state.name, it.source()) }
+                say("saved ${state.name}")
+            }) { Text("Save") }
+        }
 
         Row(
-            Modifier.fillMaxWidth().padding(vertical = 6.dp),
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Button(onClick = { build(inject = false, run = false) }) { Text("Compile") }
+            Button(onClick = { build(inject = true, run = false) }) { Text("Load") }
             Button(onClick = { build(inject = true, run = true) }) { Text("Compile & run") }
-            Spacer(Modifier.weight(1f))
-            OutlinedButton(onClick = {
-                view?.let { machine.writeSource(name, it.source()) }
-                say("saved $name")
-            }) { Text("Save") }
         }
+
+        DebugStrip(machine, debug, onShowPc = { debug.line?.let { view?.showLine(it) } })
 
         // The sources already in the app's storage, so a file can be opened without a picker.
         if (sources.isNotEmpty()) {
@@ -112,8 +178,11 @@ fun EditorSheet(machine: Machine) {
                     TextButton(onClick = {
                         machine.readSource(file)?.let {
                             view?.setSource(it)
-                            name = file
-                            report = null
+                            // A different document: its line 40 is not the last one's.
+                            machine.edited(newDocument = true)
+                            asked++
+                            state.name = file
+                            state.report = null
                             say("opened $file")
                         }
                     }) { Text(file.substringAfterLast('/'), fontSize = 12.sp) }
@@ -125,28 +194,71 @@ fun EditorSheet(machine: Machine) {
         AndroidView(
             factory = { context ->
                 CodeEditText(context).also {
-                    it.paint(colors.onSurface.toArgb(), colors.onSurfaceVariant.toArgb())
+                    it.paint(
+                        colors.onSurface.toArgb(),
+                        colors.onSurfaceVariant.toArgb(),
+                        colors.error.toArgb(),
+                    )
                     // Colouring comes from the assembler, so the editor cannot disagree with
                     // the compiler about what a word is — see `syntax.rs`.
                     it.classify = machine::highlight
                     it.palette = Machine.syntaxPalette(dark)
-                    it.setSource(TEMPLATE)
+                    it.setSource(state.text)
+                    // An edit makes the map stale — its line numbers may no longer describe the
+                    // buffer — which only this side can see happen.
+                    it.onEdited = {
+                        machine.edited(newDocument = false)
+                        if (debug.live) asked++
+                    }
+                    it.onGutterTap = { line ->
+                        machine.toggleBreak(line)
+                        asked++
+                    }
                     view = it
                 }
+            },
+            update = {
+                it.breaks = debug.breaks.toSet()
+                it.live = debug.live
+                it.current = debug.line
             },
             modifier = Modifier.fillMaxWidth().height(260.dp),
         )
 
-        note?.let {
+        // Said in words, because a hollow dot does not explain itself.
+        if (debug.breaks.isNotEmpty() && debug.note.isNotEmpty()) {
+            Text(
+                "breakpoints: ${debug.note}",
+                color = colors.error,
+                fontSize = 11.sp,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+
+        // The registers, the flags and the top of the stack, as the core renders them for every
+        // front end. They wrap at the spaces between fields, which on a phone is what lays them
+        // out in rows.
+        Text(
+            debug.registers,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.sp,
+            // Set with the size: the theme's body line height is 24 sp, which at 10 sp leaves
+            // every wrapped row of registers a blank row apart.
+            lineHeight = 13.sp,
+            color = colors.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+
+        state.note?.let {
             Text(
                 it,
-                color = if (failed) colors.error else colors.onSurfaceVariant,
+                color = if (state.failed) colors.error else colors.onSurfaceVariant,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(top = 6.dp),
             )
         }
 
-        report?.let { out ->
+        state.report?.let { out ->
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -190,8 +302,41 @@ fun EditorSheet(machine: Machine) {
     }
 }
 
+/**
+ * Continue, pause, step, step over, and why the machine is where it is.
+ *
+ * The same five the desktop's editor has, drawn the way this app draws its toolbar. Continue
+ * goes through Resume, which steps off a breakpoint the machine is sitting on — so it makes
+ * progress even when the stop was on the very instruction it is at.
+ */
+@Composable
+private fun DebugStrip(machine: Machine, debug: Debug, onShowPc: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(Icon.PLAY, "Continue", { machine.resume() }, enabled = debug.paused)
+        IconButton(Icon.PAUSE, "Pause", { machine.pause() }, enabled = !debug.paused)
+        IconButton(Icon.STEP, "Step", { machine.step() })
+        IconButton(Icon.OVER, "Over", { machine.stepOver() })
+        IconButton(Icon.AT_PC, "Show PC", onShowPc, enabled = debug.line != null)
+        val pc = debug.pc.toString(16).uppercase().padStart(4, '0')
+        val line = debug.line?.let { " (line $it)" } ?: ""
+        Text(
+            when {
+                debug.stopped != null -> debug.stopped + line
+                debug.paused -> "paused at $pc$line"
+                else -> "running"
+            },
+            color = if (debug.stopped != null) colors.error else colors.onSurfaceVariant,
+            fontSize = 11.sp,
+            lineHeight = 14.sp,
+            maxLines = 3,
+            modifier = Modifier.padding(start = 6.dp),
+        )
+    }
+}
+
 /** What one assembly came back as. */
-private data class Build(
+data class Build(
     val ok: Boolean,
     val bytes: Int,
     val where: String,

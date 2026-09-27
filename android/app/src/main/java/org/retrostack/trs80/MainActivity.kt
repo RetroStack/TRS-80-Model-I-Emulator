@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -43,6 +44,7 @@ import org.json.JSONObject
 import org.retrostack.trs80.ui.BarRule
 import org.retrostack.trs80.ui.DebuggerSheet
 import org.retrostack.trs80.ui.EditorSheet
+import org.retrostack.trs80.ui.EditorState
 import org.retrostack.trs80.ui.GamePad
 import org.retrostack.trs80.ui.Keyboard
 import org.retrostack.trs80.ui.MediaSheet
@@ -211,6 +213,8 @@ private fun Emulator(
     var pad by remember(machine) { mutableStateOf(Machine.Pad.of(machine.padJson())) }
     var files by remember { mutableStateOf(library(machine.root)) }
     var details by remember { mutableStateOf(JSONObject()) }
+    // Out here rather than in the sheet, which is composed from nothing each time it opens.
+    val editor = remember(machine) { EditorState() }
 
     // Tied to this composition, not a `MainScope()` — one of those is never cancelled,
     // so a copy still running when the sheet closes would keep the activity alive.
@@ -330,8 +334,16 @@ private fun Emulator(
     }
 
     if (sheet != null) {
-        val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(onDismissRequest = { sheet = null }, sheetState = state) {
+        // The editor is the one sheet you need to see past: stepping through code whose output
+        // is hidden is not debugging. So it opens at half height with no scrim, the screen in
+        // view above it, and drags up to full height for writing.
+        val editing = sheet == Sheet.EDITOR
+        val state = rememberModalBottomSheetState(skipPartiallyExpanded = !editing)
+        ModalBottomSheet(
+            onDismissRequest = { sheet = null },
+            sheetState = state,
+            scrimColor = if (editing) Color.Transparent else BottomSheetDefaults.ScrimColor,
+        ) {
             when (sheet) {
                 Sheet.SETTINGS -> SettingsSheet(
                     machine = machine,
@@ -352,7 +364,7 @@ private fun Emulator(
 
                 Sheet.PAD -> PadSheet(machine, pad) { pad = it }
 
-                Sheet.EDITOR -> EditorSheet(machine)
+                Sheet.EDITOR -> EditorSheet(machine, editor, status)
 
                 Sheet.MEDIA -> MediaSheet(
                     machine = machine,

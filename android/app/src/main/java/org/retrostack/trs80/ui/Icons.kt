@@ -28,7 +28,7 @@ import kotlin.math.sin
 enum class Icon {
     POWER, RESET, PAUSE, PLAY, MEDIA, SAVE_STATE, LOAD_STATE, WRITE_DISKS,
     CAMERA, GEAR, CHIP, KEYBOARD, FLOPPY, PRINTER, SERIAL, CLOCK, SPEAKER,
-    STEP, AT_PC, EJECT, RECORD, GAMEPAD, LISTING,
+    STEP, OVER, AT_PC, EJECT, RECORD, GAMEPAD, LISTING,
 }
 
 /** Relative stroke width: a fraction of the box, so it scales with the icon. */
@@ -274,6 +274,24 @@ fun DrawScope.drawIcon(icon: Icon, rect: Rect, color: Color) {
             line(0.16f, 0.5f, 0.62f, 0.5f)
             head(p(0.62f, 0.5f), 0f, s * 0.18f)
             line(0.78f, 0.24f, 0.78f, 0.76f)
+        }
+
+        // An arc that jumps over a dot and comes down past it: a call run to the line after it,
+        // rather than stepped into. The desktop's drawing, so the two read as one control.
+        Icon.OVER -> {
+            val r = s * 0.34f
+            val centre = p(0.5f, 0.62f)
+            drawArc(
+                color = color,
+                startAngle = 180f,
+                sweepAngle = 180f,
+                useCenter = false,
+                topLeft = Offset(centre.x - r, centre.y - r),
+                size = Size(r * 2, r * 2),
+                style = stroke,
+            )
+            head(Offset(centre.x + r, centre.y), 90f, s * 0.18f)
+            dot(0.5f, 0.80f, 0.08f)
         }
 
         // A crosshair: go to where the program counter is.

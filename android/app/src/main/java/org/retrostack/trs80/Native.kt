@@ -122,6 +122,14 @@ object Native {
         run: Boolean,
     ): String?
 
+    /**
+     * Classifies one line of assembly into flat `start, length, kind` triples.
+     *
+     * Byte offsets into the line, and an index into the palette [Text.SYNTAX] gives. Static —
+     * no handle — because it describes the language rather than a running machine.
+     */
+    external fun nativeHighlight(line: String): IntArray?
+
     /** Reads a source file out of the app's storage. */
     external fun nativeReadSource(handle: Long, name: String): String?
 
@@ -270,6 +278,9 @@ object Native {
 
         /** Every key a game-pad control can be given. Static, like [KEYBOARD]. */
         const val PAD_KEYS = 7
+
+        /** The two syntax palettes. Static: it describes the language, not a machine. */
+        const val SYNTAX = 8
     }
 
     /** Emulated dots across the screen: 64 characters of 6. */

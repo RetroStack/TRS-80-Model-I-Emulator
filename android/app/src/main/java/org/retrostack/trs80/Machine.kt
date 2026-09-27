@@ -145,6 +145,9 @@ class Machine private constructor(
     fun assemble(src: String, origin: Int, inject: Boolean, run: Boolean): String =
         guardValue("{}") { Native.nativeAssemble(handle, src, origin, inject, run) ?: "{}" }
 
+    /** One line's spans, as flat `start, length, kind` triples over byte offsets. */
+    fun highlight(line: String): IntArray = Native.nativeHighlight(line) ?: IntArray(0)
+
     /** Reads a source file, or null if it could not be read — the reason is in [message]. */
     fun readSource(name: String): String? =
         guardValue(null) { Native.nativeReadSource(handle, name) }
@@ -376,6 +379,23 @@ class Machine private constructor(
         /** What is printed on a key, for a pad legend. Falls back to the code itself. */
         fun labelOf(code: Int): String =
             assignable().firstOrNull { it.code == code }?.label ?: code.toString()
+
+        /**
+         * The colour for each kind of run, for the theme in use.
+         *
+         * From Rust, like the keyboard's palette: colours written into two view files drift,
+         * and neither platform should be able to invent a shade the other does not have. A
+         * `0` means "whatever you would have drawn anyway" — `Punct` and `Name` take the
+         * ordinary text colour, because in a language where most identifiers are the reader's
+         * own labels, colouring every one of them leaves nothing uncoloured to read against.
+         */
+        fun syntaxPalette(dark: Boolean): IntArray {
+            val o = runCatching {
+                JSONObject(Native.nativeText(0L, Native.Text.SYNTAX, 0, 0) ?: "{}")
+            }.getOrDefault(JSONObject())
+            val arr = o.optJSONArray(if (dark) "dark" else "light") ?: JSONArray()
+            return IntArray(arr.length()) { arr.optLong(it).toInt() }
+        }
 
         fun assignable(): List<Assignable> {
             val arr = runCatching {

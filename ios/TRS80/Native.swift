@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import TRS80Core
+import UIKit
 
 /// Which control is pressing a key.
 ///
@@ -83,6 +84,9 @@ enum Native {
 
         /// Every key a game-pad control can be given. Static, like the keyboard.
         case padKeys = 7
+
+        /// The editor's two colour tables, light and dark. Static — it describes the language.
+        case syntax = 8
     }
 
     // MARK: - Facts about the build
@@ -250,6 +254,59 @@ enum Native {
         )
     }
 
+    // MARK: - Colouring a line of source
+
+    /// How many ints one line's colouring can need, before asking for a bigger buffer.
+    ///
+    /// Three per span, and a span is at least one byte, so a 256-byte line cannot need more
+    /// than 768. Sized generously and reused: this is called once per paragraph the layout
+    /// asks for, which on a fast scroll is dozens of times a second.
+    private static let highlightRoom = 1024
+
+    /// One line's colouring, as `start, length, kind` triples — **byte** offsets.
+    ///
+    /// The classifier lives in Rust so the editor cannot disagree with the compiler about what
+    /// a word is. Asked a line at a time because the language is line-local: a comment runs to
+    /// the end of its line and nothing spans two, so colouring what is on screen is correct
+    /// rather than approximate.
+    static func highlight(_ line: String) -> [Int32] {
+        line.withCString { text in
+            var out = [Int32](repeating: 0, count: highlightRoom)
+            let wanted = out.withUnsafeMutableBufferPointer {
+                trs80_highlight(text, $0.baseAddress, $0.count)
+            }
+            if wanted == 0 { return [] }
+            if wanted <= highlightRoom { return Array(out[0..<wanted]) }
+            // A line longer than the room above. Ask again with exactly what it said it needs
+            // rather than colouring three quarters of it.
+            var big = [Int32](repeating: 0, count: wanted)
+            let got = big.withUnsafeMutableBufferPointer {
+                trs80_highlight(text, $0.baseAddress, $0.count)
+            }
+            return Array(big[0..<min(got, wanted)])
+        }
+    }
+
+    /// The colour for every kind the classifier can report, indexed by kind.
+    ///
+    /// `nil` means "leave it the colour you were going to draw anyway" — which is what the
+    /// bare identifiers and the punctuation get, because colouring every label in a language
+    /// made mostly of the reader's own labels leaves nothing uncoloured to read against.
+    static func syntaxPalette(dark: Bool) -> [UIColor?] {
+        guard let json = takingString(trs80_text(nil, Text.syntax.rawValue, 0, 0)),
+              let data = json.data(using: .utf8),
+              let top = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let row = top[dark ? "dark" : "light"] as? [NSNumber]
+        else { return [] }
+        // Through `NSNumber` rather than casting the array to `[UInt32]` outright: these are
+        // above `Int32.max`, and a whole-array bridging cast of one that does not fit gives an
+        // empty palette instead of a compile error.
+        return row.map { n in
+            let argb = UInt32(truncatingIfNeeded: n.uint64Value)
+            return argb == 0 ? nil : UIColor(argb: argb)
+        }
+    }
+
     /// What to draw if the layout could not be read at all — which would mean the library
     /// failed to load, and a blank panel says that more honestly than a keyboard of black keys.
     static let deadLayoutPalette = Palette(
@@ -275,6 +332,19 @@ extension Color {
             green: Double((argb >> 8) & 0xFF) / 255,
             blue: Double(argb & 0xFF) / 255,
             opacity: Double((argb >> 24) & 0xFF) / 255
+        )
+    }
+}
+
+extension UIColor {
+    /// The same `0xAARRGGBB` Rust hands over, for the places that need a `UIColor` — the text
+    /// view's attributes are `UIKit`, not SwiftUI.
+    convenience init(argb: UInt32) {
+        self.init(
+            red: CGFloat((argb >> 16) & 0xFF) / 255,
+            green: CGFloat((argb >> 8) & 0xFF) / 255,
+            blue: CGFloat(argb & 0xFF) / 255,
+            alpha: CGFloat((argb >> 24) & 0xFF) / 255
         )
     }
 }

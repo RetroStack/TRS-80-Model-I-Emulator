@@ -158,6 +158,24 @@ void trs80_key(trs80_t *handle, int code, bool down, int source);
 char *trs80_assemble(trs80_t *handle, const char *src, int origin, bool inject, bool run);
 
 /**
+ * Classify one line of assembly into flat `start, length, kind` triples.
+ *
+ * Byte offsets into the line, and an index into the palette TRS80_TEXT_SYNTAX gives.
+ *
+ * Writes at most `cap` ints into `out` and returns how many it *would* have written, so a
+ * caller can size a buffer once and still know when a line outgrew it.
+ *
+ * Static — no handle — because it describes the language rather than a running machine, the
+ * same way the keyboard layout does. An editor can colour a file before any machine exists.
+ *
+ * A line at a time, because the language is: a comment runs to the end of its line, an
+ * unterminated string is an error rather than a continuation, and nothing spans two lines. So
+ * an editor colours the forty lines it is showing and ignores the other two thousand six
+ * hundred.
+ */
+size_t trs80_highlight(const char *line, int32_t *out, size_t cap);
+
+/**
  * Read a source file out of the app's storage. Null on failure, with the reason in
  * trs80_last_error.
  *
@@ -302,6 +320,8 @@ enum {
     TRS80_TEXT_KEYBOARD = 6,
     /** Every key a game-pad control can be given. Static, like the keyboard. */
     TRS80_TEXT_PAD_KEYS = 7,
+    /** The two syntax palettes. Static: it describes the language, not a machine. */
+    TRS80_TEXT_SYNTAX = 8,
 };
 
 /** A readout, as text. Caller frees. `addr` and `count` are only used by DISASM. */

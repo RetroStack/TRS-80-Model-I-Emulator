@@ -380,6 +380,29 @@ pub unsafe extern "C" fn trs80_assemble(
     })
 }
 
+/// Classify one line of assembly into flat `start, length, kind` triples.
+///
+/// Writes at most `cap` ints into `out` and returns how many it *would* have written, so a
+/// caller can size a buffer once and know when a line outgrew it. Static — no handle —
+/// because it describes the language rather than a running machine.
+///
+/// # Safety
+///
+/// `line` must be null or a valid NUL-terminated string; `out` must be null or point at
+/// `cap` writable `int32_t`s.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_highlight(line: *const c_char, out: *mut i32, cap: usize) -> usize {
+    guarded(0, || {
+        let Some(text) = borrow(line) else { return 0 };
+        let flat = crate::syntax::spans(text);
+        if !out.is_null() && cap > 0 {
+            let n = flat.len().min(cap);
+            std::ptr::copy_nonoverlapping(flat.as_ptr(), out, n);
+        }
+        flat.len()
+    })
+}
+
 /// Read a source file out of the app's storage. Null on failure, with the reason in
 /// [`trs80_last_error`].
 ///
@@ -725,6 +748,7 @@ pub extern "C" fn trs80_text(
             TEXT_PRESETS => return hand_over(Emu::presets_json()),
             TEXT_KEYBOARD => return hand_over(Emu::keyboard_json()),
             TEXT_PAD_KEYS => return hand_over(crate::pad::assignable_json()),
+            TEXT_SYNTAX => return hand_over(crate::syntax::palette_json()),
             _ => {
                 let emu = emu!(handle, std::ptr::null_mut());
                 match what {
@@ -755,6 +779,8 @@ pub const TEXT_KEYBOARD: c_int = 6;
 /// Every key a game-pad control can be given. Static, like the keyboard: it describes the
 /// machine, not a running one.
 pub const TEXT_PAD_KEYS: c_int = 7;
+/// The two syntax palettes. Static: it describes the language, not a machine.
+pub const TEXT_SYNTAX: c_int = 8;
 
 // ---- the debugger ---------------------------------------------------------------------
 

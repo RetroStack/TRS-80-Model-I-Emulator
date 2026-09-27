@@ -28,7 +28,7 @@
 use crate::emu::Emu;
 use crate::frame::Look;
 use crate::keys;
-use jni::objects::{JByteArray, JClass, JFloatArray, JObject, JString};
+use jni::objects::{JByteArray, JClass, JFloatArray, JIntArray, JObject, JString};
 use jni::sys::{jboolean, jbyte, jdouble, jfloat, jint, jlong, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 use std::path::PathBuf;
@@ -324,6 +324,31 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeAssemble<'a>(
         run == JNI_TRUE,
     );
     java_string(&mut env, &json)
+}
+
+/// Classify one line of assembly, as flat `start, length, kind` triples.
+///
+/// Static — no handle — because it describes the language rather than a running machine, the
+/// same way the keyboard layout does. That also means an editor can colour a file before any
+/// machine has been started.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeHighlight<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass<'a>,
+    line: JString<'a>,
+) -> JIntArray<'a> {
+    let empty = || JIntArray::from(JObject::null());
+    let Ok(text) = env.get_string(&line) else {
+        return empty();
+    };
+    let flat = crate::syntax::spans(&String::from(text));
+    let Ok(array) = env.new_int_array(flat.len() as i32) else {
+        return empty();
+    };
+    if env.set_int_array_region(&array, 0, &flat).is_err() {
+        return empty();
+    }
+    array
 }
 
 /// Read a source file out of the app's storage.
@@ -684,6 +709,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeText<'a>(
         TEXT_PRESETS => return java_string(&mut env, &Emu::presets_json()),
         TEXT_KEYBOARD => return java_string(&mut env, &Emu::keyboard_json()),
         TEXT_PAD_KEYS => return java_string(&mut env, &crate::pad::assignable_json()),
+        TEXT_SYNTAX => return java_string(&mut env, &crate::syntax::palette_json()),
         _ => {
             let emu = emu!(handle, JString::from(JObject::null()));
             match what {
@@ -716,6 +742,8 @@ const TEXT_KEYBOARD: jint = 6;
 /// Every key a game-pad control can be given. Static, like the keyboard: it describes the
 /// machine, not a running one.
 const TEXT_PAD_KEYS: jint = 7;
+/// The two syntax palettes. Static: it describes the language, not a machine.
+const TEXT_SYNTAX: jint = 8;
 
 // ---- the debugger -------------------------------------------------------------------
 

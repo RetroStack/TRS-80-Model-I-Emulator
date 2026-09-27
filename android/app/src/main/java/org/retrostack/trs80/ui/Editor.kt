@@ -1,6 +1,7 @@
 package org.retrostack.trs80.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -120,10 +121,15 @@ fun EditorSheet(machine: Machine) {
             }
         }
 
+        val dark = isSystemInDarkTheme()
         AndroidView(
             factory = { context ->
                 CodeEditText(context).also {
                     it.paint(colors.onSurface.toArgb(), colors.onSurfaceVariant.toArgb())
+                    // Colouring comes from the assembler, so the editor cannot disagree with
+                    // the compiler about what a word is — see `syntax.rs`.
+                    it.classify = machine::highlight
+                    it.palette = Machine.syntaxPalette(dark)
                     it.setSource(TEMPLATE)
                     view = it
                 }

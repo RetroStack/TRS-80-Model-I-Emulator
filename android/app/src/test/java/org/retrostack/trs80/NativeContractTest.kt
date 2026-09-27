@@ -63,6 +63,29 @@ class NativeContractTest {
         assertEquals(rustConst("TEXT_PRESETS"), Native.Text.PRESETS)
         assertEquals(rustConst("TEXT_KEYBOARD"), Native.Text.KEYBOARD)
         assertEquals(rustConst("TEXT_PAD_KEYS"), Native.Text.PAD_KEYS)
+        assertEquals(rustConst("TEXT_SYNTAX"), Native.Text.SYNTAX)
+    }
+
+    /**
+     * Every kind the classifier can report has a number below the count the app trusts.
+     *
+     * `nativeHighlight` hands back a kind as a bare index into the colour table, so a kind
+     * added upstream without a colour would not throw — it would arrive as an index past the
+     * end of the palette and lose its colour silently. The palette's own length is checked in
+     * Rust; what cannot be checked there is that this side reads the same count, so the count
+     * is taken from `syntax.rs` and compared against the arms that produce it.
+     */
+    @Test
+    fun `every syntax kind has a number the palette can hold`() {
+        val syntax = File("../rust/src/syntax.rs").readText()
+        val m = Regex("""pub const KINDS: usize = (\d+);""").find(syntax)
+        assertTrue("KINDS is not declared in syntax.rs", m != null)
+        val kinds = m!!.groupValues[1].toInt()
+        val arms = Regex("""Kind::\w+ => (\d+),""").findAll(syntax).map {
+            it.groupValues[1].toInt()
+        }.toList()
+        assertEquals("one arm per kind", kinds, arms.size)
+        assertEquals("the arms number 0 until KINDS", (0 until kinds).toList(), arms.sorted())
     }
 
     /**

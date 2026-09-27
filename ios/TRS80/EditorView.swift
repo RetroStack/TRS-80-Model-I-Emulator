@@ -15,6 +15,7 @@ struct EditorView: View {
     let machine: Machine
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
     @State private var text = Self.template
     @State private var name = "src/program.asm"
     @State private var jump: CodeTextView.Jump?
@@ -61,7 +62,15 @@ struct EditorView: View {
                     }
                 }
 
-                CodeTextView(text: $text, jump: $jump)
+                // The palette is asked for by theme rather than held in state: a colour chosen
+                // against white is invisible against black, and the editor can be open when the
+                // system flips.
+                CodeTextView(
+                    text: $text,
+                    jump: $jump,
+                    palette: Native.syntaxPalette(dark: scheme == .dark),
+                    ink: .label
+                )
                     .frame(minHeight: 240)
                     .background(Color(.secondarySystemBackground))
                     .clipShape(RoundedRectangle(cornerRadius: 6))

@@ -141,11 +141,6 @@ struct NativeContractTests {
         #expect(orphans.isEmpty, "declared in trs80.h with nothing behind it: \(orphans)")
     }
 
-    /// The lamps are in the same order on both sides.
-    ///
-    /// The row is unpacked by position, so a lamp inserted in the middle on one side only
-    /// shifts every lamp after it — and each then shows a plausible state belonging to its
-    /// neighbour, which is the kind of wrongness nobody notices in a screenshot.
     /// The pad's readout is static like the keyboard's, and numbered the same on both sides.
     @Test("The pad's key list has the same number on both sides")
     func padKeyReadout() throws {
@@ -153,6 +148,36 @@ struct NativeContractTests {
         #expect(try Self.constant("TEXT_PAD_KEYS", in: ffi) == Int(Native.Text.padKeys.rawValue))
     }
 
+    /// The colour table is asked for by the same number, and holds every kind.
+    ///
+    /// `trs80_highlight` reports a kind as a bare index into that table. An index past its end
+    /// does not throw — the paragraph simply loses a colour — so the count is read out of
+    /// `syntax.rs` and checked against the arms that produce it, which is the only place the
+    /// two can be compared without running the library.
+    @Test("The syntax readout is numbered the same, and every kind has a place in it")
+    func syntaxReadout() throws {
+        let ffi = try Self.source("src/ffi.rs")
+        #expect(try Self.constant("TEXT_SYNTAX", in: ffi) == Int(Native.Text.syntax.rawValue))
+
+        let syntax = try Self.source("src/syntax.rs")
+        guard let count = try Regex(#"pub const KINDS: usize = (\d+);"#)
+            .firstMatch(in: syntax)?[1].range.map({ Int(syntax[$0]) ?? 0 })
+        else {
+            Issue.record("KINDS is not declared in syntax.rs")
+            return
+        }
+        let arms = try Regex(#"Kind::\w+ => (\d+),"#)
+            .matchesAsStrings(in: syntax, group: 1)
+            .compactMap { Int($0) }
+        #expect(arms.count == count, "one arm per kind")
+        #expect(arms.sorted() == Array(0..<count), "the arms number 0 until KINDS")
+    }
+
+    /// The lamps are in the same order on both sides.
+    ///
+    /// The row is unpacked by position, so a lamp inserted in the middle on one side only
+    /// shifts every lamp after it — and each then shows a plausible state belonging to its
+    /// neighbour, which is the kind of wrongness nobody notices in a screenshot.
     @Test("The lamps are in the same order on both sides")
     func lampOrder() throws {
         let lamps = try Self.source("src/lamps.rs")

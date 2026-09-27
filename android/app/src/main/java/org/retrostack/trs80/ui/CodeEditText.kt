@@ -5,6 +5,8 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.text.InputType
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.ViewGroup
@@ -42,6 +44,22 @@ class CodeEditText(context: Context) : FrameLayout(context) {
     /** Called with the whole buffer whenever it changes. */
     var onTextChanged: (String) -> Unit = {}
 
+    /** One line's spans, as flat `start, length, kind` triples. Set to switch colouring on. */
+    var classify: ((String) -> IntArray)? = null
+
+    /** A colour per kind, indexed by the third value of each triple. `0` means leave it. */
+    var palette: IntArray = IntArray(0)
+
+    /**
+     * Colouring is debounced and only ever touches the lines on screen.
+     *
+     * Two things make a long file typeable, and this is both of them. Re-spanning the whole
+     * document on every keystroke is the cost `EditText` was chosen to avoid, and re-spanning
+     * on *every* keystroke rather than after a pause does the work again for each letter of a
+     * word nobody has finished typing.
+     */
+    private val recolour = Runnable { colourVisible() }
+
     private val gutterWidth = dp(44f)
 
     val editor = EditText(context).apply {
@@ -77,6 +95,8 @@ class CodeEditText(context: Context) : FrameLayout(context) {
                     // The gutter has to keep up with a line being added or removed.
                     invalidate()
                     onTextChanged(s?.toString() ?: "")
+                    removeCallbacks(recolour)
+                    postDelayed(recolour, DEBOUNCE)
                 }
 
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
@@ -95,6 +115,63 @@ class CodeEditText(context: Context) : FrameLayout(context) {
     }
 
     fun source(): String = editor.text?.toString() ?: ""
+
+    /**
+     * Colour the lines that are on screen, and nothing else.
+     *
+     * The language is line-local — a comment runs to the end of its line, an unterminated
+     * string is an error rather than a continuation, nothing spans two lines — so the forty
+     * lines being shown can be coloured without looking at the other two thousand six
+     * hundred. That is the whole reason this is affordable at all.
+     *
+     * Old spans over the same range are cleared first, or an edit would leave the previous
+     * word's colour behind on the new one.
+     */
+    fun colourVisible() {
+        val classify = classify ?: return
+        if (palette.isEmpty()) return
+        val layout = editor.layout ?: return
+        val text = editor.text ?: return
+        val bytes = text.toString()
+
+        val top = editor.scrollY
+        val first = layout.getLineForVertical(top)
+        val last = layout.getLineForVertical(top + height)
+
+        for (row in first..last) {
+            val start = layout.getLineStart(row)
+            val end = layout.getLineEnd(row)
+            if (start >= end) continue
+            for (span in text.getSpans(start, end, ForegroundColorSpan::class.java)) {
+                text.removeSpan(span)
+            }
+            val line = bytes.substring(start, end).trimEnd('\n', '\r')
+            val triples = classify(line)
+            var i = 0
+            while (i + 2 < triples.size) {
+                val colour = palette.getOrElse(triples[i + 2]) { 0 }
+                if (colour != 0) {
+                    // Byte offsets, because that is what the assembler works in. Converting
+                    // them is this side's job, and it is the same conversion `goTo` needs.
+                    val head = String(line.toByteArray(Charsets.UTF_8), 0, triples[i], Charsets.UTF_8).length
+                    val body = String(
+                        line.toByteArray(Charsets.UTF_8), triples[i], triples[i + 1], Charsets.UTF_8
+                    ).length
+                    val from = (start + head).coerceIn(start, end)
+                    val to = (from + body).coerceIn(from, end)
+                    if (to > from) {
+                        text.setSpan(
+                            ForegroundColorSpan(colour),
+                            from,
+                            to,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                        )
+                    }
+                }
+                i += 3
+            }
+        }
+    }
 
     /** Colours, which an `AndroidView` cannot read from the Compose theme. */
     fun paint(text: Int, dim: Int) {
@@ -142,6 +219,11 @@ class CodeEditText(context: Context) : FrameLayout(context) {
         }
     }
 
+    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+        super.onScrollChanged(l, t, oldl, oldt)
+        colourVisible()
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val layout = editor.layout ?: return
@@ -163,4 +245,9 @@ class CodeEditText(context: Context) : FrameLayout(context) {
             value,
             context.resources.displayMetrics,
         ).toInt()
+
+    private companion object {
+        /** Long enough that a word being typed is spanned once, short enough to feel live. */
+        const val DEBOUNCE = 120L
+    }
 }

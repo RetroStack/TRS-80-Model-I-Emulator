@@ -168,7 +168,13 @@ struct CodeTextView: UIViewRepresentable {
             // gutter's numbers against the wrong rows.
             view.textContainer.lineBreakMode = .byClipping
             view.textContainer.widthTracksTextView = false
-            view.textContainer.size = CGSize(width: 4000, height: .greatestFiniteMagnitude)
+            // Both explicitly `CGFloat`: `CGSize` also has an `Int` initialiser, and with an
+            // integer literal for the width there is nothing for `.greatestFiniteMagnitude` to
+            // resolve against.
+            view.textContainer.size = CGSize(
+                width: CGFloat(4000),
+                height: CGFloat.greatestFiniteMagnitude
+            )
             return view
         }()
 
@@ -291,7 +297,7 @@ struct CodeTextView: UIViewRepresentable {
                     text.draw(
                         at: CGPoint(
                             x: bounds.width - size.width - 6,
-                            y: top - offset + textView.textContainerInset.top,
+                            y: top - offset + textView.textContainerInset.top
                         ),
                         withAttributes: style
                     )

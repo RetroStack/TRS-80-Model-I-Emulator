@@ -276,10 +276,19 @@ struct LibraryTests {
         #expect(presets.count >= 4, "this build knows no machines")
         #expect(presets.allSatisfy { !$0.describes.isEmpty })
 
-        let rows = Native.keyboard()
-        #expect(rows.count == 5, "the Model I keyboard has five rows")
-        let codes = rows.flatMap { $0 }.map(\.code)
-        #expect(Set(codes).count == codes.count, "a key appears on two caps")
+        let layout = Native.keyboard()
+        #expect(layout.rows.count == 5, "the Model I keyboard has five rows")
+        #expect(layout.width > 0, "every row is drawn to the widest row's scale")
+        let caps = layout.rows.flatMap { $0 }
+        let codes = caps.map(\.code)
+        // A cap's `id` is its place in the layout, not its matrix code, because the machine
+        // has two SHIFT keys wired to the same code — and a `ForEach` keyed by code would
+        // have two rows claiming one identity.
+        #expect(Set(caps.map(\.id)).count == caps.count, "two caps share an id")
+        let shift = codes.filter { $0 == 56 }
+        #expect(shift.count == 2, "the Model I has a SHIFT key at each end")
+        let others = codes.filter { $0 != 56 }
+        #expect(Set(others).count == others.count, "a key other than SHIFT appears on two caps")
         // `@` is the one a hand-made layout always leaves out, and without it a BASIC
         // program cannot be typed at all.
         #expect(codes.contains(0), "the @ key is missing from the drawn keyboard")

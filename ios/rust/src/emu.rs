@@ -33,7 +33,7 @@ use crate::pad;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use trs80_agent::asm::{MapState, SourceBreaks, Start};
+use trs80_agent::asm::{MapState, SourceBreaks, Start, Went};
 use trs80_agent::browse;
 use trs80_core::{CellRect, CharGen, MachineConfig, Roms, TextEncoding};
 use trs80_host::{MachineView, Session, Speed};
@@ -418,8 +418,13 @@ impl Emu {
         let built = trs80_agent::asm::build(src, origin, ram_top, None);
         self.breaks.built(&built.report);
 
-        let mut out = serde_json::json!({ "report": built.report });
-        if inject {
+        // The report's one-line summary and the sentence about what happened travel with it, in the
+        // words every front end uses, so the status bar and the report read the same everywhere.
+        let mut out = serde_json::json!({
+            "report": built.report,
+            "summary": built.report.summary(),
+        });
+        let said = if inject {
             if built.loadable() {
                 let start = if run { Start::Run } else { Start::AtEntry };
                 let loaded = trs80_agent::asm::load(&self.session, &built, start);
@@ -431,7 +436,9 @@ impl Emu {
                     // the app asked for as far as the status row is concerned.
                     self.asked(true);
                 }
+                let said = trs80_agent::asm::said(&built.report, Went::Loaded(&loaded, start));
                 out["loaded"] = serde_json::json!(loaded);
+                said
             } else {
                 // Nothing is written unless all of it would stay written. Half-loading a
                 // program turns a readable message into a hung machine.
@@ -442,8 +449,13 @@ impl Emu {
                     .find(|s| !s.lands)
                     .map(|s| s.note.clone())
                     .unwrap_or_else(|| "there is nothing to load".to_string()));
+                trs80_agent::asm::said(&built.report, Went::Refused)
             }
-        }
+        } else {
+            trs80_agent::asm::said(&built.report, Went::Compiled)
+        };
+        out["said"] = serde_json::json!(said.text);
+        out["failed"] = serde_json::json!(said.failed);
         out.to_string()
     }
 
@@ -1538,6 +1550,51 @@ mod tests {
         until(&e, "back round to line 4", |j| j["line"] == 4);
         e.step();
         until(&e, "and on past it", |j| j["line"] == 5);
+    }
+
+    /// Every build says what it did in the words every front end uses, and carries the report's
+    /// one-line summary — so a phone's status bar and report read like the desktop's.
+    #[test]
+    fn a_build_says_what_it_did_in_the_shared_words() {
+        let mut e = emu("said");
+        let json = |s: String| -> serde_json::Value { serde_json::from_str(&s).expect("json") };
+
+        let broken = json(e.assemble("\tLD\tA,MISSA\n", 0x7D00, false, false));
+        assert_eq!(broken["said"], "1 error", "{broken}");
+        assert_eq!(broken["failed"], true);
+
+        let compiled = json(e.assemble(LOOP, 0x7D00, false, false));
+        assert!(
+            compiled["said"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("assembled 6 bytes - "),
+            "{compiled}"
+        );
+        assert_eq!(compiled["failed"], false);
+        assert!(
+            compiled["summary"]
+                .as_str()
+                .unwrap_or("")
+                .ends_with("origin 7D00, entry 7D00, 6 bytes"),
+            "{compiled}"
+        );
+
+        let loaded = json(e.assemble(LOOP, 0x7D00, true, false));
+        assert_eq!(
+            loaded["said"], "loaded 6 bytes, stopped at 7D00 - step or continue",
+            "{loaded}"
+        );
+
+        let refused = json(e.assemble("\tORG\t0C000h\n\tRET\n\tEND\t0C000h\n", 0x7D00, true, true));
+        assert_eq!(refused["failed"], true, "{refused}");
+        assert!(
+            refused["said"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("not loaded: "),
+            "{refused}"
+        );
     }
 
     /// A view that follows each stop once can tell one from the next, even at the same address,

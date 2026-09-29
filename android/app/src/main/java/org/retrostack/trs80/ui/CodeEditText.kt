@@ -56,6 +56,9 @@ class CodeEditText(context: Context) : FrameLayout(context) {
     /** A tap on a line number, with the 1-based line it was on. */
     var onGutterTap: (Int) -> Unit = {}
 
+    /** The text gaining or losing the keyboard focus: someone starting or stopping typing here. */
+    var onFocus: (Boolean) -> Unit = {}
+
     /** The lines holding a breakpoint mark, 1-based. */
     var breaks: Set<Int> = emptySet()
         set(value) {
@@ -118,6 +121,24 @@ class CodeEditText(context: Context) : FrameLayout(context) {
             this@CodeEditText.removeCallbacks(recolour)
             this@CodeEditText.postDelayed(recolour, DEBOUNCE)
         }
+
+        // A text view scrolls its caret into view after every layout, whether or not anybody is
+        // typing. The editor is re-measured on every frame of the sheet being dragged and whenever
+        // its panel folds, and each of those pulled the view back to the caret — at line 1, just
+        // after a document is opened — undoing the scroll that follows the machine to its line.
+        // The caret has a claim on the view only while somebody is typing here.
+        override fun bringPointIntoView(offset: Int): Boolean =
+            hasFocus() && super.bringPointIntoView(offset)
+
+        override fun bringPointIntoView(offset: Int, requestRectWithoutFocus: Boolean): Boolean =
+            hasFocus() && super.bringPointIntoView(offset, requestRectWithoutFocus)
+
+        // Grown, it shows lines nobody has coloured: colouring goes by what is on screen.
+        override fun onSizeChanged(w: Int, h: Int, oldW: Int, oldH: Int) {
+            super.onSizeChanged(w, h, oldW, oldH)
+            this@CodeEditText.removeCallbacks(recolour)
+            this@CodeEditText.postDelayed(recolour, DEBOUNCE)
+        }
     }.apply {
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         typeface = Typeface.MONOSPACE
@@ -154,6 +175,7 @@ class CodeEditText(context: Context) : FrameLayout(context) {
             LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
         )
         setWillNotDraw(false)
+        editor.setOnFocusChangeListener { _, has -> onFocus(has) }
         editor.addTextChangedListener(
             object : android.text.TextWatcher {
                 override fun afterTextChanged(s: android.text.Editable?) {

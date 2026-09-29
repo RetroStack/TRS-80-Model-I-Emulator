@@ -51,31 +51,47 @@ impl Default for Memory {
     }
 }
 
-/// The three things the bottom panel can show.
+/// The five things the bottom panel can show.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum Pane {
+    /// First, and where the panel opens: while debugging it is what is read after every step.
     #[default]
+    Registers,
+    /// What is wrong with the last build. Next to the registers because a build that fails
+    /// comes here by itself.
+    Errors,
+    /// Where the last build would land, and on what machine.
     Report,
     Memory,
     Watch,
 }
 
+impl Pane {
+    /// Every pane, in the order its tab is drawn.
+    pub(crate) const ALL: [(Pane, &'static str); 5] = [
+        (Pane::Registers, "Registers"),
+        (Pane::Errors, "Errors"),
+        (Pane::Report, "Report"),
+        (Pane::Memory, "Memory"),
+        (Pane::Watch, "Watch"),
+    ];
+}
+
 impl App {
     /// The tab row over the bottom panel.
     ///
-    /// Tabs because four things in one 190-point panel is the only way "show everything" fits, and
+    /// Tabs because five things in one 190-point panel is the only way "show everything" fits, and
     /// the panel is already resizable for the rest.
     pub(crate) fn editor_pane_tabs(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            for (pane, name) in [
-                (Pane::Report, "Report"),
-                (Pane::Memory, "Memory"),
-                (Pane::Watch, "Watch"),
-            ] {
-                if ui
-                    .selectable_label(self.editor.pane == pane, name)
-                    .clicked()
-                {
+            for (pane, name) in Pane::ALL {
+                // `Sense::CLICK`, never a button's default, which can take the keyboard focus: a
+                // tab holding the focus leaves the machine deaf with nothing on screen to say why.
+                let tab = ui.add(
+                    egui::Button::selectable(self.editor.pane == pane, name)
+                        .sense(egui::Sense::CLICK),
+                );
+                if tab.clicked() {
                     self.editor.pane = pane;
                 }
             }

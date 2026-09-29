@@ -507,6 +507,9 @@ impl App {
 
         let report = &built.report;
         if !report.ok {
+            // To the list of them, whatever tab was showing: a failed build is what the reader
+            // needs to see next. Warnings alone leave the tab where it was.
+            self.editor.pane = crate::browser::Pane::Errors;
             let errors = report
                 .problems
                 .iter()
@@ -739,27 +742,26 @@ impl App {
             ui.visuals().text_color()
         };
         ui.add(egui::Label::new(egui::RichText::new(said).color(colour)).truncate());
-        // The registers, from the published view, so this costs no round trip to the machine.
-        ui.horizontal_wrapped(|ui| {
-            ui.style_mut().override_font_id = Some(egui::FontId::monospace(FONT - 2.0));
-            ui.label(view.regs.text().replace('\n', "   "));
-        });
     }
 
-    /// The bottom panel: the report, the memory browser, or the watch list.
+    /// The bottom panel: the registers, the errors, the report, the memory browser, or the watch
+    /// list.
     fn editor_panel(&mut self, ui: &mut egui::Ui, view: &MachineView) {
+        use crate::browser::Pane;
         self.editor_pane_tabs(ui);
         egui::ScrollArea::vertical()
             .id_salt("editor-panel")
             .auto_shrink([false, false])
             .show(ui, |ui| match self.editor.pane {
-                crate::browser::Pane::Report => self.editor_report(ui),
-                crate::browser::Pane::Memory => self.memory_pane(ui, view),
-                crate::browser::Pane::Watch => self.watch_pane(ui, view),
+                Pane::Registers => editor_registers(ui, view),
+                Pane::Errors => self.editor_errors(ui),
+                Pane::Report => self.editor_report(ui),
+                Pane::Memory => self.memory_pane(ui, view),
+                Pane::Watch => self.watch_pane(ui, view),
             });
     }
 
-    /// Where the bytes go, and what is wrong.
+    /// Where the bytes go, and on what machine.
     fn editor_report(&mut self, ui: &mut egui::Ui) {
         // What the gutter's marks are worth, said in words rather than left to be inferred from
         // their colour. A breakpoint drawn beside a line whose number has moved is the one case
@@ -780,21 +782,10 @@ impl App {
         };
         let report = &built.report;
 
-        // The machine this was measured against, named the way the Setup window names it
-        // rather than as a bare hex number nobody has to hand.
+        // The machine this was measured against, the origin, the entry and the size, in the one
+        // line every editor shows.
         ui.horizontal_wrapped(|ui| {
-            ui.small(format!(
-                "{}K machine, RAM to {:04X}, origin {:04X}",
-                (report.ram_top as u32 + 1 - 0x4000) / 1024,
-                report.ram_top,
-                report.origin
-            ));
-            if let Some(entry) = report.entry {
-                ui.small(format!("entry {entry:04X}"));
-            }
-            if report.bytes > 0 {
-                ui.small(format!("{} bytes", report.bytes));
-            }
+            ui.small(report.summary());
         });
 
         // The memory map: one line per segment, in the colour of whether it would work.
@@ -811,54 +802,57 @@ impl App {
                 );
             });
         }
+    }
 
+    /// What is wrong with the last build: one clickable row per problem.
+    ///
+    /// A tab of its own rather than the foot of the report, so a failed build can show its errors
+    /// without the report — and without the reader having to find them under it.
+    fn editor_errors(&mut self, ui: &mut egui::Ui) {
+        let Some(built) = &self.editor.built else {
+            ui.small("Compile to see any problems here.");
+            return;
+        };
+        let report = &built.report;
         if report.problems.is_empty() {
-            if report.ok {
-                ui.small("No problems.");
-            }
+            ui.small("No problems.");
             return;
         }
 
-        ui.separator();
         let mut jump = None;
-        egui::ScrollArea::vertical()
-            .id_salt("editor-problems")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                for p in &report.problems {
-                    let error = p.severity == trs80_agent::asm::Severity::Error;
-                    let at = match p.col {
-                        Some(c) => format!("{}:{}", p.line, c + 1),
-                        None => format!("{}", p.line),
-                    };
-                    // One clickable row per problem, because "go to the mistake" is the only
-                    // thing anyone wants to do with one.
-                    let row = ui.selectable_label(
-                        false,
-                        egui::RichText::new(format!("{at:>9}  {}", p.message))
-                            .monospace()
-                            .size(FONT - 1.0)
-                            .color(if error {
-                                WARN
-                            } else {
-                                ui.visuals().text_color()
-                            }),
-                    );
-                    if row.on_hover_text(p.source.trim()).clicked() {
-                        jump = Some(Spot {
-                            line: p.line,
-                            col: p.col,
-                            len: p.len,
-                        });
-                    }
-                }
-                if report.truncated > 0 {
-                    ui.colored_label(
-                        WARN,
-                        format!("... and {} more, not listed", report.truncated),
-                    );
-                }
-            });
+        for p in &report.problems {
+            let error = p.severity == trs80_agent::asm::Severity::Error;
+            let at = match p.col {
+                Some(c) => format!("{}:{}", p.line, c + 1),
+                None => format!("{}", p.line),
+            };
+            // One clickable row per problem, because "go to the mistake" is the only thing anyone
+            // wants to do with one.
+            let row = ui.selectable_label(
+                false,
+                egui::RichText::new(format!("{at:>9}  {}", p.message))
+                    .monospace()
+                    .size(FONT - 1.0)
+                    .color(if error {
+                        WARN
+                    } else {
+                        ui.visuals().text_color()
+                    }),
+            );
+            if row.on_hover_text(p.source.trim()).clicked() {
+                jump = Some(Spot {
+                    line: p.line,
+                    col: p.col,
+                    len: p.len,
+                });
+            }
+        }
+        if report.truncated > 0 {
+            ui.colored_label(
+                WARN,
+                format!("... and {} more, not listed", report.truncated),
+            );
+        }
         // Set after the loop: `report` borrows `self.editor` for as long as the rows are drawn.
         if jump.is_some() {
             self.editor.jump = jump;
@@ -1045,6 +1039,14 @@ impl App {
             })
             .inner
     }
+}
+
+/// The processor, as the core renders it for every front end: the registers, the flags and the
+/// shadow set, and the top of the stack.
+///
+/// From the published view, so it costs no round trip to the machine.
+fn editor_registers(ui: &mut egui::Ui, view: &MachineView) {
+    ui.monospace(view.regs.text());
 }
 
 /// Where a problem's spot is in the text, as a character index and a character count.
@@ -1920,6 +1922,102 @@ mod tests {
         );
     }
 
+    /// The panel opens on the registers, and its tabs come in the order they are documented in.
+    #[test]
+    fn the_panel_opens_on_the_registers_with_its_tabs_in_order() {
+        use egui_kittest::kittest::NodeT;
+        let mut app = app();
+        assert_eq!(app.editor.pane, crate::browser::Pane::Registers);
+        let view = (**app.session.view()).clone();
+
+        let mut tabs = Vec::new();
+        {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(860.0, 300.0))
+                .build_ui(|ui| app.editor_panel(ui, &view));
+            harness.run();
+            for node in harness.root().children_recursive() {
+                let node = node.accesskit_node();
+                if node.role() == egui::accesskit::Role::Button {
+                    tabs.extend(node.label());
+                }
+            }
+        }
+        assert_eq!(
+            tabs[..5],
+            ["Registers", "Errors", "Report", "Memory", "Watch"],
+            "{tabs:?}"
+        );
+        let said = text_of(&mut app, |app, ui| app.editor_panel(ui, &view));
+        assert!(
+            said.contains("PC="),
+            "the registers are what it shows: {said}"
+        );
+    }
+
+    /// Only a build that does not assemble moves the panel to Errors. Warnings, a Load that was
+    /// refused and an origin that does not parse each say so in their own way, and leave the tab
+    /// the reader chose alone.
+    #[test]
+    fn only_a_failed_build_moves_the_panel_to_errors() {
+        use crate::browser::Pane;
+        let mut app = app();
+        let cases = [
+            ("\tORG\t7D00h\n\tRET\n\tEND\t7D00h\n", None, "a clean build"),
+            (
+                "\tORG 5000h\n\tDEFB 1,2,3,4\n\tORG 5002h\n\tDEFB 9\n",
+                None,
+                "warnings alone",
+            ),
+            (
+                "\tORG\t9000h\nGO:\tDEFB\t1,2,3\n\tEND\tGO\n",
+                Some(trs80_agent::asm::Start::Run),
+                "a refused Load",
+            ),
+        ];
+        for (source, start, what) in cases {
+            app.editor.text = source.into();
+            app.editor.pane = Pane::Memory;
+            app.editor_compile(start);
+            assert_eq!(app.editor.pane, Pane::Memory, "{what} moved the tab");
+            if what == "warnings alone" {
+                let report = &app.editor.built.as_ref().expect("a build").report;
+                assert!(
+                    report.ok && !report.problems.is_empty(),
+                    "the case must really be a build with warnings: {:?}",
+                    report.problems
+                );
+            }
+        }
+        app.editor.origin = "nonsense".into();
+        app.editor_compile(None);
+        assert_eq!(app.editor.pane, Pane::Memory, "a bad origin moved the tab");
+
+        app.editor.origin = default_origin();
+        app.editor.text = "\tLD\tA,MISSA\n".into();
+        app.editor_compile(None);
+        assert_eq!(app.editor.pane, Pane::Errors);
+    }
+
+    /// The problems live in the Errors tab now, not at the foot of the report.
+    #[test]
+    fn the_report_no_longer_lists_problems() {
+        let mut app = app();
+        app.editor.text = "\tLD\tA,MISSA\n".into();
+        app.editor_compile(None);
+        assert!(!report_text(&mut app).contains("MISSA"));
+        assert!(errors_text(&mut app).contains("MISSA"));
+
+        app.editor.text = "\tORG\t7D00h\n\tRET\n\tEND\t7D00h\n".into();
+        app.editor_compile(None);
+        assert!(errors_text(&mut app).contains("No problems."));
+        let report = report_text(&mut app);
+        assert!(
+            report.contains("16K machine, RAM to 7FFF, origin 7D00, entry 7D00, 1 byte"),
+            "{report}"
+        );
+    }
+
     /// A breakpoint asked for on a line that emits nothing lands on the next line that does.
     ///
     /// And it is *recorded* against the line it landed on, not the line that was clicked, so the
@@ -2262,12 +2360,22 @@ mod tests {
     /// `TextRun` child, as that child's *value*. Copying the other test's filter across gave an
     /// empty tree and a while spent wondering why the panel had drawn nothing.
     fn report_text(app: &mut App) -> String {
+        text_of(app, |app, ui| app.editor_report(ui))
+    }
+
+    /// What the Errors tab says.
+    fn errors_text(app: &mut App) -> String {
+        text_of(app, |app, ui| app.editor_errors(ui))
+    }
+
+    /// Everything `draw` puts on screen as text, read out of the accessibility tree.
+    fn text_of(app: &mut App, mut draw: impl FnMut(&mut App, &mut egui::Ui)) -> String {
         use egui_kittest::kittest::NodeT;
         let mut out = String::new();
         {
             let mut harness = egui_kittest::Harness::builder()
                 .with_size(egui::vec2(860.0, 700.0))
-                .build_ui(|ui| app.editor_report(ui));
+                .build_ui(|ui| draw(app, ui));
             harness.run();
             for node in harness.root().children_recursive() {
                 let node = node.accesskit_node();
@@ -2360,8 +2468,13 @@ mod tests {
         let mut app = app();
         app.editor.text = "\tLD\tA,MISSA\n\tLD\tB,MISSB\n\tLD\tC,MISSC\n".into();
         app.editor_compile(None);
+        assert_eq!(
+            app.editor.pane,
+            crate::browser::Pane::Errors,
+            "a failed build shows its errors"
+        );
 
-        let text = report_text(&mut app);
+        let text = errors_text(&mut app);
         for name in ["MISSA", "MISSB", "MISSC"] {
             assert!(text.contains(name), "{name} is not in the list: {text}");
         }

@@ -208,7 +208,13 @@ impl App {
             .on_hover_text(
                 "hex bytes, text in quotes (matched as the machine draws it), or = and a 16-bit word",
             );
-            if ui.button("Next").clicked() {
+            // Greyed until there is something to look for. What is typed is still read only on
+            // pressing, so a needle that does not parse gets a sentence rather than a silent grey.
+            if ui
+                .add_enabled(!m.needle.trim().is_empty(), egui::Button::new("Next"))
+                .on_disabled_hover_text("type something to look for first")
+                .clicked()
+            {
                 match Needle::parse(&m.needle) {
                     None => m.found = Some("that is not something to look for".to_owned()),
                     Some(n) => {
@@ -306,14 +312,27 @@ impl App {
                 parse_hex_addr(&m.watch_hi)
             };
             let ok = matches!((lo, hi), (Some(l), Some(h)) if l <= h);
+            // Not a range that is already watched the same way: the machine would hold two copies,
+            // and the one remove button beside them takes both.
+            let fresh = |write: bool| {
+                lo.zip(hi)
+                    .is_some_and(|(l, h)| !view.watches.contains(&(l, h, write)))
+            };
+            let why = |write: bool| match (ok, write) {
+                (false, _) => "type an address, or a range from low to high",
+                (true, true) => "writes there are already watched",
+                (true, false) => "reads there are already watched",
+            };
             if ui
-                .add_enabled(ok, egui::Button::new("Watch writes"))
+                .add_enabled(ok && fresh(true), egui::Button::new("Watch writes"))
+                .on_disabled_hover_text(why(true))
                 .clicked()
             {
                 add = lo.zip(hi).map(|(l, h)| (l, h, true));
             }
             if ui
-                .add_enabled(ok, egui::Button::new("Watch reads"))
+                .add_enabled(ok && fresh(false), egui::Button::new("Watch reads"))
+                .on_disabled_hover_text(why(false))
                 .clicked()
             {
                 add = lo.zip(hi).map(|(l, h)| (l, h, false));

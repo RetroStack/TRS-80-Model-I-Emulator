@@ -387,17 +387,27 @@ impl App {
             if ui.button("Open…").on_hover_text("an .asm source").clicked() {
                 self.editor_open();
             }
+            // Greyed when pressing it would do nothing worth doing, and the tip then says why.
+            let blank = self.editor.text.trim().is_empty();
             if ui
                 .add_enabled(
-                    self.editor.dirty || self.editor.path.is_none(),
+                    self.editor.dirty || (self.editor.path.is_none() && !blank),
                     egui::Button::new("Save"),
                 )
                 .on_hover_text("write it back where it came from")
+                .on_disabled_hover_text(match self.editor.path {
+                    Some(_) => "no changes to save",
+                    None => "nothing to save yet",
+                })
                 .clicked()
             {
                 self.editor_save(false);
             }
-            if ui.button("Save as…").clicked() {
+            if ui
+                .add_enabled(!blank, egui::Button::new("Save as…"))
+                .on_disabled_hover_text("nothing to save yet")
+                .clicked()
+            {
                 self.editor_save(true);
             }
             ui.separator();
@@ -415,26 +425,28 @@ impl App {
             // wrong. Compile alone changes nothing in the machine, which is what makes it
             // safe to lean on while fixing errors; the middle one is where debugging starts.
             if ui
-                .button("Compile")
+                .add_enabled(!blank, egui::Button::new("Compile"))
                 .on_hover_text("assemble it and say where it would go, without loading anything")
+                .on_disabled_hover_text("nothing to assemble yet")
                 .clicked()
             {
                 self.editor_compile(None);
             }
-            let ready = !self.editor.text.trim().is_empty();
             if ui
-                .add_enabled(ready, egui::Button::new("Load"))
+                .add_enabled(!blank, egui::Button::new("Load"))
                 .on_hover_text(
                     "assemble it, put it in the machine, and stop at its entry point without \
                      running it - where stepping through it starts",
                 )
+                .on_disabled_hover_text("nothing to assemble yet")
                 .clicked()
             {
                 self.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
             }
             if ui
-                .add_enabled(ready, egui::Button::new("Compile & run"))
+                .add_enabled(!blank, egui::Button::new("Compile & run"))
                 .on_hover_text("assemble it, put it in the machine, and jump to its entry point")
+                .on_disabled_hover_text("nothing to assemble yet")
                 .clicked()
             {
                 self.editor_compile(Some(trs80_agent::asm::Start::Run));
@@ -623,49 +635,77 @@ impl App {
     ///
     /// The controls and the readout are the debugger window's, rendered here as well, so that the
     /// two cannot come to disagree about what Step means or how a register is spelled.
+    ///
+    /// Each button is greyed while it could do nothing useful, and its tip then says why. Step and
+    /// Over wait for a stopped machine: stepping a running one stops it on whatever instruction it
+    /// happens to have reached, which is Pause's job, and leaves the reader nowhere in particular.
     fn editor_debug_bar(&mut self, ui: &mut egui::Ui, view: &MachineView) {
         // The same answer the band and the follow use, so Show PC goes exactly where the band is.
         let here = self
             .editor
             .breaks
             .here(view.paused, view.pc, view.config.ram.top());
+        let paused = view.paused;
+        let step = if paused {
+            "run one instruction and stop again - into a subroutine, if it is a call"
+        } else {
+            "pause it first: a step starts from where the machine stopped"
+        };
+        let over = if paused {
+            "run one line: a call, a restart or a block move runs to the next instruction \
+             instead of being stepped into"
+        } else {
+            step
+        };
+        // With no line to go to, the tip is the reason — the same sentence as under the buttons.
+        let show_pc = match here {
+            Here::Line(_) => "scroll to the line the machine is about to execute".to_owned(),
+            Here::Running => "it is running - pause it to see where it is".to_owned(),
+            _ => here.note(view.pc, view.stopped.as_ref()),
+        };
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = crate::toolbar::ITEM_GAP;
             let mut pressed = None;
-            for (icon, caption, tip) in [
+            for (icon, caption, enabled, tip) in [
                 (
                     Icon::Play,
                     "Continue",
-                    "let it run on - past the breakpoint it is standing on, if it is",
+                    paused,
+                    if paused {
+                        "let it run on - past the breakpoint it is standing on, if it is"
+                    } else {
+                        "it is already running"
+                    },
                 ),
                 (
                     Icon::Pause,
                     "Pause",
-                    "stop it where it is, leaving everything in place",
+                    !paused,
+                    if paused {
+                        "it is already stopped"
+                    } else {
+                        "stop it where it is, leaving everything in place"
+                    },
                 ),
-                (
-                    Icon::Step,
-                    "Step",
-                    "run one instruction and stop again - into a subroutine, if it is a call",
-                ),
-                (
-                    Icon::Over,
-                    "Over",
-                    "run one line: a call, a restart or a block move runs to the next instruction \
-                     instead of being stepped into",
-                ),
+                (Icon::Step, "Step", paused, step),
+                (Icon::Over, "Over", paused, over),
                 (
                     Icon::AtPc,
                     "Show PC",
-                    "scroll to the line the machine is about to execute",
+                    here.line().is_some(),
+                    show_pc.as_str(),
                 ),
             ] {
-                let hit = crate::toolbar::icon_button(
-                    ui,
-                    icon,
-                    caption,
-                    crate::toolbar::State::default(),
-                );
+                let hit = ui
+                    .add_enabled_ui(enabled, |ui| {
+                        crate::toolbar::icon_button(
+                            ui,
+                            icon,
+                            caption,
+                            crate::toolbar::State::default(),
+                        )
+                    })
+                    .inner;
                 crate::tip(ui, &hit, tip);
                 if hit.clicked() {
                     pressed = Some(caption);
@@ -1767,6 +1807,117 @@ mod tests {
         app.editor_compile(None);
         let said = strip_text(&mut app, &view);
         assert!(said.contains("compiled but not loaded"), "{said}");
+    }
+
+    /// The caption of every greyed button that `draw` puts on screen, in order.
+    fn greyed(app: &mut App, mut draw: impl FnMut(&mut App, &mut egui::Ui)) -> Vec<String> {
+        use egui_kittest::kittest::NodeT;
+        let mut out = Vec::new();
+        {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(1400.0, 700.0))
+                .build_ui(|ui| draw(app, ui));
+            harness.run();
+            for node in harness.root().children_recursive() {
+                let node = node.accesskit_node();
+                if node.role() == egui::accesskit::Role::Button && node.is_disabled() {
+                    out.extend(node.label());
+                }
+            }
+        }
+        out
+    }
+
+    /// The strip offers what can be done now, and nothing else.
+    ///
+    /// Every button used to be live all the time: Continue on a running machine did nothing, and
+    /// Step on one stopped it on whatever instruction it had reached.
+    #[test]
+    fn the_strip_offers_only_what_can_be_done_now() {
+        let mut app = app();
+        app.editor.set_text(
+            "\tORG\t7D00h\n\tLD\tA,5\n\tINC\tA\n\tEND\t7D00h\n".to_owned(),
+            None,
+        );
+        app.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
+        let view = view_at(&app, 0x7D00);
+        assert_eq!(
+            greyed(&mut app, |app, ui| app.editor_debug_bar(ui, &view)),
+            ["Pause"],
+            "stopped on a line"
+        );
+
+        let mut running = view.clone();
+        running.paused = false;
+        assert_eq!(
+            greyed(&mut app, |app, ui| app.editor_debug_bar(ui, &running)),
+            ["Continue", "Step", "Over", "Show PC"],
+            "running"
+        );
+
+        app.editor.breaks.edited();
+        assert_eq!(
+            greyed(&mut app, |app, ui| app.editor_debug_bar(ui, &view)),
+            ["Pause", "Show PC"],
+            "stopped, with no line it can show"
+        );
+    }
+
+    /// A blank buffer has nothing to assemble or save, and a file just opened has no changes to.
+    #[test]
+    fn a_blank_buffer_offers_nothing_to_assemble_or_save() {
+        let mut app = app();
+        assert_eq!(
+            greyed(&mut app, |app, ui| app.editor_bar(ui)),
+            ["Save", "Save as…", "Compile", "Load", "Compile & run"]
+        );
+
+        let program = "\tORG\t7D00h\n\tRET\n\tEND\t7D00h\n";
+        app.editor.set_text(program.to_owned(), None);
+        assert_eq!(
+            greyed(&mut app, |app, ui| app.editor_bar(ui)),
+            Vec::<String>::new(),
+            "untitled work can be saved and assembled"
+        );
+
+        app.editor
+            .set_text(program.to_owned(), Some(PathBuf::from("program.asm")));
+        assert_eq!(
+            greyed(&mut app, |app, ui| app.editor_bar(ui)),
+            ["Save"],
+            "nothing has changed since it was opened"
+        );
+    }
+
+    /// Find waits for something to look for, and a range is not watched the same way twice.
+    ///
+    /// A second identical watch left the machine holding two copies, and the one remove button
+    /// beside them took both.
+    #[test]
+    fn find_and_watch_wait_for_something_new_to_do() {
+        let mut app = app();
+        let mut view = (**app.session.view()).clone();
+        let next = || "Next".to_owned();
+        assert!(greyed(&mut app, |app, ui| app.memory_pane(ui, &view)).contains(&next()));
+        app.editor.memory.needle = "3E 05".to_owned();
+        assert!(!greyed(&mut app, |app, ui| app.memory_pane(ui, &view)).contains(&next()));
+
+        assert_eq!(
+            greyed(&mut app, |app, ui| app.watch_pane(ui, &view)),
+            ["Watch writes", "Watch reads"],
+            "nothing typed to watch"
+        );
+        app.editor.memory.watch_lo = "3C00".to_owned();
+        assert_eq!(
+            greyed(&mut app, |app, ui| app.watch_pane(ui, &view)),
+            Vec::<String>::new()
+        );
+        view.watches = std::sync::Arc::from(vec![(0x3C00, 0x3C00, true)]);
+        assert_eq!(
+            greyed(&mut app, |app, ui| app.watch_pane(ui, &view)),
+            ["Watch writes"],
+            "writes to 3C00 are already watched; reads are not"
+        );
     }
 
     /// A breakpoint asked for on a line that emits nothing lands on the next line that does.

@@ -6,6 +6,7 @@
 //!
 //! Read-only, like the engine it draws. See `browse`'s own module comment for why.
 
+use crate::icons::Icon;
 use crate::{App, WARN};
 use eframe::egui;
 use trs80_agent::browse::{self, Needle};
@@ -82,6 +83,10 @@ impl App {
     ///
     /// Tabs because five things in one 190-point panel is the only way "show everything" fits, and
     /// the panel is already resizable for the rest.
+    ///
+    /// The row ends in the fold: a chevron that takes the panel away, leaving this row where it
+    /// was, and brings it back. A tab pressed while it is folded brings it back on that tab, which
+    /// is the only reason to press one then.
     pub(crate) fn editor_pane_tabs(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             for (pane, name) in Pane::ALL {
@@ -93,10 +98,15 @@ impl App {
                 );
                 if tab.clicked() {
                     self.editor.pane = pane;
+                    self.editor.panel_open = true;
                 }
             }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if chevron(ui, self.editor.panel_open).clicked() {
+                    self.editor.panel_open = !self.editor.panel_open;
+                }
+            });
         });
-        ui.separator();
     }
 
     /// A page of memory, the cursor's values, and a find field.
@@ -365,6 +375,47 @@ impl App {
              noticed once the access has happened.",
         );
     }
+}
+
+/// The fold's control: a chevron pointing the way the panel will go.
+///
+/// Drawn from the icon set rather than typed: the arrow characters are in no font this window can
+/// rely on, which is the icon set's reason to exist.
+fn chevron(ui: &mut egui::Ui, open: bool) -> egui::Response {
+    // `Sense::CLICK`, for the same reason as the tabs beside it.
+    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(20.0), egui::Sense::CLICK);
+    let label = if open {
+        "Hide the panel"
+    } else {
+        "Show the panel"
+    };
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
+    });
+    if ui.is_rect_visible(rect) {
+        let look = ui.style().interact(&response);
+        let icon = if open {
+            Icon::ChevronDown
+        } else {
+            Icon::ChevronUp
+        };
+        ui.painter().extend(crate::icons::shapes(
+            rect.shrink(3.0),
+            look.fg_stroke.color,
+            ui.visuals().window_fill,
+            icon,
+        ));
+    }
+    crate::tip(
+        ui,
+        &response,
+        if open {
+            "fold the panel away, leaving its tabs"
+        } else {
+            "bring the panel back"
+        },
+    );
+    response
 }
 
 /// An address as a person debugging types one: bare hex, because that is what every readout in this

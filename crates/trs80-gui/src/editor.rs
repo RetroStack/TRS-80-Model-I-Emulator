@@ -37,7 +37,7 @@ use egui::text::LayoutJob;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use trs80_agent::asm::{Here, Rest};
+use trs80_agent::asm::{Here, Rest, Said, Went};
 use trs80_asm::hl::{self, Kind};
 use trs80_host::MachineView;
 
@@ -77,6 +77,10 @@ pub(crate) struct Editor {
     seen: Option<Rest>,
     /// Which of the bottom panel's tabs is showing.
     pub(crate) pane: crate::browser::Pane,
+    /// Whether the bottom panel is open, or folded down to its tabs.
+    pub(crate) panel_open: bool,
+    /// What the editor last did, for its status bar: kept until the next thing it does.
+    pub(crate) said: Option<Said>,
     /// The memory browser's own state.
     pub(crate) memory: crate::browser::Memory,
 }
@@ -114,6 +118,8 @@ impl Default for Editor {
             show: None,
             seen: None,
             pane: crate::browser::Pane::default(),
+            panel_open: true,
+            said: None,
             memory: crate::browser::Memory::default(),
         }
     }
@@ -154,6 +160,8 @@ impl Editor {
         self.jump = None;
         // Line 40 of this file is not line 40 of the last one. The machine keeps what it holds.
         self.breaks.forget();
+        // And what the editor said about the last one is not about this one.
+        self.said = None;
     }
 }
 
@@ -344,33 +352,13 @@ impl App {
                 let mut open = true;
                 egui::Window::new("Assembler")
                     .open(&mut open)
-                    .default_width(700.0)
-                    .show(ctx, |ui| {
-                        self.editor_bar(ui);
-                        self.editor_debug_bar(ui, view);
-                        ui.separator();
-                        toggled = self.editor_ui(ui, view);
-                        ui.separator();
-                        self.editor_panel(ui, view);
-                    });
+                    .default_size([760.0, 620.0])
+                    .show(ctx, |ui| toggled = self.editor_layout(ui, view));
                 self.show_editor = open;
             } else {
-                egui::TopBottomPanel::top("editor-bar")
-                    .frame(crate::toolbar::bar_frame(&ctx.style()))
-                    .show(ctx, |ui| self.editor_bar(ui));
-                // A second strip under the first rather than more buttons on it: writing and
-                // debugging are different jobs, and the second row is only useful once something
-                // has been built.
-                egui::TopBottomPanel::top("editor-debug")
-                    .frame(crate::toolbar::bar_frame(&ctx.style()))
-                    .show(ctx, |ui| self.editor_debug_bar(ui, view));
-                // Resizable, because the balance between source and report is a matter of
-                // what you are doing: writing wants the text, fixing wants the list.
-                egui::TopBottomPanel::bottom("editor-report")
-                    .resizable(true)
-                    .default_height(190.0)
-                    .show(ctx, |ui| self.editor_panel(ui, view));
-                egui::CentralPanel::default().show(ctx, |ui| toggled = self.editor_ui(ui, view));
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ctx, |ui| toggled = self.editor_layout(ui, view));
                 if ctx.input(|i| i.viewport().close_requested()) {
                     self.show_editor = false;
                 }
@@ -379,6 +367,118 @@ impl App {
         if let Some(line) = toggled {
             self.editor_toggle_break(line);
         }
+    }
+
+    /// The whole editor, top to bottom: its bar, the debug strip, the source, the breakpoints'
+    /// note, the panel and the status bar. Answers the gutter line that was clicked, if one was.
+    ///
+    /// One routine for both ways the window is drawn — a viewport of its own, or a window inside
+    /// the machine's — so the two cannot come to differ. A test only ever gets the second, so this
+    /// is also what lets it test the layout the first one uses.
+    pub(crate) fn editor_layout(&mut self, ui: &mut egui::Ui, view: &MachineView) -> Option<u32> {
+        let bar = crate::toolbar::bar_frame(ui.style());
+        egui::TopBottomPanel::top("editor-bar")
+            .frame(bar)
+            .show_inside(ui, |ui| self.editor_bar(ui));
+        // A second strip under the first rather than more buttons on it: writing and debugging
+        // are different jobs, and the second row is only useful once something has been built.
+        egui::TopBottomPanel::top("editor-debug")
+            .frame(bar)
+            .show_inside(ui, |ui| self.editor_debug_bar(ui, view));
+        // The first of the bottom panels, so it is the lowest: under the panel, whether the panel
+        // is open or folded.
+        egui::TopBottomPanel::bottom("editor-status")
+            .show_inside(ui, |ui| self.editor_status_bar(ui, view));
+        // Folded, it is the tab row alone; open, the tabs and the pane, at whatever height it was
+        // dragged to — writing wants the text, fixing wants the list. Two panels, because one
+        // that cannot be resized reloads its stored height and would never shrink to the row.
+        egui::TopBottomPanel::show_animated_between_inside(
+            ui,
+            self.editor.panel_open,
+            egui::TopBottomPanel::bottom("editor-tabs").resizable(false),
+            egui::TopBottomPanel::bottom("editor-panel")
+                .resizable(true)
+                .default_height(190.0),
+            |ui, open| {
+                self.editor_pane_tabs(ui);
+                if open > 0.0 {
+                    ui.separator();
+                    self.editor_panel(ui, view);
+                }
+            },
+        );
+        // What the gutter's marks are worth, right under them, when they are worth less than they
+        // look. It sat in the report, which is no longer the tab anybody has open.
+        if let Some(note) = self.editor_marks_note() {
+            egui::TopBottomPanel::bottom("editor-marks").show_inside(ui, |ui| {
+                ui.colored_label(WARN, note);
+            });
+        }
+        egui::CentralPanel::default()
+            .show_inside(ui, |ui| self.editor_ui(ui, view))
+            .inner
+    }
+
+    /// What the breakpoints are worth, when that is less than their marks suggest.
+    ///
+    /// A breakpoint drawn beside a line whose number has moved is the one case where the editor
+    /// knows something the reader cannot see, so it is said in words rather than left to the
+    /// colour of a dot.
+    fn editor_marks_note(&self) -> Option<String> {
+        if self.editor.breaks.is_empty() {
+            return None;
+        }
+        let note = trs80_agent::asm::map_note(self.editor.breaks.state());
+        (!note.is_empty()).then(|| format!("breakpoints: {note}"))
+    }
+
+    /// Where the machine is, on the left; what the editor last did, on the right.
+    ///
+    /// One row, truncated rather than wrapped, so the bar does not change height as the machine
+    /// starts and stops; a truncated label shows the whole of itself on hover. The right side is
+    /// held to under half the width, or a long failure — a path, say — would squeeze the reason
+    /// the machine stopped down to nothing.
+    fn editor_status_bar(&mut self, ui: &mut egui::Ui, view: &MachineView) {
+        let here = self
+            .editor
+            .breaks
+            .here(view.paused, view.pc, view.config.ram.top());
+        let whereabouts = here.note(view.pc, view.stopped.as_ref());
+        let place = if view.stopped.is_some() {
+            WARN
+        } else {
+            ui.visuals().text_color()
+        };
+        let said = &self.editor.said;
+        egui::Sides::new().shrink_left().truncate().show(
+            ui,
+            |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(whereabouts).color(place)).truncate());
+            },
+            |ui| {
+                if let Some(said) = said {
+                    ui.set_max_width(ui.available_width() * 0.45);
+                    let colour = if said.failed {
+                        WARN
+                    } else {
+                        ui.visuals().weak_text_color()
+                    };
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(&said.text).color(colour)).truncate(),
+                    );
+                }
+            },
+        );
+    }
+
+    /// Say what the editor just did: in its own status bar, and in the main window's as before.
+    fn editor_tell(&mut self, said: Said) {
+        if said.failed {
+            self.fail(said.text.clone());
+        } else {
+            self.say(said.text.clone());
+        }
+        self.editor.said = Some(said);
     }
 
     /// Open, Save, and where the bytes will go.
@@ -474,12 +574,18 @@ impl App {
     /// caller is told why.
     pub(crate) fn editor_preload(&mut self, path: &std::path::Path) -> Result<(), String> {
         if !self.editor.untouched() {
-            return Err(format!(
+            let why = format!(
                 "{} was loaded, but the editor has unsaved changes and was left alone",
                 path.file_name()
                     .unwrap_or(path.as_os_str())
                     .to_string_lossy()
-            ));
+            );
+            // Said in the editor as well: it is the editor that did not change.
+            self.editor.said = Some(Said {
+                text: why.clone(),
+                failed: true,
+            });
+            return Err(why);
         }
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         self.editor.set_text(text, Some(path.to_path_buf()));
@@ -490,9 +596,10 @@ impl App {
     fn editor_compile(&mut self, start: Option<trs80_agent::asm::Start>) {
         let typed = self.editor.origin.trim();
         let Some(origin) = trs80_agent::encode::parse_addr(typed).filter(|a| *a <= 0xFFFF) else {
-            self.fail(format!(
-                "origin {typed:?}: hex needs a marker, as in 7D00h or 0x7D00"
-            ));
+            self.editor_tell(Said {
+                text: format!("origin {typed:?}: hex needs a marker, as in 7D00h or 0x7D00"),
+                failed: true,
+            });
             return;
         };
         // Against the machine that is actually running, not against a default: the whole point
@@ -507,18 +614,12 @@ impl App {
 
         let report = &built.report;
         if !report.ok {
-            // To the list of them, whatever tab was showing: a failed build is what the reader
-            // needs to see next. Warnings alone leave the tab where it was.
+            // To the list of them, whatever tab was showing and even if the panel was folded away:
+            // a failed build is what the reader needs to see next. Warnings alone leave it be.
             self.editor.pane = crate::browser::Pane::Errors;
-            let errors = report
-                .problems
-                .iter()
-                .filter(|p| p.severity == trs80_agent::asm::Severity::Error)
-                .count();
-            self.fail(format!(
-                "{errors} error{}",
-                if errors == 1 { "" } else { "s" }
-            ));
+            self.editor.panel_open = true;
+            let said = trs80_agent::asm::said(report, Went::Compiled);
+            self.editor_tell(said);
             // Straight to the first one, which is where you were going anyway.
             self.editor.jump = report.problems.first().map(|p| Spot {
                 line: p.line,
@@ -530,11 +631,8 @@ impl App {
         }
 
         let Some(start) = start else {
-            let where_to = match report.segments.first() {
-                Some(s) => s.note.clone(),
-                None => "nothing to load".to_owned(),
-            };
-            self.say(format!("assembled {} bytes - {where_to}", report.bytes));
+            let said = trs80_agent::asm::said(report, Went::Compiled);
+            self.editor_tell(said);
             self.editor.built = Some(built);
             return;
         };
@@ -542,13 +640,8 @@ impl App {
         // Nothing is written unless all of it would stay written. Half-loading a program turns
         // a readable message into a hung machine.
         if !built.loadable() {
-            let why = report
-                .segments
-                .iter()
-                .find(|s| !s.lands)
-                .map(|s| s.note.clone())
-                .unwrap_or_else(|| "nothing to load".to_owned());
-            self.fail(format!("not loaded: {why}"));
+            let said = trs80_agent::asm::said(report, Went::Refused);
+            self.editor_tell(said);
             self.editor.built = Some(built);
             return;
         }
@@ -559,33 +652,20 @@ impl App {
             // arming a breakpoint on it would stop somewhere unrelated.
             self.editor.breaks.loaded(&self.session);
         }
-        match (loaded.lost.is_empty(), loaded.started) {
-            (true, Some(at)) if start == trs80_agent::asm::Start::AtEntry => {
-                // The keyboard is *not* given back here, unlike the running case: nothing is
-                // running to type into, and the next thing anybody does is step or continue,
-                // which are in this window.
-                self.say(format!(
-                    "loaded {} bytes, stopped at {at:04X} - continue or step from here",
-                    loaded.wrote
-                ));
-            }
-            (true, Some(at)) => {
-                // The machine cannot be typed into while a text field here holds the focus —
-                // `handle_input` stands aside on `wants_keyboard_input`, and one `Context`
-                // serves both windows. Having just started a game, that is precisely the
-                // wrong state to leave it in.
-                self.editor_release_keyboard();
-                self.say(format!(
-                    "loaded {} bytes, running at {at:04X}",
-                    loaded.wrote
-                ));
-            }
-            (true, None) => self.say(format!(
-                "loaded {} bytes - no END directive, so there is no entry point to jump to",
-                loaded.wrote
-            )),
-            (false, _) => self.fail(format!("{} did not store", loaded.lost.join(", "))),
+        // The keyboard is given back only when the program was sent running. The machine cannot be
+        // typed into while a text field here holds the focus — `handle_input` stands aside on
+        // `wants_keyboard_input`, and one `Context` serves both windows — and having just started
+        // a game, that is precisely the wrong state to leave it in. Stopped at the entry, nothing
+        // is running to type into, and the next thing anybody does is step or continue, which are
+        // in this window.
+        if loaded.lost.is_empty()
+            && loaded.started.is_some()
+            && start == trs80_agent::asm::Start::Run
+        {
+            self.editor_release_keyboard();
         }
+        let said = trs80_agent::asm::said(report, Went::Loaded(&loaded, start));
+        self.editor_tell(said);
         self.editor.built = Some(built);
     }
 
@@ -607,10 +687,17 @@ impl App {
         };
         match std::fs::read_to_string(&path) {
             Ok(text) => {
+                let said = format!("opened {}", file_name(&path));
                 self.editor.set_text(text, Some(path));
-                self.say("opened");
+                self.editor_tell(Said {
+                    text: said,
+                    failed: false,
+                });
             }
-            Err(e) => self.fail(format!("{}: {e}", path.display())),
+            Err(e) => self.editor_tell(Said {
+                text: format!("{}: {e}", path.display()),
+                failed: true,
+            }),
         }
     }
 
@@ -626,18 +713,26 @@ impl App {
         let Some(path) = path else { return };
         match std::fs::write(&path, self.editor.text.as_bytes()) {
             Ok(()) => {
+                let said = format!("saved {}", file_name(&path));
                 self.editor.path = Some(path);
                 self.editor.dirty = false;
-                self.say("saved");
+                self.editor_tell(Said {
+                    text: said,
+                    failed: false,
+                });
             }
-            Err(e) => self.fail(format!("{}: {e}", path.display())),
+            Err(e) => self.editor_tell(Said {
+                text: format!("{}: {e}", path.display()),
+                failed: true,
+            }),
         }
     }
 
-    /// Run, step, and what the processor is doing — beside the source it is doing it to.
+    /// Run and step, over the source they act on.
     ///
-    /// The controls and the readout are the debugger window's, rendered here as well, so that the
-    /// two cannot come to disagree about what Step means or how a register is spelled.
+    /// The controls are the debugger window's, rendered here as well, so that the two cannot come
+    /// to disagree about what Step means. What the processor is doing is said elsewhere: where it
+    /// is in the status bar, and its registers in the panel's first tab.
     ///
     /// Each button is greyed while it could do nothing useful, and its tip then says why. Step and
     /// Over wait for a stopped machine: stepping a running one stops it on whatever instruction it
@@ -660,7 +755,7 @@ impl App {
         } else {
             step
         };
-        // With no line to go to, the tip is the reason — the same sentence as under the buttons.
+        // With no line to go to, the tip is the reason — the same sentence as the status bar's.
         let show_pc = match here {
             Here::Line(_) => "scroll to the line the machine is about to execute".to_owned(),
             Here::Running => "it is running - pause it to see where it is".to_owned(),
@@ -728,27 +823,12 @@ impl App {
                 _ => {}
             }
         });
-        // Why it stopped or where it is, and — when no line is marked — why not. A row of its own,
-        // the width of the window: beside the buttons it had a third of the space, and the reason
-        // is the part that must not be cut off. Truncated rather than wrapped, so the strip does
-        // not change height as the machine starts and stops, with the whole of it on hover.
-        let said = match here {
-            Here::Running => format!("running - PC {:04X}", view.pc),
-            _ => here.note(view.pc, view.stopped.as_ref()),
-        };
-        let colour = if view.stopped.is_some() {
-            WARN
-        } else {
-            ui.visuals().text_color()
-        };
-        ui.add(egui::Label::new(egui::RichText::new(said).color(colour)).truncate());
     }
 
     /// The bottom panel: the registers, the errors, the report, the memory browser, or the watch
     /// list.
     fn editor_panel(&mut self, ui: &mut egui::Ui, view: &MachineView) {
         use crate::browser::Pane;
-        self.editor_pane_tabs(ui);
         egui::ScrollArea::vertical()
             .id_salt("editor-panel")
             .auto_shrink([false, false])
@@ -763,17 +843,6 @@ impl App {
 
     /// Where the bytes go, and on what machine.
     fn editor_report(&mut self, ui: &mut egui::Ui) {
-        // What the gutter's marks are worth, said in words rather than left to be inferred from
-        // their colour. A breakpoint drawn beside a line whose number has moved is the one case
-        // where the editor knows something the reader cannot see.
-        if !self.editor.breaks.is_empty() {
-            let note = trs80_agent::asm::map_note(self.editor.breaks.state());
-            if !note.is_empty() {
-                ui.horizontal(|ui| {
-                    ui.colored_label(crate::WARN, format!("breakpoints: {note}"));
-                });
-            }
-        }
         let Some(built) = &self.editor.built else {
             ui.horizontal(|ui| {
                 ui.small("Compile to see where this would land in the machine.");
@@ -1039,6 +1108,14 @@ impl App {
             })
             .inner
     }
+}
+
+/// A file's name, as a message would give it.
+fn file_name(path: &std::path::Path) -> String {
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// The processor, as the core renders it for every front end: the registers, the flags and the
@@ -1757,35 +1834,19 @@ mod tests {
         assert_eq!(band_in(&painted(&harness)), None);
     }
 
-    /// Everything the debug strip says, read out of the accessibility tree.
-    fn strip_text(app: &mut App, view: &MachineView) -> String {
-        use egui_kittest::kittest::NodeT;
-        let mut out = String::new();
-        {
-            // Wide, so no sentence is shortened to fit.
-            let mut harness = egui_kittest::Harness::builder()
-                .with_size(egui::vec2(1400.0, 160.0))
-                .build_ui(|ui| app.editor_debug_bar(ui, view));
-            harness.run();
-            for node in harness.root().children_recursive() {
-                let node = node.accesskit_node();
-                for text in [node.label(), node.value().map(|v| v.to_owned())]
-                    .into_iter()
-                    .flatten()
-                {
-                    out.push_str(&text);
-                    out.push('\n');
-                }
-            }
-        }
-        out
+    /// Everything the status bar says, read out of the accessibility tree.
+    fn status_text(app: &mut App, view: &MachineView) -> String {
+        // Wide, so no sentence is shortened to fit.
+        text_sized(app, egui::vec2(1400.0, 120.0), |app, ui| {
+            app.editor_status_bar(ui, view)
+        })
     }
 
-    /// With no line to mark, the strip says why instead of leaving an unmarked view to puzzle over:
-    /// where the processor is when it has left the source, and what is missing when the source
-    /// cannot say.
+    /// With no line to mark, the status bar says why instead of leaving an unmarked view to puzzle
+    /// over: where the processor is when it has left the source, and what is missing when the
+    /// source cannot say.
     #[test]
-    fn the_strip_says_why_no_line_is_marked() {
+    fn the_status_bar_says_why_no_line_is_marked() {
         let mut app = app();
         app.editor.set_text(
             "\tORG\t7D00h\n\tCALL\t0049h\n\tEND\t7D00h\n".to_owned(),
@@ -1793,13 +1854,13 @@ mod tests {
         );
         app.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
         let view = view_at(&app, 0x7D00);
-        let said = strip_text(&mut app, &view);
+        let said = status_text(&mut app, &view);
         assert!(said.contains("paused at 7D00 (line 2)"), "{said}");
 
         // Into the ROM routine the CALL names.
         app.session.step();
         let view = view_at(&app, 0x0049);
-        let said = strip_text(&mut app, &view);
+        let said = status_text(&mut app, &view);
         assert!(
             said.contains("paused at 0049 - in the ROM, not in this source"),
             "{said}"
@@ -1807,7 +1868,7 @@ mod tests {
 
         // Compiled again, and not loaded: the addresses may hold something else entirely.
         app.editor_compile(None);
-        let said = strip_text(&mut app, &view);
+        let said = status_text(&mut app, &view);
         assert!(said.contains("compiled but not loaded"), "{said}");
     }
 
@@ -1930,29 +1991,171 @@ mod tests {
         assert_eq!(app.editor.pane, crate::browser::Pane::Registers);
         let view = (**app.session.view()).clone();
 
-        let mut tabs = Vec::new();
+        let mut buttons = Vec::new();
         {
             let mut harness = egui_kittest::Harness::builder()
-                .with_size(egui::vec2(860.0, 300.0))
-                .build_ui(|ui| app.editor_panel(ui, &view));
+                .with_size(egui::vec2(860.0, 620.0))
+                .build_ui(|ui| {
+                    let _ = app.editor_layout(ui, &view);
+                });
             harness.run();
             for node in harness.root().children_recursive() {
                 let node = node.accesskit_node();
                 if node.role() == egui::accesskit::Role::Button {
-                    tabs.extend(node.label());
+                    buttons.extend(node.label());
                 }
             }
         }
+        let at = buttons
+            .iter()
+            .position(|b| b == "Registers")
+            .expect("a Registers tab");
         assert_eq!(
-            tabs[..5],
-            ["Registers", "Errors", "Report", "Memory", "Watch"],
-            "{tabs:?}"
+            buttons[at..at + 6],
+            [
+                "Registers",
+                "Errors",
+                "Report",
+                "Memory",
+                "Watch",
+                "Hide the panel"
+            ],
+            "{buttons:?}"
         );
         let said = text_of(&mut app, |app, ui| app.editor_panel(ui, &view));
         assert!(
             said.contains("PC="),
             "the registers are what it shows: {said}"
         );
+    }
+
+    /// The chevron folds the panel down to its tabs and brings it back, and a tab pressed while it
+    /// is folded brings it back on that tab. Neither takes the keyboard from the machine.
+    #[test]
+    fn the_chevron_folds_the_panel_and_a_tab_brings_it_back() {
+        use egui_kittest::kittest::Queryable;
+        let mut app = app();
+        let view = (**app.session.view()).clone();
+        {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(860.0, 620.0))
+                .build_ui(|ui| {
+                    let _ = app.editor_layout(ui, &view);
+                });
+            harness.run();
+            assert!(
+                harness.query_by_label_contains("PC=").is_some(),
+                "open, on the registers"
+            );
+
+            harness.get_by_label("Hide the panel").click();
+            harness.run();
+            assert!(
+                harness.query_by_label_contains("PC=").is_none(),
+                "folded, the pane is gone"
+            );
+            assert!(
+                harness.query_by_label("Report").is_some(),
+                "but the tabs stay"
+            );
+            assert!(
+                harness.query_by_label_contains("paused at").is_some(),
+                "and so does the status bar"
+            );
+            assert!(!harness.ctx.wants_keyboard_input());
+
+            harness.get_by_label("Report").click();
+            harness.run();
+            assert!(
+                harness.query_by_label("Hide the panel").is_some(),
+                "open again"
+            );
+            assert!(!harness.ctx.wants_keyboard_input());
+        }
+        assert!(app.editor.panel_open);
+        assert_eq!(app.editor.pane, crate::browser::Pane::Report);
+    }
+
+    /// A build that fails opens a folded panel on its errors: folding it away is no reason not to
+    /// see why nothing was built.
+    #[test]
+    fn a_failed_build_opens_a_folded_panel() {
+        let mut app = app();
+        app.editor.panel_open = false;
+        app.editor.text = "\tLD\tA,MISSA\n".into();
+        app.editor_compile(None);
+        assert!(app.editor.panel_open);
+        assert_eq!(app.editor.pane, crate::browser::Pane::Errors);
+    }
+
+    /// The status bar is the lowest thing in the window, under the panel whether it is open or
+    /// folded, and the controls stay above both.
+    #[test]
+    fn the_status_bar_lies_under_the_panel() {
+        use egui_kittest::kittest::Queryable;
+        let mut app = app();
+        app.editor
+            .set_text("\tORG\t7D00h\n\tLD\tA,5\n\tEND\t7D00h\n".to_owned(), None);
+        app.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
+        let view = view_at(&app, 0x7D00);
+        for open in [true, false] {
+            app.editor.panel_open = open;
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(860.0, 620.0))
+                .build_ui(|ui| {
+                    let _ = app.editor_layout(ui, &view);
+                });
+            harness.run();
+            let status = harness.get_by_label_contains("paused at 7D00").rect();
+            let tab = harness.get_by_label("Registers").rect();
+            let step = harness.get_by_label("Step").rect();
+            assert!(
+                status.top() >= tab.bottom(),
+                "open {open}: the status bar {status:?} must be under the tabs {tab:?}"
+            );
+            assert!(
+                status.bottom() > 560.0,
+                "open {open}: and at the foot of the window: {status:?}"
+            );
+            assert!(step.bottom() <= tab.top(), "the controls stay at the top");
+        }
+    }
+
+    /// What the editor did is said in its own status bar, and still in the main window's.
+    #[test]
+    fn both_bars_say_what_the_editor_did() {
+        let mut app = app();
+        app.editor.text = "\tLD\tA,MISSA\n".into();
+        app.editor_compile(None);
+        let said = app.editor.said.clone().expect("the editor says something");
+        assert!(said.failed && said.text == "1 error", "{said:?}");
+        let main = app.status.as_ref().expect("the main window says it too");
+        assert!(main.failed && main.text == "1 error", "{}", main.text);
+        let view = (**app.session.view()).clone();
+        assert!(status_text(&mut app, &view).contains("1 error"));
+
+        // And a different document starts with nothing said about it.
+        app.editor.set_text("\tRET\n".to_owned(), None);
+        assert_eq!(app.editor.said, None);
+    }
+
+    /// The note on what the breakpoints are worth sits under the source, not in a tab.
+    #[test]
+    fn the_breakpoints_note_sits_under_the_source() {
+        let mut app = app();
+        app.editor
+            .set_text("\tORG\t7D00h\n\tLD\tA,5\n\tEND\t7D00h\n".to_owned(), None);
+        app.editor_toggle_break(2);
+        app.editor_compile(None);
+        let view = (**app.session.view()).clone();
+        let everything = text_of(&mut app, |app, ui| {
+            let _ = app.editor_layout(ui, &view);
+        });
+        assert!(
+            everything.contains("breakpoints: compiled but not loaded"),
+            "{everything}"
+        );
+        assert!(!report_text(&mut app).contains("breakpoints:"));
     }
 
     /// Only a build that does not assemble moves the panel to Errors. Warnings, a Load that was
@@ -2369,12 +2572,21 @@ mod tests {
     }
 
     /// Everything `draw` puts on screen as text, read out of the accessibility tree.
-    fn text_of(app: &mut App, mut draw: impl FnMut(&mut App, &mut egui::Ui)) -> String {
+    fn text_of(app: &mut App, draw: impl FnMut(&mut App, &mut egui::Ui)) -> String {
+        text_sized(app, egui::vec2(860.0, 700.0), draw)
+    }
+
+    /// [`text_of`], in a window of the given size.
+    fn text_sized(
+        app: &mut App,
+        size: egui::Vec2,
+        mut draw: impl FnMut(&mut App, &mut egui::Ui),
+    ) -> String {
         use egui_kittest::kittest::NodeT;
         let mut out = String::new();
         {
             let mut harness = egui_kittest::Harness::builder()
-                .with_size(egui::vec2(860.0, 700.0))
+                .with_size(size)
                 .build_ui(|ui| draw(app, ui));
             harness.run();
             for node in harness.root().children_recursive() {

@@ -54,12 +54,15 @@ pub(crate) enum Icon {
     AtPc,
     // The assembler.
     Listing,
+    // The editor's panel: which way it will go when pressed.
+    ChevronDown,
+    ChevronUp,
 }
 
 impl Icon {
     /// Every icon, so a test can walk them and the `match` in [`shapes`] cannot rot.
     #[cfg(test)]
-    pub(crate) const ALL: [Icon; 22] = [
+    pub(crate) const ALL: [Icon; 24] = [
         Icon::Pause,
         Icon::Play,
         Icon::Reset,
@@ -82,6 +85,8 @@ impl Icon {
         Icon::Over,
         Icon::AtPc,
         Icon::Listing,
+        Icon::ChevronDown,
+        Icon::ChevronUp,
     ];
 }
 
@@ -444,6 +449,15 @@ pub(crate) fn shapes(
             v.extend(head(tip, 90.0, r.width() * 0.18, stroke));
             v
         }
+        // A V, pointing the way the panel will go: down to fold it away, up to bring it back.
+        Icon::ChevronDown => vec![egui::Shape::line(
+            vec![u(r, 0.20, 0.36), u(r, 0.50, 0.66), u(r, 0.80, 0.36)],
+            stroke,
+        )],
+        Icon::ChevronUp => vec![egui::Shape::line(
+            vec![u(r, 0.20, 0.64), u(r, 0.50, 0.34), u(r, 0.80, 0.64)],
+            stroke,
+        )],
         // A page of source with a caret on it. Not a pencil over a sheet: at 22 points the
         // pencil is four pixels of diagonal and the whole thing reads as a smudge.
         Icon::Listing => {

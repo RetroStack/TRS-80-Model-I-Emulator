@@ -783,7 +783,7 @@ pub const TEXT_PAD_KEYS: c_int = 7;
 /// The two syntax palettes. Static: it describes the language, not a machine.
 pub const TEXT_SYNTAX: c_int = 8;
 /// What the editor draws while debugging: its breakpoints, the line the processor is on, why it
-/// stopped, the registers and the watches.
+/// stopped or where it is in words, which stop this is, the registers and the watches.
 pub const TEXT_DEBUG: c_int = 9;
 
 // ---- the debugger ---------------------------------------------------------------------

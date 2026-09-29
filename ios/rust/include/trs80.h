@@ -324,7 +324,8 @@ enum {
     TRS80_TEXT_SYNTAX = 8,
     /**
      * What the editor draws while debugging, as JSON: its breakpoints, the line the processor
-     * is on, why it stopped, the registers and the watches.
+     * is on, why it stopped or where it is in words, which stop this is, the registers and the
+     * watches.
      */
     TRS80_TEXT_DEBUG = 9,
 };

@@ -746,7 +746,7 @@ const TEXT_PAD_KEYS: jint = 7;
 /// The two syntax palettes. Static: it describes the language, not a machine.
 const TEXT_SYNTAX: jint = 8;
 /// What the editor draws while debugging: its breakpoints, the line the processor is on, why it
-/// stopped, the registers and the watches.
+/// stopped or where it is in words, which stop this is, the registers and the watches.
 const TEXT_DEBUG: jint = 9;
 
 // ---- the debugger -------------------------------------------------------------------

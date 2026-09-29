@@ -1125,9 +1125,12 @@ impl Emu {
     /// stopped, the registers and the watches — asked for while the editor is open, rather than
     /// a call per item on a panel that refreshes as the machine runs.
     pub fn debug_json(&self) -> String {
+        // Read once and used for everything below, so no field describes a running machine while
+        // another describes a stopped one — which the grace on `paused` would otherwise allow.
         let paused = self.status().paused;
         let v = self.view();
         let state = self.breaks.state();
+        let here = self.breaks.here(paused, v.pc, v.config.ram.top());
         let watches: Vec<serde_json::Value> = v
             .watches
             .iter()
@@ -1142,9 +1145,16 @@ impl Emu {
             "hl": v.regs.hl,
             // Why it stopped, when it stopped itself: a breakpoint or a watchpoint. Null for a
             // machine that is running, or that somebody paused.
-            "stopped": v.stopped.map(|s| s.note()),
-            // The line the processor is on — only when this source is what is in the machine.
-            "line": self.breaks.line_at(v.pc),
+            "stopped": v.stopped.filter(|_| paused).map(|s| s.note()),
+            // The line the processor is on — only while it is stopped, and only when this source
+            // is what is in the machine. The band, Show PC and the follow all use this one.
+            "line": here.line(),
+            // What to say beside the controls: why it stopped or where it is, and — when no line
+            // is marked — why not. The same sentence every front end shows.
+            "place": here.note(v.pc, v.stopped.as_ref()),
+            // Which stop this is, so a view can follow each one once — a repeat hit at the same
+            // address and a second Load are new ones. Null while running.
+            "rest": self.breaks.rest(paused, v.pc, v.cycles).map(|r| r.to_string()),
             "breaks": self.breaks.lines().collect::<Vec<u32>>(),
             // Whether the marks can be trusted, and if not, one sentence saying why.
             "live": state == MapState::Live,
@@ -1478,7 +1488,10 @@ mod tests {
             j["paused"] == true && j["line"] == 2
         });
         assert_eq!(at_entry["live"], true, "{at_entry}");
-        assert!(at_entry["sp"].is_number() && at_entry["hl"].is_number(), "{at_entry}");
+        assert!(
+            at_entry["sp"].is_number() && at_entry["hl"].is_number(),
+            "{at_entry}"
+        );
         assert_eq!(at_entry["breaks"], serde_json::json!([4]));
         assert!(at_entry["stopped"].is_null(), "waiting is not a stop");
 
@@ -1525,6 +1538,74 @@ mod tests {
         until(&e, "back round to line 4", |j| j["line"] == 4);
         e.step();
         until(&e, "and on past it", |j| j["line"] == 5);
+    }
+
+    /// A view that follows each stop once can tell one from the next, even at the same address,
+    /// and the readout says where the machine stopped in words.
+    #[test]
+    fn the_readout_tells_one_stop_from_the_next() {
+        let mut e = emu("rests");
+        e.toggle_break(4);
+        e.assemble(LOOP, 0x7D00, true, false);
+        let entry = until(&e, "the machine waiting at the entry", |j| {
+            j["paused"] == true && j["line"] == 2
+        });
+        assert_eq!(entry["place"], "paused at 7D00 (line 2)", "{entry}");
+        let first = entry["rest"]
+            .as_str()
+            .expect("a stop has a rest")
+            .to_owned();
+
+        // Loaded again onto the entry it is already standing on: the same place, a new stop.
+        e.assemble(LOOP, 0x7D00, true, false);
+        until(&e, "a second Load", |j| {
+            j["line"] == 2 && j["rest"].as_str().is_some_and(|r| r != first)
+        });
+
+        e.resume();
+        let running: serde_json::Value = serde_json::from_str(&e.debug_json()).unwrap();
+        assert_eq!(running["place"], "running", "{running}");
+        assert!(
+            running["line"].is_null() && running["rest"].is_null() && running["stopped"].is_null(),
+            "a running machine has no line, no stop and no reason: {running}"
+        );
+
+        let hit = until(&e, "the stop at line 4", |j| {
+            j["paused"] == true && j["line"] == 4
+        });
+        let hit_rest = hit["rest"].as_str().expect("a rest").to_owned();
+        // Round the loop and onto the same breakpoint again.
+        e.resume();
+        let again = until(&e, "line 4 a second time", |j| {
+            j["paused"] == true
+                && j["line"] == 4
+                && j["rest"].as_str().is_some_and(|r| r != hit_rest)
+        });
+        assert_eq!(
+            again["place"], "stopped at breakpoint 7D03 (line 4)",
+            "{again}"
+        );
+    }
+
+    /// Outside the source there is no line to mark, and the readout says where the processor went.
+    #[test]
+    fn outside_the_source_the_readout_says_where_it_went() {
+        let mut e = emu("outside");
+        e.assemble(
+            "\tORG\t7D00h\n\tCALL\t0049h\n\tEND\t7D00h\n",
+            0x7D00,
+            true,
+            false,
+        );
+        until(&e, "the entry", |j| j["paused"] == true && j["line"] == 2);
+
+        e.step();
+        let rom = until(&e, "inside the ROM", |j| j["pc"] == 0x0049);
+        assert!(rom["line"].is_null(), "{rom}");
+        assert_eq!(
+            rom["place"], "paused at 0049 - in the ROM, not in this source",
+            "{rom}"
+        );
     }
 
     /// Taking a mark away takes the breakpoint away: the program runs through the line.

@@ -905,11 +905,18 @@ impl App {
                     // (content, wrap width, theme), so a highlight encoded in the layout would
                     // freeze at whichever line was current when the galley was built, and moving
                     // the program counter would not move it.
+                    //
+                    // The text box's own background goes in this slot too, under the band. The
+                    // `TextEdit` reserves a slot of its own for it — after this one — and fills it
+                    // with an opaque rectangle, which covered the band completely: it was painted
+                    // on every stop and never once seen. So the `TextEdit` is told to paint that
+                    // rectangle clear, and the same colour is painted here instead.
                     let band_slot = ui.painter().add(egui::Shape::Noop);
 
                     let out = egui::TextEdit::multiline(text)
                         .font(egui::TextStyle::Monospace)
                         .code_editor()
+                        .background_color(egui::Color32::TRANSPARENT)
                         .desired_width(f32::INFINITY)
                         .desired_rows(24)
                         .layouter(&mut layouter)
@@ -951,20 +958,34 @@ impl App {
                     };
                     let toggled = paint_gutter(ui, gutter, &out, &marks);
 
+                    // The text box's background, exactly as the `TextEdit` would have drawn it —
+                    // grown and rounded by its own interaction state — so nothing looks different
+                    // except that the band now shows. Always, and not only under a band: without
+                    // it the box would turn the colour of the panel whenever there is no line.
+                    let look = ui.style().interact(&out.response);
+                    let mut under = vec![egui::Shape::rect_filled(
+                        out.response.rect.expand(look.expansion),
+                        look.corner_radius,
+                        ui.visuals().text_edit_bg_color(),
+                    )];
                     // The line the machine is about to execute, if this source is what is there.
+                    // To the right edge of the view rather than one view's width from the text, so
+                    // it still reaches the edge after scrolling sideways.
                     if let Some(line) = here {
                         if let Some(row) = out.galley.rows.get(line as usize - 1) {
                             let y = out.galley_pos.y + row.min_y();
-                            let band = egui::Rect::from_min_size(
-                                egui::pos2(out.galley_pos.x, y),
-                                egui::vec2(ui.clip_rect().width(), row.height()),
+                            let band = egui::Rect::from_x_y_ranges(
+                                out.galley_pos.x..=ui.clip_rect().right(),
+                                y..=y + row.height(),
                             );
-                            ui.painter().set(
-                                band_slot,
-                                egui::Shape::rect_filled(band, 2.0, WARN.gamma_multiply(0.18)),
-                            );
+                            under.push(egui::Shape::rect_filled(
+                                band,
+                                2.0,
+                                WARN.gamma_multiply(0.18),
+                            ));
                         }
                     }
+                    ui.painter().set(band_slot, egui::Shape::Vec(under));
 
                     if let Some((from, len)) = jump {
                         go_to(ui, &out, from, len);
@@ -1464,6 +1485,101 @@ mod tests {
         assert!(
             !harness.ctx.wants_keyboard_input(),
             "scrolling to a stopped line must not put the caret in the buffer"
+        );
+    }
+
+    /// The published view once it shows the machine paused at `pc`.
+    ///
+    /// A mailbox turn returns before the view it changed is published, so a test that draws the
+    /// view straight after a Load can draw the machine as it was the moment before.
+    fn view_at(app: &App, pc: u16) -> trs80_host::MachineView {
+        for _ in 0..1000 {
+            let view = app.session.view();
+            if view.paused && view.pc == pc {
+                return (**view).clone();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        panic!("the machine was never shown paused at {pc:04X}");
+    }
+
+    /// Every shape in `shape`, in paint order, with the clip it was painted under.
+    fn flatten(shape: &egui::Shape, clip: egui::Rect, out: &mut Vec<(egui::Shape, egui::Rect)>) {
+        match shape {
+            egui::Shape::Vec(all) => all.iter().for_each(|s| flatten(s, clip, out)),
+            other => out.push((other.clone(), clip)),
+        }
+    }
+
+    /// Every shape the last frame painted, in paint order.
+    fn painted(harness: &egui_kittest::Harness<'_>) -> Vec<(egui::Shape, egui::Rect)> {
+        let mut shapes = Vec::new();
+        for clipped in &harness.output().shapes {
+            flatten(&clipped.shape, clipped.clip_rect, &mut shapes);
+        }
+        shapes
+    }
+
+    /// Where in `shapes` the band on the current line is, if one was painted.
+    fn band_in(shapes: &[(egui::Shape, egui::Rect)]) -> Option<usize> {
+        let colour = WARN.gamma_multiply(0.18);
+        shapes
+            .iter()
+            .position(|(s, _)| matches!(s, egui::Shape::Rect(r) if r.fill == colour))
+    }
+
+    /// The line the machine is stopped on is painted where it can be seen.
+    ///
+    /// The band went into a slot reserved before the text box, so that the glyphs are drawn over
+    /// it — but the text box reserves a slot of its own after that one and fills it with an opaque
+    /// background, which covered the band on every stop. Nothing looked at the order things are
+    /// painted in, so a band that was never visible passed every test. This reads what the frame
+    /// actually paints.
+    #[test]
+    fn the_current_line_is_not_painted_over() {
+        let mut app = app();
+        app.editor.set_text(
+            "\tORG\t7D00h\n\tLD\tA,5\n\tINC\tA\n\tEND\t7D00h\n".to_owned(),
+            None,
+        );
+        app.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
+        let view = view_at(&app, 0x7D00);
+
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(760.0, 400.0))
+            .build_ui(|ui| {
+                let _ = app.editor_ui(ui, &view);
+            });
+        harness.run();
+
+        let shapes = painted(&harness);
+        let at = band_in(&shapes).expect("a band on the line the machine is stopped on");
+        let (egui::Shape::Rect(band), clip) = &shapes[at] else {
+            panic!("the band is a rectangle");
+        };
+        // A little way into the band, clear of anything drawn along the right edge.
+        let probe = band.rect.left_center() + egui::vec2(16.0, 0.0);
+        let covering = shapes[at + 1..].iter().find(
+            |(s, _)| matches!(s, egui::Shape::Rect(r) if r.fill.a() == 255 && r.rect.contains(probe)),
+        );
+        assert!(
+            covering.is_none(),
+            "the band is painted over by {covering:?}"
+        );
+        assert!(
+            (band.rect.right() - clip.right()).abs() < 1.0,
+            "the band should reach the right edge of the view: {:?} in {clip:?}",
+            band.rect
+        );
+
+        // And nothing else changed: the text box is still drawn on its own background, under the
+        // band rather than over it.
+        let background = harness.ctx.style().visuals.text_edit_bg_color();
+        assert!(
+            shapes[..at].iter().any(
+                |(s, _)| matches!(s, egui::Shape::Rect(r) if r.fill == background && r.rect.contains(probe))
+            ),
+            "the text box's background should still be painted, under the band"
         );
     }
 

@@ -181,6 +181,9 @@ class CodeEditText(context: Context) : FrameLayout(context) {
 
     fun source(): String = editor.text?.toString() ?: ""
 
+    /** Whether there is nothing but white space, read without copying the buffer. */
+    fun isBlank(): Boolean = editor.text?.isBlank() ?: true
+
     /**
      * Colour the lines that are on screen, and nothing else.
      *
@@ -260,8 +263,14 @@ class CodeEditText(context: Context) : FrameLayout(context) {
      * which happened while you were watching it — and raising a keyboard over the screen at
      * that moment would hide the very thing the stop was for.
      */
-    fun showLine(line: Int) {
-        val layout = editor.layout ?: return
+    fun showLine(line: Int, again: Boolean = true) {
+        val layout = editor.layout
+        if (layout == null) {
+            // Not laid out yet: the sheet has only just opened on a machine that was already
+            // stopped. Once more, after it has been.
+            if (again) editor.post { showLine(line, again = false) }
+            return
+        }
         if (layout.lineCount == 0) return
         val row = (line - 1).coerceIn(0, layout.lineCount - 1)
         val seen = editor.height - editor.totalPaddingTop - editor.totalPaddingBottom

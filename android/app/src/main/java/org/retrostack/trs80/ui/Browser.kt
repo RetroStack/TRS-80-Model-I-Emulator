@@ -200,7 +200,9 @@ fun MemoryPane(machine: Machine, memory: MemoryState, debug: Debug) {
             modifier = Modifier.weight(1f),
         )
         Spacer(Modifier.width(6.dp))
-        Button(onClick = {
+        // Greyed until there is something to look for. What is typed is still only read on
+        // pressing, so a needle that does not parse gets a sentence rather than a silent grey.
+        Button(enabled = memory.needle.isNotBlank(), onClick = {
             machine.find(memory.needle, (memory.cursor + 1) and 0xFFFF).fold(
                 onSuccess = { hit ->
                     if (hit == null) {
@@ -264,15 +266,20 @@ fun WatchPane(machine: Machine, memory: MemoryState, debug: Debug, onChanged: ()
     }
     val lo = memory.watchLo.toIntOrNull(16)
     val hi = memory.watchHi.toIntOrNull(16) ?: lo
+    // Not a range already watched the same way: the machine would hold two copies, and the one
+    // Remove beside them takes both. Low to high, as the machine stores it.
+    fun fresh(write: Boolean): Boolean =
+        lo != null && hi != null &&
+            Debug.Watch(minOf(lo, hi), maxOf(lo, hi), write) !in debug.watches
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.padding(top = 4.dp),
     ) {
-        Button(enabled = lo != null, onClick = {
+        Button(enabled = fresh(write = true), onClick = {
             machine.watch(lo!!, hi!!, write = true, on = true)
             onChanged()
         }) { Text("Watch writes") }
-        Button(enabled = lo != null, onClick = {
+        Button(enabled = fresh(write = false), onClick = {
             machine.watch(lo!!, hi!!, write = false, on = true)
             onChanged()
         }) { Text("Watch reads") }

@@ -62,6 +62,10 @@ data class Debug(
     /** Three lines, one rendering shared by every front end. */
     val registers: String = "",
     val watches: List<Watch> = emptyList(),
+    /** Why it stopped or where it is, and why no line is marked when none is — in words. */
+    val place: String = "",
+    /** Which stop this is, so each is followed once; null while running. Only ever compared. */
+    val rest: String? = null,
 ) {
     /** A watched range; [write] true for writes, false for reads. */
     data class Watch(val lo: Int, val hi: Int, val write: Boolean)
@@ -86,6 +90,8 @@ data class Debug(
                     val w = watches.getJSONObject(it)
                     Watch(w.optInt("lo"), w.optInt("hi"), w.optBoolean("write"))
                 },
+                place = o.optString("place"),
+                rest = if (o.isNull("rest")) null else o.optString("rest"),
             )
         }
     }
@@ -253,9 +259,12 @@ class Machine private constructor(
     fun readSource(name: String): String? =
         guardValue(null) { Native.nativeReadSource(handle, name) }
 
-    /** Writes one back. */
-    fun writeSource(name: String, text: String) =
-        guard { Native.nativeWriteSource(handle, name, text) }
+    /** Writes one back. False when it could not be, which the message row has said why. */
+    fun writeSource(name: String, text: String): Boolean =
+        guardValue(false) {
+            Native.nativeWriteSource(handle, name, text)
+            true
+        }
 
     // ---- the game pad ---------------------------------------------------------------
 

@@ -59,6 +59,15 @@ class EditorState {
     /** The buffer as it was when the sheet last closed, put back when it opens. */
     var text: String = TEMPLATE
 
+    /** Whether the buffer is empty, so there is nothing to assemble. */
+    var blank by mutableStateOf(TEMPLATE.isBlank())
+
+    /**
+     * Whether it has changed since it was opened or saved. Not at first: the template is a place
+     * to start, not work to keep.
+     */
+    var unsaved by mutableStateOf(false)
+
     /** Which of the report, the memory browser and the watch list is showing. */
     var pane by mutableStateOf(Pane.REPORT)
 
@@ -88,9 +97,16 @@ fun EditorSheet(machine: Machine, state: EditorState, status: Status) {
     var asked by remember { mutableIntStateOf(0) }
 
     // At every stop and every step; while the machine runs, twice a second is enough to watch
-    // the registers go by. Keyed on the program counter only while paused, or a running machine
-    // would restart this sixty times a second.
-    LaunchedEffect(status.paused, status.pc.takeIf { status.paused }, asked) {
+    // the registers go by. Keyed on where it stopped only while paused, or a running machine
+    // would restart this sixty times a second — and on the cycle count as well as the program
+    // counter, because a breakpoint hit again at the same address is a new stop with new
+    // registers.
+    LaunchedEffect(
+        status.paused,
+        status.pc.takeIf { status.paused },
+        status.cycles.takeIf { status.paused },
+        asked,
+    ) {
         debug = machine.debug()
         // Once more when the machine has had a slice to act on it: a watch or a breakpoint is
         // posted to the machine thread and reaches the published view a moment later.
@@ -104,12 +120,12 @@ fun EditorSheet(machine: Machine, state: EditorState, status: Status) {
         }
     }
 
-    // Follow the program counter whenever the machine is at rest and it has moved — a
-    // breakpoint, a step, a Load — once per move, so the view is otherwise left where the reader
-    // put it. While it runs this follows nothing: chasing the program counter sixty times a
-    // second is unreadable.
-    LaunchedEffect(debug.paused, debug.pc) {
-        if (debug.paused) debug.line?.let { view?.showLine(it) }
+    // Follow the machine: scroll once to each new stop's line — a breakpoint, a step, a pause, a
+    // Load — so the view is otherwise left where the reader put it. Keyed on the stop rather than
+    // the program counter, which a breakpoint hit again at the same address, or a second Load
+    // onto the same entry, leaves unchanged. While it runs there is no stop and no line.
+    LaunchedEffect(debug.rest) {
+        debug.line?.let { view?.showLine(it) }
     }
 
     DisposableEffect(Unit) {
@@ -157,9 +173,13 @@ fun EditorSheet(machine: Machine, state: EditorState, status: Status) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Assembler", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.weight(1f))
-            OutlinedButton(onClick = {
-                view?.let { machine.writeSource(state.name, it.source()) }
-                say("saved ${state.name}")
+            OutlinedButton(enabled = state.unsaved, onClick = {
+                if (view?.let { machine.writeSource(state.name, it.source()) } == true) {
+                    state.unsaved = false
+                    say("saved ${state.name}")
+                } else {
+                    say("${state.name} was not saved", wrong = true)
+                }
             }) { Text("Save") }
         }
 
@@ -171,9 +191,17 @@ fun EditorSheet(machine: Machine, state: EditorState, status: Status) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Button(onClick = { build(inject = false, run = false) }) { Text("Compile") }
-            Button(onClick = { build(inject = true, run = false) }) { Text("Load") }
-            Button(onClick = { build(inject = true, run = true) }) { Text("Compile & run") }
+            // Nothing to assemble in an empty buffer.
+            val ready = !state.blank
+            Button(enabled = ready, onClick = { build(inject = false, run = false) }) {
+                Text("Compile")
+            }
+            Button(enabled = ready, onClick = { build(inject = true, run = false) }) {
+                Text("Load")
+            }
+            Button(enabled = ready, onClick = { build(inject = true, run = true) }) {
+                Text("Compile & run")
+            }
         }
 
         DebugStrip(machine, debug, onShowPc = { debug.line?.let { view?.showLine(it) } })
@@ -188,6 +216,9 @@ fun EditorSheet(machine: Machine, state: EditorState, status: Status) {
                     TextButton(onClick = {
                         machine.readSource(file)?.let {
                             view?.setSource(it)
+                            // Set here, because `setSource` does not report an edit.
+                            state.blank = it.isBlank()
+                            state.unsaved = false
                             // A different document: its line 40 is not the last one's.
                             machine.edited(newDocument = true)
                             asked++
@@ -219,6 +250,8 @@ fun EditorSheet(machine: Machine, state: EditorState, status: Status) {
                     it.onEdited = {
                         machine.edited(newDocument = false)
                         if (debug.live) asked++
+                        state.unsaved = true
+                        state.blank = it.isBlank()
                     }
                     it.onGutterTap = { line ->
                         machine.toggleBreak(line)
@@ -323,6 +356,10 @@ fun EditorSheet(machine: Machine, state: EditorState, status: Status) {
  * The same five the desktop's editor has, drawn the way this app draws its toolbar. Continue
  * goes through Resume, which steps off a breakpoint the machine is sitting on — so it makes
  * progress even when the stop was on the very instruction it is at.
+ *
+ * Each is greyed while it could do nothing useful. Step and Over wait for a stopped machine:
+ * stepping a running one stops it wherever it happens to be, which is Pause's job. Show PC waits
+ * for a line, and the sentence under the buttons says why there is none.
  */
 @Composable
 private fun DebugStrip(machine: Machine, debug: Debug, onShowPc: () -> Unit) {
@@ -330,24 +367,21 @@ private fun DebugStrip(machine: Machine, debug: Debug, onShowPc: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         IconButton(Icon.PLAY, "Continue", { machine.resume() }, enabled = debug.paused)
         IconButton(Icon.PAUSE, "Pause", { machine.pause() }, enabled = !debug.paused)
-        IconButton(Icon.STEP, "Step", { machine.step() })
-        IconButton(Icon.OVER, "Over", { machine.stepOver() })
+        IconButton(Icon.STEP, "Step", { machine.step() }, enabled = debug.paused)
+        IconButton(Icon.OVER, "Over", { machine.stepOver() }, enabled = debug.paused)
         IconButton(Icon.AT_PC, "Show PC", onShowPc, enabled = debug.line != null)
-        val pc = debug.pc.toString(16).uppercase().padStart(4, '0')
-        val line = debug.line?.let { " (line $it)" } ?: ""
-        Text(
-            when {
-                debug.stopped != null -> debug.stopped + line
-                debug.paused -> "paused at $pc$line"
-                else -> "running"
-            },
-            color = if (debug.stopped != null) colors.error else colors.onSurfaceVariant,
-            fontSize = 11.sp,
-            lineHeight = 14.sp,
-            maxLines = 3,
-            modifier = Modifier.padding(start = 6.dp),
-        )
     }
+    // Why it stopped or where it is, and — when no line is marked — why not, from Rust like
+    // every other front end's. A row of its own under the buttons, which left it a narrow
+    // column beside them that cut the reason off.
+    Text(
+        debug.place,
+        color = if (debug.stopped != null) colors.error else colors.onSurfaceVariant,
+        fontSize = 11.sp,
+        lineHeight = 14.sp,
+        maxLines = 3,
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 /** What one assembly came back as. */

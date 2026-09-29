@@ -1,16 +1,20 @@
 package org.retrostack.trs80.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -26,7 +30,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
@@ -50,8 +58,11 @@ const val BROWSER_WIDTH = 8
 /** Rows a page. */
 const val BROWSER_ROWS = 8
 
-/** Which of the panel's three things is showing. */
-enum class Pane { REPORT, MEMORY, WATCH }
+/**
+ * Which of the panel's five things is showing. Errors comes second, beside the registers, because
+ * a build that fails turns the panel to it.
+ */
+enum class Pane { REGISTERS, ERRORS, REPORT, MEMORY, WATCH }
 
 /** What the browser remembers between openings of the editor. */
 @Stable
@@ -78,20 +89,48 @@ class MemoryState {
     }
 }
 
-/** The three tabs over the panel. */
+/**
+ * The tabs over the panel, and the chevron that folds the panel down to them.
+ *
+ * The tabs scroll sideways where the five do not fit, and the chevron stays put at the end. A tab
+ * pressed while the panel is folded opens it on that tab.
+ */
 @Composable
-fun PaneTabs(pane: Pane, onPane: (Pane) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        for ((p, name) in listOf(
-            Pane.REPORT to "Report",
-            Pane.MEMORY to "Memory",
-            Pane.WATCH to "Watch",
-        )) {
-            TextButton(onClick = { onPane(p) }) {
-                Text(
-                    name,
-                    color = if (p == pane) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
+fun PaneTabs(pane: Pane, open: Boolean, onPane: (Pane) -> Unit, onFold: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            for ((p, name) in listOf(
+                Pane.REGISTERS to "Registers",
+                Pane.ERRORS to "Errors",
+                Pane.REPORT to "Report",
+                Pane.MEMORY to "Memory",
+                Pane.WATCH to "Watch",
+            )) {
+                TextButton(onClick = { onPane(p) }) {
+                    Text(name, color = if (p == pane) colors.primary else colors.onSurfaceVariant)
+                }
+            }
+        }
+        Box(
+            Modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onFold)
+                .semantics {
+                    contentDescription = if (open) "Hide the panel" else "Show the panel"
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            val ink = colors.onSurfaceVariant
+            Canvas(Modifier.size(24.dp)) {
+                drawIcon(
+                    if (open) Icon.CHEVRON_DOWN else Icon.CHEVRON_UP,
+                    Rect(0f, 0f, size.width, size.height),
+                    ink,
                 )
             }
         }

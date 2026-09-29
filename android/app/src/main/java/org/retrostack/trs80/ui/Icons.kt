@@ -28,7 +28,7 @@ import kotlin.math.sin
 enum class Icon {
     POWER, RESET, PAUSE, PLAY, MEDIA, SAVE_STATE, LOAD_STATE, WRITE_DISKS,
     CAMERA, GEAR, CHIP, KEYBOARD, FLOPPY, PRINTER, SERIAL, CLOCK, SPEAKER,
-    STEP, OVER, AT_PC, EJECT, RECORD, GAMEPAD, LISTING,
+    STEP, OVER, AT_PC, EJECT, RECORD, GAMEPAD, LISTING, CHEVRON_DOWN, CHEVRON_UP,
 }
 
 /** Relative stroke width: a fraction of the box, so it scales with the icon. */
@@ -302,6 +302,14 @@ fun DrawScope.drawIcon(icon: Icon, rect: Rect, color: Color) {
             line(0.08f, 0.5f, 0.24f, 0.5f)
             line(0.76f, 0.5f, 0.92f, 0.5f)
             dot(0.5f, 0.5f, 0.06f)
+        }
+
+        // A V, pointing the way the editor's panel will go: down to fold it away, up to bring it
+        // back. The desktop's drawing, so the two read as one control.
+        Icon.CHEVRON_DOWN, Icon.CHEVRON_UP -> {
+            val (rim, point) = if (icon == Icon.CHEVRON_DOWN) 0.36f to 0.66f else 0.64f to 0.34f
+            line(0.20f, rim, 0.50f, point)
+            line(0.50f, point, 0.80f, rim)
         }
 
         // A triangle over a bar: the standard eject, which every phone user knows.

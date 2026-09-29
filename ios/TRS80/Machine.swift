@@ -46,6 +46,10 @@ struct Debug: Equatable {
     /// Three lines, one rendering shared by every front end.
     var registers = ""
     var watches: [Watch] = []
+    /// Why it stopped or where it is, and why no line is marked when none is — in words.
+    var place = ""
+    /// Which stop this is, so each is followed once; nil while running. Only ever compared.
+    var rest: String?
 
     /// A watched range; `write` true for writes, false for reads.
     struct Watch: Equatable, Hashable {
@@ -73,7 +77,9 @@ struct Debug: Equatable {
                     hi: $0["hi"] as? Int ?? 0,
                     write: $0["write"] as? Bool ?? false
                 )
-            }
+            },
+            place: o["place"] as? String ?? "",
+            rest: o["rest"] as? String
         )
     }
 }

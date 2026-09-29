@@ -199,6 +199,20 @@ struct NativeContractTests {
     /// The row is unpacked by position, so a lamp inserted in the middle on one side only
     /// shifts every lamp after it — and each then shows a plausible state belonging to its
     /// neighbour, which is the kind of wrongness nobody notices in a screenshot.
+    @Test("The debug readout's sentence and stop are read under the names the library writes")
+    func debugReadout() throws {
+        let emu = try Self.source("src/emu.rs")
+        for key in ["paused", "line", "place", "rest"] {
+            #expect(emu.contains("\"\(key)\":"), "emu.rs no longer writes \(key)")
+        }
+        let read = Debug.of(
+            #"{"paused":true,"line":2,"place":"paused at 7D00 (line 2)","rest":"1:7D00:5"}"#
+        )
+        #expect(read.place == "paused at 7D00 (line 2)")
+        #expect(read.rest == "1:7D00:5")
+        #expect(Debug.of(#"{"paused":false,"rest":null}"#).rest == nil, "running has no stop")
+    }
+
     @Test("The lamps are in the same order on both sides")
     func lampOrder() throws {
         let lamps = try Self.source("src/lamps.rs")

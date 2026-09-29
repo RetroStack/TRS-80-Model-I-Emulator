@@ -158,7 +158,8 @@ struct ContentView: View {
                     machine: machine,
                     model: editor,
                     paused: machine.status.paused,
-                    pausedAt: machine.status.paused ? machine.status.pc : nil
+                    pausedAt: machine.status.paused ? machine.status.pc : nil,
+                    pausedCycles: machine.status.paused ? machine.status.cycles : nil
                 )
                 .presentationDetents([.medium, .large], selection: $editorDetent)
                 .presentationBackgroundInteraction(.enabled(upThrough: .medium))

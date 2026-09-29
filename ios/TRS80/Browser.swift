@@ -149,6 +149,9 @@ struct MemoryPane: View {
                     }
                 }
                 .buttonStyle(.bordered)
+                // Greyed until there is something to look for. What is typed is still only read on
+                // pressing, so a needle that does not parse gets a sentence rather than a grey.
+                .disabled(memory.needle.allSatisfy(\.isWhitespace))
             }
             if let found = memory.found {
                 Text(found).font(.caption).foregroundStyle(.secondary)
@@ -212,10 +215,11 @@ struct WatchPane: View {
             let hi = Int(memory.watchHi, radix: 16) ?? lo
             HStack {
                 Button("Watch writes") { add(lo, hi, write: true) }
+                    .disabled(!fresh(lo, hi, write: true))
                 Button("Watch reads") { add(lo, hi, write: false) }
+                    .disabled(!fresh(lo, hi, write: false))
             }
             .buttonStyle(.bordered)
-            .disabled(lo == nil)
 
             Text(
                 "It stops on the instruction after the one that touched the range. Watches are "
@@ -225,6 +229,14 @@ struct WatchPane: View {
             .font(.caption)
             .foregroundStyle(.secondary)
         }
+    }
+
+    /// Whether this would be a new watch: not a range already watched the same way, which would
+    /// leave the machine two copies that the one Remove beside them takes both of. Low to high, as
+    /// the machine stores it.
+    private func fresh(_ lo: Int?, _ hi: Int?, write: Bool) -> Bool {
+        guard let lo, let hi else { return false }
+        return !debug.watches.contains(Debug.Watch(lo: min(lo, hi), hi: max(lo, hi), write: write))
     }
 
     private func add(_ lo: Int?, _ hi: Int?, write: Bool) {

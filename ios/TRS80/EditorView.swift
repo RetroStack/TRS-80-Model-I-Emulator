@@ -13,6 +13,12 @@ final class EditorModel {
     var build: Build?
     var note: String?
     var failed = false
+    /// Whether the buffer is empty, so there is nothing to assemble. Stored rather than worked out
+    /// from `text` in `body`, which would rebuild the editor on every keystroke.
+    var blank = false
+    /// Whether it has changed since it was opened or saved. Not at first: the template is a place
+    /// to start, not work to keep.
+    var unsaved = false
     /// Which of the report, the memory browser and the watch list is showing.
     var pane = Pane.report
     /// The memory browser's page, cursor and fields.
@@ -39,6 +45,9 @@ struct EditorView: View {
     /// text view inside it, which compares the whole buffer every time it is.
     let paused: Bool
     let pausedAt: Int?
+    /// The cycle count it stopped at, which tells a breakpoint hit again at the same address
+    /// from the last stop there.
+    let pausedCycles: UInt64?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
@@ -52,12 +61,8 @@ struct EditorView: View {
     private struct Poll: Hashable {
         let paused: Bool
         let at: Int?
+        let cycles: UInt64?
         let asked: Int
-    }
-
-    private struct Follow: Equatable {
-        let paused: Bool
-        let pc: Int
     }
 
     var body: some View {
@@ -66,17 +71,23 @@ struct EditorView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack {
-                            Button("Compile") { assemble(inject: false, run: false) }
-                            Button("Load") { assemble(inject: true, run: false) }
-                            Button("Compile & run") { assemble(inject: true, run: true) }
+                            // Nothing to assemble in an empty buffer.
+                            Group {
+                                Button("Compile") { assemble(inject: false, run: false) }
+                                Button("Load") { assemble(inject: true, run: false) }
+                                Button("Compile & run") { assemble(inject: true, run: true) }
+                            }
+                            .disabled(model.blank)
                             Button("Save") {
                                 if machine.writeSource(model.name, model.text) {
+                                    model.unsaved = false
                                     say("saved \(model.name)")
                                 } else {
                                     say(machine.message?.text ?? "could not save", wrong: true)
                                 }
                             }
                             .buttonStyle(.bordered)
+                            .disabled(!model.unsaved)
                         }
                         .buttonStyle(.borderedProminent)
                     }
@@ -92,6 +103,9 @@ struct EditorView: View {
                                     Button(file.split(separator: "/").last.map(String.init) ?? file) {
                                         if let source = machine.readSource(file) {
                                             model.text = source
+                                            // Set here: only typing reports an edit.
+                                            model.blank = source.allSatisfy(\.isWhitespace)
+                                            model.unsaved = false
                                             // A different document: its line 40 is not the last
                                             // one's.
                                             machine.edited(newDocument: true)
@@ -129,6 +143,11 @@ struct EditorView: View {
                             // buffer — and only this side can see that happen.
                             machine.edited(newDocument: false)
                             if debug.live { asked += 1 }
+                            // Assigned only on a change: an observed property notifies on every
+                            // assignment, equal or not.
+                            if !model.unsaved { model.unsaved = true }
+                            let blank = model.text.allSatisfy(\.isWhitespace)
+                            if model.blank != blank { model.blank = blank }
                         }
                     )
                     .frame(height: 260)
@@ -181,8 +200,9 @@ struct EditorView: View {
         }
         .task { if sources.isEmpty { sources = machine.sourceFiles() } }
         // At every stop and every step; while the machine runs, twice a second is enough to watch
-        // the registers go by.
-        .task(id: Poll(paused: paused, at: pausedAt, asked: asked)) {
+        // the registers go by. Keyed on the cycle count as well as the address, because a
+        // breakpoint hit again at the same address is a new stop with new registers.
+        .task(id: Poll(paused: paused, at: pausedAt, cycles: pausedCycles, asked: asked)) {
             debug = machine.debug()
             // Once more when the machine has had a slice to act on it: a watch or a breakpoint is
             // posted to the machine thread and reaches the published view a moment later.
@@ -195,12 +215,12 @@ struct EditorView: View {
                 debug = machine.debug()
             }
         }
-        // Follow the program counter whenever the machine is at rest and it has moved — a
-        // breakpoint, a step, a Load — once per move, so the view is otherwise left where the
-        // reader put it. While it runs this follows nothing: chasing the program counter sixty
-        // times a second is unreadable.
-        .onChange(of: Follow(paused: debug.paused, pc: debug.pc)) { _, now in
-            if now.paused, let line = debug.line { show = line }
+        // Follow the machine: scroll once to each new stop's line — a breakpoint, a step, a pause,
+        // a Load — so the view is otherwise left where the reader put it. Keyed on the stop rather
+        // than the program counter, which a breakpoint hit again at the same address, or a second
+        // Load onto the same entry, leaves unchanged. While it runs there is no stop and no line.
+        .onChange(of: debug.rest) { _, _ in
+            if let line = debug.line { show = line }
         }
     }
 
@@ -209,32 +229,38 @@ struct EditorView: View {
     /// The same five the desktop's editor has, drawn the way this app draws its toolbar. Continue
     /// goes through Resume, which steps off a breakpoint the machine is sitting on — so it makes
     /// progress even when the stop was on the very instruction it is at.
+    ///
+    /// Each is greyed while it could do nothing useful. Step and Over wait for a stopped machine:
+    /// stepping a running one stops it wherever it happens to be, which is Pause's job. Show PC
+    /// waits for a line, and the sentence under the buttons says why there is none.
     private var strip: some View {
-        HStack(spacing: 2) {
-            IconButton(icon: .play, caption: "Continue", enabled: debug.paused) {
-                machine.resume()
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 2) {
+                IconButton(icon: .play, caption: "Continue", enabled: debug.paused) {
+                    machine.resume()
+                }
+                IconButton(icon: .pause, caption: "Pause", enabled: !debug.paused) {
+                    machine.pause()
+                }
+                IconButton(icon: .step, caption: "Step", enabled: debug.paused) {
+                    machine.step()
+                }
+                IconButton(icon: .over, caption: "Over", enabled: debug.paused) {
+                    machine.stepOver()
+                }
+                IconButton(icon: .atPC, caption: "Show PC", enabled: debug.line != nil) {
+                    show = debug.line
+                }
             }
-            IconButton(icon: .pause, caption: "Pause", enabled: !debug.paused) {
-                machine.pause()
-            }
-            IconButton(icon: .step, caption: "Step") { machine.step() }
-            IconButton(icon: .over, caption: "Over") { machine.stepOver() }
-            IconButton(icon: .atPC, caption: "Show PC", enabled: debug.line != nil) {
-                show = debug.line
-            }
-            Text(whereItIs)
+            // Why it stopped or where it is, and — when no line is marked — why not, from Rust
+            // like every other front end's. A row of its own under the buttons, which left it a
+            // narrow column beside them that cut the reason off.
+            Text(debug.place)
                 .font(.caption)
                 .foregroundStyle(debug.stopped != nil ? Color.red : Color.secondary)
                 .lineLimit(3)
-                .padding(.leading, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-    }
-
-    private var whereItIs: String {
-        let line = debug.line.map { " (line \($0))" } ?? ""
-        if let stopped = debug.stopped { return stopped + line }
-        if debug.paused { return String(format: "paused at %04X", debug.pc) + line }
-        return "running"
     }
 
     /// Where the bytes would go, and what is wrong.

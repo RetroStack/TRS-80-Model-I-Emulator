@@ -23,7 +23,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::vec::Vec;
-use trs80_core::{region, Region};
+use trs80_core::{region, Region, Stopped};
 use trs80_host::Session;
 
 /// How many problems a report will carry.
@@ -229,6 +229,103 @@ pub fn map_state(map: &LineMap, edited: bool, loaded: bool) -> MapState {
     }
 }
 
+/// Where the processor is, as far as the source in an editor can say.
+///
+/// One answer for the highlighted line, the button that scrolls to it, the scroll that follows a
+/// stop and the sentence under them — so no two of them can disagree about whether there is a line
+/// to show. They did: the scroll asked the raw map and the highlight the live one, so a stale map
+/// scrolled to a line and then declined to mark it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Here {
+    /// The machine is running. No one line is the current one, and a mark chasing the program
+    /// counter sixty times a second says nothing.
+    Running,
+    /// Stopped on this line of the source.
+    Line(u32),
+    /// Stopped somewhere this source put nothing — inside a call into the ROM, most often.
+    Outside(Region),
+    /// Stopped, but this source was compiled and never loaded, so its addresses hold something
+    /// else.
+    NotLoaded,
+    /// Stopped, but the source has been edited since it was built, so its line numbers may have
+    /// moved.
+    Edited,
+    /// Stopped, and this source has no addresses at all: nothing built, a failed build, an
+    /// `INCLUDE`, or a file opened rather than loaded from the editor.
+    NoMap,
+}
+
+impl Here {
+    /// The line to mark and to scroll to, when there is one.
+    pub fn line(self) -> Option<u32> {
+        match self {
+            Here::Line(line) => Some(line),
+            _ => None,
+        }
+    }
+
+    /// Why the machine is stopped or where, and — when no line is marked — why not.
+    ///
+    /// `stopped` is the machine's own reason, when it stopped itself. Said in full rather than
+    /// left to an absent highlight: with nothing marked, the reader cannot tell a program counter
+    /// in the ROM from a source that was never loaded, and the two want different things done.
+    /// ASCII, because a desktop window draws it.
+    pub fn note(self, pc: u16, stopped: Option<&Stopped>) -> String {
+        let head = match stopped {
+            Some(stop) => stop.note(),
+            None => format!("paused at {pc:04X}"),
+        };
+        let why = match self {
+            Here::Running => return "running".to_owned(),
+            Here::Line(line) => return format!("{head} (line {line})"),
+            Here::Outside(region) => whereabouts(region),
+            Here::NotLoaded => "compiled but not loaded, so there is no line to show - Load it",
+            Here::Edited => "edited since it was built, so there is no line to show - Load it",
+            Here::NoMap => {
+                "nothing from this source is loaded, so there is no line to show - Load it"
+            }
+        };
+        format!("{head} - {why}")
+    }
+}
+
+/// Where an address is, as the end of a sentence about where the processor is.
+///
+/// Not [`Region::describe`]: that one is advice for somebody about to put bytes there.
+fn whereabouts(region: Region) -> &'static str {
+    match region {
+        Region::Rom => "in the ROM, not in this source",
+        Region::Ram => "in RAM, but not in this source",
+        Region::Video => "in video RAM, not in this source",
+        Region::Unmapped => "in unmapped memory, not in this source",
+        Region::EiLatch => "in the Expansion Interface latches, not in this source",
+        Region::Keyboard => "in the keyboard matrix, not in this source",
+        Region::AboveRam => "past the top of RAM, not in this source",
+    }
+}
+
+/// One stop of the machine, told apart from every other — what "scroll to the line once" is keyed
+/// on.
+///
+/// The program counter alone is not enough. A breakpoint in a loop is hit again at the same
+/// address, and a second Load puts the machine back on the entry it was already standing on; each
+/// is a new stop the view should follow, and a key that has not changed hides both. The cycle count
+/// tells the first apart, and it does not move while the machine is paused, so a view left alone is
+/// not pulled back while somebody reads somewhere else. The load count tells the second apart.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Rest {
+    pub loads: u32,
+    pub pc: u16,
+    pub cycles: u64,
+}
+
+/// As one string, for code that only ever compares it.
+impl std::fmt::Display for Rest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{:04X}:{}", self.loads, self.pc, self.cycles)
+    }
+}
+
 /// Breakpoints the way an editor holds them: lines of source, armed at whatever addresses the last
 /// build to reach the machine gave those lines.
 ///
@@ -260,6 +357,8 @@ pub struct SourceBreaks {
     edited: bool,
     /// Whether that build's bytes reached the machine.
     loaded: bool,
+    /// How many builds have been loaded, ever. Only ever compared, by [`Rest`].
+    loads: u32,
 }
 
 impl SourceBreaks {
@@ -292,6 +391,7 @@ impl SourceBreaks {
     /// breakpoint armed on it would stop somewhere unrelated.
     pub fn loaded(&mut self, session: &Session) {
         self.loaded = true;
+        self.loads = self.loads.wrapping_add(1);
         self.rearm(session);
     }
 
@@ -373,6 +473,31 @@ impl SourceBreaks {
             MapState::Live => self.map.line_at(pc),
             _ => None,
         }
+    }
+
+    /// Where the processor is, as far as this source can say. See [`Here`].
+    pub fn here(&self, paused: bool, pc: u16, ram_top: u16) -> Here {
+        if !paused {
+            return Here::Running;
+        }
+        match self.state() {
+            MapState::Live => match self.map.line_at(pc) {
+                Some(line) => Here::Line(line),
+                None => Here::Outside(region(pc, ram_top)),
+            },
+            MapState::NotLoaded => Here::NotLoaded,
+            MapState::SourceChanged => Here::Edited,
+            MapState::None => Here::NoMap,
+        }
+    }
+
+    /// Which stop this is, for a view that follows each one once. `None` while running.
+    pub fn rest(&self, paused: bool, pc: u16, cycles: u64) -> Option<Rest> {
+        paused.then_some(Rest {
+            loads: self.loads,
+            pc,
+            cycles,
+        })
     }
 
     /// Put every line's breakpoint into the machine, and take this editor's old ones out.
@@ -1407,5 +1532,143 @@ mod tests {
 
         marks.edited();
         assert_eq!(marks.line_at(0x7D02), None, "edited since");
+    }
+
+    /// Where the processor is follows the map: a line only while the map is live, the part of
+    /// memory by name when the program counter is outside the source, and the reason when the map
+    /// cannot be asked.
+    #[test]
+    fn where_the_processor_is_follows_the_map() {
+        let s = session(RamSize::K16);
+        let mut marks = SourceBreaks::default();
+        assert_eq!(marks.here(false, 0x7D02, K16), Here::Running);
+        assert_eq!(marks.here(true, 0x7D02, K16), Here::NoMap);
+
+        let b = built(LOOP, 0x7D00, K16);
+        marks.built(&b.report);
+        assert_eq!(marks.here(true, 0x7D02, K16), Here::NotLoaded);
+
+        load(&s, &b, Start::Leave);
+        marks.loaded(&s);
+        assert_eq!(marks.here(true, 0x7D02, K16), Here::Line(4));
+        assert_eq!(
+            marks.here(true, 0x7D04, K16),
+            Here::Line(5),
+            "inside the JR's second byte"
+        );
+        assert_eq!(
+            marks.here(false, 0x7D02, K16),
+            Here::Running,
+            "no line while it runs, however good the map"
+        );
+        for (pc, place) in [
+            (0x0049, Region::Rom),
+            (0x3000, Region::Unmapped),
+            (0x37E0, Region::EiLatch),
+            (0x3800, Region::Keyboard),
+            (0x3C00, Region::Video),
+            (0x4000, Region::Ram),
+            (0x8000, Region::AboveRam),
+        ] {
+            assert_eq!(marks.here(true, pc, K16), Here::Outside(place), "{pc:04X}");
+        }
+
+        marks.edited();
+        assert_eq!(marks.here(true, 0x7D02, K16), Here::Edited);
+        marks.forget();
+        assert_eq!(marks.here(true, 0x7D02, K16), Here::NoMap);
+    }
+
+    /// Every place the processor can be is said in words, and each sentence carries the facts a
+    /// reader acts on: which line, which part of memory, and what to press.
+    ///
+    /// Pinned by those words rather than whole strings, so the phrasing can improve without this
+    /// test standing in the way. And ASCII throughout: a desktop window draws these, and a glyph
+    /// its font lacks would come out as a box.
+    #[test]
+    fn every_place_the_processor_can_be_is_said_in_words() {
+        let cases: [(Here, u16, &[&str]); 6] = [
+            (Here::Running, 0x7D02, &["running"]),
+            (Here::Line(4), 0x7D02, &["paused at 7D02", "(line 4)"]),
+            (
+                Here::Outside(Region::Rom),
+                0x0049,
+                &["paused at 0049", "ROM", "not in this source"],
+            ),
+            (
+                Here::NotLoaded,
+                0x7D02,
+                &["paused at 7D02", "not loaded", "Load"],
+            ),
+            (Here::Edited, 0x7D02, &["paused at 7D02", "edited", "Load"]),
+            (Here::NoMap, 0x7D02, &["paused at 7D02", "no line", "Load"]),
+        ];
+        for (here, pc, words) in cases {
+            let said = here.note(pc, None);
+            for word in words {
+                assert!(said.contains(word), "{here:?}: {said:?} lacks {word:?}");
+            }
+            assert!(said.is_ascii(), "{said:?}");
+        }
+        for place in [
+            Region::Rom,
+            Region::Ram,
+            Region::Video,
+            Region::Unmapped,
+            Region::EiLatch,
+            Region::Keyboard,
+            Region::AboveRam,
+        ] {
+            let said = Here::Outside(place).note(0x1234, None);
+            assert!(said.contains("not in this source"), "{said:?}");
+            assert!(said.is_ascii(), "{said:?}");
+        }
+
+        // The machine's own reason goes first when it stopped itself.
+        let stop = Stopped {
+            cause: trs80_core::Cause::Breakpoint,
+            at: 0x7D02,
+            cycle: 1,
+        };
+        let said = Here::Line(4).note(0x7D02, Some(&stop));
+        assert!(
+            said.starts_with(&stop.note()) && said.ends_with("(line 4)"),
+            "{said:?}"
+        );
+    }
+
+    /// A stop is a new one when the machine has run since, or a build has been loaded since — even
+    /// at the same address — and the same one for as long as nothing has happened.
+    #[test]
+    fn a_stop_is_told_apart_by_its_cycle_and_by_a_load() {
+        let s = session(RamSize::K16);
+        let mut marks = SourceBreaks::default();
+        assert_eq!(
+            marks.rest(false, 0x7D00, 100),
+            None,
+            "running is not a stop"
+        );
+
+        let first = marks.rest(true, 0x7D00, 100);
+        assert!(first.is_some());
+        assert_eq!(
+            marks.rest(true, 0x7D00, 100),
+            first,
+            "nothing has happened, so it is the same stop"
+        );
+        assert_ne!(
+            marks.rest(true, 0x7D00, 250),
+            first,
+            "the same breakpoint, hit again"
+        );
+
+        build_and_load(&s, &mut marks, LOOP);
+        let loaded = marks.rest(true, 0x7D00, 100);
+        assert_ne!(loaded, first, "a Load onto the address it was already at");
+        assert_ne!(
+            loaded.map(|r| r.to_string()),
+            marks.rest(true, 0x7D00, 250).map(|r| r.to_string()),
+            "and the string form tells stops apart as well"
+        );
     }
 }

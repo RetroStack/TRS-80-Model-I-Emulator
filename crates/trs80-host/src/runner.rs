@@ -400,7 +400,11 @@ pub(crate) fn build_view(
         regs: trs80_core::Registers::of(m),
         breaks: m.breakpoints.iter().collect(),
         watches: m.hw.watch.list().into(),
-        stopped,
+        // Only while the machine is still where it stopped. Pausing does not clear the record —
+        // it cannot, since a breakpoint stop *is* a pause — so a Load, a reset or a restored state
+        // that moves the program counter of a paused machine would otherwise go on publishing
+        // "stopped at breakpoint 7D03" over a machine sitting somewhere else entirely.
+        stopped: stopped.filter(|stop| stop.at == m.cpu.pc),
         running_job,
         cassette: CassetteView::default(),
         disk: DiskView::default(),

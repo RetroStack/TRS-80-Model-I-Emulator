@@ -128,7 +128,9 @@ pub struct MachineView {
     ///
     /// `None` covers both "running" and "paused because somebody pressed Pause": this is the
     /// record of a *breakpoint or watchpoint*, and it is what lets a front end tell the two
-    /// apart without interrupting the machine thread to ask.
+    /// apart without interrupting the machine thread to ask. It is withdrawn once the program
+    /// counter moves away from where the machine stopped, so it never describes a stop the
+    /// machine has since been taken away from.
     pub stopped: Option<trs80_core::debug::Stopped>,
     /// Set while a long agent-driven run is in flight.
     pub running_job: bool,
@@ -871,6 +873,39 @@ mod tests {
         assert!(
             s.with(|c| c.machine.breakpoints.contains(0x03E3)),
             "continuing must not disarm the breakpoint"
+        );
+    }
+
+    /// A stop is withdrawn once the program counter is moved away from it.
+    ///
+    /// Pausing keeps the record, since a stop is a pause — so moving a paused machine's program
+    /// counter (a program loaded to stop at its entry, a reset, a restored state) used to leave
+    /// "stopped at breakpoint 03E3" published over a machine standing somewhere else.
+    #[test]
+    fn a_stop_is_withdrawn_once_the_machine_is_moved_away_from_it() {
+        let s = session(Speed::Unthrottled);
+        s.with(|c| {
+            c.machine.breakpoints.add(0x03E3);
+        });
+        let mut waited = Duration::ZERO;
+        while s.view().stopped.is_none() && waited < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(10));
+            waited += Duration::from_millis(10);
+        }
+        assert!(s.view().stopped.is_some(), "never reached the breakpoint");
+
+        s.with(|c| c.machine.cpu.pc = 0x7D00);
+        let mut waited = Duration::ZERO;
+        while s.view().pc != 0x7D00 && waited < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(10));
+            waited += Duration::from_millis(10);
+        }
+        let view = s.view();
+        assert_eq!(view.pc, 0x7D00, "the move was published");
+        assert!(view.paused, "and the machine is still paused");
+        assert_eq!(
+            view.stopped, None,
+            "but no longer stopped at a breakpoint it has been taken away from"
         );
     }
 

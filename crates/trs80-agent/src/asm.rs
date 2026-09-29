@@ -577,6 +577,111 @@ impl Report {
     pub fn all_lands(&self) -> bool {
         self.segments.iter().all(|s| s.lands)
     }
+
+    /// The machine this was measured against and what it came to, on one line: "16K machine, RAM
+    /// to 7FFF, origin 7D00, entry 7D00, 12 bytes".
+    ///
+    /// The machine is named the way the Setup window names it, rather than as a bare hex number
+    /// nobody has to hand. ASCII, because a desktop window draws it.
+    pub fn summary(&self) -> String {
+        let k = (u32::from(self.ram_top) + 1).saturating_sub(0x4000) / 1024;
+        let mut line = format!(
+            "{k}K machine, RAM to {:04X}, origin {:04X}",
+            self.ram_top, self.origin
+        );
+        if let Some(entry) = self.entry {
+            line.push_str(&format!(", entry {entry:04X}"));
+        }
+        if self.bytes > 0 {
+            line.push_str(&format!(", {}", bytes(self.bytes)));
+        }
+        line
+    }
+}
+
+/// A count of bytes, as a person would write it.
+fn bytes(n: u32) -> String {
+    match n {
+        1 => "1 byte".to_owned(),
+        n => format!("{n} bytes"),
+    }
+}
+
+/// What became of a build, as far as telling somebody goes.
+#[derive(Clone, Copy, Debug)]
+pub enum Went<'a> {
+    /// Assembled, and nothing was asked of the machine.
+    Compiled,
+    /// Not written, because some of it would not have stayed written.
+    Refused,
+    /// Written, and sent on as `Start` asked.
+    Loaded(&'a Loaded, Start),
+}
+
+/// One sentence about what a build did, and whether it went wrong.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Said {
+    pub text: String,
+    pub failed: bool,
+}
+
+/// What to tell somebody who has just pressed Compile, Load or Compile & run.
+///
+/// One wording for every editor. Each used to say it its own way, which nobody noticed while the
+/// sentences sat in different places; in a status bar they sit side by side. ASCII, because a
+/// desktop window draws it.
+pub fn said(report: &Report, went: Went<'_>) -> Said {
+    let fine = |text: String| Said {
+        text,
+        failed: false,
+    };
+    let wrong = |text: String| Said { text, failed: true };
+    if !report.ok {
+        let errors = report
+            .problems
+            .iter()
+            .filter(|p| p.severity == Severity::Error)
+            .count();
+        return wrong(format!(
+            "{errors} error{}",
+            if errors == 1 { "" } else { "s" }
+        ));
+    }
+    match went {
+        Went::Compiled => fine(format!(
+            "assembled {} - {}",
+            bytes(report.bytes),
+            report
+                .segments
+                .first()
+                .map_or("nothing to load", |s| s.note.as_str())
+        )),
+        // The first segment that would not stay written is the reason, in the words the segment
+        // list already uses for it.
+        Went::Refused => wrong(format!(
+            "not loaded: {}",
+            report
+                .segments
+                .iter()
+                .find(|s| !s.lands)
+                .map_or("nothing to load", |s| s.note.as_str())
+        )),
+        Went::Loaded(loaded, _) if !loaded.lost.is_empty() => {
+            wrong(format!("{} did not store", loaded.lost.join(", ")))
+        }
+        Went::Loaded(loaded, start) => {
+            let wrote = bytes(loaded.wrote);
+            fine(match (loaded.started, start) {
+                (Some(at), Start::AtEntry) => {
+                    format!("loaded {wrote}, stopped at {at:04X} - step or continue")
+                }
+                (Some(at), _) => format!("loaded {wrote}, running at {at:04X}"),
+                // Leave never sends it anywhere, so there is nothing missing to mention.
+                (None, Start::Leave) => format!("loaded {wrote}"),
+                (None, _) => format!("loaded {wrote} - no END directive, so no entry point"),
+            })
+        }
+    }
 }
 
 /// What happened when the bytes went in.
@@ -1669,6 +1774,97 @@ mod tests {
             loaded.map(|r| r.to_string()),
             marks.rest(true, 0x7D00, 250).map(|r| r.to_string()),
             "and the string form tells stops apart as well"
+        );
+    }
+
+    /// Every outcome of a build is said in words, and whether it went wrong is carried beside them.
+    ///
+    /// Pinned by the facts a reader acts on — how many errors, where it stopped or runs, why it was
+    /// refused — rather than by whole sentences, so the phrasing can improve without the test in
+    /// the way.
+    #[test]
+    fn what_a_build_did_is_said_in_words() {
+        let s = session(RamSize::K16);
+
+        let broken = built("\tLD\tA,MISSA\n\tLD\tB,MISSB\n", 0x7D00, K16);
+        let said_it = said(&broken.report, Went::Compiled);
+        assert!(said_it.failed && said_it.text == "2 errors", "{said_it:?}");
+
+        let fine = built(LOOP, 0x7D00, K16);
+        let said_it = said(&fine.report, Went::Compiled);
+        assert!(!said_it.failed, "{said_it:?}");
+        assert!(
+            said_it.text.starts_with("assembled 5 bytes - "),
+            "{said_it:?}"
+        );
+
+        let far = built("\tORG\t9000h\nGO:\tDEFB\t1,2,3\n\tEND\tGO\n", 0x7D00, K16);
+        assert!(!far.loadable());
+        let said_it = said(&far.report, Went::Refused);
+        assert!(said_it.failed, "{said_it:?}");
+        assert!(said_it.text.starts_with("not loaded: "), "{said_it:?}");
+        assert!(said_it.text.contains("past the top"), "{said_it:?}");
+
+        let held = load(&s, &fine, Start::AtEntry);
+        let said_it = said(&fine.report, Went::Loaded(&held, Start::AtEntry));
+        assert_eq!(
+            said_it.text,
+            "loaded 5 bytes, stopped at 7D00 - step or continue"
+        );
+        let running = Loaded {
+            started: Some(0x7D00),
+            ..held.clone()
+        };
+        let said_it = said(&fine.report, Went::Loaded(&running, Start::Run));
+        assert_eq!(said_it.text, "loaded 5 bytes, running at 7D00");
+
+        let nowhere = Loaded {
+            started: None,
+            ..held.clone()
+        };
+        let said_it = said(&fine.report, Went::Loaded(&nowhere, Start::Run));
+        assert!(said_it.text.contains("no END directive"), "{said_it:?}");
+        let said_it = said(&fine.report, Went::Loaded(&nowhere, Start::Leave));
+        assert_eq!(
+            said_it.text, "loaded 5 bytes",
+            "nothing was asked, so nothing is missing"
+        );
+
+        let lost = Loaded {
+            lost: vec!["3C00-3C02".to_owned()],
+            ..held
+        };
+        let said_it = said(&fine.report, Went::Loaded(&lost, Start::AtEntry));
+        assert!(
+            said_it.failed && said_it.text == "3C00-3C02 did not store",
+            "{said_it:?}"
+        );
+
+        // The words this adds are ASCII. A refusal quotes the segment's own note, which is the
+        // region's description and may carry a dash the font has; that is the note's business.
+        for text in [
+            said(&broken.report, Went::Compiled).text,
+            said(&fine.report, Went::Compiled).text,
+            said(&fine.report, Went::Loaded(&running, Start::Run)).text,
+            said(&fine.report, Went::Loaded(&nowhere, Start::Run)).text,
+        ] {
+            assert!(text.is_ascii(), "{text:?}");
+        }
+    }
+
+    /// The report's one line names the machine the way a person would, and what the build came to.
+    #[test]
+    fn a_report_sums_itself_up_in_one_line() {
+        let b = built(LOOP, 0x7D00, K16);
+        assert_eq!(
+            b.report.summary(),
+            "16K machine, RAM to 7FFF, origin 7D00, entry 7D00, 5 bytes"
+        );
+        let small = built("\tRET\n", 0x4200, K4);
+        assert_eq!(
+            small.report.summary(),
+            "4K machine, RAM to 4FFF, origin 4200, 1 byte",
+            "no END, so no entry to name"
         );
     }
 }

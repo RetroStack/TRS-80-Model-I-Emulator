@@ -37,6 +37,7 @@ use egui::text::LayoutJob;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use trs80_agent::asm::{Here, Rest};
 use trs80_asm::hl::{self, Kind};
 use trs80_host::MachineView;
 
@@ -69,11 +70,11 @@ pub(crate) struct Editor {
     pub(crate) breaks: trs80_agent::asm::SourceBreaks,
     /// A line to scroll to once, without taking the caret or the keyboard.
     show: Option<u32>,
-    /// The program counter the view last scrolled to.
+    /// The stop the view last followed.
     ///
     /// Without it, a stopped machine would be scrolled back to every frame and there would be no
     /// way to look anywhere else while it is stopped.
-    seen_pc: Option<u16>,
+    seen: Option<Rest>,
     /// Which of the bottom panel's tabs is showing.
     pub(crate) pane: crate::browser::Pane,
     /// The memory browser's own state.
@@ -111,7 +112,7 @@ impl Default for Editor {
             release_keyboard: false,
             breaks: trs80_agent::asm::SourceBreaks::default(),
             show: None,
-            seen_pc: None,
+            seen: None,
             pane: crate::browser::Pane::default(),
             memory: crate::browser::Memory::default(),
         }
@@ -623,6 +624,11 @@ impl App {
     /// The controls and the readout are the debugger window's, rendered here as well, so that the
     /// two cannot come to disagree about what Step means or how a register is spelled.
     fn editor_debug_bar(&mut self, ui: &mut egui::Ui, view: &MachineView) {
+        // The same answer the band and the follow use, so Show PC goes exactly where the band is.
+        let here = self
+            .editor
+            .breaks
+            .here(view.paused, view.pc, view.config.ram.top());
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = crate::toolbar::ITEM_GAP;
             let mut pressed = None;
@@ -672,35 +678,27 @@ impl App {
                 Some("Step") => self.session.step(),
                 Some("Over") => self.session.step_over(),
                 Some("Show PC") => {
-                    if let Some(line) = self.editor.breaks.map().line_at(view.pc) {
+                    if let Some(line) = here.line() {
                         self.editor.show = Some(line);
                     }
                 }
                 _ => {}
             }
-
-            ui.separator();
-            // Why it stopped, or where it is. One line either way, so the strip does not change
-            // height as the machine starts and stops.
-            match &view.stopped {
-                Some(stop) => {
-                    let at = self
-                        .editor
-                        .breaks
-                        .map()
-                        .line_at(stop.at)
-                        .map(|l| format!(" (line {l})"))
-                        .unwrap_or_default();
-                    ui.colored_label(WARN, format!("{}{at}", stop.note()));
-                }
-                None if view.paused => {
-                    ui.small(format!("paused at {:04X}", view.pc));
-                }
-                None => {
-                    ui.small(format!("running - PC {:04X}", view.pc));
-                }
-            }
         });
+        // Why it stopped or where it is, and — when no line is marked — why not. A row of its own,
+        // the width of the window: beside the buttons it had a third of the space, and the reason
+        // is the part that must not be cut off. Truncated rather than wrapped, so the strip does
+        // not change height as the machine starts and stops, with the whole of it on hover.
+        let said = match here {
+            Here::Running => format!("running - PC {:04X}", view.pc),
+            _ => here.note(view.pc, view.stopped.as_ref()),
+        };
+        let colour = if view.stopped.is_some() {
+            WARN
+        } else {
+            ui.visuals().text_color()
+        };
+        ui.add(egui::Label::new(egui::RichText::new(said).color(colour)).truncate());
         // The registers, from the published view, so this costs no round trip to the machine.
         ui.horizontal_wrapped(|ui| {
             ui.style_mut().override_font_id = Some(egui::FontId::monospace(FONT - 2.0));
@@ -851,31 +849,28 @@ impl App {
                     release_keyboard: release,
                     breaks,
                     show,
-                    seen_pc,
+                    seen,
                     ..
                 } = &mut self.editor;
 
-                // Worked out here, before `text` is borrowed by the `TextEdit`. Only when the map is
-                // live, which `line_at` sees to.
-                let here = breaks.line_at(view.pc);
-                // Follow the program counter whenever the machine is at rest and it has moved — a
-                // breakpoint, a step, a Load. Keyed on the program counter, so each move scrolls
-                // once and the view is otherwise left where the reader put it.
+                // Worked out here, before `text` is borrowed by the `TextEdit`: the one answer to
+                // which line is executing, which the band, Show PC and the strip above all share.
+                // A line only while the machine is stopped and this source is what is in it.
+                let here = breaks
+                    .here(view.paused, view.pc, view.config.ram.top())
+                    .line();
+                // Follow the machine: scroll once to each new stop's line — a breakpoint, a step, a
+                // pause, a Load — and otherwise leave the view where the reader put it.
                 //
-                // The first version followed only *breakpoint* stops, and a step deliberately
-                // clears the stop record — so stepping moved the machine and left the editor
-                // looking at the line it had already left, which read as stepping not following
-                // the code at all. While running it follows nothing: scrolling a view to wherever
-                // the program counter happens to be sixty times a second is unreadable.
-                if view.paused {
-                    if *seen_pc != Some(view.pc) {
-                        *seen_pc = Some(view.pc);
-                        if let Some(line) = here {
-                            *show = Some(line);
-                        }
-                    }
-                } else {
-                    *seen_pc = None;
+                // Keyed on the stop, not the program counter. The first version followed only
+                // *breakpoint* stops, and a step clears the stop record, so stepping left the view
+                // behind. The second was keyed on the program counter, so a breakpoint in a loop —
+                // hit again at the same address — never brought the view back to it, and neither
+                // did a second Load onto the entry. While it runs this follows nothing: chasing the
+                // program counter sixty times a second is unreadable.
+                let now = breaks.rest(view.paused, view.pc, view.cycles);
+                if let Some(line) = follow(seen, now, here) {
+                    *show = Some(line);
                 }
                 // Resolved before `text` is borrowed by `TextEdit`.
                 let jump = jump.take().and_then(|spot| locate_in(text, spot));
@@ -1081,6 +1076,19 @@ fn go_to(ui: &egui::Ui, out: &egui::widgets::text_edit::TextEditOutput, from: us
         .pos_from_cursor(b)
         .translate(out.galley_pos.to_vec2());
     ui.scroll_to_rect(at.union(to), Some(egui::Align::Center));
+}
+
+/// The line to scroll to now, if `now` is a stop the view has not followed yet.
+///
+/// Each stop once: a repaint of the same stop answers nothing, so somebody can scroll away and read
+/// while the machine waits. A stop with no line in this source is still *seen* — the view stays
+/// where it is, and the strip says why.
+fn follow(seen: &mut Option<Rest>, now: Option<Rest>, line: Option<u32>) -> Option<u32> {
+    if *seen == now {
+        return None;
+    }
+    *seen = now;
+    line
 }
 
 /// Scroll a line into view without taking the keyboard or moving the caret.
@@ -1581,6 +1589,184 @@ mod tests {
             ),
             "the text box's background should still be painted, under the band"
         );
+    }
+
+    /// Each stop is followed once: a repaint of the same stop leaves the view alone, and a second
+    /// hit at the same address — or a second Load onto the same entry — is a new stop.
+    #[test]
+    fn each_stop_is_followed_once_even_at_the_same_address() {
+        let first = Rest {
+            loads: 1,
+            pc: 0x7D00,
+            cycles: 100,
+        };
+        let mut seen = None;
+        assert_eq!(
+            follow(&mut seen, Some(first), Some(2)),
+            Some(2),
+            "a new stop"
+        );
+        assert_eq!(
+            follow(&mut seen, Some(first), Some(2)),
+            None,
+            "the same stop, painted again, must not pull the view back"
+        );
+        let again = Rest {
+            cycles: 250,
+            ..first
+        };
+        assert_eq!(
+            follow(&mut seen, Some(again), Some(2)),
+            Some(2),
+            "the same breakpoint, hit again after running"
+        );
+        let reloaded = Rest { loads: 2, ..again };
+        assert_eq!(
+            follow(&mut seen, Some(reloaded), Some(2)),
+            Some(2),
+            "a second Load onto the entry it was already on"
+        );
+        assert_eq!(
+            follow(&mut seen, None, None),
+            None,
+            "running follows nothing"
+        );
+        let away = Rest {
+            pc: 0x0049,
+            cycles: 400,
+            ..reloaded
+        };
+        assert_eq!(
+            follow(&mut seen, Some(away), None),
+            None,
+            "a stop with no line here leaves the view where it is"
+        );
+        assert_eq!(seen, Some(away), "but counts as seen");
+    }
+
+    /// Press Show PC on the strip, and answer the line it asked the text to scroll to.
+    fn press_show_pc(app: &mut App, view: &MachineView) -> Option<u32> {
+        use egui_kittest::kittest::Queryable;
+        app.editor.show = None;
+        {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(900.0, 120.0))
+                .build_ui(|ui| app.editor_debug_bar(ui, view));
+            harness.run();
+            harness.get_by_label("Show PC").click();
+            harness.run();
+        }
+        app.editor.show
+    }
+
+    /// Show PC goes to the line the band is on, and nowhere when there is no band.
+    ///
+    /// It used to ask the raw map, which answers even when the map no longer describes the
+    /// machine — so it scrolled to a line that the band, rightly, declined to mark.
+    #[test]
+    fn show_pc_goes_where_the_band_is_and_nowhere_else() {
+        let mut app = app();
+        app.editor.set_text(
+            "\tORG\t7D00h\n\tLD\tA,5\n\tINC\tA\n\tEND\t7D00h\n".to_owned(),
+            None,
+        );
+        app.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
+        let view = view_at(&app, 0x7D00);
+        assert_eq!(
+            press_show_pc(&mut app, &view),
+            Some(2),
+            "stopped on the LD at the entry"
+        );
+
+        let mut running = view.clone();
+        running.paused = false;
+        assert_eq!(
+            press_show_pc(&mut app, &running),
+            None,
+            "no line while it runs"
+        );
+
+        app.editor.breaks.edited();
+        assert_eq!(
+            press_show_pc(&mut app, &view),
+            None,
+            "edited since the build, so the map cannot say which line — and the band does not"
+        );
+    }
+
+    /// While the machine runs no line is marked: the program counter is somewhere different on
+    /// every frame, and a band chasing it says nothing.
+    #[test]
+    fn no_line_is_marked_while_the_machine_runs() {
+        let mut app = app();
+        app.editor.set_text(
+            "\tORG\t7D00h\n\tLD\tA,5\n\tINC\tA\n\tEND\t7D00h\n".to_owned(),
+            None,
+        );
+        app.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
+        let mut view = view_at(&app, 0x7D00);
+        view.paused = false;
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(760.0, 400.0))
+            .build_ui(|ui| {
+                let _ = app.editor_ui(ui, &view);
+            });
+        harness.run();
+        assert_eq!(band_in(&painted(&harness)), None);
+    }
+
+    /// Everything the debug strip says, read out of the accessibility tree.
+    fn strip_text(app: &mut App, view: &MachineView) -> String {
+        use egui_kittest::kittest::NodeT;
+        let mut out = String::new();
+        {
+            // Wide, so no sentence is shortened to fit.
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(1400.0, 160.0))
+                .build_ui(|ui| app.editor_debug_bar(ui, view));
+            harness.run();
+            for node in harness.root().children_recursive() {
+                let node = node.accesskit_node();
+                for text in [node.label(), node.value().map(|v| v.to_owned())]
+                    .into_iter()
+                    .flatten()
+                {
+                    out.push_str(&text);
+                    out.push('\n');
+                }
+            }
+        }
+        out
+    }
+
+    /// With no line to mark, the strip says why instead of leaving an unmarked view to puzzle over:
+    /// where the processor is when it has left the source, and what is missing when the source
+    /// cannot say.
+    #[test]
+    fn the_strip_says_why_no_line_is_marked() {
+        let mut app = app();
+        app.editor.set_text(
+            "\tORG\t7D00h\n\tCALL\t0049h\n\tEND\t7D00h\n".to_owned(),
+            None,
+        );
+        app.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
+        let view = view_at(&app, 0x7D00);
+        let said = strip_text(&mut app, &view);
+        assert!(said.contains("paused at 7D00 (line 2)"), "{said}");
+
+        // Into the ROM routine the CALL names.
+        app.session.step();
+        let view = view_at(&app, 0x0049);
+        let said = strip_text(&mut app, &view);
+        assert!(
+            said.contains("paused at 0049 - in the ROM, not in this source"),
+            "{said}"
+        );
+
+        // Compiled again, and not loaded: the addresses may hold something else entirely.
+        app.editor_compile(None);
+        let said = strip_text(&mut app, &view);
+        assert!(said.contains("compiled but not loaded"), "{said}");
     }
 
     /// A breakpoint asked for on a line that emits nothing lands on the next line that does.

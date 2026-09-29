@@ -1,0 +1,105 @@
+import CoreGraphics
+import Testing
+@testable import TRS80
+
+/// How the editor shares its height out, checked as rules rather than as numbers that happen to
+/// come out right.
+///
+/// In points: controls 300 high, tabs 60 and a status bar 50, with the source and the open panel
+/// given 100 at least and the panel 400 at most.
+struct EditorLayoutTests {
+    private let top: CGFloat = 300
+    private let tabs: CGFloat = 60
+    private let status: CGFloat = 50
+    private let least: CGFloat = 100
+    private let most: CGFloat = 400
+
+    private func share(_ visible: CGFloat, open: Bool = true, typing: Bool = false) -> Split {
+        Split.of(
+            visible: visible,
+            top: top,
+            tabs: tabs,
+            status: status,
+            open: open,
+            typing: typing,
+            least: least,
+            most: most
+        )
+    }
+
+    /// Enough for the source and the open panel at their least, with nothing left over.
+    private var roomy: CGFloat { top + tabs + status + 2 * least }
+
+    @Test func aTallSheetGivesThePanelItsMostAndTheSourceTheRest() {
+        let s = share(2000)
+        #expect(s.body == most)
+        #expect(s.source == 2000 - top - tabs - status - most)
+    }
+
+    @Test func aShorterSheetSharesWhatIsLeftEvenlyBetweenTheSourceAndThePanel() {
+        #expect(share(top + tabs + status + 300) == Split(source: 150, body: 150))
+    }
+
+    @Test func foldingThePanelGivesItsRoomToTheSourceRatherThanLeavingAGap() {
+        for visible in [roomy, 800, 2000] {
+            let open = share(visible)
+            let folded = share(visible, open: false)
+            #expect(folded.body == 0)
+            #expect(folded.source == open.source + open.body, "at \(visible)")
+        }
+    }
+
+    // Filled exactly, so the column does not scroll and the status bar sits right under it.
+    @Test func withRoomForThemThePartsFillExactlyTheHeightThatShows() {
+        for visible in stride(from: roomy, through: 3000, by: 7) {
+            for open in [true, false] {
+                let s = share(visible, open: open)
+                #expect(top + s.source + tabs + s.body + status == visible, "at \(visible)")
+            }
+        }
+    }
+
+    // Below that, the column scrolls instead: a source a line high is no source at all.
+    @Test func shortOfRoomTheSourceAndTheOpenPanelKeepTheirLeast() {
+        for visible in stride(from: CGFloat(0), to: roomy, by: 1) {
+            let s = share(visible)
+            #expect(s.source >= least, "the source at \(visible)")
+            #expect(s.body >= least, "the panel at \(visible)")
+            let column = top + s.source + tabs + s.body + status
+            #expect(column > visible, "more than shows at \(visible)")
+            let folded = share(visible, open: false)
+            #expect(folded.body == 0, "folded at \(visible)")
+            #expect(folded.source >= least, "the folded source at \(visible)")
+        }
+    }
+
+    // A drag upwards, or a bigger window, only ever gives room.
+    @Test func moreOfTheSheetOnTheScreenNeverMeansLessOfAnything() {
+        for open in [true, false] {
+            var last = share(0, open: open)
+            for visible in stride(from: CGFloat(1), through: 3000, by: 1) {
+                let s = share(visible, open: open)
+                #expect(s.source >= last.source, "the source at \(visible)")
+                #expect(s.body >= last.body, "the panel at \(visible)")
+                last = s
+            }
+        }
+    }
+
+    // The keyboard can leave less than the controls need, and the lines being typed still show.
+    @Test func whileTypingTheSourceHasTheWholeOfWhatShows() {
+        for visible in [least, top - 1, 700] {
+            for open in [true, false] {
+                let s = share(visible, open: open, typing: true)
+                #expect(s == Split(source: visible, body: 0), "at \(visible)")
+            }
+        }
+    }
+
+    // Never squeezed to nothing under the caret.
+    @Test func whileTypingTheSourceKeepsItsLeastHoweverLittleShows() {
+        for visible in [0, 1, least - 1] {
+            #expect(share(visible, typing: true) == Split(source: least, body: 0), "at \(visible)")
+        }
+    }
+}

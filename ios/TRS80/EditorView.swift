@@ -19,8 +19,10 @@ final class EditorModel {
     /// Whether it has changed since it was opened or saved. Not at first: the template is a place
     /// to start, not work to keep.
     var unsaved = false
-    /// Which of the report, the memory browser and the watch list is showing.
-    var pane = Pane.report
+    /// Which of the panel's tabs is showing.
+    var pane = Pane.registers
+    /// Whether the panel is open, rather than folded down to its tabs.
+    var panelOpen = true
     /// The memory browser's page, cursor and fields.
     let memory = MemoryState()
 }
@@ -31,6 +33,9 @@ final class EditorModel {
 /// moment of pressing, and a mode you have to check first is a mode you get wrong. **Compile**
 /// alone changes nothing in the machine, which is what makes it the button you lean on while
 /// fixing errors. **Load** puts it in and stops at the entry, which is where debugging starts.
+///
+/// Under the source are a panel of five tabs, which folds down to the tabs, and a status bar: where
+/// the machine is, and what the editor last did. `EditorSplit` shares the height out.
 ///
 /// Everything it reports comes from Rust — which button was pressed, where a tap on a line lands,
 /// whether the marks can be trusted and why the machine stopped are all decisions, and they are
@@ -57,6 +62,12 @@ struct EditorView: View {
     @State private var debug = Debug()
     /// Moved on by anything here that changes what the readout would say, so it is read again.
     @State private var asked = 0
+    /// Whether the source has the caret, and whether the keyboard is up. Both at once is typing,
+    /// and while typing the source is shown alone.
+    @State private var editing = false
+    @State private var keyboardUp = false
+
+    private var typing: Bool { editing && keyboardUp }
 
     private struct Poll: Hashable {
         let paused: Bool
@@ -67,130 +78,23 @@ struct EditorView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack {
-                            // Nothing to assemble in an empty buffer.
-                            Group {
-                                Button("Compile") { assemble(inject: false, run: false) }
-                                Button("Load") { assemble(inject: true, run: false) }
-                                Button("Compile & run") { assemble(inject: true, run: true) }
-                            }
-                            .disabled(model.blank)
-                            Button("Save") {
-                                if machine.writeSource(model.name, model.text) {
-                                    model.unsaved = false
-                                    say("saved \(model.name)")
-                                } else {
-                                    say(machine.message?.text ?? "could not save", wrong: true)
-                                }
-                            }
-                            .buttonStyle(.bordered)
-                            .disabled(!model.unsaved)
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-
-                    strip
-
-                    // The sources already in the app's storage, so a file can be opened without
-                    // a picker.
-                    if !sources.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(sources, id: \.self) { file in
-                                    Button(file.split(separator: "/").last.map(String.init) ?? file) {
-                                        if let source = machine.readSource(file) {
-                                            model.text = source
-                                            // Set here: only typing reports an edit.
-                                            model.blank = source.allSatisfy(\.isWhitespace)
-                                            model.unsaved = false
-                                            // A different document: its line 40 is not the last
-                                            // one's.
-                                            machine.edited(newDocument: true)
-                                            asked += 1
-                                            model.name = file
-                                            model.build = nil
-                                            say("opened \(file)")
-                                        }
-                                    }
-                                    .font(.caption)
-                                }
+            VStack(spacing: 0) {
+                GeometryReader { geo in
+                    ScrollView {
+                        EditorSplit(room: geo.size.height, typing: typing) {
+                            if !typing { controls.editorPart(.controls) }
+                            source.editorPart(.source)
+                            if !typing {
+                                tabs.editorPart(.tabs)
+                                if model.panelOpen { panel.editorPart(.body) }
                             }
                         }
+                        .padding(.horizontal)
                     }
-
-                    // The palette is asked for by theme rather than held in state: a colour chosen
-                    // against white is invisible against black, and the editor can be open when
-                    // the system flips.
-                    CodeTextView(
-                        text: $model.text,
-                        jump: $jump,
-                        show: $show,
-                        palette: Native.syntaxPalette(dark: scheme == .dark),
-                        ink: .label,
-                        breaks: Set(debug.breaks),
-                        live: debug.live,
-                        current: debug.line,
-                        mark: .systemRed,
-                        onGutterTap: { line in
-                            machine.toggleBreak(line)
-                            asked += 1
-                        },
-                        onEdited: {
-                            // The map is stale now — its line numbers may no longer describe the
-                            // buffer — and only this side can see that happen.
-                            machine.edited(newDocument: false)
-                            if debug.live { asked += 1 }
-                            // Assigned only on a change: an observed property notifies on every
-                            // assignment, equal or not.
-                            if !model.unsaved { model.unsaved = true }
-                            let blank = model.text.allSatisfy(\.isWhitespace)
-                            if model.blank != blank { model.blank = blank }
-                        }
-                    )
-                    .frame(height: 260)
-                    .background(Color(.secondarySystemBackground))
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-
-                    // Said in words, because a hollow dot does not explain itself.
-                    if !debug.breaks.isEmpty && !debug.note.isEmpty {
-                        Text("breakpoints: \(debug.note)")
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    }
-
-                    // The registers, the flags and the top of the stack, as the core renders
-                    // them for every front end. They wrap at the spaces between fields, which on
-                    // a phone is what lays them out in rows.
-                    Text(debug.registers)
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(.secondary)
-
-                    if let note = model.note {
-                        Text(note)
-                            .font(.caption)
-                            .foregroundStyle(model.failed ? Color.red : Color.secondary)
-                    }
-
-                    Picker("Panel", selection: $model.pane) {
-                        ForEach(Pane.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-
-                    switch model.pane {
-                    case .report:
-                        if let build = model.build { report(build) }
-                    case .memory:
-                        MemoryPane(machine: machine, memory: model.memory, debug: debug)
-                    case .watch:
-                        WatchPane(machine: machine, memory: model.memory, debug: debug) {
-                            asked += 1
-                        }
-                    }
+                    // Still whenever it fits, which is whenever there is room for everything.
+                    .scrollBounceBehavior(.basedOnSize)
                 }
-                .padding()
+                if !typing { statusBar }
             }
             .navigationTitle("Assembler")
             .navigationBarTitleDisplayMode(.inline)
@@ -222,9 +126,218 @@ struct EditorView: View {
         .onChange(of: debug.rest) { _, _ in
             if let line = debug.line { show = line }
         }
+        .onReceive(
+            NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)
+        ) { note in
+            let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+            // Taller than the bar of shortcuts a hardware keyboard leaves on the screen: the
+            // keyboard itself, which is what takes the room.
+            keyboardUp = (frame?.height ?? 0) > 150
+        }
+        .onReceive(
+            NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)
+        ) { _ in
+            keyboardUp = false
+        }
     }
 
-    /// Continue, pause, step, step over, and why the machine is where it is.
+    /// The build buttons and Save, the debugger's, and the sources already in the app's storage.
+    private var controls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack {
+                    // Nothing to assemble in an empty buffer.
+                    Group {
+                        Button("Compile") { assemble(inject: false, run: false) }
+                        Button("Load") { assemble(inject: true, run: false) }
+                        Button("Compile & run") { assemble(inject: true, run: true) }
+                    }
+                    .disabled(model.blank)
+                    Button("Save") {
+                        if machine.writeSource(model.name, model.text) {
+                            model.unsaved = false
+                            say("saved \(fileName(model.name))")
+                        } else {
+                            say(machine.message?.text ?? "could not save", wrong: true)
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(!model.unsaved)
+                }
+                .buttonStyle(.borderedProminent)
+            }
+
+            strip
+
+            // The sources already in the app's storage, so a file can be opened without a picker.
+            if !sources.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(sources, id: \.self) { file in
+                            Button(fileName(file)) {
+                                if let source = machine.readSource(file) {
+                                    model.text = source
+                                    // Set here: only typing reports an edit.
+                                    model.blank = source.allSatisfy(\.isWhitespace)
+                                    model.unsaved = false
+                                    // A different document: its line 40 is not the last one's.
+                                    machine.edited(newDocument: true)
+                                    asked += 1
+                                    model.name = file
+                                    model.build = nil
+                                    say("opened \(fileName(file))")
+                                }
+                            }
+                            .font(.caption)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 8)
+    }
+
+    /// The source, and under it what its breakpoints are worth when that is less than they look.
+    private var source: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            // The palette is asked for by theme rather than held in state: a colour chosen against
+            // white is invisible against black, and the editor can be open when the system flips.
+            CodeTextView(
+                text: $model.text,
+                jump: $jump,
+                show: $show,
+                palette: Native.syntaxPalette(dark: scheme == .dark),
+                ink: .label,
+                breaks: Set(debug.breaks),
+                live: debug.live,
+                current: debug.line,
+                mark: .systemRed,
+                onGutterTap: { line in
+                    machine.toggleBreak(line)
+                    asked += 1
+                },
+                onEdited: {
+                    // The map is stale now — its line numbers may no longer describe the buffer —
+                    // and only this side can see that happen.
+                    machine.edited(newDocument: false)
+                    if debug.live { asked += 1 }
+                    // Assigned only on a change: an observed property notifies on every
+                    // assignment, equal or not.
+                    if !model.unsaved { model.unsaved = true }
+                    let blank = model.text.allSatisfy(\.isWhitespace)
+                    if model.blank != blank { model.blank = blank }
+                },
+                onEditing: { editing = $0 }
+            )
+            .background(Color(.secondarySystemBackground))
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+
+            // Said in words, because a hollow dot does not explain itself.
+            if !debug.breaks.isEmpty && !debug.note.isEmpty {
+                Text("breakpoints: \(debug.note)")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+        }
+        .padding(.bottom, 8)
+    }
+
+    /// The tabs over the panel, and the chevron that folds the panel down to them.
+    ///
+    /// Buttons rather than a segmented picker: five segments cut "Registers" short on a phone, and
+    /// a segment already chosen gives nothing to tap to open a folded panel on it. The tabs scroll
+    /// sideways where the five do not fit, and the chevron stays put at the end.
+    private var tabs: some View {
+        VStack(spacing: 0) {
+            Divider()
+            HStack(spacing: 0) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        ForEach(Pane.allCases) { pane in
+                            Button {
+                                model.pane = pane
+                                model.panelOpen = true
+                            } label: {
+                                Text(pane.rawValue)
+                                    .foregroundStyle(
+                                        pane == model.pane ? Color.accentColor : Color.secondary
+                                    )
+                                    .padding(.horizontal, 8)
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                Button {
+                    model.panelOpen.toggle()
+                } label: {
+                    IconShape(icon: model.panelOpen ? .chevronDown : .chevronUp)
+                        .frame(width: 22, height: 22)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel(model.panelOpen ? "Hide the panel" : "Show the panel")
+            }
+        }
+    }
+
+    /// The open panel, scrolling inside the height it is given.
+    private var panel: some View {
+        ScrollView {
+            Group {
+                switch model.pane {
+                case .registers:
+                    registers
+                case .errors:
+                    errors
+                case .report:
+                    report
+                case .memory:
+                    MemoryPane(machine: machine, memory: model.memory, debug: debug)
+                case .watch:
+                    WatchPane(machine: machine, memory: model.memory, debug: debug) {
+                        asked += 1
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 6)
+        }
+    }
+
+    /// The editor's status bar: where the machine is on the left, in red when it stopped itself,
+    /// and what the editor last did on the right, in red when that failed.
+    ///
+    /// Two lines a side, always, so the bar keeps its height as the machine starts and stops.
+    private var statusBar: some View {
+        VStack(spacing: 0) {
+            Divider()
+            StatusSides {
+                // Why it stopped or where it is, and — when no line is marked — why not, from Rust
+                // like every other front end's.
+                Text(debug.place)
+                    .foregroundStyle(debug.stopped != nil ? Color.red : Color.secondary)
+                    .lineLimit(2, reservesSpace: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let note = model.note {
+                    Text(note)
+                        .foregroundStyle(model.failed ? Color.red : Color.secondary)
+                        .lineLimit(2, reservesSpace: true)
+                        .multilineTextAlignment(.trailing)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+            }
+            .font(.caption)
+            .padding(.vertical, 6)
+        }
+        .padding(.horizontal)
+    }
+
+    /// Continue, pause, step, step over, and Show PC.
     ///
     /// The same five the desktop's editor has, drawn the way this app draws its toolbar. Continue
     /// goes through Resume, which steps off a breakpoint the machine is sitting on — so it makes
@@ -232,67 +345,94 @@ struct EditorView: View {
     ///
     /// Each is greyed while it could do nothing useful. Step and Over wait for a stopped machine:
     /// stepping a running one stops it wherever it happens to be, which is Pause's job. Show PC
-    /// waits for a line, and the sentence under the buttons says why there is none.
+    /// waits for a line, and the status bar says why there is none.
     private var strip: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 2) {
-                IconButton(icon: .play, caption: "Continue", enabled: debug.paused) {
-                    machine.resume()
-                }
-                IconButton(icon: .pause, caption: "Pause", enabled: !debug.paused) {
-                    machine.pause()
-                }
-                IconButton(icon: .step, caption: "Step", enabled: debug.paused) {
-                    machine.step()
-                }
-                IconButton(icon: .over, caption: "Over", enabled: debug.paused) {
-                    machine.stepOver()
-                }
-                IconButton(icon: .atPC, caption: "Show PC", enabled: debug.line != nil) {
-                    show = debug.line
-                }
+        HStack(spacing: 2) {
+            IconButton(icon: .play, caption: "Continue", enabled: debug.paused) {
+                machine.resume()
             }
-            // Why it stopped or where it is, and — when no line is marked — why not, from Rust
-            // like every other front end's. A row of its own under the buttons, which left it a
-            // narrow column beside them that cut the reason off.
-            Text(debug.place)
-                .font(.caption)
-                .foregroundStyle(debug.stopped != nil ? Color.red : Color.secondary)
-                .lineLimit(3)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            IconButton(icon: .pause, caption: "Pause", enabled: !debug.paused) {
+                machine.pause()
+            }
+            IconButton(icon: .step, caption: "Step", enabled: debug.paused) {
+                machine.step()
+            }
+            IconButton(icon: .over, caption: "Over", enabled: debug.paused) {
+                machine.stepOver()
+            }
+            IconButton(icon: .atPC, caption: "Show PC", enabled: debug.line != nil) {
+                show = debug.line
+            }
         }
     }
 
-    /// Where the bytes would go, and what is wrong.
-    private func report(_ build: Build) -> some View {
-        ScrollView {
+    /// The registers, the flags and the top of the stack, as the core renders them for every
+    /// front end. They wrap at the spaces between fields, which on a phone is what lays them out in
+    /// rows.
+    private var registers: some View {
+        Text(debug.registers)
+            .font(.system(size: 10, design: .monospaced))
+            .foregroundStyle(.secondary)
+    }
+
+    /// What is wrong with the last build: one tappable row per problem, because "go to the
+    /// mistake" is the only thing anybody wants to do with one.
+    @ViewBuilder
+    private var errors: some View {
+        if let build = model.build {
+            if build.problems.isEmpty {
+                Text("No problems.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(build.problems.enumerated()), id: \.offset) { _, p in
+                        Button {
+                            jump = CodeTextView.Jump(
+                                line: p.line, column: p.column, length: p.length
+                            )
+                        } label: {
+                            Text("\(p.line):\(p.column + 1)  \(p.message)")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(p.error ? Color.red : Color.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    if build.truncated > 0 {
+                        Text("... and \(build.truncated) more, not listed")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                }
+            }
+        } else {
+            Text("Compile to see any problems here.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// Where the bytes would go, on what machine, and whether that is anywhere useful.
+    @ViewBuilder
+    private var report: some View {
+        if let build = model.build {
             VStack(alignment: .leading, spacing: 4) {
-                // Where the bytes would go, and whether that is anywhere useful.
+                // The machine it was measured against, the origin, the entry and the size, in the
+                // one line every editor shows.
+                Text(build.summary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 ForEach(Array(build.segments.enumerated()), id: \.offset) { _, seg in
                     Text(seg.note)
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(seg.lands ? Color.secondary : Color.red)
                 }
-                // One tappable row per problem, because "go to the mistake" is the only thing
-                // anybody wants to do with one.
-                ForEach(Array(build.problems.enumerated()), id: \.offset) { _, p in
-                    Button {
-                        jump = CodeTextView.Jump(line: p.line, column: p.column, length: p.length)
-                    } label: {
-                        Text("\(p.line):\(p.column + 1)  \(p.message)")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(p.error ? Color.red : Color.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-                if build.truncated > 0 {
-                    Text("... and \(build.truncated) more, not listed")
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                }
             }
+        } else {
+            Text("Compile to see where this would land in the machine.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
-        .frame(maxHeight: 160)
     }
 
     private func assemble(inject: Bool, run: Bool) {
@@ -301,31 +441,28 @@ struct EditorView: View {
         )
         model.build = out
         asked += 1
-        let at = out.started.map { String(format: "%04X", $0) }
+        // Worded in Rust, as every editor words it.
+        say(out.said, wrong: out.failed)
         if !out.ok {
-            let n = out.problems.filter(\.error).count
-            say("\(n) error\(n == 1 ? "" : "s")", wrong: true)
-            // Straight to the first, which is where you were going anyway.
+            // Open on the errors, and straight to the first, which is where you were going anyway.
+            model.pane = .errors
+            model.panelOpen = true
             if let first = out.problems.first {
                 jump = CodeTextView.Jump(
                     line: first.line, column: first.column, length: first.length
                 )
             }
-        } else if let refused = out.refused {
-            say("not loaded: \(refused)", wrong: true)
-        } else if let wrote = out.wrote, !run {
-            say(at.map { "loaded \(wrote) bytes, stopped at \($0) - step or continue" }
-                ?? "loaded \(wrote) bytes - no END directive, so nowhere to stop")
-        } else if let wrote = out.wrote {
-            say("loaded \(wrote) bytes" + (at.map { ", running at \($0)" } ?? ""))
-        } else {
-            say("assembled \(out.bytes) bytes - \(out.where_)")
         }
     }
 
     private func say(_ text: String, wrong: Bool = false) {
         model.note = text
         model.failed = wrong
+    }
+
+    /// A file's name without its folder, as a message or a button gives it.
+    private func fileName(_ path: String) -> String {
+        path.split(separator: "/").last.map(String.init) ?? path
     }
 
     /// Where a source with no `ORG` of its own is assembled.
@@ -343,14 +480,14 @@ struct EditorView: View {
 /// What one assembly came back as.
 struct Build {
     let ok: Bool
-    let bytes: Int
-    let where_: String
     let problems: [Problem]
     let segments: [Segment]
     let truncated: Int
-    let wrote: Int?
-    let started: Int?
-    let refused: String?
+    /// The machine, the origin, the entry and the size, in the one line every editor shows.
+    let summary: String
+    /// What the build did, worded in Rust as every editor words it, and whether it failed.
+    let said: String
+    let failed: Bool
 
     struct Problem {
         let line: Int
@@ -370,11 +507,8 @@ struct Build {
         let r = top["report"] as? [String: Any] ?? [:]
         let problems = r["problems"] as? [[String: Any]] ?? []
         let segments = r["segments"] as? [[String: Any]] ?? []
-        let loaded = top["loaded"] as? [String: Any]
         return Build(
             ok: r["ok"] as? Bool ?? false,
-            bytes: r["bytes"] as? Int ?? 0,
-            where_: segments.first?["note"] as? String ?? "nothing to load",
             problems: problems.map {
                 Problem(
                     line: $0["line"] as? Int ?? 1,
@@ -390,9 +524,9 @@ struct Build {
                 Segment(note: $0["note"] as? String ?? "", lands: $0["lands"] as? Bool ?? false)
             },
             truncated: r["truncated"] as? Int ?? 0,
-            wrote: loaded?["wrote"] as? Int,
-            started: loaded?["started"] as? Int,
-            refused: top["refused"] as? String
+            summary: top["summary"] as? String ?? "",
+            said: top["said"] as? String ?? "",
+            failed: top["failed"] as? Bool ?? false
         )
     }
 }

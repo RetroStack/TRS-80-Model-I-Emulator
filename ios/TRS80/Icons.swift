@@ -18,7 +18,7 @@ import SwiftUI
 enum Icon: CaseIterable {
     case power, reset, pause, play, media, saveState, loadState, writeDisks
     case camera, gear, chip, keyboard, floppy, printer, serial, clock, speaker
-    case step, over, atPC, eject, record, gamepad, listing
+    case step, over, atPC, eject, record, gamepad, listing, chevronDown, chevronUp
 }
 
 /// An icon as a SwiftUI view.
@@ -273,5 +273,12 @@ func draw(_ icon: Icon, in rect: CGRect, context: inout GraphicsContext) {
     case .eject:
         polygon([(0.50, 0.18), (0.82, 0.56), (0.18, 0.56)])
         box(0.18, 0.68, 0.64, 0.12, filled: true)
+
+    // A V, pointing the way the editor's panel will go: down to fold it away, up to bring it back.
+    // The desktop's drawing, so the two read as one control.
+    case .chevronDown, .chevronUp:
+        let (rim, point): (CGFloat, CGFloat) = icon == .chevronDown ? (0.36, 0.66) : (0.64, 0.34)
+        line(0.20, rim, 0.50, point)
+        line(0.50, point, 0.80, rim)
     }
 }

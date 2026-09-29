@@ -59,6 +59,8 @@ struct CodeTextView: UIViewRepresentable {
     var onGutterTap: (Int) -> Void = { _ in }
     /// The buffer changed by typing — not when `text` was replaced from outside.
     var onEdited: () -> Void = {}
+    /// Typing began, with `true`, or ended, with `false`.
+    var onEditing: (Bool) -> Void = { _ in }
 
     /// Where to put the caret, as the assembler describes it.
     struct Jump: Equatable {
@@ -122,6 +124,10 @@ struct CodeTextView: UIViewRepresentable {
             parent.onEdited()
             (textView.superview as? Gutter)?.setNeedsLayout()
         }
+
+        func textViewDidBeginEditing(_ textView: UITextView) { parent.onEditing(true) }
+
+        func textViewDidEndEditing(_ textView: UITextView) { parent.onEditing(false) }
 
         /// Take the colours. Answers whether they changed, so the caller can decide whether
         /// everything on screen has to be attributed again.
@@ -195,6 +201,9 @@ struct CodeTextView: UIViewRepresentable {
             view.smartDashesType = .no
             view.smartInsertDeleteType = .no
             view.isFindInteractionEnabled = true
+            // A drag down into the keyboard puts it away. A phone's keyboard has no key for that,
+            // and while it is up the editor shows the source alone.
+            view.keyboardDismissMode = .interactive
             view.backgroundColor = .clear
             view.textContainerInset = UIEdgeInsets(top: 6, left: 4, bottom: 6, right: 6)
             // No wrapping: assembly is written in columns, and a wrapped line would put the

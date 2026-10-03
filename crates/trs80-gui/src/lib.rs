@@ -1459,8 +1459,16 @@ impl App {
         self.drawn = None;
 
         match outcome {
-            Ok(0) => self.say("machine restarted"),
-            Ok(n) => self.say(format!("machine restarted, {n} back in place")),
+            Ok(back) => {
+                // What was pending is what is running now, so Setup has nothing left to list
+                // as a change. Without this, every restart left its edits on show, and
+                // pressing Apply again restarted the machine a second time for nothing.
+                self.model.applied();
+                match back {
+                    0 => self.say("machine restarted"),
+                    n => self.say(format!("machine restarted, {n} back in place")),
+                }
+            }
             Err(e) => self.fail(e),
         }
     }

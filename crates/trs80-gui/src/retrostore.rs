@@ -8,13 +8,18 @@
 //! The window repaints every 16 ms anyway, and a finished request asks for one at once.
 //!
 //! Nothing is fetched until the tab is first shown.
+//!
+//! A title the machine cannot run has its button greyed. Hovering it says why, and holds a
+//! button that switches the machine to one that can, through the same pending edits and
+//! restart the Setup window uses, so a switch is a change a person could have made there.
 
 use crate::library::human;
-use crate::{App, WARN};
+use crate::settings::model::Edit;
+use crate::{App, Request, WARN};
 use std::collections::HashMap;
 use std::sync::{mpsc, Arc, OnceLock};
 use trs80_host::fetch::{downloader, Downloader, Progress};
-use trs80_retrostore::{Action, Fetch, Loading, Status, Store, Title, Verdict};
+use trs80_retrostore::{Action, Fetch, Loading, Status, Store, Switch, Title, Verdict};
 
 /// How a request travels: given one, its bytes, or why there are none.
 pub(crate) type Transport = Arc<dyn Fn(&Fetch) -> Result<Vec<u8>, String> + Send + Sync>;
@@ -119,6 +124,13 @@ fn decode(png: &[u8]) -> Option<egui::ColorImage> {
 /// The side of the square a picture is fitted into.
 const PICTURE: f32 = 80.0;
 
+/// What a row's buttons asked for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Press {
+    Load(Action),
+    Switch(Switch),
+}
+
 impl App {
     /// The tab: the catalogue's state, then a row per title.
     pub(crate) fn store_tab(&mut self, ui: &mut egui::Ui) {
@@ -155,6 +167,7 @@ impl App {
         ui.separator();
 
         let cfg = self.session.view().config.clone();
+        let waiting = !self.model.changes().is_empty();
         let mut pressed = None;
         egui::ScrollArea::vertical()
             .max_height(420.0)
@@ -163,14 +176,47 @@ impl App {
                     let loading = self.store.store.loading(&title.id, &cfg);
                     let size = self.store.store.size(&title.id);
                     let picture = self.store.picture(ui.ctx(), &title.id);
-                    if let Some(action) = row(ui, title, picture.as_ref(), size, &loading) {
-                        pressed = Some((title.id.clone(), action));
+                    let row = row(ui, title, picture.as_ref(), size, &loading, waiting);
+                    if let Some(press) = row {
+                        pressed = Some((title.id.clone(), press));
                     }
                     ui.separator();
                 }
             });
-        if let Some((id, action)) = pressed {
-            self.store_load(&id, action);
+        match pressed {
+            Some((id, Press::Load(action))) => self.store_load(&id, action),
+            Some((_, Press::Switch(switch))) => self.store_switch(switch),
+            None => {}
+        }
+    }
+
+    /// Change the machine to one a title can load on, as Setup would.
+    ///
+    /// The change is made as the pending edits a person would make on the Machine tab, then
+    /// applied by the same restart. When that restart would lose something (a disk not written
+    /// back, a recording), Setup opens with the edits pending and asks, as it always does.
+    pub(crate) fn store_switch(&mut self, switch: Switch) {
+        // Edits already waiting would be applied along with the switch, unasked.
+        if !self.model.changes().is_empty() {
+            return self.fail("Setup has changes waiting: apply or revert them, then switch");
+        }
+        let now = self.session.view().config.clone();
+        if let Some(ram) = switch.ram.filter(|r| r.top() > now.ram.top()) {
+            self.model.set(Edit::Ram(ram));
+        }
+        if switch.drive0 {
+            self.model.set(Edit::DrivePresent(0, true));
+        }
+        if switch.lowercase {
+            self.model.set(Edit::Lowercase(true));
+        }
+        if self.restart_plan().needs_confirmation() {
+            self.tab = crate::settings::setup::Tab::Machine;
+            self.show_setup = true;
+            self.confirm_restart = true;
+            self.say("the switch is waiting in Setup, which asks before this restart");
+        } else {
+            self.request = Some(Request::Restart { flush: false });
         }
     }
 
@@ -201,24 +247,29 @@ impl App {
         match action {
             Action::Run => self.accept_file(path, true),
             Action::Boot => {
+                // Named as saved: a copy the machine has written to keeps the title's name,
+                // and this one went in beside it.
+                let saved = path.file_name().map(|n| n.to_string_lossy().into_owned());
                 if self.insert_disk(0, path) {
                     // The RESET button, which boots whatever is in drive 0.
                     self.session.reset(false);
-                    self.say(format!("drive 0: {name}, booting"));
+                    self.say(format!("drive 0: {}, booting", saved.unwrap_or(name)));
                 }
             }
         }
     }
 }
 
-/// One title's row. Returns what to do when its button was pressed.
+/// One title's row. Returns what its buttons asked for. `waiting` says Setup has edits not yet
+/// applied, which a switch would apply too.
 fn row(
     ui: &mut egui::Ui,
     title: &Title,
     picture: Option<&egui::TextureHandle>,
     size: Option<u32>,
     loading: &Loading,
-) -> Option<Action> {
+    waiting: bool,
+) -> Option<Press> {
     let mut pressed = None;
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(egui::vec2(PICTURE, PICTURE), egui::Sense::hover());
@@ -256,14 +307,14 @@ fn row(
             job.wrap.max_rows = 2;
             ui.add(egui::Label::new(job))
                 .on_hover_text(&title.description);
-            pressed = button(ui, loading);
+            pressed = button(ui, loading, waiting);
         });
     });
     pressed
 }
 
-/// The button under a title, and what pressing it asks for.
-fn button(ui: &mut egui::Ui, loading: &Loading) -> Option<Action> {
+/// The button under a title, and what pressing it, or the switch in its hover, asks for.
+fn button(ui: &mut egui::Ui, loading: &Loading, waiting: bool) -> Option<Press> {
     let greyed = |ui: &mut egui::Ui, why: &str| {
         ui.add_enabled(false, egui::Button::new("Load"))
             .on_disabled_hover_text(why);
@@ -274,7 +325,21 @@ fn button(ui: &mut egui::Ui, loading: &Loading) -> Option<Action> {
         }
         Loading::Failed(why) => greyed(ui, why),
         Loading::Judged(Verdict::Never(why)) => greyed(ui, why),
-        Loading::Judged(Verdict::Blocked { why, .. }) => greyed(ui, why),
+        Loading::Judged(Verdict::Blocked { why, switch }) => {
+            let mut switched = false;
+            ui.add_enabled(false, egui::Button::new("Load"))
+                .on_disabled_hover_ui(|ui| {
+                    ui.label(why);
+                    if waiting {
+                        ui.weak("Setup has changes waiting: apply or revert them, then switch");
+                    } else if ui.button(switch.label()).clicked() {
+                        switched = true;
+                    }
+                });
+            if switched {
+                return Some(Press::Switch(*switch));
+            }
+        }
         Loading::Judged(Verdict::Ready(action)) => {
             let (text, hint) = match action {
                 Action::Run => (
@@ -288,7 +353,7 @@ fn button(ui: &mut egui::Ui, loading: &Loading) -> Option<Action> {
                 ),
             };
             if ui.button(text).on_hover_text(hint).clicked() {
-                return Some(*action);
+                return Some(Press::Load(*action));
             }
         }
     }
@@ -298,7 +363,7 @@ fn button(ui: &mut egui::Ui, loading: &Loading) -> Option<Action> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT, Queryable};
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, Ordering};
     use trs80_core::{MachineConfig, Roms};
@@ -470,6 +535,129 @@ mod tests {
             "{in_drive:?}"
         );
         assert_eq!(said(&app), "drive 0: Game d.dsk, booting");
+
+        // A copy the machine has changed is not booted over: the store's goes in beside it,
+        // and the message names the one in the drive.
+        app.session
+            .with(|c| c.disk.eject(&mut c.machine, 0))
+            .unwrap();
+        std::fs::write(dir.0.join("Game d.dsk"), b"played").unwrap();
+        app.store_load("d", Action::Boot);
+        assert_eq!(said(&app), "drive 0: Game d (2).dsk, booting");
+        assert_eq!(std::fs::read(dir.0.join("Game d.dsk")).unwrap(), b"played");
+        app.session.shutdown();
+    }
+
+    /// A 4K machine, too small for anything loaded at 5200.
+    fn base_4k() -> MachineConfig {
+        MachineConfig {
+            ram: trs80_core::RamSize::K4,
+            ..MachineConfig::base_16k()
+        }
+    }
+
+    /// The tab, with tooltips that open as soon as the pointer is over a button.
+    fn tab(app: &mut App) -> egui_kittest::Harness<'_> {
+        let harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(600.0, 500.0))
+            .build_ui(|ui| app.store_tab(ui));
+        harness.ctx.style_mut(|s| s.interaction.tooltip_delay = 0.0);
+        harness
+    }
+
+    #[test]
+    fn a_title_the_machine_cannot_run_is_greyed_and_its_hover_switches_the_machine() {
+        let dir = Scratch::new("switch");
+        let mut app = app(base_4k(), store_of(None), &dir);
+        let before = app.session.view().config.clone();
+        {
+            let mut harness = tab(&mut app);
+            harness.run();
+            let load = harness.get_by_label("Load");
+            assert!(load.accesskit_node().is_disabled(), "Load was not greyed");
+            load.hover();
+            harness.run();
+            harness.get_by_label("needs 16K: this machine has 4K");
+            harness.get_by_label("Switch to 16K").click();
+            harness.run();
+        }
+        let switch = Switch {
+            ram: Some(trs80_core::RamSize::K16),
+            ..Switch::default()
+        };
+        assert_eq!(app.model.config(), &switch.apply(&before));
+        assert!(matches!(
+            app.request,
+            Some(Request::Restart { flush: false })
+        ));
+
+        app.take_request();
+        // The view the tab judges by is published by the machine thread, a slice later.
+        let grown = (0..400).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            app.session.view().config.ram == trs80_core::RamSize::K16
+        });
+        assert!(grown, "the machine is still 4K: {}", said(&app));
+        assert!(
+            app.model.changes().is_empty(),
+            "the restart left the switch listed as a change in Setup"
+        );
+        let mut harness = tab(&mut app);
+        harness.run();
+        harness.get_by_label("Load and start");
+        drop(harness);
+        app.session.shutdown();
+    }
+
+    /// A restart that would throw something away is asked about where every restart is: in
+    /// Setup, with the switch waiting there as its edits.
+    #[test]
+    fn a_switch_that_would_lose_a_recording_waits_in_setup() {
+        let dir = Scratch::new("recording");
+        let mut app = app(base_4k(), store_of(None), &dir);
+        app.session.with(|c| {
+            let now = c.machine.cycles();
+            c.tape.arm(0, now);
+        });
+        app.store_switch(Switch {
+            ram: Some(trs80_core::RamSize::K16),
+            ..Switch::default()
+        });
+        assert!(app.request.is_none(), "it restarted without asking");
+        assert!(app.show_setup && app.confirm_restart);
+        assert_eq!(app.tab, crate::settings::setup::Tab::Machine);
+        assert_eq!(app.model.config().ram, trs80_core::RamSize::K16);
+        assert_eq!(app.session.view().config.ram, trs80_core::RamSize::K4);
+        app.session.shutdown();
+    }
+
+    /// Edits already waiting in Setup are not the store's to apply, so the switch waits for
+    /// them to be applied or reverted.
+    #[test]
+    fn the_switch_waits_while_setup_has_changes_of_its_own() {
+        let dir = Scratch::new("pending");
+        let mut app = app(base_4k(), store_of(None), &dir);
+        app.model.set(Edit::Rtc(true));
+        let waiting = app.model.config().clone();
+        {
+            let mut harness = tab(&mut app);
+            harness.run();
+            harness.get_by_label("Load").hover();
+            harness.run();
+            harness.get_by_label("Setup has changes waiting: apply or revert them, then switch");
+            assert!(harness.query_by_label("Switch to 16K").is_none());
+        }
+        app.store_switch(Switch {
+            ram: Some(trs80_core::RamSize::K16),
+            ..Switch::default()
+        });
+        assert!(app.request.is_none());
+        assert_eq!(app.model.config(), &waiting, "the switch was added to them");
+        assert!(
+            said(&app).starts_with("Setup has changes waiting"),
+            "{}",
+            said(&app)
+        );
         app.session.shutdown();
     }
 

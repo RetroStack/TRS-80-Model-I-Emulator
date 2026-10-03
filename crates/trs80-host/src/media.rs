@@ -254,6 +254,12 @@ impl MediaLibrary {
         self.dirs.is_empty()
     }
 
+    /// Where a file added to the library goes: the first directory searched, which is the one
+    /// named most recently. `None` when there is nowhere to search.
+    pub fn destination(&self) -> Option<&Path> {
+        self.dirs.first().map(PathBuf::as_path)
+    }
+
     /// Everything loadable on the search path.
     pub fn scan(&self) -> Scan {
         self.scan_with(Crawl::default())
@@ -366,6 +372,56 @@ impl MediaLibrary {
     }
 }
 
+/// Put `bytes` into `dir` as `name`, without ever replacing a different file.
+///
+/// A file of that name that already holds these bytes is used as it is, so adding the same
+/// thing twice adds it once. Otherwise the name gets ` (2)`, ` (3)` and so on until one is free,
+/// so a disk the machine has written to is never overwritten by a fresh copy. The bytes go to
+/// a hidden file first and are renamed into place once they are all there, so an interrupted
+/// write leaves no half-written file for the library to list.
+///
+/// `name` is a file name, not a path: one with a separator in it, or a leading dot, is refused.
+pub fn place(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    use std::io::{Error, ErrorKind};
+    if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\']) {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            format!("{name:?} is not a file name"),
+        ));
+    }
+    std::fs::create_dir_all(dir)?;
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((stem, ext)) => (stem, Some(ext)),
+        None => (name, None),
+    };
+    for n in 1..100 {
+        let candidate = match (n, ext) {
+            (1, _) => name.to_string(),
+            (n, Some(ext)) => format!("{stem} ({n}).{ext}"),
+            (n, None) => format!("{stem} ({n})"),
+        };
+        let path = dir.join(&candidate);
+        match std::fs::read(&path) {
+            Ok(there) if there == bytes => return Ok(path),
+            Ok(_) => continue,
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                let part = dir.join(format!(".{candidate}.part-{}", std::process::id()));
+                let written =
+                    std::fs::write(&part, bytes).and_then(|()| std::fs::rename(&part, &path));
+                if written.is_err() {
+                    let _ = std::fs::remove_file(&part);
+                }
+                return written.map(|()| path);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(Error::new(
+        ErrorKind::AlreadyExists,
+        format!("{name}: 99 different files by that name are already there"),
+    ))
+}
+
 /// The directories `$TRS80_MEDIA_DIR` names, in order.
 fn named_dirs() -> Vec<PathBuf> {
     match std::env::var_os(MEDIA_DIR_VAR) {
@@ -406,6 +462,49 @@ fn rank(media: &Media) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_is_added_to_the_first_folder_searched() {
+        let lib = MediaLibrary::from_dirs(vec![PathBuf::from("b")]).with_dir("a");
+        assert_eq!(lib.destination(), Some(Path::new("a")));
+        assert_eq!(MediaLibrary::from_dirs(Vec::new()).destination(), None);
+    }
+
+    #[test]
+    fn placing_a_file_never_replaces_a_different_one() {
+        let dir = scratch("place").join("new");
+        let first = place(&dir, "Game.cmd", b"one").unwrap();
+        assert_eq!(first, dir.join("Game.cmd"));
+        // The same bytes again: the same file, nothing new written.
+        assert_eq!(place(&dir, "Game.cmd", b"one").unwrap(), first);
+        // Different bytes: a new name, and the first is untouched.
+        let second = place(&dir, "Game.cmd", b"two").unwrap();
+        assert_eq!(second, dir.join("Game (2).cmd"));
+        assert_eq!(std::fs::read(&first).unwrap(), b"one");
+        // And that copy is found again too, rather than a third.
+        assert_eq!(place(&dir, "Game.cmd", b"two").unwrap(), second);
+        assert_eq!(
+            place(&dir, "Game.cmd", b"three").unwrap(),
+            dir.join("Game (3).cmd")
+        );
+        assert_eq!(place(&dir, "README", b"x").unwrap(), dir.join("README"));
+        assert_eq!(place(&dir, "README", b"y").unwrap(), dir.join("README (2)"));
+        // Nothing half-written is left behind.
+        let left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with('.'))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[test]
+    fn only_a_file_name_is_placed() {
+        let dir = scratch("place-names");
+        for name in ["", ".hidden", "../up.cmd", "a/b.cmd", "a\\b.cmd"] {
+            assert!(place(&dir, name, b"x").is_err(), "{name:?}");
+        }
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let mut p = std::env::temp_dir();

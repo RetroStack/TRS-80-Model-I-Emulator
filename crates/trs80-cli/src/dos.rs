@@ -188,11 +188,10 @@ fn add(lib: &DosLibrary, a: AddArgs) -> Result<()> {
 
 /// Download one system's image.
 ///
-/// The transfer shells out to whatever the machine already has. This project hand-wrote
-/// its HTTP *server* rather than take a dependency, and `--no-default-features` exists so
-/// a headless build links nothing outside libc; adding a TLS stack to fetch one 90 KB
-/// file would undo both. `scripts/install-binary.sh` already probes curl then wget for
-/// exactly this reason, and this follows it.
+/// The transfer shells out to whatever the machine already has, through
+/// `trs80_host::fetch`. This project hand-wrote its HTTP *server* rather than take a
+/// dependency, and `--no-default-features` exists so a headless build links nothing outside
+/// libc; adding a TLS stack to fetch one 90 KB file would undo both.
 ///
 /// With no downloader present it is not a failure so much as a redirection: the URL, the
 /// digest and the `dos add` command are printed, which is the whole job done by hand.
@@ -214,7 +213,7 @@ fn fetch(lib: &DosLibrary, a: FetchArgs) -> Result<()> {
         );
     }
 
-    let Some(tool) = downloader() else {
+    let Some(tool) = trs80_host::fetch::downloader() else {
         println!("No downloader found. To do this by hand:");
         println!("  1. Download {}", spec.url);
         if let Some(m) = spec.member {
@@ -234,7 +233,7 @@ fn fetch(lib: &DosLibrary, a: FetchArgs) -> Result<()> {
     };
 
     eprintln!("Fetching {} from {}", dos.title(), spec.url);
-    let downloaded = tool.get(spec.url)?;
+    let downloaded = tool.get(spec.url, trs80_host::fetch::Progress::Bar)?;
 
     // The archive's own comment is where one of these carries its licence notice, and
     // that notice asks to travel with the software. Printing it is reporting what the
@@ -284,67 +283,4 @@ fn fetch(lib: &DosLibrary, a: FetchArgs) -> Result<()> {
     println!("{} is now {}", dos.title(), target.display());
     println!("Run: trs80 run --dos {}", dos.name());
     Ok(())
-}
-
-/// A downloader this machine already has.
-enum Downloader {
-    Curl,
-    Wget,
-    PowerShell,
-}
-
-fn downloader() -> Option<Downloader> {
-    let has = |cmd: &str, probe: &[&str]| {
-        std::process::Command::new(cmd)
-            .args(probe)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-    };
-    if has("curl", &["--version"]) {
-        Some(Downloader::Curl)
-    } else if has("wget", &["--version"]) {
-        Some(Downloader::Wget)
-    } else if cfg!(windows) && has("powershell", &["-Command", "$PSVersionTable"]) {
-        Some(Downloader::PowerShell)
-    } else {
-        None
-    }
-}
-
-impl Downloader {
-    fn get(&self, url: &str) -> Result<Vec<u8>> {
-        // To a temporary file rather than stdout: PowerShell has no clean binary stdout,
-        // and a partial download is easier to spot as a short file than as a short pipe.
-        let mut tmp = std::env::temp_dir();
-        tmp.push(format!("trs80-fetch-{}.bin", std::process::id()));
-        let out = tmp.to_string_lossy().into_owned();
-
-        let status = match self {
-            Downloader::Curl => std::process::Command::new("curl")
-                .args(["-fSL", "--progress-bar", url, "-o", &out])
-                .status(),
-            Downloader::Wget => std::process::Command::new("wget")
-                .args(["-q", "--show-progress", "-O", &out, url])
-                .status(),
-            Downloader::PowerShell => std::process::Command::new("powershell")
-                .args([
-                    "-NoProfile",
-                    "-Command",
-                    &format!("Invoke-WebRequest -Uri '{url}' -OutFile '{out}'"),
-                ])
-                .status(),
-        }
-        .with_context(|| format!("running the downloader for {url}"))?;
-
-        if !status.success() {
-            let _ = std::fs::remove_file(&tmp);
-            bail!("could not download {url}");
-        }
-        let bytes = std::fs::read(&tmp).with_context(|| format!("reading {out}"))?;
-        let _ = std::fs::remove_file(&tmp);
-        Ok(bytes)
-    }
 }

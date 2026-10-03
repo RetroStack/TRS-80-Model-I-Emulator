@@ -100,6 +100,39 @@ impl Dos {
         }
     }
 
+    /// How big the image this catalogue was written against is, in bytes.
+    ///
+    /// Taken off the file, as [`Dos::sha256`] was. Checked before the digest because it is
+    /// free and rules out nearly everything.
+    pub const fn size(self) -> usize {
+        match self {
+            Dos::Ldos | Dos::Trsdos23 => 89_600,
+            Dos::Newdos80 => 204_800,
+        }
+    }
+
+    /// The SHA-256 of the image this catalogue was written against, as lowercase hex.
+    ///
+    /// What makes an image *this* system rather than something called by its name: a disk
+    /// that turns up with a different name, or none, is still recognised by
+    /// [`Dos::recognise`], and one that has changed since is not.
+    pub const fn sha256(self) -> &'static str {
+        match self {
+            Dos::Ldos => "1a5ba5407140f1289ff873117ecfcf4ca6266e2ae2668662e6fb92d048b4b788",
+            Dos::Trsdos23 => "e6253cb3a9bb47f59493817de1719907e8b91b03de6c9f468e6e4d8174c06f3f",
+            Dos::Newdos80 => "8635baef3ad113ff67282bd1f692bde3c033d9e4510eac8579274e44ae53560f",
+        }
+    }
+
+    /// Which of these systems an image is, going by its bytes rather than its name.
+    pub fn recognise(image: &[u8]) -> Option<Dos> {
+        let mut digest = None;
+        Dos::ALL.into_iter().find(|dos| {
+            image.len() == dos.size()
+                && *digest.get_or_insert_with(|| crate::sha256::hex(image)) == dos.sha256()
+        })
+    }
+
     /// Where the image is archived. A fact about a URL, not a claim about a licence.
     pub const fn source(self) -> &'static str {
         match self {
@@ -155,6 +188,22 @@ mod tests {
             assert!(!dos.describe().is_empty());
             assert!(dos.filename().ends_with(".dsk"), "{}", dos.name());
             assert!(dos.source().starts_with("https://"), "{}", dos.name());
+        }
+    }
+
+    /// An image is known by its bytes: the right size is not enough, and the digest is
+    /// worked out once however many systems share that size.
+    #[test]
+    fn an_image_is_known_by_its_bytes_not_its_size() {
+        assert_eq!(Dos::recognise(&[]), None);
+        // LDOS's size, and TRSDOS 2.3's, but neither's bytes.
+        assert_eq!(Dos::recognise(&alloc::vec![0xE5; 89_600]), None);
+        for dos in Dos::ALL {
+            assert_eq!(dos.sha256().len(), 64, "{}", dos.name());
+            assert!(dos
+                .sha256()
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
         }
     }
 

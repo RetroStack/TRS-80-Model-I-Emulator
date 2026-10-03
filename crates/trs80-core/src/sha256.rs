@@ -1,10 +1,12 @@
-//! SHA-256, for checking that a downloaded file is the one the catalogue names.
+//! SHA-256, for telling whether an image is one the [`Dos`](crate::Dos) catalogue names.
 //!
 //! Hand-written for the same reason this project hand-wrote its HTTP server and its
 //! CRC-16: it is eighty lines against a dependency tree, and the standard test vectors
-//! make it checkable. It is used for *integrity*, not for security — the transfer is
-//! HTTPS and the question here is whether the archive still holds what it held when the
-//! catalogue was written, which third-party archives do not promise.
+//! make it checkable. It is used for *integrity*, not for security: the question is whether
+//! a file holds what the catalogue was written against, whether that file came from an
+//! archive that may have changed since or turned up some other way.
+
+use alloc::{format, string::String};
 
 const K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -80,6 +82,7 @@ pub fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec;
 
     /// The vectors everyone checks a SHA-256 against.
     #[test]

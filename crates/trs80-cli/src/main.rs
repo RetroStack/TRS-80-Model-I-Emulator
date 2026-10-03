@@ -22,7 +22,6 @@ mod container;
 mod disk;
 mod dos;
 mod media;
-mod sha256;
 mod tape;
 mod zip;
 

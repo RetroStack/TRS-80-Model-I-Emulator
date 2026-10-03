@@ -40,21 +40,17 @@ pub struct FetchArgs {
     pub force: bool,
 }
 
-/// Where one system's image actually comes from, and what it should look like when it
-/// arrives.
+/// Where one system's image actually comes from.
 ///
 /// Kept here rather than in the catalogue because it is download detail, and
-/// `trs80-core` has no business holding a URL it cannot fetch. Written from an observed
-/// download rather than from the archive's own claims: every length and digest below was
-/// taken off the file.
+/// `trs80-core` has no business holding a URL it cannot fetch. What the image should
+/// look like when it arrives, its size and digest, *is* in the catalogue
+/// ([`Dos::size`], [`Dos::sha256`]), because that is what the system is, however it
+/// came.
 struct Fetchable {
     url: &'static str,
     /// The member to pull out, when the download is an archive.
     member: Option<&'static str>,
-    /// What the extracted image should weigh. Checked first, because it is free and
-    /// catches a truncated transfer before a digest has to run.
-    len: usize,
-    sha256: &'static str,
 }
 
 fn fetchable(dos: Dos) -> Fetchable {
@@ -62,20 +58,14 @@ fn fetchable(dos: Dos) -> Fetchable {
         Dos::Ldos => Fetchable {
             url: "https://www.tim-mann.org/trs80/ld1-531.zip",
             member: Some("ld1-531.dsk"),
-            len: 89_600,
-            sha256: "1a5ba5407140f1289ff873117ecfcf4ca6266e2ae2668662e6fb92d048b4b788",
         },
         Dos::Trsdos23 => Fetchable {
             url: "https://www.classic-computers.org.nz/system-80/disks/XENOS_trsdos-drive0.DSK",
             member: None,
-            len: 89_600,
-            sha256: "e6253cb3a9bb47f59493817de1719907e8b91b03de6c9f468e6e4d8174c06f3f",
         },
         Dos::Newdos80 => Fetchable {
             url: "https://www.classic-computers.org.nz/system-80/disks/NEWDOS_80sssd_jv1.DSK",
             member: None,
-            len: 204_800,
-            sha256: "8635baef3ad113ff67282bd1f692bde3c033d9e4510eac8579274e44ae53560f",
         },
     }
 }
@@ -237,7 +227,8 @@ fn fetch(lib: &DosLibrary, a: FetchArgs) -> Result<()> {
         );
         println!(
             "\nThe image should be {} bytes, sha256 {}",
-            spec.len, spec.sha256
+            dos.size(),
+            dos.sha256()
         );
         bail!("no curl, wget or PowerShell on PATH");
     };
@@ -264,22 +255,22 @@ fn fetch(lib: &DosLibrary, a: FetchArgs) -> Result<()> {
 
     // Length first: free, and it catches the common failure — a transfer that stopped
     // early, or an archive page served in place of the file.
-    if image.len() != spec.len {
+    if image.len() != dos.size() {
         bail!(
             "{} is {} bytes and should be {}; the download did not finish, or what is at \
              that URL has changed",
             dos.filename(),
             image.len(),
-            spec.len
+            dos.size()
         );
     }
-    let got = crate::sha256::hex(&image);
-    if got != spec.sha256 {
+    let got = trs80_core::sha256::hex(&image);
+    if got != dos.sha256() {
         bail!(
             "{} does not match the catalogue.\n  expected {}\n  got      {}\nWhat is at \
              {} is not what this build was written against.",
             dos.filename(),
-            spec.sha256,
+            dos.sha256(),
             got,
             spec.url
         );

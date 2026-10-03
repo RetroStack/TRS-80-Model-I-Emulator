@@ -43,6 +43,7 @@ pub mod machine;
 pub mod regs;
 pub mod roms;
 pub mod serial;
+pub mod sha256;
 pub mod video;
 
 pub use bus::{region, Activity, MachineEvent, Region};

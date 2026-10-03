@@ -48,6 +48,7 @@ from one booted machine — is `cargo run --release -p trs80-core --example boot
 | `Cassette` / `Deck` / `TapeImage` | two decks, the two-bit DAC out and the one flip-flop in |
 | `Fdc` / `Drive` / `DriveSpec` | the FD1771 at `37EC`, four drives with real rotation, and a copy-on-write track overlay so a checkpoint can undo what was written |
 | `Serial` | the RS-232 card's HD6402 and COM8116 on `E8`-`EB` |
+| `Dos` / `sha256` | the disk operating systems known by name: what each wants fitted, where it is archived, and the size and digest of its image, so `Dos::recognise` knows one by its bytes |
 | `Breakpoints` / `Watchpoints` / `Trace` | the debugger's half of the machine |
 | `MachineEvent` | what the machine did that a host may care about: printer bytes, motor and unit changes, drive selects, width and character-generator switches, and writes to ports nothing answers |
 

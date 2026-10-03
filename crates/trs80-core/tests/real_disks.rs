@@ -103,6 +103,29 @@ fn boot(name: &str, doubler: Doubler, image: trs80_disk::DiskImage) -> Machine {
     m
 }
 
+/// Every image named as the catalogue names a system is recognised as that system by its
+/// bytes, which is what lets a disk from anywhere else be fitted for the system it holds.
+#[test]
+fn catalogued_systems_are_recognised_by_their_bytes() {
+    let Some(dir) = std::env::var_os("TRS80_TEST_DISKS") else {
+        eprintln!("TRS80_TEST_DISKS not set; skipping");
+        return;
+    };
+    for dos in trs80_core::Dos::ALL {
+        let path = std::path::Path::new(&dir).join(dos.filename());
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        assert_eq!(
+            trs80_core::Dos::recognise(&bytes),
+            Some(dos),
+            "{}",
+            path.display()
+        );
+        println!("{}: recognised", path.display());
+    }
+}
+
 #[test]
 fn real_system_disks_boot() {
     each_image(|name, doubler, image| {

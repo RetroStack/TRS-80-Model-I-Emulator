@@ -3392,6 +3392,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "trs80-retrostore"
+version = "0.1.0"
+
+[[package]]
 name = "trs80-tape"
 version = "0.1.0"
 

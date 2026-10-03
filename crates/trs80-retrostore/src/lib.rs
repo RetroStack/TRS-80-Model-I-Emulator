@@ -1,0 +1,20 @@
+//! The RetroStore: an online catalogue of TRS-80 software, and what it takes to load a title
+//! from it.
+//!
+//! The store (<https://retrostore.org>) keeps games and applications for several TRS-80
+//! models, with screenshots and the files each comes as: disk images, `/CMD` programs, tapes
+//! and BASIC. Its API answers anyone, with no key; each call is a POST of a protobuf message,
+//! and each reply is another.
+//!
+//! This crate is the store's whole behaviour as this emulator uses it, and nothing that moves
+//! bytes. A front end asks it what to fetch, fetches that however it can, and hands the reply
+//! back, so every front end lists the same titles and decides the same things about them.
+//!
+//! - [`Request`] is a call to make, and [`catalogue`], [`refs`] and [`files`] read the replies.
+//! - Only Model I titles are listed, since that is the machine this emulates.
+//! - [`Title::thumbnail`] is a small picture of a title, from a URL checked before it is used.
+
+mod api;
+mod wire;
+
+pub use api::{catalogue, files, refs, File, FileRef, Kind, Request, StoreError, Title, API};

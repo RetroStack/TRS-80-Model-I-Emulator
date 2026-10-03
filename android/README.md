@@ -21,6 +21,7 @@ and a Compose app.
 | Assembler | Write Z80 assembly — coloured by the assembler's own lexer, so the editor cannot disagree with the compiler — compile it, and see where each segment would land in the machine before loading it |
 | Storage | Tapes (`.cas`, `.cpt`, `.wav`) and disks (`.dsk`, `.jv1`, `.jv3`, `.dmk`), written back |
 | Programs | `.cmd` unpacked, `.bas` tokenised and `.asm` assembled straight into memory |
+| RetroStore | The store's Model I titles with their pictures, on a tab of the media sheet. One loads with a tap, or says why this machine cannot run it and offers to switch the machine |
 | Sound | The cassette-port DAC, which is what every Model I game with sound uses |
 | State | Quick save and restore |
 | Debugger | Registers, disassembly and a memory window, live while the machine runs |
@@ -30,9 +31,11 @@ device offers this app, and it goes into drive 0.
 
 ## What it asks of the device
 
-**No permissions at all.** Files arrive through the system document picker, which hands
-over one file rather than access to storage, and everything is kept in the app's own
-sandbox. There is nothing here a permission would enable.
+**One permission: the internet,** for the RetroStore tab, and nothing is fetched until that
+tab is opened. The requests go over Android's own HTTP, since the Rust library links no TLS,
+and carry nothing but what to list and which title to fetch. Files arrive through the system
+document picker, which hands over one file rather than access to storage, and everything is
+kept in the app's own sandbox.
 
 Android 8.0 (API 26) and later, on `arm64-v8a`, `armeabi-v7a`, `x86_64` or `x86`.
 
@@ -239,8 +242,9 @@ consequences.
    `*.jks`, `*.keystore` and `keystore.properties` so that one cannot be committed by
    accident.
 3. The Play Console needs a privacy policy URL even for an app that collects nothing.
-   There is nothing to disclose in the Data Safety form: no network access, no analytics,
-   no identifiers, no permissions.
+   For the Data Safety form: no analytics and no identifiers. The one use of the network is
+   the RetroStore tab, whose requests carry nothing but what to list and which title to
+   fetch.
 
 The emulator ships Radio Shack's Level II ROM, which is what makes it a Model I rather
 than a machine that looks like one. Check the licence terms that apply to you before

@@ -48,11 +48,13 @@ import org.retrostack.trs80.ui.EditorState
 import org.retrostack.trs80.ui.GamePad
 import org.retrostack.trs80.ui.Keyboard
 import org.retrostack.trs80.ui.MediaSheet
+import org.retrostack.trs80.ui.MediaTab
 import org.retrostack.trs80.ui.PadSheet
 import org.retrostack.trs80.ui.Screen
 import org.retrostack.trs80.ui.ShiftLatch
 import org.retrostack.trs80.ui.SettingsSheet
 import org.retrostack.trs80.ui.StatusBar
+import org.retrostack.trs80.ui.StoreState
 import org.retrostack.trs80.ui.Toolbar
 import org.retrostack.trs80.ui.Trs80Theme
 import java.io.File
@@ -219,6 +221,9 @@ private fun Emulator(
     // Tied to this composition, not a `MainScope()` — one of those is never cancelled,
     // so a copy still running when the sheet closes would keep the activity alive.
     val scope = rememberCoroutineScope()
+    // Out here for the editor's reason, and on this scope so a request outlives the sheet.
+    val store = remember(machine) { StoreState(machine, scope) }
+    var mediaTab by remember { mutableStateOf(MediaTab.LIBRARY) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -325,6 +330,7 @@ private fun Emulator(
                 sheet = if (lamp.section == Lamp.Section.STORAGE) {
                     files = library(machine.root)
                     details = machine.details()
+                    mediaTab = MediaTab.LIBRARY
                     Sheet.MEDIA
                 } else {
                     Sheet.SETTINGS
@@ -377,7 +383,12 @@ private fun Emulator(
                     machine = machine,
                     files = files,
                     details = details,
+                    store = store,
+                    tab = mediaTab,
+                    onTab = { mediaTab = it },
                     onPick = { picker.launch(arrayOf("*/*")) },
+                    // A switch changes the machine as Apply does, so it is kept as Apply's is.
+                    onSwitched = { onConfigChanged(machine.configJson()) },
                     onClose = { sheet = null },
                 )
 

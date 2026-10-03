@@ -357,6 +357,42 @@ class Machine private constructor(
         path
     }
 
+    // ---- the RetroStore ----------------------------------------------------------
+
+    /** Starts fetching the store's catalogue, or with [again], asks again for what failed. */
+    fun storeOpen(again: Boolean) = guard { Native.nativeStoreOpen(handle, again) }
+
+    /** The next request the store wants made, or null while there is none. */
+    fun storeNext(): StoreFetch? =
+        if (closed) null else Native.nativeStoreNext(handle)?.let { StoreFetch.of(it) }
+
+    /** Hands an answer back: what came, or why nothing did. */
+    fun storeDone(ticket: Long, answer: Result<ByteArray>) = guard {
+        val why = answer.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
+        Native.nativeStoreDone(handle, ticket, answer.getOrNull(), why)
+    }
+
+    /** What the store's tab shows. */
+    fun storeRows(): StoreRows =
+        StoreRows.of(if (closed) "{}" else Native.nativeStoreRows(handle) ?: "{}")
+
+    /** A title's picture, as PNG bytes, once it has come. */
+    fun storePicture(id: String): ByteArray? =
+        if (closed) null else Native.nativeStorePicture(handle, id)
+
+    /** Loads a title. True when it went in; either way, the message row says what happened. */
+    fun storeLoad(id: String): Boolean = guardValue(false) {
+        Native.nativeStoreLoad(handle, id)?.let { say(it); true } ?: false
+    }
+
+    /**
+     * Rebuilds the machine so a title can load. True when it did, and the caller then saves the
+     * new machine, as it does after Apply.
+     */
+    fun storeSwitch(id: String): Boolean = guardValue(false) {
+        Native.nativeStoreSwitch(handle, id)?.let { say(it); true } ?: false
+    }
+
     // ---- panels ------------------------------------------------------------------
 
     fun details(): JSONObject = JSONObject(text(Native.Text.DETAILS) ?: "{}")

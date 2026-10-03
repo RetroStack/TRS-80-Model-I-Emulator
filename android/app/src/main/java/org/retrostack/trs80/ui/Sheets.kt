@@ -448,7 +448,8 @@ private fun RamRow(current: String, onPick: (String) -> Unit) {
 }
 
 /**
- * The media sheet: what is in the library, and what is in the machine.
+ * The media sheet: what is in the library, and what is in the machine, on one tab, and the
+ * RetroStore's titles on the other ([StoreTab]).
  *
  * Files arrive through the system document picker and are **copied** into the app's own
  * storage rather than opened where they lie. Two reasons, and the second is the one that
@@ -461,7 +462,11 @@ fun MediaSheet(
     machine: Machine,
     files: List<File>,
     details: JSONObject,
+    store: StoreState,
+    tab: MediaTab,
+    onTab: (MediaTab) -> Unit,
     onPick: () -> Unit,
+    onSwitched: () -> Unit,
     onClose: () -> Unit,
 ) {
     val disk = details.optJSONObject("disk")
@@ -479,7 +484,23 @@ fun MediaSheet(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Media", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.weight(1f))
-            Button(onClick = onPick) { Text("Add a file…") }
+            if (tab == MediaTab.LIBRARY) Button(onClick = onPick) { Text("Add a file…") }
+        }
+        MediaTabs(tab, onTab)
+
+        if (tab == MediaTab.STORE) {
+            StoreTab(
+                store,
+                onLoad = { id -> if (machine.storeLoad(id)) onClose() },
+                // Kept open: the title the switch was for is now one tap from loading.
+                onSwitch = { id ->
+                    if (machine.storeSwitch(id)) {
+                        onSwitched()
+                        store.refresh()
+                    }
+                },
+            )
+            return@Column
         }
 
         Heading("Drives")
@@ -539,6 +560,22 @@ fun MediaSheet(
 }
 
 private enum class Action { DISK, TAPE, PROGRAM }
+
+/** Which of the media sheet's two tabs is showing. */
+enum class MediaTab { LIBRARY, STORE }
+
+/** The two tabs, in the editor panel's style: the one showing is in the theme's colour. */
+@Composable
+private fun MediaTabs(tab: MediaTab, onTab: (MediaTab) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for ((t, name) in listOf(MediaTab.LIBRARY to "Library", MediaTab.STORE to "RetroStore")) {
+            TextButton(onClick = { onTab(t) }) {
+                Text(name, color = if (t == tab) colors.primary else colors.onSurfaceVariant)
+            }
+        }
+    }
+}
 
 @Composable
 private fun Slot(title: String, holding: String?, extra: String?, onEject: () -> Unit) {
@@ -608,7 +645,7 @@ private fun LibraryRow(file: File, onLoad: (Action) -> Unit) {
     }
 }
 
-private fun human(bytes: Long): String = when {
+internal fun human(bytes: Long): String = when {
     bytes < 1024 -> "$bytes B"
     bytes < 1024 * 1024 -> "%.0f KB".format(bytes / 1024.0)
     else -> "%.1f MB".format(bytes / (1024.0 * 1024.0))

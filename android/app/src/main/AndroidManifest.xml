@@ -3,14 +3,16 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!--
-        No permissions at all.
+        One permission: the internet, for the RetroStore tab in the media sheet, which
+        lists the store's titles and downloads the one whose button is pressed. Nothing is
+        fetched until that tab is opened, and the requests carry nothing but what to list
+        and which title to fetch. It is granted at install, without asking.
 
-        The emulator reads and writes only inside its own sandbox, and files arrive
-        through the document picker, which hands over a grant for one file rather than
-        access to storage. That is not only a privacy position: a store listing with no
-        permissions is one nobody has to be reassured about, and there is nothing here
-        that a permission would enable.
+        Nothing else. The emulator reads and writes only inside its own sandbox, and files
+        arrive through the document picker, which hands over a grant for one file rather
+        than access to storage.
     -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <!--
         A Model I is a landscape machine: 64 characters by 16 lines is 4 : 1, and on a

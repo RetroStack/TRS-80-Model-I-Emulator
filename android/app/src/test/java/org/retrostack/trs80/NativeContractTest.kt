@@ -134,6 +134,46 @@ class NativeContractTest {
         assertEquals("these have no Rust entry point: $missing", emptyList<String>(), missing)
     }
 
+    /** The part of `emu.rs` that answers for the RetroStore: its requests and its rows. */
+    private val store: String by lazy {
+        val emu = File("../rust/src/emu.rs").readText()
+        val from = emu.indexOf("// ---- the RetroStore")
+        val to = emu.indexOf("/// Everything a panel needs", from)
+        assertTrue("the RetroStore section of emu.rs has moved", from >= 0 && to > from)
+        emu.substring(from, to)
+    }
+
+    /**
+     * Every key the store's JSON is read by is one Rust writes.
+     *
+     * The JSON is read with `opt`, which answers a missing key with a default rather than an
+     * error. So a key renamed on one side only would not throw: a title would quietly show no
+     * button, or every title would read as still coming.
+     */
+    @Test
+    fun `the store's JSON is read by the keys Rust writes`() {
+        val written = Regex(""""(\w+)":""").findAll(store).map { it.groupValues[1] }.toSet()
+        val read = Regex("""\b(?:opt\w+|get\w+|isNull|text)\("(\w+)"""")
+            .findAll(File("src/main/java/org/retrostack/trs80/Store.kt").readText())
+            .map { it.groupValues[1] }
+            .toSet()
+        assertTrue("no keys were found to check", read.size > 10)
+        assertEquals("read but never written: ${read - written}", emptySet<String>(), read - written)
+    }
+
+    /** Every state the tab draws differently is one Rust can report. */
+    @Test
+    fun `the store tab's states are ones Rust reports`() {
+        val tab = File("src/main/java/org/retrostack/trs80/ui/StoreTab.kt").readText()
+        val drawn = Regex("""(?:"(\w+)" ->|== "(\w+)")""")
+            .findAll(tab)
+            .map { m -> m.groupValues.drop(1).first { it.isNotEmpty() } }
+            .toSet()
+        assertTrue("no states were found to check", drawn.size >= 3)
+        val missing = drawn.filterNot { store.contains("\"$it\"") }
+        assertEquals("drawn but never reported: $missing", emptyList<String>(), missing)
+    }
+
     /**
      * The frame buffer's size is agreed on to the byte.
      *

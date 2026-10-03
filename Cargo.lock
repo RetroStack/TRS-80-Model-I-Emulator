@@ -3345,6 +3345,7 @@ dependencies = [
  "trs80-core",
  "trs80-disk",
  "trs80-host",
+ "trs80-icon",
 ]
 
 [[package]]

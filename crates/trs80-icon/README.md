@@ -66,6 +66,7 @@ and `rgb` refusing an image with anything left uncovered.
 ## Where it sits
 
 Depends on `trs80-core` alone, for the character generator and the cell renderer. It links
-nothing, so it builds anywhere the emulator does.
+nothing, so it builds anywhere the emulator does. Used by `trs80-gui`, which paints it for the
+window's icon.
 
 Part of [TRS-80 Model I](../../README.md).

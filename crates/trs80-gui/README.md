@@ -50,6 +50,9 @@ machine's input queue, or the ROM's debounce would swallow it.
 | settings (**F10**) | machine configuration and restart — RAM, Expansion Interface, controller, doubler and drive count — speed, both cassette decks with record, save and eject, the four floppy drives with head track, write protect and write-back, the speaker checkbox, display options, keyboard mode, RESET and power cycle |
 | debugger (**F9**) | step and run, the registers with the nearest ROM symbol, disassembly at an address, and a memory dump — all from `trs80-agent`, so it shows exactly what an agent would be told |
 
+The icon the window, the Dock and the taskbar show is `trs80-icon`'s drawing of the machine,
+on a tile with rounded corners, painted at 512 pixels as the window opens.
+
 ## How it is checked
 
 ```sh
@@ -72,10 +75,10 @@ built on a machine with no audio development headers.
 
 ## Where it sits
 
-Depends on `trs80-core`, `trs80-host`, `trs80-agent`, optionally `trs80-audio`, and
-`eframe`/`egui` pinned to `=0.32.3` — 0.35 removed the docked panel containers and
-reshaped the `App` trait, which the control panel and the status bar are built on. Used
-by `trs80-cli`, behind its own optional `gui` feature.
+Depends on `trs80-core`, `trs80-host`, `trs80-agent`, `trs80-icon`, optionally
+`trs80-audio`, and `eframe`/`egui` pinned to `=0.32.3` — 0.35 removed the docked panel
+containers and reshaped the `App` trait, which the control panel and the status bar are
+built on. Used by `trs80-cli`, behind its own optional `gui` feature.
 
 Not a workspace default member. On Linux a build needs X11/Wayland and GL development
 packages; macOS and Windows need none.

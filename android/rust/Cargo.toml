@@ -44,6 +44,10 @@ serde_json = "1"
 # exports are inert anywhere but a JVM.
 jni = "0.21"
 
+[dev-dependencies]
+# The drawing the launcher icon is written from, for the test that writes and checks it.
+trs80-icon = { path = "../../crates/trs80-icon" }
+
 [target.'cfg(target_os = "android")'.dependencies]
 # Only these two are genuinely Android: the log bridge that puts a Rust panic into
 # logcat, where a crash report can find it.

@@ -149,6 +149,7 @@ android/
     src/syntax.rs    one line of source, classified and coloured for the editor
     src/audio.rs     a lock-free ring to the audio device
     src/jni_bridge.rs   type conversion, and nothing else
+    tests/launcher_icon.rs   the launcher icon, written from the shared drawing
   app/           The Compose app
 ```
 
@@ -185,6 +186,13 @@ the lamps are in the same order. It runs on the JVM, so it runs in a plain `./gr
   two.
 * **The machine's configuration.** It crosses as the core's own serde JSON, so a field
   added to `MachineConfig` appears in the settings sheet with nothing to keep in step.
+* **The launcher icon.** `res/drawable/ic_launcher_foreground.xml` and
+  `ic_launcher_monochrome.xml` are the drawing in `crates/trs80-icon`, the Model I every
+  platform's icon is painted from, written out as vectors by `rust/tests/launcher_icon.rs`.
+  That test fails when either file is anything else, so change the drawing rather than the
+  XML, then rewrite them with `TRS80_WRITE_ICONS=1 cargo test` in `rust/`. The monochrome one
+  is what a launcher tints when themed icons are on: the machine with its screen and keys cut
+  out.
 
 ---
 

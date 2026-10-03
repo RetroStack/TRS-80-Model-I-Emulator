@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The launcher icon in one colour, for a launcher that tints icons to its theme: the
+    monitor with its screen cut out, the text, and the keyboard with its keys cut out.
+
+    Written by rust/tests/launcher_icon.rs from the drawing in crates/trs80-icon. Do not edit
+    it by hand: change the drawing, then run TRS80_WRITE_ICONS=1 cargo test in android/rust.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="1536"
+    android:viewportHeight="1536">
+    <group
+        android:translateX="256"
+        android:translateY="256">
+        <path
+            android:fillColor="#FFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M280,152H744A44,44 0 0 1 788,196V584H236V196A44,44 0 0 1 280,152z M300,188H724A28,28 0 0 1 752,216V520A28,28 0 0 1 724,548H300A28,28 0 0 1 272,520V216A28,28 0 0 1 300,188z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M314,228h28v14h-28z M314,242h7v14h-7z M342,242h7v14h-7z M314,256h7v14h-7z M342,256h7v14h-7z M314,270h28v14h-28z M314,284h7v14h-7z M328,284h7v14h-7z M314,298h7v14h-7z M335,298h7v14h-7z M314,312h7v14h-7z M342,312h7v14h-7z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M356,228h35v14h-35z M356,242h7v14h-7z M356,256h7v14h-7z M356,270h21v14h-21z M356,284h7v14h-7z M356,298h7v14h-7z M356,312h35v14h-35z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M412,228h7v14h-7z M405,242h7v14h-7z M419,242h7v14h-7z M398,256h7v14h-7z M426,256h7v14h-7z M398,270h7v14h-7z M426,270h7v14h-7z M398,284h35v14h-35z M398,298h7v14h-7z M426,298h7v14h-7z M398,312h7v14h-7z M426,312h7v14h-7z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M440,228h28v14h-28z M447,242h7v14h-7z M468,242h7v14h-7z M447,256h7v14h-7z M468,256h7v14h-7z M447,270h7v14h-7z M468,270h7v14h-7z M447,284h7v14h-7z M468,284h7v14h-7z M447,298h7v14h-7z M468,298h7v14h-7z M440,312h28v14h-28z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M482,228h7v14h-7z M510,228h7v14h-7z M482,242h7v14h-7z M510,242h7v14h-7z M489,256h7v14h-7z M503,256h7v14h-7z M496,270h7v14h-7z M496,284h7v14h-7z M496,298h7v14h-7z M496,312h7v14h-7z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M321,396h7v14h-7z M328,410h7v14h-7z M335,424h7v14h-7z M342,438h7v14h-7z M335,452h7v14h-7z M328,466h7v14h-7z M321,480h7v14h-7z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M356,494h35v14h-35z" />
+        <path
+            tools:ignore="VectorPath"
+            android:fillColor="#FFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M200,608H824A28,28 0 0 1 852,636V812A28,28 0 0 1 824,840H200A28,28 0 0 1 172,812V636A28,28 0 0 1 200,608z M217,631h34v26h-34z M257,631h34v26h-34z M297,631h34v26h-34z M337,631h34v26h-34z M377,631h34v26h-34z M417,631h34v26h-34z M457,631h34v26h-34z M497,631h34v26h-34z M537,631h34v26h-34z M577,631h34v26h-34z M617,631h34v26h-34z M657,631h34v26h-34z M697,631h54v26h-54z M237,666h34v26h-34z M277,666h34v26h-34z M317,666h34v26h-34z M357,666h34v26h-34z M397,666h34v26h-34z M437,666h34v26h-34z M477,666h34v26h-34z M517,666h34v26h-34z M557,666h34v26h-34z M597,666h34v26h-34z M637,666h34v26h-34z M677,666h34v26h-34z M717,666h54v26h-54z M247,701h34v26h-34z M287,701h34v26h-34z M327,701h34v26h-34z M367,701h34v26h-34z M407,701h34v26h-34z M447,701h34v26h-34z M487,701h34v26h-34z M527,701h34v26h-34z M567,701h34v26h-34z M607,701h34v26h-34z M647,701h74v26h-74z M727,701h34v26h-34z M767,701h34v26h-34z M217,736h54v26h-54z M277,736h34v26h-34z M317,736h34v26h-34z M357,736h34v26h-34z M397,736h34v26h-34z M437,736h34v26h-34z M477,736h34v26h-34z M517,736h34v26h-34z M557,736h34v26h-34z M597,736h34v26h-34z M637,736h34v26h-34z M677,736h54v26h-54z M737,736h34v26h-34z M297,771h394v26h-394z" />
+    </group>
+</vector>

@@ -35,6 +35,9 @@ trs80-asm = { path = "../../crates/trs80-asm" }
 # already live there — this way a program loaded on a phone arrives exactly as it does
 # from the command line, and there is one implementation of each format rather than two.
 trs80-agent = { path = "../../crates/trs80-agent" }
+# The RetroStore: what to fetch from it, and what loading a title takes. The app moves the
+# bytes over its own HTTP, so nothing here links TLS.
+trs80-retrostore = { path = "../../crates/trs80-retrostore" }
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 serde_json = "1"
 

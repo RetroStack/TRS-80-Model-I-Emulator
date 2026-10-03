@@ -127,6 +127,12 @@ pub struct Emu {
     /// release a button the other thumb is holding.
     stick_held: u64,
     buttons_held: u64,
+    /// The RetroStore, as far as it has been fetched.
+    ///
+    /// Held here so that what to fetch next, what each title needs and whether this machine
+    /// has it are all decided in Rust, the same way the desktop window decides them. The app
+    /// only carries the requests.
+    store: trs80_retrostore::Store,
 }
 
 impl Emu {
@@ -157,6 +163,7 @@ impl Emu {
             pad: pad::Pad::default(),
             stick_held: 0,
             buttons_held: 0,
+            store: trs80_retrostore::Store::new(),
         })
     }
 
@@ -175,6 +182,10 @@ impl Emu {
         if self.status().paused {
             next.pause();
         }
+        // What the store has fetched is about its titles, not this machine, and a switch made
+        // for one of them is exactly this call: starting the store over would throw away the
+        // catalogue being looked at.
+        next.store = std::mem::take(&mut self.store);
         // Swap rather than assign field by field: the old session's thread is shut down
         // by `Drop`, and doing it in the wrong order would leave two machines running.
         let old = std::mem::replace(self, next);
@@ -953,6 +964,189 @@ impl Emu {
             .map_err(|e| format!("cannot encode the picture: {e}"))?;
         std::fs::write(&path, png).map_err(|e| format!("{name}: {e}"))?;
         Ok(path)
+    }
+
+    // ---- the RetroStore -------------------------------------------------------------
+
+    /// Start fetching the store's catalogue. Called the first time its tab is shown: nothing
+    /// is fetched before that.
+    pub fn store_open(&mut self) {
+        self.store.open();
+    }
+
+    /// Ask again for whatever failed, and nothing that worked.
+    pub fn store_retry(&mut self) {
+        self.store.retry();
+    }
+
+    /// The next request for the app to make, as JSON, or `None` while there is nothing to ask
+    /// or enough is already out.
+    ///
+    /// `{"ticket": 3, "url": "https://...", "body": "EOgH"}`, with the body in base64, and null
+    /// for a GET. What to fetch, in what order and how many at once are the store's to decide.
+    /// The app carries the bytes over its platform's own HTTP, because this library links no
+    /// TLS, and hands the answer to [`Emu::store_done`] with the ticket.
+    pub fn store_next(&mut self) -> Option<String> {
+        let fetch = self.store.next_request()?;
+        let body = fetch.body.as_deref().map(trs80_agent::encode::base64);
+        let json = serde_json::json!({ "ticket": fetch.ticket, "url": fetch.url, "body": body });
+        Some(json.to_string())
+    }
+
+    /// The answer to a request: what came back, or why nothing did.
+    pub fn store_done(&mut self, ticket: u64, answer: Result<Vec<u8>, String>) {
+        self.store.done(ticket, answer);
+    }
+
+    /// What the store's tab shows, as JSON, with each title judged against this machine.
+    ///
+    /// `status` is `fetching`, `failed` with `why`, or `ready`, and `retry` says whether
+    /// anything failed that [`Emu::store_retry`] would ask for again. Each title's `state` is
+    /// `waiting`; `ready`, with the `button` that loads it; `blocked`, with `why` and the
+    /// `switch` that would let it load; or `failed` or `never`, with `why`. The wording is the
+    /// store crate's, so this tab says what the desktop's does.
+    pub fn store_rows(&self) -> String {
+        use trs80_retrostore::{Loading, Status, Verdict};
+        let cfg = self.config();
+        let titles: Vec<serde_json::Value> = self
+            .store
+            .titles()
+            .map(|t| {
+                let (state, why, button, switch) = match self.store.loading(&t.id, &cfg) {
+                    Loading::Waiting => ("waiting", None, None, None),
+                    Loading::Failed(why) => ("failed", Some(why), None, None),
+                    Loading::Judged(Verdict::Ready(action)) => {
+                        ("ready", None, Some(action.label()), None)
+                    }
+                    Loading::Judged(Verdict::Blocked { why, switch }) => {
+                        ("blocked", Some(why), None, Some(switch.label()))
+                    }
+                    Loading::Judged(Verdict::Never(why)) => ("never", Some(why), None, None),
+                };
+                serde_json::json!({
+                    "id": t.id,
+                    "name": t.name,
+                    "version": t.version,
+                    "author": t.author,
+                    "year": t.year,
+                    "description": t.description,
+                    "size": self.store.size(&t.id),
+                    "picture": self.store.picture(&t.id).is_some(),
+                    "state": state,
+                    "why": why,
+                    "button": button,
+                    "switch": switch,
+                })
+            })
+            .collect();
+        let (status, why) = match self.store.status() {
+            Status::Closed | Status::Fetching => ("fetching", None),
+            Status::Failed(why) => ("failed", Some(why)),
+            Status::Ready => ("ready", None),
+        };
+        serde_json::json!({
+            "status": status,
+            "why": why,
+            "retry": self.store.failed(),
+            "titles": titles,
+        })
+        .to_string()
+    }
+
+    /// A title's picture, as PNG bytes, once it has come.
+    pub fn store_picture(&self, id: &str) -> Option<Vec<u8>> {
+        self.store.picture(id).map(<[u8]>::to_vec)
+    }
+
+    /// Load a title this machine can run, and say what happened.
+    ///
+    /// Its file is saved into `media/` first, beside whatever is there and never over it: a
+    /// disk the machine has written to keeps its name, and the store's copy goes in as
+    /// "Name (2)". Then a program is loaded and started, as a library row's is. A disk goes in
+    /// drive 0, after whatever was there has been written back and taken out, and RESET boots
+    /// it.
+    pub fn store_load(&mut self, id: &str) -> Result<String, String> {
+        use trs80_retrostore::{Action, Loading, Verdict};
+        let action = match self.store.loading(id, &self.config()) {
+            Loading::Judged(Verdict::Ready(action)) => action,
+            Loading::Judged(Verdict::Blocked { why, .. } | Verdict::Never(why))
+            | Loading::Failed(why) => return Err(why),
+            Loading::Waiting => return Err("that title is still being fetched".into()),
+        };
+        let (name, bytes) = self
+            .store
+            .file(id)
+            .ok_or("that title is still being fetched")?;
+        let saved = trs80_host::media::place(&self.root.join("media"), &name, bytes)
+            .map_err(|e| format!("{name} could not be saved: {e}"))?;
+        let saved = match saved.file_name() {
+            Some(n) => n.to_string_lossy().into_owned(),
+            None => name,
+        };
+        let path = format!("media/{saved}");
+        match action {
+            Action::Run => {
+                let (said, entry) = self.load_program(&path)?;
+                let Some(at) = entry else {
+                    return Ok(said);
+                };
+                self.start_at(at)?;
+                Ok(format!("{saved}: started at 0x{at:04X}"))
+            }
+            Action::Boot => {
+                self.eject_disk(0)?;
+                self.insert_disk(0, &path)?;
+                self.reset(false);
+                Ok(format!("drive 0: {saved}, booting"))
+            }
+        }
+    }
+
+    /// Rebuild the machine as a title's switch says, so the title can load, and say what
+    /// happened.
+    ///
+    /// A power cycle, like Apply in the settings, and the new machine starts with nothing in
+    /// it. So every disk is written back first, and when one cannot be, nothing is switched:
+    /// what the machine wrote to it would go with the old machine. The message names what
+    /// came out of the drives and decks, since none of it goes back in on its own. The app
+    /// saves the new machine as it does after Apply.
+    pub fn store_switch(&mut self, id: &str) -> Result<String, String> {
+        use trs80_retrostore::{Loading, Verdict};
+        let now = self.config();
+        let Loading::Judged(Verdict::Blocked { switch, .. }) = self.store.loading(id, &now) else {
+            return Err("that title needs no switch".into());
+        };
+        self.flush_disks().map_err(|e| {
+            format!("nothing was switched, because a disk could not be written back: {e}")
+        })?;
+        let out = self.media_in();
+        self.reconfigure(switch.apply(&now))?;
+        Ok(match out.is_empty() {
+            true => "machine rebuilt and powered on".into(),
+            false => format!(
+                "machine rebuilt and powered on, and these came out: {}",
+                out.join(", ")
+            ),
+        })
+    }
+
+    /// What is in the drives and decks, each as "LDOS.dsk from drive 0".
+    fn media_in(&self) -> Vec<String> {
+        self.session.with(|c| {
+            let disks = trs80_host::disk_view(c)
+                .drives
+                .into_iter()
+                .enumerate()
+                .filter_map(|(i, d)| d.map(|d| format!("{} from drive {i}", d.label)));
+            let tapes = c
+                .tape
+                .decks
+                .iter()
+                .enumerate()
+                .filter(|(_, d)| d.loaded())
+                .map(|(i, d)| format!("{} from deck {i}", d.label));
+            disks.chain(tapes).collect()
+        })
     }
 
     /// Everything a panel needs, as JSON.
@@ -1797,5 +1991,297 @@ mod tests {
             e.status().paused,
             "the machine's own pause was not reported"
         );
+    }
+
+    // ---- the RetroStore -------------------------------------------------------------
+
+    /// A protobuf message written by hand, field by field, as the store's schema numbers them.
+    #[derive(Default)]
+    struct Msg(Vec<u8>);
+
+    impl Msg {
+        fn varint(mut self, field: u64, value: u64) -> Msg {
+            self.raw(field << 3);
+            self.raw(value);
+            self
+        }
+
+        fn bytes(mut self, field: u64, value: &[u8]) -> Msg {
+            self.raw(field << 3 | 2);
+            self.raw(value.len() as u64);
+            self.0.extend_from_slice(value);
+            self
+        }
+
+        fn raw(&mut self, mut value: u64) {
+            loop {
+                let low = (value & 0x7F) as u8;
+                value >>= 7;
+                if value == 0 {
+                    return self.0.push(low);
+                }
+                self.0.push(low | 0x80);
+            }
+        }
+    }
+
+    /// A reply that worked, holding `items`.
+    fn worked(items: Vec<Msg>) -> Vec<u8> {
+        let mut reply = Msg::default().varint(1, 1);
+        for item in items {
+            reply = reply.bytes(3, &item.0);
+        }
+        reply.0
+    }
+
+    /// The store's answer to `url`. It holds one Model I title, "Game", which comes as `file`:
+    /// a `/CMD` program when `kind` is 3, a disk when it is 1.
+    fn answer(url: &str, kind: u64, file: &[u8]) -> Vec<u8> {
+        let name: &[u8] = if kind == 3 {
+            b"command.CMD"
+        } else {
+            b"disk_0.dsk"
+        };
+        let named = || Msg::default().varint(1, kind).bytes(2, name);
+        match url.rsplit('/').next().unwrap_or_default() {
+            "listApps" => worked(vec![Msg::default()
+                .bytes(1, b"g")
+                .bytes(2, b"Game")
+                .varint(5, 1981)
+                .bytes(6, b"https://lh3.googleusercontent.com/pic=s800")
+                .bytes(7, b"Someone")
+                .bytes(8, &Msg::default().varint(1, 1).0)]),
+            "fetchMediaImageRefs" => worked(vec![named().varint(6, file.len() as u64)]),
+            "fetchMediaImages" => worked(vec![named().bytes(3, file)]),
+            _ => trs80_agent::encode::png_rgb(2, 3, &[0x80; 18]).unwrap(),
+        }
+    }
+
+    /// Open the store and answer everything it asks, in the order it asks.
+    fn fill(e: &mut Emu, kind: u64, file: &[u8]) {
+        e.store_open();
+        while let Some(next) = e.store_next() {
+            let next: serde_json::Value = serde_json::from_str(&next).unwrap();
+            let reply = answer(next["url"].as_str().unwrap(), kind, file);
+            e.store_done(next["ticket"].as_u64().unwrap(), Ok(reply));
+        }
+    }
+
+    fn rows(e: &Emu) -> serde_json::Value {
+        serde_json::from_str(&e.store_rows()).expect("the rows are JSON")
+    }
+
+    /// `JR $` at `at`, loaded there and started there, so a started program stays put.
+    fn program(at: u16) -> Vec<u8> {
+        let [lo, hi] = at.to_le_bytes();
+        vec![0x01, 0x04, lo, hi, 0x18, 0xFE, 0x02, 0x02, lo, hi]
+    }
+
+    fn blank_disk() -> Vec<u8> {
+        trs80_disk::Format::Jv1
+            .write(&trs80_disk::jv1::blank(35))
+            .unwrap()
+    }
+
+    /// A disk of the person's own in drive 0, which the machine has written to and which has
+    /// not been written back.
+    fn written_disk_in_drive_0(e: &Emu) -> PathBuf {
+        let path = e.root.join("media/mine.dsk");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, blank_disk()).unwrap();
+        e.insert_disk(0, "media/mine.dsk").unwrap();
+        e.session.with(|c| {
+            let fdc = c.machine.hw.fdc.as_mut().expect("a floppy controller");
+            fdc.drives[0].seek_to(3);
+            let track = fdc.drives[0].track_mut(0).expect("a disk");
+            let found = track
+                .find(0, 2, None, trs80_disk::Density::Single)
+                .expect("sector 2");
+            track.write_sector_data(&found, &[0xA5; 256]);
+        });
+        path
+    }
+
+    /// The app is told what to fetch one request at a time, and the rows say what came, in the
+    /// words the store crate uses. The keys pinned here are the ones the app reads.
+    #[test]
+    fn the_store_says_what_to_fetch_and_the_rows_say_what_came() {
+        let mut e = emu("store-rows");
+        assert_eq!(
+            e.store_next(),
+            None,
+            "nothing is fetched before the tab is opened"
+        );
+        e.store_open();
+        let first: serde_json::Value = serde_json::from_str(&e.store_next().unwrap()).unwrap();
+        assert_eq!(first["url"], "https://retrostore.org/api/listApps");
+        assert_eq!(
+            first["body"], "EOgH",
+            "the catalogue's request, 10 E8 07, in base64"
+        );
+        assert_eq!(e.store_next(), None, "the catalogue goes first and alone");
+
+        e.store_done(first["ticket"].as_u64().unwrap(), Err("no network".into()));
+        let failed = rows(&e);
+        assert_eq!(failed["status"], "failed");
+        assert_eq!(failed["why"], "the store could not be reached: no network");
+        assert_eq!(failed["retry"], true);
+
+        e.store_retry();
+        fill(&mut e, 3, &program(0x5200));
+        let ready = rows(&e);
+        assert_eq!(ready["status"], "ready");
+        assert_eq!(ready["retry"], false);
+        assert_eq!(
+            ready["titles"],
+            serde_json::json!([{
+                "id": "g",
+                "name": "Game",
+                "version": "",
+                "author": "Someone",
+                "year": 1981,
+                "description": "",
+                "size": 10,
+                "picture": true,
+                "state": "ready",
+                "why": null,
+                "button": "Load and start",
+                "switch": null,
+            }])
+        );
+        assert!(e.store_picture("g").unwrap().starts_with(b"\x89PNG"));
+        assert_eq!(e.store_picture("nothing"), None);
+    }
+
+    /// A title the machine is too small for says why and what would fix it, and the fix is a
+    /// rebuild that keeps everything the store has fetched.
+    #[test]
+    fn a_switch_rebuilds_the_machine_and_keeps_the_store() {
+        let base_4k = MachineConfig::preset("base-4k").unwrap();
+        let mut e = Emu::new(base_4k, temp_root("store-switch"), Look::default()).unwrap();
+        fill(&mut e, 3, &program(0x5200));
+        let title = &rows(&e)["titles"][0];
+        assert_eq!(title["state"], "blocked");
+        assert_eq!(title["why"], "needs 16K: this machine has 4K");
+        assert_eq!(title["switch"], "Switch to 16K");
+        assert_eq!(
+            e.store_load("g").unwrap_err(),
+            "needs 16K: this machine has 4K"
+        );
+
+        assert_eq!(
+            e.store_switch("g").unwrap(),
+            "machine rebuilt and powered on"
+        );
+        assert_eq!(e.config().ram, trs80_core::RamSize::K16);
+        let title = &rows(&e)["titles"][0];
+        assert_eq!(title["state"], "ready", "the store was lost: {title}");
+        assert!(
+            e.store_switch("g").is_err(),
+            "a title that loads needs no switch"
+        );
+    }
+
+    /// A switch is a power cycle, and the new machine starts empty, so every disk is written
+    /// back first and the message says what came out.
+    #[test]
+    fn a_switch_writes_every_disk_back_first() {
+        let ei_32k_disk = MachineConfig {
+            ram: trs80_core::RamSize::K32,
+            ..MachineConfig::ei_48k_disk()
+        };
+        let mut e = Emu::new(ei_32k_disk, temp_root("store-flush"), Look::default()).unwrap();
+        fill(&mut e, 3, &program(0xC000));
+        assert_eq!(rows(&e)["titles"][0]["switch"], "Switch to 48K");
+        let mine = written_disk_in_drive_0(&e);
+
+        assert_eq!(
+            e.store_switch("g").unwrap(),
+            "machine rebuilt and powered on, and these came out: mine.dsk from drive 0"
+        );
+        assert_eq!(e.config().ram, trs80_core::RamSize::K48);
+        assert_ne!(
+            std::fs::read(&mine).unwrap(),
+            blank_disk(),
+            "what the machine wrote went with the old machine"
+        );
+    }
+
+    /// A disk that cannot be written back stops a switch, which would otherwise lose it.
+    #[test]
+    fn a_switch_is_refused_while_a_disk_cannot_be_written_back() {
+        let ei_32k_disk = MachineConfig {
+            ram: trs80_core::RamSize::K32,
+            ..MachineConfig::ei_48k_disk()
+        };
+        let mut e = Emu::new(ei_32k_disk, temp_root("store-stuck"), Look::default()).unwrap();
+        fill(&mut e, 3, &program(0xC000));
+        let mine = written_disk_in_drive_0(&e);
+        // Unwritable after it went in, so the drive is not write-protected and the write back
+        // is really tried.
+        let mut perms = std::fs::metadata(&mine).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&mine, perms).unwrap();
+
+        let refused = e.store_switch("g").unwrap_err();
+        assert!(refused.starts_with("nothing was switched"), "{refused}");
+        assert_eq!(
+            e.config().ram,
+            trs80_core::RamSize::K32,
+            "it switched anyway"
+        );
+        // Unlinking needs no write permission on the file, so nothing has to be put back.
+        let _ = std::fs::remove_file(&mine);
+    }
+
+    /// A loaded title is saved in the library, beside a file of the same name rather than over
+    /// it, and runs. Loading it again uses the copy already there.
+    #[test]
+    fn a_loaded_title_lands_in_the_library_beside_what_is_there_and_runs() {
+        let mut e = emu("store-load");
+        fill(&mut e, 3, &program(0x5200));
+        let media = e.root.join("media");
+        std::fs::create_dir_all(&media).unwrap();
+        std::fs::write(media.join("Game.cmd"), b"mine").unwrap();
+
+        let said = e.store_load("g").unwrap();
+        assert_eq!(said, "Game (2).cmd: started at 0x5200");
+        assert_eq!(std::fs::read(media.join("Game.cmd")).unwrap(), b"mine");
+        assert_eq!(
+            std::fs::read(media.join("Game (2).cmd")).unwrap(),
+            program(0x5200)
+        );
+        let running = (0..400).any(|_| {
+            std::thread::sleep(Duration::from_millis(5));
+            (0x5200..=0x5201).contains(&e.status().pc)
+        });
+        assert!(running, "the program never ran: {said}");
+
+        e.store_load("g").unwrap();
+        assert_eq!(std::fs::read_dir(&media).unwrap().count(), 2);
+    }
+
+    /// Booting a title takes out the disk in drive 0 the way Eject does, writing it back, so
+    /// nothing the machine wrote to it is lost.
+    #[test]
+    fn booting_a_title_writes_back_the_disk_it_replaces() {
+        let disk_machine = MachineConfig::ei_48k_disk();
+        let mut e = Emu::new(disk_machine, temp_root("store-boot"), Look::default()).unwrap();
+        fill(&mut e, 1, &blank_disk());
+        assert_eq!(rows(&e)["titles"][0]["button"], "Insert and boot");
+        let mine = written_disk_in_drive_0(&e);
+
+        assert_eq!(e.store_load("g").unwrap(), "drive 0: Game.dsk, booting");
+        assert_ne!(
+            std::fs::read(&mine).unwrap(),
+            blank_disk(),
+            "the disk taken out lost what was written to it"
+        );
+        let label = e.session.with(|c| {
+            trs80_host::disk_view(c).drives[0]
+                .as_ref()
+                .map(|d| d.label.clone())
+        });
+        assert_eq!(label.as_deref(), Some("Game.dsk"));
     }
 }

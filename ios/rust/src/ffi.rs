@@ -926,6 +926,139 @@ pub unsafe extern "C" fn trs80_find(
     })
 }
 
+// ---- the RetroStore ---------------------------------------------------------------------
+
+/// Start fetching the store's catalogue, or with `again`, ask again for whatever failed.
+#[no_mangle]
+pub extern "C" fn trs80_store_open(handle: *mut c_void, again: bool) {
+    guarded((), || {
+        let emu = emu!(handle);
+        match again {
+            true => emu.store_retry(),
+            false => emu.store_open(),
+        }
+    })
+}
+
+/// The next request to make, as JSON, or null when there is none to make yet. The caller
+/// frees it.
+#[no_mangle]
+pub extern "C" fn trs80_store_next(handle: *mut c_void) -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        let emu = emu!(handle, std::ptr::null_mut());
+        emu.store_next().map_or(std::ptr::null_mut(), hand_over)
+    })
+}
+
+/// The answer to request `ticket`: `len` bytes at `bytes`, or with `bytes` null, `why` there
+/// are none.
+///
+/// # Safety
+///
+/// `bytes` must be null or readable for `len` bytes, and `why` null or a valid
+/// NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_store_done(
+    handle: *mut c_void,
+    ticket: u64,
+    bytes: *const c_uchar,
+    len: usize,
+    why: *const c_char,
+) {
+    guarded((), || {
+        let emu = emu!(handle);
+        let answer = match bytes.is_null() {
+            true => Err(borrow(why).unwrap_or("the request failed").to_string()),
+            false => Ok(std::slice::from_raw_parts(bytes, len).to_vec()),
+        };
+        emu.store_done(ticket, answer);
+    })
+}
+
+/// What the store's tab shows, as JSON. The caller frees it.
+#[no_mangle]
+pub extern "C" fn trs80_store_rows(handle: *mut c_void) -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        let emu = emu!(handle, std::ptr::null_mut());
+        hand_over(emu.store_rows())
+    })
+}
+
+/// A title's picture, as PNG bytes. Returns its length, and copies it into `out` when `cap`
+/// is at least that, so a caller asks once with no buffer to learn the size. 0 until it has
+/// come.
+///
+/// # Safety
+///
+/// `id` must be null or a valid NUL-terminated string, and `out` null or writable for `cap`
+/// bytes.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_store_picture(
+    handle: *mut c_void,
+    id: *const c_char,
+    out: *mut c_uchar,
+    cap: usize,
+) -> usize {
+    guarded(0, || {
+        let emu = emu!(handle, 0);
+        let Some(png) = borrow(id).and_then(|id| emu.store_picture(id)) else {
+            return 0;
+        };
+        if !out.is_null() && cap >= png.len() {
+            std::ptr::copy_nonoverlapping(png.as_ptr(), out, png.len());
+        }
+        png.len()
+    })
+}
+
+/// Load a title. Returns what to tell the person, or null with the reason in
+/// [`trs80_last_error`]. The caller frees it.
+///
+/// # Safety
+///
+/// `id` must be null or a valid NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_store_load(handle: *mut c_void, id: *const c_char) -> *mut c_char {
+    said(handle, id, Emu::store_load)
+}
+
+/// Rebuild the machine so a title can load. Returns what to tell the person, or null with
+/// the reason in [`trs80_last_error`]. The caller frees it.
+///
+/// # Safety
+///
+/// `id` must be null or a valid NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_store_switch(handle: *mut c_void, id: *const c_char) -> *mut c_char {
+    said(handle, id, Emu::store_switch)
+}
+
+/// What to tell the person after `act` on title `id`, or null with the reason remembered.
+///
+/// # Safety
+///
+/// `id` must be null or a valid NUL-terminated string.
+unsafe fn said(
+    handle: *mut c_void,
+    id: *const c_char,
+    act: fn(&mut Emu, &str) -> Result<String, String>,
+) -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        let emu = emu!(handle, std::ptr::null_mut());
+        let Some(id) = borrow(id) else {
+            remember("no title was named");
+            return std::ptr::null_mut();
+        };
+        match act(emu, id) {
+            Ok(said) => hand_over(said),
+            Err(e) => {
+                remember(e);
+                std::ptr::null_mut()
+            }
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -968,6 +1101,15 @@ mod tests {
             let needle = CString::new("3E 05").unwrap();
             assert_eq!(trs80_find(null, needle.as_ptr(), 0), -1);
             assert_eq!(trs80_toggle_break(null, 3), 0);
+            let id = CString::new("g").unwrap();
+            assert!(trs80_store_next(null).is_null());
+            assert!(trs80_store_rows(null).is_null());
+            assert_eq!(
+                trs80_store_picture(null, id.as_ptr(), std::ptr::null_mut(), 0),
+                0
+            );
+            assert!(trs80_store_load(null, id.as_ptr()).is_null());
+            assert!(trs80_store_switch(null, id.as_ptr()).is_null());
             // And the ones that return nothing simply return.
             trs80_key(null, 0, true, 0);
             trs80_reset(null, false);
@@ -975,6 +1117,8 @@ mod tests {
             trs80_step_over(null);
             trs80_edited(null, true);
             trs80_watch(null, 0x3C00, 0x3FFF, true, true);
+            trs80_store_open(null, false);
+            trs80_store_done(null, 1, std::ptr::null(), 0, std::ptr::null());
             trs80_free(null);
         }
     }
@@ -1162,6 +1306,98 @@ mod tests {
         let why = trs80_last_error();
         assert!(!why.is_null(), "an unreadable search leaves its reason");
         unsafe { trs80_string_free(why) };
+
+        unsafe { trs80_free(handle) };
+    }
+
+    /// The store's calls carry what they say: a request as JSON, an answer as bytes or as a
+    /// reason, a picture asked for by its size first, and a refusal left to be read.
+    #[test]
+    fn the_store_answers_through_the_abi() {
+        let root = root("store");
+        let handle = unsafe { trs80_new(root.as_ptr(), std::ptr::null(), false, false) };
+        assert!(!handle.is_null());
+        let take = |p: *mut c_char| -> String {
+            assert!(!p.is_null(), "nothing came back");
+            let text = unsafe { CStr::from_ptr(p) }.to_str().unwrap().to_string();
+            unsafe { trs80_string_free(p) };
+            text
+        };
+        let json =
+            |p: *mut c_char| -> serde_json::Value { serde_json::from_str(&take(p)).unwrap() };
+
+        assert!(
+            trs80_store_next(handle).is_null(),
+            "nothing is fetched before the tab opens"
+        );
+        trs80_store_open(handle, false);
+        let next = json(trs80_store_next(handle));
+        assert_eq!(next["body"], "EOgH");
+        let ticket = next["ticket"].as_u64().unwrap();
+        let why = CString::new("no network").unwrap();
+        unsafe { trs80_store_done(handle, ticket, std::ptr::null(), 0, why.as_ptr()) };
+        let rows = json(trs80_store_rows(handle));
+        assert_eq!(rows["why"], "the store could not be reached: no network");
+
+        // A catalogue of one Model I title with a picture, written out by hand: field 3 of the
+        // reply is an app, whose fields 1, 2, 6 and 8 are its id, name, picture and model.
+        let field = |n: u8, v: &[u8]| [&[n << 3 | 2, v.len() as u8][..], v].concat();
+        let picture: &[u8] = b"https://lh3.googleusercontent.com/p";
+        let app = [
+            field(1, b"g"),
+            field(2, b"Game"),
+            field(6, picture),
+            field(8, &[0x08, 0x01]),
+        ]
+        .concat();
+        let catalogue = [&[0x08, 0x01][..], &field(3, &app)].concat();
+        trs80_store_open(handle, true);
+        loop {
+            let next = trs80_store_next(handle);
+            if next.is_null() {
+                break;
+            }
+            let next = json(next);
+            let url = next["url"].as_str().unwrap();
+            let reply = match url {
+                u if u.ends_with("listApps") => catalogue.clone(),
+                u if u.starts_with("https://lh3.googleusercontent.com/") => b"png!".to_vec(),
+                // Every other answer worked, and holds nothing: the title has no files.
+                _ => vec![0x08, 0x01],
+            };
+            let ticket = next["ticket"].as_u64().unwrap();
+            unsafe {
+                trs80_store_done(
+                    handle,
+                    ticket,
+                    reply.as_ptr(),
+                    reply.len(),
+                    std::ptr::null(),
+                )
+            };
+        }
+        assert_eq!(json(trs80_store_rows(handle))["titles"][0]["name"], "Game");
+
+        let id = CString::new("g").unwrap();
+        let size = unsafe { trs80_store_picture(handle, id.as_ptr(), std::ptr::null_mut(), 0) };
+        assert_eq!(
+            size, 4,
+            "asked with no buffer, it says how big the picture is"
+        );
+        let mut short = [0u8; 3];
+        let said = unsafe { trs80_store_picture(handle, id.as_ptr(), short.as_mut_ptr(), 3) };
+        assert_eq!(
+            (said, short),
+            (4, [0; 3]),
+            "a buffer too small is left alone"
+        );
+        let mut png = vec![0u8; size];
+        let got = unsafe { trs80_store_picture(handle, id.as_ptr(), png.as_mut_ptr(), size) };
+        assert_eq!((got, png.as_slice()), (4, &b"png!"[..]));
+
+        // A title with no files cannot load, and the reason is left to be read.
+        assert!(unsafe { trs80_store_load(handle, id.as_ptr()) }.is_null());
+        assert!(!take(trs80_last_error()).is_empty());
 
         unsafe { trs80_free(handle) };
     }

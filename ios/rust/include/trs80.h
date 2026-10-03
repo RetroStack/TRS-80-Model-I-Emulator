@@ -400,6 +400,58 @@ char *trs80_memory(trs80_t *handle, int at, int rows, int width, int cursor);
  */
 int trs80_find(trs80_t *handle, const char *needle, int from);
 
+/* ---- the RetroStore ---------------------------------------------------------------------- */
+
+/*
+ * What to fetch from the store, in what order, and what each title needs from this machine
+ * are all decided below this. The app carries each request over its own HTTP, because this
+ * library links no TLS, and hands the answer back on the thread it makes every other call
+ * from.
+ */
+
+/**
+ * Start fetching the catalogue, the first time the tab is shown; nothing is fetched before.
+ * With `again`, ask again for whatever failed, and nothing that worked.
+ */
+void trs80_store_open(trs80_t *handle, bool again);
+
+/**
+ * The next request to make, as JSON `{"ticket": 3, "url": "https://...", "body": "EOgH"}`,
+ * the body in base64 and null for a GET. NULL while there is nothing to ask yet. Caller frees.
+ */
+char *trs80_store_next(trs80_t *handle);
+
+/** The answer to `ticket`: `len` bytes at `bytes`, or with `bytes` NULL, `why` there are none. */
+void trs80_store_done(trs80_t *handle, uint64_t ticket, const unsigned char *bytes, size_t len,
+                      const char *why);
+
+/**
+ * What the tab shows, as JSON: the catalogue's `status`, and each title judged against this
+ * machine, with its `state` and the words for its button, its reason and its switch. Caller
+ * frees.
+ */
+char *trs80_store_rows(trs80_t *handle);
+
+/**
+ * A title's picture, as PNG bytes. Returns its length, and copies it into `out` only when
+ * `cap` is at least that, so ask with NULL first to learn the size. 0 until it has come.
+ */
+size_t trs80_store_picture(trs80_t *handle, const char *id, unsigned char *out, size_t cap);
+
+/**
+ * Save a title into the library and start it, or boot it from drive 0. Returns what to tell
+ * the person, or NULL with the reason in trs80_last_error. Caller frees.
+ */
+char *trs80_store_load(trs80_t *handle, const char *id);
+
+/**
+ * Rebuild the machine as the title's switch says, after writing every disk back, and refuse
+ * when one cannot be. Returns what to tell the person, naming whatever came out of the drives
+ * and decks, or NULL with the reason in trs80_last_error. The app saves the new machine as it
+ * does after Apply. Caller frees.
+ */
+char *trs80_store_switch(trs80_t *handle, const char *id);
+
 #ifdef __cplusplus
 }
 #endif

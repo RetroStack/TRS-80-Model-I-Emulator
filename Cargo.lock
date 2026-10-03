@@ -3374,6 +3374,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "trs80-icon"
+version = "0.1.0"
+dependencies = [
+ "trs80-core",
+]
+
+[[package]]
 name = "trs80-mcp"
 version = "0.1.0"
 dependencies = [

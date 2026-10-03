@@ -12,6 +12,7 @@ default-members = [
     "crates/trs80-disk",
     "crates/trs80-basic",
     "crates/trs80-asm",
+    "crates/trs80-icon",
     "crates/trs80-host",
     "crates/trs80-agent",
     "crates/trs80-mcp",
@@ -35,6 +36,7 @@ trs80-tape = { path = "crates/trs80-tape" }
 trs80-disk = { path = "crates/trs80-disk" }
 trs80-basic = { path = "crates/trs80-basic" }
 trs80-asm = { path = "crates/trs80-asm" }
+trs80-icon = { path = "crates/trs80-icon" }
 trs80-audio = { path = "crates/trs80-audio" }
 trs80-mcp = { path = "crates/trs80-mcp" }
 # default-features off here, not just at the use site: Cargo ignores a member's

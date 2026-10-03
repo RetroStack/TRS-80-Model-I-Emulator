@@ -314,6 +314,7 @@ trs80-tape    tape codecs: pulses <-> bits <-> CAS/CPT/WAV, and file framing
 trs80-disk    disk codecs: tracks <-> JV1/JV3/DMK, gaps and CRCs included
 trs80-basic   Level II tokenizer and detokenizer
 trs80-asm     Z80 assembler, undocumented instructions included
+trs80-icon    the application's icon: the machine on a desk, drawn once
 trs80-host    a thread, a mailbox and a pacer. the only thing that sleeps
 trs80-audio   the cpal device. the only crate that links platform audio
 trs80-agent   token-efficient encodings and the tool dispatcher

@@ -1,0 +1,11 @@
+[package]
+name = "trs80-icon"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The application's icon: a TRS-80 Model I on a desk, drawn once and painted at any size"
+
+[dependencies]
+trs80-core = { workspace = true }

@@ -138,10 +138,22 @@ and an agent reaches them with `trs80_file kind:"media"`. A row loads with one c
 tape replaces whatever is in the deck, and a disk is written back to the file it came from
 before it comes out. A tape the machine is in the middle of reading is the one swap that
 is refused — rewinding the tape under the ROM's read loop wedges it. A `.bin` is listed and refused: it carries no
-load address, so nothing can load it. `dos fetch` uses whatever downloader
-the machine already has — curl, wget, or PowerShell — so no build of this emulator links
-a TLS stack; without one it prints the URL, the expected size and digest, and the `dos
-add` command to finish by hand.
+load address, so nothing can load it.
+
+**The RetroStore** is the Media window's second tab. It lists the Model I titles in the
+[RetroStore](https://retrostore.org) catalogue, each with its picture, author and year, and
+nothing is fetched until the tab is first opened. A title with a `/CMD` program is loaded and
+started; one that comes only as a disk has it put in drive 0 and booted. Either way the file is
+saved into the media folder first, beside whatever is there and never over it, so it is on the
+Folder tab afterwards like anything else. A title this machine cannot run has its button
+greyed, and hovering it says why: a program at 5200 on a 4K machine needs 16K. The same hover
+holds a button that switches the machine to one that can. The switch is made as the edits Setup
+would make, so a restart that would lose an unsaved disk or a recording asks first.
+
+`dos fetch` and the RetroStore tab both use whatever downloader the machine already has —
+curl, wget, or PowerShell — so no build of this emulator links a TLS stack. Without one, `dos
+fetch` prints the URL, the expected size and digest, and the `dos add` command to finish by
+hand, and the tab says so.
 
 Disks:
 

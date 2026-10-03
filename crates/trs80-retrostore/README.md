@@ -83,20 +83,27 @@ cargo test -p trs80-retrostore -- --ignored   # the real store, through curl
 
 The unit tests build the store's messages byte by byte from its schema. The requests must match
 exactly. The replies include fields from a later schema, empty slots, a failure that leaves
-`success` out, an HTML error page, and every way of cutting one short. The store's own tests drive it with
-canned answers: the catalogue first and alone, at most four out, the order after that, only the
-chosen file fetched, a title judged once its file is in, a failed catalogue retried, a failed
-title leaving the others alone, and an answer to no question ignored. The ignored tests ask the
-real store for every Model I title and fetches each of its files, checking that each comes back
-the size it was listed at and that the one chosen can be loaded, and drive a `Store` against it
-until every title is judged and pictured; the suite itself never reaches the network. The loading rules are checked as a table: a program at 5200 needs 16K and one
-reaching C000 needs 48K and the Expansion Interface, one at 0100 never loads, LDOS on a plain
-machine needs a drive and lowercase, and from every preset every switch makes a machine that
-validates and loads what it was made for.
+`success` out, an HTML error page, and every way of cutting one short.
+
+The store's own tests drive it with canned answers: the catalogue first and alone, at most four
+out, the order after that, only the chosen file fetched, a title judged once its file is in, a
+failed catalogue retried, a failed title leaving the others alone, and an answer to no question
+ignored.
+
+The loading rules are checked as a table: a program at 5200 needs 16K and one reaching C000
+needs 48K and the Expansion Interface, one at 0100 never loads, LDOS on a plain machine needs a
+drive and lowercase, and from every preset every switch makes a machine that validates and
+loads what it was made for.
+
+The ignored tests ask the real store for every Model I title and fetch each of its files,
+checking that each comes back the size it was listed at and that the one chosen can be loaded.
+They also drive a `Store` against it until every title is judged and pictured. The suite itself
+never reaches the network.
 
 ## Where it sits
 
 Depends on `trs80-core`, for the memory map, the machine configuration and the DOS catalogue,
-and `trs80-asm`, for the `/CMD` reader.
+and `trs80-asm`, for the `/CMD` reader. Used by `trs80-gui`, for the media window's RetroStore
+tab.
 
 Part of [TRS-80 Model I](../../README.md).

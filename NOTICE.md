@@ -41,6 +41,16 @@ The catalogue currently names:
 | `trsdos23` | TRSDOS 2.3, Radio Shack / Tandy | classic-computers.org.nz |
 | `newdos80` | NEWDOS/80 2.0, Apparat Inc. | classic-computers.org.nz |
 
+The Media window, opened from the desktop window's toolbar, has a RetroStore tab, which lists
+the Model I games and applications in the [RetroStore](https://retrostore.org) catalogue.
+**None of them is redistributed by this project either.** No title, file or picture from the
+store is in this repository or in any binary built from it. Opening the tab asks the store's
+public API for its catalogue, then for each title's list of files, the one file that would load
+it, and its picture, so the tab can show them and say whether this machine can run each one;
+those are kept in memory. A title is written to disk, into the media folder, only when its
+button is pressed. Each title's terms are its own, and as with the systems above, this project
+makes no claim about any of them.
+
 ## Test images
 
 `crates/trs80-core/tests/real_disks.rs` and `crates/trs80-disk/tests/real_images.rs` run

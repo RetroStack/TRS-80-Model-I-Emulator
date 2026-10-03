@@ -16,10 +16,14 @@
 //! - [`choose`], [`needs`] and [`judge`] say which file loads a title, what that takes, and
 //!   whether this machine has it, with a [`Switch`] to the machine that would.
 //! - [`file_name`] is what the file is called once it is in the library.
+//! - [`Store`] puts it together: it decides what to fetch next and keeps what has come, so a
+//!   front end only carries requests and draws what the store knows.
 
 mod api;
 mod load;
+mod store;
 mod wire;
 
 pub use api::{catalogue, files, refs, File, FileRef, Kind, Request, StoreError, Title, API};
 pub use load::{choose, file_name, judge, needs, Action, Needs, Switch, Verdict};
+pub use store::{Fetch, Loading, Status, Store};

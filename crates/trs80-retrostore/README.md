@@ -12,16 +12,30 @@ and decides the same things about them.
 
 ## Using it
 
-```rust
-use trs80_retrostore::{catalogue, Request};
+A front end keeps one `Store`, and drives it like this:
 
-let request = Request::catalogue();      // POST request.body to request.url
-let reply: Vec<u8> = fetch(&request);    // however the front end moves bytes
-let titles = catalogue(&reply).unwrap(); // the Model I titles, by name
-for title in &titles {
-    let picture = title.thumbnail();     // a URL to GET, when it can be trusted
+```rust
+use trs80_retrostore::{Loading, Store};
+
+let mut store = Store::new();
+store.open();                                   // when the tab is first shown
+while let Some(request) = store.next_request() { // a POST when it has a body, else a GET
+    let answer = fetch(&request.url, request.body.as_deref()); // however it moves bytes
+    store.done(request.ticket, answer);         // Ok(bytes) or Err(why)
+}
+for title in store.titles() {
+    let picture = store.picture(&title.id);     // PNG bytes, once they have come
+    match store.loading(&title.id, &machine) {
+        Loading::Judged(verdict) => { /* Ready, Blocked { why, switch } or Never */ }
+        Loading::Waiting | Loading::Failed(_) => { /* still coming, or retry() */ }
+    }
 }
 ```
+
+The catalogue comes first and alone. After it come each title's list of files, then the file
+chosen to load it, since the verdict needs its bytes, then the thumbnails. At most four requests
+are out at once. Nothing is fetched before `open`, and `retry` asks again for whatever failed
+and nothing that worked.
 
 ## What is in it
 
@@ -38,6 +52,7 @@ for title in &titles {
 | `judge` | `Ready` with the `Action` to take (`Run` or `Boot`), `Blocked` with the reason and a `Switch`, or `Never` |
 | `Switch` | the change to the machine that would let it load, with `label()` and `apply(&config)` |
 | `file_name` | what the file is called in the library: the title, safe as a file name on every system |
+| `Store` | all of it put together: `open`, then `next_request` for each request to make and `done` with its answer; `titles`, `picture`, `size`, `loading` and `file` say what is known |
 
 The protobuf reading is the crate's own, about a hundred lines: a varint and four wire types are
 all the store's schema uses. Every read is checked against the end of the buffer, so a reply cut
@@ -68,10 +83,13 @@ cargo test -p trs80-retrostore -- --ignored   # the real store, through curl
 
 The unit tests build the store's messages byte by byte from its schema. The requests must match
 exactly. The replies include fields from a later schema, empty slots, a failure that leaves
-`success` out, an HTML error page, and every way of cutting one short. The ignored test asks the
+`success` out, an HTML error page, and every way of cutting one short. The store's own tests drive it with
+canned answers: the catalogue first and alone, at most four out, the order after that, only the
+chosen file fetched, a title judged once its file is in, a failed catalogue retried, a failed
+title leaving the others alone, and an answer to no question ignored. The ignored tests ask the
 real store for every Model I title and fetches each of its files, checking that each comes back
-the size it was listed at and that the one chosen can be loaded; the suite itself never reaches
-the network. The loading rules are checked as a table: a program at 5200 needs 16K and one
+the size it was listed at and that the one chosen can be loaded, and drive a `Store` against it
+until every title is judged and pictured; the suite itself never reaches the network. The loading rules are checked as a table: a program at 5200 needs 16K and one
 reaching C000 needs 48K and the Expansion Interface, one at 0100 never loads, LDOS on a plain
 machine needs a drive and lowercase, and from every preset every switch makes a machine that
 validates and loads what it was made for.

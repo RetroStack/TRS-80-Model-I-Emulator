@@ -10,21 +10,39 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 use trs80_core::MachineConfig;
-use trs80_retrostore::{catalogue, choose, files, judge, needs, refs, Request, Verdict};
+use trs80_retrostore::{
+    catalogue, choose, files, judge, needs, refs, Loading, Request, Status, Store, Verdict,
+};
 
 fn ask(request: &Request) -> Vec<u8> {
-    let mut curl = Command::new("curl")
-        .args(["-fsS", "--max-time", "30", "--data-binary", "@-", "--url"])
-        .arg(&request.url)
+    fetch(&request.url, request.body.as_deref()).unwrap()
+}
+
+/// A POST when there is a body, a GET when there is not.
+fn fetch(url: &str, body: Option<&[u8]>) -> Result<Vec<u8>, String> {
+    let mut curl = Command::new("curl");
+    curl.args(["-fsS", "--max-time", "30"]);
+    if body.is_some() {
+        curl.args(["--data-binary", "@-"]);
+    }
+    let mut curl = curl
+        .arg("--url")
+        .arg(url)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .expect("curl is on the PATH");
-    let body = request.body.clone().unwrap_or_default();
-    curl.stdin.take().unwrap().write_all(&body).unwrap();
+    curl.stdin
+        .take()
+        .unwrap()
+        .write_all(body.unwrap_or_default())
+        .unwrap();
     let out = curl.wait_with_output().unwrap();
-    assert!(out.status.success(), "{} failed", request.url);
-    out.stdout
+    if out.status.success() {
+        Ok(out.stdout)
+    } else {
+        Err(format!("{url} failed"))
+    }
 }
 
 /// Every Model I title in the store has a name, at least one file, and a thumbnail that can be
@@ -70,5 +88,31 @@ fn the_store_answers_as_the_schema_says() {
             title.name
         );
         println!("{}: {} file(s); {verdict:?}", title.name, listed.len());
+    }
+}
+
+/// The store, driven the way a front end drives it, ends with every title judged and pictured.
+#[test]
+#[ignore = "reaches the network"]
+fn the_store_fills_in_from_the_real_one() {
+    let mut store = Store::new();
+    store.open();
+    while let Some(request) = store.next_request() {
+        let answer = fetch(&request.url, request.body.as_deref());
+        store.done(request.ticket, answer);
+    }
+    assert_eq!(store.status(), Status::Ready);
+    assert!(!store.failed());
+    let cfg = MachineConfig::base_16k();
+    for title in store.titles() {
+        let png = store.picture(&title.id).expect("a picture");
+        assert_eq!(&png[..4], b"\x89PNG", "{}", title.name);
+        let loading = store.loading(&title.id, &cfg);
+        assert!(
+            matches!(loading, Loading::Judged(_)),
+            "{}: {loading:?}",
+            title.name
+        );
+        println!("{}: {} byte picture; {loading:?}", title.name, png.len());
     }
 }

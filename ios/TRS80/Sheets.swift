@@ -208,7 +208,8 @@ struct SettingsSheet: View {
 
 // MARK: - Media
 
-/// What is in the library, and what is in the machine.
+/// What is in the library, and what is in the machine, on one tab, and the RetroStore's titles
+/// on the other (`StoreTab`).
 ///
 /// Files arrive through the document picker and are **copied** into the app's container
 /// rather than opened where they lie. A security-scoped URL is not guaranteed past the
@@ -218,8 +219,12 @@ struct MediaSheet: View {
     let machine: Machine
     let files: [URL]
     let details: [String: Any]
+    let store: StoreModel
+    @Binding var tab: MediaTab
     var onPick: () -> Void
     var onChanged: () -> Void
+    /// The machine was switched for a title, and is to be kept as Apply keeps it.
+    var onSwitched: () -> Void
 
     @Environment(\.dismiss) private var dismiss
 
@@ -231,72 +236,102 @@ struct MediaSheet: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section("Drives") {
-                    if disk?["fitted"] as? Bool != true {
-                        Text(
-                            "No floppy controller fitted. Switch one on in Setup — the "
-                                + "controller lives on the Expansion Interface, so that "
-                                + "comes with it."
-                        )
-                        .font(.caption).foregroundStyle(.secondary)
-                    } else {
-                        ForEach(Array(drives.enumerated()), id: \.offset) { index, drive in
-                            slot(
-                                title: "Drive \(index)",
-                                label: drive["label"] as? String,
-                                extra: extra(for: drive)
-                            ) {
-                                machine.ejectDisk(index)
+            VStack(spacing: 0) {
+                MediaTabs(tab: $tab)
+                switch tab {
+                case .library:
+                    library
+                case .store:
+                    StoreTab(
+                        store: store,
+                        onLoad: { id in
+                            if machine.storeLoad(id) {
                                 onChanged()
+                                dismiss()
+                            }
+                        },
+                        // Kept open: the title the switch was for is now one tap from loading.
+                        onSwitch: { id in
+                            if machine.storeSwitch(id) {
+                                onSwitched()
+                                store.refresh()
                             }
                         }
-                    }
-                }
-
-                Section("Decks") {
-                    ForEach(Array(decks.enumerated()), id: \.offset) { index, deck in
-                        slot(
-                            title: "Deck \(index)",
-                            label: deck["label"] as? String,
-                            extra: (deck["at"] as? Double).map { String(format: "at %.1fs", $0) }
-                        ) {
-                            machine.ejectTape(index)
-                            onChanged()
-                        }
-                    }
-                }
-
-                Section("Library") {
-                    if files.isEmpty {
-                        Text("Nothing here yet. Add a tape, a disk or a program above.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    ForEach(files, id: \.self) { file in
-                        LibraryRow(file: file) { action in
-                            let name = "media/\(file.lastPathComponent)"
-                            switch action {
-                            case .disk: machine.insertDisk(0, name)
-                            case .tape: machine.insertTape(0, name)
-                            case .program:
-                                if let entry = machine.loadProgram(name) {
-                                    machine.start(at: entry)
-                                }
-                            }
-                            onChanged()
-                            dismiss()
-                        }
-                    }
+                    )
                 }
             }
             .navigationTitle("Media")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Add a file…", action: onPick)
+                if tab == .library {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("Add a file…", action: onPick)
+                    }
                 }
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+
+    /// The drives, the decks and the files in the library.
+    private var library: some View {
+        List {
+            Section("Drives") {
+                if disk?["fitted"] as? Bool != true {
+                    Text(
+                        "No floppy controller fitted. Switch one on in Setup — the "
+                            + "controller lives on the Expansion Interface, so that "
+                            + "comes with it."
+                    )
+                    .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    ForEach(Array(drives.enumerated()), id: \.offset) { index, drive in
+                        slot(
+                            title: "Drive \(index)",
+                            label: drive["label"] as? String,
+                            extra: extra(for: drive)
+                        ) {
+                            machine.ejectDisk(index)
+                            onChanged()
+                        }
+                    }
+                }
+            }
+
+            Section("Decks") {
+                ForEach(Array(decks.enumerated()), id: \.offset) { index, deck in
+                    slot(
+                        title: "Deck \(index)",
+                        label: deck["label"] as? String,
+                        extra: (deck["at"] as? Double).map { String(format: "at %.1fs", $0) }
+                    ) {
+                        machine.ejectTape(index)
+                        onChanged()
+                    }
+                }
+            }
+
+            Section("Library") {
+                if files.isEmpty {
+                    Text("Nothing here yet. Add a tape, a disk or a program above.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(files, id: \.self) { file in
+                    LibraryRow(file: file) { action in
+                        let name = "media/\(file.lastPathComponent)"
+                        switch action {
+                        case .disk: machine.insertDisk(0, name)
+                        case .tape: machine.insertTape(0, name)
+                        case .program:
+                            if let entry = machine.loadProgram(name) {
+                                machine.start(at: entry)
+                            }
+                        }
+                        onChanged()
+                        dismiss()
+                    }
                 }
             }
         }
@@ -374,10 +409,43 @@ struct LibraryRow: View {
     }
 
     private var size: String {
-        let bytes = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
-        if bytes < 1024 { return "\(bytes) B" }
-        if bytes < 1024 * 1024 { return String(format: "%.0f KB", Double(bytes) / 1024) }
-        return String(format: "%.1f MB", Double(bytes) / (1024 * 1024))
+        human((try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+    }
+}
+
+/// A size as a person reads it.
+func human(_ bytes: Int) -> String {
+    if bytes < 1024 { return "\(bytes) B" }
+    if bytes < 1024 * 1024 { return String(format: "%.0f KB", Double(bytes) / 1024) }
+    return String(format: "%.1f MB", Double(bytes) / (1024 * 1024))
+}
+
+/// Which of the media sheet's two tabs is showing.
+enum MediaTab {
+    case library, store
+}
+
+/// The two tabs, in the editor panel's style: the one showing is in the accent colour.
+private struct MediaTabs: View {
+    @Binding var tab: MediaTab
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach([(MediaTab.library, "Library"), (.store, "RetroStore")], id: \.1) { which, name in
+                Button {
+                    tab = which
+                } label: {
+                    Text(name)
+                        .foregroundStyle(which == tab ? Color.accentColor : Color.secondary)
+                        .padding(.horizontal, 8)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 12)
     }
 }
 

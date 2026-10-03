@@ -543,6 +543,73 @@ final class Machine {
         return URL(fileURLWithPath: path)
     }
 
+    // MARK: - The RetroStore
+
+    /// Start fetching the store's catalogue, or with `again`, ask again for what failed.
+    func storeOpen(again: Bool) { call { trs80_store_open($0, again) } }
+
+    /// The next request the store wants made, or nil while there is none.
+    func storeNext() -> StoreFetch? {
+        guard let h = handle else { return nil }
+        return Native.takingString(trs80_store_next(UnsafeMutableRawPointer(h)))
+            .flatMap(StoreFetch.of)
+    }
+
+    /// Hand an answer back: what came, or why nothing did.
+    func storeDone(_ ticket: UInt64, _ answer: Result<Data, Error>) {
+        call { h in
+            switch answer {
+            case .success(let data) where data.isEmpty:
+                // Never a null pointer for an answer that came back empty: null means "no
+                // answer", and the library would read it as a failure.
+                var nothing: UInt8 = 0
+                trs80_store_done(h, ticket, &nothing, 0, nil)
+            case .success(let data):
+                data.withUnsafeBytes { raw in
+                    trs80_store_done(
+                        h, ticket, raw.bindMemory(to: UInt8.self).baseAddress, data.count, nil
+                    )
+                }
+            case .failure(let error):
+                error.localizedDescription.withCString {
+                    trs80_store_done(h, ticket, nil, 0, $0)
+                }
+            }
+        }
+    }
+
+    /// What the store's tab shows.
+    func storeRows() -> StoreRows {
+        guard let h = handle else { return StoreRows() }
+        return StoreRows.of(Native.takingString(trs80_store_rows(UnsafeMutableRawPointer(h))) ?? "{}")
+    }
+
+    /// A title's picture, as PNG bytes, once it has come. Asked for by size first, so the
+    /// buffer is made once and to fit.
+    func storePicture(_ id: String) -> Data? {
+        guard let h = handle else { return nil }
+        return id.withCString { name -> Data? in
+            let size = trs80_store_picture(UnsafeMutableRawPointer(h), name, nil, 0)
+            guard size > 0 else { return nil }
+            var png = Data(count: size)
+            let got = png.withUnsafeMutableBytes {
+                trs80_store_picture(
+                    UnsafeMutableRawPointer(h), name, $0.bindMemory(to: UInt8.self).baseAddress, size
+                )
+            }
+            return got == size ? png : nil
+        }
+    }
+
+    /// Load a title. `true` when it went in; either way, the status bar says what happened.
+    @discardableResult
+    func storeLoad(_ id: String) -> Bool { told(id) { trs80_store_load($0, $1) } }
+
+    /// Rebuild the machine so a title can load. `true` when it did, and the caller then saves
+    /// the new machine, as it does after Apply.
+    @discardableResult
+    func storeSwitch(_ id: String) -> Bool { told(id) { trs80_store_switch($0, $1) } }
+
     // MARK: - Panels
 
     func details() -> [String: Any] {
@@ -662,6 +729,21 @@ final class Machine {
     private func call(_ body: (UnsafeMutableRawPointer) -> Void) {
         guard let h = handle else { return }
         body(UnsafeMutableRawPointer(h))
+    }
+
+    /// Run a call that names a title and answers with what to tell the person, and tell them.
+    private func told(
+        _ id: String,
+        _ body: (UnsafeMutableRawPointer, UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+    ) -> Bool {
+        guard let h = handle else { return false }
+        let said = id.withCString { Native.takingString(body(UnsafeMutableRawPointer(h), $0)) }
+        guard let said else {
+            fail(Native.lastError ?? "that did not work")
+            return false
+        }
+        say(said)
+        return true
     }
 
     private func text(_ what: Native.Text) -> String? {

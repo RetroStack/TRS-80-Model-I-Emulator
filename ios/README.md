@@ -21,6 +21,7 @@ a SwiftUI app.
 | Assembler | Write Z80 assembly — coloured by the assembler's own lexer, so the editor cannot disagree with the compiler — compile it, and see where each segment would land in the machine before loading it |
 | Storage | Tapes (`.cas`, `.cpt`, `.wav`) and disks (`.dsk`, `.jv1`, `.jv3`, `.dmk`), written back |
 | Programs | `.cmd` unpacked, `.bas` tokenised and `.asm` assembled straight into memory |
+| RetroStore | The store's Model I titles with their pictures, on a tab of the media sheet. One loads with a tap, or says why this machine cannot run it and offers to switch the machine |
 | Sound | The cassette-port DAC, which is what every Model I game with sound uses |
 | State | Quick save and restore |
 | Debugger | Registers, disassembly and a memory window, live while the machine runs |
@@ -30,10 +31,12 @@ is visible in Files — so a disk written inside the emulator can be got back ou
 
 ## What it asks of the device
 
-**No permissions, and no network access.** Files arrive through the document picker, which
-grants one file rather than access to storage, and everything is kept in the app's own
-container. There is nothing here a permission would enable, and nothing to disclose in App
-Privacy: no tracking, no analytics, no identifiers, no data leaves the device.
+**No permissions, and one use of the network:** the RetroStore tab, over HTTPS through
+URLSession, since the Rust library links no TLS. Nothing is fetched until that tab is opened,
+and the requests carry nothing but what to list and which title to fetch. Files arrive
+through the document picker, which grants one file rather than access to storage, and
+everything is kept in the app's own container. For App Privacy: no tracking, no analytics, no
+identifiers.
 
 iOS and iPadOS 17 or later.
 
@@ -164,7 +167,8 @@ error anywhere.
 
 `NativeContractTests` reads `ffi.rs` and `trs80.h` and compares them: every exported
 function is declared, every declared function exists, the operation and readout numbers
-match, and the lamps are in the same order as in `lamps.rs`. `LibraryTests` then asks the
+match, the lamps are in the same order as in `lamps.rs`, and the RetroStore tab reads only
+keys and states that `emu.rs` writes. `LibraryTests` then asks the
 real library about itself — the frame size, the lamp count, the keyboard — so the ABI is
 exercised rather than described.
 
@@ -243,8 +247,9 @@ launch is a working 16K machine rather than the same failure for ever.
 1. Set a development team in the target's Signing & Capabilities.
 2. `xcodebuild -scheme TRS80 -archivePath build/TRS80.xcarchive archive`, then export and
    upload from Xcode's Organizer.
-3. App Privacy: nothing is collected. No tracking, no analytics, no identifiers, no network
-   access at all.
+3. App Privacy: nothing is collected. No tracking, no analytics, no identifiers. The one use
+   of the network is the RetroStore tab, whose requests carry nothing but what to list and
+   which title to fetch.
 4. `ITSAppUsesNonExemptEncryption` is already `false` in `Info.plist`, so no export
    compliance questionnaire appears on every upload.
 

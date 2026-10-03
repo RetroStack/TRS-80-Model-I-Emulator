@@ -26,6 +26,10 @@ struct ContentView: View {
     @State private var picking = false
     /// Out here rather than in the sheet, which is built afresh each time it opens.
     @State private var editor = EditorModel()
+    /// Out here for the editor's reason. Its requests run in tasks of their own, so one in
+    /// flight when the sheet closes is still answered.
+    @State private var store: StoreModel
+    @State private var mediaTab = MediaTab.library
     /// The editor's height, which opens at half so the screen stays in view.
     @State private var editorDetent = PresentationDetent.medium
 
@@ -38,6 +42,7 @@ struct ContentView: View {
         self.audio = audio
         _shift = State(initialValue: ShiftLatch(machine: machine))
         _pad = State(initialValue: Machine.Pad.of(machine.padJSON()))
+        _store = State(initialValue: StoreModel(machine: machine))
     }
 
     private enum Sheet: String, Identifiable {
@@ -143,8 +148,15 @@ struct ContentView: View {
                     machine: machine,
                     files: files,
                     details: details,
+                    store: store,
+                    tab: $mediaTab,
                     onPick: { picking = true },
-                    onChanged: refreshPanels
+                    onChanged: refreshPanels,
+                    // A switch changes the machine as Apply does, so it is kept as Apply's is.
+                    onSwitched: {
+                        savedConfig = machine.configJSON()
+                        refreshPanels()
+                    }
                 )
 
             case .pad:
@@ -204,6 +216,7 @@ struct ContentView: View {
             return
         }
         refreshPanels()
+        if lamp.section == .storage { mediaTab = .library }
         sheet = lamp.section == .storage ? .media : .settings
     }
 

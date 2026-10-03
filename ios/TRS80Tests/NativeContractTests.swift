@@ -213,6 +213,55 @@ struct NativeContractTests {
         #expect(Debug.of(#"{"paused":false,"rest":null}"#).rest == nil, "running has no stop")
     }
 
+    /// The part of `emu.rs` that answers for the RetroStore: its requests and its rows.
+    static func storeSection() throws -> String {
+        let emu = try source("src/emu.rs")
+        guard let from = emu.range(of: "// ---- the RetroStore"),
+              let to = emu.range(of: "/// Everything a panel needs", range: from.upperBound..<emu.endIndex)
+        else {
+            Issue.record("the RetroStore section of emu.rs has moved")
+            return ""
+        }
+        return String(emu[from.lowerBound..<to.lowerBound])
+    }
+
+    /// One of the app's own Swift files, beside the Rust directory.
+    static func app(_ name: String) throws -> String {
+        let url = rustDirectory
+            .deletingLastPathComponent()
+            .appendingPathComponent("TRS80")
+            .appendingPathComponent(name)
+        return try String(contentsOf: url, encoding: .utf8)
+    }
+
+    /// Every key the store's JSON is read by is one Rust writes.
+    ///
+    /// The JSON is read with optional casts, which answer a missing key with nil rather than
+    /// an error. So a key renamed on one side only would not throw: a title would quietly show
+    /// no button, or every title would read as still coming.
+    @Test("The store's JSON is read by the keys the library writes")
+    func storeKeys() throws {
+        let store = try Self.storeSection()
+        let written = Set(try Regex(#""(\w+)":"#).matchesAsStrings(in: store, group: 1))
+        let read = Set(try Regex(#"\[\s*"(\w+)"\s*\]"#).matchesAsStrings(in: try Self.app("Store.swift"), group: 1))
+        #expect(read.count > 10, "no keys were found to check")
+        #expect(read.subtracting(written).isEmpty, "read but never written: \(read.subtracting(written))")
+    }
+
+    /// Every state the tab draws differently is one the library reports.
+    @Test("The store tab's states are ones the library reports")
+    func storeStates() throws {
+        let store = try Self.storeSection()
+        let tab = try Self.app("StoreTab.swift")
+        let drawn = Set(
+            try Regex(#"case "(\w+)":"#).matchesAsStrings(in: tab, group: 1)
+                + Regex(#"== "(\w+)""#).matchesAsStrings(in: tab, group: 1)
+        )
+        #expect(drawn.count >= 3, "no states were found to check")
+        let missing = drawn.filter { !store.contains("\"\($0)\"") }
+        #expect(missing.isEmpty, "drawn but never reported: \(missing)")
+    }
+
     @Test("The lamps are in the same order on both sides")
     func lampOrder() throws {
         let lamps = try Self.source("src/lamps.rs")
@@ -227,6 +276,39 @@ struct NativeContractTests {
             .map { $0.lowercased() }
 
         #expect(order == Lamp.allCases.map { "\($0)".lowercased() })
+    }
+}
+
+/// The store's rows, read as the tab reads them.
+struct StoreRowsTests {
+
+    /// A JSON null is nil, not the word "null", and a title that has no reason has none.
+    @Test("The rows read nulls as nothing")
+    func nulls() {
+        let rows = StoreRows.of(
+            #"{"status":"ready","why":null,"retry":false,"titles":[{"id":"g","name":"Game","#
+                + #""version":"","author":"Someone","year":null,"description":"","size":10,"#
+                + #""picture":true,"state":"ready","why":null,"button":"Load and start","#
+                + #""switch":null}]}"#
+        )
+        #expect(rows.status == "ready")
+        #expect(rows.why == "")
+        let title = rows.titles.first
+        #expect(title?.year == nil)
+        #expect(title?.size == 10)
+        #expect(title?.why == nil)
+        #expect(title?.button == "Load and start")
+        #expect(title?.switchLabel == nil)
+    }
+
+    /// A request's body comes back to the bytes Rust wrote, and a GET has none.
+    @Test("A request's body is decoded from base64")
+    func request() {
+        let post = StoreFetch.of(#"{"ticket":3,"url":"https://retrostore.org/api/listApps","body":"EOgH"}"#)
+        #expect(post?.ticket == 3)
+        #expect(post?.body == Data([0x10, 0xE8, 0x07]))
+        let get = StoreFetch.of(#"{"ticket":4,"url":"https://lh3.googleusercontent.com/p=s160-rp","body":null}"#)
+        #expect(get?.body == nil)
     }
 }
 

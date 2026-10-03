@@ -20,6 +20,16 @@ pub enum Action {
     Boot,
 }
 
+impl Action {
+    /// What a button that does this says, beside [`Switch::label`] for one that cannot yet.
+    pub fn label(self) -> &'static str {
+        match self {
+            Action::Run => "Load and start",
+            Action::Boot => "Insert and boot",
+        }
+    }
+}
+
 /// Which of a title's files to load: its program if it has one, otherwise its first disk.
 ///
 /// Otherwise the reason it cannot be loaded. No Model I title in the store comes as a tape or

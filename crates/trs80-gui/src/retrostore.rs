@@ -341,18 +341,14 @@ fn button(ui: &mut egui::Ui, loading: &Loading, waiting: bool) -> Option<Press> 
             }
         }
         Loading::Judged(Verdict::Ready(action)) => {
-            let (text, hint) = match action {
-                Action::Run => (
-                    "Load and start",
-                    "Saves it in the media folder, loads it, and starts it",
-                ),
-                Action::Boot => (
-                    "Insert and boot",
+            let hint = match action {
+                Action::Run => "Saves it in the media folder, loads it, and starts it",
+                Action::Boot => {
                     "Saves it in the media folder, puts it in drive 0 and resets the machine to \
-                     boot it",
-                ),
+                     boot it"
+                }
             };
-            if ui.button(text).on_hover_text(hint).clicked() {
+            if ui.button(action.label()).on_hover_text(hint).clicked() {
                 return Some(Press::Load(*action));
             }
         }

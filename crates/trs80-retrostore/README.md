@@ -49,7 +49,7 @@ and nothing that worked.
 | `StoreError` | the store said no, with its reason, or the reply could not be read |
 | `choose` | which file loads a title: its `/CMD` program if it has one, otherwise its first disk |
 | `needs` | what that file needs, read off its bytes: the RAM a program loads into, or what a disk's system wants |
-| `judge` | `Ready` with the `Action` to take (`Run` or `Boot`), `Blocked` with the reason and a `Switch`, or `Never` |
+| `judge` | `Ready` with the `Action` to take (`Run` or `Boot`, each with the `label()` its button shows), `Blocked` with the reason and a `Switch`, or `Never` |
 | `Switch` | the change to the machine that would let it load, with `label()` and `apply(&config)` |
 | `file_name` | what the file is called in the library: the title, safe as a file name on every system |
 | `Store` | all of it put together: `open`, then `next_request` for each request to make and `done` with its answer; `titles`, `picture`, `size`, `loading` and `file` say what is known |

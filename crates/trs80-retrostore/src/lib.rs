@@ -13,8 +13,13 @@
 //! - [`Request`] is a call to make, and [`catalogue`], [`refs`] and [`files`] read the replies.
 //! - Only Model I titles are listed, since that is the machine this emulates.
 //! - [`Title::thumbnail`] is a small picture of a title, from a URL checked before it is used.
+//! - [`choose`], [`needs`] and [`judge`] say which file loads a title, what that takes, and
+//!   whether this machine has it, with a [`Switch`] to the machine that would.
+//! - [`file_name`] is what the file is called once it is in the library.
 
 mod api;
+mod load;
 mod wire;
 
 pub use api::{catalogue, files, refs, File, FileRef, Kind, Request, StoreError, Title, API};
+pub use load::{choose, file_name, judge, needs, Action, Needs, Switch, Verdict};

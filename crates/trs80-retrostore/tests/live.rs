@@ -9,7 +9,8 @@
 
 use std::io::Write;
 use std::process::{Command, Stdio};
-use trs80_retrostore::{catalogue, files, refs, Request};
+use trs80_core::MachineConfig;
+use trs80_retrostore::{catalogue, choose, files, judge, needs, refs, Request, Verdict};
 
 fn ask(request: &Request) -> Vec<u8> {
     let mut curl = Command::new("curl")
@@ -27,7 +28,8 @@ fn ask(request: &Request) -> Vec<u8> {
 }
 
 /// Every Model I title in the store has a name, at least one file, and a thumbnail that can be
-/// fetched; and every file it lists comes back with the size it was listed with.
+/// fetched; every file it lists comes back with the size it was listed with; and the one chosen
+/// to load it can be loaded on some Model I.
 #[test]
 #[ignore = "reaches the network"]
 fn the_store_answers_as_the_schema_says() {
@@ -56,6 +58,17 @@ fn the_store_answers_as_the_schema_says() {
                 r.name
             );
         }
-        println!("{}: {} file(s)", title.name, listed.len());
+        // The file chosen for it can be loaded on some Model I, and this is what the default
+        // machine makes of it.
+        let chosen = choose(&listed).unwrap();
+        let got = files(&ask(&Request::files(&title.id, chosen.kind))).unwrap();
+        let file = got.iter().find(|f| f.name == chosen.name).unwrap();
+        let verdict = judge(&MachineConfig::base_16k(), &needs(file));
+        assert!(
+            !matches!(verdict, Verdict::Never(_)),
+            "{}: {verdict:?}",
+            title.name
+        );
+        println!("{}: {} file(s); {verdict:?}", title.name, listed.len());
     }
 }

@@ -6,3 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "The RetroStore's catalogue of TRS-80 software: what it holds, and what loading a title takes"
+
+[dependencies]
+trs80-core = { workspace = true }
+# A title's /CMD is read with the assembler's own reader, the one the window's loader uses,
+# so what is judged to fit is exactly what will be loaded.
+trs80-asm = { workspace = true }

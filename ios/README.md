@@ -142,6 +142,7 @@ ios/
     src/audio.rs     a lock-free ring to the audio device
     src/ffi.rs       type conversion, and nothing else
     include/trs80.h  the boundary, hand-written and pinned by a test
+    tests/app_icon.rs   the app icon, painted from the shared drawing
   TRS80/         The SwiftUI app
   TRS80Tests/    The contract tests
 ```
@@ -183,6 +184,12 @@ nothing else calls a string-returning function directly.
 * **The lamps.** Which lamp is lit, and whether it is flashing.
 * **The machine's configuration.** It crosses as the core's own serde JSON, so a field
   added to `MachineConfig` appears in the settings sheet with nothing to keep in step.
+* **The app icon.** `AppIcon.appiconset/icon-1024.png` is the drawing in `crates/trs80-icon`,
+  the Model I every platform's icon is painted from, on its tile at 1024 pixels. It is
+  written by `rust/tests/app_icon.rs`, which fails when the image is anything else, so change
+  the drawing rather than the PNG, then rewrite it with `TRS80_WRITE_ICONS=1 cargo test` in
+  `rust/`. It is RGB with no alpha channel, as the App Store requires. iOS rounds its corners,
+  and with no dark or tinted image of its own, derives those looks from this one.
 
 ---
 

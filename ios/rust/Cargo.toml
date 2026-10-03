@@ -38,6 +38,12 @@ trs80-agent = { path = "../../crates/trs80-agent" }
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 serde_json = "1"
 
+[dev-dependencies]
+# The drawing the app icon is painted from, and a PNG reader to compare the image in the
+# asset catalogue with it, for the test that writes and checks it.
+trs80-icon = { path = "../../crates/trs80-icon" }
+png = "0.17"
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

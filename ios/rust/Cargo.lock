@@ -391,9 +391,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "trs80-icon"
+version = "0.1.0"
+dependencies = [
+ "trs80-core",
+]
+
+[[package]]
 name = "trs80-ios"
 version = "0.1.0"
 dependencies = [
+ "png",
  "postcard",
  "serde_json",
  "trs80-agent",
@@ -402,6 +410,7 @@ dependencies = [
  "trs80-core",
  "trs80-disk",
  "trs80-host",
+ "trs80-icon",
  "trs80-tape",
 ]
 

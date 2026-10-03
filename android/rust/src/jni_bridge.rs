@@ -895,3 +895,121 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeFind(
         Err(e) => throw(&mut env, &e, -1),
     }
 }
+
+// ---- the RetroStore -----------------------------------------------------------------
+
+/// Start fetching the store's catalogue, or with `again`, ask again for whatever failed.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeStoreOpen(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    again: jboolean,
+) {
+    let emu = emu!(handle);
+    match again == JNI_TRUE {
+        true => emu.store_retry(),
+        false => emu.store_open(),
+    }
+}
+
+/// The next request to make, as JSON, or null when there is none to make yet.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeStoreNext<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass,
+    handle: jlong,
+) -> JString<'a> {
+    let emu = emu!(handle, JString::from(JObject::null()));
+    match emu.store_next() {
+        Some(json) => java_string(&mut env, &json),
+        None => JString::from(JObject::null()),
+    }
+}
+
+/// The answer to request `ticket`: its bytes, or with `bytes` null, `why` there are none.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeStoreDone(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    ticket: jlong,
+    bytes: JByteArray,
+    why: JString,
+) {
+    let emu = emu!(handle);
+    let answer = match bytes.is_null() {
+        true => Err(rust_string(&mut env, &why).unwrap_or_else(|| "the request failed".into())),
+        false => env
+            .convert_byte_array(&bytes)
+            .map_err(|e| format!("the answer could not be read: {e}")),
+    };
+    emu.store_done(ticket as u64, answer);
+}
+
+/// What the store's tab shows, as JSON.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeStoreRows<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass,
+    handle: jlong,
+) -> JString<'a> {
+    let emu = emu!(handle, JString::from(JObject::null()));
+    let json = emu.store_rows();
+    java_string(&mut env, &json)
+}
+
+/// A title's picture as PNG bytes, or null until it has come.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeStorePicture<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass,
+    handle: jlong,
+    id: JString,
+) -> JByteArray<'a> {
+    let emu = emu!(handle, JByteArray::from(JObject::null()));
+    let picture = rust_string(&mut env, &id).and_then(|id| emu.store_picture(&id));
+    match picture.map(|png| env.byte_array_from_slice(&png)) {
+        Some(Ok(arr)) => arr,
+        _ => JByteArray::from(JObject::null()),
+    }
+}
+
+/// Load a title. Returns what to tell the person, or throws and returns null.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeStoreLoad<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass,
+    handle: jlong,
+    id: JString,
+) -> JString<'a> {
+    let emu = emu!(handle, JString::from(JObject::null()));
+    let done = rust_string(&mut env, &id)
+        .ok_or_else(|| String::from("no title was named"))
+        .and_then(|id| emu.store_load(&id));
+    said(&mut env, done)
+}
+
+/// Rebuild the machine so a title can load. Returns what to tell the person, or throws and
+/// returns null.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeStoreSwitch<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass,
+    handle: jlong,
+    id: JString,
+) -> JString<'a> {
+    let emu = emu!(handle, JString::from(JObject::null()));
+    let done = rust_string(&mut env, &id)
+        .ok_or_else(|| String::from("no title was named"))
+        .and_then(|id| emu.store_switch(&id));
+    said(&mut env, done)
+}
+
+/// What to tell the person, or the reason thrown and null returned.
+fn said<'a>(env: &mut JNIEnv<'a>, done: Result<String, String>) -> JString<'a> {
+    match done {
+        Ok(said) => java_string(env, &said),
+        Err(e) => throw(env, &e, JString::from(JObject::null())),
+    }
+}

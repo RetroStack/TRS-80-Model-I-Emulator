@@ -279,6 +279,51 @@ object Native {
      */
     external fun nativeFind(handle: Long, needle: String, from: Int): Int
 
+    // ---- the RetroStore -----------------------------------------------------------
+
+    /**
+     * Starts fetching the store's catalogue, the first time its tab is shown; nothing is
+     * fetched before. With [again], asks again for whatever failed, and nothing that worked.
+     */
+    external fun nativeStoreOpen(handle: Long, again: Boolean)
+
+    /**
+     * The next request to make, as JSON, or null while there is nothing to ask yet:
+     * `{"ticket": 3, "url": "https://...", "body": "EOgH"}`, the body in base64 and null for a
+     * GET.
+     *
+     * What to fetch, in what order and how many at once are decided in Rust. The app only
+     * carries the bytes, over Android's own HTTP, because the library links no TLS. Each
+     * answer goes back through [nativeStoreDone] with its ticket, on the main thread like
+     * every other call.
+     */
+    external fun nativeStoreNext(handle: Long): String?
+
+    /** The answer to [ticket]: what came back, or with [bytes] null, [why] nothing did. */
+    external fun nativeStoreDone(handle: Long, ticket: Long, bytes: ByteArray?, why: String?)
+
+    /**
+     * What the tab shows, as JSON: the catalogue's `status`, and each title judged against
+     * this machine, with its `state` and the words for its button, its reason and its switch.
+     */
+    external fun nativeStoreRows(handle: Long): String?
+
+    /** A title's picture, as PNG bytes, or null until it has come. */
+    external fun nativeStorePicture(handle: Long, id: String): ByteArray?
+
+    /**
+     * Saves a title into the library and starts it, or boots it from drive 0. Returns what to
+     * tell the person.
+     */
+    external fun nativeStoreLoad(handle: Long, id: String): String?
+
+    /**
+     * Rebuilds the machine as the title's switch says, after writing every disk back, and
+     * refuses when one cannot be. Returns what to tell the person, naming whatever came out of
+     * the drives and decks. The app saves the new machine as it does after Apply.
+     */
+    external fun nativeStoreSwitch(handle: Long, id: String): String?
+
     // ---- the numbers both sides agree on ------------------------------------------
 
     /**

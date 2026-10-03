@@ -544,6 +544,7 @@ dependencies = [
  "trs80-disk",
  "trs80-host",
  "trs80-icon",
+ "trs80-retrostore",
  "trs80-tape",
 ]
 
@@ -590,6 +591,14 @@ dependencies = [
 name = "trs80-icon"
 version = "0.1.0"
 dependencies = [
+ "trs80-core",
+]
+
+[[package]]
+name = "trs80-retrostore"
+version = "0.1.0"
+dependencies = [
+ "trs80-asm",
  "trs80-core",
 ]
 

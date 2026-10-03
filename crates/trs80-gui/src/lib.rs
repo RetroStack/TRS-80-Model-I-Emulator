@@ -12,6 +12,7 @@ mod icons;
 pub mod keymap;
 pub mod lamps;
 mod library;
+mod retrostore;
 pub mod settings;
 mod toolbar;
 
@@ -254,6 +255,10 @@ pub struct App {
     /// `update` repaints every 16 ms and a crawl is a syscall per candidate.
     pub(crate) media_scan: Option<trs80_host::Scan>,
     pub(crate) show_media: bool,
+    /// Which of the library window's tabs is showing.
+    pub(crate) media_tab: library::MediaTab,
+    /// The RetroStore tab's titles and pictures, kept while the window is closed.
+    pub(crate) store: retrostore::StoreTab,
     /// The settings this window started from.
     ///
     /// Kept because most of what has to be written back is not visible from here: which
@@ -451,6 +456,8 @@ impl App {
             media_filter: String::new(),
             media_scan: None,
             show_media: false,
+            media_tab: Default::default(),
+            store: Default::default(),
             started,
             save_to,
             save_on_exit,
@@ -1285,7 +1292,9 @@ impl App {
                     return self.fail("no floppy controller fitted — see the Machine tab");
                 }
                 match self.disk_drive() {
-                    Some(drive) => self.insert_disk(drive, path),
+                    Some(drive) => {
+                        self.insert_disk(drive, path);
+                    }
                     // The only case left: nothing on the cable. A full drive is swapped.
                     None => self.fail("no drive is fitted — fit one on the Machine tab"),
                 }
@@ -1565,8 +1574,8 @@ impl App {
     /// overwrites the drive's path and format without writing anything back, so swapping
     /// straight over a disk would drop every sector the machine had written to it. Ejecting
     /// first is the same thing the Storage tab's Eject button does, and it reports whether
-    /// it wrote so the message can say so.
-    fn insert_disk(&mut self, drive: usize, path: std::path::PathBuf) {
+    /// it wrote so the message can say so. Returns whether the disk went in.
+    fn insert_disk(&mut self, drive: usize, path: std::path::PathBuf) -> bool {
         let shown = path.display().to_string();
         let name = path
             .file_name()
@@ -1592,8 +1601,12 @@ impl App {
                     "drive {drive}: {name} replaced {old}{kept} — press F5 to boot it"
                 ))
             }
-            Err(e) => self.fail(e.to_string()),
+            Err(e) => {
+                self.fail(e.to_string());
+                return false;
+            }
         }
+        true
     }
 
     /// The path field and its two buttons, shown under an empty drive.
@@ -2914,6 +2927,21 @@ mod tests {
             ("editor.rs", include_str!("editor.rs")),
             ("browser.rs", include_str!("browser.rs")),
             ("library.rs", include_str!("library.rs")),
+            ("retrostore.rs", include_str!("retrostore.rs")),
+            // The RetroStore tab draws what that crate says about a title word for word, so
+            // its literals are this window's too.
+            (
+                "trs80-retrostore/load.rs",
+                include_str!("../../trs80-retrostore/src/load.rs"),
+            ),
+            (
+                "trs80-retrostore/store.rs",
+                include_str!("../../trs80-retrostore/src/store.rs"),
+            ),
+            (
+                "trs80-retrostore/api.rs",
+                include_str!("../../trs80-retrostore/src/api.rs"),
+            ),
             ("keymap.rs", include_str!("keymap.rs")),
             // `lamps.rs` was missing from this list, so the six lamp glyphs it draws
             // were unchecked — while its own doc comment said this test covered them.

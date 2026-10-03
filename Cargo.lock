@@ -3338,6 +3338,7 @@ dependencies = [
  "eframe",
  "egui",
  "egui_kittest",
+ "image",
  "rfd",
  "trs80-agent",
  "trs80-asm",
@@ -3346,6 +3347,7 @@ dependencies = [
  "trs80-disk",
  "trs80-host",
  "trs80-icon",
+ "trs80-retrostore",
 ]
 
 [[package]]

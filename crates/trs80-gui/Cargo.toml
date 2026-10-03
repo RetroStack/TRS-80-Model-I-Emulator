@@ -16,6 +16,12 @@ trs80-agent = { workspace = true }
 trs80-asm = { workspace = true }
 # The icon, which is drawn once there and painted here at the size a dock wants.
 trs80-icon = { workspace = true }
+# The RetroStore tab: what the store holds and what loading a title takes are decided there,
+# and only drawn here.
+trs80-retrostore = { workspace = true }
+# Decoding the store's thumbnails, which it is asked for as PNGs. eframe already builds this
+# crate with PNG for the window's icon on some systems, so it adds nothing to a build.
+image = { version = "0.25", default-features = false, features = ["png"] }
 # Optional so the window can be built on a machine with no audio development
 # headers — on Linux cpal links ALSA through pkg-config, which is the one native
 # dependency in the whole workspace that a cross build cannot satisfy by itself.

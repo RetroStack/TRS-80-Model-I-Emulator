@@ -2,7 +2,8 @@
 //!
 //! One window, opened by the Media button on the toolbar or by F8: the folder, a filter,
 //! and a row per file with a button that does the right thing with it — insert a tape,
-//! mount a disk, load and start a program.
+//! mount a disk, load and start a program. A second tab lists the RetroStore's titles,
+//! which `retrostore.rs` draws.
 //!
 //! There used to be a dropdown on the status bar as well, where picking a row *was* the
 //! load. It went when the actions moved to the toolbar: at 250 points it was the widest
@@ -20,10 +21,29 @@
 use crate::{App, WARN};
 use trs80_host::{Media, MediaLibrary, Scan};
 
+/// The window's two tabs: the folder on this machine, and the RetroStore.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) enum MediaTab {
+    #[default]
+    Folder,
+    RetroStore,
+}
+
+impl MediaTab {
+    const ALL: [MediaTab; 2] = [MediaTab::Folder, MediaTab::RetroStore];
+
+    fn title(self) -> &'static str {
+        match self {
+            MediaTab::Folder => "Folder",
+            MediaTab::RetroStore => "RetroStore",
+        }
+    }
+}
+
 impl App {
     /// The library's own search path: the folder typed in the window, then whatever the
     /// command line and the environment named.
-    fn library(&self) -> MediaLibrary {
+    pub(crate) fn library(&self) -> MediaLibrary {
         let dir = self.media_dir.trim();
         if dir.is_empty() {
             self.media.clone()
@@ -113,7 +133,7 @@ impl App {
         }
     }
 
-    /// The floating window: the folder, a filter, and every file with its own buttons.
+    /// The floating window: a tab for the folder and a tab for the RetroStore.
     pub(crate) fn media_window(&mut self, ctx: &egui::Context) {
         let mut open = self.show_media;
         egui::Window::new("Media library")
@@ -121,139 +141,156 @@ impl App {
             .default_width(560.0)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label("Folder");
-                    let edited = ui
-                        .add(
-                            egui::TextEdit::singleline(&mut self.media_dir)
-                                .desired_width(300.0)
-                                .hint_text("--media-dir, then $TRS80_MEDIA_DIR, then ./media"),
-                        )
-                        .lost_focus();
-                    if ui.small_button("Browse…").clicked() {
-                        if let Some(dir) = rfd::FileDialog::new()
-                            .set_title("Media library")
-                            .pick_folder()
+                    for tab in MediaTab::ALL {
+                        if ui
+                            .selectable_label(self.media_tab == tab, tab.title())
+                            .clicked()
                         {
-                            self.media_dir = dir.display().to_string();
-                            self.media_rescan();
+                            self.media_tab = tab;
                         }
-                    }
-                    if ui.small_button("Rescan").clicked() || edited {
-                        self.media_rescan();
                     }
                 });
-
-                ui.horizontal(|ui| {
-                    ui.label("Filter");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.media_filter)
-                            .desired_width(200.0)
-                            .hint_text("part of a name"),
-                    );
-                    if !self.media_filter.is_empty() && ui.small_button("Clear").clicked() {
-                        self.media_filter.clear();
-                    }
-                });
-
-                // Copied out of the scan so the rows can borrow `self` mutably to act.
-                let filter = self.media_filter.trim().to_lowercase();
-                let searched: Vec<String> = self
-                    .library()
-                    .dirs()
-                    .iter()
-                    .map(|d| d.display().to_string())
-                    .collect();
-                let scan = self.media_items();
-                let total = scan.total;
-                let truncated = scan.truncated();
-                let rows: Vec<(String, Media, u64)> = scan
-                    .items
-                    .iter()
-                    .filter(|i| filter.is_empty() || i.label.to_lowercase().contains(&filter))
-                    .map(|i| (i.label.clone(), i.media.clone(), i.bytes))
-                    .collect();
-
                 ui.separator();
-                if rows.is_empty() {
-                    ui.label(format!(
-                        "Nothing here. Searched {}",
-                        if searched.is_empty() {
-                            String::from("nowhere")
-                        } else {
-                            searched.join(", ")
-                        }
-                    ));
-                    ui.small(
-                        "Point --media-dir or $TRS80_MEDIA_DIR at a folder of tapes, disks \
-                         and programs, or type one above.",
-                    );
-                } else {
-                    ui.small(format!("{} of {total} files", rows.len()));
+                match self.media_tab {
+                    MediaTab::Folder => self.media_folder(ui),
+                    MediaTab::RetroStore => self.store_tab(ui),
                 }
-                if truncated {
-                    ui.colored_label(
-                        WARN,
-                        format!(
-                            "Showing the first {} — narrow the folder to see the rest",
-                            rows.len()
-                        ),
-                    );
-                }
-
-                // The window sits over the status bar, so anything said down there while
-                // this is open is behind it. Repeat it here.
-                if let Some(status) = &self.status {
-                    let (text, failed) = (status.text.clone(), status.failed);
-                    ui.colored_label(
-                        if failed {
-                            WARN
-                        } else {
-                            ui.visuals().text_color()
-                        },
-                        text,
-                    );
-                }
-
-                ui.separator();
-                egui::ScrollArea::vertical()
-                    .max_height(320.0)
-                    .show(ui, |ui| {
-                        let mut group = "";
-                        for (label, media, bytes) in &rows {
-                            if media.tag() != group {
-                                group = media.tag();
-                                App::group(ui, heading(media));
-                            }
-                            ui.horizontal(|ui| {
-                                ui.add_sized(
-                                    [300.0, 18.0],
-                                    egui::Label::new(label.as_str()).truncate(),
-                                );
-                                ui.add_sized([70.0, 18.0], egui::Label::new(human(*bytes)));
-                                match media.why_not() {
-                                    Some(why) => {
-                                        ui.add_enabled(false, egui::Button::new("Load").small())
-                                            .on_disabled_hover_text(why);
-                                    }
-                                    None => {
-                                        let (text, start) = self.media_action(media);
-                                        if ui
-                                            .button(text)
-                                            .on_hover_text(self.media_hint(media))
-                                            .clicked()
-                                        {
-                                            self.accept_file(
-                                                std::path::PathBuf::from(label),
-                                                start,
-                                            );
-                                        }
-                                    }
-                                }
-                            });
-                        }
-                    });
             });
         self.show_media = open;
+    }
+
+    /// The window sits over the status bar, so anything said down there while it is open is
+    /// behind it. Repeat it here.
+    pub(crate) fn status_line(&self, ui: &mut egui::Ui) {
+        if let Some(status) = &self.status {
+            let (text, failed) = (status.text.clone(), status.failed);
+            ui.colored_label(
+                if failed {
+                    WARN
+                } else {
+                    ui.visuals().text_color()
+                },
+                text,
+            );
+        }
+    }
+
+    /// The folder, a filter, and every file with its own button.
+    fn media_folder(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label("Folder");
+            let edited = ui
+                .add(
+                    egui::TextEdit::singleline(&mut self.media_dir)
+                        .desired_width(300.0)
+                        .hint_text("--media-dir, then $TRS80_MEDIA_DIR, then ./media"),
+                )
+                .lost_focus();
+            if ui.small_button("Browse…").clicked() {
+                if let Some(dir) = rfd::FileDialog::new()
+                    .set_title("Media library")
+                    .pick_folder()
+                {
+                    self.media_dir = dir.display().to_string();
+                    self.media_rescan();
+                }
+            }
+            if ui.small_button("Rescan").clicked() || edited {
+                self.media_rescan();
+            }
+        });
+
+        ui.horizontal(|ui| {
+            ui.label("Filter");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.media_filter)
+                    .desired_width(200.0)
+                    .hint_text("part of a name"),
+            );
+            if !self.media_filter.is_empty() && ui.small_button("Clear").clicked() {
+                self.media_filter.clear();
+            }
+        });
+
+        // Copied out of the scan so the rows can borrow `self` mutably to act.
+        let filter = self.media_filter.trim().to_lowercase();
+        let searched: Vec<String> = self
+            .library()
+            .dirs()
+            .iter()
+            .map(|d| d.display().to_string())
+            .collect();
+        let scan = self.media_items();
+        let total = scan.total;
+        let truncated = scan.truncated();
+        let rows: Vec<(String, Media, u64)> = scan
+            .items
+            .iter()
+            .filter(|i| filter.is_empty() || i.label.to_lowercase().contains(&filter))
+            .map(|i| (i.label.clone(), i.media.clone(), i.bytes))
+            .collect();
+
+        ui.separator();
+        if rows.is_empty() {
+            ui.label(format!(
+                "Nothing here. Searched {}",
+                if searched.is_empty() {
+                    String::from("nowhere")
+                } else {
+                    searched.join(", ")
+                }
+            ));
+            ui.small(
+                "Point --media-dir or $TRS80_MEDIA_DIR at a folder of tapes, disks \
+                         and programs, or type one above.",
+            );
+        } else {
+            ui.small(format!("{} of {total} files", rows.len()));
+        }
+        if truncated {
+            ui.colored_label(
+                WARN,
+                format!(
+                    "Showing the first {} — narrow the folder to see the rest",
+                    rows.len()
+                ),
+            );
+        }
+
+        self.status_line(ui);
+
+        ui.separator();
+        egui::ScrollArea::vertical()
+            .max_height(320.0)
+            .show(ui, |ui| {
+                let mut group = "";
+                for (label, media, bytes) in &rows {
+                    if media.tag() != group {
+                        group = media.tag();
+                        App::group(ui, heading(media));
+                    }
+                    ui.horizontal(|ui| {
+                        ui.add_sized([300.0, 18.0], egui::Label::new(label.as_str()).truncate());
+                        ui.add_sized([70.0, 18.0], egui::Label::new(human(*bytes)));
+                        match media.why_not() {
+                            Some(why) => {
+                                ui.add_enabled(false, egui::Button::new("Load").small())
+                                    .on_disabled_hover_text(why);
+                            }
+                            None => {
+                                let (text, start) = self.media_action(media);
+                                if ui
+                                    .button(text)
+                                    .on_hover_text(self.media_hint(media))
+                                    .clicked()
+                                {
+                                    self.accept_file(std::path::PathBuf::from(label), start);
+                                }
+                            }
+                        }
+                    });
+                }
+            });
     }
 }
 
@@ -267,7 +304,7 @@ fn heading(media: &Media) -> &'static str {
     }
 }
 
-fn human(bytes: u64) -> String {
+pub(crate) fn human(bytes: u64) -> String {
     if bytes < 1024 {
         format!("{bytes} B")
     } else if bytes < 1024 * 1024 {

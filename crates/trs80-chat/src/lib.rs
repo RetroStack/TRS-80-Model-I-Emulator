@@ -10,12 +10,14 @@
 //! a form that belongs to no provider. [`messages`] and [`completions`] are the two formats almost
 //! every provider speaks, and [`ollama`] is Ollama's own. [`providers`] says what is particular to
 //! each provider: where it is, where the key goes, and which of its models can call tools.
-//! [`tools`] is what the model can call, and what it is told before it starts.
+//! [`tools`] is what the model can call, and what it is told before it starts, and [`skills`] the
+//! RetroStack plugin's skills, fetched fresh from GitHub for whichever model it is.
 
 pub mod completions;
 pub mod history;
 pub mod messages;
 pub mod ollama;
 pub mod providers;
+pub mod skills;
 pub mod tools;
 pub mod wire;

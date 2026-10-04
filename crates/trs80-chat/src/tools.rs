@@ -31,6 +31,8 @@ pub enum Kind {
     Editor,
     /// The guide, at once.
     Guide,
+    /// The skills, which may have to fetch a file first.
+    Skill,
     /// Nothing: a name the model made up.
     Unknown,
 }
@@ -39,6 +41,7 @@ pub fn kind(name: &str) -> Kind {
     match name {
         EDITOR => Kind::Editor,
         GUIDE => Kind::Guide,
+        crate::skills::TOOL => Kind::Skill,
         _ if machine_tools().iter().any(|t| t.name == name) => Kind::Machine,
         _ => Kind::Unknown,
     }
@@ -425,6 +428,7 @@ mod tests {
         assert_eq!(kind("trs80_run"), Kind::Machine);
         assert_eq!(kind(EDITOR), Kind::Editor);
         assert_eq!(kind(GUIDE), Kind::Guide);
+        assert_eq!(kind(crate::skills::TOOL), Kind::Skill);
         assert_eq!(kind("trs80_teleport"), Kind::Unknown);
     }
 

@@ -3,10 +3,12 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!--
-        One permission: the internet, for the RetroStore tab in the media sheet, which
-        lists the store's titles and downloads the one whose button is pressed. Nothing is
-        fetched until that tab is opened, and the requests carry nothing but what to list
-        and which title to fetch. It is granted at install, without asking.
+        One permission: the internet, for two things. The RetroStore tab in the media sheet
+        lists the store's titles and downloads the one whose button is pressed; its requests
+        carry nothing but what to list and which title to fetch. The editor's Chat tab sends
+        the person's questions, their source and what the model's tools read from the machine
+        to the provider they chose, and fetches the RetroStack skills from GitHub. Nothing is
+        fetched until either tab is opened. It is granted at install, without asking.
 
         Nothing else. The emulator reads and writes only inside its own sandbox, and files
         arrive through the document picker, which hands over a grant for one file rather
@@ -25,6 +27,7 @@
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"

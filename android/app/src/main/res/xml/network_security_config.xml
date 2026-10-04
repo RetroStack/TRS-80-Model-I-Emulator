@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Plain http, for Ollama on the person's own computer or network, at an address they type, so
+    it cannot be listed here by name. Nothing else goes over it: the chat's carrier refuses plain
+    http for any request the library did not mark as Ollama's, every other request the app makes
+    is https, and Ollama's requests never carry a key.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

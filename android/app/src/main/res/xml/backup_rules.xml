@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    Disks, tapes and snapshots are backed up; the screenshots are not.
+    Disks, tapes and snapshots are backed up; the screenshots are not, and neither are the
+    chat's keys or its folder: only what is listed here is.
 
     A disk someone has written to is the only thing in here that cannot be recreated —
     it is their work. Screenshots already go to the gallery, which has its own backup,
@@ -11,4 +12,6 @@
     <include domain="file" path="saves/" />
     <exclude domain="file" path="shots/" />
     <exclude domain="file" path="cache/" />
+    <!-- Sealed by a Keystore key that never leaves this phone, so of no use on another. -->
+    <exclude domain="sharedpref" path="chat_keys.xml" />
 </full-backup-content>

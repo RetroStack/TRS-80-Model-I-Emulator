@@ -1,8 +1,12 @@
 package org.retrostack.trs80
 
 import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Base64
 
 /** A provider the chat can talk to, from [Native.Text.CHAT_PROVIDERS]. */
@@ -180,3 +184,51 @@ data class ChatState(
         }
     }
 }
+
+/**
+ * Carries one of the chat's requests over Android's own HTTP, adding the key where it says.
+ *
+ * The library links no TLS and never holds a key, so both happen here, and nothing else does:
+ * what to send, and what an answer means, are Rust's. What comes back is the status and the body
+ * whatever the status, an error's included, because a refused key, a rate limit and an overloaded
+ * service all answer with an error status and a body saying which.
+ *
+ * A redirect is followed only when the request allows it, which it never does with a key in it:
+ * the key would go wherever the redirect pointed. Plain `http://` is used only for a request
+ * marked for it, which only Ollama's are.
+ */
+suspend fun carry(job: ChatJob.Fetch, key: String?): ChatReply =
+    withContext(Dispatchers.IO) { exchange(job, key) }
+
+/** [carry], on the calling thread. */
+fun exchange(job: ChatJob.Fetch, key: String?): ChatReply {
+    val url = URL(job.url)
+    check(url.protocol == "https" || (job.cleartext && url.protocol == "http")) {
+        "${url.host} may only be reached over https"
+    }
+    val conn = url.openConnection() as HttpURLConnection
+    try {
+        conn.instanceFollowRedirects = job.follow
+        conn.connectTimeout = minOf(job.timeoutSeconds, CONNECT_SECONDS) * 1000
+        conn.readTimeout = job.timeoutSeconds * 1000
+        conn.requestMethod = job.method
+        for ((name, value) in job.headers) conn.setRequestProperty(name, value)
+        if (job.authHeader != null && key != null) {
+            conn.setRequestProperty(job.authHeader, job.authPrefix + key)
+        }
+        // Buffered, not streamed at a fixed length: a streamed request that is answered 401
+        // gives back no body to read, and the body is what says why a key was refused.
+        job.body?.let { body ->
+            conn.doOutput = true
+            conn.outputStream.use { it.write(body) }
+        }
+        val status = conn.responseCode
+        val stream = if (status >= 400) conn.errorStream else conn.inputStream
+        return ChatReply(status, stream?.use { it.readBytes() } ?: ByteArray(0))
+    } finally {
+        conn.disconnect()
+    }
+}
+
+/** How long a connection may take to open, whatever the request's own limit. */
+private const val CONNECT_SECONDS = 30

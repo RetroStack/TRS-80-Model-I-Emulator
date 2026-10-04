@@ -5,10 +5,12 @@
         <include domain="file" path="media/" />
         <include domain="file" path="saves/" />
         <exclude domain="file" path="shots/" />
+        <exclude domain="sharedpref" path="chat_keys.xml" />
     </cloud-backup>
     <device-transfer>
         <include domain="file" path="media/" />
         <include domain="file" path="saves/" />
         <exclude domain="file" path="shots/" />
+        <exclude domain="sharedpref" path="chat_keys.xml" />
     </device-transfer>
 </data-extraction-rules>

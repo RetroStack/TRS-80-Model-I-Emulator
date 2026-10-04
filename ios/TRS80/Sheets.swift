@@ -488,7 +488,8 @@ struct DebuggerSheet: View {
                 }
 
                 Section("Registers") {
-                    Text(machine.registers()).font(.dump)
+                    let debug = machine.debug()
+                    RegisterPills(groups: debug.groups, flash: debug.flash)
                 }
 
                 Section("Disassembly") {

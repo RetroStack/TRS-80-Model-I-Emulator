@@ -43,8 +43,10 @@ struct Debug: Equatable {
     /// Whether the marks can be trusted; when not, `note` says why.
     var live = false
     var note = ""
-    /// Three lines, one rendering shared by every front end.
-    var registers = ""
+    /// The registers in the core's groups, for the pills.
+    var groups: [RegisterGroup] = []
+    /// What the last stop changed, and for how long to light it.
+    var flash = Flash()
     var watches: [Watch] = []
     /// Why it stopped or where it is, and why no line is marked when none is — in words.
     var place = ""
@@ -70,7 +72,8 @@ struct Debug: Equatable {
             breaks: o["breaks"] as? [Int] ?? [],
             live: o["live"] as? Bool ?? false,
             note: o["note"] as? String ?? "",
-            registers: o["registers"] as? String ?? "",
+            groups: RegisterGroup.list(o["groups"]),
+            flash: Flash.of(o["flash"]),
             watches: (o["watches"] as? [[String: Any]] ?? []).map {
                 Watch(
                     lo: $0["lo"] as? Int ?? 0,
@@ -619,8 +622,6 @@ final class Machine {
 
     func configJSON() -> String { text(.config) ?? "{}" }
     func screenText() -> String { text(.screen) ?? "" }
-    func registers() -> String { text(.registers) ?? "" }
-
     func disassemble(from address: Int, lines: Int) -> String {
         guard let h = handle else { return "" }
         return Native.takingString(
@@ -672,6 +673,13 @@ final class Machine {
 
     /// What the editor draws while debugging.
     func debug() -> Debug { Debug.of(text(.debug) ?? "{}") }
+
+    /// What the word at `at` in `source` holds — a register, an address in use or a label from
+    /// the last build — or nil. Places are UTF-16 units both ways, as `NSString` counts them.
+    func inspect(_ source: String, at: Int) -> Tip? {
+        guard let h = handle else { return nil }
+        return Tip.of(Native.takingString(trs80_inspect(UnsafeMutableRawPointer(h), source, Int32(at))))
+    }
 
     /// A page of memory, with what the bytes at `cursor` read as.
     func memory(at: Int, rows: Int, width: Int, cursor: Int) -> MemoryPage {

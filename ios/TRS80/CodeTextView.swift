@@ -61,6 +61,10 @@ struct CodeTextView: UIViewRepresentable {
     var onEdited: () -> Void = {}
     /// Typing began, with `true`, or ended, with `false`.
     var onEditing: (Bool) -> Void = { _ in }
+    /// What the word at a place in the buffer holds, or nil: the whole buffer and a UTF-16 offset.
+    /// A tap on a word with a value shows it in a bubble while the source is not being typed in,
+    /// and so does a pointer resting on one.
+    var onInspect: (String, Int) -> Tip? = { _, _ in nil }
 
     /// Where to put the caret, as the assembler describes it.
     struct Jump: Equatable {
@@ -83,6 +87,7 @@ struct CodeTextView: UIViewRepresentable {
         view.textView.text = text
         let coordinator = context.coordinator
         view.onTap = { [weak coordinator] line in coordinator?.parent.onGutterTap(line) }
+        view.onInspect = { [weak coordinator] text, at in coordinator?.parent.onInspect(text, at) }
         return view
     }
 
@@ -122,10 +127,19 @@ struct CodeTextView: UIViewRepresentable {
         func textViewDidChange(_ textView: UITextView) {
             parent.text = textView.text ?? ""
             parent.onEdited()
+            (textView.superview as? Gutter)?.hideTip()
             (textView.superview as? Gutter)?.setNeedsLayout()
         }
 
-        func textViewDidBeginEditing(_ textView: UITextView) { parent.onEditing(true) }
+        func textViewDidBeginEditing(_ textView: UITextView) {
+            (textView.superview as? Gutter)?.hideTip()
+            parent.onEditing(true)
+        }
+
+        /// A bubble left behind as its word scrolled away would point at something else.
+        func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            (scrollView.superview as? Gutter)?.hideTip()
+        }
 
         func textViewDidEndEditing(_ textView: UITextView) { parent.onEditing(false) }
 
@@ -228,6 +242,31 @@ struct CodeTextView: UIViewRepresentable {
         /// A tap on a line number.
         var onTap: (Int) -> Void = { _ in }
 
+        /// What a word holds, asked of Rust with the whole buffer and a UTF-16 offset.
+        var onInspect: (String, Int) -> Tip? = { _, _ in nil }
+
+        /// The bubble a word's value is shown in.
+        private let bubble = Bubble()
+        /// The tip on show, and the one that was on show when the current touch began: a second
+        /// tap on the same word is for the text, and goes through to it.
+        fileprivate var shownTip: Tip?
+        fileprivate var tipAtTouch: Tip?
+        /// Whether the tip on show is the pointer's. Pressing the pointer's button ends its hover,
+        /// and that must not take away a tip a tap showed: the press is a tap of its own, and on
+        /// the same word it is for the text.
+        private var shownByHover = false
+        /// What a tap found, between deciding to take the tap and acting on it.
+        fileprivate var pendingTip: Tip?
+        private var hideLater: DispatchWorkItem?
+        private var hoverLater: DispatchWorkItem?
+        /// Decides which taps are a request for a value. Held here: a recognizer keeps its delegate
+        /// weakly.
+        private lazy var inspector = Inspector(gutter: self)
+
+        /// How long a bubble stays, and how long a pointer rests on a word before its value shows.
+        private static let tipSeconds = 4.0
+        private static let hoverSeconds = 0.5
+
         /// Who colours the paragraphs. Held here because `NSTextContentStorage` keeps its
         /// delegate weakly, and the coordinator is otherwise only owned by SwiftUI.
         var colourist: NSTextContentStorageDelegate? {
@@ -268,6 +307,102 @@ struct CodeTextView: UIViewRepresentable {
                 UIPanGestureRecognizer(target: self, action: #selector(dragged(_:)))
             )
             textView.addObserver(numbers, forKeyPath: "contentOffset", options: [.new], context: nil)
+            // A tap on a word with a value shows it and leaves the keyboard down. The text view's
+            // own taps wait to see whether this one wants the tap, so every other tap — a word
+            // with nothing to say, a second tap on the same word, any tap while typing — places
+            // the caret as it always has.
+            let tap = UITapGestureRecognizer(target: self, action: #selector(inspected(_:)))
+            tap.delegate = inspector
+            textView.addGestureRecognizer(tap)
+            // An iPad's pointer resting on a word, as a desktop's tooltip.
+            textView.addGestureRecognizer(
+                UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:)))
+            )
+            bubble.isHidden = true
+            addSubview(bubble)
+        }
+
+        @objc private func inspected(_ tap: UITapGestureRecognizer) {
+            guard tap.state == .ended, let tip = pendingTip else { return }
+            pendingTip = nil
+            showTip(tip)
+        }
+
+        @objc private func hovered(_ hover: UIHoverGestureRecognizer) {
+            switch hover.state {
+            case .began, .changed:
+                let at = character(at: hover.location(in: textView))
+                if let shown = shownTip, let at, at >= shown.start, at < shown.start + shown.len {
+                    return
+                }
+                hoverLater?.cancel()
+                hideTip()
+                guard let at else { return }
+                let later = DispatchWorkItem { [weak self] in
+                    guard let self, let tip = self.onInspect(self.textView.text ?? "", at) else {
+                        return
+                    }
+                    self.showTip(tip, byHover: true)
+                }
+                hoverLater = later
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.hoverSeconds, execute: later)
+            default:
+                hoverLater?.cancel()
+                if shownByHover { hideTip() }
+            }
+        }
+
+        /// The character under a point in the text view, as a UTF-16 offset, or nil where there is
+        /// none. Not the nearest caret gap: over the right half of a letter that is the gap after
+        /// it, so the letter is the one before.
+        fileprivate func character(at point: CGPoint) -> Int? {
+            guard let position = textView.closestPosition(to: point) else { return nil }
+            let caret = textView.caretRect(for: position)
+            // Above the first line or below the last, the nearest gap is still on a line.
+            guard point.y >= caret.minY - 2, point.y <= caret.maxY + 2 else { return nil }
+            let text = (textView.text ?? "") as NSString
+            var at = textView.offset(from: textView.beginningOfDocument, to: position)
+            let line = text.lineRange(for: NSRange(location: min(at, text.length), length: 0))
+            var end = line.location + line.length
+            if end > line.location, text.character(at: end - 1) == 10 { end -= 1 }
+            if at > line.location, caret.minX > point.x { at -= 1 }
+            return at >= line.location && at < end ? at : nil
+        }
+
+        /// Show a word's value in the bubble, above the word, or below it at the top of the view.
+        fileprivate func showTip(_ tip: Tip, byHover: Bool = false) {
+            let length = ((textView.text ?? "") as NSString).length
+            guard tip.start >= 0, tip.start + tip.len <= length,
+                  let from = textView.position(from: textView.beginningOfDocument, offset: tip.start),
+                  let to = textView.position(from: from, offset: tip.len),
+                  let range = textView.textRange(from: from, to: to)
+            else { return }
+            let word = convert(textView.firstRect(for: range), from: textView)
+            bubble.label.text = tip.text
+            let size = bubble.fit(width: max(bounds.width - 16, 0))
+            let above = word.minY - size.height - 4
+            bubble.frame = CGRect(
+                x: min(max(word.minX, 8), max(bounds.width - size.width - 8, 8)),
+                y: above >= 0 ? above : word.maxY + 4,
+                width: size.width,
+                height: size.height
+            )
+            bubble.isHidden = false
+            shownTip = tip
+            shownByHover = byHover
+            hideLater?.cancel()
+            let later = DispatchWorkItem { [weak self] in self?.hideTip() }
+            hideLater = later
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.tipSeconds, execute: later)
+        }
+
+        /// Put the bubble away: at the next touch, a scroll, an edit, or when its time is up.
+        func hideTip() {
+            hideLater?.cancel()
+            hideLater = nil
+            guard shownTip != nil else { return }
+            shownTip = nil
+            bubble.isHidden = true
         }
 
         @objc private func tapped(_ tap: UITapGestureRecognizer) {
@@ -364,6 +499,71 @@ struct CodeTextView: UIViewRepresentable {
                 at += String(raw).utf16.count + 1
                 n += 1
             }
+        }
+    }
+
+    /// Which taps on the source are a request for a value.
+    fileprivate final class Inspector: NSObject, UIGestureRecognizerDelegate {
+        weak var gutter: Gutter?
+
+        init(gutter: Gutter) { self.gutter = gutter }
+
+        /// Any touch puts the bubble away; which word it showed is kept for the decision below.
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            gutter?.tipAtTouch = gutter?.shownTip
+            gutter?.hideTip()
+            return true
+        }
+
+        /// Only a tap on a word with a value, while the source is not being typed in, and not the
+        /// word whose value was just on show.
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard let gutter, !gutter.textView.isFirstResponder,
+                  let at = gutter.character(at: g.location(in: gutter.textView)),
+                  let tip = gutter.onInspect(gutter.textView.text ?? "", at)
+            else { return false }
+            if let was = gutter.tipAtTouch, was.start == tip.start, was.len == tip.len {
+                return false
+            }
+            gutter.pendingTip = tip
+            return true
+        }
+
+        /// The text view's own taps — the caret, the keyboard — wait for this one to fail.
+        func gestureRecognizer(
+            _ g: UIGestureRecognizer,
+            shouldBeRequiredToFailBy other: UIGestureRecognizer
+        ) -> Bool {
+            other.view === gutter?.textView && other is UITapGestureRecognizer
+        }
+    }
+
+    /// The bubble a word's value is shown in, in the system's inverse colours so it reads on
+    /// either theme. Touches go through it to the text.
+    fileprivate final class Bubble: UIView {
+        let label = UILabel()
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .label
+            layer.cornerRadius = 6
+            isUserInteractionEnabled = false
+            label.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+            label.textColor = .systemBackground
+            label.numberOfLines = 0
+            addSubview(label)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+        /// Lay the text out within `width` and answer the bubble's size.
+        func fit(width: CGFloat) -> CGSize {
+            let inner = label.sizeThatFits(
+                CGSize(width: max(width - 16, 0), height: .greatestFiniteMagnitude)
+            )
+            label.frame = CGRect(x: 8, y: 5, width: inner.width, height: inner.height)
+            return CGSize(width: inner.width + 16, height: inner.height + 10)
         }
     }
 

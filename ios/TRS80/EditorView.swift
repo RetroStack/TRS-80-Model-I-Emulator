@@ -227,7 +227,8 @@ struct EditorView: View {
                     let blank = model.text.allSatisfy(\.isWhitespace)
                     if model.blank != blank { model.blank = blank }
                 },
-                onEditing: { editing = $0 }
+                onEditing: { editing = $0 },
+                onInspect: { text, at in machine.inspect(text, at: at) }
             )
             .background(Color(.secondarySystemBackground))
             .clipShape(RoundedRectangle(cornerRadius: 6))
@@ -366,13 +367,10 @@ struct EditorView: View {
         }
     }
 
-    /// The registers, the flags and the top of the stack, as the core renders them for every
-    /// front end. They wrap at the spaces between fields, which on a phone is what lays them out in
-    /// rows.
+    /// The registers, the flags and the top of the stack, in the core's groups, with what the last
+    /// stop changed lit for a moment.
     private var registers: some View {
-        Text(debug.registers)
-            .font(.system(size: 10, design: .monospaced))
-            .foregroundStyle(.secondary)
+        RegisterPills(groups: debug.groups, flash: debug.flash)
     }
 
     /// What is wrong with the last build: one tappable row per problem, because "go to the

@@ -213,6 +213,32 @@ struct NativeContractTests {
         #expect(Debug.of(#"{"paused":false,"rest":null}"#).rest == nil, "running has no stop")
     }
 
+    /// Every key the register pills and a tap's tip are read by is one Rust writes: by hand in
+    /// `emu.rs`, or as a field of the core's `Cell` and `Group`, which serde names after them.
+    ///
+    /// Read with optional casts, so a key renamed on one side only would show every pill empty, or
+    /// no tip, rather than fail.
+    @Test("The register pills and a tap's tip are read by the keys the library writes")
+    func registerKeys() throws {
+        let emu = try Self.source("src/emu.rs")
+        let regs = try String(
+            contentsOf: Self.rustDirectory
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .appendingPathComponent("crates/trs80-core/src/regs.rs"),
+            encoding: .utf8
+        )
+        let written = Set(try Regex(#""(\w+)":"#).matchesAsStrings(in: emu, group: 1))
+            .union(try Regex(#"pub (\w+):"#).matchesAsStrings(in: regs, group: 1))
+        let read = Set(
+            try Regex(#"\["(\w+)"\]"#).matchesAsStrings(in: try Self.app("Registers.swift"), group: 1)
+        )
+        #expect(read.count >= 10, "no keys were found to check")
+        #expect(read.subtracting(written).isEmpty, "read but never written: \(read.subtracting(written))")
+        #expect(emu.contains("\"groups\":"), "the readout carries the groups")
+        #expect(emu.contains("\"flash\": {"), "the readout carries the flash")
+    }
+
     /// The part of `emu.rs` that answers for the RetroStore: its requests and its rows.
     static func storeSection() throws -> String {
         let emu = try source("src/emu.rs")

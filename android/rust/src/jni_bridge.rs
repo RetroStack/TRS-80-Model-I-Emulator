@@ -693,6 +693,25 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeScreenshot<'a>(
     }
 }
 
+/// What the word at a place in the editor's source holds, as JSON, or `null`. Places are UTF-16
+/// units, as a Java string counts them.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeInspect<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass<'a>,
+    handle: jlong,
+    source: JString<'a>,
+    at: jint,
+) -> JString<'a> {
+    let text = match env.get_string(&source) {
+        Ok(s) => String::from(s),
+        Err(_) => String::new(),
+    };
+    let emu = emu!(handle, JString::from(JObject::null()));
+    let json = emu.inspect(&text, at.max(0) as usize);
+    java_string(&mut env, &json)
+}
+
 /// Every call that takes nothing and returns a string.
 #[no_mangle]
 pub extern "system" fn Java_org_retrostack_trs80_Native_nativeText<'a>(

@@ -261,6 +261,14 @@ object Native {
     external fun nativeToggleBreak(handle: Long, line: Int): Int
 
     /**
+     * What the word at [at] in [source] holds, for the bubble a tap shows: JSON
+     * `{"start", "len", "text"}` — the word's place and the words to show — or `null` when it holds
+     * nothing worth saying. Places are UTF-16 units, as a `String` counts them. [source] is the
+     * whole buffer, because a local label belongs to the label above it.
+     */
+    external fun nativeInspect(handle: Long, source: String, at: Int): String?
+
+    /**
      * Watches a range for writes or reads, or stops watching it. The machine stops on the
      * instruction after the one that touched it.
      */

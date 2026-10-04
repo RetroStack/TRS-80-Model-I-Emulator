@@ -32,7 +32,8 @@ enum Order {
     Fresh,
 }
 
-/// The handle on the worker. Dropping it ends the thread once its last call is done.
+/// The handle on the worker. Dropping it ends the thread once its last call is done, and once the
+/// machines it was handed to retire are shut down.
 pub struct Worker {
     orders: mpsc::Sender<Order>,
     answered: mpsc::Receiver<Answered>,
@@ -94,8 +95,13 @@ impl Worker {
 
 fn work(mut factory: Factory, inbox: mpsc::Receiver<Order>, outbox: mpsc::Sender<Answered>) {
     let mut agent: Option<Agent> = None;
+    // Whether anyone still takes the outcomes. Once nobody does, the calls left are not made, but
+    // a machine handed over to be retired is still shut down: the conversation going away, as when
+    // the app frees the machine, is exactly when one has been.
+    let mut heard = true;
     for order in inbox {
         match order {
+            Order::Call { .. } if !heard => {}
             Order::Call {
                 generation,
                 ticket,
@@ -105,7 +111,9 @@ fn work(mut factory: Factory, inbox: mpsc::Receiver<Order>, outbox: mpsc::Sender
                     match factory() {
                         Ok(a) => agent = Some(a),
                         Err(why) => {
-                            let _ = outbox.send((generation, ticket, failed(&call, &why)));
+                            heard = outbox
+                                .send((generation, ticket, failed(&call, &why)))
+                                .is_ok();
                             continue;
                         }
                     }
@@ -120,9 +128,7 @@ fn work(mut factory: Factory, inbox: mpsc::Receiver<Order>, outbox: mpsc::Sender
                     agent = None;
                     failed(&call, "the machine stopped during that call")
                 });
-                if outbox.send((generation, ticket, outcome)).is_err() {
-                    return;
-                }
+                heard = outbox.send((generation, ticket, outcome)).is_ok();
             }
             Order::Retire(shutdown) => shutdown(),
             Order::Tools(f) => {
@@ -235,6 +241,31 @@ mod tests {
         );
         assert!(old.try_with(|_| ()).is_err(), "the old machine is gone");
         new.shutdown();
+    }
+
+    /// The conversation goes away while a slow call runs, as when the app frees the machine. The
+    /// call finishes, and the machine handed over to be retired is still shut down after it.
+    #[test]
+    fn a_machine_retired_as_the_conversation_ends_is_still_shut_down() {
+        let session = machine(Speed::AUTHENTIC);
+        let worker = Worker::spawn(factory(&session));
+        worker
+            .call(1, 1, call("trs80_run", json!({"ms": 500, "watch": true})))
+            .unwrap();
+        let retiring = session.clone();
+        let shut = Arc::new(Mutex::new(false));
+        let done = shut.clone();
+        worker.retire(Box::new(move || {
+            retiring.shutdown();
+            *done.lock().unwrap() = true;
+        }));
+        drop(worker);
+        let until = Instant::now() + Duration::from_secs(30);
+        while !*shut.lock().unwrap() {
+            assert!(Instant::now() < until, "the machine was never shut down");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(session.try_with(|_| ()).is_err(), "the machine is gone");
     }
 
     /// No machine to call is a call that failed, not a worker that died; a new factory mends it.

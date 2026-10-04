@@ -1,0 +1,218 @@
+//! What goes to the front end to be carried, and what can become of it.
+
+/// How a request is sent.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Method {
+    Get,
+    Post,
+}
+
+/// Where a key goes in a request, without the key.
+///
+/// The front end puts `prefix` and then the key into the header named `header`. Rust never holds
+/// the key, so nothing here can write it down or send it anywhere else.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Auth {
+    pub header: &'static str,
+    pub prefix: &'static str,
+}
+
+/// One request for the front end to carry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Request {
+    pub method: Method,
+    pub url: String,
+    /// Headers that may be shown or kept. The key is never one of them.
+    pub headers: Vec<(String, String)>,
+    pub body: Option<Vec<u8>>,
+    /// Seconds the whole exchange may take.
+    pub timeout: u32,
+    /// Where the key goes, for a request that needs one.
+    pub auth: Option<Auth>,
+    /// Whether a redirect may be followed. See [`Request::follows`].
+    pub follow: bool,
+    /// Whether plain `http://` may be used, for a server on the user's own machine or network.
+    pub cleartext: bool,
+}
+
+impl Request {
+    /// A GET, with no key, no redirects and no plain http until asked for.
+    pub fn get(url: impl Into<String>, timeout: u32) -> Request {
+        Request {
+            method: Method::Get,
+            url: url.into(),
+            headers: Vec::new(),
+            body: None,
+            timeout,
+            auth: None,
+            follow: false,
+            cleartext: false,
+        }
+    }
+
+    /// A POST of `body` as JSON.
+    pub fn post_json(url: impl Into<String>, body: &serde_json::Value, timeout: u32) -> Request {
+        Request {
+            method: Method::Post,
+            headers: vec![("content-type".to_string(), "application/json".to_string())],
+            body: Some(body.to_string().into_bytes()),
+            ..Request::get(url, timeout)
+        }
+    }
+
+    /// Whether the front end follows a redirect: only when asked, and never with a key, which
+    /// would go wherever the redirect pointed.
+    pub fn follows(&self) -> bool {
+        self.follow && self.auth.is_none()
+    }
+}
+
+/// Why a request did not bring back what it was sent for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Failure {
+    /// The key is wrong, revoked, or for another provider.
+    KeyRefused(String),
+    /// Too many requests just now, or the account's quota is spent.
+    Busy(String),
+    /// The provider is overloaded or failing.
+    Overloaded(String),
+    /// No answer came at all: no connection, or no reply in time.
+    Unreachable(String),
+    /// Anything else, in the provider's own words where it gave any.
+    Other(String),
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Failure::KeyRefused(why) => write!(f, "The key was refused: {why}"),
+            Failure::Busy(why) => write!(f, "Too busy just now, or out of quota: {why}"),
+            Failure::Overloaded(why) => write!(f, "The service is overloaded or failing: {why}"),
+            Failure::Unreachable(why) => write!(f, "No answer came: {why}"),
+            Failure::Other(why) => f.write_str(why),
+        }
+    }
+}
+
+/// What an error status and its body amount to.
+///
+/// Read from the status *and* the body, because a status alone is not enough: Gemini answers a
+/// bad key with `400` and `API_KEY_INVALID`, where everyone else says `401`.
+pub fn failure(status: u16, body: &[u8]) -> Failure {
+    let why = said(body).unwrap_or_else(|| format!("status {status}"));
+    let text = String::from_utf8_lossy(body);
+    match status {
+        401 | 403 => Failure::KeyRefused(why),
+        400 if text.contains("API_KEY_INVALID") => Failure::KeyRefused(why),
+        429 => Failure::Busy(why),
+        500..=599 => Failure::Overloaded(why),
+        _ => Failure::Other(why),
+    }
+}
+
+/// The message a server put in its error, in any of the shapes they use.
+///
+/// `{"error":{"message":…}}` for most, `{"error":"…"}` for Ollama, and Gemini's, which is an
+/// array holding the object. A body that is not JSON is used as it is, if it is short and
+/// plain enough to be a sentence and not a page.
+pub fn said(body: &[u8]) -> Option<String> {
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(body) else {
+        let text = String::from_utf8_lossy(body);
+        let text = text.trim();
+        let plain = !text.is_empty() && text.len() <= 200 && !text.starts_with('<');
+        return plain.then(|| text.to_string());
+    };
+    let v = match v {
+        serde_json::Value::Array(mut items) if !items.is_empty() => items.swap_remove(0),
+        other => other,
+    };
+    let message = match &v["error"] {
+        serde_json::Value::String(s) => Some(s.clone()),
+        error => error["message"]
+            .as_str()
+            .or_else(|| v["message"].as_str())
+            .or_else(|| v["detail"].as_str())
+            .map(String::from),
+    };
+    message
+        .map(|m| m.trim().to_string())
+        .filter(|m| !m.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_keyed_request_never_follows_a_redirect() {
+        let mut r = Request::get("https://example.org/", 20);
+        r.follow = true;
+        assert!(r.follows());
+        r.auth = Some(Auth {
+            header: "authorization",
+            prefix: "Bearer ",
+        });
+        assert!(!r.follows());
+    }
+
+    /// Each provider's own refusal, as it sends it.
+    #[test]
+    fn a_refused_key_is_known_by_its_status_and_its_body() {
+        let anthropic =
+            br#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#;
+        assert_eq!(
+            failure(401, anthropic),
+            Failure::KeyRefused("invalid x-api-key".into())
+        );
+        let openai = br#"{"error":{"message":"Incorrect API key provided: sk-bad.","type":"invalid_request_error","param":null,"code":"invalid_api_key"}}"#;
+        assert_eq!(
+            failure(401, openai),
+            Failure::KeyRefused("Incorrect API key provided: sk-bad.".into())
+        );
+        // Gemini: a 400, and an array.
+        let gemini = br#"[{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"API_KEY_INVALID","domain":"googleapis.com"}]}}]"#;
+        assert_eq!(
+            failure(400, gemini),
+            Failure::KeyRefused("API key not valid. Please pass a valid API key.".into())
+        );
+        // Any other 400 is not about the key.
+        let bad = br#"{"error":{"message":"max_tokens: must be at least 1"}}"#;
+        assert_eq!(
+            failure(400, bad),
+            Failure::Other("max_tokens: must be at least 1".into())
+        );
+    }
+
+    #[test]
+    fn busy_and_overloaded_are_told_apart() {
+        let limit = br#"{"type":"error","error":{"type":"rate_limit_error","message":"Number of requests has exceeded your rate limit"}}"#;
+        assert!(matches!(failure(429, limit), Failure::Busy(_)));
+        let overloaded =
+            br#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#;
+        assert_eq!(
+            failure(529, overloaded),
+            Failure::Overloaded("Overloaded".into())
+        );
+        assert!(matches!(failure(503, b""), Failure::Overloaded(_)));
+    }
+
+    #[test]
+    fn an_error_says_what_the_server_said_in_any_of_its_shapes() {
+        assert_eq!(
+            said(br#"{"error":"model 'qwen9' not found"}"#).as_deref(),
+            Some("model 'qwen9' not found")
+        );
+        assert_eq!(
+            said(br#"{"detail":"Not authenticated"}"#).as_deref(),
+            Some("Not authenticated")
+        );
+        assert_eq!(said(b"Bad Gateway").as_deref(), Some("Bad Gateway"));
+        assert_eq!(
+            said(b"<html><body>502</body></html>"),
+            None,
+            "a page is not a sentence"
+        );
+        assert_eq!(said(b""), None);
+        assert_eq!(failure(404, b""), Failure::Other("status 404".into()));
+    }
+}

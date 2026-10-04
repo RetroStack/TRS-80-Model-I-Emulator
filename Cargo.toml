@@ -17,6 +17,7 @@ default-members = [
     "crates/trs80-host",
     "crates/trs80-agent",
     "crates/trs80-mcp",
+    "crates/trs80-chat",
     "crates/trs80-http",
     "crates/trs80-cli",
 ]
@@ -41,6 +42,7 @@ trs80-icon = { path = "crates/trs80-icon" }
 trs80-retrostore = { path = "crates/trs80-retrostore" }
 trs80-audio = { path = "crates/trs80-audio" }
 trs80-mcp = { path = "crates/trs80-mcp" }
+trs80-chat = { path = "crates/trs80-chat" }
 # default-features off here, not just at the use site: Cargo ignores a member's
 # `default-features = false` unless the workspace entry says so too, and silently — so
 # the window would drag cpal in behind the CLI's `audio` feature's back.

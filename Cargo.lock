@@ -3294,6 +3294,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "trs80-chat"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "trs80-cli"
 version = "0.1.0"
 dependencies = [

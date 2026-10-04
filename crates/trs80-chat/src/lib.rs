@@ -1,0 +1,14 @@
+//! A conversation with a language model about the program in the assembler, in which the model
+//! can work the machine and edit the source.
+//!
+//! This crate decides and does no I/O of its own. It builds each request as data, reads each
+//! reply, and says what has to happen next; carrying a request is the front end's job, because
+//! the front end is where the key is. Rust names the header a key goes in, each platform's own
+//! HTTP code adds the key, and so a key never enters this crate and cannot leak out of it.
+//!
+//! [`wire`] is a request and what can go wrong with one. [`history`] is the conversation, kept in
+//! a form that belongs to no provider. [`messages`] is Anthropic's format.
+
+pub mod history;
+pub mod messages;
+pub mod wire;

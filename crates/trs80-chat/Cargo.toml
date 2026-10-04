@@ -1,0 +1,11 @@
+[package]
+name = "trs80-chat"
+description = "A conversation with a language model that works the TRS-80 Model I emulator and edits its assembler's source"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }

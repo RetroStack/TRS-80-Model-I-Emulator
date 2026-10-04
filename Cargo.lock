@@ -3298,6 +3298,10 @@ name = "trs80-chat"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "trs80-agent",
+ "trs80-core",
+ "trs80-host",
+ "trs80-mcp",
 ]
 
 [[package]]

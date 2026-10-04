@@ -3354,6 +3354,7 @@ dependencies = [
  "trs80-agent",
  "trs80-asm",
  "trs80-audio",
+ "trs80-chat",
  "trs80-core",
  "trs80-disk",
  "trs80-host",

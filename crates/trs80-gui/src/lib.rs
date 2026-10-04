@@ -6,6 +6,7 @@
 //! an agent is working.
 
 mod browser;
+mod chat;
 mod debugger;
 mod editor;
 mod icons;
@@ -260,6 +261,8 @@ pub struct App {
     pub(crate) media_tab: library::MediaTab,
     /// The RetroStore tab's titles and pictures, kept while the window is closed.
     pub(crate) store: retrostore::StoreTab,
+    /// The editor's Chat tab: the conversation and its settings, kept while the editor is closed.
+    pub(crate) chat: chat::ChatTab,
     /// What the machine's last stop changed, for the register readouts to light.
     pub(crate) flash: pills::Flash,
     /// The settings this window started from.
@@ -419,6 +422,7 @@ impl App {
         let integer_scale = started.display.integer_scale;
         let write_back_on_exit = started.save_disks_on_exit;
         let save_on_exit = started.save_on_exit;
+        let chat = chat::ChatTab::system(&started.chat);
         App {
             chargen: CharGen::new(roms).expect("character ROM is 1024 bytes"),
             roms: roms.clone(),
@@ -461,6 +465,7 @@ impl App {
             show_media: false,
             media_tab: Default::default(),
             store: Default::default(),
+            chat,
             flash: Default::default(),
             started,
             save_to,
@@ -1468,6 +1473,10 @@ impl App {
                 // as a change. Without this, every restart left its edits on show, and
                 // pressing Apply again restarted the machine a second time for nothing.
                 self.model.applied();
+                // The chat's agent was made for the machine that has gone. A new one is made at
+                // its next call, with the character set this one has.
+                let tools = self.chat_tools();
+                self.chat.set_tools(tools);
                 match back {
                     0 => self.say("machine restarted"),
                     n => self.say(format!("machine restarted, {n} back in place")),
@@ -1521,6 +1530,7 @@ impl App {
             tapes,
             write_back_on_exit: self.write_back_on_exit,
             save_on_exit: self.save_on_exit,
+            chat: self.chat.saved(),
         }
     }
 
@@ -2283,6 +2293,9 @@ impl eframe::App for App {
         // Once a frame and before anything draws, so both windows that show the registers light
         // the same cells for the same stop.
         self.flash.see(&view.regs, view.paused);
+        // Before anything draws, so a reply that has come in, or an edit the model made, shows in
+        // this frame.
+        self.chat_pump(ctx);
         // A message names something the user just did. Left up, it sits beside live
         // readouts and reads as current.
         if self
@@ -2944,6 +2957,33 @@ mod tests {
             ("library.rs", include_str!("library.rs")),
             ("retrostore.rs", include_str!("retrostore.rs")),
             ("pills.rs", include_str!("pills.rs")),
+            ("chat.rs", include_str!("chat.rs")),
+            // The Chat tab draws the chat's own words, its notes and errors, the providers' names
+            // and what each is sent, word for word.
+            (
+                "trs80-chat/chat.rs",
+                include_str!("../../trs80-chat/src/chat.rs"),
+            ),
+            (
+                "trs80-chat/chat/settings.rs",
+                include_str!("../../trs80-chat/src/chat/settings.rs"),
+            ),
+            (
+                "trs80-chat/providers.rs",
+                include_str!("../../trs80-chat/src/providers.rs"),
+            ),
+            (
+                "trs80-chat/skills.rs",
+                include_str!("../../trs80-chat/src/skills.rs"),
+            ),
+            (
+                "trs80-chat/transcript.rs",
+                include_str!("../../trs80-chat/src/transcript.rs"),
+            ),
+            (
+                "trs80-chat/wire.rs",
+                include_str!("../../trs80-chat/src/wire.rs"),
+            ),
             // The RetroStore tab draws what that crate says about a title word for word, so
             // its literals are this window's too.
             (

@@ -19,6 +19,9 @@ trs80-icon = { workspace = true }
 # The RetroStore tab: what the store holds and what loading a title takes are decided there,
 # and only drawn here.
 trs80-retrostore = { workspace = true }
+# The editor's Chat tab: the conversation, its providers and its tools are decided there, and
+# only drawn and carried here.
+trs80-chat = { workspace = true }
 # Decoding the store's thumbnails, which it is asked for as PNGs. eframe already builds this
 # crate with PNG for the window's icon on some systems, so it adds nothing to a build.
 image = { version = "0.25", default-features = false, features = ["png"] }

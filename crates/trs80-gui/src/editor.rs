@@ -828,10 +828,15 @@ impl App {
         });
     }
 
-    /// The bottom panel: the registers, the errors, the report, the memory browser, or the watch
-    /// list.
+    /// The bottom panel: the registers, the errors, the report, the memory browser, the watch
+    /// list, or the chat.
     fn editor_panel(&mut self, ui: &mut egui::Ui, view: &MachineView) {
         use crate::browser::Pane;
+        // Outside the scroll area: the chat scrolls its transcript and holds its prompt at the
+        // foot of the panel.
+        if self.editor.pane == Pane::Chat {
+            return self.chat_pane(ui);
+        }
         egui::ScrollArea::vertical()
             .id_salt("editor-panel")
             .auto_shrink([false, false])
@@ -841,6 +846,7 @@ impl App {
                 Pane::Report => self.editor_report(ui),
                 Pane::Memory => self.memory_pane(ui, view),
                 Pane::Watch => self.watch_pane(ui, view),
+                Pane::Chat => {}
             });
     }
 
@@ -939,6 +945,7 @@ impl App {
     /// toolbar defer their actions past the end of their closures.
     fn editor_ui(&mut self, ui: &mut egui::Ui, view: &MachineView) -> Option<u32> {
         let session = &self.session;
+        let chat = &mut self.chat;
         egui::ScrollArea::both()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -1031,6 +1038,9 @@ impl App {
                         // describe this buffer, which is what the note under the buffer says and
                         // what stops a gutter mark being trusted.
                         breaks.edited();
+                        // And what the model changed before this is yours now: Undo AI edit would
+                        // throw away what you just typed.
+                        chat.edited();
                     }
 
                     // `Sense::CLICK`, never `Sense::click()`. The latter is `CLICK | FOCUSABLE`,
@@ -2285,13 +2295,14 @@ mod tests {
             .position(|b| b == "Registers")
             .expect("a Registers tab");
         assert_eq!(
-            buttons[at..at + 6],
+            buttons[at..at + 7],
             [
                 "Registers",
                 "Errors",
                 "Report",
                 "Memory",
                 "Watch",
+                "Chat",
                 "Hide the panel"
             ],
             "{buttons:?}"

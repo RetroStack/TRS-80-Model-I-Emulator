@@ -34,6 +34,8 @@ pub struct Snapshot {
     pub tapes: [Option<PathBuf>; 2],
     pub write_back_on_exit: bool,
     pub save_on_exit: bool,
+    /// The chat's provider, model and Ollama address. Its key is in the system's keychain.
+    pub chat: trs80_host::settings::Chat,
 }
 
 /// An empty folder field is not a folder.
@@ -73,6 +75,7 @@ impl Snapshot {
             media_dir: folder(&self.media_dir),
         };
         out.loaded = Loaded::from_slots(self.disks, self.tapes);
+        out.chat = self.chat;
 
         // Socket A: a file and a built-in set are the same question, so naming one clears
         // the other. `AsStarted` names neither and leaves both as they were.
@@ -132,6 +135,7 @@ mod tests {
             tapes: Default::default(),
             write_back_on_exit: false,
             save_on_exit: true,
+            chat: Default::default(),
         }
     }
 

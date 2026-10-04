@@ -88,6 +88,7 @@ pub struct Settings {
     pub display: Screen,
     pub sound: Sound,
     pub loaded: Loaded,
+    pub chat: Chat,
 }
 
 /// The machine, in a shape TOML can hold.
@@ -225,6 +226,24 @@ pub struct Sound {
     pub audio: bool,
 }
 
+/// The chat's provider and model, and where Ollama is.
+///
+/// Never a key. Keys are kept in the system's own store, under [`crate::keychain::SERVICE`], and
+/// a settings file that sits in a folder anybody can read is no place for one.
+/// `a_config_cannot_hold_a_key` holds that line.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Chat {
+    /// The provider's id: `anthropic`, `openai`, `gemini`, `meta`, `openrouter` or `ollama`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Ollama's address, when it is not on this machine's usual port.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ollama_address: Option<String>,
+}
+
 /// What was in the machine when the settings were saved.
 ///
 /// Every one of these is a path that may not be there next time — a disk on a drive that
@@ -323,6 +342,7 @@ impl Default for Settings {
             display: Screen::default(),
             sound: Sound::default(),
             loaded: Loaded::default(),
+            chat: Chat::default(),
         }
     }
 }
@@ -464,6 +484,11 @@ mod tests {
                 tape0: Some(PathBuf::from("/b.cas")),
                 ..Default::default()
             },
+            chat: Chat {
+                provider: Some("ollama".into()),
+                model: Some("qwen3:4b".into()),
+                ollama_address: Some("http://192.168.1.20:11434".into()),
+            },
             ..Default::default()
         };
 
@@ -532,6 +557,23 @@ mod tests {
     fn a_config_cannot_name_a_file_root() {
         let err = Settings::parse(Path::new("t.toml"), "file_root = \"/\"\n").unwrap_err();
         assert!(matches!(err, SettingsError::Parse { .. }), "got {err}");
+    }
+
+    /// The chat's table holds its provider and model, and no key under any name: a key written
+    /// here by hand is refused, not read and sent.
+    #[test]
+    fn a_config_cannot_hold_a_key() {
+        let ok = "[chat]\nprovider = \"openai\"\nmodel = \"gpt-5\"\n";
+        let read = Settings::parse(Path::new("t.toml"), ok).unwrap();
+        assert_eq!(read.chat.provider.as_deref(), Some("openai"));
+        for key in ["key", "api_key"] {
+            let text = format!("[chat]\nprovider = \"openai\"\n{key} = \"sk-x\"\n");
+            let err = Settings::parse(Path::new("t.toml"), &text).unwrap_err();
+            assert!(
+                matches!(err, SettingsError::Parse { .. }),
+                "{key}: got {err}"
+            );
+        }
     }
 
     /// What is missing is dropped and reported, not fatal.

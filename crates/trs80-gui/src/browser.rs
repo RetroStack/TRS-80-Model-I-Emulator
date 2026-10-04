@@ -52,7 +52,7 @@ impl Default for Memory {
     }
 }
 
-/// The five things the bottom panel can show.
+/// The six things the bottom panel can show.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum Pane {
     /// First, and where the panel opens: while debugging it is what is read after every step.
@@ -65,23 +65,26 @@ pub(crate) enum Pane {
     Report,
     Memory,
     Watch,
+    /// A conversation with a language model that can work the machine and edit the source.
+    Chat,
 }
 
 impl Pane {
     /// Every pane, in the order its tab is drawn.
-    pub(crate) const ALL: [(Pane, &'static str); 5] = [
+    pub(crate) const ALL: [(Pane, &'static str); 6] = [
         (Pane::Registers, "Registers"),
         (Pane::Errors, "Errors"),
         (Pane::Report, "Report"),
         (Pane::Memory, "Memory"),
         (Pane::Watch, "Watch"),
+        (Pane::Chat, "Chat"),
     ];
 }
 
 impl App {
     /// The tab row over the bottom panel.
     ///
-    /// Tabs because five things in one 190-point panel is the only way "show everything" fits, and
+    /// Tabs because six things in one 190-point panel is the only way "show everything" fits, and
     /// the panel is already resizable for the rest.
     ///
     /// The row ends in the fold: a chevron that takes the panel away, leaving this row where it

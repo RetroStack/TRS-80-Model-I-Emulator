@@ -107,7 +107,7 @@ impl App {
                 if let Some(stop) = &view.stopped {
                     ui.colored_label(crate::WARN, stop.note());
                 }
-                ui.monospace(view.regs.text());
+                crate::pills::draw(ui, &view.regs, &self.flash);
                 if let Some((base, name, off)) = symbols::nearest(view.pc) {
                     if off < 0x200 {
                         ui.small(format!("{base:04X}+{off:X}  {name}"));

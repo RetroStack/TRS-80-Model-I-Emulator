@@ -12,6 +12,7 @@ mod icons;
 pub mod keymap;
 pub mod lamps;
 mod library;
+mod pills;
 mod retrostore;
 pub mod settings;
 mod toolbar;
@@ -259,6 +260,8 @@ pub struct App {
     pub(crate) media_tab: library::MediaTab,
     /// The RetroStore tab's titles and pictures, kept while the window is closed.
     pub(crate) store: retrostore::StoreTab,
+    /// What the machine's last stop changed, for the register readouts to light.
+    pub(crate) flash: pills::Flash,
     /// The settings this window started from.
     ///
     /// Kept because most of what has to be written back is not visible from here: which
@@ -458,6 +461,7 @@ impl App {
             show_media: false,
             media_tab: Default::default(),
             store: Default::default(),
+            flash: Default::default(),
             started,
             save_to,
             save_on_exit,
@@ -2276,6 +2280,9 @@ impl eframe::App for App {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let view = (**self.session.view()).clone();
+        // Once a frame and before anything draws, so both windows that show the registers light
+        // the same cells for the same stop.
+        self.flash.see(&view.regs, view.paused);
         // A message names something the user just did. Left up, it sits beside live
         // readouts and reads as current.
         if self
@@ -2936,6 +2943,7 @@ mod tests {
             ("browser.rs", include_str!("browser.rs")),
             ("library.rs", include_str!("library.rs")),
             ("retrostore.rs", include_str!("retrostore.rs")),
+            ("pills.rs", include_str!("pills.rs")),
             // The RetroStore tab draws what that crate says about a title word for word, so
             // its literals are this window's too.
             (

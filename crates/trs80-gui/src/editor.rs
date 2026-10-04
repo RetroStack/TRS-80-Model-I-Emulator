@@ -308,7 +308,7 @@ const GUTTER: f32 = 86.0;
 /// `Punct` and `Name` deliberately take the ordinary text colour: in a language where most
 /// identifiers are the reader's own labels, colouring them all would leave nothing uncoloured
 /// to read against.
-fn colour(ui: &egui::Ui, kind: Kind) -> egui::Color32 {
+pub(crate) fn colour(ui: &egui::Ui, kind: Kind) -> egui::Color32 {
     let dark = ui.visuals().dark_mode;
     let rgb = |r: u8, g: u8, b: u8| egui::Color32::from_rgb(r, g, b);
     match (kind, dark) {
@@ -833,7 +833,7 @@ impl App {
             .id_salt("editor-panel")
             .auto_shrink([false, false])
             .show(ui, |ui| match self.editor.pane {
-                Pane::Registers => editor_registers(ui, view),
+                Pane::Registers => crate::pills::draw(ui, &view.regs, &self.flash),
                 Pane::Errors => self.editor_errors(ui),
                 Pane::Report => self.editor_report(ui),
                 Pane::Memory => self.memory_pane(ui, view),
@@ -1116,14 +1116,6 @@ fn file_name(path: &std::path::Path) -> String {
         .unwrap_or(path.as_os_str())
         .to_string_lossy()
         .into_owned()
-}
-
-/// The processor, as the core renders it for every front end: the registers, the flags and the
-/// shadow set, and the top of the stack.
-///
-/// From the published view, so it costs no round trip to the machine.
-fn editor_registers(ui: &mut egui::Ui, view: &MachineView) {
-    ui.monospace(view.regs.text());
 }
 
 /// Where a problem's spot is in the text, as a character index and a character count.
@@ -1619,6 +1611,46 @@ mod tests {
     ///
     /// A mailbox turn returns before the view it changed is published, so a test that draws the
     /// view straight after a Load can draw the machine as it was the moment before.
+    /// A step lights what it changed in the Registers tab — "changed" in its label as well as in
+    /// yellow — leaves the rest and R alone, and a moment later nothing is lit.
+    #[test]
+    fn a_step_lights_what_it_changed_and_then_nothing() {
+        let mut app = app();
+        // `LD A,5`, with the machine stopped on it.
+        app.session.with(|c| {
+            c.machine.write_bytes(0x7D00, &[0x3E, 0x05]);
+            c.machine.cpu.pc = 0x7D00;
+        });
+        let before = view_at(&app, 0x7D00);
+        // As `update` does once a frame.
+        app.flash.see(&before.regs, before.paused);
+        app.session.step();
+        let after = view_at(&app, 0x7D02);
+        app.flash.see(&after.regs, after.paused);
+
+        let said = text_of(&mut app, |app, ui| app.editor_panel(ui, &after));
+        let line = |name: &str| {
+            said.lines()
+                .find(|l| l.starts_with(&format!("{name} ")))
+                .unwrap_or_else(|| panic!("no {name} in {said}"))
+                .to_owned()
+        };
+        assert_eq!(line("PC"), "PC 7D02, changed");
+        assert!(line("AF").starts_with("AF 05"), "{said}");
+        assert!(line("AF").ends_with(", changed"), "{said}");
+        assert!(!line("IX").ends_with("changed"), "untouched: {said}");
+        assert!(
+            !line("R").ends_with("changed"),
+            "R moves at every step and is never lit: {said}"
+        );
+
+        app.flash.age(std::time::Duration::from_millis(
+            u64::from(trs80_core::FLASH_MS) + 1,
+        ));
+        let later = text_of(&mut app, |app, ui| app.editor_panel(ui, &after));
+        assert!(!later.contains("changed"), "the yellow has gone: {later}");
+    }
+
     fn view_at(app: &App, pc: u16) -> trs80_host::MachineView {
         for _ in 0..1000 {
             let view = app.session.view();
@@ -2024,7 +2056,8 @@ mod tests {
         );
         let said = text_of(&mut app, |app, ui| app.editor_panel(ui, &view));
         assert!(
-            said.contains("PC="),
+            said.lines()
+                .any(|l| l == format!("PC {:04X}", view.regs.pc)),
             "the registers are what it shows: {said}"
         );
     }
@@ -2036,6 +2069,7 @@ mod tests {
         use egui_kittest::kittest::Queryable;
         let mut app = app();
         let view = (**app.session.view()).clone();
+        let pc = format!("PC {:04X}", view.regs.pc);
         {
             let mut harness = egui_kittest::Harness::builder()
                 .with_size(egui::vec2(860.0, 620.0))
@@ -2044,14 +2078,14 @@ mod tests {
                 });
             harness.run();
             assert!(
-                harness.query_by_label_contains("PC=").is_some(),
+                harness.query_by_label(&pc).is_some(),
                 "open, on the registers"
             );
 
             harness.get_by_label("Hide the panel").click();
             harness.run();
             assert!(
-                harness.query_by_label_contains("PC=").is_none(),
+                harness.query_by_label(&pc).is_none(),
                 "folded, the pane is gone"
             );
             assert!(

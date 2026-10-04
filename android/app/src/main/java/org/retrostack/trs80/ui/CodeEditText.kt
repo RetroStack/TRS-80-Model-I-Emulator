@@ -139,6 +139,13 @@ class CodeEditText(context: Context) : FrameLayout(context) {
 
     /** The tip in the bubble, while there is one. */
     private var shownTip: Tip? = null
+
+    /**
+     * Whether the tip in the bubble is the mouse's. A press of the mouse's button ends its hover
+     * before the press arrives, and that must not take away a tip a tap showed: the press is a tap
+     * of its own, and on the same word it is for the text.
+     */
+    private var shownByHover = false
     private val hideLater = Runnable { hideTip() }
 
     val editor = object : EditText(context) {
@@ -213,7 +220,7 @@ class CodeEditText(context: Context) : FrameLayout(context) {
     private var hoverAt: Int? = null
     private val hoverShow = Runnable {
         val at = hoverAt ?: return@Runnable
-        onInspect(source(), at)?.let { showTip(it) } ?: hideTip()
+        onInspect(source(), at)?.let { showTip(it, byHover = true) } ?: hideTip()
     }
 
     init {
@@ -247,7 +254,7 @@ class CodeEditText(context: Context) : FrameLayout(context) {
                     MotionEvent.ACTION_HOVER_EXIT -> {
                         hoverAt = null
                         removeCallbacks(hoverShow)
-                        hideTip()
+                        if (shownByHover) hideTip()
                     }
                 }
             }
@@ -487,7 +494,7 @@ class CodeEditText(context: Context) : FrameLayout(context) {
     }
 
     /** Show a word's value in the bubble, above the word, or below it at the top of the view. */
-    private fun showTip(tip: Tip) {
+    private fun showTip(tip: Tip, byHover: Boolean = false) {
         val layout = editor.layout ?: return
         val length = editor.text?.length ?: return
         if (tip.start < 0 || tip.start + tip.len > length) return
@@ -508,6 +515,7 @@ class CodeEditText(context: Context) : FrameLayout(context) {
         bubble.visibility = VISIBLE
         bubble.bringToFront()
         shownTip = tip
+        shownByHover = byHover
         removeCallbacks(hideLater)
         postDelayed(hideLater, TIP_MS)
     }

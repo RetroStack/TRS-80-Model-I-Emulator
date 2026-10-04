@@ -41,6 +41,8 @@ pub enum Key {
     None,
     /// The key kept for this provider.
     Kept(Provider),
+    /// The key the person has just typed for this provider, being checked before it is kept.
+    Typed(Provider),
 }
 
 /// Something only the front end can do.
@@ -65,6 +67,20 @@ enum Waiting {
     Call { generation: u64, index: usize },
     /// A fetch for the skills.
     Skills(Fetch),
+    /// A key being checked.
+    Check(Provider),
+    /// A provider's models, as asked for in a generation of lists.
+    List(Provider, u64),
+    /// What one of Ollama's models can do, for a generation of lists.
+    Show(String, u64),
+}
+
+impl Waiting {
+    /// Whether it outlasts the conversation: the skills and the settings go on through Stop and
+    /// Clear.
+    fn lasting(&self) -> bool {
+        !matches!(self, Waiting::Reply { .. } | Waiting::Call { .. })
+    }
 }
 
 /// The calls of the round under way, and what each has come to so far.
@@ -96,6 +112,11 @@ pub struct Chat {
     seen: Seen,
     /// The source as it was before the model's first change since the person last typed.
     undo: Option<String>,
+    checked: Check,
+    check_ticket: Option<u64>,
+    listing: Listing,
+    list_generation: u64,
+    survey: settings::Survey,
     version: u64,
     worker: Worker,
 }
@@ -119,6 +140,11 @@ impl Chat {
             skills: Skills::new(),
             seen: Seen::default(),
             undo: None,
+            checked: Check::Idle,
+            check_ticket: None,
+            listing: Listing::Idle,
+            list_generation: 0,
+            survey: settings::Survey::default(),
             version: 0,
             worker: Worker::spawn(factory),
         }
@@ -324,6 +350,11 @@ impl Chat {
                 self.unblock(&fetch);
                 self.touch();
             }
+            Some(Waiting::Check(provider)) => self.answer_check(ticket, provider, answer),
+            Some(Waiting::List(provider, generation)) => {
+                self.answer_list(provider, generation, answer)
+            }
+            Some(Waiting::Show(name, generation)) => self.answer_show(name, generation, answer),
             _ => {}
         }
     }
@@ -489,15 +520,15 @@ impl Chat {
         self.end();
     }
 
-    /// Drop the jobs not taken yet, and stop waiting for the ones that were, but for the
-    /// skills', which go on whatever happens to the conversation.
+    /// Drop the jobs not taken yet, and stop waiting for the ones that were, but for those of
+    /// the skills and the settings, which go on whatever happens to the conversation.
     fn drop_jobs(&mut self) {
         self.jobs.retain(|job| match job {
             Job::Fetch { ticket, .. } | Job::Editor { ticket } => {
-                matches!(self.waiting.get(ticket), Some(Waiting::Skills(_)))
+                self.waiting.get(ticket).is_some_and(Waiting::lasting)
             }
         });
-        self.waiting.retain(|_, w| matches!(w, Waiting::Skills(_)));
+        self.waiting.retain(|_, w| w.lasting());
     }
 
     /// A call of the round has its outcome. Once they all have, the results go back.
@@ -557,6 +588,9 @@ impl Chat {
         self.worker.set_tools(factory);
     }
 }
+
+mod settings;
+pub use settings::{Check, Listing};
 
 #[cfg(test)]
 mod tests;

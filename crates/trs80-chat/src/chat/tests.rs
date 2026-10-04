@@ -5,17 +5,17 @@ use trs80_agent::Agent;
 use trs80_core::{MachineConfig, Roms};
 use trs80_host::{Session, Speed};
 
-fn machine(speed: Speed) -> Session {
+pub(super) fn machine(speed: Speed) -> Session {
     Session::spawn(MachineConfig::base_16k(), Roms::embedded(), speed).unwrap()
 }
 
 /// Agents on `session`, as a front end makes them.
-fn factory(session: &Session) -> Factory {
+pub(super) fn factory(session: &Session) -> Factory {
     let session = session.clone();
     Box::new(move || Agent::new(session.clone(), &Roms::embedded()).map_err(|e| e.to_string()))
 }
 
-fn setup(provider: Provider) -> Setup {
+pub(super) fn setup(provider: Provider) -> Setup {
     let model = match provider {
         Provider::Anthropic => "claude-opus-5-5",
         Provider::Ollama => "qwen3:4b",
@@ -29,7 +29,7 @@ fn setup(provider: Provider) -> Setup {
 }
 
 /// The next job, waiting for one if a machine call is still running.
-fn job(chat: &mut Chat) -> Job {
+pub(super) fn job(chat: &mut Chat) -> Job {
     let until = Instant::now() + Duration::from_secs(30);
     loop {
         if let Some(job) = chat.next_job() {
@@ -40,7 +40,7 @@ fn job(chat: &mut Chat) -> Job {
     }
 }
 
-fn fetch(job: Job) -> (u64, Request, Key) {
+pub(super) fn fetch(job: Job) -> (u64, Request, Key) {
     match job {
         Job::Fetch {
             ticket,

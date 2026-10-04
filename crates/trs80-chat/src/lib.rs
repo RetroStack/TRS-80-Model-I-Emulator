@@ -28,6 +28,6 @@ pub mod transcript;
 pub mod wire;
 pub mod worker;
 
-pub use chat::{Chat, Job, Key, Setup};
+pub use chat::{Chat, Check, Job, Key, Listing, Setup};
 pub use transcript::Row;
 pub use worker::Factory;

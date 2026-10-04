@@ -11,9 +11,11 @@
 //! every provider speaks, and [`ollama`] is Ollama's own. [`providers`] says what is particular to
 //! each provider: where it is, where the key goes, and which of its models can call tools.
 //! [`tools`] is what the model can call, and what it is told before it starts, and [`skills`] the
-//! RetroStack plugin's skills, fetched fresh from GitHub for whichever model it is. [`worker`]
-//! makes the conversation's calls on the machine, on a thread of its own.
+//! RetroStack plugin's skills, fetched fresh from GitHub for whichever model it is.
+//!
+//! [`Chat`] is the conversation itself, and what a front end drives.
 
+pub mod chat;
 pub mod completions;
 pub mod history;
 pub mod messages;
@@ -24,4 +26,5 @@ pub mod tools;
 pub mod wire;
 pub mod worker;
 
+pub use chat::{Chat, Job, Key, Row, Setup};
 pub use worker::Factory;

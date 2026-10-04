@@ -1,0 +1,452 @@
+use super::*;
+use crate::providers::{Format, OLLAMA_ADDRESS};
+use serde_json::{json, Value};
+use trs80_agent::Agent;
+use trs80_core::{MachineConfig, Roms};
+use trs80_host::{Session, Speed};
+
+fn machine(speed: Speed) -> Session {
+    Session::spawn(MachineConfig::base_16k(), Roms::embedded(), speed).unwrap()
+}
+
+/// Agents on `session`, as a front end makes them.
+fn factory(session: &Session) -> Factory {
+    let session = session.clone();
+    Box::new(move || Agent::new(session.clone(), &Roms::embedded()).map_err(|e| e.to_string()))
+}
+
+fn setup(provider: Provider) -> Setup {
+    let model = match provider {
+        Provider::Anthropic => "claude-opus-5-5",
+        Provider::Ollama => "qwen3:4b",
+        _ => "gpt-5",
+    };
+    Setup {
+        provider,
+        model: model.into(),
+        address: OLLAMA_ADDRESS.into(),
+    }
+}
+
+/// The next job, waiting for one if a machine call is still running.
+fn job(chat: &mut Chat) -> Job {
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Some(job) = chat.next_job() {
+            return job;
+        }
+        assert!(Instant::now() < until, "no job came");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn fetch(job: Job) -> (u64, Request, Key) {
+    match job {
+        Job::Fetch {
+            ticket,
+            request,
+            key,
+        } => (ticket, request, key),
+        other => panic!("expected a fetch, got {other:?}"),
+    }
+}
+
+fn body(request: &Request) -> Value {
+    serde_json::from_slice(request.body.as_deref().unwrap()).unwrap()
+}
+
+/// The next request for the model, answering any fetch for the skills on the way with no
+/// answer, so the question goes without them.
+fn reply_job(chat: &mut Chat) -> (u64, Request, Key) {
+    loop {
+        let (ticket, request, key) = fetch(job(chat));
+        if request.url.contains("github") {
+            assert_eq!(key, Key::None, "the skills go without a key");
+            chat.done(ticket, Err("offline".into()));
+            continue;
+        }
+        return (ticket, request, key);
+    }
+}
+
+fn ask_offline(chat: &mut Chat, prompt: &str) -> (u64, Request, Key) {
+    assert!(chat.ask(prompt));
+    reply_job(chat)
+}
+
+/// A reply calling `name` with `input`, as `provider` sends one.
+fn calling(provider: Provider, calls: &[(&str, Value)]) -> Vec<u8> {
+    let reply = match provider.format() {
+        Format::Messages => json!({
+            "content": calls.iter().enumerate().map(|(n, (name, input))| json!({
+                "type": "tool_use", "id": format!("toolu_{n}"), "name": name, "input": input
+            })).collect::<Vec<_>>(),
+            "stop_reason": "tool_use"
+        }),
+        Format::Completions => json!({
+            "choices": [{"finish_reason": "tool_calls", "message": {"role": "assistant", "content": null,
+                "tool_calls": calls.iter().enumerate().map(|(n, (name, input))| json!({
+                    "id": format!("call_{n}"), "type": "function",
+                    "function": {"name": name, "arguments": input.to_string()}
+                })).collect::<Vec<_>>()}}]
+        }),
+        Format::Ollama => json!({
+            "message": {"role": "assistant", "content": "",
+                "tool_calls": calls.iter().map(|(name, input)| json!({
+                    "function": {"name": name, "arguments": input}
+                })).collect::<Vec<_>>()},
+            "done": true, "done_reason": "stop"
+        }),
+    };
+    reply.to_string().into_bytes()
+}
+
+fn saying(provider: Provider, text: &str) -> Vec<u8> {
+    let reply = match provider.format() {
+        Format::Messages => {
+            json!({"content": [{"type": "text", "text": text}], "stop_reason": "end_turn"})
+        }
+        Format::Completions => json!({
+            "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": text}}]
+        }),
+        Format::Ollama => json!({
+            "message": {"role": "assistant", "content": text}, "done": true, "done_reason": "stop"
+        }),
+    };
+    reply.to_string().into_bytes()
+}
+
+/// The results the model is sent in a request, as text.
+fn results(provider: Provider, request: &Request) -> Vec<String> {
+    let b = body(request);
+    let messages = b["messages"].as_array().unwrap();
+    match provider.format() {
+        Format::Messages => messages
+            .iter()
+            .flat_map(|m| m["content"].as_array().cloned().unwrap_or_default())
+            .filter(|c| c["type"] == "tool_result")
+            .map(|c| c["content"].as_str().unwrap().to_string())
+            .collect(),
+        _ => messages
+            .iter()
+            .filter(|m| m["role"] == "tool")
+            .map(|m| m["content"].as_str().unwrap().to_string())
+            .collect(),
+    }
+}
+
+/// In each format: a question, a call to the real machine, its result in the next request, and
+/// the answer.
+#[test]
+fn a_question_runs_a_machine_call_and_sends_back_what_it_saw_in_each_format() {
+    for provider in [Provider::Anthropic, Provider::OpenAi, Provider::Ollama] {
+        let session = machine(Speed::Unthrottled);
+        let mut chat = Chat::new(setup(provider), factory(&session));
+        let (ticket, request, key) = ask_offline(&mut chat, "Where is PC?");
+        let expected_key = if provider.keyed() {
+            Key::Kept(provider)
+        } else {
+            Key::None
+        };
+        assert_eq!(key, expected_key, "{provider:?}");
+        assert!(chat.busy());
+        let names: Vec<String> = body(&request)["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| {
+                t["name"]
+                    .as_str()
+                    .or_else(|| t["function"]["name"].as_str())
+                    .unwrap()
+                    .to_string()
+            })
+            .collect();
+        assert!(names.contains(&"trs80_state".to_string()), "{names:?}");
+        assert!(
+            !names.contains(&"trs80_skill".to_string()),
+            "no skills, no skill tool"
+        );
+
+        chat.done(
+            ticket,
+            Ok((
+                200,
+                calling(provider, &[("trs80_state", json!({"what": ["cpu"]}))]),
+            )),
+        );
+        let (ticket, request, _) = reply_job(&mut chat);
+        let seen = results(provider, &request);
+        assert_eq!(seen.len(), 1, "{provider:?}");
+        assert!(seen[0].contains("PC="), "{provider:?}: {}", seen[0]);
+
+        chat.done(ticket, Ok((200, saying(provider, "PC is in the ROM."))));
+        assert!(!chat.busy());
+        assert_eq!(chat.next_job(), None);
+        assert_eq!(
+            chat.rows().last(),
+            Some(&Row::Model("PC is in the ROM.".into()))
+        );
+        assert!(chat
+            .rows()
+            .contains(&Row::Tool(r#"trs80_state {"what":["cpu"]}"#.into())));
+        assert_eq!(
+            chat.turns().len(),
+            4,
+            "{provider:?}: question, call, result, answer"
+        );
+        session.shutdown();
+    }
+}
+
+/// Canned answers for a plugin of one skill, with a file it names.
+fn skills_ready(chat: &mut Chat) {
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    chat.open();
+    let (ticket, _, _) = fetch(job(chat));
+    chat.done(ticket, Ok((200, commit.as_bytes().to_vec())));
+    let (ticket, _, _) = fetch(job(chat));
+    let tree = json!({"tree": [
+        {"path": "plugin/skills/z80-assembly/SKILL.md", "type": "blob", "size": 100},
+        {"path": "plugin/skills/z80-assembly/references/codes.md", "type": "blob", "size": 50}
+    ]});
+    chat.done(ticket, Ok((200, tree.to_string().into_bytes())));
+    let (ticket, _, _) = fetch(job(chat));
+    let skill = "---\nname: z80-assembly\ndescription: Writing Z80 assembly.\n---\n# Z80\n";
+    chat.done(ticket, Ok((200, skill.as_bytes().to_vec())));
+    assert!(
+        chat.skills_note().contains("1 from plugin commit 0123456"),
+        "{}",
+        chat.skills_note()
+    );
+}
+
+/// A round with a call for the machine, one for the editor and one for a skill file still to be
+/// fetched: all three are answered before the next request goes, in the order they were made.
+#[test]
+fn a_round_of_machine_editor_and_skill_calls_goes_back_whole() {
+    let session = machine(Speed::Unthrottled);
+    let mut chat = Chat::new(setup(Provider::Anthropic), factory(&session));
+    skills_ready(&mut chat);
+    assert!(chat.ask("Check my code."));
+    let (ticket, request, _) = fetch(job(&mut chat));
+    let b = body(&request);
+    assert!(b["system"]
+        .as_str()
+        .unwrap()
+        .contains("- z80-assembly: Writing Z80 assembly."));
+    assert!(b["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["name"] == "trs80_skill"));
+
+    let calls = [
+        ("trs80_state", json!({"what": ["cpu"]})),
+        ("trs80_editor", json!({"op": "read"})),
+        (
+            "trs80_skill",
+            json!({"name": "z80-assembly", "file": "references/codes.md"}),
+        ),
+    ];
+    chat.done(ticket, Ok((200, calling(Provider::Anthropic, &calls))));
+
+    // The editor's job and the skill's fetch, in some order, and then the next request once the
+    // machine call is in too.
+    let mut answered_editor = false;
+    let mut fetched_skill = false;
+    let next = loop {
+        match job(&mut chat) {
+            Job::Editor { ticket } => {
+                assert_eq!(
+                    chat.editor(ticket, "\tORG\t7D00h\n"),
+                    None,
+                    "a read changes nothing"
+                );
+                answered_editor = true;
+            }
+            Job::Fetch {
+                ticket, request, ..
+            } if request.url.contains("raw.githubusercontent.com") => {
+                assert!(request
+                    .url
+                    .ends_with("/plugin/skills/z80-assembly/references/codes.md"));
+                chat.done(ticket, Ok((200, b"LD A,n is 3E n".to_vec())));
+                fetched_skill = true;
+            }
+            Job::Fetch { request, .. } => break request,
+        }
+    };
+    assert!(answered_editor && fetched_skill);
+    let seen = results(Provider::Anthropic, &next);
+    assert_eq!(seen.len(), 3);
+    assert!(seen[0].contains("PC="), "{}", seen[0]);
+    assert!(seen[1].starts_with("lines 1-1 of 1"), "{}", seen[1]);
+    assert_eq!(seen[2], "LD A,n is 3E n");
+    session.shutdown();
+}
+
+/// The model calls and calls: after the round limit the chat stops it and says so.
+#[test]
+fn a_question_stops_after_the_round_limit() {
+    let session = machine(Speed::Unthrottled);
+    let mut chat = Chat::new(setup(Provider::OpenAi), factory(&session));
+    let (mut ticket, _, _) = ask_offline(&mut chat, "Read the guide forever.");
+    for _ in 0..ROUNDS {
+        chat.done(
+            ticket,
+            Ok((
+                200,
+                calling(Provider::OpenAi, &[("trs80_guide", json!({}))]),
+            )),
+        );
+        match chat.next_job() {
+            Some(job) => ticket = fetch(job).0,
+            None => break,
+        }
+    }
+    assert!(!chat.busy());
+    assert_eq!(
+        chat.rows().last(),
+        Some(&Row::Note(format!(
+            "stopped after {ROUNDS} rounds of calls; ask again to go on"
+        )))
+    );
+    // The history ends with the last round's results, so the next question can follow them.
+    assert!(matches!(chat.turns().last(), Some(Turn::Results(_))));
+    session.shutdown();
+}
+
+/// Stopped while the machine is busy with a call: the call is answered as stopped at once, and
+/// what the worker brings back later is dropped.
+#[test]
+fn stop_during_a_machine_call_ends_the_turn_and_drops_the_late_result() {
+    let session = machine(Speed::AUTHENTIC);
+    let mut chat = Chat::new(setup(Provider::Anthropic), factory(&session));
+    let (ticket, _, _) = ask_offline(&mut chat, "Run it for a while.");
+    let slow = [("trs80_run", json!({"ms": 1500, "watch": true}))];
+    chat.done(ticket, Ok((200, calling(Provider::Anthropic, &slow))));
+    assert_eq!(chat.next_job(), None, "the call is on the worker");
+    chat.stop();
+    assert!(!chat.busy());
+    let Some(Turn::Results(stopped)) = chat.turns().last() else {
+        panic!("{:?}", chat.turns().last())
+    };
+    assert!(stopped[0].error && stopped[0].text == "stopped by the person");
+    let turns = chat.turns().len();
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(chat.next_job(), None);
+    assert_eq!(chat.turns().len(), turns, "the late result changed nothing");
+
+    // And a new question goes as usual, with the stopped call answered in its history.
+    assert!(chat.ask("Never mind."));
+    let (_, request, _) = reply_job(&mut chat);
+    assert_eq!(
+        results(Provider::Anthropic, &request),
+        ["stopped by the person"]
+    );
+    session.shutdown();
+}
+
+/// A failure ends the turn with the provider's own words, and the next question can go.
+#[test]
+fn a_refused_key_or_no_answer_is_said_and_ends_the_turn() {
+    let session = machine(Speed::Unthrottled);
+    let mut chat = Chat::new(setup(Provider::Anthropic), factory(&session));
+    let (ticket, _, _) = ask_offline(&mut chat, "Hello?");
+    let refusal = br#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#;
+    chat.done(ticket, Ok((401, refusal.to_vec())));
+    assert!(!chat.busy());
+    assert_eq!(
+        chat.rows().last(),
+        Some(&Row::Error(
+            "Claude (Anthropic): The key was refused: invalid x-api-key".into()
+        ))
+    );
+    assert!(chat.ask("Again?"));
+    let (ticket, _, _) = reply_job(&mut chat);
+    chat.done(ticket, Err("Could not resolve host".into()));
+    assert_eq!(
+        chat.rows().last(),
+        Some(&Row::Error(
+            "Claude (Anthropic): No answer came: Could not resolve host".into()
+        ))
+    );
+    session.shutdown();
+}
+
+/// The key never enters this crate, so no request built here can carry it: the header it goes
+/// in is named, and left for the front end to fill.
+#[test]
+fn no_request_built_here_carries_a_key() {
+    let session = machine(Speed::Unthrottled);
+    for provider in Provider::ALL {
+        let mut chat = Chat::new(setup(provider), factory(&session));
+        let (_, request, _) = ask_offline(&mut chat, "hi");
+        assert_eq!(request.auth, provider.auth(), "{provider:?}");
+        for r in [
+            request,
+            provider.check(OLLAMA_ADDRESS),
+            provider.list(OLLAMA_ADDRESS),
+        ] {
+            for (name, _) in &r.headers {
+                let name = name.to_ascii_lowercase();
+                assert!(
+                    name != "authorization" && name != "x-api-key",
+                    "{provider:?}: {name}"
+                );
+            }
+        }
+    }
+    session.shutdown();
+}
+
+/// The first question waits for the skills; it does not wait for ever.
+#[test]
+fn a_question_does_not_go_until_the_skills_come_or_fail() {
+    let session = machine(Speed::Unthrottled);
+    let mut chat = Chat::new(setup(Provider::OpenAi), factory(&session));
+    assert!(chat.ask("hi"));
+    let (ticket, _, _) = fetch(job(&mut chat));
+    assert_eq!(
+        chat.next_job(),
+        None,
+        "held while the skills are on their way"
+    );
+    chat.done(ticket, Ok((429, Vec::new())));
+    let (_, request, _) = fetch(job(&mut chat));
+    assert!(request.url.ends_with("/chat/completions"));
+    assert!(
+        chat.skills_note().contains("limit"),
+        "{}",
+        chat.skills_note()
+    );
+    session.shutdown();
+}
+
+#[test]
+fn a_question_needs_a_model_and_ollama_a_proper_address() {
+    let session = machine(Speed::Unthrottled);
+    let mut chat = Chat::new(
+        Setup {
+            model: String::new(),
+            ..setup(Provider::OpenAi)
+        },
+        factory(&session),
+    );
+    assert!(chat.ask("hi"));
+    let (ticket, _, _) = fetch(job(&mut chat));
+    chat.done(ticket, Err("offline".into()));
+    assert_eq!(chat.next_job(), None);
+    assert!(matches!(chat.rows().last(), Some(Row::Error(e)) if e.contains("choose a model")));
+
+    chat.set_setup(Setup {
+        address: "http://localhost:11434/api".into(),
+        ..setup(Provider::Ollama)
+    });
+    assert!(chat.ask("hi"));
+    assert!(matches!(chat.rows().last(), Some(Row::Error(e)) if e.contains("Ollama's address")));
+    assert!(!chat.busy());
+    assert!(!chat.ask("   "), "nothing to ask");
+    session.shutdown();
+}

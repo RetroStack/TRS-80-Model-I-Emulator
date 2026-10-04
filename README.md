@@ -155,6 +155,60 @@ curl, wget, or PowerShell — so no build of this emulator links a TLS stack. Wi
 fetch` prints the URL, the expected size and digest, and the `dos add` command to finish by
 hand, and the tab says so.
 
+**A chat in the assembler.** The assembler window's last tab, Chat, is a conversation with a
+language model that works the machine you are looking at. It reads the screen and memory, runs
+and steps the program, and edits the source in the editor through the same tools `trs80 mcp`
+offers an agent, plus one for the source. Its edits land straight in the editor, where **Undo AI
+edit** puts back the source from before them, until you type in it yourself. Enter sends,
+Shift+Enter starts a new line, and Stop ends an answer.
+
+| Provider | Key | Where it goes |
+|---|---|---|
+| Claude (Anthropic) | yes | `api.anthropic.com` |
+| OpenAI | yes | `api.openai.com` |
+| Gemini (Google) | yes | `generativelanguage.googleapis.com`, its OpenAI-compatible API |
+| Meta (Muse) | yes | `api.meta.ai` |
+| OpenRouter | yes | `openrouter.ai`, and on to the model's own provider |
+| Ollama | none | the address you give it, `http://localhost:11434` unless you say otherwise |
+
+The gear beside the panel's fold opens the settings: the provider, its key, and a model from
+those it offers that can call tools.
+- **Save checks a key before keeping it.** A key that is refused is kept nowhere.
+- **Where the key is kept:** in the system's own store, under `org.retrostack.trs80.chat`: the
+  macOS keychain, the Windows Credential Locker, or the Secret Service through `secret-tool` on
+  Linux. Without one, a key lasts until the window closes.
+- **Where the key never goes:** into `trs80.toml`, whose `[chat]` table holds only the provider,
+  the model and Ollama's address, or onto a command line. Requests go out through curl, with
+  their headers on its standard input, so the chat needs curl; macOS and Windows 10 and later
+  ship it.
+- **What is sent, and where:** the settings say it beside the key. Your prompts, your source and
+  what the tools read from the machine go to the provider you chose, and nothing goes anywhere
+  until you ask.
+
+The model's files are confined:
+- What it saves lands in a `chat` folder in the media folder, so it cannot write over a disk or a
+  source of yours.
+- It is not shown the media library, for the reason an agent is not shown `./media`.
+
+**Your own models, through [Ollama](https://ollama.com).** Pull one that can call tools, such as
+`ollama pull qwen3`, and choose Ollama in the settings.
+- The chat asks Ollama for a 16,384-token context itself, so Ollama's default of 4,096 does not
+  cut off its instructions.
+- A reply may take up to ten minutes. A model that runs on the CPU alone can need all of that,
+  and more for a large model.
+- To use Ollama on another computer, start it there with `OLLAMA_HOST=0.0.0.0` and enter that
+  computer's address. Only Ollama is ever sent over plain `http://`, and it is never sent a key.
+
+**The RetroStack skills.** When the tab is first opened, it fetches the skills of the
+[RetroStack plugin](https://github.com/RetroStack/TRS-80-Model-I-Claude) from GitHub, all from
+one commit of its `main`:
+- The model is given each skill's name and description, and reads a skill's text, or one of its
+  references, only when it needs it. That is how Claude Code loads them, and every provider gets
+  them the same way.
+- The settings say which commit was loaded, or why none was.
+- Nothing of the plugin ships with the emulator. A change pushed to the plugin reaches the next
+  run of every window.
+
 Disks:
 
 ```sh

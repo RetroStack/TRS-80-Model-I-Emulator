@@ -51,6 +51,15 @@ those are kept in memory. A title is written to disk, into the media folder, onl
 button is pressed. Each title's terms are its own, and as with the systems above, this project
 makes no claim about any of them.
 
+The assembler's Chat tab fetches the skills of
+[RetroStack/TRS-80-Model-I-Claude](https://github.com/RetroStack/TRS-80-Model-I-Claude), a plugin
+under the MIT licence, copyright (c) 2026 RetroStack (Marcel Erz). **It is not redistributed by
+this project either.**
+- Nothing of the plugin is in this repository or in any binary built from it.
+- When the tab is first opened, its skills are fetched from GitHub, all from one commit, and kept in
+  memory for that run.
+- They go to the language model the person chose, as part of the conversation.
+
 ## Test images
 
 `crates/trs80-core/tests/real_disks.rs` and `crates/trs80-disk/tests/real_images.rs` run

@@ -8,9 +8,10 @@
 //!
 //! [`wire`] is a request and what can go wrong with one. [`history`] is the conversation, kept in
 //! a form that belongs to no provider. [`messages`] and [`completions`] are the two formats almost
-//! every provider speaks.
+//! every provider speaks, and [`ollama`] is Ollama's own.
 
 pub mod completions;
 pub mod history;
 pub mod messages;
+pub mod ollama;
 pub mod wire;

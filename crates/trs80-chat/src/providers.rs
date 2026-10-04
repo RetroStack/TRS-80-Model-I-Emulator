@@ -604,4 +604,54 @@ mod tests {
             assert_eq!(p.keyed(), p.auth().is_some(), "{p:?}");
         }
     }
+
+    /// Every keyed provider, sent a key that cannot work, answers that the key was refused, and
+    /// the key is on no command line while it travels. Ignored by default: it needs the network.
+    #[test]
+    #[ignore]
+    fn every_keyed_provider_refuses_a_made_up_key() {
+        use trs80_host::fetch::{self, Downloader, Http};
+        // Made up as the test runs, so the only place it can be is this process: a key written in
+        // the source would be on the command line of whatever shell ran an edit of it.
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        let key = format!("sk-trs80-{}-{}", std::process::id(), at.unwrap().as_nanos());
+        for provider in Provider::ALL.into_iter().filter(|p| p.keyed()) {
+            let r = provider.check("");
+            let auth = r.auth.expect("a key check carries the key");
+            let http = Http {
+                method: match r.method {
+                    Method::Get => fetch::Method::Get,
+                    Method::Post => fetch::Method::Post,
+                },
+                url: r.url.clone(),
+                headers: r.headers.clone(),
+                body: r.body.clone(),
+                timeout: r.timeout,
+                follow: r.follows(),
+                cleartext: r.cleartext,
+            };
+            let secret = vec![(auth.header.to_string(), format!("{}{key}", auth.prefix))];
+            let carried = std::thread::spawn(move || Downloader::Curl.exchange(&http, &secret));
+            #[cfg(unix)]
+            while !carried.is_finished() {
+                let ps = std::process::Command::new("ps")
+                    .args(["-axww", "-o", "command="])
+                    .output()
+                    .expect("ps");
+                let out = String::from_utf8_lossy(&ps.stdout);
+                let seen: Vec<&str> = out.lines().filter(|l| l.contains(&key)).collect();
+                assert!(seen.is_empty(), "the key on a command line: {seen:?}");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let reply = carried.join().unwrap();
+            let reply = reply.unwrap_or_else(|e| panic!("{}: {e}", provider.name()));
+            let refused = provider.checked(reply.status, &reply.body);
+            assert!(
+                matches!(refused, Err(Failure::KeyRefused(_))),
+                "{}: {} {refused:?}",
+                provider.name(),
+                reply.status
+            );
+        }
+    }
 }

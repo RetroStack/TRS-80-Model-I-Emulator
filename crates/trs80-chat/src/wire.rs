@@ -97,13 +97,15 @@ impl std::fmt::Display for Failure {
 /// What an error status and its body amount to.
 ///
 /// Read from the status *and* the body, because a status alone is not enough: Gemini answers a
-/// bad key with `400` and `API_KEY_INVALID`, where everyone else says `401`.
+/// bad key with `400`, where everyone else says `401`. Its native API names the reason,
+/// `API_KEY_INVALID`; its OpenAI-compatible one, which the chat uses, says so only in the message.
 pub fn failure(status: u16, body: &[u8]) -> Failure {
     let why = said(body).unwrap_or_else(|| format!("status {status}"));
     let text = String::from_utf8_lossy(body);
+    let about_the_key = text.contains("API_KEY_INVALID") || text.contains("valid API key");
     match status {
         401 | 403 => Failure::KeyRefused(why),
-        400 if text.contains("API_KEY_INVALID") => Failure::KeyRefused(why),
+        400 if about_the_key => Failure::KeyRefused(why),
         429 => Failure::Busy(why),
         500..=599 => Failure::Overloaded(why),
         _ => Failure::Other(why),
@@ -175,6 +177,17 @@ mod tests {
             failure(400, gemini),
             Failure::KeyRefused("API key not valid. Please pass a valid API key.".into())
         );
+        // And as its OpenAI-compatible endpoint says it now: no reason, and an object from the
+        // list of models where a chat request gets an array.
+        for body in [
+            &br#"{"error":{"code":400,"message":"Please pass a valid API key","status":"INVALID_ARGUMENT"}}"#[..],
+            br#"[{"error":{"code":400,"message":"Please pass a valid API key","status":"INVALID_ARGUMENT"}}]"#,
+        ] {
+            assert_eq!(
+                failure(400, body),
+                Failure::KeyRefused("Please pass a valid API key".into())
+            );
+        }
         // Any other 400 is not about the key.
         let bad = br#"{"error":{"message":"max_tokens: must be at least 1"}}"#;
         assert_eq!(

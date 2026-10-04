@@ -7,8 +7,10 @@
 //! HTTP code adds the key, and so a key never enters this crate and cannot leak out of it.
 //!
 //! [`wire`] is a request and what can go wrong with one. [`history`] is the conversation, kept in
-//! a form that belongs to no provider. [`messages`] is Anthropic's format.
+//! a form that belongs to no provider. [`messages`] and [`completions`] are the two formats almost
+//! every provider speaks.
 
+pub mod completions;
 pub mod history;
 pub mod messages;
 pub mod wire;

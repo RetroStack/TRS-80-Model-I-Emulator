@@ -397,6 +397,53 @@ class Machine private constructor(
 
     // ---- panels ------------------------------------------------------------------
 
+    // ---- the chat ----------------------------------------------------------------
+
+    /** Talks to [provider] with [model], and finds Ollama at [address]. Begins the chat. */
+    fun chatSetup(provider: String, model: String, address: String) =
+        guard { Native.nativeChatSetup(handle, provider, model, address) }
+
+    fun chatVersion(): Long = if (closed) 0L else Native.nativeChatVersion(handle)
+
+    /** What the Chat tab and its settings show. */
+    fun chatState(): ChatState = ChatState.of(text(Native.Text.CHAT) ?: "{}")
+
+    /** Asks the model; false while a question is being answered. */
+    fun chatAsk(prompt: String): Boolean = guardValue(false) { Native.nativeChatAsk(handle, prompt) }
+
+    /** The next job, or null while there is none. */
+    fun chatNext(): ChatJob? =
+        if (closed) null else Native.nativeChatNext(handle)?.let { ChatJob.of(it) }
+
+    /** The answer to [ticket]: a status and body, whatever the status, or why none came. */
+    fun chatDone(ticket: Long, answer: Result<ChatReply>) = guard {
+        val reply = answer.getOrNull()
+        val why = answer.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
+        Native.nativeChatDone(handle, ticket, reply?.status ?: 0, reply?.body, why)
+    }
+
+    /** Answers an editor job with [source]; the new source when the call changed it. */
+    fun chatEditor(ticket: Long, source: String): String? =
+        guardValue(null) { Native.nativeChatEditor(handle, ticket, source) }
+
+    /** The source as it was before the model's edits, or null. */
+    fun chatUndo(): String? = guardValue(null) { Native.nativeChatUndo(handle) }
+
+    /** The person typed in the editor: the model's edits before it are theirs now. */
+    fun chatEdited() = guard { Native.nativeChatDo(handle, Native.ChatDo.EDITED) }
+
+    fun chatStop() = guard { Native.nativeChatDo(handle, Native.ChatDo.STOP) }
+
+    fun chatClear() = guard { Native.nativeChatDo(handle, Native.ChatDo.CLEAR) }
+
+    /** Checks the key typed for [provider], which goes out as a [ChatJob.Fetch] keyed `typed`. */
+    fun chatCheck(provider: String, address: String) =
+        guard { Native.nativeChatAskProvider(handle, provider, address, false) }
+
+    /** Lists the models [provider] offers that can call tools. */
+    fun chatModels(provider: String, address: String) =
+        guard { Native.nativeChatAskProvider(handle, provider, address, true) }
+
     fun details(): JSONObject = JSONObject(text(Native.Text.DETAILS) ?: "{}")
     fun configJson(): String = text(Native.Text.CONFIG) ?: "{}"
     fun screenText(): String = text(Native.Text.SCREEN) ?: ""
@@ -537,6 +584,10 @@ class Machine private constructor(
             machine._look.value = look
             return machine
         }
+
+        /** Every provider the chat can talk to. */
+        fun chatProviders(): List<ChatProvider> =
+            ChatProvider.all(Native.nativeText(0L, Native.Text.CHAT_PROVIDERS, 0, 0) ?: "[]")
 
         /** The machine presets, as `name` to the sentence each one uses about itself. */
         fun presets(): List<Pair<String, String>> {

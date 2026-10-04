@@ -332,6 +332,52 @@ object Native {
      */
     external fun nativeStoreSwitch(handle: Long, id: String): String?
 
+    // ---- the chat -----------------------------------------------------------------
+
+    /**
+     * Talks to [provider], by its id, with [model], and finds Ollama at [address]. The first
+     * call begins the conversation, and the skills are fetched then. Throws for a provider
+     * there is none of.
+     */
+    external fun nativeChatSetup(handle: Long, provider: String, model: String, address: String)
+
+    /** Moves on whenever anything the Chat tab shows changes. Polled while an answer is coming. */
+    external fun nativeChatVersion(handle: Long): Long
+
+    /** Asks the model [prompt]. False while a question is being answered. */
+    external fun nativeChatAsk(handle: Long, prompt: String): Boolean
+
+    /**
+     * The next job, as JSON, or null while there is none: a request to carry, or a call on the
+     * editor's source. Also where the model's calls on the machine come back from their thread,
+     * so it is asked often while an answer is coming.
+     *
+     * **A request never holds a key.** Its `key` says whose the app adds, `kept` or `typed`, and
+     * its `auth` the header and prefix it goes in. The key stays in the app.
+     */
+    external fun nativeChatNext(handle: Long): String?
+
+    /**
+     * The answer to [ticket]: its [status] and [body] whatever the status, an error's included;
+     * or with [body] null, [why] no answer came.
+     */
+    external fun nativeChatDone(handle: Long, ticket: Long, status: Int, body: ByteArray?, why: String?)
+
+    /** Answers an editor job with the source as it is. The new source, when the call changed it. */
+    external fun nativeChatEditor(handle: Long, ticket: Long, source: String): String?
+
+    /** The source as it was before the model's edits, or null when there is nothing to undo. */
+    external fun nativeChatUndo(handle: Long): String?
+
+    /** One of [ChatDo]: the person typed in the editor, Stop, or Clear. */
+    external fun nativeChatDo(handle: Long, what: Int)
+
+    /**
+     * Checks the key typed for [provider] before it is kept, or with [list], lists the models
+     * it offers that can call tools. The answer is in [Text.CHAT].
+     */
+    external fun nativeChatAskProvider(handle: Long, provider: String, address: String, list: Boolean)
+
     // ---- the numbers both sides agree on ------------------------------------------
 
     /**
@@ -384,6 +430,22 @@ object Native {
          * processor is on, why it stopped, the registers and the watches.
          */
         const val DEBUG = 9
+
+        /** Every provider the chat can talk to, with what each is sent. Static. */
+        const val CHAT_PROVIDERS = 10
+
+        /**
+         * What the Chat tab and its settings show, as JSON: the transcript, whether an answer is
+         * coming, and where a key check and a list of models have got.
+         */
+        const val CHAT = 11
+    }
+
+    /** What [nativeChatDo] does, matching the `CHAT_` constants in `jni_bridge.rs`. */
+    object ChatDo {
+        const val EDITED = 0
+        const val STOP = 1
+        const val CLEAR = 2
     }
 
     /** Emulated dots across the screen: 64 characters of 6. */

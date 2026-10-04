@@ -65,6 +65,15 @@ class NativeContractTest {
         assertEquals(rustConst("TEXT_PAD_KEYS"), Native.Text.PAD_KEYS)
         assertEquals(rustConst("TEXT_SYNTAX"), Native.Text.SYNTAX)
         assertEquals(rustConst("TEXT_DEBUG"), Native.Text.DEBUG)
+        assertEquals(rustConst("TEXT_CHAT_PROVIDERS"), Native.Text.CHAT_PROVIDERS)
+        assertEquals(rustConst("TEXT_CHAT"), Native.Text.CHAT)
+    }
+
+    @Test
+    fun `the chat's actions have the same numbers on both sides`() {
+        assertEquals(rustConst("CHAT_EDITED"), Native.ChatDo.EDITED)
+        assertEquals(rustConst("CHAT_STOP"), Native.ChatDo.STOP)
+        assertEquals(rustConst("CHAT_CLEAR"), Native.ChatDo.CLEAR)
     }
 
     /**
@@ -138,9 +147,35 @@ class NativeContractTest {
     private val store: String by lazy {
         val emu = File("../rust/src/emu.rs").readText()
         val from = emu.indexOf("// ---- the RetroStore")
-        val to = emu.indexOf("/// Everything a panel needs", from)
+        val to = emu.indexOf("// ---- the chat", from)
         assertTrue("the RetroStore section of emu.rs has moved", from >= 0 && to > from)
         emu.substring(from, to)
+    }
+
+    /** The part of `emu.rs` that answers for the chat: its jobs, its state and its providers. */
+    private val chat: String by lazy {
+        val emu = File("../rust/src/emu.rs").readText()
+        val from = emu.indexOf("// ---- the chat")
+        val to = emu.indexOf("/// Everything a panel needs", from)
+        assertTrue("the chat section of emu.rs has moved", from >= 0 && to > from)
+        emu.substring(from, to)
+    }
+
+    /**
+     * Every key the chat's JSON is read by is one Rust writes.
+     *
+     * Read with `opt` like the store's, so a key renamed on one side only would not throw: a
+     * request would go without its header, or the transcript would come up empty.
+     */
+    @Test
+    fun `the chat's JSON is read by the keys Rust writes`() {
+        val written = Regex(""""(\w+)":""").findAll(chat).map { it.groupValues[1] }.toSet()
+        val read = Regex("""\b(?:opt\w+|get\w+|isNull)\("(\w+)"""")
+            .findAll(File("src/main/java/org/retrostack/trs80/Chat.kt").readText())
+            .map { it.groupValues[1] }
+            .toSet()
+        assertTrue("no keys were found to check", read.size > 20)
+        assertEquals("read but never written: ${read - written}", emptySet<String>(), read - written)
     }
 
     /**

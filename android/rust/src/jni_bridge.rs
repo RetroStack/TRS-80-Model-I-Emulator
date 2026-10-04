@@ -729,6 +729,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeText<'a>(
         TEXT_KEYBOARD => return java_string(&mut env, &Emu::keyboard_json()),
         TEXT_PAD_KEYS => return java_string(&mut env, &crate::pad::assignable_json()),
         TEXT_SYNTAX => return java_string(&mut env, &crate::syntax::palette_json()),
+        TEXT_CHAT_PROVIDERS => return java_string(&mut env, &Emu::chat_providers_json()),
         _ => {
             let emu = emu!(handle, JString::from(JObject::null()));
             match what {
@@ -738,6 +739,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeText<'a>(
                 TEXT_REGISTERS => emu.registers(),
                 TEXT_DISASM => emu.disassemble(addr as u16, count.max(1) as usize),
                 TEXT_DEBUG => emu.debug_json(),
+                TEXT_CHAT => emu.chat_state(),
                 other => {
                     return throw(
                         &mut env,
@@ -767,6 +769,173 @@ const TEXT_SYNTAX: jint = 8;
 /// What the editor draws while debugging: its breakpoints, the line the processor is on, why it
 /// stopped or where it is in words, which stop this is, the registers and the watches.
 const TEXT_DEBUG: jint = 9;
+/// Every provider the chat can talk to, with what each is sent. Static: it describes the build.
+const TEXT_CHAT_PROVIDERS: jint = 10;
+/// What the Chat tab and its settings show: the transcript, whether an answer is coming, and
+/// where a key check and a list of models have got.
+const TEXT_CHAT: jint = 11;
+
+// ---- the chat -------------------------------------------------------------------------
+
+/// Talk to `provider`, by its id, with `model`, and find Ollama at `address`. The first call
+/// begins the conversation.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatSetup(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    provider: JString,
+    model: JString,
+    address: JString,
+) {
+    let emu = emu!(handle);
+    let provider = rust_string(&mut env, &provider).unwrap_or_default();
+    let model = rust_string(&mut env, &model).unwrap_or_default();
+    let address = rust_string(&mut env, &address).unwrap_or_default();
+    if let Err(e) = emu.chat_setup(&provider, &model, &address) {
+        throw(&mut env, &e, ());
+    }
+}
+
+/// Moves on whenever anything the Chat tab shows changes.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatVersion(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jlong {
+    let emu = emu!(handle, 0);
+    emu.chat_version() as jlong
+}
+
+/// Ask the model. False while a question is being answered.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatAsk(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    prompt: JString,
+) -> jboolean {
+    let emu = emu!(handle, JNI_FALSE);
+    let prompt = rust_string(&mut env, &prompt).unwrap_or_default();
+    match emu.chat_ask(&prompt) {
+        true => JNI_TRUE,
+        false => JNI_FALSE,
+    }
+}
+
+/// The next job, as JSON, or null while there is none. Never holds a key.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatNext<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass,
+    handle: jlong,
+) -> JString<'a> {
+    let emu = emu!(handle, JString::from(JObject::null()));
+    match emu.chat_next() {
+        Some(json) => java_string(&mut env, &json),
+        None => JString::from(JObject::null()),
+    }
+}
+
+/// The answer to request `ticket`: its `status` and `body`, whatever the status; or with `body`
+/// null, `why` no answer came.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatDone(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    ticket: jlong,
+    status: jint,
+    body: JByteArray,
+    why: JString,
+) {
+    let emu = emu!(handle);
+    let answer = match body.is_null() {
+        true => Err(rust_string(&mut env, &why).unwrap_or_else(|| "the request failed".into())),
+        false => env
+            .convert_byte_array(&body)
+            .map(|body| (status.clamp(0, u16::MAX as jint) as u16, body))
+            .map_err(|e| format!("the answer could not be read: {e}")),
+    };
+    emu.chat_done(ticket as u64, answer);
+}
+
+/// Answer an editor job with the source as it is. The new source, when the call changed it, or
+/// null.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatEditor<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass,
+    handle: jlong,
+    ticket: jlong,
+    source: JString,
+) -> JString<'a> {
+    let emu = emu!(handle, JString::from(JObject::null()));
+    let source = rust_string(&mut env, &source).unwrap_or_default();
+    match emu.chat_editor(ticket as u64, &source) {
+        Some(text) => java_string(&mut env, &text),
+        None => JString::from(JObject::null()),
+    }
+}
+
+/// The source as it was before the model's edits, or null when there is nothing to undo.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatUndo<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass,
+    handle: jlong,
+) -> JString<'a> {
+    let emu = emu!(handle, JString::from(JObject::null()));
+    match emu.chat_undo() {
+        Some(text) => java_string(&mut env, &text),
+        None => JString::from(JObject::null()),
+    }
+}
+
+/// The person typed in the editor; Stop; Clear. One call, as the app has three buttons for it.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatDo(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    what: jint,
+) {
+    let emu = emu!(handle);
+    match what {
+        CHAT_EDITED => emu.chat_edited(),
+        CHAT_STOP => emu.chat_stop(),
+        CHAT_CLEAR => emu.chat_clear(),
+        _ => {}
+    }
+}
+
+/// Must match `Native.ChatDo` in Kotlin.
+const CHAT_EDITED: jint = 0;
+const CHAT_STOP: jint = 1;
+const CHAT_CLEAR: jint = 2;
+
+/// Check the key typed for `provider` before it is kept, or with `list`, list its models.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatAskProvider(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    provider: JString,
+    address: JString,
+    list: jboolean,
+) {
+    let emu = emu!(handle);
+    let provider = rust_string(&mut env, &provider).unwrap_or_default();
+    let address = rust_string(&mut env, &address).unwrap_or_default();
+    let asked = match list == JNI_TRUE {
+        true => emu.chat_list(&provider, &address),
+        false => emu.chat_check(&provider, &address),
+    };
+    if let Err(e) = asked {
+        throw(&mut env, &e, ());
+    }
+}
 
 // ---- the debugger -------------------------------------------------------------------
 

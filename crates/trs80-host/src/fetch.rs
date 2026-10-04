@@ -11,7 +11,13 @@
 //! a command a shell reads: curl gets it after `--url`, wget after `--`, and PowerShell from an
 //! environment variable, so a URL that came from somewhere else cannot become an option or a
 //! second command.
+//!
+//! [`Downloader::exchange`] is the other kind of transfer: a call to a web API, whose answer
+//! matters whatever its status, and which may carry a secret such as an API key. Only curl can
+//! make one, because only curl reads its headers from standard input. A header in an argument
+//! is on show to every process on the machine through `ps`.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -55,8 +61,51 @@ pub enum FetchError {
     /// The tool ran and failed. `why` is the last thing it said, when it said anything.
     #[error("could not fetch {url}{}", why.as_deref().map(|w| format!(": {w}")).unwrap_or_default())]
     Failed { url: String, why: Option<String> },
+    /// [`Downloader::exchange`] was asked of a tool that cannot carry headers privately.
+    #[error("this needs curl, which this machine does not have")]
+    NeedsCurl,
+    /// A header's name or value would have ended the header early and begun another.
+    #[error("a request header cannot hold a line break")]
+    Header,
     #[error("{0}")]
     Io(#[from] std::io::Error),
+}
+
+/// One call to a web API, for [`Downloader::exchange`].
+///
+/// Unlike [`Downloader::get`], whose error status is a failure with nothing to read, this
+/// brings back whatever the server answered. A refused key, a rate limit and an overloaded
+/// server all come back as an error status with a body saying which, and a caller has to tell
+/// them apart.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Http {
+    pub method: Method,
+    pub url: String,
+    /// Headers that may be shown or kept: a content type, an API version. A body needs its
+    /// content type named here, or curl calls it a form.
+    pub headers: Vec<(String, String)>,
+    pub body: Option<Vec<u8>>,
+    /// Seconds the whole exchange may take.
+    pub timeout: u32,
+    /// Whether a redirect is followed. Never for an exchange that carries a secret, whatever
+    /// this says: the secret would go wherever the redirect pointed.
+    pub follow: bool,
+    /// Whether plain `http://` may be used, for a server on this machine or this network.
+    /// Otherwise only `https://` is.
+    pub cleartext: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Method {
+    Get,
+    Post,
+}
+
+/// What a server answered: its status, and its body, an error's included.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reply {
+    pub status: u16,
+    pub body: Vec<u8>,
 }
 
 /// The first downloader this machine has, if it has any.
@@ -98,6 +147,74 @@ impl Downloader {
     /// POST `body` to `url`, as `application/octet-stream`, and bring back what it answers.
     pub fn post(self, url: &str, body: &[u8], progress: Progress) -> Result<Vec<u8>, FetchError> {
         self.fetch(url, Some(body), progress)
+    }
+
+    /// Make one call to a web API, and bring back its status and body whatever the status.
+    ///
+    /// `secret` holds headers that must not be seen: an API key, a bearer token. They and the
+    /// rest of the headers reach curl on its standard input, never in an argument. The body
+    /// goes through a file only this user can read, and so does what comes back.
+    ///
+    /// An error is a transfer that did not happen: no connection, a timeout, a refused
+    /// redirect. A server that answered, with any status at all, is a [`Reply`].
+    pub fn exchange(self, http: &Http, secret: &[(String, String)]) -> Result<Reply, FetchError> {
+        if self != Downloader::Curl {
+            return Err(FetchError::NeedsCurl);
+        }
+        let headers = header_lines(&http.headers, secret)?;
+        let (out, _) = Temp::create("out")?;
+        let sent = match &http.body {
+            Some(bytes) => {
+                let (file, mut handle) = Temp::create("body")?;
+                handle.write_all(bytes)?;
+                Some(file)
+            }
+            None => None,
+        };
+        let mut command = curl_exchange(
+            http,
+            !secret.is_empty(),
+            &out.0,
+            sent.as_ref().map(|f| f.0.as_path()),
+        );
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|source| FetchError::Run {
+                tool: self.name(),
+                source,
+            })?;
+        if let Some(mut stdin) = child.stdin.take() {
+            // A curl that has already given up stops reading, and says why on stderr below.
+            match stdin.write_all(headers.as_bytes()) {
+                Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => return Err(e.into()),
+                _ => {}
+            }
+        }
+        let done = child.wait_with_output()?;
+        let failed = |why: Option<String>| FetchError::Failed {
+            url: http.url.clone(),
+            why,
+        };
+        if !done.status.success() {
+            let said = String::from_utf8_lossy(&done.stderr);
+            let why = said
+                .lines()
+                .map(str::trim)
+                .rfind(|l| !l.is_empty())
+                .map(String::from);
+            return Err(failed(why));
+        }
+        let status = String::from_utf8_lossy(&done.stdout)
+            .trim()
+            .parse::<u16>()
+            .map_err(|_| failed(Some("no status came back".to_string())))?;
+        Ok(Reply {
+            status,
+            body: std::fs::read(&out.0)?,
+        })
     }
 
     fn fetch(
@@ -211,6 +328,63 @@ impl Downloader {
     }
 }
 
+/// The headers of an exchange as curl reads them from standard input: one a line, the secret
+/// ones last.
+///
+/// `Expect:` with nothing after it stops curl asking leave to send a large body and then waiting
+/// a second for an answer that many servers never give.
+fn header_lines(
+    plain: &[(String, String)],
+    secret: &[(String, String)],
+) -> Result<String, FetchError> {
+    let mut lines = String::from("Expect:\n");
+    for (name, value) in plain.iter().chain(secret) {
+        let broken = |s: &str| s.contains(['\r', '\n']);
+        if broken(name) || broken(value) || name.contains(':') || name.trim().is_empty() {
+            return Err(FetchError::Header);
+        }
+        lines.push_str(name);
+        lines.push_str(": ");
+        lines.push_str(value);
+        lines.push('\n');
+    }
+    Ok(lines)
+}
+
+/// What curl is asked to do for one exchange. `keyed` says the exchange carries a secret.
+fn curl_exchange(http: &Http, keyed: bool, out: &Path, body: Option<&Path>) -> Command {
+    let mut c = Command::new("curl");
+    // First, or it does nothing: curl would read ~/.curlrc, where one line can turn on
+    // redirects, or a trace that writes every header, the key's included, to a file.
+    c.arg("-q");
+    c.args(["-sS", "--max-time", &http.timeout.to_string()]);
+    let protocols = if http.cleartext {
+        "=http,https"
+    } else {
+        "=https"
+    };
+    c.args(["--proto", protocols]);
+    if http.follow && !keyed {
+        c.args(["-L", "--proto-redir", protocols]);
+    }
+    c.args(["-H", "@-"]);
+    match (body, http.method) {
+        (Some(body), _) => {
+            let mut from = std::ffi::OsString::from("@");
+            from.push(body);
+            c.arg("--data-binary").arg(from);
+        }
+        (None, Method::Post) => {
+            c.args(["-X", "POST"]);
+        }
+        (None, Method::Get) => {}
+    }
+    // No `-f`: an error's body is the reason for it. The status comes back on stdout.
+    c.args(["-w", "%{http_code}"]);
+    c.arg("-o").arg(out).arg("--url").arg(&http.url);
+    c
+}
+
 /// A temporary file of one transfer's own, removed when it is dropped.
 struct Temp(PathBuf);
 
@@ -222,6 +396,19 @@ impl Temp {
         let mut path = std::env::temp_dir();
         path.push(format!("trs80-fetch-{}-{n}.{what}", std::process::id()));
         Temp(path)
+    }
+
+    /// A temporary file made now, and open for writing, which only this user can read. It is
+    /// refused if anything is at its path already, so a file or link planted there first
+    /// cannot catch what is written into it.
+    fn create(what: &str) -> std::io::Result<(Temp, std::fs::File)> {
+        let temp = Temp::new(what);
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options.open(&temp.0)?;
+        Ok((temp, file))
     }
 }
 
@@ -312,6 +499,210 @@ mod tests {
         });
         let distinct: std::collections::HashSet<_> = names.iter().collect();
         assert_eq!(distinct.len(), names.len());
+    }
+
+    fn exchange_of(url: &str) -> Http {
+        Http {
+            method: Method::Post,
+            url: url.to_string(),
+            headers: vec![("content-type".into(), "application/json".into())],
+            body: Some(br#"{"q":1}"#.to_vec()),
+            timeout: 20,
+            follow: true,
+            cleartext: false,
+        }
+    }
+
+    fn key() -> Vec<(String, String)> {
+        vec![("x-api-key".into(), "sk-test-0123456789".into())]
+    }
+
+    /// Every header goes on standard input. An argument is on show to every process on the
+    /// machine, and this is where an API key travels.
+    #[test]
+    fn an_exchange_puts_no_header_on_the_command_line() {
+        let http = exchange_of(URL);
+        let c = curl_exchange(
+            &http,
+            true,
+            Path::new("/tmp/out"),
+            Some(Path::new("/tmp/b")),
+        );
+        let a = args(&c);
+        assert_eq!(a[0], "-q", "it must come first to keep ~/.curlrc out");
+        assert_eq!(
+            &a[a.len() - 2..],
+            ["--url", URL],
+            "the URL last, after --url"
+        );
+        let at = a.iter().position(|x| x == "-H").unwrap();
+        assert_eq!(a[at + 1], "@-", "headers from standard input");
+        for arg in &a {
+            assert!(!arg.contains("sk-test"), "the key is in {arg}");
+            assert!(!arg.contains("application/json"), "a header is in {arg}");
+        }
+        assert!(!a.iter().any(|x| x == "-f"), "an error's body is kept");
+        assert!(a.contains(&String::from("@/tmp/b")), "{a:?}");
+    }
+
+    /// A redirect would carry the key to wherever it points.
+    #[test]
+    fn an_exchange_that_carries_a_secret_never_follows_a_redirect() {
+        let mut http = exchange_of(URL);
+        http.follow = true;
+        let keyed = args(&curl_exchange(&http, true, Path::new("o"), None));
+        assert!(!keyed.contains(&String::from("-L")), "{keyed:?}");
+        let keyless = args(&curl_exchange(&http, false, Path::new("o"), None));
+        assert!(keyless.contains(&String::from("-L")), "{keyless:?}");
+        http.follow = false;
+        let asked_not = args(&curl_exchange(&http, false, Path::new("o"), None));
+        assert!(!asked_not.contains(&String::from("-L")), "{asked_not:?}");
+    }
+
+    #[test]
+    fn plain_http_only_when_it_is_asked_for() {
+        let mut http = exchange_of(URL);
+        let a = args(&curl_exchange(&http, false, Path::new("o"), None));
+        let at = a.iter().position(|x| x == "--proto").unwrap();
+        assert_eq!(a[at + 1], "=https");
+        http.cleartext = true;
+        let a = args(&curl_exchange(&http, false, Path::new("o"), None));
+        let at = a.iter().position(|x| x == "--proto").unwrap();
+        assert_eq!(a[at + 1], "=http,https");
+    }
+
+    /// A line break in a header would end it and begin another, of the sender's choosing.
+    #[test]
+    fn a_header_that_would_break_its_line_is_refused() {
+        let ok = header_lines(&[("a".into(), "b".into())], &key()).unwrap();
+        assert_eq!(ok, "Expect:\na: b\nx-api-key: sk-test-0123456789\n");
+        for (name, value) in [
+            ("a", "b\r\nx-evil: 1"),
+            ("a", "b\nc"),
+            ("a\nb", "c"),
+            ("a: b", "c"),
+            ("", "c"),
+        ] {
+            let bad = header_lines(&[(name.into(), value.into())], &[]);
+            assert!(
+                matches!(bad, Err(FetchError::Header)),
+                "{name:?}: {value:?}"
+            );
+            let bad = header_lines(&[], &[(name.into(), value.into())]);
+            assert!(
+                matches!(bad, Err(FetchError::Header)),
+                "secret {name:?}: {value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_curl_makes_an_exchange() {
+        for tool in [Downloader::Wget, Downloader::PowerShell] {
+            let err = tool.exchange(&exchange_of(URL), &key()).unwrap_err();
+            assert!(matches!(err, FetchError::NeedsCurl), "{err}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_an_exchange_writes_down_only_this_user_can_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let (file, _) = Temp::create("check").unwrap();
+        let mode = std::fs::metadata(&file.0).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        // And a second file is never made over one already there.
+        let taken = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&file.0);
+        assert!(taken.is_err());
+    }
+
+    /// A server on this machine that answers one request with `401` and a JSON body, and hands
+    /// back the request it was sent.
+    fn refusing_server() -> (String, std::thread::JoinHandle<String>) {
+        use std::io::{BufRead, BufReader, Read};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1/models", listener.local_addr().unwrap());
+        let served = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut request = String::new();
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = n.trim().parse().unwrap();
+                }
+                request.push_str(&line);
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            request.push_str(&String::from_utf8_lossy(&body));
+            let answer =
+                r#"{"error":{"type":"authentication_error","message":"invalid x-api-key"}}"#;
+            let mut stream = stream;
+            write!(
+                stream,
+                "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\n\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                answer.len()
+            )
+            .unwrap();
+            request
+        });
+        (url, served)
+    }
+
+    /// The whole exchange, against a server on this machine: the refusal comes back as a
+    /// status and a body to read, not as an error with nothing in it.
+    #[test]
+    fn an_exchange_brings_back_an_error_status_and_its_body() {
+        if downloader() != Some(Downloader::Curl) {
+            eprintln!("no curl; skipping");
+            return;
+        }
+        let (url, served) = refusing_server();
+        let mut http = exchange_of(&url);
+        http.cleartext = true;
+        let reply = Downloader::Curl.exchange(&http, &key()).unwrap();
+        assert_eq!(reply.status, 401);
+        assert_eq!(
+            String::from_utf8_lossy(&reply.body),
+            r#"{"error":{"type":"authentication_error","message":"invalid x-api-key"}}"#
+        );
+        let request = served.join().unwrap().to_ascii_lowercase();
+        assert!(request.starts_with("post /v1/models "), "{request}");
+        assert!(
+            request.contains("x-api-key: sk-test-0123456789\r\n"),
+            "{request}"
+        );
+        assert!(
+            request.contains("content-type: application/json\r\n"),
+            "{request}"
+        );
+        assert!(!request.contains("expect:"), "{request}");
+        assert!(request.ends_with(r#"{"q":1}"#), "{request}");
+    }
+
+    /// Plain `http://` is refused unless it was asked for, before anything is sent.
+    #[test]
+    fn plain_http_is_refused_unless_asked_for() {
+        if downloader() != Some(Downloader::Curl) {
+            eprintln!("no curl; skipping");
+            return;
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let err = Downloader::Curl
+            .exchange(&exchange_of(&url), &key())
+            .unwrap_err();
+        assert!(matches!(err, FetchError::Failed { .. }), "{err}");
     }
 
     /// curl reads `file://` URLs, which lets the whole transfer run with no network at all:

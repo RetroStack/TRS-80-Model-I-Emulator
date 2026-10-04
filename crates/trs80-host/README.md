@@ -48,7 +48,7 @@ blocks the machine at all.
 | `SerialHost` / `Endpoint` | what the RS-232 card is plugged into — nothing, a loopback plug or a socket — and the transcript of what went over it |
 | `AudioSink` / `AudioBridge` | the trait a real device implements, and the integrating resampler in front of it |
 | `MediaLibrary` / `media::place` | the folders playable media is looked for in, the one a new file goes to, and adding a file there without ever replacing a different one |
-| `fetch` | a transfer through whatever the machine already has, curl, wget or PowerShell: `downloader()`, then `get` or `post`, each with a time limit and temporary files of its own |
+| `fetch` | a transfer through whatever the machine already has, curl, wget or PowerShell: `downloader()`, then `get` or `post`, each with a time limit and temporary files of its own; and `exchange`, a call to a web API that brings back its status and body whatever the status, with its headers on curl's standard input |
 | `HostError` | a bad config, or a machine thread that has stopped |
 
 Two behaviours are worth knowing before they surprise you. The pacer resyncs rather than
@@ -59,7 +59,10 @@ quietly missing its middle is the worst thing this subsystem could hand back.
 
 `fetch` is how this project reaches the network without linking a TLS stack: it runs a program
 the machine already has. A URL never goes into a command a shell reads; curl gets it after
-`--url`, wget after `--`, and PowerShell from an environment variable.
+`--url`, wget after `--`, and PowerShell from an environment variable. An `exchange` can carry an
+API key, so only curl makes one: its headers arrive on standard input rather than as arguments
+that `ps` would show, `-q` keeps `~/.curlrc` from turning on redirects or a trace, and an exchange
+that carries a secret never follows a redirect.
 
 ## How it is checked
 

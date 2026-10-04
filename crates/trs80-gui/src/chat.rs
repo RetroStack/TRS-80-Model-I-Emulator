@@ -1062,13 +1062,6 @@ mod tests {
     fn transport(net: &Arc<Net>) -> Transport {
         let net = net.clone();
         Arc::new(move |request: &Request, key: Option<&str>| {
-            if let (Some(gate), true) = (&net.gate, request.url == MESSAGES) {
-                let (open, turn) = &**gate;
-                let mut open = open.lock().unwrap();
-                while !*open {
-                    open = turn.wait(open).unwrap();
-                }
-            }
             let body = request.body.as_deref().unwrap_or_default();
             net.carried.lock().unwrap().push(Carried {
                 url: request.url.clone(),
@@ -1076,6 +1069,13 @@ mod tests {
                 key: key.map(str::to_string),
                 body: String::from_utf8_lossy(body).into_owned(),
             });
+            if let (Some(gate), true) = (&net.gate, request.url == MESSAGES) {
+                let (open, turn) = &**gate;
+                let mut open = open.lock().unwrap();
+                while !*open {
+                    open = turn.wait(open).unwrap();
+                }
+            }
             let mut answers = net.answers.lock().unwrap();
             match answers
                 .iter()
@@ -1380,8 +1380,8 @@ mod tests {
         harness.state().session.shutdown();
     }
 
-    /// Stop, while the model is still thinking, ends the answer. What it says when it does come
-    /// back is dropped.
+    /// Stop, while the question is out and the model still thinking, ends the answer. What it
+    /// says when it does come back is dropped.
     #[test]
     fn stop_ends_an_answer_and_a_late_reply_is_dropped() {
         let gate = Arc::new((Mutex::new(false), Condvar::new()));
@@ -1399,9 +1399,9 @@ mod tests {
         });
         type_prompt(&mut harness, "what is on the screen?");
         harness.key_press(egui::Key::Enter);
-        until(&mut harness, |app| {
-            app.chat.chat.as_ref().is_some_and(Chat::busy)
-        });
+        // Out, rather than only asked: the first question can wait a moment for the skills.
+        until(&mut harness, |_| !net.carried(MESSAGES).is_empty());
+        assert!(harness.state().chat.chat.as_ref().is_some_and(Chat::busy));
         harness.get_by_label("Stop").click();
         harness.run_steps(2);
         assert!(!harness.state().chat.chat.as_ref().is_some_and(Chat::busy));
@@ -1413,8 +1413,11 @@ mod tests {
         let (open, turn) = &*gate;
         *open.lock().unwrap() = true;
         turn.notify_all();
-        until(&mut harness, |_| !net.carried(MESSAGES).is_empty());
-        harness.run();
+        until(&mut harness, |_| net.answers.lock().unwrap().is_empty());
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(5));
+            harness.step();
+        }
         let said = text(&harness);
         assert!(said.contains("stopped"), "{said}");
         assert!(!said.contains("Too late."), "{said}");

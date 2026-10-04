@@ -30,13 +30,13 @@ struct EditorLayoutTests {
     /// Enough for the source and the open panel at their least, with nothing left over.
     private var roomy: CGFloat { top + tabs + status + 2 * least }
 
-    @Test func aTallSheetGivesThePanelItsMostAndTheSourceTheRest() {
+    @Test func aTallEditorGivesThePanelItsMostAndTheSourceTheRest() {
         let s = share(2000)
         #expect(s.body == most)
         #expect(s.source == 2000 - top - tabs - status - most)
     }
 
-    @Test func aShorterSheetSharesWhatIsLeftEvenlyBetweenTheSourceAndThePanel() {
+    @Test func aShorterEditorSharesWhatIsLeftEvenlyBetweenTheSourceAndThePanel() {
         #expect(share(top + tabs + status + 300) == Split(source: 150, body: 150))
     }
 
@@ -73,8 +73,8 @@ struct EditorLayoutTests {
         }
     }
 
-    // A drag upwards, or a bigger window, only ever gives room.
-    @Test func moreOfTheSheetOnTheScreenNeverMeansLessOfAnything() {
+    // A bigger window, or the keyboard going down, only ever gives room.
+    @Test func moreOfTheEditorOnTheScreenNeverMeansLessOfAnything() {
         for open in [true, false] {
             var last = share(0, open: open)
             for visible in stride(from: CGFloat(1), through: 3000, by: 1) {
@@ -100,6 +100,77 @@ struct EditorLayoutTests {
     @Test func whileTypingTheSourceKeepsItsLeastHoweverLittleShows() {
         for visible in [0, 1, least - 1] {
             #expect(share(visible, typing: true) == Split(source: least, body: 0), "at \(visible)")
+        }
+    }
+}
+
+/// When letting go of the editor's top bar closes the editor, checked as rules. In points, for an
+/// editor 800 high, a quarter of which is 200.
+struct EditorDragTests {
+    private let height: CGFloat = 800
+    private var quarter: CGFloat { height / 4 }
+    private let flick = EditorDrag.flick
+
+    private func closes(_ pulled: CGFloat, speed: CGFloat = 0) -> Bool {
+        EditorDrag.closes(pulled: pulled, speed: speed, height: height)
+    }
+
+    // Let go gently, short of a quarter, it was a nudge rather than a close.
+    @Test func aShortSlowPullSpringsBack() {
+        for pulled in [1, 40, quarter] {
+            for speed in [-flick / 2, 0, flick / 2] {
+                #expect(!closes(pulled, speed: speed), "\(pulled) at \(speed)")
+            }
+        }
+    }
+
+    @Test func aPullPastAQuarterOfTheHeightCloses() {
+        for pulled in [quarter + 1, height / 2, height] {
+            for speed in [-flick / 2, 0, flick / 2] {
+                #expect(closes(pulled, speed: speed), "\(pulled) at \(speed)")
+            }
+        }
+    }
+
+    @Test func aFlickDownClosesHoweverShort() {
+        for pulled in [1, 10, quarter] {
+            #expect(closes(pulled, speed: flick), "\(pulled)")
+            #expect(closes(pulled, speed: 3 * flick), "\(pulled) faster")
+        }
+    }
+
+    // A change of mind: the bar went most of the way down and was thrown back up.
+    @Test func pulledPastAQuarterAndThenFlungBackUpItStays() {
+        for pulled in [quarter + 1, height / 2, height] {
+            #expect(!closes(pulled, speed: -flick), "\(pulled)")
+            #expect(!closes(pulled, speed: -3 * flick), "\(pulled) faster")
+        }
+    }
+
+    @Test func aDragThatEndsAboveWhereItBeganNeverCloses() {
+        for pulled in [0, -1, -quarter, -height] {
+            for speed in [-3 * flick, 0, flick, 3 * flick] {
+                #expect(!closes(pulled, speed: speed), "\(pulled) at \(speed)")
+            }
+        }
+    }
+
+    // Before it has been laid out, there is no quarter to pass.
+    @Test func anEditorWithNoHeightNeverCloses() {
+        for pulled in [1, quarter, height] {
+            for speed in [0, 3 * flick] {
+                #expect(!EditorDrag.closes(pulled: pulled, speed: speed, height: 0))
+            }
+        }
+    }
+
+    @Test func morePullOrMoreSpeedDownNeverTurnsACloseIntoAStay() {
+        for pulled in stride(from: -quarter, through: 2 * height, by: 20) {
+            for speed in stride(from: -3 * flick, through: 3 * flick, by: 100) {
+                guard closes(pulled, speed: speed) else { continue }
+                #expect(closes(pulled + 20, speed: speed), "\(pulled) + 20 at \(speed)")
+                #expect(closes(pulled, speed: speed + 100), "\(pulled) at \(speed) + 100")
+            }
         }
     }
 }

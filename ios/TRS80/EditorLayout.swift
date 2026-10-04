@@ -34,6 +34,26 @@ struct Split: Equatable {
     }
 }
 
+/// Whether letting go of the editor's top bar closes the editor, or springs it back.
+///
+/// `pulled` is how far the bar was dragged down, and `speed` how fast it was going down when let
+/// go, in points and points a second, both negative upwards. `height` is the editor's own.
+///
+/// A flick down closes it, however short, as it closes a sheet. A flick up keeps it open, however
+/// far it was pulled: that is a change of mind. Between the two, it closes once pulled past a
+/// quarter of its height. A drag that ends above where it began never closes it.
+enum EditorDrag {
+    /// How fast a flick is, in points a second.
+    static let flick: CGFloat = 500
+
+    static func closes(pulled: CGFloat, speed: CGFloat, height: CGFloat) -> Bool {
+        guard height > 0, pulled > 0 else { return false }
+        if speed >= flick { return true }
+        if speed <= -flick { return false }
+        return pulled > height / 4
+    }
+}
+
 /// Which of the editor's parts a view is, for `EditorSplit` to place.
 enum EditorPart {
     case controls, source, tabs, body
@@ -66,7 +86,7 @@ struct EditorSplit: Layout {
 
     /// The least the source and the open panel are given before the column scrolls instead.
     static let least: CGFloat = 100
-    /// The most the open panel takes, however tall the sheet: the rest goes to the source.
+    /// The most the open panel takes, however tall the editor: the rest goes to the source.
     static let most: CGFloat = 200
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {

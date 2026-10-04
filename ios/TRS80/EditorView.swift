@@ -2,10 +2,10 @@ import SwiftUI
 
 /// What the editor keeps while it is closed.
 ///
-/// Held by `ContentView` rather than inside the sheet, which is built afresh every time it
+/// Held by `ContentView` rather than inside the editor, which is built afresh every time it
 /// opens: a source typed, compiled and stopped at a breakpoint would otherwise be gone the moment
-/// the sheet was dismissed to watch the program run. The breakpoints are not here — they are lines
-/// kept in Rust, beside the machine, and they outlive the sheet on their own.
+/// the editor was closed to watch the program run. The breakpoints are not here — they are lines
+/// kept in Rust, beside the machine, and they outlive the editor on their own.
 @Observable
 final class EditorModel {
     var text = EditorView.template
@@ -25,6 +25,120 @@ final class EditorModel {
     var panelOpen = true
     /// The memory browser's page, cursor and fields.
     let memory = MemoryState()
+}
+
+/// The editor over the whole of the app, with a bar along its top to drag it away by and an X to
+/// close it. Code opens it again as it was left, because what it shows is kept outside it.
+///
+/// Drawn over the machine rather than presented, on an iPad as on an iPhone. An iPad's sheet
+/// cannot fill the screen, and a full-screen cover cannot be dragged. Worse, under a cover the
+/// app's main view can be taken for gone, and its `onDisappear` frees the machine and stops the
+/// sound (`TRS80App`), while its `task` is the frame clock the editor redraws on.
+///
+/// The drag lives here rather than in `EditorView`, so the editor follows the finger without being
+/// rebuilt, text view and all, at every point of the drag. `open` is a binding rather than a
+/// closure for the same reason: `ContentView` redraws sixty times a second while the machine runs,
+/// and a closure, never equal to the last one, would rebuild this as often.
+struct EditorDrawer<Content: View>: View {
+    @Binding var open: Bool
+    let content: Content
+
+    /// How far the bar is being dragged down, in points. Back to nothing, springing, when the drag
+    /// ends, and also when something else takes the touch part way, which ends it with no
+    /// `onEnded` to put it back.
+    @GestureState(resetTransaction: Transaction(animation: .spring(duration: 0.3)))
+    private var pull: CGFloat = 0
+    /// Where the bar was let go, when letting go closes the editor, so it slides away from there.
+    @State private var letGo: CGFloat = 0
+
+    init(open: Binding<Bool>, @ViewBuilder content: () -> Content) {
+        _open = open
+        self.content = content()
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            VStack(spacing: 0) {
+                bar(height: geo.size.height)
+                content
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The colour reaches under the status bar, the home indicator and the keyboard, and
+            // what is on it stays clear of all three, so the source still makes room for the
+            // keyboard. The shadow is off the top of the screen until the editor is dragged.
+            .background {
+                Rectangle()
+                    .fill(Color(.systemBackground))
+                    .shadow(color: .black.opacity(0.25), radius: 8)
+                    .ignoresSafeArea()
+            }
+        }
+        .offset(y: max(pull, letGo, 0))
+        // A swipe down from the top edge is the system's, for Notification Center, and the bar is
+        // at that edge on a phone on its side. While the editor is open, the first swipe there moves
+        // the editor; the system's takes a second.
+        .defersSystemGestures(on: .top)
+        .accessibilityElement(children: .contain)
+        // VoiceOver's two-finger scrub closes it, as it closes a sheet.
+        .accessibilityAction(.escape) { close() }
+    }
+
+    /// The grabber, the title and the X, and the place to drag the editor away by. It stays while
+    /// the source is typed in, so the way out is always in the same place.
+    private func bar(height: CGFloat) -> some View {
+        ZStack {
+            Text("Assembler")
+                .font(.headline)
+                .padding(.top, 4)
+                .accessibilityAddTraits(.isHeader)
+            Button(action: close) {
+                IconShape(icon: .close)
+                    .frame(width: 22, height: 22)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .accessibilityLabel("Close the editor")
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.trailing, 6)
+        }
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .overlay(alignment: .top) {
+            Capsule()
+                .fill(Color(.tertiaryLabel))
+                .frame(width: 36, height: 5)
+                .padding(.top, 5)
+                .accessibilityHidden(true)
+        }
+        .contentShape(Rectangle())
+        // Alongside the X's own, so a drag that starts on the X moves the editor too. Measured on
+        // the screen rather than on the bar, which moves with the finger.
+        .simultaneousGesture(
+            DragGesture(coordinateSpace: .global)
+                .updating($pull) { drag, pull, _ in pull = drag.translation.height }
+                .onEnded { drag in
+                    let closes = EditorDrag.closes(
+                        pulled: drag.translation.height,
+                        speed: drag.velocity.height,
+                        height: height
+                    )
+                    if closes {
+                        letGo = drag.translation.height
+                        close()
+                    }
+                }
+        )
+    }
+
+    /// Close it, the keyboard first, so the keyboard does not hang over the screen while the editor
+    /// slides away. `ContentView` slides it.
+    private func close() {
+        UIApplication.shared.sendAction(
+            #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil
+        )
+        open = false
+    }
 }
 
 /// The assembly editor, and the debugger in it.
@@ -54,7 +168,6 @@ struct EditorView: View {
     /// from the last stop there.
     let pausedCycles: UInt64?
 
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @State private var jump: CodeTextView.Jump?
     @State private var show: Int?
@@ -77,30 +190,23 @@ struct EditorView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                GeometryReader { geo in
-                    ScrollView {
-                        EditorSplit(room: geo.size.height, typing: typing) {
-                            if !typing { controls.editorPart(.controls) }
-                            source.editorPart(.source)
-                            if !typing {
-                                tabs.editorPart(.tabs)
-                                if model.panelOpen { panel.editorPart(.body) }
-                            }
+        VStack(spacing: 0) {
+            GeometryReader { geo in
+                ScrollView {
+                    EditorSplit(room: geo.size.height, typing: typing) {
+                        if !typing { controls.editorPart(.controls) }
+                        source.editorPart(.source)
+                        if !typing {
+                            tabs.editorPart(.tabs)
+                            if model.panelOpen { panel.editorPart(.body) }
                         }
-                        .padding(.horizontal)
                     }
-                    // Still whenever it fits, which is whenever there is room for everything.
-                    .scrollBounceBehavior(.basedOnSize)
+                    .padding(.horizontal)
                 }
-                if !typing { statusBar }
+                // Still whenever it fits, which is whenever there is room for everything.
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .navigationTitle("Assembler")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-            }
+            if !typing { statusBar }
         }
         .task { if sources.isEmpty { sources = machine.sourceFiles() } }
         // At every stop and every step; while the machine runs, twice a second is enough to watch

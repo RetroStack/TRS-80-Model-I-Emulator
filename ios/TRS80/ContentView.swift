@@ -24,16 +24,16 @@ struct ContentView: View {
     @State private var files: [URL] = []
     @State private var details: [String: Any] = [:]
     @State private var picking = false
-    /// Out here rather than in the sheet, which is built afresh each time it opens.
+    /// Out here rather than in the editor, which is built afresh each time it opens.
     @State private var editor = EditorModel()
     /// Out here for the editor's reason. Its requests run in tasks of their own, so one in
     /// flight when the sheet closes is still answered.
     @State private var store: StoreModel
     @State private var mediaTab = MediaTab.library
-    /// The editor's height, which opens at half so the screen stays in view.
-    @State private var editorDetent = PresentationDetent.medium
+    @State private var editorOpen = false
 
     @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Written out rather than left to the memberwise one, because `shift` has to be built
     /// from `machine` and `@State` cannot see another property's value in a default.
@@ -46,7 +46,7 @@ struct ContentView: View {
     }
 
     private enum Sheet: String, Identifiable {
-        case settings, media, debugger, pad, editor
+        case settings, media, debugger, pad
         var id: String { rawValue }
     }
 
@@ -56,66 +56,34 @@ struct ContentView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            ToolbarView(
-                paused: machine.status.paused,
-                speed: machine.status.speed,
-                disksDirty: disksDirty,
-                keyboardShown: keyboardShown,
-                onPower: { machine.reset(hard: true) },
-                onReset: { machine.reset(hard: false) },
-                onPlayPause: {
-                    machine.status.paused ? machine.resume() : machine.pause()
-                },
-                onSpeed: { machine.setSpeed($0) },
-                onMedia: {
-                    refreshPanels()
-                    sheet = .media
-                },
-                onSaveState: { machine.saveState("saves/quick.snap") },
-                onLoadState: { machine.loadState("saves/quick.snap") },
-                onWriteDisks: {
-                    machine.flushDisks()
-                    refreshPanels()
-                },
-                onScreenshot: { machine.screenshot() },
-                onKeyboard: { keyboardShown.toggle() },
-                onPad: { sheet = .pad },
-                onEditor: { sheet = .editor },
-                onDebug: { sheet = .debugger },
-                onSettings: { sheet = .settings }
-            )
-            BarRule()
-
-            ZStack(alignment: .topTrailing) {
-                ScreenView(machine: machine, generation: generation)
-                // Over the screen and nothing else: a pad that covered the status bar would
-                // hide the lamps, which are how you tell what the machine is doing.
-                GamePadView(machine: machine, pad: pad, shift: shift)
-                if machine.status.paused {
-                    Text("paused")
-                        .font(.readout)
-                        .foregroundStyle(.tint)
-                        .padding(10)
+        ZStack {
+            machineColumn
+                // The size the screen offers and no more, whatever is in it. The toolbar can be wider
+                // than a phone on its side, and the column reaches down under the system keyboard.
+                // A ZStack lays every child out again at its own size, which is its largest child's:
+                // the drawn keyboard would be stretched past the screen's edges, and while the
+                // source is typed in the editor would be pushed up off the top of the screen.
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                // Out of VoiceOver's reach while the editor is over it, as it is out of a finger's.
+                .accessibilityHidden(editorOpen)
+            // Drawn over the machine rather than presented as a sheet or a cover: see
+            // `EditorDrawer` for why.
+            if editorOpen {
+                EditorDrawer(open: $editorOpen) {
+                    EditorView(
+                        machine: machine,
+                        model: editor,
+                        paused: machine.status.paused,
+                        pausedAt: machine.status.paused ? machine.status.pc : nil,
+                        pausedCycles: machine.status.paused ? machine.status.cycles : nil
+                    )
                 }
+                // Kept above the machine while it slides away, rather than dropped under it.
+                .zIndex(1)
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom))
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            if keyboardShown {
-                BarRule()
-                KeyboardView(machine: machine, shift: shift)
-            }
-
-            BarRule()
-            StatusBarView(
-                status: machine.status,
-                lamps: machine.lamps,
-                message: machine.message,
-                onLamp: tapped
-            )
         }
-        .ignoresSafeArea(.keyboard)
-        .background(Color(.systemBackground))
+        .animation(.smooth(duration: 0.3), value: editorOpen)
         // The frame clock. Sixty times a second is matched to the display rather than to
         // the machine: the emulator's own pacing is Rust's business, and looking faster
         // than the panel refreshes buys nothing.
@@ -128,6 +96,14 @@ struct ContentView: View {
         .onChange(of: phase) { _, next in background(next) }
         .onChange(of: green) { _, _ in applyLook() }
         .onChange(of: scanlines) { _, _ in applyLook() }
+        .onChange(of: editorOpen) { _, _ in
+            // VoiceOver into the editor as it opens and back to the machine as it closes, once the
+            // slide is over and there is something there to find.
+            Task {
+                try? await Task.sleep(for: .milliseconds(400))
+                UIAccessibility.post(notification: .screenChanged, argument: nil)
+            }
+        }
         .sheet(item: $sheet) { which in
             switch which {
             case .settings:
@@ -162,20 +138,6 @@ struct ContentView: View {
             case .pad:
                 PadSheet(machine: machine, pad: $pad)
 
-            case .editor:
-                // The one sheet you need to see past: stepping through code whose output is
-                // hidden is not debugging. So it opens at half height with the machine live above
-                // it — the screen watched and the keyboard usable — and drags up for writing.
-                EditorView(
-                    machine: machine,
-                    model: editor,
-                    paused: machine.status.paused,
-                    pausedAt: machine.status.paused ? machine.status.pc : nil,
-                    pausedCycles: machine.status.paused ? machine.status.cycles : nil
-                )
-                .presentationDetents([.medium, .large], selection: $editorDetent)
-                .presentationBackgroundInteraction(.enabled(upThrough: .medium))
-
             case .debugger:
                 DebuggerSheet(machine: machine, paused: machine.status.paused)
             }
@@ -202,6 +164,70 @@ struct ContentView: View {
             refreshPanels()
             if soundWanted { audio.start() }
         }
+    }
+
+    /// The machine: the toolbar, the screen, the drawn keyboard and the status bar.
+    private var machineColumn: some View {
+        VStack(spacing: 0) {
+            ToolbarView(
+                paused: machine.status.paused,
+                speed: machine.status.speed,
+                disksDirty: disksDirty,
+                keyboardShown: keyboardShown,
+                onPower: { machine.reset(hard: true) },
+                onReset: { machine.reset(hard: false) },
+                onPlayPause: {
+                    machine.status.paused ? machine.resume() : machine.pause()
+                },
+                onSpeed: { machine.setSpeed($0) },
+                onMedia: {
+                    refreshPanels()
+                    sheet = .media
+                },
+                onSaveState: { machine.saveState("saves/quick.snap") },
+                onLoadState: { machine.loadState("saves/quick.snap") },
+                onWriteDisks: {
+                    machine.flushDisks()
+                    refreshPanels()
+                },
+                onScreenshot: { machine.screenshot() },
+                onKeyboard: { keyboardShown.toggle() },
+                onPad: { sheet = .pad },
+                onEditor: { editorOpen = true },
+                onDebug: { sheet = .debugger },
+                onSettings: { sheet = .settings }
+            )
+            BarRule()
+
+            ZStack(alignment: .topTrailing) {
+                ScreenView(machine: machine, generation: generation)
+                // Over the screen and nothing else: a pad that covered the status bar would
+                // hide the lamps, which are how you tell what the machine is doing.
+                GamePadView(machine: machine, pad: pad, shift: shift)
+                if machine.status.paused {
+                    Text("paused")
+                        .font(.readout)
+                        .foregroundStyle(.tint)
+                        .padding(10)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if keyboardShown {
+                BarRule()
+                KeyboardView(machine: machine, shift: shift)
+            }
+
+            BarRule()
+            StatusBarView(
+                status: machine.status,
+                lamps: machine.lamps,
+                message: machine.message,
+                onLamp: tapped
+            )
+        }
+        .ignoresSafeArea(.keyboard)
+        .background(Color(.systemBackground))
     }
 
     // MARK: - Actions

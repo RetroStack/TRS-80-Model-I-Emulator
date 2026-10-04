@@ -185,7 +185,7 @@ fn a_question_runs_a_machine_call_and_sends_back_what_it_saw_in_each_format() {
         assert_eq!(chat.next_job(), None);
         assert_eq!(
             chat.rows().last(),
-            Some(&Row::Model("PC is in the ROM.".into()))
+            Some(&Row::Prose("PC is in the ROM.".into()))
         );
         assert!(chat
             .rows()
@@ -448,5 +448,107 @@ fn a_question_needs_a_model_and_ollama_a_proper_address() {
     assert!(matches!(chat.rows().last(), Some(Row::Error(e)) if e.contains("Ollama's address")));
     assert!(!chat.busy());
     assert!(!chat.ask("   "), "nothing to ask");
+    session.shutdown();
+}
+
+/// The model edits the source twice. Undo puts back what was there before the first edit, as the
+/// person last left it.
+#[test]
+fn undo_puts_back_the_source_from_before_the_models_first_edit() {
+    let session = machine(Speed::Unthrottled);
+    let mut chat = Chat::new(setup(Provider::Anthropic), factory(&session));
+    let mine = "\tORG\t7D00h\n\tLD\tA,1\n\tRET\n";
+    let (ticket, _, _) = ask_offline(&mut chat, "Change it.");
+    let first = [(
+        "trs80_editor",
+        json!({"op": "replace", "old": "A,1", "new": "A,2"}),
+    )];
+    chat.done(ticket, Ok((200, calling(Provider::Anthropic, &first))));
+    let Job::Editor { ticket } = job(&mut chat) else {
+        panic!("an editor job")
+    };
+    let once = chat.editor(ticket, mine).unwrap();
+    assert!(chat.can_undo());
+
+    let (ticket, _, _) = reply_job(&mut chat);
+    let second = [(
+        "trs80_editor",
+        json!({"op": "replace", "old": "A,2", "new": "A,3"}),
+    )];
+    chat.done(ticket, Ok((200, calling(Provider::Anthropic, &second))));
+    let Job::Editor { ticket } = job(&mut chat) else {
+        panic!("an editor job")
+    };
+    let twice = chat.editor(ticket, &once).unwrap();
+    assert!(twice.contains("A,3"));
+
+    assert_eq!(chat.undo().as_deref(), Some(mine));
+    assert!(!chat.can_undo());
+    assert_eq!(chat.undo(), None, "once only");
+    session.shutdown();
+}
+
+/// What the person types makes the model's changes before it theirs.
+#[test]
+fn typing_in_the_editor_drops_the_undo() {
+    let session = machine(Speed::Unthrottled);
+    let mut chat = Chat::new(setup(Provider::OpenAi), factory(&session));
+    let (ticket, _, _) = ask_offline(&mut chat, "Write me a stub.");
+    let write = [("trs80_editor", json!({"op": "write", "text": "\tEND\n"}))];
+    chat.done(ticket, Ok((200, calling(Provider::OpenAi, &write))));
+    let Job::Editor { ticket } = job(&mut chat) else {
+        panic!("an editor job")
+    };
+    assert_eq!(chat.editor(ticket, "").as_deref(), Some("\tEND\n"));
+    assert!(chat.can_undo());
+    let version = chat.version();
+    chat.edited();
+    assert!(!chat.can_undo());
+    assert!(chat.version() > version, "a front end hears of it");
+    assert_eq!(chat.undo(), None);
+    session.shutdown();
+}
+
+/// Clear starts again: nothing of the conversation is sent again, what was still out is void,
+/// and the next question goes as a first one.
+#[test]
+fn clear_starts_the_conversation_again() {
+    let session = machine(Speed::AUTHENTIC);
+    let mut chat = Chat::new(setup(Provider::Anthropic), factory(&session));
+    let (ticket, _, _) = ask_offline(&mut chat, "Run it.");
+    let slow = [("trs80_run", json!({"ms": 800, "watch": true}))];
+    chat.done(ticket, Ok((200, calling(Provider::Anthropic, &slow))));
+    chat.clear();
+    assert!(!chat.busy());
+    assert!(chat.turns().is_empty() && chat.rows().is_empty());
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(chat.next_job(), None, "the late result is dropped");
+    assert!(chat.turns().is_empty());
+
+    let (ticket, request, _) = ask_offline(&mut chat, "Hello again.");
+    let sent = body(&request)["messages"].as_array().unwrap().clone();
+    assert_eq!(sent, [json!({"role": "user", "content": "Hello again."})]);
+    let look = [("trs80_state", json!({"what": ["cpu"]}))];
+    chat.done(ticket, Ok((200, calling(Provider::Anthropic, &look))));
+    let (_, request, _) = reply_job(&mut chat);
+    assert!(results(Provider::Anthropic, &request)[0].contains("PC="));
+    session.shutdown();
+}
+
+/// The model's words come to the transcript as prose and code.
+#[test]
+fn the_models_code_comes_to_the_transcript_as_code() {
+    let session = machine(Speed::Unthrottled);
+    let mut chat = Chat::new(setup(Provider::Ollama), factory(&session));
+    let (ticket, _, _) = ask_offline(&mut chat, "A loop?");
+    let text = "Like this:\n```\n\tDJNZ\tL\n```";
+    chat.done(ticket, Ok((200, saying(Provider::Ollama, text))));
+    assert_eq!(
+        &chat.rows()[1..],
+        [
+            Row::Prose("Like this:".into()),
+            Row::Code("\tDJNZ\tL".into())
+        ]
+    );
     session.shutdown();
 }

@@ -332,6 +332,7 @@ trs80-host    a thread, a mailbox and a pacer. the only thing that sleeps
 trs80-audio   the cpal device. the only crate that links platform audio
 trs80-agent   token-efficient encodings and the tool dispatcher
 trs80-mcp     Model Context Protocol over stdio
+trs80-chat    a conversation with a language model that works the machine
 trs80-http    the tool dispatcher over HTTP, and a browser view
 trs80-gui     the desktop window
 trs80-cli     the `trs80` binary

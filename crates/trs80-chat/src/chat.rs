@@ -14,6 +14,7 @@ use crate::history::{Call, Conversation, Outcome, Stop, Turn, CUT_OFF};
 use crate::providers::{Provider, MAX_TOKENS};
 use crate::skills::{Fetch, Read, Skills};
 use crate::tools::{self, failed, Kind, Seen};
+use crate::transcript::{self, said, summary, Row};
 use crate::wire::{failure, Failure, Request};
 use crate::worker::{Factory, Worker};
 use std::collections::{HashMap, VecDeque};
@@ -55,21 +56,6 @@ pub enum Job {
     Editor { ticket: u64 },
 }
 
-/// One line of the transcript.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Row {
-    /// What the person asked.
-    You(String),
-    /// What the model said.
-    Model(String),
-    /// A call the model made, in a line.
-    Tool(String),
-    /// Something the chat itself says.
-    Note(String),
-    /// Something that went wrong.
-    Error(String),
-}
-
 /// What a ticket is waiting for.
 #[derive(Debug)]
 enum Waiting {
@@ -108,6 +94,8 @@ pub struct Chat {
     held: bool,
     skills: Skills,
     seen: Seen,
+    /// The source as it was before the model's first change since the person last typed.
+    undo: Option<String>,
     version: u64,
     worker: Worker,
 }
@@ -130,6 +118,7 @@ impl Chat {
             held: false,
             skills: Skills::new(),
             seen: Seen::default(),
+            undo: None,
             version: 0,
             worker: Worker::spawn(factory),
         }
@@ -272,11 +261,17 @@ impl Chat {
             offered.push(Skills::tool());
         }
         let system = tools::system(index.as_deref().unwrap_or(""));
+        let fixed = system.len()
+            + offered
+                .iter()
+                .map(|t| t.name.len() + t.description.len() + t.schema.to_string().len())
+                .sum::<usize>();
+        let from = transcript::kept_from(&self.turns, transcript::budget(provider, fixed));
         let conversation = Conversation {
             model: &self.setup.model,
             system: &system,
             tools: &offered,
-            turns: &self.turns,
+            turns: &self.turns[from..],
             max_tokens: MAX_TOKENS,
             to: provider.id(),
         };
@@ -347,9 +342,7 @@ impl Chat {
             Err(why) => return self.fail(format!("{name}: {why}")),
         };
         self.turns.push(answer.turn());
-        if !answer.text.trim().is_empty() {
-            self.rows.push(Row::Model(answer.text.trim().to_string()));
-        }
+        self.rows.extend(said(&answer.text));
         if answer.calls.is_empty() {
             if answer.stop == Stop::Refused {
                 self.rows
@@ -451,8 +444,60 @@ impl Chat {
         }
         let call = self.round.as_ref()?.calls.get(index)?.clone();
         let (outcome, changed) = tools::editor(&call, source, &mut self.seen);
+        if changed.is_some() && self.undo.is_none() {
+            self.undo = Some(source.to_string());
+        }
         self.answer(index, outcome);
         changed
+    }
+
+    /// Whether there is a change of the model's to undo.
+    pub fn can_undo(&self) -> bool {
+        self.undo.is_some()
+    }
+
+    /// Undo the model's changes to the source: the source as it was before the first of them
+    /// since the person last typed, for the front end to put back in the editor.
+    pub fn undo(&mut self) -> Option<String> {
+        let source = self.undo.take();
+        if source.is_some() {
+            self.touch();
+        }
+        source
+    }
+
+    /// The person has typed in the editor. The model's changes before it are theirs now, and can
+    /// no longer be undone apart from what they typed. A front end calls this for the person's
+    /// own typing only, not for a change [`Chat::editor`] gave it.
+    pub fn edited(&mut self) {
+        if self.undo.take().is_some() {
+            self.touch();
+        }
+    }
+
+    /// Start again: the conversation, the transcript and the undo are emptied, everything still
+    /// out is void, and the machine's calls are made with a fresh agent. The skills stay.
+    pub fn clear(&mut self) {
+        self.generation += 1;
+        self.drop_jobs();
+        self.turns.clear();
+        self.rows.clear();
+        self.rounds = 0;
+        self.seen.clear();
+        self.undo = None;
+        self.worker.fresh();
+        self.end();
+    }
+
+    /// Drop the jobs not taken yet, and stop waiting for the ones that were, but for the
+    /// skills', which go on whatever happens to the conversation.
+    fn drop_jobs(&mut self) {
+        self.jobs.retain(|job| match job {
+            Job::Fetch { ticket, .. } | Job::Editor { ticket } => {
+                matches!(self.waiting.get(ticket), Some(Waiting::Skills(_)))
+            }
+        });
+        self.waiting.retain(|_, w| matches!(w, Waiting::Skills(_)));
     }
 
     /// A call of the round has its outcome. Once they all have, the results go back.
@@ -495,12 +540,7 @@ impl Chat {
                 .collect();
             self.turns.push(Turn::Results(outcomes));
         }
-        self.jobs.retain(|job| match job {
-            Job::Fetch { ticket, .. } | Job::Editor { ticket } => {
-                matches!(self.waiting.get(ticket), Some(Waiting::Skills(_)))
-            }
-        });
-        self.waiting.retain(|_, w| matches!(w, Waiting::Skills(_)));
+        self.drop_jobs();
         self.rows.push(Row::Note("stopped".into()));
         self.end();
     }
@@ -515,21 +555,6 @@ impl Chat {
     /// one [`Chat::retire`] was given.
     pub fn set_tools(&mut self, factory: Factory) {
         self.worker.set_tools(factory);
-    }
-}
-
-/// A call in a line: its name and its arguments.
-fn summary(call: &Call) -> String {
-    let args = match &call.input {
-        serde_json::Value::Object(map) if map.is_empty() => String::new(),
-        input => input.to_string(),
-    };
-    let line = format!("{} {args}", call.name);
-    let line = line.trim_end();
-    if line.chars().count() > 120 {
-        format!("{}…", line.chars().take(119).collect::<String>())
-    } else {
-        line.to_string()
     }
 }
 

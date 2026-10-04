@@ -13,7 +13,8 @@
 //! [`tools`] is what the model can call, and what it is told before it starts, and [`skills`] the
 //! RetroStack plugin's skills, fetched fresh from GitHub for whichever model it is.
 //!
-//! [`Chat`] is the conversation itself, and what a front end drives.
+//! [`Chat`] is the conversation itself, and what a front end drives; [`transcript`] is what the
+//! person sees of it, and how much of it is sent.
 
 pub mod chat;
 pub mod completions;
@@ -23,8 +24,10 @@ pub mod ollama;
 pub mod providers;
 pub mod skills;
 pub mod tools;
+pub mod transcript;
 pub mod wire;
 pub mod worker;
 
-pub use chat::{Chat, Job, Key, Row, Setup};
+pub use chat::{Chat, Job, Key, Setup};
+pub use transcript::Row;
 pub use worker::Factory;

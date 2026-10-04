@@ -28,6 +28,8 @@ enum Order {
     Retire(Box<dyn FnOnce() + Send>),
     /// Make agents with this from now on.
     Tools(Factory),
+    /// Forget the agent; the next call makes a new one.
+    Fresh,
 }
 
 /// The handle on the worker. Dropping it ends the thread once its last call is done.
@@ -82,6 +84,12 @@ impl Worker {
     pub fn set_tools(&self, factory: Factory) {
         let _ = self.orders.send(Order::Tools(factory));
     }
+
+    /// Forget the agent, as at the start of a new conversation: the next call makes a new one,
+    /// with nothing remembered from the calls before.
+    pub fn fresh(&self) {
+        let _ = self.orders.send(Order::Fresh);
+    }
 }
 
 fn work(mut factory: Factory, inbox: mpsc::Receiver<Order>, outbox: mpsc::Sender<Answered>) {
@@ -121,6 +129,7 @@ fn work(mut factory: Factory, inbox: mpsc::Receiver<Order>, outbox: mpsc::Sender
                 factory = f;
                 agent = None;
             }
+            Order::Fresh => agent = None,
         }
     }
 }

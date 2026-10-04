@@ -89,7 +89,8 @@ impl App {
     ///
     /// The row ends in the fold: a chevron that takes the panel away, leaving this row where it
     /// was, and brings it back. A tab pressed while it is folded brings it back on that tab, which
-    /// is the only reason to press one then.
+    /// is the only reason to press one then. Beside it, while the chat is showing, is the chat's
+    /// gear.
     pub(crate) fn editor_pane_tabs(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             for (pane, name) in Pane::ALL {
@@ -107,6 +108,18 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if chevron(ui, self.editor.panel_open).clicked() {
                     self.editor.panel_open = !self.editor.panel_open;
+                }
+                let chatting = self.editor.pane == Pane::Chat && self.editor.panel_open;
+                if chatting
+                    && end_button(
+                        ui,
+                        Icon::Gear,
+                        "Chat settings",
+                        "the provider, its key and the model",
+                    )
+                    .clicked()
+                {
+                    self.chat.toggle_settings();
                 }
             });
         });
@@ -385,23 +398,32 @@ impl App {
 /// Drawn from the icon set rather than typed: the arrow characters are in no font this window can
 /// rely on, which is the icon set's reason to exist.
 fn chevron(ui: &mut egui::Ui, open: bool) -> egui::Response {
+    if open {
+        end_button(
+            ui,
+            Icon::ChevronDown,
+            "Hide the panel",
+            "fold the panel away, leaving its tabs",
+        )
+    } else {
+        end_button(
+            ui,
+            Icon::ChevronUp,
+            "Show the panel",
+            "bring the panel back",
+        )
+    }
+}
+
+/// A small drawn button at the end of the tab row: the fold, and the chat's gear.
+fn end_button(ui: &mut egui::Ui, icon: Icon, label: &str, tip: &str) -> egui::Response {
     // `Sense::CLICK`, for the same reason as the tabs beside it.
     let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(20.0), egui::Sense::CLICK);
-    let label = if open {
-        "Hide the panel"
-    } else {
-        "Show the panel"
-    };
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
     });
     if ui.is_rect_visible(rect) {
         let look = ui.style().interact(&response);
-        let icon = if open {
-            Icon::ChevronDown
-        } else {
-            Icon::ChevronUp
-        };
         ui.painter().extend(crate::icons::shapes(
             rect.shrink(3.0),
             look.fg_stroke.color,
@@ -409,15 +431,7 @@ fn chevron(ui: &mut egui::Ui, open: bool) -> egui::Response {
             icon,
         ));
     }
-    crate::tip(
-        ui,
-        &response,
-        if open {
-            "fold the panel away, leaving its tabs"
-        } else {
-            "bring the panel back"
-        },
-    );
+    crate::tip(ui, &response, tip);
     response
 }
 

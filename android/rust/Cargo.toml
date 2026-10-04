@@ -37,6 +37,9 @@ trs80-agent = { path = "../../crates/trs80-agent" }
 # The RetroStore: what to fetch from it, and what loading a title takes. The app moves the
 # bytes over its own HTTP, so nothing here links TLS.
 trs80-retrostore = { path = "../../crates/trs80-retrostore" }
+# The editor's chat: what is sent, what came back and what happens next. The app moves the bytes
+# over its own HTTP and adds the key itself, so neither TLS nor a key is ever in here.
+trs80-chat = { path = "../../crates/trs80-chat" }
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 serde_json = "1"
 

@@ -37,6 +37,8 @@ use std::time::{Duration, Instant};
 use trs80_agent::asm::{MapState, SourceBreaks, Start, Went};
 use trs80_agent::browse;
 use trs80_agent::inspect::{self, Names};
+use trs80_chat::providers::Provider;
+use trs80_chat::{Chat, Check, Job, Key, Listing, Row, Setup};
 use trs80_core::{CellRect, CharGen, MachineConfig, Roms, TextEncoding};
 use trs80_host::{MachineView, Session, Speed};
 
@@ -143,6 +145,12 @@ pub struct Emu {
     flash: std::sync::Mutex<trs80_core::Changes>,
     /// The names the last build defined, for a tap on a word in the source.
     names: Names,
+    /// The editor's chat, begun the first time its tab is shown.
+    ///
+    /// Held here so that what is sent, what came back and what happens next are all decided in
+    /// Rust, the same way the desktop window decides them. The app carries the requests, adding
+    /// the key itself: the key never crosses into this library.
+    chat: Option<Chat>,
 }
 
 impl Emu {
@@ -176,6 +184,7 @@ impl Emu {
             store: trs80_retrostore::Store::new(),
             flash: Default::default(),
             names: Names::default(),
+            chat: None,
         })
     }
 
@@ -201,10 +210,22 @@ impl Emu {
         // The names are the source's, not the machine's. The flash starts again: the new machine's
         // first stop has nothing before it to differ from.
         next.names = std::mem::take(&mut self.names);
+        // The conversation is about the source and the person's questions, and goes on with the
+        // new machine. Its calls are made on a thread of its own, and one may be under way on the
+        // old machine right now: the old machine is shut down only once that call is done.
+        next.chat = self.chat.take();
+        let tools = next.chat_tools();
         // Swap rather than assign field by field: the old session's thread is shut down
         // by `Drop`, and doing it in the wrong order would leave two machines running.
         let old = std::mem::replace(self, next);
-        old.session.shutdown();
+        match &mut self.chat {
+            Some(chat) => {
+                let session = old.session.clone();
+                chat.retire(Box::new(move || session.shutdown()));
+                chat.set_tools(tools);
+            }
+            None => old.session.shutdown(),
+        }
         Ok(())
     }
 
@@ -1164,6 +1185,242 @@ impl Emu {
         })
     }
 
+    // ---- the chat ---------------------------------------------------------------------------
+
+    /// What the chat's calls on the machine are made with: an agent on this machine, whose file
+    /// tool reaches only a `chat` folder in the app's storage, so nothing the model saves can land
+    /// on a disk or a source of the person's.
+    fn chat_tools(&self) -> trs80_chat::Factory {
+        let (session, roms) = (self.session.clone(), self.roms.clone());
+        let folder = self.root.join("chat");
+        Box::new(move || {
+            std::fs::create_dir_all(&folder)
+                .and_then(|()| trs80_agent::Root::new(&folder))
+                .map_err(|e| format!("the chat's folder: {e}"))
+                .and_then(|root| {
+                    trs80_agent::Agent::with_root(session.clone(), &roms, root)
+                        .map_err(|e| e.to_string())
+                })
+        })
+    }
+
+    /// Talk to `provider` (its id), with `model`, and find Ollama at `address`. The first call
+    /// starts the conversation, and the skills are fetched then.
+    pub fn chat_setup(&mut self, provider: &str, model: &str, address: &str) -> Result<(), String> {
+        let provider = Provider::from_id(provider)
+            .ok_or_else(|| format!("there is no provider {provider:?}"))?;
+        let setup = Setup {
+            provider,
+            model: model.trim().to_string(),
+            address: address.trim().to_string(),
+        };
+        match &mut self.chat {
+            Some(chat) => chat.set_setup(setup),
+            None => {
+                let mut chat = Chat::new(setup, self.chat_tools());
+                chat.open();
+                self.chat = Some(chat);
+            }
+        }
+        Ok(())
+    }
+
+    /// Every provider, for the settings, as JSON: `[{"id", "name", "keyed", "hint", "sends"}]`.
+    pub fn chat_providers_json() -> String {
+        let all: Vec<serde_json::Value> = Provider::ALL
+            .iter()
+            .map(|p| {
+                serde_json::json!({
+                    "id": p.id(), "name": p.name(), "keyed": p.keyed(),
+                    "hint": p.key_hint(), "sends": p.sends(),
+                })
+            })
+            .collect();
+        serde_json::Value::Array(all).to_string()
+    }
+
+    /// Moves on whenever anything the Chat tab shows changes, so the app knows when to read
+    /// [`Emu::chat_state`] again. 0 before the chat has begun.
+    pub fn chat_version(&self) -> u64 {
+        self.chat.as_ref().map_or(0, Chat::version)
+    }
+
+    /// What the Chat tab and its settings show, as JSON.
+    ///
+    /// `rows` is the transcript, each `{"kind": "you" | "prose" | "code" | "tool" | "note" |
+    /// "error", "text"}`. `check` and `models` are where the settings' key check and list of
+    /// models have got: `state` is `idle`, `checking` or `listing`, `passed` or `listed`, or
+    /// `failed` with `why`, each with the `provider` it is for. A list carries its `models`, each
+    /// `{"id", "name"}`, and the `best` of them to start with.
+    pub fn chat_state(&self) -> String {
+        use serde_json::json;
+        let Some(chat) = &self.chat else {
+            return "{}".to_string();
+        };
+        let rows: Vec<serde_json::Value> = chat
+            .rows()
+            .iter()
+            .map(|row| {
+                let (kind, text) = match row {
+                    Row::You(t) => ("you", t),
+                    Row::Prose(t) => ("prose", t),
+                    Row::Code(t) => ("code", t),
+                    Row::Tool(t) => ("tool", t),
+                    Row::Note(t) => ("note", t),
+                    Row::Error(t) => ("error", t),
+                };
+                json!({ "kind": kind, "text": text })
+            })
+            .collect();
+        let check = match chat.check_state() {
+            Check::Idle => json!({ "state": "idle" }),
+            Check::Checking(p) => json!({ "state": "checking", "provider": p.id() }),
+            Check::Passed(p) => json!({ "state": "passed", "provider": p.id() }),
+            Check::Failed(p, why) => json!({ "state": "failed", "provider": p.id(), "why": why }),
+        };
+        let models = match chat.listing() {
+            Listing::Idle => json!({ "state": "idle" }),
+            Listing::Listing(p) => json!({ "state": "listing", "provider": p.id() }),
+            Listing::Listed(p, models) => json!({
+                "state": "listed",
+                "provider": p.id(),
+                "models": models.iter().map(|m| json!({ "id": m.id, "name": m.name })).collect::<Vec<_>>(),
+                "best": p.default_model(models),
+            }),
+            Listing::Failed(p, why) => json!({ "state": "failed", "provider": p.id(), "why": why }),
+        };
+        let setup = chat.setup();
+        json!({
+            "version": chat.version(),
+            "busy": chat.busy(),
+            "undo": chat.can_undo(),
+            "rows": rows,
+            "skills": chat.skills_note(),
+            "check": check,
+            "models": models,
+            "setup": { "provider": setup.provider.id(), "model": setup.model, "address": setup.address },
+        })
+        .to_string()
+    }
+
+    /// Ask the model `prompt`. False while a question is being answered, or before the chat has
+    /// begun.
+    pub fn chat_ask(&mut self, prompt: &str) -> bool {
+        self.chat.as_mut().is_some_and(|chat| chat.ask(prompt))
+    }
+
+    /// The next thing the app has to do for the chat, as JSON, or `None` while there is nothing.
+    ///
+    /// A request to carry: `{"ticket": 4, "kind": "fetch", "method": "POST", "url": "https://…",
+    /// "headers": [["content-type", "application/json"]], "body": "<base64>" or null,
+    /// "timeout": 300, "follow": false, "cleartext": false, "auth": {"header": "x-api-key",
+    /// "prefix": ""} or null, "key": "none" | "kept" | "typed", "provider": "anthropic"}`.
+    ///
+    /// **The key itself never crosses.** `key` says whose the app puts in the `auth` header: the
+    /// one kept for `provider`, or the one just typed in the settings, which is being checked.
+    /// `follow` is false whenever there is a key, so a redirect cannot carry it elsewhere.
+    ///
+    /// Or a call on the editor's source: `{"ticket": 5, "kind": "editor"}`, answered with
+    /// [`Emu::chat_editor`].
+    ///
+    /// Called often while the chat is busy: it is also where the chat's calls on the machine come
+    /// back from their thread.
+    pub fn chat_next(&mut self) -> Option<String> {
+        use serde_json::json;
+        let job = self.chat.as_mut()?.next_job()?;
+        let json = match job {
+            Job::Editor { ticket } => json!({ "ticket": ticket, "kind": "editor" }),
+            Job::Fetch {
+                ticket,
+                request,
+                key,
+            } => {
+                let (key, provider) = match key {
+                    Key::None => ("none", None),
+                    Key::Kept(p) => ("kept", Some(p.id())),
+                    Key::Typed(p) => ("typed", Some(p.id())),
+                };
+                let method = match request.method {
+                    trs80_chat::wire::Method::Get => "GET",
+                    trs80_chat::wire::Method::Post => "POST",
+                };
+                json!({
+                    "ticket": ticket,
+                    "kind": "fetch",
+                    "method": method,
+                    "url": request.url,
+                    "headers": request.headers,
+                    "body": request.body.as_deref().map(trs80_agent::encode::base64),
+                    "timeout": request.timeout,
+                    "follow": request.follows(),
+                    "cleartext": request.cleartext,
+                    "auth": request.auth.map(|a| json!({ "header": a.header, "prefix": a.prefix })),
+                    "key": key,
+                    "provider": provider,
+                })
+            }
+        };
+        Some(json.to_string())
+    }
+
+    /// A request has been carried: `Ok` with its status and body, whatever the status, or `Err`
+    /// with why no answer came.
+    pub fn chat_done(&mut self, ticket: u64, answer: Result<(u16, Vec<u8>), String>) {
+        if let Some(chat) = &mut self.chat {
+            chat.done(ticket, answer);
+        }
+    }
+
+    /// Answer the editor's job with the source as it is now. The new source comes back when the
+    /// call changed it, for the app to put in the editor.
+    pub fn chat_editor(&mut self, ticket: u64, source: &str) -> Option<String> {
+        self.chat.as_mut()?.editor(ticket, source)
+    }
+
+    /// The source as it was before the model's edits, for the app to put back.
+    pub fn chat_undo(&mut self) -> Option<String> {
+        self.chat.as_mut()?.undo()
+    }
+
+    /// The person has typed in the editor, so the model's edits before it are theirs now.
+    pub fn chat_edited(&mut self) {
+        if let Some(chat) = &mut self.chat {
+            chat.edited();
+        }
+    }
+
+    pub fn chat_stop(&mut self) {
+        if let Some(chat) = &mut self.chat {
+            chat.stop();
+        }
+    }
+
+    /// Start a new conversation. The skills stay.
+    pub fn chat_clear(&mut self) {
+        if let Some(chat) = &mut self.chat {
+            chat.clear();
+        }
+    }
+
+    /// Check the key just typed for `provider`, before it is kept; for Ollama, that it answers at
+    /// `address`.
+    pub fn chat_check(&mut self, provider: &str, address: &str) -> Result<(), String> {
+        let p = Provider::from_id(provider)
+            .ok_or_else(|| format!("there is no provider {provider:?}"))?;
+        let chat = self.chat.as_mut().ok_or("the chat has not begun")?;
+        chat.check(p, address.trim());
+        Ok(())
+    }
+
+    /// List the models `provider` offers that can call tools.
+    pub fn chat_list(&mut self, provider: &str, address: &str) -> Result<(), String> {
+        let p = Provider::from_id(provider)
+            .ok_or_else(|| format!("there is no provider {provider:?}"))?;
+        let chat = self.chat.as_mut().ok_or("the chat has not begun")?;
+        chat.list(p, address.trim());
+        Ok(())
+    }
+
     /// Everything a panel needs, as JSON.
     ///
     /// The drives, the decks, the serial card and the configuration, in one crossing.
@@ -1463,8 +1720,17 @@ impl Emu {
             .with(move |c| browse::find_next(&needle, from, |a| c.machine.peek(a))))
     }
 
-    pub fn shutdown(self) {
-        self.session.shutdown();
+    /// Stop the machine. With a call of the chat's under way on it, the machine stops once that
+    /// call is done, and this does not wait for it: a machine that went from under a call would
+    /// take the app down with it.
+    pub fn shutdown(mut self) {
+        match self.chat.take() {
+            Some(mut chat) => {
+                let session = self.session.clone();
+                chat.retire(Box::new(move || session.shutdown()));
+            }
+            None => self.session.shutdown(),
+        }
     }
 }
 
@@ -2445,5 +2711,247 @@ mod tests {
                 .map(|d| d.label.clone())
         });
         assert_eq!(label.as_deref(), Some("Game.dsk"));
+    }
+
+    // ---- the chat ---------------------------------------------------------------------------
+
+    /// What the model says next, as Claude's Messages API puts it: a call, or the last word.
+    fn calls(name: &str, input: serde_json::Value) -> Vec<u8> {
+        let reply = serde_json::json!({
+            "content": [{ "type": "tool_use", "id": "toolu_1", "name": name, "input": input }],
+            "stop_reason": "tool_use",
+        });
+        reply.to_string().into_bytes()
+    }
+
+    fn says(text: &str) -> Vec<u8> {
+        let reply = serde_json::json!({
+            "content": [{ "type": "text", "text": text }],
+            "stop_reason": "end_turn",
+        });
+        reply.to_string().into_bytes()
+    }
+
+    /// The next job that is not a fetch for the skills, which are answered as unreachable: the
+    /// network is not a test's to use. Waits for the chat's machine calls to come back.
+    fn next_job(e: &mut Emu) -> serde_json::Value {
+        let give_up = Instant::now() + Duration::from_secs(30);
+        loop {
+            match e.chat_next() {
+                Some(job) => {
+                    let job: serde_json::Value = serde_json::from_str(&job).unwrap();
+                    let url = job["url"].as_str().unwrap_or("");
+                    if !url.contains("github") {
+                        return job;
+                    }
+                    e.chat_done(job["ticket"].as_u64().unwrap(), Err("offline".into()));
+                }
+                None => {
+                    assert!(Instant::now() < give_up, "no job came");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        }
+    }
+
+    /// Whether `session`'s machine still answers. Asked from a thread of its own, with a limit: a
+    /// question that lands behind the order to stop is never answered, since the mailbox keeps it
+    /// for as long as any handle on the machine is held. An idle machine answers at once.
+    fn answers(session: &Session) -> bool {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let session = session.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(session.try_with(|_| ()).is_ok());
+        });
+        rx.recv_timeout(Duration::from_secs(1)).unwrap_or(false)
+    }
+
+    /// Claude, with a model, asked `prompt`; the request it makes, answered with `reply`.
+    fn asked(e: &mut Emu, prompt: &str, reply: Vec<u8>) -> serde_json::Value {
+        e.chat_setup("anthropic", "claude-test", "").unwrap();
+        assert!(e.chat_ask(prompt));
+        let job = next_job(e);
+        e.chat_done(job["ticket"].as_u64().unwrap(), Ok((200, reply)));
+        job
+    }
+
+    /// A request says whose key goes in it and in which header, and never holds one. With a key
+    /// in it, it never follows a redirect.
+    #[test]
+    fn a_chat_request_names_whose_key_it_needs_and_carries_none() {
+        let mut e = emu("chat-request");
+        let job = asked(&mut e, "hello", says("Hello."));
+        assert_eq!(job["kind"], "fetch");
+        assert_eq!(job["method"], "POST");
+        assert_eq!(job["url"], "https://api.anthropic.com/v1/messages");
+        assert_eq!(job["auth"]["header"], "x-api-key");
+        assert_eq!(
+            (&job["key"], &job["provider"]),
+            (&"kept".into(), &"anthropic".into())
+        );
+        assert_eq!(job["follow"], false);
+        assert!(
+            job["body"].as_str().is_some_and(|b| !b.is_empty()),
+            "the body, in base64"
+        );
+
+        let state: serde_json::Value = serde_json::from_str(&e.chat_state()).unwrap();
+        assert_eq!(state["busy"], false);
+        assert_eq!(
+            state["rows"][1],
+            serde_json::json!({ "kind": "prose", "text": "Hello." })
+        );
+        e.shutdown();
+    }
+
+    /// The model edits the source through a job the app answers, and the edit can be undone.
+    #[test]
+    fn the_models_edit_comes_back_for_the_editor_and_can_be_undone() {
+        let mut e = emu("chat-editor");
+        let input = serde_json::json!({ "op": "replace", "old": "A,5", "new": "A,6" });
+        asked(&mut e, "make it six", calls("trs80_editor", input));
+        let job = next_job(&mut e);
+        assert_eq!(job["kind"], "editor");
+        let edited = e.chat_editor(job["ticket"].as_u64().unwrap(), "\tLD\tA,5\n");
+        assert_eq!(edited.as_deref(), Some("\tLD\tA,6\n"));
+        let job = next_job(&mut e);
+        e.chat_done(job["ticket"].as_u64().unwrap(), Ok((200, says("Done."))));
+        assert_eq!(e.chat_undo().as_deref(), Some("\tLD\tA,5\n"));
+        e.shutdown();
+    }
+
+    /// The machine is replaced while one of the model's calls runs on it. The old machine stops
+    /// only once the call is done, without the app waiting for it, and the conversation goes on
+    /// with the new one. A machine shut down from under a call would abort the app.
+    #[test]
+    fn a_new_machine_mid_call_keeps_the_conversation_and_the_old_one_stops_after_it() {
+        let mut e = emu("chat-reconfigure");
+        let input = serde_json::json!({ "ms": 1000, "watch": true });
+        asked(&mut e, "run it", calls("trs80_run", input));
+        let old = e.session.clone();
+        let started = Instant::now();
+        e.reconfigure(MachineConfig::base_16k()).unwrap();
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "the app never waits"
+        );
+        assert!(answers(&old), "the old machine is still there for the call");
+
+        let job = next_job(&mut e);
+        assert!(started.elapsed() >= Duration::from_millis(900));
+        let turns = e.chat.as_ref().unwrap().turns();
+        let trs80_chat::history::Turn::Results(results) = turns.last().unwrap() else {
+            panic!("{turns:?}")
+        };
+        assert!(!results[0].error, "the call finished: {}", results[0].text);
+        e.chat_done(job["ticket"].as_u64().unwrap(), Ok((200, says("It ran."))));
+        let give_up = Instant::now() + Duration::from_secs(10);
+        while answers(&old) {
+            assert!(
+                Instant::now() < give_up,
+                "the old machine was never stopped"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        // And the next call is made on the new machine.
+        assert!(e.chat_ask("where is it?"));
+        let job = next_job(&mut e);
+        let input = serde_json::json!({ "what": ["cpu"] });
+        e.chat_done(
+            job["ticket"].as_u64().unwrap(),
+            Ok((200, calls("trs80_state", input))),
+        );
+        let job = next_job(&mut e);
+        let turns = e.chat.as_ref().unwrap().turns();
+        let trs80_chat::history::Turn::Results(results) = turns.last().unwrap() else {
+            panic!("{turns:?}")
+        };
+        assert!(
+            !results[0].error && results[0].text.contains("PC="),
+            "{}",
+            results[0].text
+        );
+        e.chat_done(
+            job["ticket"].as_u64().unwrap(),
+            Ok((200, says("At the prompt."))),
+        );
+        e.shutdown();
+    }
+
+    /// Freeing the machine while the model's call runs on it does not wait for the call, and
+    /// stops the machine once the call is done.
+    #[test]
+    fn freeing_the_machine_mid_call_stops_it_after_the_call() {
+        let mut e = emu("chat-free");
+        let input = serde_json::json!({ "ms": 1000, "watch": true });
+        asked(&mut e, "run it", calls("trs80_run", input));
+        // The call is under way once the worker has the machine busy; give it a moment to start.
+        std::thread::sleep(Duration::from_millis(100));
+        let session = e.session.clone();
+        let started = Instant::now();
+        e.shutdown();
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "the app never waits"
+        );
+        assert!(answers(&session), "the call still has its machine");
+        let give_up = Instant::now() + Duration::from_secs(10);
+        while answers(&session) {
+            assert!(Instant::now() < give_up, "the machine was never stopped");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(started.elapsed() >= Duration::from_millis(800));
+    }
+
+    /// The settings' key check and list of models, as the app reads them.
+    #[test]
+    fn the_settings_check_a_key_and_list_the_models() {
+        let mut e = emu("chat-settings");
+        assert_eq!(e.chat_version(), 0);
+        assert!(
+            e.chat_check("openai", "").is_err(),
+            "not before the chat has begun"
+        );
+        e.chat_setup("openai", "", "").unwrap();
+        assert!(e.chat_setup("nobody", "", "").is_err());
+        e.chat_check("openai", "").unwrap();
+        let job = next_job(&mut e);
+        assert_eq!(
+            (&job["key"], &job["provider"]),
+            (&"typed".into(), &"openai".into())
+        );
+        assert_eq!(job["auth"]["header"], "authorization");
+        assert_eq!(job["auth"]["prefix"], "Bearer ");
+        let refused = br#"{"error":{"message":"Incorrect API key provided."}}"#;
+        e.chat_done(job["ticket"].as_u64().unwrap(), Ok((401, refused.to_vec())));
+        let state: serde_json::Value = serde_json::from_str(&e.chat_state()).unwrap();
+        assert_eq!(state["check"]["state"], "failed");
+        assert_eq!(
+            state["check"]["why"],
+            "The key was refused: Incorrect API key provided."
+        );
+
+        e.chat_list("openai", "").unwrap();
+        let job = next_job(&mut e);
+        assert_eq!(job["key"], "kept");
+        let list = br#"{"data":[{"id":"gpt-5","created":2},{"id":"whisper-1","created":3}]}"#;
+        e.chat_done(job["ticket"].as_u64().unwrap(), Ok((200, list.to_vec())));
+        let state: serde_json::Value = serde_json::from_str(&e.chat_state()).unwrap();
+        assert_eq!(state["models"]["state"], "listed");
+        assert_eq!(
+            state["models"]["models"],
+            serde_json::json!([{ "id": "gpt-5", "name": "gpt-5" }])
+        );
+        assert_eq!(state["models"]["best"], "gpt-5");
+
+        let providers: serde_json::Value =
+            serde_json::from_str(&Emu::chat_providers_json()).unwrap();
+        let ollama = &providers[5];
+        assert_eq!(
+            (&ollama["id"], &ollama["keyed"]),
+            (&"ollama".into(), &false.into())
+        );
+        e.shutdown();
     }
 }

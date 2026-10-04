@@ -161,6 +161,29 @@ class NativeContractTest {
         assertEquals("read but never written: ${read - written}", emptySet<String>(), read - written)
     }
 
+    /**
+     * Every key the register pills and a tap's tip are read by is one Rust writes: by hand in
+     * `emu.rs`, or as a field of the core's `Cell` and `Group`, which serde names after them.
+     *
+     * Read with `opt` like the store's, so a key renamed on one side only would show every pill
+     * empty, or no tip, rather than fail.
+     */
+    @Test
+    fun `the register pills and a tap's tip are read by the keys Rust writes`() {
+        val emu = File("../rust/src/emu.rs").readText()
+        val regs = File("../../crates/trs80-core/src/regs.rs").readText()
+        val written = Regex(""""(\w+)":""").findAll(emu).map { it.groupValues[1] }.toSet() +
+            Regex("""pub (\w+):""").findAll(regs).map { it.groupValues[1] }.toSet()
+        val read = Regex("""\b(?:opt\w+|get\w+|isNull)\("(\w+)"""")
+            .findAll(File("src/main/java/org/retrostack/trs80/Registers.kt").readText())
+            .map { it.groupValues[1] }
+            .toSet()
+        assertTrue("no keys were found to check", read.size >= 10)
+        assertEquals("read but never written: ${read - written}", emptySet<String>(), read - written)
+        assertTrue("the readout carries the groups", emu.contains("\"groups\":"))
+        assertTrue("the readout carries the flash", emu.contains("\"flash\": {"))
+    }
+
     /** Every state the tab draws differently is one Rust can report. */
     @Test
     fun `the store tab's states are ones Rust reports`() {

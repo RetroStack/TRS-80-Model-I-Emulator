@@ -272,6 +272,9 @@ fun EditorSheet(machine: Machine, state: EditorState, status: Status, below: () 
                                 asked++
                             }
                             it.onFocus = { has -> focused = has }
+                            // A tap on a word while not typing, or a mouse resting on one, asks
+                            // Rust what it holds.
+                            it.onInspect = { text, at -> machine.inspect(text, at) }
                             view = it
                         }
                     },
@@ -360,21 +363,12 @@ private fun DebugStrip(machine: Machine, debug: Debug, onShowPc: () -> Unit) {
 }
 
 /**
- * The registers, the flags and the top of the stack, as the core renders them for every front
- * end. They wrap at the spaces between fields, which on a phone is what lays them out in rows.
+ * The registers, the flags and the top of the stack, as pills in the core's groups, with what the
+ * last stop changed lit for a moment.
  */
 @Composable
 private fun RegistersPane(debug: Debug) {
-    Text(
-        debug.registers,
-        fontFamily = FontFamily.Monospace,
-        fontSize = 10.sp,
-        // Set with the size: the theme's body line height is 24 sp, which at 10 sp leaves every
-        // wrapped row of registers a blank row apart.
-        lineHeight = 13.sp,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 4.dp),
-    )
+    RegisterPills(debug.groups, debug.flash, Modifier.padding(top = 4.dp))
 }
 
 /**

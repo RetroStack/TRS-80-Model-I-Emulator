@@ -685,7 +685,9 @@ fun DebuggerSheet(machine: Machine, paused: Boolean, onClose: () -> Unit) {
         }
 
         Heading("Registers")
-        Text(machine.registers(), style = Mono)
+        // Read again on every redraw, as the readout was: the sheet redraws as the machine moves.
+        val debug = machine.debug()
+        RegisterPills(debug.groups, debug.flash)
 
         Heading("Disassembly")
         OutlinedTextField(

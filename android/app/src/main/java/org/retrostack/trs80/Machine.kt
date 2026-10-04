@@ -59,8 +59,9 @@ data class Debug(
     /** Whether the marks can be trusted; when not, [note] says why. */
     val live: Boolean = false,
     val note: String = "",
-    /** Three lines, one rendering shared by every front end. */
-    val registers: String = "",
+    /** The registers as the core groups them, and what the last stop changed. */
+    val groups: List<RegisterGroup> = emptyList(),
+    val flash: Flash = Flash(),
     val watches: List<Watch> = emptyList(),
     /** Why it stopped or where it is, and why no line is marked when none is — in words. */
     val place: String = "",
@@ -85,7 +86,8 @@ data class Debug(
                 breaks = (0 until breaks.length()).map { breaks.getInt(it) },
                 live = o.optBoolean("live"),
                 note = o.optString("note"),
-                registers = o.optString("registers"),
+                groups = RegisterGroup.list(o.optJSONArray("groups")),
+                flash = Flash.of(o.optJSONObject("flash")),
                 watches = (0 until watches.length()).map {
                     val w = watches.getJSONObject(it)
                     Watch(w.optInt("lo"), w.optInt("hi"), w.optBoolean("write"))
@@ -398,7 +400,6 @@ class Machine private constructor(
     fun details(): JSONObject = JSONObject(text(Native.Text.DETAILS) ?: "{}")
     fun configJson(): String = text(Native.Text.CONFIG) ?: "{}"
     fun screenText(): String = text(Native.Text.SCREEN) ?: ""
-    fun registers(): String = text(Native.Text.REGISTERS) ?: ""
     fun disassemble(at: Int, lines: Int): String =
         if (closed) "" else Native.nativeText(handle, Native.Text.DISASM, at, lines) ?: ""
 
@@ -423,6 +424,13 @@ class Machine private constructor(
 
     /** What the editor draws while debugging. */
     fun debug(): Debug = Debug.of(text(Native.Text.DEBUG) ?: "{}")
+
+    /**
+     * What the word at [at] in [source] holds, or null when it holds nothing worth saying. [at]
+     * and the answer's place are UTF-16 units, as a `String` counts them.
+     */
+    fun inspect(source: String, at: Int): Tip? =
+        Tip.of(guardValue(null) { Native.nativeInspect(handle, source, at) })
 
     /** A page of memory, with what the bytes at [cursor] read as. */
     fun memory(at: Int, rows: Int, width: Int, cursor: Int): MemoryPage = MemoryPage.of(

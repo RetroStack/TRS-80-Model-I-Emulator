@@ -704,6 +704,9 @@ pub struct Built {
     pub report: Report,
     image: Option<trs80_asm::Image>,
     symbols: Vec<(u16, String)>,
+    /// The `EQU` constants, which `symbols` leaves out because a disassembler must not label an
+    /// address with a count.
+    constants: Vec<(u16, String)>,
 }
 
 impl Built {
@@ -781,6 +784,12 @@ pub fn build(
                     .filter(|s| s.is_address)
                     .map(|s| (s.value as u16, s.name.clone()))
                     .collect(),
+                constants: a
+                    .symbols
+                    .iter()
+                    .filter(|s| !s.is_address)
+                    .map(|s| (s.value as u16, s.name.clone()))
+                    .collect(),
                 image: Some(a.image),
             }
         }
@@ -802,6 +811,7 @@ pub fn build(
                 },
                 image: None,
                 symbols: Vec::new(),
+                constants: Vec::new(),
             }
         }
     }
@@ -983,6 +993,11 @@ pub fn load(session: &Session, built: &Built, start: Start) -> Loaded {
 /// The address labels a build defines, for a disassembler to show instead of bare hex.
 pub fn labels(built: &Built) -> &[(u16, String)] {
     &built.symbols
+}
+
+/// The `EQU` constants a build defines, for a tip that has to say what a name is worth.
+pub fn constants(built: &Built) -> &[(u16, String)] {
+    &built.constants
 }
 
 #[cfg(test)]

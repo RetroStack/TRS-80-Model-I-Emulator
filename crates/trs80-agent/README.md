@@ -57,6 +57,7 @@ polymorphic over an operation field rather than split into siblings.
 | `GUIDE` | `src/guide.md`, compiled in — the character set, memory map, block-graphics layout, keyboard and the code-checking recipe, served as a resource that is fetched once rather than described in every schema |
 | `INSTRUCTIONS` | `src/instructions.md`, compiled in — the couple of dozen lines the MCP server returns from `initialize`, which a client shows the model at session start; it carries the rules of engagement and the boot and injection calls, and points at `GUIDE` for the rest |
 | `encode` | screen text and deltas, PNG, braille, hex dumps, RLE and disassembly — chosen for how they tokenise, not how they compress |
+| `inspect` | what a register, an address or a label in a line of source holds, worded once for the tip every editor shows over the word |
 | `symbols` | 77 ROM entry points and system variables, each checked against the images in `roms/`, plus an overlay so a caller's own labels win |
 | `maximal_requests` | every field of every request, which is how `trs80-mcp` proves its schemas and the dispatcher have not drifted apart |
 

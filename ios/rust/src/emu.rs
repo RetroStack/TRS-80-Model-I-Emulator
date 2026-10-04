@@ -35,6 +35,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use trs80_agent::asm::{MapState, SourceBreaks, Start, Went};
 use trs80_agent::browse;
+use trs80_agent::inspect::{self, Names};
 use trs80_core::{CellRect, CharGen, MachineConfig, Roms, TextEncoding};
 use trs80_host::{MachineView, Session, Speed};
 
@@ -133,6 +134,15 @@ pub struct Emu {
     /// has it are all decided in Rust, the same way the desktop window decides them. The app
     /// only carries the requests.
     store: trs80_retrostore::Store,
+    /// What the machine's last stop changed, for the register readout to light.
+    ///
+    /// Fed by every debug readout with the published view's own `paused` — not
+    /// [`Status::paused`], which reports a pause for [`ANSWER`] before the machine has actually
+    /// stopped. Behind a lock because a readout is a read, and the tracker is the one thing it
+    /// moves on.
+    flash: std::sync::Mutex<trs80_core::Changes>,
+    /// The names the last build defined, for a tap on a word in the source.
+    names: Names,
 }
 
 impl Emu {
@@ -164,6 +174,8 @@ impl Emu {
             stick_held: 0,
             buttons_held: 0,
             store: trs80_retrostore::Store::new(),
+            flash: Default::default(),
+            names: Names::default(),
         })
     }
 
@@ -186,6 +198,9 @@ impl Emu {
         // for one of them is exactly this call: starting the store over would throw away the
         // catalogue being looked at.
         next.store = std::mem::take(&mut self.store);
+        // The names are the source's, not the machine's. The flash starts again: the new machine's
+        // first stop has nothing before it to differ from.
+        next.names = std::mem::take(&mut self.names);
         // Swap rather than assign field by field: the old session's thread is shut down
         // by `Drop`, and doing it in the wrong order would leave two machines running.
         let old = std::mem::replace(self, next);
@@ -428,6 +443,7 @@ impl Emu {
         // problem would scroll somewhere wrong. It fails honestly instead.
         let built = trs80_agent::asm::build(src, origin, ram_top, None);
         self.breaks.built(&built.report);
+        self.names = Names::of(&built);
 
         // The report's one-line summary and the sentence about what happened travel with it, in the
         // words every front end uses, so the status bar and the report read the same everywhere.
@@ -1336,6 +1352,8 @@ impl Emu {
         let paused = self.status().paused;
         let v = self.view();
         let state = self.breaks.state();
+        let mut flash = self.flash.lock().unwrap_or_else(|e| e.into_inner());
+        flash.see(&v.regs, v.paused);
         let here = self.breaks.here(paused, v.pc, v.config.ram.top());
         let watches: Vec<serde_json::Value> = v
             .watches
@@ -1366,9 +1384,47 @@ impl Emu {
             "live": state == MapState::Live,
             "note": trs80_agent::asm::map_note(state),
             "registers": v.regs.text(),
+            // The same registers as named groups, for a readout drawn as pills, and which of them
+            // the last stop changed: lit for `ms` from when `stop` first moves on.
+            "groups": v.regs.groups(),
+            "flash": {
+                "stop": flash.stop(),
+                "changed": flash.changed(),
+                "ms": trs80_core::FLASH_MS,
+            },
             "watches": watches,
         })
         .to_string()
+    }
+
+    /// What the word at a place in the source holds, for the bubble a tap shows: JSON
+    /// `{"start", "len", "text"}`, or `null` when the word holds nothing worth saying.
+    ///
+    /// Places are counted in UTF-16 units, both ways, because that is how both phones' text views
+    /// count. It takes the whole buffer, because a local label belongs to the label above it. One
+    /// round trip to the machine, for whatever memory the word points at.
+    pub fn inspect(&self, source: &str, at: usize) -> String {
+        let Some(byte_at) = byte_at_utf16(source, at) else {
+            return "null".to_string();
+        };
+        let v = self.view();
+        let (regs, ram_top) = (v.regs, v.config.ram.top());
+        let stale = self.breaks.state() == MapState::SourceChanged;
+        let (names, text) = (self.names.clone(), source.to_owned());
+        let tip = self.session.with(move |c| {
+            inspect::at(&text, byte_at, &names, stale, &regs, ram_top, |a| {
+                c.machine.peek(a)
+            })
+        });
+        match tip {
+            Some(t) => serde_json::json!({
+                "start": utf16_len(&source[..t.start]),
+                "len": utf16_len(&source[t.start..t.start + t.len]),
+                "text": t.text,
+            })
+            .to_string(),
+            None => "null".to_string(),
+        }
     }
 
     /// Watch a range for writes or reads, or stop watching it.
@@ -1436,6 +1492,26 @@ fn normalise(path: &Path) -> PathBuf {
 
 fn postcard_encode(snap: &trs80_core::Snapshot) -> Result<Vec<u8>, String> {
     postcard::to_allocvec(snap).map_err(|e| format!("cannot write a snapshot: {e}"))
+}
+
+/// The byte offset of the character that starts `at` UTF-16 units into `s`, if one does.
+fn byte_at_utf16(s: &str, at: usize) -> Option<usize> {
+    let mut units = 0;
+    for (byte, c) in s.char_indices() {
+        if units == at {
+            return Some(byte);
+        }
+        if units > at {
+            return None;
+        }
+        units += c.len_utf16();
+    }
+    None
+}
+
+/// How long `s` is in UTF-16 units.
+fn utf16_len(s: &str) -> usize {
+    s.chars().map(char::len_utf16).sum()
 }
 
 #[cfg(test)]
@@ -1677,6 +1753,93 @@ mod tests {
             assert!(Instant::now() < deadline, "never saw {what}: {json}");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// The readout carries the registers as the groups every front end draws, and what each step
+    /// changed — never R, which every step changes — with the same stop read again keeping its
+    /// list, as a readout polled twice a stop must.
+    #[test]
+    fn the_readout_says_what_a_step_changed() {
+        let mut e = emu("flash");
+        e.assemble(LOOP, 0x7D00, true, false);
+        let at_entry = until(&e, "the machine at the entry", |j| {
+            j["paused"] == true && j["pc"] == 0x7D00
+        });
+        let titles: Vec<&str> = at_entry["groups"]
+            .as_array()
+            .expect("groups")
+            .iter()
+            .map(|g| g["title"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            titles,
+            [
+                "Program",
+                "Main",
+                "Index",
+                "Flags",
+                "Shadow",
+                "Interrupts",
+                "Stack"
+            ]
+        );
+        assert_eq!(at_entry["flash"]["ms"], 1500);
+        let changed = |j: &serde_json::Value| -> Vec<String> {
+            j["flash"]["changed"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|k| k.as_str().unwrap().to_owned())
+                .collect()
+        };
+
+        // `DI`, then `LD A,1`.
+        e.step();
+        until(&e, "the DI done", |j| j["pc"] == 0x7D01);
+        e.step();
+        let stepped = until(&e, "A loaded", |j| j["pc"] == 0x7D03);
+        let lit = changed(&stepped);
+        assert!(lit.contains(&"pc".to_owned()), "{lit:?}");
+        assert!(lit.contains(&"af".to_owned()), "{lit:?}");
+        assert!(!lit.contains(&"r".to_owned()), "R is never lit: {lit:?}");
+        assert!(!lit.contains(&"ix".to_owned()), "{lit:?}");
+
+        let again: serde_json::Value = serde_json::from_str(&e.debug_json()).unwrap();
+        assert_eq!(
+            again["flash"], stepped["flash"],
+            "the same stop, read again"
+        );
+    }
+
+    /// A tap on a word says what it holds, its place counted the way both phones count, in UTF-16
+    /// units — so an emoji in a comment above, two units and four bytes, moves nothing.
+    #[test]
+    fn a_tap_on_a_word_says_what_it_holds() {
+        let mut e = emu("inspect");
+        let src =
+            "; \u{1F600} a face\n\tORG\t7D00h\nSTART:\tLD\tHL,START\n\tJP\tSTART\n\tEND\tSTART\n";
+        // Compile, nothing more: the names are the build's whether or not it was loaded.
+        e.assemble(src, 0x7D00, false, false);
+        let units = |s: &str| s.encode_utf16().count();
+        let target = src.find("\tJP\tSTART").unwrap() + "\tJP\t".len();
+        let at = units(&src[..target]);
+
+        let tip: serde_json::Value = serde_json::from_str(&e.inspect(src, at)).unwrap();
+        assert_eq!(tip["start"], at, "{tip}");
+        assert_eq!(tip["len"], 5, "{tip}");
+        let text = tip["text"].as_str().unwrap();
+        assert!(
+            text.starts_with("START = 7D00 (32000)\nat 7D00: "),
+            "{text}"
+        );
+
+        let hl = units(&src[..src.find("HL,").unwrap()]);
+        let tip: serde_json::Value = serde_json::from_str(&e.inspect(src, hl)).unwrap();
+        assert!(tip["text"].as_str().unwrap().starts_with("HL = "), "{tip}");
+
+        // The J of JP, and the middle of the emoji, say nothing.
+        assert_eq!(e.inspect(src, at - 3), "null");
+        assert_eq!(e.inspect(src, units("; ") + 1), "null");
     }
 
     /// **The debugger's whole promise, end to end:** a tap on a line, Load, Run — and the

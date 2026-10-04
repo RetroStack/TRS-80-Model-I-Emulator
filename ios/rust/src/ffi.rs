@@ -862,6 +862,24 @@ pub extern "C" fn trs80_toggle_break(handle: *mut c_void, line: c_int) -> c_int 
     })
 }
 
+/// What the word at a place in the editor's source holds, as JSON, or `null`. Places are UTF-16
+/// units, as an `NSString` counts them. The caller frees it.
+///
+/// # Safety
+///
+/// `source` must be null or a valid NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_inspect(
+    handle: *mut c_void,
+    source: *const c_char,
+    at: c_int,
+) -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        let emu = emu!(handle, std::ptr::null_mut());
+        hand_over(emu.inspect(borrow(source).unwrap_or(""), at.max(0) as usize))
+    })
+}
+
 /// Watch a range for writes or reads, or stop watching it.
 #[no_mangle]
 pub extern "C" fn trs80_watch(handle: *mut c_void, lo: c_int, hi: c_int, write: bool, on: bool) {
@@ -1101,6 +1119,8 @@ mod tests {
             let needle = CString::new("3E 05").unwrap();
             assert_eq!(trs80_find(null, needle.as_ptr(), 0), -1);
             assert_eq!(trs80_toggle_break(null, 3), 0);
+            let source = CString::new("LD A,(HL)").unwrap();
+            assert!(trs80_inspect(null, source.as_ptr(), 6).is_null());
             let id = CString::new("g").unwrap();
             assert!(trs80_store_next(null).is_null());
             assert!(trs80_store_rows(null).is_null());

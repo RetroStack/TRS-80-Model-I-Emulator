@@ -435,6 +435,8 @@ struct LibraryTests {
         // is exactly when the app is being torn down.
         #expect(audio.allSatisfy { $0 == 0 })
 
+        #expect(trs80_inspect(nil, "LD A,(HL)", 6) == nil)
+
         // And the ones that return nothing simply return.
         trs80_key(nil, 0, true, KeySource.keyboard.rawValue)
         trs80_reset(nil, false)

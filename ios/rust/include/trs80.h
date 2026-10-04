@@ -380,6 +380,14 @@ void trs80_edited(trs80_t *handle, bool new_document);
 int trs80_toggle_break(trs80_t *handle, int line);
 
 /**
+ * What the word at `at` in the editor's source holds — a register, an address in use or a label
+ * from the last build — as JSON {"start", "len", "text"}, or "null" when it holds nothing worth
+ * saying. Places are UTF-16 units both ways, as an NSString counts them. Caller frees; null for a
+ * freed machine.
+ */
+char *trs80_inspect(trs80_t *handle, const char *source, int at);
+
+/**
  * Watch a range for writes or reads, or stop watching it. The machine stops on the
  * instruction after the one that touched it. Watches are part of a saved state, so loading
  * one replaces them; breakpoints are not, and are left alone.

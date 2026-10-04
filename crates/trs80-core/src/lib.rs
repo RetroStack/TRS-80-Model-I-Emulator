@@ -60,7 +60,7 @@ pub use machine::{
     InputKind, Machine, RunOutcome, ScheduledInput, Snapshot, SnapshotError, Stop, StopReason,
     StopSet,
 };
-pub use regs::{Flags, Registers, STACK_WORDS};
+pub use regs::{Cell, Changes, Flags, Group, Registers, FLASH_MS, STACK_WORDS};
 pub use roms::{CharSet, Roms};
 pub use serial::Serial;
 pub use trs80_disk::{Density, DiskImage};

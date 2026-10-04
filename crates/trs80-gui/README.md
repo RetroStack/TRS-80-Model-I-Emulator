@@ -49,7 +49,7 @@ machine's input queue, or the ROM's debounce would swallow it.
 | status bar | read-only, apart from the lamps: measured MHz, emulated seconds, `PC`, the RAM and Expansion Interface configuration, a lamp per peripheral that opens the tab configuring it, and a marker while an agent is running |
 | settings (**F10**) | machine configuration and restart — RAM, Expansion Interface, controller, doubler and drive count — speed, both cassette decks with record, save and eject, the four floppy drives with head track, write protect and write-back, the speaker checkbox, display options, keyboard mode, RESET and power cycle |
 | media window | two tabs. **Folder** lists the tapes, disks and programs in the media folder, each loaded with a click. **RetroStore** lists the store's Model I titles with their pictures: one is saved into the media folder and started, or booted from drive 0, with a click, and one the machine cannot run says why on hover and offers to switch the machine |
-| debugger (**F9**) | step and run, the registers with the nearest ROM symbol, disassembly at an address, and a memory dump — all from `trs80-agent`, so it shows exactly what an agent would be told |
+| debugger (**F9**) | step and run, the registers as grouped pills — what the last stop changed lit yellow for a moment — with the nearest ROM symbol, disassembly at an address, and a memory dump, all from `trs80-agent`, so it shows exactly what an agent would be told |
 
 The icon the window, the Dock and the taskbar show is `trs80-icon`'s drawing of the machine,
 on a tile with rounded corners, painted at 512 pixels as the window opens.

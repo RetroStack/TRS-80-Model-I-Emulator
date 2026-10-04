@@ -83,6 +83,8 @@ pub(crate) struct Editor {
     pub(crate) said: Option<Said>,
     /// The memory browser's own state.
     pub(crate) memory: crate::browser::Memory,
+    /// The value tip over the source.
+    hover: Hover,
 }
 
 /// A place in the text, as a problem describes it.
@@ -121,6 +123,7 @@ impl Default for Editor {
             panel_open: true,
             said: None,
             memory: crate::browser::Memory::default(),
+            hover: Hover::default(),
         }
     }
 }
@@ -935,6 +938,7 @@ impl App {
     /// closure above holds `self.editor` borrowed — the same reason `lamp_row` and the debugger's
     /// toolbar defer their actions past the end of their closures.
     fn editor_ui(&mut self, ui: &mut egui::Ui, view: &MachineView) -> Option<u32> {
+        let session = &self.session;
         egui::ScrollArea::both()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -953,6 +957,8 @@ impl App {
                     breaks,
                     show,
                     seen,
+                    built,
+                    hover,
                     ..
                 } = &mut self.editor;
 
@@ -1102,6 +1108,8 @@ impl App {
                         // `Context` serves both windows.
                         ui.memory_mut(|m| m.stop_text_input());
                     }
+                    let stale = breaks.state() == trs80_agent::asm::MapState::SourceChanged;
+                    value_tip(ui, &out, text, hover, built.as_ref(), stale, session, view);
                     toggled
                 })
                 .inner
@@ -1116,6 +1124,164 @@ fn file_name(path: &std::path::Path) -> String {
         .unwrap_or(path.as_os_str())
         .to_string_lossy()
         .into_owned()
+}
+
+/// The value tip over the source: the last one worked out, and since when the pointer has rested
+/// on its word.
+#[derive(Default)]
+struct Hover {
+    /// The tip, the text it was worked out for, and when — so a word is asked about once, rather
+    /// than on every frame the pointer rests on it.
+    last: Option<(u64, f64, trs80_agent::inspect::Tip)>,
+    /// When the pointer came to rest on the tip's word, in this window's time.
+    since: f64,
+    /// Whether the word was clicked, which shows the tip at once.
+    pinned: bool,
+    /// Where the text was last drawn, so a test can point at a character.
+    #[cfg(test)]
+    drawn: Option<(egui::Pos2, Arc<egui::Galley>)>,
+}
+
+/// While the machine runs, how long a tip's values stand before they are read again.
+const TIP_FRESH: f64 = 0.25;
+
+/// What a register, an address or a label under the pointer holds, as a tip over the word.
+///
+/// After the usual tooltip delay when the pointer rests on the word, and at once when it is
+/// clicked — the caret still moves, as a click always has. egui's own tooltips refuse to show
+/// straight after a click, which is why this is a popup anchored to the word.
+#[allow(clippy::too_many_arguments)]
+fn value_tip(
+    ui: &egui::Ui,
+    out: &egui::widgets::text_edit::TextEditOutput,
+    text: &str,
+    hover: &mut Hover,
+    built: Option<&trs80_agent::asm::Built>,
+    stale: bool,
+    session: &trs80_host::Session,
+    view: &MachineView,
+) {
+    #[cfg(test)]
+    {
+        hover.drawn = Some((out.galley_pos, out.galley.clone()));
+    }
+    let now = ui.input(|i| i.time);
+    let Some(at) = out
+        .response
+        .hover_pos()
+        .and_then(|p| byte_under(out, text, p))
+    else {
+        hover.last = None;
+        hover.pinned = false;
+        return;
+    };
+    let key = hash(text.as_bytes());
+    let reuse = hover.last.as_ref().is_some_and(|(k, made, tip)| {
+        *k == key
+            && (tip.start..tip.start + tip.len).contains(&at)
+            && (view.paused || now - made < TIP_FRESH)
+    });
+    if !reuse {
+        let Some(tip) = work_out(text, at, built, stale, session, view) else {
+            hover.last = None;
+            hover.pinned = false;
+            return;
+        };
+        let same_word = hover
+            .last
+            .as_ref()
+            .is_some_and(|(_, _, old)| old.start == tip.start);
+        if !same_word {
+            hover.since = now;
+            hover.pinned = false;
+        }
+        hover.last = Some((key, now, tip));
+    }
+    if out.response.clicked() {
+        hover.pinned = true;
+    }
+    let Some((_, _, tip)) = &hover.last else {
+        return;
+    };
+    let rested = now - hover.since >= f64::from(ui.style().interaction.tooltip_delay);
+    if !(hover.pinned || rested) {
+        return;
+    }
+    let first = text[..tip.start].chars().count();
+    let last = first + text[tip.start..tip.start + tip.len].chars().count();
+    let word = out
+        .galley
+        .pos_from_cursor(egui::text::CCursor::new(first))
+        .union(out.galley.pos_from_cursor(egui::text::CCursor::new(last)))
+        .translate(out.galley_pos.to_vec2());
+    egui::Popup::new(
+        ui.id().with("value-tip"),
+        ui.ctx().clone(),
+        word,
+        ui.layer_id(),
+    )
+    .kind(egui::PopupKind::Tooltip)
+    .gap(4.0)
+    .show(|ui| ui.label(egui::RichText::new(&tip.text).monospace()));
+}
+
+/// The tip for the byte at `at`, read from the machine only when it needs memory.
+///
+/// A dry run first, here: most words hold nothing, and a register needs nothing but the published
+/// view. Only a tip that reads memory goes to the machine thread, once, for the real bytes.
+fn work_out(
+    text: &str,
+    at: usize,
+    built: Option<&trs80_agent::asm::Built>,
+    stale: bool,
+    session: &trs80_host::Session,
+    view: &MachineView,
+) -> Option<trs80_agent::inspect::Tip> {
+    use trs80_agent::inspect;
+    let names = built.map(inspect::Names::of).unwrap_or_default();
+    let (regs, ram_top) = (view.regs, view.config.ram.top());
+    let peeked = std::cell::Cell::new(false);
+    let dry = inspect::at(text, at, &names, stale, &regs, ram_top, |_| {
+        peeked.set(true);
+        0
+    })?;
+    if !peeked.get() {
+        return Some(dry);
+    }
+    let source = text.to_owned();
+    session.with(move |c| {
+        inspect::at(&source, at, &names, stale, &regs, ram_top, |a| {
+            c.machine.peek(a)
+        })
+    })
+}
+
+/// The byte offset of the character under `pointer`, if it is over one.
+///
+/// Not `cursor_from_pos` alone: that answers the nearest gap *between* characters, so over the
+/// right half of a letter it names the one after it, and past the end of a line it names the end.
+/// This asks whose box the pointer is in.
+fn byte_under(
+    out: &egui::widgets::text_edit::TextEditOutput,
+    text: &str,
+    pointer: egui::Pos2,
+) -> Option<usize> {
+    let rel = pointer - out.galley_pos;
+    let galley = &out.galley;
+    let gap = galley.cursor_from_pos(rel);
+    let index = if rel.x < galley.pos_from_cursor(gap).min.x {
+        gap.index.checked_sub(1)?
+    } else {
+        gap.index
+    };
+    let left = galley.pos_from_cursor(egui::text::CCursor::new(index));
+    let right = galley.pos_from_cursor(egui::text::CCursor::new(index + 1));
+    let inside =
+        rel.x >= left.min.x && rel.x < right.min.x && rel.y >= left.min.y && rel.y < left.max.y;
+    if !inside {
+        return None;
+    }
+    text.char_indices().nth(index).map(|(b, _)| b)
 }
 
 /// Where a problem's spot is in the text, as a character index and a character count.
@@ -1649,6 +1815,82 @@ mod tests {
         ));
         let later = text_of(&mut app, |app, ui| app.editor_panel(ui, &after));
         assert!(!later.contains("changed"), "the yellow has gone: {later}");
+    }
+
+    /// Resting the pointer on a register shows its value once the tooltip delay has passed, a
+    /// click shows it at once, and a mnemonic shows nothing.
+    #[test]
+    fn a_register_under_the_pointer_shows_its_value() {
+        use egui_kittest::kittest::Queryable;
+        let mut app = app();
+        app.editor.set_text("    LD   A,(HL)\n".to_owned(), None);
+        let view = (**app.session.view()).clone();
+        let said = format!("HL = {:04X}", view.regs.hl);
+        let drawn = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let seen = drawn.clone();
+        let app = &mut app;
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(860.0, 620.0))
+            .build_ui(move |ui| {
+                let _ = app.editor_layout(ui, &view);
+                *seen.borrow_mut() = app.editor.hover.drawn.clone();
+            });
+        harness.run();
+        let (origin, galley): (egui::Pos2, Arc<egui::Galley>) =
+            drawn.borrow().clone().expect("the text was drawn");
+        // The middle of a character, taken from where the text was laid out.
+        let middle = |index: usize| {
+            let a = galley.pos_from_cursor(egui::text::CCursor::new(index));
+            let b = galley.pos_from_cursor(egui::text::CCursor::new(index + 1));
+            origin + egui::vec2((a.min.x + b.min.x) / 2.0, a.center().y)
+        };
+        let shown = |h: &egui_kittest::Harness<'_>| h.query_by_label_contains(&said).is_some();
+
+        // `    LD   A,(HL)`: the H of HL is character 12.
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::PointerMoved(middle(12)));
+        harness.run_steps(1);
+        assert!(!shown(&harness), "not before the delay");
+        harness.run_steps(4);
+        assert!(shown(&harness), "the value, once the pointer has rested");
+
+        // The right half of HL's L is still HL, not the bracket after it — the nearest gap between
+        // characters there is the one after the L.
+        let a = galley.pos_from_cursor(egui::text::CCursor::new(13));
+        let b = galley.pos_from_cursor(egui::text::CCursor::new(14));
+        let right_half = origin + egui::vec2(a.min.x + (b.min.x - a.min.x) * 0.85, a.center().y);
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::PointerMoved(right_half));
+        harness.run_steps(1);
+        assert!(shown(&harness), "the right half of the L");
+
+        // Past the end of the line there is no word.
+        harness.input_mut().events.push(egui::Event::PointerMoved(
+            middle(14) + egui::vec2(60.0, 0.0),
+        ));
+        harness.run_steps(5);
+        assert!(
+            harness.query_by_label_contains(" = ").is_none(),
+            "nothing past the end of the line"
+        );
+
+        // The L of LD.
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::PointerMoved(middle(4)));
+        harness.run_steps(5);
+        assert!(
+            harness.query_by_label_contains(" = ").is_none(),
+            "nothing over a mnemonic"
+        );
+
+        click(&mut harness, middle(13));
+        assert!(shown(&harness), "at once, on a click");
     }
 
     fn view_at(app: &App, pc: u16) -> trs80_host::MachineView {

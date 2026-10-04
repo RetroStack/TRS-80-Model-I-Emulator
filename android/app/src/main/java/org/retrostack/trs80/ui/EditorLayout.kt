@@ -10,8 +10,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
@@ -72,18 +77,31 @@ private class ColumnScroll {
 }
 
 /**
+ * Keeps whatever scroll the editor's parts leave over from reaching the sheet.
+ *
+ * The sheet takes leftover scroll as a drag of its own, and with no stop short of closed to land
+ * on, a quick swipe down on the buttons or the panel would close the editor — an easy thing to do
+ * while scrolling. The handle row above the editor is outside this, so it still drags the sheet.
+ */
+private object KeepInSheet : NestedScrollConnection {
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) =
+        available
+
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity) = available
+}
+
+/**
  * The editor, laid out in the part of its sheet that is on the screen.
  *
- * A modal sheet at half height is not a shorter sheet. It is the whole height, slid half off the
- * bottom of the screen. Laid out as one column, the status bar would sit at the foot of the sheet,
- * off the screen, whenever the sheet was short of full height. So this places its parts within
- * the part that shows: the status bar sits on the bottom edge of the screen at half height, at
- * full height, and at every point of a drag between them. Where the rest do not fit above it, as
- * on a phone on its side, they scroll behind it.
+ * A sheet being dragged down, or sliding in or out, is not a shorter sheet. It is the whole
+ * height, moved partly off the bottom of the screen. Laid out as one column, the status bar would
+ * sit at the foot of the sheet, off the screen, for all of that. So this places its parts within
+ * the part that shows: the status bar sits on the bottom edge of the screen at every point of a
+ * drag. Where the rest do not fit above it, as on a phone on its side, they scroll behind it.
  *
  * It always takes the whole height it is given, whatever is folded or hidden, because the sheet
- * sets its stops from its own height and drops to the half-height stop whenever they change. A
- * sheet dragged to full height would fall back to half every time the panel folded.
+ * sets its place from its own height: a shorter editor would stop short of the top of the screen,
+ * and jump every time the panel folded.
  *
  * [below] is how far the sheet's top edge is below the top of the space it slides in, which is
  * how much of it is off the screen, or null before the sheet has placed itself. It is read while
@@ -106,7 +124,7 @@ fun EditorLayout(
     val scroll = remember { ColumnScroll() }
     Layout(
         listOf(top, source, tabs, body, status),
-        modifier.clipToBounds().scrollable(scroll.state, Orientation.Vertical),
+        modifier.nestedScroll(KeepInSheet).clipToBounds().scrollable(scroll.state, Orientation.Vertical),
     ) { parts, constraints ->
         val full = constraints.maxHeight
         val width = constraints.maxWidth

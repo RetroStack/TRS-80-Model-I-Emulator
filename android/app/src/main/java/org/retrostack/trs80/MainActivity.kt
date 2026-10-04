@@ -12,9 +12,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -35,7 +37,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -43,6 +47,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.retrostack.trs80.ui.BarRule
 import org.retrostack.trs80.ui.DebuggerSheet
+import org.retrostack.trs80.ui.EditorHandle
 import org.retrostack.trs80.ui.EditorSheet
 import org.retrostack.trs80.ui.EditorState
 import org.retrostack.trs80.ui.GamePad
@@ -340,15 +345,38 @@ private fun Emulator(
     }
 
     if (sheet != null) {
-        // The editor is the one sheet you need to see past: stepping through code whose output
-        // is hidden is not debugging. So it opens at half height with no scrim, the screen in
-        // view above it, and drags up to full height for writing.
+        // The editor fills the screen, because a phone on its side has too little height to
+        // share: at half height it showed its buttons and nothing else. It goes the way it
+        // came — the X, Back, or a drag down on its handle — and Code brings it back as it was
+        // left. The other sheets stay cards.
         val editing = sheet == Sheet.EDITOR
-        val state = rememberModalBottomSheetState(skipPartiallyExpanded = !editing)
+        val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { sheet = null },
             sheetState = state,
+            sheetMaxWidth = if (editing) Dp.Unspecified else BottomSheetDefaults.SheetMaxWidth,
+            // Square at the top: rounded corners would show the app under the status bar.
+            shape = if (editing) RectangleShape else BottomSheetDefaults.ExpandedShape,
+            // Clear, so the machine shows as the editor slides away.
             scrimColor = if (editing) Color.Transparent else BottomSheetDefaults.ScrimColor,
+            dragHandle = if (editing) {
+                {
+                    EditorHandle(onClose = {
+                        // Slid away as a drag would, and only then gone.
+                        scope.launch { state.hide() }.invokeOnCompletion {
+                            if (!state.isVisible) sheet = null
+                        }
+                    })
+                }
+            } else {
+                { BottomSheetDefaults.DragHandle() }
+            },
+            // The sheet's window reaches under the status bar, a camera cutout and a navigation
+            // bar at the side, and the default pads only the bottom. Full width, the handle row
+            // and its X would sit under all three.
+            contentWindowInsets = {
+                if (editing) WindowInsets.safeDrawing else BottomSheetDefaults.windowInsets
+            },
         ) {
             when (sheet) {
                 Sheet.SETTINGS -> SettingsSheet(

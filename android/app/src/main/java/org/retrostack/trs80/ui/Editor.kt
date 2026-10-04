@@ -1,9 +1,11 @@
 package org.retrostack.trs80.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
@@ -11,9 +13,11 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
@@ -33,9 +37,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,6 +94,42 @@ class EditorState {
 
     /** The memory browser's page, cursor and fields. */
     val memory = MemoryState()
+}
+
+/**
+ * The editor's handle row: the usual drag handle in the middle, and the X that closes the editor
+ * at its right-hand end.
+ *
+ * In the sheet's handle slot rather than in the editor's own header, because the slot stays put:
+ * the header scrolls away on a phone on its side and is hidden while the source is being typed in,
+ * and the way out should always be in the same place. The keyboard goes down first, so it does not
+ * hang over the screen while the editor slides away.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EditorHandle(onClose: () -> Unit) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        BottomSheetDefaults.DragHandle()
+        Box(
+            Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 4.dp)
+                .size(48.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(role = Role.Button) {
+                    keyboard?.hide()
+                    onClose()
+                }
+                .semantics { contentDescription = "Close the editor" },
+            contentAlignment = Alignment.Center,
+        ) {
+            val ink = MaterialTheme.colorScheme.onSurfaceVariant
+            Canvas(Modifier.size(20.dp)) {
+                drawIcon(Icon.CLOSE, Rect(0f, 0f, size.width, size.height), ink)
+            }
+        }
+    }
 }
 
 /**

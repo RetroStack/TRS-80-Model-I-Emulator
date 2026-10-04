@@ -28,7 +28,7 @@ import kotlin.math.sin
 enum class Icon {
     POWER, RESET, PAUSE, PLAY, MEDIA, SAVE_STATE, LOAD_STATE, WRITE_DISKS,
     CAMERA, GEAR, CHIP, KEYBOARD, FLOPPY, PRINTER, SERIAL, CLOCK, SPEAKER,
-    STEP, OVER, AT_PC, EJECT, RECORD, GAMEPAD, LISTING, CHEVRON_DOWN, CHEVRON_UP,
+    STEP, OVER, AT_PC, EJECT, RECORD, GAMEPAD, LISTING, CHEVRON_DOWN, CHEVRON_UP, CLOSE,
 }
 
 /** Relative stroke width: a fraction of the box, so it scales with the icon. */
@@ -302,6 +302,12 @@ fun DrawScope.drawIcon(icon: Icon, rect: Rect, color: Color) {
             line(0.08f, 0.5f, 0.24f, 0.5f)
             line(0.76f, 0.5f, 0.92f, 0.5f)
             dot(0.5f, 0.5f, 0.06f)
+        }
+
+        // An X, for the way out of the editor, which fills the screen.
+        Icon.CLOSE -> {
+            line(0.22f, 0.22f, 0.78f, 0.78f)
+            line(0.78f, 0.22f, 0.22f, 0.78f)
         }
 
         // A V, pointing the way the editor's panel will go: down to fold it away, up to bring it

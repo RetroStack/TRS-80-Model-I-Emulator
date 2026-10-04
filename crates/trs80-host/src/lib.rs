@@ -30,6 +30,7 @@ pub mod cassette;
 pub mod disk;
 pub mod dos;
 pub mod fetch;
+pub mod keychain;
 pub mod media;
 pub mod pacer;
 mod runner;

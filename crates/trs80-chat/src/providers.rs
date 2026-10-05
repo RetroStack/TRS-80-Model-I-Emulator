@@ -132,7 +132,7 @@ impl Provider {
     /// The one line that says what goes to the provider, beside the key.
     pub fn sends(self) -> String {
         let to = match self {
-            Provider::Ollama => "the Ollama server at the address below, and nowhere else",
+            Provider::Ollama => "the Ollama server at the address you give it, and nowhere else",
             Provider::Anthropic => "Anthropic",
             Provider::OpenAi => "OpenAI",
             Provider::Gemini => "Google",
@@ -598,7 +598,10 @@ mod tests {
     #[test]
     fn the_person_is_told_where_their_work_goes() {
         assert!(Provider::Anthropic.sends().contains("go to Anthropic"));
-        assert!(Provider::Ollama.sends().contains("and nowhere else"));
+        // Each front end lays its settings out its own way, so the line cannot point up or down.
+        assert!(Provider::Ollama
+            .sends()
+            .contains("at the address you give it, and nowhere else"));
         for p in Provider::ALL {
             assert!(p.sends().contains("your source"), "{p:?}");
             assert_eq!(p.keyed(), p.auth().is_some(), "{p:?}");

@@ -328,6 +328,18 @@ enum {
      * watches.
      */
     TRS80_TEXT_DEBUG = 9,
+    /**
+     * Every provider the chat can talk to, as JSON: each one's id, name, whether it needs a key,
+     * what a key looks like, what it is sent, and whether its models can be listed without a
+     * key. Static: it describes the build.
+     */
+    TRS80_TEXT_CHAT_PROVIDERS = 10,
+    /**
+     * What the Chat tab and its settings draw, as JSON: the transcript as rows, whether it is
+     * busy, whether there is an edit to undo, the skills, and where a key check and a list of
+     * models have got.
+     */
+    TRS80_TEXT_CHAT = 11,
 };
 
 /** A readout, as text. Caller frees. `addr` and `count` are only used by DISASM. */
@@ -459,6 +471,79 @@ char *trs80_store_load(trs80_t *handle, const char *id);
  * does after Apply. Caller frees.
  */
 char *trs80_store_switch(trs80_t *handle, const char *id);
+
+/* ---- the chat ---------------------------------------------------------------------------- */
+
+/*
+ * The editor's chat. What to send, what came back and what happens next are all decided below
+ * this, the model's calls on the machine included. The app carries each request over its own
+ * HTTP, because this library links no TLS, and adds the key where the request names its header:
+ * **no key ever crosses into the library.** It answers the model's calls on the source with the
+ * source as it is, and puts back what comes out.
+ */
+
+/**
+ * Talk to the provider `provider`, by its id, with `model`, and find Ollama at `address`. The
+ * first call begins the conversation and fetches the skills. False, with the reason in
+ * trs80_last_error, for a provider there is no such thing as.
+ */
+bool trs80_chat_setup(trs80_t *handle, const char *provider, const char *model,
+                      const char *address);
+
+/** Moves on whenever anything the Chat tab shows changes. 0 before the chat has begun. */
+uint64_t trs80_chat_version(trs80_t *handle);
+
+/** Ask the model. False while a question is being answered, or before the chat has begun. */
+bool trs80_chat_ask(trs80_t *handle, const char *prompt);
+
+/**
+ * The next job, as JSON, or NULL while there is none. A request to carry:
+ * `{"ticket", "kind": "fetch", "method", "url", "headers": [[name, value]], "body"` in base64 or
+ * null, `"timeout"` in seconds, `"follow"`, `"cleartext"`, `"auth": {"header", "prefix"}` or null,
+ * `"key": "none" | "kept" | "typed", "provider"}`. `key` says whose key goes in `auth`'s header:
+ * the one kept for `provider`, or the one typed in the settings, being checked. A redirect may be
+ * followed only when `follow` says so, which it never does with a key; plain http only when
+ * `cleartext` says so. Or a call on the source, `{"ticket", "kind": "editor"}`, answered with
+ * trs80_chat_editor. Caller frees.
+ */
+char *trs80_chat_next(trs80_t *handle);
+
+/**
+ * The answer to `ticket`. With `why` NULL, it is `status` and the `len` bytes at `body`, whatever
+ * the status: an error's body says what went wrong, and an empty body is still an answer, so
+ * `body` may be NULL when `len` is 0. Otherwise `why` no answer came.
+ */
+void trs80_chat_done(trs80_t *handle, uint64_t ticket, int status, const unsigned char *body,
+                     size_t len, const char *why);
+
+/**
+ * Answer an editor job with the source as it is. Returns the new source when the call changed
+ * it, or NULL. Caller frees.
+ */
+char *trs80_chat_editor(trs80_t *handle, uint64_t ticket, const char *source);
+
+/** The source as it was before the model's edits, or NULL when there is none. Caller frees. */
+char *trs80_chat_undo(trs80_t *handle);
+
+/** What `trs80_chat_do` does. Pinned against ffi.rs by NativeContractTests. */
+enum {
+    /** The person typed in the source, so the model's edits before it are theirs now. */
+    TRS80_CHAT_EDITED = 0,
+    /** Stop the question being answered. */
+    TRS80_CHAT_STOP = 1,
+    /** Start a new conversation. */
+    TRS80_CHAT_CLEAR = 2,
+};
+
+void trs80_chat_do(trs80_t *handle, int what);
+
+/**
+ * Check the key typed for `provider` before it is kept, or with `list`, list the models it offers
+ * that can call tools. For Ollama, at `address`. False, with the reason in trs80_last_error, for a
+ * provider there is no such thing as.
+ */
+bool trs80_chat_ask_provider(trs80_t *handle, const char *provider, const char *address,
+                             bool list);
 
 #ifdef __cplusplus
 }

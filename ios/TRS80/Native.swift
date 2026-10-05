@@ -91,6 +91,21 @@ enum Native {
         /// What the editor draws while debugging, as JSON: its breakpoint lines, the line the
         /// processor is on, why it stopped, the registers and the watches.
         case debug = 9
+
+        /// Every provider the chat can talk to, and what each is sent. Static: it describes the
+        /// build.
+        case chatProviders = 10
+
+        /// What the Chat tab and its settings draw, as JSON.
+        case chat = 11
+    }
+
+    /// What `trs80_chat_do` does, matching the `CHAT_` constants in `rust/src/ffi.rs`.
+    enum ChatDo: Int32 {
+        /// The person typed in the source, so the model's edits before it are theirs now.
+        case edited = 0
+        case stop = 1
+        case clear = 2
     }
 
     // MARK: - Facts about the build

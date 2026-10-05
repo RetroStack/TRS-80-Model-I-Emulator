@@ -613,6 +613,106 @@ final class Machine {
     @discardableResult
     func storeSwitch(_ id: String) -> Bool { told(id) { trs80_store_switch($0, $1) } }
 
+    // MARK: - The chat
+
+    /// Every provider the chat can talk to. Static: it describes the build.
+    static func chatProviders() -> [ChatProvider] {
+        ChatProvider.all(
+            Native.takingString(trs80_text(nil, Native.Text.chatProviders.rawValue, 0, 0)) ?? "[]"
+        )
+    }
+
+    /// Talk to `provider`, by its id, with `model`, and find Ollama at `address`. The first call
+    /// begins the chat and fetches the skills. `false`, with the reason on the status bar, for a
+    /// provider there is no such thing as.
+    @discardableResult
+    func chatSetup(provider: String, model: String, address: String) -> Bool {
+        guard let h = handle else { return false }
+        let ok = provider.withCString { p in
+            model.withCString { m in
+                address.withCString { a in trs80_chat_setup(UnsafeMutableRawPointer(h), p, m, a) }
+            }
+        }
+        if !ok { fail(Native.lastError ?? "the chat could not begin") }
+        return ok
+    }
+
+    /// Moves on whenever anything the Chat tab shows changes.
+    func chatVersion() -> UInt64 {
+        guard let h = handle else { return 0 }
+        return trs80_chat_version(UnsafeMutableRawPointer(h))
+    }
+
+    /// What the Chat tab and its settings show.
+    func chatState() -> ChatState { ChatState.of(text(.chat) ?? "{}") }
+
+    /// Ask the model. `false` while a question is being answered.
+    func chatAsk(_ prompt: String) -> Bool {
+        guard let h = handle else { return false }
+        return prompt.withCString { trs80_chat_ask(UnsafeMutableRawPointer(h), $0) }
+    }
+
+    /// The next thing the chat needs done, or nil while there is nothing.
+    func chatNext() -> ChatJob? {
+        guard let h = handle else { return nil }
+        return Native.takingString(trs80_chat_next(UnsafeMutableRawPointer(h))).flatMap(ChatJob.of)
+    }
+
+    /// Hand back what a request got: its status and its body whatever the status, or why
+    /// nothing came.
+    func chatDone(_ ticket: UInt64, _ answer: Result<(status: Int, body: Data), Error>) {
+        call { h in
+            switch answer {
+            case .success(let reply):
+                reply.body.withUnsafeBytes { raw in
+                    trs80_chat_done(
+                        h, ticket, Int32(clamping: reply.status),
+                        raw.bindMemory(to: UInt8.self).baseAddress, reply.body.count, nil
+                    )
+                }
+            case .failure(let error):
+                error.localizedDescription.withCString { trs80_chat_done(h, ticket, 0, nil, 0, $0) }
+            }
+        }
+    }
+
+    /// Answer an editor job with the source as it is. The new source, when the call changed it.
+    func chatEditor(_ ticket: UInt64, _ source: String) -> String? {
+        guard let h = handle else { return nil }
+        return source.withCString {
+            Native.takingString(trs80_chat_editor(UnsafeMutableRawPointer(h), ticket, $0))
+        }
+    }
+
+    /// The source as it was before the model's edits, or nil when there is none.
+    func chatUndo() -> String? {
+        guard let h = handle else { return nil }
+        return Native.takingString(trs80_chat_undo(UnsafeMutableRawPointer(h)))
+    }
+
+    /// The person typed in the source, so the model's edits before it are theirs now.
+    func chatEdited() { call { trs80_chat_do($0, Native.ChatDo.edited.rawValue) } }
+
+    func chatStop() { call { trs80_chat_do($0, Native.ChatDo.stop.rawValue) } }
+
+    /// Start a new conversation. The skills stay.
+    func chatClear() { call { trs80_chat_do($0, Native.ChatDo.clear.rawValue) } }
+
+    /// Check the key typed for `provider` before it is kept; for Ollama, that it answers at
+    /// `address`.
+    func chatCheck(provider: String, address: String) { askProvider(provider, address, list: false) }
+
+    /// List the models `provider` offers that can call tools.
+    func chatModels(provider: String, address: String) { askProvider(provider, address, list: true) }
+
+    private func askProvider(_ provider: String, _ address: String, list: Bool) {
+        guard let h = handle else { return }
+        let ok = provider.withCString { p in
+            address.withCString { a in trs80_chat_ask_provider(UnsafeMutableRawPointer(h), p, a, list) }
+        }
+        if !ok { fail(Native.lastError ?? "that provider is not known") }
+    }
+
     // MARK: - Panels
 
     func details() -> [String: Any] {

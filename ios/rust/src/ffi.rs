@@ -749,6 +749,7 @@ pub extern "C" fn trs80_text(
             TEXT_KEYBOARD => return hand_over(Emu::keyboard_json()),
             TEXT_PAD_KEYS => return hand_over(crate::pad::assignable_json()),
             TEXT_SYNTAX => return hand_over(crate::syntax::palette_json()),
+            TEXT_CHAT_PROVIDERS => return hand_over(Emu::chat_providers_json()),
             _ => {
                 let emu = emu!(handle, std::ptr::null_mut());
                 match what {
@@ -758,6 +759,7 @@ pub extern "C" fn trs80_text(
                     TEXT_REGISTERS => emu.registers(),
                     TEXT_DISASM => emu.disassemble(addr as u16, count.max(1) as usize),
                     TEXT_DEBUG => emu.debug_json(),
+                    TEXT_CHAT => emu.chat_state(),
                     other => {
                         remember(format!("no readout numbered {other}"));
                         return std::ptr::null_mut();
@@ -785,6 +787,11 @@ pub const TEXT_SYNTAX: c_int = 8;
 /// What the editor draws while debugging: its breakpoints, the line the processor is on, why it
 /// stopped or where it is in words, which stop this is, the registers and the watches.
 pub const TEXT_DEBUG: c_int = 9;
+/// Every provider the chat can talk to, with what each is sent. Static: it describes the build.
+pub const TEXT_CHAT_PROVIDERS: c_int = 10;
+/// What the Chat tab and its settings draw, as JSON: the transcript, whether it is busy, whether
+/// there is an edit to undo, the skills, and where a key check and a list of models have got.
+pub const TEXT_CHAT: c_int = 11;
 
 // ---- the debugger ---------------------------------------------------------------------
 
@@ -1077,6 +1084,179 @@ unsafe fn said(
     })
 }
 
+// ---- the chat ---------------------------------------------------------------------------
+
+/// Talk to `provider`, by its id, with `model`, and find Ollama at `address`. The first call
+/// begins the conversation. False, with the reason in [`trs80_last_error`], for a provider there
+/// is no such thing as.
+///
+/// # Safety
+///
+/// Each string must be null or a valid NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_chat_setup(
+    handle: *mut c_void,
+    provider: *const c_char,
+    model: *const c_char,
+    address: *const c_char,
+) -> bool {
+    guarded(false, || {
+        let emu = emu!(handle, false);
+        let text = |p| borrow(p).unwrap_or("");
+        told(emu.chat_setup(text(provider), text(model), text(address)))
+    })
+}
+
+/// Moves on whenever anything the Chat tab shows changes. 0 before the chat has begun.
+#[no_mangle]
+pub extern "C" fn trs80_chat_version(handle: *mut c_void) -> u64 {
+    guarded(0, || {
+        let emu = emu!(handle, 0);
+        emu.chat_version()
+    })
+}
+
+/// Ask the model. False while a question is being answered, or before the chat has begun.
+///
+/// # Safety
+///
+/// `prompt` must be null or a valid NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_chat_ask(handle: *mut c_void, prompt: *const c_char) -> bool {
+    guarded(false, || {
+        let emu = emu!(handle, false);
+        emu.chat_ask(borrow(prompt).unwrap_or(""))
+    })
+}
+
+/// The next job, as JSON, or null while there is none. Never holds a key. The caller frees it.
+#[no_mangle]
+pub extern "C" fn trs80_chat_next(handle: *mut c_void) -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        let emu = emu!(handle, std::ptr::null_mut());
+        emu.chat_next().map_or(std::ptr::null_mut(), hand_over)
+    })
+}
+
+/// The answer to request `ticket`. With `why` null, it is `status` and the `len` bytes at
+/// `body`, whatever the status: an error's body says what went wrong. Otherwise `why` no answer
+/// came. An empty body is an answer, so it is told apart by `why` rather than by a null `body`,
+/// which is what an empty buffer can arrive as.
+///
+/// # Safety
+///
+/// `body` must be null or readable for `len` bytes, and `why` null or a valid NUL-terminated
+/// string.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_chat_done(
+    handle: *mut c_void,
+    ticket: u64,
+    status: c_int,
+    body: *const c_uchar,
+    len: usize,
+    why: *const c_char,
+) {
+    guarded((), || {
+        let emu = emu!(handle);
+        let answer = match why.is_null() {
+            true => {
+                let body = match body.is_null() {
+                    true => Vec::new(),
+                    false => std::slice::from_raw_parts(body, len).to_vec(),
+                };
+                Ok((status.clamp(0, u16::MAX as c_int) as u16, body))
+            }
+            false => Err(borrow(why).unwrap_or("the request failed").to_string()),
+        };
+        emu.chat_done(ticket, answer);
+    })
+}
+
+/// Answer an editor job with the source as it is. The new source, when the call changed it, or
+/// null. The caller frees it.
+///
+/// # Safety
+///
+/// `source` must be null or a valid NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_chat_editor(
+    handle: *mut c_void,
+    ticket: u64,
+    source: *const c_char,
+) -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        let emu = emu!(handle, std::ptr::null_mut());
+        emu.chat_editor(ticket, borrow(source).unwrap_or(""))
+            .map_or(std::ptr::null_mut(), hand_over)
+    })
+}
+
+/// The source as it was before the model's edits, or null when there is nothing to undo. The
+/// caller frees it.
+#[no_mangle]
+pub extern "C" fn trs80_chat_undo(handle: *mut c_void) -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        let emu = emu!(handle, std::ptr::null_mut());
+        emu.chat_undo().map_or(std::ptr::null_mut(), hand_over)
+    })
+}
+
+/// The person typed in the editor, pressed Stop, or pressed Clear: one call, for three buttons.
+#[no_mangle]
+pub extern "C" fn trs80_chat_do(handle: *mut c_void, what: c_int) {
+    guarded((), || {
+        let emu = emu!(handle);
+        match what {
+            CHAT_EDITED => emu.chat_edited(),
+            CHAT_STOP => emu.chat_stop(),
+            CHAT_CLEAR => emu.chat_clear(),
+            other => remember(format!("no chat action numbered {other}")),
+        }
+    })
+}
+
+/// Must match `Native.ChatDo` in Swift.
+pub const CHAT_EDITED: c_int = 0;
+pub const CHAT_STOP: c_int = 1;
+pub const CHAT_CLEAR: c_int = 2;
+
+/// Check the key typed for `provider` before it is kept, or with `list`, list its models. False,
+/// with the reason in [`trs80_last_error`], for a provider there is no such thing as.
+///
+/// # Safety
+///
+/// `provider` and `address` must each be null or a valid NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_chat_ask_provider(
+    handle: *mut c_void,
+    provider: *const c_char,
+    address: *const c_char,
+    list: bool,
+) -> bool {
+    guarded(false, || {
+        let emu = emu!(handle, false);
+        let (provider, address) = (
+            borrow(provider).unwrap_or(""),
+            borrow(address).unwrap_or(""),
+        );
+        told(match list {
+            true => emu.chat_list(provider, address),
+            false => emu.chat_check(provider, address),
+        })
+    })
+}
+
+/// True for done, or false with the reason remembered.
+fn told(done: Result<(), String>) -> bool {
+    match done {
+        Ok(()) => true,
+        Err(e) => {
+            remember(e);
+            false
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1130,6 +1310,24 @@ mod tests {
             );
             assert!(trs80_store_load(null, id.as_ptr()).is_null());
             assert!(trs80_store_switch(null, id.as_ptr()).is_null());
+            assert!(!trs80_chat_setup(
+                null,
+                id.as_ptr(),
+                id.as_ptr(),
+                id.as_ptr()
+            ));
+            assert_eq!(trs80_chat_version(null), 0);
+            assert!(!trs80_chat_ask(null, id.as_ptr()));
+            assert!(trs80_chat_next(null).is_null());
+            assert!(trs80_chat_editor(null, 1, id.as_ptr()).is_null());
+            assert!(trs80_chat_undo(null).is_null());
+            assert!(!trs80_chat_ask_provider(
+                null,
+                id.as_ptr(),
+                id.as_ptr(),
+                true
+            ));
+            assert!(trs80_text(null, TEXT_CHAT, 0, 0).is_null());
             // And the ones that return nothing simply return.
             trs80_key(null, 0, true, 0);
             trs80_reset(null, false);
@@ -1139,6 +1337,8 @@ mod tests {
             trs80_watch(null, 0x3C00, 0x3FFF, true, true);
             trs80_store_open(null, false);
             trs80_store_done(null, 1, std::ptr::null(), 0, std::ptr::null());
+            trs80_chat_done(null, 1, 200, std::ptr::null(), 0, std::ptr::null());
+            trs80_chat_do(null, CHAT_STOP);
             trs80_free(null);
         }
     }
@@ -1263,7 +1463,11 @@ mod tests {
     fn the_presets_and_the_keyboard_need_no_machine() {
         // The presets are a list; the keyboard is an object, because it carries the scale
         // every row shares and the machine's colours as well as the rows themselves.
-        for (what, opens) in [(TEXT_PRESETS, '['), (TEXT_KEYBOARD, '{')] {
+        for (what, opens) in [
+            (TEXT_PRESETS, '['),
+            (TEXT_KEYBOARD, '{'),
+            (TEXT_CHAT_PROVIDERS, '['),
+        ] {
             let p = trs80_text(std::ptr::null_mut(), what, 0, 0);
             assert!(!p.is_null(), "readout {what} needed a machine");
             let text = unsafe { CStr::from_ptr(p) }.to_str().unwrap().to_string();
@@ -1418,6 +1622,121 @@ mod tests {
         // A title with no files cannot load, and the reason is left to be read.
         assert!(unsafe { trs80_store_load(handle, id.as_ptr()) }.is_null());
         assert!(!take(trs80_last_error()).is_empty());
+
+        unsafe { trs80_free(handle) };
+    }
+
+    /// The chat's calls carry what they say: a request as JSON naming whose key it needs, an
+    /// answer as a status and a body or as the reason there is none, an empty body as an answer
+    /// rather than as no answer, and a provider nobody offers refused with its reason left to be
+    /// read.
+    #[test]
+    fn the_chat_crosses_the_abi() {
+        use std::time::{Duration, Instant};
+        let root = root("chat");
+        let handle = unsafe { trs80_new(root.as_ptr(), std::ptr::null(), false, false) };
+        assert!(!handle.is_null());
+        let take = |p: *mut c_char| -> String {
+            assert!(!p.is_null(), "nothing came back");
+            let text = unsafe { CStr::from_ptr(p) }.to_str().unwrap().to_string();
+            unsafe { trs80_string_free(p) };
+            text
+        };
+        let json =
+            |p: *mut c_char| -> serde_json::Value { serde_json::from_str(&take(p)).unwrap() };
+        let c = |s: &str| CString::new(s).unwrap();
+        let last_row = || json(trs80_text(handle, TEXT_CHAT, 0, 0))["rows"][1].clone();
+        let ticket = |job: &serde_json::Value| job["ticket"].as_u64().unwrap();
+        // The next job that is not the skills' fetch, which is told there was no answer: the
+        // network is not a test's to use.
+        let next = || -> serde_json::Value {
+            let give_up = Instant::now() + Duration::from_secs(30);
+            loop {
+                let job = trs80_chat_next(handle);
+                if job.is_null() {
+                    assert!(Instant::now() < give_up, "no job came");
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                }
+                let job = json(job);
+                if !job["url"].as_str().unwrap_or("").contains("github") {
+                    return job;
+                }
+                let offline = c("offline");
+                let none = std::ptr::null();
+                unsafe { trs80_chat_done(handle, ticket(&job), 0, none, 0, offline.as_ptr()) };
+            }
+        };
+
+        assert_eq!(trs80_chat_version(handle), 0, "nothing before it begins");
+        assert!(trs80_chat_next(handle).is_null());
+        let nobody = c("nobody");
+        let none = std::ptr::null();
+        assert!(!unsafe { trs80_chat_setup(handle, nobody.as_ptr(), none, none) });
+        assert!(take(trs80_last_error()).contains("nobody"));
+
+        let (claude, model) = (c("anthropic"), c("claude-test"));
+        assert!(unsafe { trs80_chat_setup(handle, claude.as_ptr(), model.as_ptr(), none) });
+        assert!(trs80_chat_version(handle) > 0);
+
+        // A refusal comes back with its status and its body, which says why.
+        let hello = c("hello");
+        assert!(unsafe { trs80_chat_ask(handle, hello.as_ptr()) });
+        let job = next();
+        assert_eq!(
+            (&job["key"], &job["provider"], &job["auth"]["header"]),
+            (&"kept".into(), &"anthropic".into(), &"x-api-key".into())
+        );
+        let refusal = br#"{"type":"error","error":{"message":"invalid x-api-key"}}"#;
+        let len = refusal.len();
+        unsafe { trs80_chat_done(handle, ticket(&job), 401, refusal.as_ptr(), len, none) };
+        let refused = "Claude (Anthropic): The key was refused: invalid x-api-key";
+        assert_eq!(
+            last_row(),
+            serde_json::json!({ "kind": "error", "text": refused })
+        );
+
+        // An empty body is an answer, unreadable as a reply, and not the same as no answer.
+        trs80_chat_do(handle, CHAT_CLEAR);
+        assert!(unsafe { trs80_chat_ask(handle, hello.as_ptr()) });
+        let job = next();
+        unsafe { trs80_chat_done(handle, ticket(&job), 200, std::ptr::null(), 0, none) };
+        let row = last_row();
+        assert_eq!(row["kind"], "error");
+        assert!(
+            !row["text"].as_str().unwrap().contains("No answer came"),
+            "{row}"
+        );
+
+        trs80_chat_do(handle, CHAT_CLEAR);
+        assert!(unsafe { trs80_chat_ask(handle, hello.as_ptr()) });
+        let job = next();
+        let gone = c("Could not resolve host");
+        let empty = std::ptr::null();
+        unsafe { trs80_chat_done(handle, ticket(&job), 0, empty, 0, gone.as_ptr()) };
+        let unreachable = "Claude (Anthropic): No answer came: Could not resolve host";
+        assert_eq!(
+            last_row(),
+            serde_json::json!({ "kind": "error", "text": unreachable })
+        );
+
+        // Nothing to undo, and an editor job that was never asked for changes nothing.
+        assert!(trs80_chat_undo(handle).is_null());
+        let source = c("\tLD\tA,5\n");
+        assert!(unsafe { trs80_chat_editor(handle, 999, source.as_ptr()) }.is_null());
+
+        // The settings' check is asked for with the key typed, and a list with the one kept.
+        let address = c("");
+        assert!(unsafe {
+            trs80_chat_ask_provider(handle, claude.as_ptr(), address.as_ptr(), false)
+        });
+        assert_eq!(next()["key"], "typed");
+        assert!(unsafe {
+            trs80_chat_ask_provider(handle, claude.as_ptr(), address.as_ptr(), true)
+        });
+        assert_eq!(next()["key"], "kept");
+        assert!(!unsafe { trs80_chat_ask_provider(handle, nobody.as_ptr(), none, true) });
+        assert!(take(trs80_last_error()).contains("nobody"));
 
         unsafe { trs80_free(handle) };
     }

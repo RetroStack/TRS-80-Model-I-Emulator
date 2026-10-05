@@ -112,9 +112,26 @@ struct NativeContractTests {
             ("TEXT_PRESETS", .presets),
             ("TEXT_KEYBOARD", .keyboard),
             ("TEXT_DEBUG", .debug),
+            ("TEXT_CHAT_PROVIDERS", .chatProviders),
+            ("TEXT_CHAT", .chat),
         ]
         for (name, text) in pairs {
             #expect(try Self.constant(name, in: ffi) == Int(text.rawValue), "\(name)")
+        }
+    }
+
+    /// Typing, Stop and Clear are one call with a number, and a renumbered one would quietly do
+    /// another: Stop would clear the conversation.
+    @Test("The chat's actions have the same numbers on both sides")
+    func chatActions() throws {
+        let ffi = try Self.source("src/ffi.rs")
+        let pairs: [(String, Native.ChatDo)] = [
+            ("CHAT_EDITED", .edited),
+            ("CHAT_STOP", .stop),
+            ("CHAT_CLEAR", .clear),
+        ]
+        for (name, what) in pairs {
+            #expect(try Self.constant(name, in: ffi) == Int(what.rawValue), "\(name)")
         }
     }
 
@@ -124,15 +141,15 @@ struct NativeContractTests {
     /// every readout and operation — `TRS80_TEXT_*` and `TRS80_OP_*` — which the header's own
     /// comment says is pinned and which nothing compared. Renumbering one there passed every other
     /// test here, and anything written against the header's names would have asked for the wrong
-    /// readout.
+    /// readout. The chat's actions, `TRS80_CHAT_*`, likewise.
     @Test("The header numbers its readouts and operations as the library does")
     func headerConstants() throws {
         let ffi = try Self.source("src/ffi.rs")
         let header = try Self.source("include/trs80.h")
 
-        let pairs = try Regex(#"TRS80_((?:TEXT|OP)_\w+)\s*=\s*(\d+)"#)
+        let pairs = try Regex(#"TRS80_((?:TEXT|OP|CHAT)_\w+)\s*=\s*(\d+)"#)
             .matchesAsPairs(in: header)
-        #expect(pairs.count >= 20, "the header's readouts and operations were not found")
+        #expect(pairs.count >= 25, "the header's readouts and operations were not found")
         for (name, value) in pairs {
             #expect(try Self.constant(name, in: ffi) == value, "TRS80_\(name)")
         }
@@ -241,11 +258,20 @@ struct NativeContractTests {
 
     /// The part of `emu.rs` that answers for the RetroStore: its requests and its rows.
     static func storeSection() throws -> String {
+        try section(from: "// ---- the RetroStore", to: "// ---- the chat")
+    }
+
+    /// The part of `emu.rs` that answers for the chat: its jobs, its state and its providers.
+    static func chatSection() throws -> String {
+        try section(from: "// ---- the chat", to: "/// Everything a panel needs")
+    }
+
+    static func section(from start: String, to end: String) throws -> String {
         let emu = try source("src/emu.rs")
-        guard let from = emu.range(of: "// ---- the RetroStore"),
-              let to = emu.range(of: "/// Everything a panel needs", range: from.upperBound..<emu.endIndex)
+        guard let from = emu.range(of: start),
+              let to = emu.range(of: end, range: from.upperBound..<emu.endIndex)
         else {
-            Issue.record("the RetroStore section of emu.rs has moved")
+            Issue.record("the section of emu.rs from \(start) has moved")
             return ""
         }
         return String(emu[from.lowerBound..<to.lowerBound])
@@ -271,6 +297,19 @@ struct NativeContractTests {
         let written = Set(try Regex(#""(\w+)":"#).matchesAsStrings(in: store, group: 1))
         let read = Set(try Regex(#"\[\s*"(\w+)"\s*\]"#).matchesAsStrings(in: try Self.app("Store.swift"), group: 1))
         #expect(read.count > 10, "no keys were found to check")
+        #expect(read.subtracting(written).isEmpty, "read but never written: \(read.subtracting(written))")
+    }
+
+    /// Every key the chat's JSON is read by is one Rust writes.
+    ///
+    /// Read with optional casts like the store's, so a key renamed on one side only would not
+    /// throw: a request would go without its key's header, or a Save would wait for ever.
+    @Test("The chat's JSON is read by the keys the library writes")
+    func chatKeys() throws {
+        let chat = try Self.chatSection()
+        let written = Set(try Regex(#""(\w+)":"#).matchesAsStrings(in: chat, group: 1))
+        let read = Set(try Regex(#"\[\s*"(\w+)"\s*\]"#).matchesAsStrings(in: try Self.app("Chat.swift"), group: 1))
+        #expect(read.count > 25, "no keys were found to check")
         #expect(read.subtracting(written).isEmpty, "read but never written: \(read.subtracting(written))")
     }
 
@@ -335,6 +374,69 @@ struct StoreRowsTests {
         #expect(post?.body == Data([0x10, 0xE8, 0x07]))
         let get = StoreFetch.of(#"{"ticket":4,"url":"https://lh3.googleusercontent.com/p=s160-rp","body":null}"#)
         #expect(get?.body == nil)
+    }
+}
+
+/// The chat's jobs and state, read as the tab reads them.
+struct ChatModelTests {
+
+    /// A request keeps what Rust wrote: its headers in order, its body's bytes, whose key goes
+    /// in which header, and whether it may follow a redirect.
+    @Test("A request is decoded with its key's header and no key")
+    func fetch() throws {
+        let json = #"{"ticket":4,"kind":"fetch","method":"POST","url":"https://api.anthropic.com/v1/messages","#
+            + #""headers":[["content-type","application/json"],["anthropic-version","2023-06-01"]],"#
+            + #""body":"e30=","timeout":300,"follow":false,"cleartext":false,"#
+            + #""auth":{"header":"x-api-key","prefix":""},"key":"kept","provider":"anthropic"}"#
+        guard case .fetch(let f) = try #require(ChatJob.of(json)) else {
+            Issue.record("not a fetch")
+            return
+        }
+        #expect(f.ticket == 4)
+        #expect(f.headers.map(\.name) == ["content-type", "anthropic-version"])
+        #expect(f.body == Data("{}".utf8))
+        #expect(f.timeout == 300)
+        #expect((f.authHeader, f.authPrefix, f.key, f.provider) == ("x-api-key", "", "kept", "anthropic"))
+        #expect(!f.follow && !f.cleartext)
+    }
+
+    /// A keyless request names no header, and an editor job is only its ticket.
+    @Test("A keyless request and an editor job")
+    func others() throws {
+        let get = #"{"ticket":5,"kind":"fetch","method":"GET","url":"http://localhost:11434/api/tags","#
+            + #""headers":[],"body":null,"timeout":20,"follow":true,"cleartext":true,"auth":null,"#
+            + #""key":"none","provider":null}"#
+        guard case .fetch(let f) = try #require(ChatJob.of(get)) else {
+            Issue.record("not a fetch")
+            return
+        }
+        #expect(f.body == nil && f.authHeader == nil && f.provider == nil)
+        #expect(f.follow && f.cleartext)
+        guard case .editor(let ticket) = try #require(ChatJob.of(#"{"ticket":6,"kind":"editor"}"#)) else {
+            Issue.record("not an editor job")
+            return
+        }
+        #expect(ticket == 6)
+        #expect(ChatJob.of("nonsense") == nil)
+    }
+
+    /// The tab's state, with a JSON null read as nothing, and a reply that is not JSON read as an
+    /// empty chat rather than a crash.
+    @Test("The state is read with nulls as nothing")
+    func state() {
+        let state = ChatState.of(
+            #"{"version":7,"busy":true,"undo":false,"rows":[{"kind":"you","text":"hello"}],"#
+                + #""skills":"8 skills","check":{"state":"failed","provider":"openai","why":"refused"},"#
+                + #""models":{"state":"listed","provider":"ollama","models":[{"id":"qwen3:4b","name":"qwen3:4b"}],"#
+                + #""best":null},"setup":{"provider":"ollama","model":"","address":"http://localhost:11434"}}"#
+        )
+        #expect(state.version == 7 && state.busy && !state.undo)
+        #expect(state.rows == [ChatState.Row(kind: "you", text: "hello")])
+        #expect(state.check == ChatState.Progress(state: "failed", provider: "openai", why: "refused"))
+        #expect(state.models.models.map(\.id) == ["qwen3:4b"])
+        #expect(state.models.best == nil)
+        #expect((state.provider, state.address) == ("ollama", "http://localhost:11434"))
+        #expect(ChatState.of("") == ChatState())
     }
 }
 
@@ -437,6 +539,13 @@ struct LibraryTests {
         #expect(codes.contains(0), "the @ key is missing from the drawn keyboard")
         // And `BREAK`, without which a runaway program cannot be stopped.
         #expect(codes.contains(50), "the BREAK key is missing from the drawn keyboard")
+
+        // The chat's providers, before any machine: the settings list them on first open.
+        let providers = Machine.chatProviders()
+        #expect(providers.map(\.id) == ["anthropic", "openai", "gemini", "meta", "openrouter", "ollama"])
+        #expect(providers.filter { !$0.keyed }.map(\.id) == ["ollama"], "only Ollama goes without a key")
+        #expect(providers.filter(\.openList).map(\.id) == ["openrouter", "ollama"])
+        #expect(providers.allSatisfy { $0.sends.contains("your source") })
     }
 
     /// A freed machine answers rather than crashing.
@@ -462,10 +571,16 @@ struct LibraryTests {
         #expect(audio.allSatisfy { $0 == 0 })
 
         #expect(trs80_inspect(nil, "LD A,(HL)", 6) == nil)
+        #expect(trs80_chat_next(nil) == nil)
+        #expect(trs80_chat_version(nil) == 0)
+        #expect(!trs80_chat_ask(nil, "hello"))
+        #expect(trs80_text(nil, Native.Text.chat.rawValue, 0, 0) == nil)
 
         // And the ones that return nothing simply return.
         trs80_key(nil, 0, true, KeySource.keyboard.rawValue)
         trs80_reset(nil, false)
+        trs80_chat_do(nil, Native.ChatDo.stop.rawValue)
+        trs80_chat_done(nil, 1, 200, nil, 0, nil)
         trs80_free(nil)
     }
 }

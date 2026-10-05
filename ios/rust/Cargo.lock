@@ -360,6 +360,15 @@ name = "trs80-basic"
 version = "0.1.0"
 
 [[package]]
+name = "trs80-chat"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "trs80-agent",
+ "trs80-mcp",
+]
+
+[[package]]
 name = "trs80-core"
 version = "0.1.0"
 dependencies = [
@@ -407,12 +416,21 @@ dependencies = [
  "trs80-agent",
  "trs80-asm",
  "trs80-basic",
+ "trs80-chat",
  "trs80-core",
  "trs80-disk",
  "trs80-host",
  "trs80-icon",
  "trs80-retrostore",
  "trs80-tape",
+]
+
+[[package]]
+name = "trs80-mcp"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "trs80-agent",
 ]
 
 [[package]]

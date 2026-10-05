@@ -19,6 +19,7 @@ a SwiftUI app.
 | Keyboard | The Model I's own layout, drawn to look like it — staggered rows, charcoal caps with both legends printed, two `SHIFT` keys, and `@`, `BREAK`, `CLEAR` and the arrows where the machine has them |
 | Game pad | A joystick for the arrows and two buttons over the screen, both reassignable — SPACE and CLEAR by default |
 | Assembler | Write Z80 assembly — coloured by the assembler's own lexer, so the editor cannot disagree with the compiler — compile it, and see where each segment would land in the machine before loading it |
+| Chat | A tab under the source where a model you choose — Claude, OpenAI, Gemini, Meta's Muse, OpenRouter, or Ollama on your own computer — reads the screen and memory, runs and steps the program, and edits the source, with an undo for its edits. It is given the RetroStack plugin's skills, fetched fresh from GitHub the first time the tab opens |
 | Storage | Tapes (`.cas`, `.cpt`, `.wav`) and disks (`.dsk`, `.jv1`, `.jv3`, `.dmk`), written back |
 | Programs | `.cmd` unpacked, `.bas` tokenised and `.asm` assembled straight into memory |
 | RetroStore | The store's Model I titles with their pictures, on a tab of the media sheet. One loads with a tap, or says why this machine cannot run it and offers to switch the machine |
@@ -31,12 +32,23 @@ is visible in Files — so a disk written inside the emulator can be got back ou
 
 ## What it asks of the device
 
-**No permissions, and one use of the network:** the RetroStore tab, over HTTPS through
-URLSession, since the Rust library links no TLS. Nothing is fetched until that tab is opened,
-and the requests carry nothing but what to list and which title to fetch. Files arrive
-through the document picker, which grants one file rather than access to storage, and
-everything is kept in the app's own container. For App Privacy: no tracking, no analytics, no
-identifiers.
+**Two uses of the network, and one permission:** the RetroStore tab and the Chat tab, over
+HTTPS through URLSession, since the Rust library links no TLS. Nothing is fetched until one of
+them is opened. The store's requests carry nothing but what to list and which title to fetch.
+Files arrive through the document picker, which grants one file rather than access to
+storage, and everything is kept in the app's own container. For App Privacy: no tracking, no
+analytics, no identifiers; see Releasing for the chat.
+
+**The chat sends your prompts, your source and what its tools read from the machine to the
+provider you pick,** and to no one else; the settings say so beside the key. A key is checked
+with its provider before it is kept, in the Keychain, readable only while the device is
+unlocked and only on this device, so it is never in a backup. It is added to a request on its
+way out and never crosses into Rust, and a request that carries one never follows a redirect.
+
+Plain `http://` is for one thing: an Ollama server on your own network, at the address you
+give. That is the one permission: iOS asks the first time the app reaches a device on the
+local network. Give the address as an IP address, a `.local` name or a name without dots, as
+App Transport Security refuses plain http to any other name.
 
 iOS and iPadOS 17 or later.
 
@@ -167,10 +179,17 @@ error anywhere.
 
 `NativeContractTests` reads `ffi.rs` and `trs80.h` and compares them: every exported
 function is declared, every declared function exists, the operation and readout numbers
-match, the lamps are in the same order as in `lamps.rs`, and the RetroStore tab reads only
-keys and states that `emu.rs` writes. `LibraryTests` then asks the
-real library about itself — the frame size, the lamp count, the keyboard — so the ABI is
-exercised rather than described.
+match, the lamps are in the same order as in `lamps.rs`, and the RetroStore and Chat tabs read
+only keys and states that `emu.rs` writes. `LibraryTests` then asks the
+real library about itself — the frame size, the lamp count, the keyboard, the chat's
+providers — so the ABI is exercised rather than described.
+
+### The chat, decided in Rust too
+
+`crates/trs80-chat` builds every request, reads every reply, runs the model's calls on the
+machine and keeps the transcript, so the conversation is the desktop's. The app carries the
+requests it is handed (`ChatCarry.swift`), adding the key only where a request names its
+header, and answers the model's reads and edits of the source, which Rust makes.
 
 ### Memory, in one place
 
@@ -247,9 +266,13 @@ launch is a working 16K machine rather than the same failure for ever.
 1. Set a development team in the target's Signing & Capabilities.
 2. `xcodebuild -scheme TRS80 -archivePath build/TRS80.xcarchive archive`, then export and
    upload from Xcode's Organizer.
-3. App Privacy: nothing is collected. No tracking, no analytics, no identifiers. The one use
-   of the network is the RetroStore tab, whose requests carry nothing but what to list and
-   which title to fetch.
+3. App Privacy: no tracking, no analytics, no identifiers. The RetroStore tab's requests
+   carry nothing but what to list and which title to fetch. The Chat tab sends what the
+   person types, their source and what the tools read from the machine to the AI provider
+   they choose. Guideline 5.1.2(i) asks that data shared with a third-party AI be disclosed,
+   and permitted before it is sent: the settings name the provider and what goes to it beside
+   the key, and nothing is sent until the person saves them. The privacy policy has to say the
+   same.
 4. `ITSAppUsesNonExemptEncryption` is already `false` in `Info.plist`, so no export
    compliance questionnaire appears on every upload.
 

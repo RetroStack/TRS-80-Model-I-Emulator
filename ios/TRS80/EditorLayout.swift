@@ -17,6 +17,16 @@ struct Split: Equatable {
     /// what is left can be shorter than the controls alone: the lines being typed are what has to
     /// stay in view. The rest comes back when the keyboard goes. Even then it keeps `least`, so it
     /// is never squeezed to nothing under the caret.
+    ///
+    /// The chat is a panel unlike the others: in `least` it would be its prompt and nothing else.
+    /// So while the open panel is the chat, `chat` is the least it takes, rather than 0. It then
+    /// has half of what is left with no most, as a conversation uses whatever it is given, and
+    /// never less than `chat`. Short of room the parts scroll, as they do for any panel.
+    ///
+    /// While `chatting`, with the keyboard up for the chat's prompt, the open panel has all of it,
+    /// for the same reason as typing: the prompt and the newest of the conversation are what has
+    /// to stay in view. The source is kept, at no height, so it is still there when the keyboard
+    /// goes.
     static func of(
         visible: CGFloat,
         top: CGFloat,
@@ -25,11 +35,21 @@ struct Split: Equatable {
         open: Bool,
         typing: Bool,
         least: CGFloat,
-        most: CGFloat
+        most: CGFloat,
+        chat: CGFloat = 0,
+        chatting: Bool = false
     ) -> Split {
         if typing { return Split(source: max(visible, least), body: 0) }
+        if chatting { return Split(source: 0, body: max(visible, least)) }
         let rest = visible - top - tabs - status
-        let body = open ? min(max(rest / 2, least), most) : 0
+        let body: CGFloat
+        if !open {
+            body = 0
+        } else if chat > 0 {
+            body = max(rest / 2, chat)
+        } else {
+            body = min(max(rest / 2, least), most)
+        }
         return Split(source: max(rest - body, least), body: body)
     }
 }
@@ -77,17 +97,23 @@ extension View {
 /// does not scroll. Short of room, as on a phone on its side, the source and the open panel keep
 /// their least and the column scrolls instead. See `Split` for the rule.
 ///
-/// A part left out is not laid out: the body while the panel is folded, and everything but the
-/// source while `typing`.
+/// A part left out is not laid out: the body while the panel is folded, everything but the
+/// source while `typing`, and everything but the source and the body while `chatting`.
 struct EditorSplit: Layout {
     /// The height of the scroll view it is in.
     var room: CGFloat
     var typing: Bool
+    /// Whether the open panel is the chat, which is given the room a conversation needs.
+    var chat = false
+    /// Whether the keyboard is up for the chat's prompt.
+    var chatting = false
 
     /// The least the source and the open panel are given before the column scrolls instead.
     static let least: CGFloat = 100
     /// The most the open panel takes, however tall the editor: the rest goes to the source.
     static let most: CGFloat = 200
+    /// The least the chat takes: its prompt and its buttons, and a few lines of the conversation.
+    static let chatLeast: CGFloat = 240
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? 0
@@ -133,7 +159,9 @@ struct EditorSplit: Layout {
             open: body != nil,
             typing: typing,
             least: Self.least,
-            most: Self.most
+            most: Self.most,
+            chat: chat ? Self.chatLeast : 0,
+            chatting: chatting
         )
         let parts: [(LayoutSubview?, CGFloat)] = [
             (controls, top),

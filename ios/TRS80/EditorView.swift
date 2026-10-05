@@ -148,7 +148,7 @@ struct EditorDrawer<Content: View>: View {
 /// alone changes nothing in the machine, which is what makes it the button you lean on while
 /// fixing errors. **Load** puts it in and stops at the entry, which is where debugging starts.
 ///
-/// Under the source are a panel of five tabs, which folds down to the tabs, and a status bar: where
+/// Under the source are a panel of six tabs, which folds down to the tabs, and a status bar: where
 /// the machine is, and what the editor last did. `EditorSplit` shares the height out.
 ///
 /// Everything it reports comes from Rust — which button was pressed, where a tap on a line lands,
@@ -157,6 +157,8 @@ struct EditorDrawer<Content: View>: View {
 struct EditorView: View {
     let machine: Machine
     @Bindable var model: EditorModel
+    /// The chat, kept outside the editor for the same reason as `model`.
+    let chat: ChatModel
     /// Whether the machine is paused, and where — as the parent last read them.
     ///
     /// Passed in rather than read from `machine.status` here: that changes sixty times a second
@@ -179,8 +181,17 @@ struct EditorView: View {
     /// and while typing the source is shown alone.
     @State private var editing = false
     @State private var keyboardUp = false
+    /// Whether the chat's prompt has the caret.
+    @State private var prompting = false
 
     private var typing: Bool { editing && keyboardUp }
+    /// Whether the open panel is the chat, which is given the room a conversation needs.
+    private var chatShows: Bool { model.pane == .chat && model.panelOpen }
+    /// Whether the keyboard is up for the chat's prompt, when the chat is shown alone.
+    private var chatting: Bool { chatShows && prompting && keyboardUp }
+
+    /// The open panel's place in the column, for scrolling down to the chat.
+    private static let panelID = "panel"
 
     private struct Poll: Hashable {
         let paused: Bool
@@ -192,23 +203,43 @@ struct EditorView: View {
     var body: some View {
         VStack(spacing: 0) {
             GeometryReader { geo in
-                ScrollView {
-                    EditorSplit(room: geo.size.height, typing: typing) {
-                        if !typing { controls.editorPart(.controls) }
-                        source.editorPart(.source)
-                        if !typing {
-                            tabs.editorPart(.tabs)
-                            if model.panelOpen { panel.editorPart(.body) }
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        EditorSplit(
+                            room: geo.size.height,
+                            typing: typing,
+                            chat: chatShows,
+                            chatting: chatting
+                        ) {
+                            if !typing && !chatting { controls.editorPart(.controls) }
+                            // Kept while chatting, at no height, so it is there when the keyboard
+                            // goes, as it was left.
+                            source.editorPart(.source)
+                            if !typing && !chatting { tabs.editorPart(.tabs) }
+                            if !typing && model.panelOpen {
+                                panel.id(Self.panelID).editorPart(.body)
+                            }
                         }
+                        .padding(.horizontal)
                     }
-                    .padding(.horizontal)
+                    // Still whenever it fits, which is whenever there is room for everything.
+                    .scrollBounceBehavior(.basedOnSize)
+                    // On a short screen the chat is below what shows: scroll down to it when it
+                    // opens.
+                    .onChange(of: chatShows) { _, shows in if shows { reveal(proxy) } }
+                    .onAppear { if chatShows { reveal(proxy) } }
                 }
-                // Still whenever it fits, which is whenever there is room for everything.
-                .scrollBounceBehavior(.basedOnSize)
             }
-            if !typing { statusBar }
+            if !typing && !chatting { statusBar }
         }
         .task { if sources.isEmpty { sources = machine.sourceFiles() } }
+        // The chat begins the first time its tab shows: nothing is fetched before.
+        .task(id: model.pane) { if model.pane == .chat { chat.open() } }
+        .sheet(
+            isPresented: Binding(get: { chat.form != nil }, set: { if !$0 { chat.close() } })
+        ) {
+            if let form = chat.form { ChatSettings(chat: chat, form: form) }
+        }
         // At every stop and every step; while the machine runs, twice a second is enough to watch
         // the registers go by. Keyed on the cycle count as well as the address, because a
         // breakpoint hit again at the same address is a new stop with new registers.
@@ -327,6 +358,9 @@ struct EditorView: View {
                     // and only this side can see that happen.
                     machine.edited(newDocument: false)
                     if debug.live { asked += 1 }
+                    // What the model changed before this is the person's now: an undo of it would
+                    // throw away what they typed.
+                    chat.edited()
                     // Assigned only on a change: an observed property notifies on every
                     // assignment, equal or not.
                     if !model.unsaved { model.unsaved = true }
@@ -351,9 +385,10 @@ struct EditorView: View {
 
     /// The tabs over the panel, and the chevron that folds the panel down to them.
     ///
-    /// Buttons rather than a segmented picker: five segments cut "Registers" short on a phone, and
+    /// Buttons rather than a segmented picker: six segments cut "Registers" short on a phone, and
     /// a segment already chosen gives nothing to tap to open a folded panel on it. The tabs scroll
-    /// sideways where the five do not fit, and the chevron stays put at the end.
+    /// sideways where the six do not fit, and the chevron stays put at the end, with the chat's
+    /// gear beside it while the chat shows.
     private var tabs: some View {
         VStack(spacing: 0) {
             Divider()
@@ -377,6 +412,19 @@ struct EditorView: View {
                         }
                     }
                 }
+                if chatShows {
+                    Button {
+                        chat.toggleSettings()
+                    } label: {
+                        IconShape(icon: .gear)
+                            .frame(width: 22, height: 22)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Chat settings")
+                }
                 Button {
                     model.panelOpen.toggle()
                 } label: {
@@ -392,8 +440,18 @@ struct EditorView: View {
         }
     }
 
-    /// The open panel, scrolling inside the height it is given.
+    /// The open panel, scrolling inside the height it is given. The chat scrolls its own
+    /// transcript, and holds its prompt at the foot of the panel.
+    @ViewBuilder
     private var panel: some View {
+        if model.pane == .chat {
+            ChatPane(chat: chat, prompting: $prompting)
+        } else {
+            pane
+        }
+    }
+
+    private var pane: some View {
         ScrollView {
             Group {
                 switch model.pane {
@@ -409,11 +467,18 @@ struct EditorView: View {
                     WatchPane(machine: machine, memory: model.memory, debug: debug) {
                         asked += 1
                     }
+                case .chat:
+                    EmptyView()
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 6)
         }
+    }
+
+    /// Scroll the column down to the open panel, once it has been laid out.
+    private func reveal(_ proxy: ScrollViewProxy) {
+        DispatchQueue.main.async { proxy.scrollTo(Self.panelID, anchor: .bottom) }
     }
 
     /// The editor's status bar: where the machine is on the left, in red when it stopped itself,

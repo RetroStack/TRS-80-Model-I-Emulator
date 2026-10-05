@@ -313,6 +313,23 @@ struct NativeContractTests {
         #expect(read.subtracting(written).isEmpty, "read but never written: \(read.subtracting(written))")
     }
 
+    /// Every kind of row and every state the Chat tab draws differently is one Rust reports.
+    ///
+    /// A row of a kind the tab did not know would be drawn as plain prose, and a state it did not
+    /// know would leave a Save waiting for ever, with nothing thrown.
+    @Test("The chat tab's rows and states are ones the library reports")
+    func chatStates() throws {
+        let chat = try Self.chatSection()
+        let tab = try Self.app("ChatTab.swift")
+        let drawn = Set(
+            try Regex(#"case "(\w+)"\??:"#).matchesAsStrings(in: tab, group: 1)
+                + Regex(#"== "(\w+)""#).matchesAsStrings(in: tab, group: 1)
+        )
+        #expect(drawn.count >= 10, "no kinds or states were found to check")
+        let missing = drawn.filter { !chat.contains("\"\($0)\"") }
+        #expect(missing.isEmpty, "drawn but never reported: \(missing)")
+    }
+
     /// Every state the tab draws differently is one the library reports.
     @Test("The store tab's states are ones the library reports")
     func storeStates() throws {

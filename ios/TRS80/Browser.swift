@@ -14,7 +14,7 @@ let browserWidth = 8
 /// Rows a page.
 let browserRows = 8
 
-/// Which of the panel's five things is showing. Errors comes second, beside the registers, because
+/// Which of the panel's six things is showing. Errors comes second, beside the registers, because
 /// a build that fails turns the panel to it.
 enum Pane: String, CaseIterable, Identifiable {
     case registers = "Registers"
@@ -22,6 +22,7 @@ enum Pane: String, CaseIterable, Identifiable {
     case report = "Report"
     case memory = "Memory"
     case watch = "Watch"
+    case chat = "Chat"
     var id: String { rawValue }
 }
 

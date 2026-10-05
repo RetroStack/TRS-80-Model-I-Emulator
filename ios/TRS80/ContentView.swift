@@ -25,10 +25,13 @@ struct ContentView: View {
     @State private var details: [String: Any] = [:]
     @State private var picking = false
     /// Out here rather than in the editor, which is built afresh each time it opens.
-    @State private var editor = EditorModel()
+    @State private var editor: EditorModel
     /// Out here for the editor's reason. Its requests run in tasks of their own, so one in
     /// flight when the sheet closes is still answered.
     @State private var store: StoreModel
+    /// The editor's chat, out here for the store's reason: an answer still coming when the editor
+    /// closes is carried.
+    @State private var chat: ChatModel
     @State private var mediaTab = MediaTab.library
     @State private var editorOpen = false
 
@@ -43,6 +46,9 @@ struct ContentView: View {
         _shift = State(initialValue: ShiftLatch(machine: machine))
         _pad = State(initialValue: Machine.Pad.of(machine.padJSON()))
         _store = State(initialValue: StoreModel(machine: machine))
+        let editor = EditorModel()
+        _editor = State(initialValue: editor)
+        _chat = State(initialValue: ChatModel(machine: machine, editor: editor))
     }
 
     private enum Sheet: String, Identifiable {
@@ -73,6 +79,7 @@ struct ContentView: View {
                     EditorView(
                         machine: machine,
                         model: editor,
+                        chat: chat,
                         paused: machine.status.paused,
                         pausedAt: machine.status.paused ? machine.status.pc : nil,
                         pausedCycles: machine.status.paused ? machine.status.cycles : nil

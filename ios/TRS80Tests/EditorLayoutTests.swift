@@ -6,15 +6,22 @@ import Testing
 /// come out right.
 ///
 /// In points: controls 300 high, tabs 60 and a status bar 50, with the source and the open panel
-/// given 100 at least and the panel 400 at most.
+/// given 100 at least and the panel 400 at most, and the chat 250 at least.
 struct EditorLayoutTests {
     private let top: CGFloat = 300
     private let tabs: CGFloat = 60
     private let status: CGFloat = 50
     private let least: CGFloat = 100
     private let most: CGFloat = 400
+    private let chat: CGFloat = 250
 
-    private func share(_ visible: CGFloat, open: Bool = true, typing: Bool = false) -> Split {
+    private func share(
+        _ visible: CGFloat,
+        open: Bool = true,
+        typing: Bool = false,
+        chat: CGFloat = 0,
+        chatting: Bool = false
+    ) -> Split {
         Split.of(
             visible: visible,
             top: top,
@@ -23,12 +30,17 @@ struct EditorLayoutTests {
             open: open,
             typing: typing,
             least: least,
-            most: most
+            most: most,
+            chat: chat,
+            chatting: chatting
         )
     }
 
     /// Enough for the source and the open panel at their least, with nothing left over.
     private var roomy: CGFloat { top + tabs + status + 2 * least }
+
+    /// The same, with the chat open.
+    private var roomyChat: CGFloat { top + tabs + status + least + chat }
 
     @Test func aTallEditorGivesThePanelItsMostAndTheSourceTheRest() {
         let s = share(2000)
@@ -75,15 +87,53 @@ struct EditorLayoutTests {
 
     // A bigger window, or the keyboard going down, only ever gives room.
     @Test func moreOfTheEditorOnTheScreenNeverMeansLessOfAnything() {
-        for open in [true, false] {
-            var last = share(0, open: open)
-            for visible in stride(from: CGFloat(1), through: 3000, by: 1) {
-                let s = share(visible, open: open)
-                #expect(s.source >= last.source, "the source at \(visible)")
-                #expect(s.body >= last.body, "the panel at \(visible)")
-                last = s
+        for chat in [0, chat] {
+            for open in [true, false] {
+                var last = share(0, open: open, chat: chat)
+                for visible in stride(from: CGFloat(1), through: 3000, by: 1) {
+                    let s = share(visible, open: open, chat: chat)
+                    #expect(s.source >= last.source, "the source at \(visible)")
+                    #expect(s.body >= last.body, "the panel at \(visible)")
+                    last = s
+                }
             }
         }
+    }
+
+    // In the least another panel is given, the chat would be its prompt and nothing else.
+    @Test func theOpenChatKeepsRoomForAConversationHoweverShortTheEditor() {
+        for visible in stride(from: CGFloat(0), to: roomyChat, by: 1) {
+            let s = share(visible, chat: chat)
+            #expect(s.body >= chat, "the chat at \(visible)")
+            #expect(s.source >= least, "the source at \(visible)")
+            #expect(top + s.source + tabs + s.body + status > visible, "more than shows at \(visible)")
+        }
+    }
+
+    // A conversation uses whatever it is given, so the chat is not held to the panels' most.
+    @Test func theOpenChatHasHalfOfWhatIsLeftPastTheMostOfTheOtherPanels() {
+        let rest = 2000 - top - tabs - status
+        #expect(share(2000, chat: chat) == Split(source: rest - rest / 2, body: rest / 2))
+        #expect(share(2000, chat: chat).body > most)
+        for visible in stride(from: roomyChat, through: 3000, by: 7) {
+            let s = share(visible, chat: chat)
+            #expect(top + s.source + tabs + s.body + status == visible, "at \(visible)")
+        }
+    }
+
+    @Test func aFoldedChatGivesTheSourceItsRoomAsAnyPanelDoes() {
+        for visible in [0, roomyChat, 2000] {
+            #expect(share(visible, open: false, chat: chat) == share(visible, open: false), "at \(visible)")
+        }
+    }
+
+    // The keyboard is up for the chat's prompt: the prompt and the newest of the conversation are
+    // what has to show, and the source waits at no height for the keyboard to go.
+    @Test func whileChattingTheOpenPanelHasTheWholeOfWhatShows() {
+        for visible in [least, top - 1, 700] {
+            #expect(share(visible, chat: chat, chatting: true) == Split(source: 0, body: visible), "at \(visible)")
+        }
+        #expect(share(1, chat: chat, chatting: true) == Split(source: 0, body: least))
     }
 
     // The keyboard can leave less than the controls need, and the lines being typed still show.

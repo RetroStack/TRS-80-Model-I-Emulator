@@ -9,15 +9,27 @@ import org.junit.Test
  * come out right.
  *
  * In pixels, as the layout has them: controls 300 high, tabs 60 and a status bar 50, with the
- * source and the open panel given 100 at least and the panel 400 at most.
+ * source and the open panel given 100 at least and the panel 400 at most, and the chat 250 at
+ * least.
  */
 class EditorLayoutTest {
 
-    private fun share(visible: Int, open: Boolean = true, typing: Boolean = false) =
-        split(visible, TOP, TABS, STATUS, open = open, typing = typing, least = LEAST, most = MOST)
+    private fun share(
+        visible: Int,
+        open: Boolean = true,
+        typing: Boolean = false,
+        chat: Int = 0,
+        chatting: Boolean = false,
+    ) = split(
+        visible, TOP, TABS, STATUS,
+        open = open, typing = typing, least = LEAST, most = MOST, chat = chat, chatting = chatting,
+    )
 
     /** Enough for the source and the open panel at their least, with nothing left over. */
     private val roomy = TOP + TABS + STATUS + 2 * LEAST
+
+    /** The same, with the chat open. */
+    private val roomyChat = TOP + TABS + STATUS + LEAST + CHAT
 
     @Test
     fun `a tall sheet gives the panel its most and the source the rest`() {
@@ -70,14 +82,47 @@ class EditorLayoutTest {
     // A drag upwards only ever gives room.
     @Test
     fun `more of the sheet on the screen never means less of anything`() {
-        for (open in listOf(true, false)) {
-            var last = share(0, open)
-            for (visible in 1..3000) {
-                val s = share(visible, open)
-                assertTrue("the source at $visible", s.source >= last.source)
-                assertTrue("the panel at $visible", s.body >= last.body)
-                last = s
+        for (chat in listOf(0, CHAT)) {
+            for (open in listOf(true, false)) {
+                var last = share(0, open, chat = chat)
+                for (visible in 1..3000) {
+                    val s = share(visible, open, chat = chat)
+                    assertTrue("the source at $visible", s.source >= last.source)
+                    assertTrue("the panel at $visible", s.body >= last.body)
+                    last = s
+                }
             }
+        }
+    }
+
+    // In the least another panel is given, the chat would be its prompt and nothing else.
+    @Test
+    fun `the open chat keeps room for a conversation however short the sheet`() {
+        for (visible in 0 until roomyChat) {
+            val s = share(visible, chat = CHAT)
+            assertTrue("the chat at $visible", s.body >= CHAT)
+            assertTrue("the source at $visible", s.source >= LEAST)
+            val column = TOP + s.source + TABS + s.body + STATUS
+            assertTrue("more than shows at $visible", column > visible)
+        }
+    }
+
+    // A conversation uses whatever it is given, so the chat is not held to the panels' most.
+    @Test
+    fun `the open chat has half of what is left, past the most of the other panels`() {
+        val rest = 2000 - TOP - TABS - STATUS
+        assertEquals(Split(source = rest - rest / 2, body = rest / 2), share(2000, chat = CHAT))
+        assertTrue(share(2000, chat = CHAT).body > MOST)
+        for (visible in roomyChat..3000 step 7) {
+            val s = share(visible, chat = CHAT)
+            assertEquals("at $visible", visible, TOP + s.source + TABS + s.body + STATUS)
+        }
+    }
+
+    @Test
+    fun `a folded chat gives the source its room as any panel does`() {
+        for (visible in listOf(0, roomyChat, 2000)) {
+            assertEquals("at $visible", share(visible, open = false), share(visible, open = false, chat = CHAT))
         }
     }
 
@@ -101,11 +146,23 @@ class EditorLayoutTest {
         }
     }
 
+    // The keyboard is up for the chat's prompt: the prompt and the newest of the conversation
+    // are what has to show, and the source waits at no height for the keyboard to go.
+    @Test
+    fun `while chatting the open panel has the whole of what shows`() {
+        for (visible in listOf(LEAST, TOP - 1, 700)) {
+            assertEquals("at $visible", Split(source = 0, body = visible), share(visible, chatting = true))
+        }
+        assertEquals(Split(source = 0, body = LEAST), share(1, chatting = true))
+        assertEquals(share(700), share(700, chatting = false))
+    }
+
     private companion object {
         const val TOP = 300
         const val TABS = 60
         const val STATUS = 50
         const val LEAST = 100
         const val MOST = 400
+        const val CHAT = 250
     }
 }

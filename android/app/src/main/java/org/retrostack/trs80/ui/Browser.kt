@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -59,10 +60,10 @@ const val BROWSER_WIDTH = 8
 const val BROWSER_ROWS = 8
 
 /**
- * Which of the panel's five things is showing. Errors comes second, beside the registers, because
+ * Which of the panel's six things is showing. Errors comes second, beside the registers, because
  * a build that fails turns the panel to it.
  */
-enum class Pane { REGISTERS, ERRORS, REPORT, MEMORY, WATCH }
+enum class Pane { REGISTERS, ERRORS, REPORT, MEMORY, WATCH, CHAT }
 
 /** What the browser remembers between openings of the editor. */
 @Stable
@@ -92,11 +93,18 @@ class MemoryState {
 /**
  * The tabs over the panel, and the chevron that folds the panel down to them.
  *
- * The tabs scroll sideways where the five do not fit, and the chevron stays put at the end. A tab
- * pressed while the panel is folded opens it on that tab.
+ * The tabs scroll sideways where the six do not fit, and the chevron stays put at the end. A tab
+ * pressed while the panel is folded opens it on that tab. With [onGear], the chat's gear sits
+ * beside the chevron.
  */
 @Composable
-fun PaneTabs(pane: Pane, open: Boolean, onPane: (Pane) -> Unit, onFold: () -> Unit) {
+fun PaneTabs(
+    pane: Pane,
+    open: Boolean,
+    onPane: (Pane) -> Unit,
+    onFold: () -> Unit,
+    onGear: (() -> Unit)? = null,
+) {
     val colors = MaterialTheme.colorScheme
     Row(verticalAlignment = Alignment.CenterVertically) {
         Row(
@@ -109,30 +117,36 @@ fun PaneTabs(pane: Pane, open: Boolean, onPane: (Pane) -> Unit, onFold: () -> Un
                 Pane.REPORT to "Report",
                 Pane.MEMORY to "Memory",
                 Pane.WATCH to "Watch",
+                Pane.CHAT to "Chat",
             )) {
                 TextButton(onClick = { onPane(p) }) {
                     Text(name, color = if (p == pane) colors.primary else colors.onSurfaceVariant)
                 }
             }
         }
-        Box(
-            Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onFold)
-                .semantics {
-                    contentDescription = if (open) "Hide the panel" else "Show the panel"
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            val ink = colors.onSurfaceVariant
-            Canvas(Modifier.size(24.dp)) {
-                drawIcon(
-                    if (open) Icon.CHEVRON_DOWN else Icon.CHEVRON_UP,
-                    Rect(0f, 0f, size.width, size.height),
-                    ink,
-                )
-            }
+        onGear?.let { EndButton(Icon.GEAR, "Chat settings", it) }
+        EndButton(
+            if (open) Icon.CHEVRON_DOWN else Icon.CHEVRON_UP,
+            if (open) "Hide the panel" else "Show the panel",
+            onFold,
+        )
+    }
+}
+
+/** A drawn button at the end of the tab row: the fold, and the chat's gear. */
+@Composable
+private fun EndButton(icon: Icon, label: String, onClick: () -> Unit) {
+    val ink = MaterialTheme.colorScheme.onSurfaceVariant
+    Box(
+        Modifier
+            .size(48.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.size(24.dp)) {
+            drawIcon(icon, Rect(0f, 0f, size.width, size.height), ink)
         }
     }
 }

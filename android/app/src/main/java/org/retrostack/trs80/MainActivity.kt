@@ -1,5 +1,6 @@
 package org.retrostack.trs80
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -46,6 +47,7 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.retrostack.trs80.ui.BarRule
+import org.retrostack.trs80.ui.ChatTabState
 import org.retrostack.trs80.ui.DebuggerSheet
 import org.retrostack.trs80.ui.EditorHandle
 import org.retrostack.trs80.ui.EditorSheet
@@ -228,6 +230,16 @@ private fun Emulator(
     val scope = rememberCoroutineScope()
     // Out here for the editor's reason, and on this scope so a request outlives the sheet.
     val store = remember(machine) { StoreState(machine, scope) }
+    // The same, for the editor's chat: an answer still coming when the editor closes is carried.
+    val chat = remember(machine) {
+        ChatTabState(
+            machine,
+            ChatKeys(context),
+            context.getSharedPreferences("trs80", Context.MODE_PRIVATE),
+            editor,
+            scope,
+        )
+    }
     var mediaTab by remember { mutableStateOf(MediaTab.LIBRARY) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -398,7 +410,7 @@ private fun Emulator(
 
                 Sheet.PAD -> PadSheet(machine, pad) { pad = it }
 
-                Sheet.EDITOR -> EditorSheet(machine, editor, status, below = {
+                Sheet.EDITOR -> EditorSheet(machine, editor, chat, status, below = {
                     // Unknown until the sheet has measured itself and has stops to be at.
                     try {
                         state.requireOffset()

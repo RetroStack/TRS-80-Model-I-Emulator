@@ -19,6 +19,7 @@ and a Compose app.
 | Keyboard | The Model I's own layout, drawn to look like it — staggered rows, charcoal caps with both legends printed, two `SHIFT` keys, and `@`, `BREAK`, `CLEAR` and the arrows where the machine has them |
 | Game pad | A joystick for the arrows and two buttons over the screen, both reassignable — SPACE and CLEAR by default |
 | Assembler | Write Z80 assembly — coloured by the assembler's own lexer, so the editor cannot disagree with the compiler — compile it, and see where each segment would land in the machine before loading it |
+| Chat | A tab under the source where a model you choose — Claude, OpenAI, Gemini, Meta's Muse, OpenRouter, or Ollama on your own computer — reads the screen and memory, runs and steps the program, and edits the source, with an undo for its edits. It is given the RetroStack plugin's skills, fetched fresh from GitHub the first time the tab opens |
 | Storage | Tapes (`.cas`, `.cpt`, `.wav`) and disks (`.dsk`, `.jv1`, `.jv3`, `.dmk`), written back |
 | Programs | `.cmd` unpacked, `.bas` tokenised and `.asm` assembled straight into memory |
 | RetroStore | The store's Model I titles with their pictures, on a tab of the media sheet. One loads with a tap, or says why this machine cannot run it and offers to switch the machine |
@@ -31,11 +32,19 @@ device offers this app, and it goes into drive 0.
 
 ## What it asks of the device
 
-**One permission: the internet,** for the RetroStore tab, and nothing is fetched until that
-tab is opened. The requests go over Android's own HTTP, since the Rust library links no TLS,
-and carry nothing but what to list and which title to fetch. Files arrive through the system
-document picker, which hands over one file rather than access to storage, and everything is
-kept in the app's own sandbox.
+**One permission: the internet,** for the RetroStore tab and the Chat tab, and nothing is
+fetched until one of them is opened. The requests go over Android's own HTTP, since the Rust
+library links no TLS. The store's carry nothing but what to list and which title to fetch.
+Files arrive through the system document picker, which hands over one file rather than access
+to storage, and everything is kept in the app's own sandbox.
+
+**The chat sends your prompts, your source and what its tools read from the machine to the
+provider you pick,** and to no one else; the settings say so beside the key. A key is checked
+with its provider before it is kept, then sealed with a key of the Android Keystore that never
+leaves it, in preferences that are left out of backups and device transfers. It is added to a
+request on its way out, and never crosses into Rust. A request that carries one never follows
+a redirect. Plain `http://` is allowed for one thing only: an Ollama server on your own
+network, at the address you give.
 
 Android 8.0 (API 26) and later, on `arm64-v8a`, `armeabi-v7a`, `x86_64` or `x86`.
 
@@ -187,6 +196,10 @@ the lamps are in the same order. It runs on the JVM, so it runs in a plain `./gr
   *drawn* and nothing about what is on it or what colour it is.
 * **The lamps.** Which lamp is lit, and whether it is flashing, is one table rather than
   two.
+* **The chat.** `crates/trs80-chat` builds every request, reads every reply, runs the
+  model's calls on the machine and keeps the transcript. The app carries the requests it is
+  handed, adding the key only where a request names its header, and answers the model's reads
+  and edits of the source, which Rust makes. So the conversation is the desktop's.
 * **The machine's configuration.** It crosses as the core's own serde JSON, so a field
   added to `MachineConfig` appears in the settings sheet with nothing to keep in step.
 * **The launcher icon.** `res/drawable/ic_launcher_foreground.xml` and
@@ -242,9 +255,11 @@ consequences.
    `*.jks`, `*.keystore` and `keystore.properties` so that one cannot be committed by
    accident.
 3. The Play Console needs a privacy policy URL even for an app that collects nothing.
-   For the Data Safety form: no analytics and no identifiers. The one use of the network is
-   the RetroStore tab, whose requests carry nothing but what to list and which title to
-   fetch.
+   For the Data Safety form: no analytics and no identifiers. The RetroStore tab's requests
+   carry nothing but what to list and which title to fetch. The Chat tab sends what the
+   person types, their source and what the tools read from the machine to the provider they
+   choose, which has to be declared as data shared with a third party at the user's request.
+   Keys stay on the device.
 
 The emulator ships Radio Shack's Level II ROM, which is what makes it a Model I rather
 than a machine that looks like one. Check the licence terms that apply to you before

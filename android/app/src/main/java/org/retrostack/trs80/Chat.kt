@@ -21,6 +21,8 @@ data class ChatProvider(
     val hint: String,
     /** The one line saying what goes to it. */
     val sends: String,
+    /** Whether its models can be listed without a key. The others' wait until one is kept. */
+    val openList: Boolean,
 ) {
     companion object {
         fun all(json: String): List<ChatProvider> {
@@ -33,6 +35,7 @@ data class ChatProvider(
                     keyed = o.optBoolean("keyed"),
                     hint = o.optString("hint"),
                     sends = o.optString("sends"),
+                    openList = o.optBoolean("open_list"),
                 )
             }
         }

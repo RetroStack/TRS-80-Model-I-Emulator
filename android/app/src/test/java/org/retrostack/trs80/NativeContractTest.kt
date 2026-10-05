@@ -179,6 +179,24 @@ class NativeContractTest {
     }
 
     /**
+     * Every kind of row and every state the Chat tab draws differently is one Rust can report.
+     *
+     * A row of a kind the tab did not know would be drawn as plain prose, and a state it did not
+     * know would leave a Save waiting for ever, with nothing thrown.
+     */
+    @Test
+    fun `the chat tab's rows and states are ones Rust reports`() {
+        val tab = File("src/main/java/org/retrostack/trs80/ui/ChatTab.kt").readText()
+        val drawn = Regex("""(?:"(\w+)" ->|== "(\w+)")""")
+            .findAll(tab)
+            .map { m -> m.groupValues.drop(1).first { it.isNotEmpty() } }
+            .toSet()
+        assertTrue("no kinds or states were found to check", drawn.size >= 8)
+        val missing = drawn.filterNot { chat.contains("\"$it\"") }
+        assertEquals("drawn but never reported: $missing", emptyList<String>(), missing)
+    }
+
+    /**
      * Every key the store's JSON is read by is one Rust writes.
      *
      * The JSON is read with `opt`, which answers a missing key with a default rather than an

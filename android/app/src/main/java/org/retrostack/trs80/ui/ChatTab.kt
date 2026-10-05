@@ -1,0 +1,666 @@
+package org.retrostack.trs80.ui
+
+import android.content.SharedPreferences
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.retrostack.trs80.ChatJob
+import org.retrostack.trs80.ChatKeys
+import org.retrostack.trs80.ChatProvider
+import org.retrostack.trs80.ChatState
+import org.retrostack.trs80.Machine
+import org.retrostack.trs80.carry
+
+/** Where a Save has got. */
+enum class Saving { IDLE, CHECKING, KEEPING }
+
+/** The chat's settings, while they are open. */
+@Stable
+class ChatForm(provider: String, model: String, address: String) {
+    var provider by mutableStateOf(provider)
+
+    /** The key as typed. Never shown, and kept nowhere until its check has passed. */
+    var key by mutableStateOf("")
+    var address by mutableStateOf(address)
+    var model by mutableStateOf(model)
+    var saving by mutableStateOf(Saving.IDLE)
+
+    /** What the settings last had to say, and whether it is a failure. */
+    var said by mutableStateOf<Pair<String, Boolean>?>(null)
+}
+
+/**
+ * What the Chat tab keeps while the editor is closed, and the jobs it carries.
+ *
+ * Held by the activity and given its scope, as the store's state is: an answer still coming
+ * when the editor closes must still be carried, or the conversation would wait on it for ever.
+ * What to send, what came back and what happens next are Rust's (see `emu.rs`). This carries
+ * each request over [carry], adding the key the request names, answers the model's calls on the
+ * source, and keeps the settings: the provider, model and Ollama's address in the app's
+ * preferences, the key in [ChatKeys].
+ *
+ * Every call into the machine is made on the main thread; the HTTP and the Keystore never are.
+ */
+@Stable
+class ChatTabState(
+    private val machine: Machine,
+    private val keys: ChatKeys,
+    private val prefs: SharedPreferences,
+    private val editor: EditorState,
+    private val scope: CoroutineScope,
+) {
+    val providers: List<ChatProvider> = Machine.chatProviders()
+
+    /** What the tab draws, read again whenever the chat's version moves. */
+    var state by mutableStateOf(ChatState())
+        private set
+
+    var prompt by mutableStateOf("")
+    var form by mutableStateOf<ChatForm?>(null)
+        private set
+
+    /** Whether each provider has a key kept, once looked up. */
+    val kept = mutableStateMapOf<String, Boolean>()
+
+    private var begun = false
+    private var pumping = false
+
+    /** Requests being carried. */
+    private var out = 0
+
+    private val provider get() = prefs.getString(PROVIDER, null) ?: providers.first().id
+    private val model get() = prefs.getString(MODEL, null) ?: ""
+    private val address get() = prefs.getString(ADDRESS, null) ?: OLLAMA
+
+    fun providerOf(id: String): ChatProvider? = providers.firstOrNull { it.id == id }
+
+    /**
+     * Begins the chat, the first time the tab is shown, and fetches the skills. With no key kept,
+     * or nothing to choose a model from, the settings open by themselves.
+     */
+    fun open() {
+        if (begun) return
+        begun = true
+        machine.chatSetup(provider, model, address)
+        pump()
+        val p = provider
+        if (providerOf(p)?.keyed == true) {
+            lookUp(p) { has ->
+                if (!has && form == null) openSettings() else if (has && model.isEmpty()) list(p)
+            }
+        } else if (model.isEmpty()) {
+            openSettings()
+        }
+    }
+
+    // ---- the conversation ----------------------------------------------------------------
+
+    /** Asks the model what the prompt says. */
+    fun ask(): Boolean {
+        if (!machine.chatAsk(prompt)) return false
+        prompt = ""
+        pump()
+        return true
+    }
+
+    fun stop() {
+        machine.chatStop()
+        pump()
+    }
+
+    fun clear() {
+        machine.chatClear()
+        pump()
+    }
+
+    /** Puts the source back as it was before the model's edits. */
+    fun undo() {
+        machine.chatUndo()?.let(::write)
+        refresh()
+    }
+
+    /** The person typed in the source: what the model changed before it is theirs now. */
+    fun edited() {
+        machine.chatEdited()
+        refresh()
+    }
+
+    /** The source as the editor has it: the live view while the editor is open. */
+    private fun read(): String = editor.live?.source() ?: editor.text
+
+    /**
+     * Puts [text] in the editor, as an edit of the model's: the breakpoints' lines go stale as
+     * after typing, but it is not the person's typing, so the chat is not told it was.
+     */
+    private fun write(text: String) {
+        val view = editor.live
+        if (view != null) view.setSource(text) else editor.text = text
+        editor.blank = text.isBlank()
+        editor.unsaved = true
+        machine.edited(newDocument = false)
+    }
+
+    /**
+     * Takes every job the chat has, and keeps asking while an answer is coming: the model's calls
+     * on the machine come back through the same question. Stops once nothing is out.
+     */
+    fun pump() {
+        refresh()
+        if (pumping) return
+        pumping = true
+        scope.launch {
+            try {
+                while (true) {
+                    // Read before taking: what a reading moves on, such as a Save whose check is
+                    // in, can ask for more, and that has to be taken before nothing is left.
+                    refresh()
+                    var took = false
+                    while (true) {
+                        val job = machine.chatNext() ?: break
+                        took = true
+                        when (job) {
+                            is ChatJob.Editor -> {
+                                machine.chatEditor(job.ticket, read())?.let(::write)
+                            }
+                            is ChatJob.Fetch -> {
+                                out++
+                                scope.launch {
+                                    val answer = runCatching { carry(job, keyFor(job)) }
+                                    out--
+                                    machine.chatDone(job.ticket, answer)
+                                }
+                            }
+                        }
+                    }
+                    if (!took && !state.busy && out == 0) break
+                    delay(POLL_MS)
+                }
+            } finally {
+                pumping = false
+            }
+        }
+    }
+
+    /** The key a request carries: the one kept, read off the main thread, or the one typed. */
+    private suspend fun keyFor(job: ChatJob.Fetch): String? {
+        val p = job.provider ?: return null
+        val name = providerOf(p)?.name ?: p
+        return when (job.key) {
+            "kept" -> withContext(Dispatchers.IO) { keys.get(p) }
+                ?: error("no key is kept for $name")
+            "typed" -> form?.takeIf { it.provider == p }?.key?.trim()
+                ?: error("the key typed for $name has gone")
+            else -> null
+        }
+    }
+
+    private fun refresh() {
+        val now = machine.chatState()
+        if (now != state) state = now
+        follow()
+        fillModels()
+    }
+
+    // ---- the settings ------------------------------------------------------------------------
+
+    /** The gear: opens the settings, or closes them. */
+    fun toggleSettings() {
+        if (form != null) form = null else openSettings()
+    }
+
+    fun close() {
+        form = null
+    }
+
+    private fun openSettings() {
+        form = ChatForm(provider, model, address)
+        showing(provider)
+    }
+
+    /** The settings now show [p]: find out whether it has a key, and list its models if it can. */
+    fun showing(p: String) {
+        val form = form ?: return
+        if (form.provider != p) {
+            form.provider = p
+            form.key = ""
+            form.model = if (p == provider) model else ""
+            form.said = null
+            form.saving = Saving.IDLE
+        }
+        val it = providerOf(p) ?: return
+        if (it.openList) list(p)
+        if (it.keyed) lookUp(p) { has -> if (has && !it.openList && this.form?.provider == p) list(p) }
+    }
+
+    private fun list(p: String) {
+        machine.chatModels(p, form?.takeIf { it.provider == p }?.address?.trim() ?: address)
+        pump()
+    }
+
+    /** Asks for the models again, at the address as typed now, after a list that failed. */
+    fun listAgain() {
+        form?.let { list(it.provider) }
+    }
+
+    private fun lookUp(p: String, then: (Boolean) -> Unit) {
+        scope.launch {
+            val has = withContext(Dispatchers.IO) { runCatching { keys.get(p) != null }.getOrDefault(false) }
+            kept[p] = has
+            then(has)
+        }
+    }
+
+    /**
+     * Save: checks the key typed, keeps it once the check passes, and only then uses what the
+     * settings say. A key whose check fails is kept nowhere.
+     */
+    fun save() {
+        val form = form ?: return
+        val p = providerOf(form.provider) ?: return
+        val key = form.key.trim()
+        if (p.keyed && key.isEmpty()) {
+            if (kept[p.id] == true) return apply()
+            form.said = "Paste a key first." to true
+            return
+        }
+        if (p.keyed && !ChatKeys.wellFormed(key)) {
+            form.said = "A key is letters, digits and punctuation, with no spaces." to true
+            return
+        }
+        if (form.address.isBlank()) form.address = OLLAMA
+        form.said = null
+        form.saving = Saving.CHECKING
+        machine.chatCheck(p.id, form.address.trim())
+        pump()
+    }
+
+    /** Moves a Save on once its check has an answer. */
+    private fun follow() {
+        val form = form ?: return
+        val check = state.check
+        if (form.saving != Saving.CHECKING || check.provider != form.provider) return
+        when (check.state) {
+            "failed" -> {
+                form.said = check.why to true
+                form.saving = Saving.IDLE
+            }
+            "passed" -> if (providerOf(form.provider)?.keyed == true) keep(form) else apply()
+        }
+    }
+
+    private fun keep(form: ChatForm) {
+        form.saving = Saving.KEEPING
+        val (p, key) = form.provider to form.key.trim()
+        scope.launch {
+            val kept = withContext(Dispatchers.IO) { runCatching { keys.set(p, key) } }
+            if (this@ChatTabState.form !== form) return@launch
+            kept.onSuccess {
+                this@ChatTabState.kept[p] = true
+                apply()
+            }.onFailure {
+                form.said = (it.message ?: "the key could not be kept") to true
+                form.saving = Saving.IDLE
+            }
+        }
+    }
+
+    /** Uses what the settings say, and closes them. A provider with no model gets one listed. */
+    private fun apply() {
+        val form = form ?: return
+        val address = form.address.trim().ifEmpty { OLLAMA }
+        prefs.edit()
+            .putString(PROVIDER, form.provider)
+            .putString(MODEL, form.model.trim())
+            .putString(ADDRESS, address)
+            .apply()
+        machine.chatSetup(form.provider, form.model.trim(), address)
+        this.form = null
+        if (form.model.isBlank()) list(form.provider)
+        refresh()
+    }
+
+    fun forget() {
+        val form = form ?: return
+        val p = form.provider
+        scope.launch {
+            val done = withContext(Dispatchers.IO) { runCatching { keys.forget(p) } }
+            done.onSuccess { kept[p] = false }
+            if (this@ChatTabState.form?.provider == p) {
+                form.said = done.fold({ "The key is forgotten." to false }, { (it.message ?: "") to true })
+            }
+        }
+    }
+
+    /**
+     * A model for whatever has none, once the provider's list is in: the one this project was
+     * made with where it is there, and otherwise the newest. Rust names it.
+     */
+    private fun fillModels() {
+        val list = state.models
+        val best = list.best ?: return
+        if (list.state != "listed") return
+        form?.takeIf { it.provider == list.provider && it.model.isBlank() }?.let { it.model = best }
+        if (list.provider == provider && model.isBlank()) {
+            prefs.edit().putString(MODEL, best).apply()
+            machine.chatSetup(provider, best, address)
+        }
+    }
+
+    /** What the prompt says before anything is typed: who will be asked, or what is missing. */
+    fun hint(): String {
+        val p = providerOf(state.provider)
+        return when {
+            p?.keyed == true && kept[p.id] == false -> "Add a key for ${p.name} with the gear"
+            state.model.isBlank() -> "Choose a model with the gear"
+            else -> "Ask ${p?.name ?: state.provider}, ${state.model}"
+        }
+    }
+
+    private companion object {
+        const val PROVIDER = "chat.provider"
+        const val MODEL = "chat.model"
+        const val ADDRESS = "chat.address"
+        const val OLLAMA = "http://localhost:11434"
+        const val POLL_MS = 100L
+    }
+}
+
+/**
+ * The Chat tab: the conversation, newest at the bottom, over the prompt.
+ *
+ * [onFocus] says when the prompt has the keyboard, so the layout can give the chat the room.
+ * [onSent] is called once a question has gone, to put the keyboard away.
+ */
+@Composable
+fun ChatPane(chat: ChatTabState, onFocus: (Boolean) -> Unit, onSent: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val state = chat.state
+    val list = rememberLazyListState()
+    var height by remember { mutableIntStateOf(0) }
+    // The newest at the foot, as it comes and whenever the room changes: the keyboard coming up
+    // for the prompt must not hide what was just said.
+    LaunchedEffect(state.rows.size, state.busy, height) {
+        val last = state.rows.size + (if (state.busy) 1 else 0) - 1
+        if (last >= 0) list.animateScrollToItem(last)
+    }
+    fun send() {
+        if (chat.ask()) onSent()
+    }
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth().onSizeChanged { height = it.height },
+            state = list,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (state.rows.isEmpty() && !state.busy) {
+                item {
+                    Text(
+                        "Ask about the machine or the source. The model can read the screen and " +
+                            "memory, run and step the program, and edit what is in the editor.",
+                        color = colors.onSurfaceVariant,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
+                }
+            }
+            itemsIndexed(state.rows) { _, row -> ChatRow(row) }
+            if (state.busy) {
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Text("  working", color = colors.onSurfaceVariant, fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+        OutlinedTextField(
+            value = chat.prompt,
+            onValueChange = { chat.prompt = it },
+            placeholder = { Text(chat.hint()) },
+            maxLines = 4,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(onSend = { if (!state.busy) send() }),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp)
+                .onFocusChanged { onFocus(it.isFocused) },
+        )
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (state.busy) {
+                OutlinedButton(onClick = chat::stop) { Text("Stop") }
+            } else {
+                OutlinedButton(enabled = chat.prompt.isNotBlank(), onClick = ::send) { Text("Send") }
+            }
+            if (state.undo) OutlinedButton(onClick = chat::undo) { Text("Undo AI edit") }
+            OutlinedButton(enabled = state.rows.isNotEmpty() && !state.busy, onClick = chat::clear) {
+                Text("Clear")
+            }
+        }
+    }
+}
+
+/** One part of the transcript, drawn as what it is. */
+@Composable
+private fun ChatRow(row: ChatState.Row) {
+    val colors = MaterialTheme.colorScheme
+    val boxed = Modifier
+        .fillMaxWidth()
+        .background(colors.surfaceVariant, RoundedCornerShape(6.dp))
+        .padding(8.dp)
+    when (row.kind) {
+        "you" -> SelectionContainer { Text(row.text, modifier = boxed) }
+        // Not wrapped: assembly is written in columns that wrapping would break.
+        "code" -> SelectionContainer {
+            Text(
+                row.text,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 13.sp,
+                softWrap = false,
+                modifier = boxed.horizontalScroll(rememberScrollState()),
+            )
+        }
+        "tool" -> Text("> ${row.text}", color = colors.onSurfaceVariant, fontSize = 12.sp)
+        "note" -> Text(row.text, color = colors.onSurfaceVariant, fontSize = 12.sp, fontStyle = FontStyle.Italic)
+        "error" -> Text(row.text, color = colors.error)
+        else -> SelectionContainer { Text(row.text) }
+    }
+}
+
+/**
+ * The chat's settings: the provider, its key or Ollama's address, the model, what is sent where,
+ * and the skills. A dialog, as the pad's key picker is: the app has one bottom sheet, and the
+ * editor is in it.
+ */
+@Composable
+fun ChatSettings(chat: ChatTabState) {
+    val form = chat.form ?: return
+    val colors = MaterialTheme.colorScheme
+    val provider = chat.providerOf(form.provider) ?: return
+    val idle = form.saving == Saving.IDLE
+    val kept = chat.kept[provider.id]
+    AlertDialog(
+        onDismissRequest = chat::close,
+        title = { Text("Chat settings") },
+        confirmButton = { TextButton(enabled = idle, onClick = chat::save) { Text("Save") } },
+        dismissButton = { TextButton(onClick = chat::close) { Text("Close") } },
+        text = {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Picker(
+                    label = "Provider",
+                    shown = provider.name,
+                    choices = chat.providers.map { it.id to it.name },
+                    onPick = chat::showing,
+                )
+                if (provider.keyed) {
+                    OutlinedTextField(
+                        value = form.key,
+                        onValueChange = { form.key = it },
+                        label = { Text("Key") },
+                        placeholder = { Text(provider.hint) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        supportingText = {
+                            Text(
+                                when (kept) {
+                                    true -> "A key is kept on this phone, sealed by its keystore."
+                                    false -> "None kept yet. Save checks it, then keeps it on this phone."
+                                    null -> ""
+                                },
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = form.address,
+                        onValueChange = { form.address = it },
+                        label = { Text("Address") },
+                        placeholder = { Text("http://192.168.1.20:11434") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                ModelPicker(chat, form)
+                Text(provider.sends, fontSize = 13.sp)
+                when (form.saving) {
+                    Saving.CHECKING -> Busy("checking the key")
+                    Saving.KEEPING -> Busy("keeping the key")
+                    Saving.IDLE -> {}
+                }
+                form.said?.let { (text, failed) ->
+                    Text(text, color = if (failed) colors.error else colors.onSurface, fontSize = 13.sp)
+                }
+                if (provider.keyed && kept == true) {
+                    TextButton(enabled = idle, onClick = chat::forget) { Text("Forget key") }
+                }
+                Text(chat.state.skills, color = colors.onSurfaceVariant, fontSize = 12.sp)
+            }
+        },
+    )
+}
+
+/** The model: picked from the provider's list once it is in, typed otherwise. */
+@Composable
+private fun ModelPicker(chat: ChatTabState, form: ChatForm) {
+    val colors = MaterialTheme.colorScheme
+    val list = chat.state.models.takeIf { it.provider == form.provider }
+    if (list?.state == "listed" && list.models.isNotEmpty()) {
+        Picker(
+            label = "Model",
+            shown = form.model.ifEmpty { "choose one" },
+            choices = list.models.map { it.id to it.name },
+            onPick = { form.model = it },
+        )
+        return
+    }
+    OutlinedTextField(
+        value = form.model,
+        onValueChange = { form.model = it },
+        label = { Text("Model") },
+        placeholder = { Text("a model's id") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    when (list?.state) {
+        "listing" -> Busy("listing the models")
+        "listed" -> Text("None of its models can call tools.", fontSize = 12.sp)
+        "failed" -> {
+            Text(list.why, color = colors.error, fontSize = 12.sp)
+            TextButton(onClick = chat::listAgain) { Text("Try again") }
+        }
+    }
+}
+
+/** A labelled choice, as a button that drops down the choices. */
+@Composable
+private fun Picker(
+    label: String,
+    shown: String,
+    choices: List<Pair<String, String>>,
+    onPick: (String) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Column {
+        Text(label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedButton(
+            onClick = { open = true },
+            modifier = Modifier.semantics { contentDescription = "$label: $shown" },
+        ) { Text(shown) }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            for ((id, name) in choices) {
+                DropdownMenuItem(text = { Text(name) }, onClick = {
+                    open = false
+                    onPick(id)
+                })
+            }
+        }
+    }
+}
+
+@Composable
+private fun Busy(what: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+        Text("  $what", fontSize = 13.sp)
+    }
+}

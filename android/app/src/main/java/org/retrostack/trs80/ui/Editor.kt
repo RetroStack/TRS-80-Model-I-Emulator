@@ -42,6 +42,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -94,6 +95,12 @@ class EditorState {
 
     /** The memory browser's page, cursor and fields. */
     val memory = MemoryState()
+
+    /**
+     * The source view while the editor is open, so the chat can read and edit what is being
+     * typed. Null while it is closed, when [text] is the buffer.
+     */
+    var live: CodeEditText? = null
 }
 
 /**
@@ -150,7 +157,13 @@ fun EditorHandle(onClose: () -> Unit) {
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
-fun EditorSheet(machine: Machine, state: EditorState, status: Status, below: () -> Float?) {
+fun EditorSheet(
+    machine: Machine,
+    state: EditorState,
+    chat: ChatTabState,
+    status: Status,
+    below: () -> Float?,
+) {
     val colors = MaterialTheme.colorScheme
     var view by remember { mutableStateOf<CodeEditText?>(null) }
     val sources = remember(machine) { sourcesIn(machine.root) }
@@ -159,6 +172,14 @@ fun EditorSheet(machine: Machine, state: EditorState, status: Status, below: () 
     var asked by remember { mutableIntStateOf(0) }
     // Whether the source has the focus: with the keyboard up as well, it is being typed in.
     var focused by remember { mutableStateOf(false) }
+    // Whether the chat's prompt has it, likewise.
+    var prompting by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+
+    // The chat begins the first time its tab shows: nothing is fetched before.
+    LaunchedEffect(state.pane) {
+        if (state.pane == Pane.CHAT) chat.open()
+    }
 
     // At every stop and every step; while the machine runs, twice a second is enough to watch
     // the registers go by. Keyed on where it stopped only while paused, or a running machine
@@ -193,7 +214,10 @@ fun EditorSheet(machine: Machine, state: EditorState, status: Status, below: () 
     }
 
     DisposableEffect(Unit) {
-        onDispose { view?.let { state.text = it.source() } }
+        onDispose {
+            view?.let { state.text = it.source() }
+            state.live = null
+        }
     }
 
     fun say(text: String, wrong: Boolean = false) {
@@ -217,11 +241,15 @@ fun EditorSheet(machine: Machine, state: EditorState, status: Status, below: () 
     }
 
     val dark = isSystemInDarkTheme()
+    val chatShows = state.pane == Pane.CHAT && state.panelOpen
     EditorLayout(
         below = below,
         open = state.panelOpen,
-        // The keyboard squeezes the sheet. While it is up for the source, the source has the room.
+        // The keyboard squeezes the sheet. While it is up for the source, the source has the room,
+        // and while it is up for the chat's prompt, the chat has it.
         typing = focused && WindowInsets.isImeVisible,
+        chat = chatShows,
+        chatting = chatShows && prompting && WindowInsets.isImeVisible,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         top = {
             Column(Modifier.padding(top = 8.dp)) {
@@ -312,6 +340,9 @@ fun EditorSheet(machine: Machine, state: EditorState, status: Status, below: () 
                                 if (debug.live) asked++
                                 state.unsaved = true
                                 state.blank = it.isBlank()
+                                // What the model changed before this is the person's now: an
+                                // undo of it would throw away what they typed.
+                                chat.edited()
                             }
                             it.onGutterTap = { line ->
                                 machine.toggleBreak(line)
@@ -322,6 +353,7 @@ fun EditorSheet(machine: Machine, state: EditorState, status: Status, below: () 
                             // Rust what it holds.
                             it.onInspect = { text, at -> machine.inspect(text, at) }
                             view = it
+                            state.live = it
                         }
                     },
                     update = {
@@ -354,11 +386,15 @@ fun EditorSheet(machine: Machine, state: EditorState, status: Status, below: () 
                         state.panelOpen = true
                     },
                     onFold = { state.panelOpen = !state.panelOpen },
+                    onGear = chat::toggleSettings.takeIf { chatShows },
                 )
             }
         },
         body = {
-            if (state.panelOpen) {
+            // The chat scrolls its own transcript, and holds its prompt at the foot of the panel.
+            if (chatShows) {
+                ChatPane(chat, onFocus = { prompting = it }, onSent = { focus.clearFocus() })
+            } else if (state.panelOpen) {
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                     when (state.pane) {
                         Pane.REGISTERS -> RegistersPane(debug)
@@ -368,6 +404,7 @@ fun EditorSheet(machine: Machine, state: EditorState, status: Status, below: () 
                         Pane.REPORT -> ReportPane(state.report)
                         Pane.MEMORY -> MemoryPane(machine, state.memory, debug)
                         Pane.WATCH -> WatchPane(machine, state.memory, debug) { asked++ }
+                        Pane.CHAT -> {}
                     }
                 }
             }
@@ -384,6 +421,7 @@ fun EditorSheet(machine: Machine, state: EditorState, status: Status, below: () 
             }
         },
     )
+    ChatSettings(chat)
 }
 
 /**

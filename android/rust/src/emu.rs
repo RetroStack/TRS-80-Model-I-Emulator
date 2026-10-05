@@ -1225,7 +1225,9 @@ impl Emu {
         Ok(())
     }
 
-    /// Every provider, for the settings, as JSON: `[{"id", "name", "keyed", "hint", "sends"}]`.
+    /// Every provider, for the settings, as JSON: `[{"id", "name", "keyed", "hint", "sends",
+    /// "open_list"}]`. `open_list` says whether its models can be listed without a key, as
+    /// OpenRouter's and Ollama's can; the others' wait until one is kept.
     pub fn chat_providers_json() -> String {
         let all: Vec<serde_json::Value> = Provider::ALL
             .iter()
@@ -1233,6 +1235,7 @@ impl Emu {
                 serde_json::json!({
                     "id": p.id(), "name": p.name(), "keyed": p.keyed(),
                     "hint": p.key_hint(), "sends": p.sends(),
+                    "open_list": p.list("").auth.is_none(),
                 })
             })
             .collect();
@@ -2951,6 +2954,18 @@ mod tests {
         assert_eq!(
             (&ollama["id"], &ollama["keyed"]),
             (&"ollama".into(), &false.into())
+        );
+        let open: Vec<&str> = providers
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["open_list"] == true)
+            .map(|p| p["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            open,
+            ["openrouter", "ollama"],
+            "the others' lists need the key"
         );
         e.shutdown();
     }

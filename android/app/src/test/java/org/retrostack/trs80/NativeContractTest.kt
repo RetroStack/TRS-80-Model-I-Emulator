@@ -120,6 +120,49 @@ class NativeContractTest {
     }
 
     /**
+     * The keyboard's colours are read by the names Rust writes, and no more.
+     *
+     * A missing name does not throw: `optLong` answers it with black, so a renamed colour would
+     * draw black legends on black keys.
+     */
+    @Test
+    fun `the keyboard's colours are read by the names Rust writes`() {
+        val emu = File("../rust/src/emu.rs").readText()
+        val from = emu.indexOf("\"palette\": {")
+        assertTrue("the keyboard's palette has moved in emu.rs", from >= 0)
+        val written = Regex(""""(\w+)": PALETTE\.""")
+            .findAll(emu.substring(from))
+            .map { it.groupValues[1] }
+            .toSet()
+        val read = Regex("""colour\("(\w+)"\)""")
+            .findAll(File("src/main/java/org/retrostack/trs80/Machine.kt").readText())
+            .map { it.groupValues[1] }
+            .toSet()
+        assertTrue("no colours were found to check", written.size >= 8)
+        assertEquals(written, read)
+    }
+
+    /**
+     * A cap's family is the same number on both sides.
+     *
+     * An unknown family is drawn as a letter rather than refused, so a renumbering would not
+     * fail anywhere: ENTER would quietly come out black.
+     */
+    @Test
+    fun `the keyboard's families have the same numbers on both sides`() {
+        val body = Regex("""pub enum Family \{(.*?)\n\}""", RegexOption.DOT_MATCHES_ALL)
+            .find(keys)
+        assertTrue("Family is not declared in keys.rs", body != null)
+        val rust = Regex("""(\w+) = (\d+),""").findAll(body!!.groupValues[1])
+            .associate { it.groupValues[1].uppercase() to it.groupValues[2].toInt() }
+        assertEquals(
+            rust,
+            Machine.Family.entries.associate { it.name to it.ordinal },
+        )
+        assertEquals(Machine.Family.ENTER, Machine.Family.of(rust.getValue("ENTER")))
+    }
+
+    /**
      * Every `external fun` has an entry point with the mangled name JNI will look for.
      *
      * This is the check that turns a whole class of launch-day crash into a test failure.

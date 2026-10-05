@@ -669,8 +669,10 @@ class Machine private constructor(
                 rows = caps,
                 palette = Palette(
                     case = colour("case"),
+                    panel = colour("panel"),
                     cap = colour("cap"),
-                    capCommand = colour("capCommand"),
+                    enter = colour("enter"),
+                    enterLegend = colour("enterLegend"),
                     legend = colour("legend"),
                     legendSmall = colour("legendSmall"),
                     bevelLight = colour("bevelLight"),
@@ -703,7 +705,7 @@ class Machine private constructor(
 
     /** What kind of key a cap is, so a view can style it without knowing which key it is. */
     enum class Family {
-        CHAR, DIGIT, COMMAND, ARROW, SPACE, SHIFT;
+        CHAR, DIGIT, COMMAND, ARROW, SPACE, SHIFT, ENTER;
 
         companion object {
             /** Mirrors `keys::Family`'s discriminants; an unknown one is drawn as a letter. */
@@ -799,8 +801,10 @@ class Machine private constructor(
     /** The machine's own colours, decided in Rust so both platforms draw one keyboard. */
     data class Palette(
         val case: Long,
+        val panel: Long,
         val cap: Long,
-        val capCommand: Long,
+        val enter: Long,
+        val enterLegend: Long,
         val legend: Long,
         val legendSmall: Long,
         val bevelLight: Long,

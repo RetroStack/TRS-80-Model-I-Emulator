@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import SwiftUI
 @testable import TRS80
 import TRS80Core
 
@@ -98,6 +99,36 @@ struct NativeContractTests {
             #expect(Int(inHeader) == Int(swift.rawValue), "\(name)")
         }
         #expect(KeySource.keyboard != KeySource.pad, "the two sources must differ")
+    }
+
+    /// A missing colour does not fail: it is read as black, so a colour renamed on one side only
+    /// would draw black legends on black keys.
+    @Test("The keyboard's colours are read by the names the library writes")
+    func keyboardColours() throws {
+        let emu = try Self.source("src/emu.rs")
+        let palette = try #require(emu.range(of: "\"palette\": {"), "the palette has moved in emu.rs")
+        let written = Set(
+            try Regex(#""(\w+)": PALETTE\."#).matchesAsStrings(in: String(emu[palette.lowerBound...]), group: 1)
+        )
+        let read = Set(try Regex(#"colour\("(\w+)"\)"#).matchesAsStrings(in: try Self.app("Native.swift"), group: 1))
+        #expect(written.count >= 8, "no colours were found to check")
+        #expect(read == written)
+    }
+
+    /// An unknown family is drawn as a letter rather than refused, so a renumbering would not
+    /// fail anywhere: ENTER would quietly come out black.
+    @Test("The keyboard's families have the same numbers in Swift and Rust")
+    func keyboardFamilies() throws {
+        let keys = try Self.source("src/keys.rs")
+        let body = try #require(
+            try Regex(#"pub enum Family \{([\s\S]*?)\n\}"#).firstMatch(in: keys)?[1].substring,
+            "Family is not declared in keys.rs"
+        )
+        let rust = try Regex(#"(\w+) = (\d+),"#).matchesAsPairs(in: String(body))
+        #expect(rust.count == 7, "Family's variants were not found")
+        for (name, number) in rust {
+            #expect(Native.Family(rawValue: number).map { "\($0)" } == name.lowercased(), "Family::\(name)")
+        }
     }
 
     @Test("Text readouts have the same numbers on both sides")
@@ -556,6 +587,10 @@ struct LibraryTests {
         #expect(codes.contains(0), "the @ key is missing from the drawn keyboard")
         // And `BREAK`, without which a runaway program cannot be stopped.
         #expect(codes.contains(50), "the BREAK key is missing from the drawn keyboard")
+        // ENTER is the one light key, so it must come back as one, with a colour of its own.
+        #expect(caps.filter { $0.family == .enter }.map(\.label) == ["ENTER"])
+        #expect(layout.palette.enter != Color(argb: 0xFF00_0000), "ENTER's colour was not read")
+        #expect(layout.palette.enter != layout.palette.cap, "ENTER is drawn like every other key")
 
         // The chat's providers, before any machine: the settings list them on first open.
         let providers = Machine.chatProviders()

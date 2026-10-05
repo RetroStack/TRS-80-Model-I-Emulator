@@ -112,7 +112,10 @@ struct KeyboardView: View {
                 .frame(height: 44)
             }
         }
-        .padding(5)
+        .padding(4)
+        // A thin rim of the silver case around the charcoal recess the keys sit in.
+        .background(layout.palette.panel)
+        .padding(3)
         .background(layout.palette.case_)
         .task {
             if layout.rows.isEmpty { layout = Native.keyboard() }
@@ -149,11 +152,13 @@ private struct KeyCap: View {
 
     @State private var down = false
 
-    /// Command keys are marked apart from the letters, as they are on the machine.
+    /// Every cap is black but ENTER, which is light grey, as on the machine.
     private var face: Color {
         if lit || down { return palette.lit }
-        return cap.family == .char || cap.family == .digit ? palette.cap : palette.capCommand
+        return cap.family == .enter ? palette.enter : palette.cap
     }
+
+    private var legend: Color { cap.family == .enter ? palette.enterLegend : palette.legend }
 
     /// A word rather than a character: BREAK, CLEAR, ENTER, SHIFT, SPACE.
     private var wordy: Bool { cap.label.count > 2 }
@@ -191,13 +196,13 @@ private struct KeyCap: View {
                         .foregroundStyle(palette.legendSmall)
                     Text(cap.label)
                         .font(.system(size: 15))
-                        .foregroundStyle(palette.legend)
+                        .foregroundStyle(legend)
                 }
                 .lineLimit(1)
             } else {
                 Text(cap.label)
                     .font(.system(size: legendSize, weight: wordy ? .medium : .regular))
-                    .foregroundStyle(palette.legend)
+                    .foregroundStyle(legend)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
             }

@@ -323,8 +323,10 @@ impl Emu {
             "rows": rows,
             "palette": {
                 "case": PALETTE.case,
+                "panel": PALETTE.panel,
                 "cap": PALETTE.cap,
-                "capCommand": PALETTE.cap_command,
+                "enter": PALETTE.enter,
+                "enterLegend": PALETTE.enter_legend,
                 "legend": PALETTE.legend,
                 "legendSmall": PALETTE.legend_small,
                 "bevelLight": PALETTE.bevel_light,

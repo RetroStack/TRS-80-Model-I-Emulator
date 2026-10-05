@@ -86,8 +86,8 @@ impl Source {
 
 /// What kind of key a cap is, so a view can style it without knowing which key it is.
 ///
-/// The real machine's caps are not all alike: the commands are marked differently from the
-/// letters, and the arrows are a cluster of their own. Deciding that here rather than by
+/// On the machine every cap is black but `ENTER`, which is light grey, and the words and
+/// arrows are printed differently from the letters. Deciding that here rather than by
 /// matching on `Key` in two apps keeps one answer.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
@@ -96,11 +96,13 @@ pub enum Family {
     Char = 0,
     /// A digit or a punctuation key — the ones with two legends on them.
     Digit = 1,
-    /// `BREAK`, `CLEAR`, `ENTER`.
+    /// `BREAK` and `CLEAR`.
     Command = 2,
     Arrow = 3,
     Space = 4,
     Shift = 5,
+    /// `ENTER`, the one light key. Last, so no other family is renumbered.
+    Enter = 6,
 }
 
 /// One key on the drawn keyboard.
@@ -129,36 +131,47 @@ pub struct Cap {
 ///
 /// `0xAARRGGBB`, which is what both `Color(...)` in Compose and a `Color(red:green:blue:)`
 /// in SwiftUI can be built from without either side inventing a shade.
+///
+/// On the machine black keys sit in a charcoal recess framed by the silver case, and
+/// `ENTER` is the one light key.
 #[derive(Clone, Copy, Debug)]
 pub struct Palette {
-    /// The case the keys sit in: the Model I's light silver-grey.
+    /// The case around the keyboard: the Model I's light silver-grey, as a thin rim.
     pub case: u32,
-    /// A letter or digit cap.
+    /// The recess the keys sit in, behind and between them.
+    pub panel: u32,
+    /// Every cap but `ENTER`.
     pub cap: u32,
-    /// `BREAK`, `CLEAR`, `ENTER`, `SHIFT` — marked apart from the letters, as they are on
-    /// the machine.
-    pub cap_command: u32,
-    /// The main legend.
+    /// `ENTER`'s cap, and its legend.
+    pub enter: u32,
+    pub enter_legend: u32,
+    /// The main legend on a black cap.
     pub legend: u32,
     /// The shifted legend, printed small above the main one.
     pub legend_small: u32,
     /// The lit top and left edge of a cap, and the shaded bottom and right.
+    ///
+    /// Translucent, laid over the face: so one pair lights and shades a black cap, the light
+    /// `ENTER` and a pressed cap alike, where an opaque pair can suit only one of them.
     pub bevel_light: u32,
     pub bevel_dark: u32,
-    /// A cap with a finger on it.
+    /// A cap with a finger on it. Mid-grey, so the light legends and `ENTER`'s dark one
+    /// both still read on it.
     pub lit: u32,
 }
 
 /// The Model I's keyboard, as colours.
 pub const PALETTE: Palette = Palette {
     case: 0xFFC9C6BC,
+    panel: 0xFF525254,
     cap: 0xFF3A3A3C,
-    cap_command: 0xFF4A4A4E,
+    enter: 0xFFD2D0C8,
+    enter_legend: 0xFF1E1E20,
     legend: 0xFFF2F2F0,
     legend_small: 0xFFB9B9B5,
-    bevel_light: 0xFF5C5C60,
-    bevel_dark: 0xFF1E1E20,
-    lit: 0xFF8C8C92,
+    bevel_light: 0x2CFFFFFF,
+    bevel_dark: 0x7B000000,
+    lit: 0xFF7E7E84,
 };
 
 /// A letter, one unit wide.
@@ -289,7 +302,10 @@ pub const ROWS: [&[Cap]; 5] = [
         cap(Key::K, "K", ""),
         cap(Key::L, "L", ""),
         num(Key::Semicolon, ";", "+"),
-        wide(Key::Enter, "ENTER", 8),
+        Cap {
+            family: Family::Enter,
+            ..wide(Key::Enter, "ENTER", 8)
+        },
         // The right-most key of all.
         wide(Key::Clear, "CLEAR", 4),
     ],
@@ -481,13 +497,98 @@ mod tests {
                 Key::Shift => Family::Shift,
                 Key::Space => Family::Space,
                 Key::Up | Key::Down | Key::Left | Key::Right => Family::Arrow,
-                Key::Enter | Key::Clear | Key::Break => Family::Command,
+                Key::Enter => Family::Enter,
+                Key::Clear | Key::Break => Family::Command,
                 // Everything with a second legend is a digit or punctuation key; the
                 // letters and `@` have none.
                 _ if !c.shifted.is_empty() => Family::Digit,
                 _ => c.family,
             };
             assert_eq!(c.family, want, "{:?} in row {row}", c.key);
+        }
+    }
+
+    /// `over` laid on the opaque `under`, as a view draws a translucent colour on a face.
+    fn blend(over: u32, under: u32) -> u32 {
+        let a = (over >> 24) as f64 / 255.0;
+        let ch = |c: u32, shift: u32| ((c >> shift) & 0xFF) as f64;
+        let mix = |shift| (ch(over, shift) * a + ch(under, shift) * (1.0 - a)).round() as u32;
+        0xFF00_0000 | mix(16) << 16 | mix(8) << 8 | mix(0)
+    }
+
+    /// WCAG's relative luminance of an opaque colour.
+    fn luminance(c: u32) -> f64 {
+        let lin = |shift: u32| {
+            let v = ((c >> shift) & 0xFF) as f64 / 255.0;
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(16) + 0.7152 * lin(8) + 0.0722 * lin(0)
+    }
+
+    /// WCAG's contrast ratio, the lighter over the darker.
+    fn contrast(a: u32, b: u32) -> f64 {
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// Every legend reads on its cap: at 4.5:1 at rest, as WCAG asks of text, and at 3:1 under
+    /// a finger, where it shows only for the moment the key is down. `ENTER` stands out from
+    /// the panel at 3:1, as a control must.
+    #[test]
+    fn every_legend_reads_on_its_cap() {
+        let p = PALETTE;
+        for (what, legend, face) in [
+            ("a legend", p.legend, p.cap),
+            ("a shifted legend", p.legend_small, p.cap),
+            ("ENTER's legend", p.enter_legend, p.enter),
+        ] {
+            let c = contrast(legend, face);
+            assert!(c >= 4.5, "{what} at rest is {c:.2}:1");
+        }
+        for (what, legend) in [("a legend", p.legend), ("ENTER's legend", p.enter_legend)] {
+            let c = contrast(legend, p.lit);
+            assert!(c >= 3.0, "{what} pressed is {c:.2}:1");
+        }
+        let c = contrast(p.enter, p.panel);
+        assert!(c >= 3.0, "ENTER on the panel is {c:.2}:1");
+    }
+
+    /// Every face, black, light or pressed, gets a lit top edge and a shaded bottom one. Opaque
+    /// bevels made for the black caps would shade the light `ENTER` along its top.
+    #[test]
+    fn every_cap_is_lit_above_and_shaded_below() {
+        let p = PALETTE;
+        for (what, face) in [
+            ("a black cap", p.cap),
+            ("ENTER", p.enter),
+            ("a pressed cap", p.lit),
+        ] {
+            let (light, dark) = (blend(p.bevel_light, face), blend(p.bevel_dark, face));
+            assert!(
+                luminance(light) > luminance(face),
+                "{what}'s top edge is not lit: {light:08X} on {face:08X}"
+            );
+            assert!(
+                contrast(dark, face) >= 1.4,
+                "{what}'s bottom edge is barely shaded: {dark:08X} on {face:08X}"
+            );
+        }
+        // The rest of the palette is opaque: a view paints it straight on.
+        for c in [
+            p.case,
+            p.panel,
+            p.cap,
+            p.enter,
+            p.enter_legend,
+            p.legend,
+            p.legend_small,
+            p.lit,
+        ] {
+            assert_eq!(c >> 24, 0xFF, "{c:08X} is translucent");
         }
     }
 

@@ -75,8 +75,11 @@ fun Keyboard(machine: Machine, shift: ShiftLatch, modifier: Modifier = Modifier)
     Column(
         modifier
             .fillMaxWidth()
+            // A thin rim of the silver case around the charcoal recess the keys sit in.
             .background(Color(layout.palette.case))
-            .padding(horizontal = 5.dp, vertical = 5.dp),
+            .padding(3.dp)
+            .background(Color(layout.palette.panel))
+            .padding(4.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         layout.rows.forEach { row ->
@@ -169,14 +172,14 @@ private fun Cap(
 ) {
     var down by remember { mutableStateOf(false) }
     val lit = down || held
-    // Command keys are marked apart from the letters, as they are on the machine.
+    // Every cap is black but ENTER, which is light grey, as on the machine.
+    val enter = cap.family == Machine.Family.ENTER
     val face = when {
         lit -> Color(palette.lit)
-        cap.family == Machine.Family.CHAR || cap.family == Machine.Family.DIGIT ->
-            Color(palette.cap)
-        else -> Color(palette.capCommand)
+        enter -> Color(palette.enter)
+        else -> Color(palette.cap)
     }
-    val legend = Color(palette.legend)
+    val legend = Color(if (enter) palette.enterLegend else palette.legend)
     // A word rather than a character: BREAK, CLEAR, ENTER, SHIFT, SPACE.
     val wordy = cap.label.length > 2
     // Both legends at once on the keys that have two, the shifted one small and above —
@@ -270,8 +273,10 @@ private fun DrawScope.bevel(face: Color, light: Color, dark: Color) {
 /// failed to load, and a blank panel says that more honestly than a keyboard of black keys.
 private val DEAD_PALETTE = Machine.Palette(
     case = 0xFF303030,
+    panel = 0xFF303030,
     cap = 0xFF303030,
-    capCommand = 0xFF303030,
+    enter = 0xFF303030,
+    enterLegend = 0xFF808080,
     legend = 0xFF808080,
     legendSmall = 0xFF808080,
     bevelLight = 0xFF303030,

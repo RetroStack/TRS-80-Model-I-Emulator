@@ -16,7 +16,7 @@ and a Compose app.
 | Machine | 4K / 16K / 32K / 48K, with or without an Expansion Interface |
 | Cards | Real-time clock, floppy controller, printer port, RS-232, lowercase modification |
 | Display | 64 × 16 with the machine's own dot shape, 32-column wide mode, green-screen and scanline options |
-| Keyboard | The Model I's own layout, drawn to look like it — staggered rows, charcoal caps with both legends printed, two `SHIFT` keys, and `@`, `BREAK`, `CLEAR` and the arrows where the machine has them |
+| Keyboard | The Model I's own layout, drawn to look like it — staggered rows, black caps with both legends printed and a light-grey `ENTER`, on a charcoal panel in the silver case, two `SHIFT` keys, and `@`, `BREAK`, `CLEAR` and the arrows where the machine has them |
 | Game pad | A joystick for the arrows and two buttons over the screen, both reassignable — SPACE and CLEAR by default |
 | Assembler | Write Z80 assembly — coloured by the assembler's own lexer, so the editor cannot disagree with the compiler — compile it, and see where each segment would land in the machine before loading it |
 | Chat | A tab under the source where a model you choose — Claude, OpenAI, Gemini, Meta's Muse, OpenRouter, or Ollama on your own computer — reads the screen and memory, runs and steps the program, and edits the source, with an undo for its edits. It is given the RetroStack plugin's skills, fetched fresh from GitHub the first time the tab opens |

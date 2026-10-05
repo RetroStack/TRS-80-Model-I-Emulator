@@ -173,7 +173,7 @@ enum Native {
     ///
     /// Mirrors `keys::Family`'s discriminants; an unknown one is drawn as a letter.
     enum Family: Int, Hashable {
-        case char = 0, digit = 1, command = 2, arrow = 3, space = 4, shift = 5
+        case char = 0, digit = 1, command = 2, arrow = 3, space = 4, shift = 5, enter = 6
     }
 
     /// One key a game-pad control can be given.
@@ -205,8 +205,10 @@ enum Native {
 
     /// The machine's own colours, decided in Rust so both platforms draw one keyboard.
     struct Palette: Hashable {
+        let panel: Color
         let cap: Color
-        let capCommand: Color
+        let enter: Color
+        let enterLegend: Color
         let legend: Color
         let legendSmall: Color
         let bevelLight: Color
@@ -261,8 +263,10 @@ enum Native {
             width: max(top["width"] as? Int ?? 1, 1),
             rows: caps,
             palette: Palette(
+                panel: colour("panel"),
                 cap: colour("cap"),
-                capCommand: colour("capCommand"),
+                enter: colour("enter"),
+                enterLegend: colour("enterLegend"),
                 legend: colour("legend"),
                 legendSmall: colour("legendSmall"),
                 bevelLight: colour("bevelLight"),
@@ -329,8 +333,10 @@ enum Native {
     /// What to draw if the layout could not be read at all — which would mean the library
     /// failed to load, and a blank panel says that more honestly than a keyboard of black keys.
     static let deadLayoutPalette = Palette(
+        panel: Color(argb: 0xFF30_3030),
         cap: Color(argb: 0xFF30_3030),
-        capCommand: Color(argb: 0xFF30_3030),
+        enter: Color(argb: 0xFF30_3030),
+        enterLegend: Color(argb: 0xFF80_8080),
         legend: Color(argb: 0xFF80_8080),
         legendSmall: Color(argb: 0xFF80_8080),
         bevelLight: Color(argb: 0xFF30_3030),

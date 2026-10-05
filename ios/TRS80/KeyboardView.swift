@@ -81,7 +81,12 @@ struct KeyboardView: View {
                     // read as a phone keypad rather than as a keyboard.
                     let slots = row.reduce(0) { $0 + $1.units + $1.indent }
                     let slack = layout.width - slots
-                    let gaps = CGFloat(max(row.count - 1, 0)) * 3
+                    // Every piece of the row is 3 points from the next: the caps, and the bare
+                    // case before and after them. Counting only the caps would push the row's
+                    // end past the panel's edge.
+                    let indents = row.filter { $0.indent > 0 }.count
+                    let pieces = row.count + indents + (slack > 0 ? 1 : 0)
+                    let gaps = CGFloat(max(pieces - 1, 0)) * 3
                     let perUnit = (geometry.size.width - gaps) / CGFloat(max(layout.width, 1))
                     HStack(spacing: 3) {
                         ForEach(row) { cap in
@@ -153,6 +158,9 @@ private struct KeyCap: View {
     /// A word rather than a character: BREAK, CLEAR, ENTER, SHIFT, SPACE.
     private var wordy: Bool { cap.label.count > 2 }
 
+    /// A word on a one-key cap is printed smaller, as BREAK and CLEAR are on the machine.
+    private var legendSize: CGFloat { !wordy ? 17 : cap.units <= 4 ? 8 : 10 }
+
     /// Both legends at once on the keys that have two, the shifted one small and above —
     /// which is how the real caps are printed. Swapping the legend in only while shift was
     /// held made `SHIFT`-`2` being `"` invisible until after you had committed to it.
@@ -188,7 +196,7 @@ private struct KeyCap: View {
                 .lineLimit(1)
             } else {
                 Text(cap.label)
-                    .font(.system(size: wordy ? 10 : 17, weight: wordy ? .medium : .regular))
+                    .font(.system(size: legendSize, weight: wordy ? .medium : .regular))
                     .foregroundStyle(palette.legend)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)

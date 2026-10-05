@@ -235,14 +235,19 @@ pub const ROW_UNITS: u16 = {
     widest
 };
 
-/// The five rows, in the order they sit on the machine.
+/// The five rows, in the order they sit on the machine, each key where a Model I has it.
+///
+/// The arrows open and close the letter rows: `↑` and `↓` at the left of the Q and A rows,
+/// `←` and `→` at the right of the Q row. `BREAK` ends the number row and `CLEAR` the A
+/// row, each one key wide, and the space bar runs from under `C` to under the comma.
 ///
 /// The shifted legends are the machine's, not a modern keyboard's: `SHIFT`-`2` is `"`
 /// and not `@`, because `@` has a key of its own next to `P`. Getting this wrong is the
 /// kind of mistake that only shows up when someone tries to type a string in BASIC.
 pub const ROWS: [&[Cap]; 5] = [
     &[
-        num(Key::Num1, "1", "!"),
+        // Half a key in from the arrows' column, as on the machine.
+        stagger(num(Key::Num1, "1", "!"), 2),
         num(Key::Num2, "2", "\""),
         num(Key::Num3, "3", "#"),
         num(Key::Num4, "4", "$"),
@@ -254,10 +259,11 @@ pub const ROWS: [&[Cap]; 5] = [
         num(Key::Num0, "0", ""),
         num(Key::Colon, ":", "*"),
         num(Key::Minus, "-", "="),
-        wide(Key::Break, "BREAK", 6),
+        wide(Key::Break, "BREAK", 4),
     ],
     &[
-        stagger(cap(Key::Q, "Q", ""), 2),
+        arrow(Key::Up, "\u{2191}"),
+        cap(Key::Q, "Q", ""),
         cap(Key::W, "W", ""),
         cap(Key::E, "E", ""),
         cap(Key::R, "R", ""),
@@ -268,11 +274,12 @@ pub const ROWS: [&[Cap]; 5] = [
         cap(Key::O, "O", ""),
         cap(Key::P, "P", ""),
         cap(Key::At, "@", ""),
-        arrow(Key::Up, "\u{2191}"),
-        wide(Key::Clear, "CLEAR", 6),
+        arrow(Key::Left, "\u{2190}"),
+        arrow(Key::Right, "\u{2192}"),
     ],
     &[
-        stagger(cap(Key::A, "A", ""), 3),
+        stagger(arrow(Key::Down, "\u{2193}"), 1),
+        cap(Key::A, "A", ""),
         cap(Key::S, "S", ""),
         cap(Key::D, "D", ""),
         cap(Key::F, "F", ""),
@@ -283,11 +290,11 @@ pub const ROWS: [&[Cap]; 5] = [
         cap(Key::L, "L", ""),
         num(Key::Semicolon, ";", "+"),
         wide(Key::Enter, "ENTER", 8),
-        arrow(Key::Left, "\u{2190}"),
-        arrow(Key::Right, "\u{2192}"),
+        // The right-most key of all.
+        wide(Key::Clear, "CLEAR", 4),
     ],
     &[
-        shift(),
+        stagger(shift(), 1),
         cap(Key::Z, "Z", ""),
         cap(Key::X, "X", ""),
         cap(Key::C, "C", ""),
@@ -302,15 +309,14 @@ pub const ROWS: [&[Cap]; 5] = [
         // machine. Both switches are wired to one matrix position, which is why
         // `only_shift_repeats` allows this one code to appear twice and nothing else to.
         shift(),
-        arrow(Key::Down, "\u{2193}"),
     ],
-    // Centred under the letters, the way a space bar is.
+    // Six keys wide, from under `C` to under the comma, as on the machine.
     &[stagger(
         Cap {
             family: Family::Space,
-            ..wide(Key::Space, "SPACE", 40)
+            ..wide(Key::Space, "SPACE", 24)
         },
-        8,
+        15,
     )],
 ];
 
@@ -485,6 +491,58 @@ mod tests {
         }
     }
 
+    /// Where a key's cap is: its row, and its left and right edges in quarter-units from the
+    /// left edge of the widest row.
+    fn place(key: Key) -> (usize, u16, u16) {
+        for (r, row) in ROWS.iter().enumerate() {
+            let mut x = 0u16;
+            for c in row.iter() {
+                x += c.indent as u16;
+                if c.key == key {
+                    return (r, x, x + c.units as u16);
+                }
+                x += c.units as u16;
+            }
+        }
+        panic!("{key:?} is not drawn")
+    }
+
+    /// Every key is where a Model I has it, as measured from the machine.
+    #[test]
+    fn the_keys_are_where_a_model_i_has_them() {
+        const KEY: u16 = 4;
+
+        // `↑` and `↓` open the Q and A rows: `1` sits half a key right of `↑`, and `↓` ends
+        // where `A` begins.
+        assert_eq!((ROWS[1][0].key, ROWS[2][0].key), (Key::Up, Key::Down));
+        assert_eq!(place(Key::Num1).1, place(Key::Up).1 + KEY / 2);
+        assert_eq!(place(Key::Down).2, place(Key::A).1);
+
+        // `←` and `→` close the Q row, after `@`.
+        let q: Vec<Key> = ROWS[1].iter().map(|c| c.key).collect();
+        assert_eq!(q[q.len() - 3..], [Key::At, Key::Left, Key::Right]);
+
+        // BREAK closes the number row, one key wide.
+        assert_eq!(ROWS[0].last().map(|c| c.key), Some(Key::Break));
+        let (row, left, right) = place(Key::Break);
+        assert_eq!((row, right - left), (0, KEY));
+
+        // ENTER follows `;`, two keys wide, and CLEAR follows it, one key wide, ending
+        // furthest right of all.
+        let (row, enter, enter_end) = place(Key::Enter);
+        assert_eq!(
+            (row, enter, enter_end - enter),
+            (2, place(Key::Semicolon).2, 2 * KEY)
+        );
+        let (row, clear, clear_end) = place(Key::Clear);
+        assert_eq!((row, clear, clear_end - clear), (2, enter_end, KEY));
+        assert_eq!(clear_end, ROW_UNITS, "CLEAR ends furthest right");
+
+        // The space bar spans exactly from `C`'s left edge to the comma's right edge.
+        let (_, space, space_end) = place(Key::Space);
+        assert_eq!((space, space_end), (place(Key::C).1, place(Key::Comma).2));
+    }
+
     /// Rows are drawn to one scale, and the indents stagger them the way a typewriter's are.
     #[test]
     fn the_rows_are_staggered_and_share_one_scale() {
@@ -507,15 +565,15 @@ mod tests {
             }
         }
 
-        // The letter rows step right, as they do on the machine.
-        assert_eq!(ROWS[0][0].indent, 0, "the number row is flush left");
-        assert!(
-            ROWS[1][0].indent < ROWS[2][0].indent,
-            "QWERTY is indented less than ASDF"
-        );
+        // The rows step right, as they do on the machine: Q, A and Z sit half a key, three
+        // quarters of one and a key and a quarter right of `1`.
+        let one = place(Key::Num1).1;
+        assert_eq!(place(Key::Q).1 - one, 2);
+        assert_eq!(place(Key::A).1 - one, 3);
+        assert_eq!(place(Key::Z).1 - one, 5);
         assert!(
             ROWS[4][0].indent > 0,
-            "the space bar is centred, not flush left"
+            "the space bar sits under the letters, not flush left"
         );
     }
 
@@ -564,8 +622,8 @@ mod tests {
     /// Every row adds up to something a phone can show without a horizontal scroll.
     ///
     /// The longest row is what sets the key size, and a row that silently grew past it
-    /// would shrink every key on every row. Quarter-units, so the widest row is 13 keys
-    /// of 4 plus a 6 — 58 quarters, or 14 and a half keys.
+    /// would shrink every key on every row. Quarter-units, so the widest row, the A row, is
+    /// a quarter of indent and 14 keys of 4 — 57 quarters.
     #[test]
     fn no_row_is_wider_than_the_layout_allows() {
         for (i, row) in ROWS.iter().enumerate() {
@@ -573,8 +631,9 @@ mod tests {
             assert!(units <= 60, "row {i} is {units} quarter-units wide");
             assert!(units > 0, "row {i} is empty");
         }
-        // And the space bar is the width of ten keys, as it is on the machine.
-        assert_eq!(ROWS[4][0].units, 40);
+        assert_eq!(ROW_UNITS, 57);
+        // And the space bar is the width of six keys, as it is on the machine.
+        assert_eq!(ROWS[4][0].units, 24);
     }
 
     /// The two sources reach different planes, so neither can release the other's key.

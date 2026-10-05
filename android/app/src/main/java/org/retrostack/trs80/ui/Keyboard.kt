@@ -126,6 +126,9 @@ fun Keyboard(machine: Machine, shift: ShiftLatch, modifier: Modifier = Modifier)
 /** `SHIFT` is row 7, bit 0 of the matrix. */
 const val SHIFT_CODE = 56
 
+/** One key's width, in the layout's quarter-units. */
+private const val ONE_KEY = 4
+
 /**
  * The sticky `SHIFT` the drawn keyboard latches, held outside the keyboard so that the game
  * pad can clear it too.
@@ -232,10 +235,18 @@ private fun Cap(
             Text(
                 cap.label,
                 color = legend,
-                fontSize = if (wordy) 10.sp else 17.sp,
+                // A word on a one-key cap is printed smaller, as BREAK and CLEAR are on the
+                // machine. Never wrapped: with no shrink-to-fit here, a word too wide for its
+                // cap would otherwise be cut short on a small phone with large text.
+                fontSize = when {
+                    !wordy -> 17.sp
+                    cap.units <= ONE_KEY -> 8.sp
+                    else -> 10.sp
+                },
                 fontWeight = if (wordy) FontWeight.Medium else FontWeight.Normal,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
+                softWrap = false,
             )
         }
     }

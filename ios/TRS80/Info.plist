@@ -144,19 +144,30 @@
     </array>
 
     <!--
-        No permission strings, because the app asks for no permission. Files arrive through
-        the document picker, which grants one file rather than access to storage, and there
-        is no camera, microphone or location use to describe.
+        One permission string, for the chat. Files arrive through the document picker, which
+        grants one file rather than access to storage, and there is no camera, microphone or
+        location use to describe.
 
-        The RetroStore tab in the media sheet does reach the network, and needs neither a
-        permission nor an App Transport Security exception for it: it asks retrostore.org
-        and the store's picture server over HTTPS, through URLSession, and nothing is
-        fetched until that tab is opened. That system HTTPS is also the only encryption the
-        app uses, which is why the declaration below stays false.
+        The RetroStore tab in the media sheet reaches the network over HTTPS, through
+        URLSession, and nothing is fetched until that tab is opened. So does the editor's
+        chat, to the provider the person picks, with one exception: Ollama on their own
+        computer or network, which speaks plain http at an address they type. iOS asks once
+        before the app reaches a device on the local network, with the sentence below.
+        `NSAllowsLocalNetworking` lets plain http through to names with no dots and `.local`
+        names; IP addresses need no exception. A public name never gets plain http. System
+        HTTPS is the only encryption the app uses, which is why the declaration below stays
+        false.
 
         `.ambient` audio needs no entitlement and no background mode: the emulator makes no
         sound when it is not on screen, because it is not running when it is not on screen.
     -->
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>The editor's chat talks to the Ollama server on your network, at the address you give it.</string>
     <key>ITSAppUsesNonExemptEncryption</key>
     <false/>
 </dict>

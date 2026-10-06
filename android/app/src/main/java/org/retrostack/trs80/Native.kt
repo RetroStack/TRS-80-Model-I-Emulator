@@ -336,10 +336,15 @@ object Native {
 
     /**
      * Talks to [provider], by its id, with [model], and finds Ollama at [address]. The first
-     * call begins the conversation, and the skills are fetched then. Throws for a provider
-     * there is none of.
+     * call begins the conversation. Throws for a provider there is none of.
      */
     external fun nativeChatSetup(handle: Long, provider: String, model: String, address: String)
+
+    /**
+     * Keeps the chat's downloaded skills in the file at [path], and uses the ones kept there.
+     * Nothing is fetched: only [ChatDo.SKILLS_CHECK] and [ChatDo.SKILLS_DOWNLOAD] go to GitHub.
+     */
+    external fun nativeChatKeep(handle: Long, path: String)
 
     /** Moves on whenever anything the Chat tab shows changes. Polled while an answer is coming. */
     external fun nativeChatVersion(handle: Long): Long
@@ -369,7 +374,7 @@ object Native {
     /** The source as it was before the model's edits, or null when there is nothing to undo. */
     external fun nativeChatUndo(handle: Long): String?
 
-    /** One of [ChatDo]: the person typed in the editor, Stop, or Clear. */
+    /** One of [ChatDo]: the person typed in the editor, Stop, Clear, or the skills' buttons. */
     external fun nativeChatDo(handle: Long, what: Int)
 
     /**
@@ -446,6 +451,8 @@ object Native {
         const val EDITED = 0
         const val STOP = 1
         const val CLEAR = 2
+        const val SKILLS_CHECK = 3
+        const val SKILLS_DOWNLOAD = 4
     }
 
     /** Emulated dots across the screen: 64 characters of 6. */

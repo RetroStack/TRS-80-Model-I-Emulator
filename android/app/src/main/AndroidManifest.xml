@@ -7,8 +7,9 @@
         lists the store's titles and downloads the one whose button is pressed; its requests
         carry nothing but what to list and which title to fetch. The editor's Chat tab sends
         the person's questions, their source and what the model's tools read from the machine
-        to the provider they chose, and fetches the RetroStack skills from GitHub. Nothing is
-        fetched until either tab is opened. It is granted at install, without asking.
+        to the provider they chose. Nothing is fetched until either tab is opened. The RetroStack
+        skills come from GitHub only when Check for updates or Download is pressed in the chat's
+        settings. It is granted at install, without asking.
 
         Nothing else. The emulator reads and writes only inside its own sandbox, and files
         arrive through the document picker, which hands over a grant for one file rather

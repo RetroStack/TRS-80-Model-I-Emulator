@@ -120,8 +120,8 @@ data class ChatState(
     /** Whether there is an edit of the model's to undo. */
     val undo: Boolean = false,
     val rows: List<Row> = emptyList(),
-    /** What became of the RetroStack skills. */
-    val skills: String = "",
+    /** The RetroStack skills: what is kept, and the settings' buttons. */
+    val skills: Skills = Skills(),
     val check: Progress = Progress(),
     val models: Progress = Progress(),
     val provider: String = "",
@@ -149,6 +149,13 @@ data class ChatState(
     @Immutable
     data class Model(val id: String, val name: String)
 
+    /**
+     * What the settings say of the skills: the [note], whether Check can be pressed, and what the
+     * Download button says when there is one.
+     */
+    @Immutable
+    data class Skills(val note: String = "", val check: Boolean = false, val download: String? = null)
+
     companion object {
         fun of(json: String): ChatState {
             val o = runCatching { JSONObject(json) }.getOrDefault(JSONObject())
@@ -162,7 +169,13 @@ data class ChatState(
                     val r = rows.getJSONObject(i)
                     Row(r.optString("kind"), r.optString("text"))
                 },
-                skills = o.optString("skills"),
+                skills = o.optJSONObject("skills")?.let { s ->
+                    Skills(
+                        note = s.optString("note"),
+                        check = s.optBoolean("check"),
+                        download = s.optString("download").takeUnless { s.isNull("download") },
+                    )
+                } ?: Skills(),
                 check = progress(o.optJSONObject("check")),
                 models = progress(o.optJSONObject("models")),
                 provider = setup.optString("provider"),

@@ -74,6 +74,8 @@ class NativeContractTest {
         assertEquals(rustConst("CHAT_EDITED"), Native.ChatDo.EDITED)
         assertEquals(rustConst("CHAT_STOP"), Native.ChatDo.STOP)
         assertEquals(rustConst("CHAT_CLEAR"), Native.ChatDo.CLEAR)
+        assertEquals(rustConst("CHAT_SKILLS_CHECK"), Native.ChatDo.SKILLS_CHECK)
+        assertEquals(rustConst("CHAT_SKILLS_DOWNLOAD"), Native.ChatDo.SKILLS_DOWNLOAD)
     }
 
     /**

@@ -436,6 +436,15 @@ class Machine private constructor(
 
     fun chatClear() = guard { Native.nativeChatDo(handle, Native.ChatDo.CLEAR) }
 
+    /** Keeps the chat's downloaded skills in [file], and uses the ones kept there. */
+    fun chatKeep(file: File) = guard { Native.nativeChatKeep(handle, file.absolutePath) }
+
+    /** Asks GitHub whether there are newer skills. Nothing is downloaded. */
+    fun chatSkillsCheck() = guard { Native.nativeChatDo(handle, Native.ChatDo.SKILLS_CHECK) }
+
+    /** Downloads the skills the settings offer, to be used and kept. */
+    fun chatSkillsDownload() = guard { Native.nativeChatDo(handle, Native.ChatDo.SKILLS_DOWNLOAD) }
+
     /** Checks the key typed for [provider], which goes out as a [ChatJob.Fetch] keyed `typed`. */
     fun chatCheck(provider: String, address: String) =
         guard { Native.nativeChatAskProvider(handle, provider, address, false) }

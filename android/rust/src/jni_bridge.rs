@@ -893,7 +893,23 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatUndo<'a>(
     }
 }
 
-/// The person typed in the editor; Stop; Clear. One call, as the app has three buttons for it.
+/// Keep the chat's downloaded skills in the file at `path`, and use the ones kept there. The app
+/// chooses it, in its own storage and outside the folder the model's file tool works in.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatKeep(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    path: JString,
+) {
+    let emu = emu!(handle);
+    if let Some(path) = rust_string(&mut env, &path) {
+        emu.chat_keep(PathBuf::from(path));
+    }
+}
+
+/// The person typed in the editor; Stop; Clear; the skills' Check and Download. One call, as the
+/// app has a button for each.
 #[no_mangle]
 pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatDo(
     _env: JNIEnv,
@@ -906,6 +922,8 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatDo(
         CHAT_EDITED => emu.chat_edited(),
         CHAT_STOP => emu.chat_stop(),
         CHAT_CLEAR => emu.chat_clear(),
+        CHAT_SKILLS_CHECK => emu.chat_skills_check(),
+        CHAT_SKILLS_DOWNLOAD => emu.chat_skills_download(),
         _ => {}
     }
 }
@@ -914,6 +932,8 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatDo(
 const CHAT_EDITED: jint = 0;
 const CHAT_STOP: jint = 1;
 const CHAT_CLEAR: jint = 2;
+const CHAT_SKILLS_CHECK: jint = 3;
+const CHAT_SKILLS_DOWNLOAD: jint = 4;
 
 /// Check the key typed for `provider` before it is kept, or with `list`, list its models.
 #[no_mangle]

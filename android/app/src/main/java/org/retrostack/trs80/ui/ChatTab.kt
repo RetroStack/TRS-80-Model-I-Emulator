@@ -56,6 +56,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import org.retrostack.trs80.ChatJob
 import org.retrostack.trs80.ChatKeys
 import org.retrostack.trs80.ChatProvider
@@ -127,12 +128,14 @@ class ChatTabState(
     fun providerOf(id: String): ChatProvider? = providers.firstOrNull { it.id == id }
 
     /**
-     * Begins the chat, the first time the tab is shown, and fetches the skills. With no key kept,
-     * or nothing to choose a model from, the settings open by themselves.
+     * Begins the chat, the first time the tab is shown, with the skills kept from an earlier run.
+     * With no key kept, or nothing to choose a model from, the settings open by themselves.
      */
     fun open() {
         if (begun) return
         begun = true
+        // In the app's own storage, outside the `chat` folder the model's file tool works in.
+        machine.chatKeep(File(machine.root, "skills/skills.json"))
         machine.chatSetup(provider, model, address)
         pump()
         val p = provider
@@ -143,6 +146,18 @@ class ChatTabState(
         } else if (model.isEmpty()) {
             openSettings()
         }
+    }
+
+    /** Asks GitHub whether there are newer skills. Nothing is downloaded. */
+    fun checkSkills() {
+        machine.chatSkillsCheck()
+        pump()
+    }
+
+    /** Downloads the skills the settings offer. */
+    fun downloadSkills() {
+        machine.chatSkillsDownload()
+        pump()
     }
 
     // ---- the conversation ----------------------------------------------------------------
@@ -593,7 +608,16 @@ fun ChatSettings(chat: ChatTabState) {
                 if (provider.keyed && kept == true) {
                     TextButton(enabled = idle, onClick = chat::forget) { Text("Forget key") }
                 }
-                Text(chat.state.skills, color = colors.onSurfaceVariant, fontSize = 12.sp)
+                val skills = chat.state.skills
+                Text(skills.note, color = colors.onSurfaceVariant, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(enabled = skills.check, onClick = chat::checkSkills) {
+                        Text("Check for updates")
+                    }
+                    skills.download?.let { label ->
+                        TextButton(onClick = chat::downloadSkills) { Text(label) }
+                    }
+                }
             }
         },
     )

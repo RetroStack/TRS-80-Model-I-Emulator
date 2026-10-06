@@ -225,6 +225,10 @@ fn skills_ready(chat: &mut Chat) {
         chat.done(ticket, Ok((200, text)));
     }
     assert!(
+        chat.take_skills().is_some(),
+        "fetched skills are to be kept"
+    );
+    assert!(
         chat.skills_note().contains("1 from plugin commit 0123456"),
         "{}",
         chat.skills_note()

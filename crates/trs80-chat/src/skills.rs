@@ -1,13 +1,14 @@
-//! The RetroStack plugin's skills, fetched from GitHub, for any model.
+//! The RetroStack plugin's skills, fetched from GitHub and kept, for any model.
 //!
 //! The skills live in their own repository and change there; nothing of them is kept in this
-//! one. Once per run, when the chat is first opened, the latest commit is found, its tree is
+//! one. When the chat is first opened with none kept, the latest commit is found, its tree is
 //! read, and every Markdown file under the skills is fetched from that commit, so all of them come
-//! from the same one. The model is given each skill's name and description; a skill's body, and
-//! the files it refers to, it reads from them when it wants them, as Claude Code reads them from
-//! the plugin.
+//! from the same one. They are kept as one copy: the front end writes it out
+//! ([`Skills::take_unsaved`]) and hands it back at the next start ([`Skills::load`]). The model
+//! is given each skill's name and description; a skill's body, and the files it refers to, it
+//! reads from the copy when it wants them, as Claude Code reads them from the plugin.
 //!
-//! Everything is fetched without an account, and nothing is kept on disk.
+//! Everything is fetched without an account.
 
 use crate::history::{Call, Outcome, Tool};
 use crate::tools::{failed, page, PAGE_CHARS};
@@ -27,6 +28,9 @@ pub const MOST_FILES: usize = 300;
 pub const MOST_BYTES: u64 = 4 * 1024 * 1024;
 /// How many files are fetched at a time.
 pub const AT_ONCE: usize = 6;
+/// The kept copy's format.
+const FORMAT: u64 = 1;
+
 /// Where the skills are in the repository.
 const ROOT: &str = "plugin/skills/";
 /// Shared reference files, which are not a skill of their own.
@@ -60,7 +64,7 @@ struct Skill {
     description: String,
 }
 
-/// One commit's skills, whole: what the model reads.
+/// One commit's skills, whole: what the model reads, and what is kept.
 #[derive(Clone, Debug)]
 struct Pack {
     commit: String,
@@ -93,12 +97,14 @@ enum Download {
     Failed(String),
 }
 
-/// The skills, and the fetching of them.
+/// The skills: the copy kept, and the fetching of one.
 #[derive(Debug)]
 pub struct Skills {
     kept: Option<Pack>,
     download: Download,
     pending: HashSet<Fetch>,
+    /// Whether a download has come in that the front end has not taken to keep.
+    unsaved: bool,
 }
 
 impl Default for Skills {
@@ -114,10 +120,11 @@ impl Skills {
             kept: None,
             download: Download::Idle,
             pending: HashSet::new(),
+            unsaved: false,
         }
     }
 
-    /// Start fetching, unless the skills are here or on their way. A fetch that came to nothing
+    /// Start fetching, unless skills are kept or on their way. A fetch that came to nothing
     /// starts again.
     pub fn start(&mut self) -> Vec<(Fetch, Request)> {
         if self.kept.is_some() || matches!(self.download, Download::Running(_)) {
@@ -241,8 +248,8 @@ impl Skills {
         self.more()
     }
 
-    /// The next files to fetch, as many as may be out at once; or, with all of them in, the
-    /// skills put in place.
+    /// The next files to fetch, as many as may be out at once; or, with all of them in, the copy
+    /// put in place of the one kept.
     fn more(&mut self) -> Vec<(Fetch, Request)> {
         let out = self
             .pending
@@ -278,6 +285,7 @@ impl Skills {
                 return self.fail("no skill in it could be read".to_string());
             }
             self.kept = Some(pack);
+            self.unsaved = true;
             return Vec::new();
         }
         self.ask(wanted)
@@ -288,6 +296,32 @@ impl Skills {
         self.download = Download::Failed(why);
         self.pending.clear();
         Vec::new()
+    }
+
+    /// The copy a download has just put in place, as the text to keep, once. `None` when there
+    /// is nothing new to keep.
+    pub fn take_unsaved(&mut self) -> Option<String> {
+        if !std::mem::take(&mut self.unsaved) {
+            return None;
+        }
+        let pack = self.kept.as_ref()?;
+        Some(
+            json!({
+                "format": FORMAT,
+                "commit": pack.commit,
+                "truncated": pack.truncated,
+                "tree": pack.tree,
+                "files": pack.files,
+            })
+            .to_string(),
+        )
+    }
+
+    /// Use the copy kept from an earlier run, as [`Skills::take_unsaved`] gave it. A copy that is
+    /// not whole, or holds anything but the skills' Markdown files, is not used at all.
+    pub fn load(&mut self, text: &str) -> Result<(), String> {
+        self.kept = Some(unpack(text)?);
+        Ok(())
     }
 
     /// What the settings say about the skills.
@@ -318,8 +352,8 @@ impl Skills {
     }
 
     /// What the model is told about the skills, after everything else: what they are, that their
-    /// terminal steps do not apply here, and each skill's name and description. `None` until
-    /// they are here.
+    /// terminal steps do not apply here, and each skill's name and description. `None` with no
+    /// skills kept.
     pub fn index(&self) -> Option<String> {
         let pack = self.kept.as_ref()?;
         let mut text = format!(
@@ -355,7 +389,7 @@ impl Skills {
         }
     }
 
-    /// Answer a call to [`TOOL`]: the skill's text, or a file it names, from those fetched.
+    /// Answer a call to [`TOOL`]: the skill's text, or a file it names, from the kept copy.
     pub fn read(&self, call: &Call) -> Outcome {
         let input = &call.input;
         let Some(name) = input["name"].as_str() else {
@@ -508,6 +542,68 @@ fn build_index(tree: &BTreeMap<String, u64>, files: &HashMap<String, String>) ->
             })
         })
         .collect()
+}
+
+/// A kept copy, checked as closely as a download is.
+fn unpack(text: &str) -> Result<Pack, String> {
+    let v: Value = serde_json::from_str(text).map_err(|_| "it is not JSON".to_string())?;
+    if v["format"].as_u64() != Some(FORMAT) {
+        return Err("it is in a format this app does not read".to_string());
+    }
+    let commit = commit(v["commit"].as_str().unwrap_or("").as_bytes())
+        .map_err(|_| "it names no commit".to_string())?;
+    let tree: BTreeMap<String, u64> = v["tree"]
+        .as_object()
+        .ok_or_else(|| "it lists no files".to_string())?
+        .iter()
+        .map(|(path, size)| Some((path.clone(), size.as_u64()?)))
+        .collect::<Option<_>>()
+        .ok_or_else(|| "a file's size is not a number".to_string())?;
+    if let Some(path) = tree.keys().find(|p| !allowed(p)) {
+        return Err(format!("{path} is not one of the skills' files"));
+    }
+    let files: HashMap<String, String> = v["files"]
+        .as_object()
+        .ok_or_else(|| "it holds no files".to_string())?
+        .iter()
+        .map(|(path, text)| Some((path.clone(), text.as_str()?.to_string())))
+        .collect::<Option<_>>()
+        .ok_or_else(|| "a file is not text".to_string())?;
+    let small: Vec<&String> = tree
+        .iter()
+        .filter(|(_, &size)| size <= LARGEST)
+        .map(|(path, _)| path)
+        .collect();
+    if small.len() > MOST_FILES {
+        return Err("it holds more files than this app takes".to_string());
+    }
+    let mut bytes = 0u64;
+    for (path, text) in &files {
+        if !tree.contains_key(path) {
+            return Err(format!("{path} is not in its list of files"));
+        }
+        if text.len() as u64 > LARGEST {
+            return Err(format!("{path} is too large"));
+        }
+        bytes += text.len() as u64;
+    }
+    if bytes > MOST_BYTES {
+        return Err("it is larger than this app takes".to_string());
+    }
+    if let Some(path) = small.iter().find(|p| !files.contains_key(**p)) {
+        return Err(format!("{path} is missing"));
+    }
+    let index = build_index(&tree, &files);
+    if index.is_empty() {
+        return Err("it holds no skill".to_string());
+    }
+    Ok(Pack {
+        commit,
+        truncated: v["truncated"].as_bool().unwrap_or(false),
+        tree,
+        files,
+        index,
+    })
 }
 
 fn answer(call: &Call, text: String) -> Outcome {
@@ -858,6 +954,7 @@ mod tests {
         );
         assert!(s.note().contains("timed out"));
         assert_eq!(s.index(), None);
+        assert_eq!(s.take_unsaved(), None);
         assert_eq!(s.start().len(), 1, "a failure is tried again");
     }
 
@@ -884,6 +981,80 @@ mod tests {
                 s.note()
             );
             assert!(s.pending.is_empty());
+        }
+    }
+
+    #[test]
+    fn the_kept_copy_loads_back_whole() {
+        let mut s = downloaded();
+        let kept = s.take_unsaved().expect("a download is kept");
+        assert_eq!(s.take_unsaved(), None, "given once");
+        let mut again = Skills::new();
+        again.load(&kept).unwrap();
+        assert_eq!(again.index(), s.index());
+        for (name, file) in [
+            ("trs80-develop", None),
+            ("trs80-develop", Some("references/recipes.md")),
+            ("rom-subroutines", Some("references/huge.md")),
+        ] {
+            assert_eq!(
+                again.read(&reading(name, file)),
+                s.read(&reading(name, file))
+            );
+        }
+        assert!(again.pending.is_empty());
+        assert_eq!(again.take_unsaved(), None, "a loaded copy is kept already");
+    }
+
+    #[test]
+    fn a_kept_copy_that_is_not_whole_or_not_the_skills_is_not_used() {
+        let mut s = downloaded();
+        let kept: Value = serde_json::from_str(&s.take_unsaved().unwrap()).unwrap();
+        let develop = "plugin/skills/trs80-develop/SKILL.md";
+        let changed = |f: &dyn Fn(&mut Value)| {
+            let mut v = kept.clone();
+            f(&mut v);
+            v.to_string()
+        };
+        for (text, why) in [
+            ("not json".to_string(), "not JSON"),
+            (changed(&|v| v["format"] = json!(2)), "format"),
+            (changed(&|v| v["commit"] = json!("main")), "no commit"),
+            (
+                changed(&|v| {
+                    v["tree"]["plugin/skills/../../etc/x.md"] = json!(1);
+                }),
+                "not one of the skills' files",
+            ),
+            (
+                changed(&|v| {
+                    v["tree"]["plugin/skills/trs80-develop/run.sh"] = json!(1);
+                }),
+                "not one of the skills' files",
+            ),
+            (
+                changed(&|v| {
+                    v["files"]["plugin/skills/elsewhere.md"] = json!("x");
+                }),
+                "not in its list",
+            ),
+            (
+                changed(&|v| {
+                    v["files"][develop] = json!("x".repeat(LARGEST as usize + 1));
+                }),
+                "too large",
+            ),
+            (
+                changed(&|v| {
+                    v["files"].as_object_mut().unwrap().remove(develop);
+                }),
+                "missing",
+            ),
+        ] {
+            let mut t = Skills::new();
+            let err = t.load(&text).unwrap_err();
+            assert!(err.contains(why), "{why}: {err}");
+            assert_eq!(t.index(), None);
         }
     }
 
@@ -989,5 +1160,8 @@ mod tests {
         }
         assert!(!index.contains("- trs80-setup:"));
         assert!(!index.contains(REQUIRES), "{index}");
+        let mut again = Skills::new();
+        again.load(&s.take_unsaved().unwrap()).unwrap();
+        assert_eq!(again.index(), s.index());
     }
 }

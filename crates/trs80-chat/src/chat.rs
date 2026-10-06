@@ -186,6 +186,18 @@ impl Chat {
         self.skills.note()
     }
 
+    /// Use the skills kept from an earlier run. Refused, with why, when the copy is not whole.
+    pub fn load_skills(&mut self, text: &str) -> Result<(), String> {
+        let loaded = self.skills.load(text);
+        self.touch();
+        loaded
+    }
+
+    /// Skills just fetched, as the text to keep, once.
+    pub fn take_skills(&mut self) -> Option<String> {
+        self.skills.take_unsaved()
+    }
+
     fn touch(&mut self) {
         self.version += 1;
     }

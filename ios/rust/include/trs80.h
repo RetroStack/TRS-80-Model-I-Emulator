@@ -484,11 +484,17 @@ char *trs80_store_switch(trs80_t *handle, const char *id);
 
 /**
  * Talk to the provider `provider`, by its id, with `model`, and find Ollama at `address`. The
- * first call begins the conversation and fetches the skills. False, with the reason in
- * trs80_last_error, for a provider there is no such thing as.
+ * first call begins the conversation. False, with the reason in trs80_last_error, for a provider
+ * there is no such thing as.
  */
 bool trs80_chat_setup(trs80_t *handle, const char *provider, const char *model,
                       const char *address);
+
+/**
+ * Keep the chat's downloaded skills in the file at `path`, and use the ones kept there. Nothing is
+ * fetched: only TRS80_CHAT_SKILLS_CHECK and TRS80_CHAT_SKILLS_DOWNLOAD go to GitHub.
+ */
+void trs80_chat_keep(trs80_t *handle, const char *path);
 
 /** Moves on whenever anything the Chat tab shows changes. 0 before the chat has begun. */
 uint64_t trs80_chat_version(trs80_t *handle);
@@ -533,6 +539,10 @@ enum {
     TRS80_CHAT_STOP = 1,
     /** Start a new conversation. */
     TRS80_CHAT_CLEAR = 2,
+    /** Ask GitHub whether there are newer skills. Nothing is downloaded. */
+    TRS80_CHAT_SKILLS_CHECK = 3,
+    /** Download the skills the settings offer, to be used and kept. */
+    TRS80_CHAT_SKILLS_DOWNLOAD = 4,
 };
 
 void trs80_chat_do(trs80_t *handle, int what);

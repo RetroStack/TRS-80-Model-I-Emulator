@@ -106,6 +106,10 @@ enum Native {
         case edited = 0
         case stop = 1
         case clear = 2
+        /// Ask GitHub whether there are newer skills. Nothing is downloaded.
+        case skillsCheck = 3
+        /// Download the skills the settings offer, to be used and kept.
+        case skillsDownload = 4
     }
 
     // MARK: - Facts about the build

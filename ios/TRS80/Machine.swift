@@ -623,8 +623,8 @@ final class Machine {
     }
 
     /// Talk to `provider`, by its id, with `model`, and find Ollama at `address`. The first call
-    /// begins the chat and fetches the skills. `false`, with the reason on the status bar, for a
-    /// provider there is no such thing as.
+    /// begins the chat. `false`, with the reason on the status bar, for a provider there is no
+    /// such thing as.
     @discardableResult
     func chatSetup(provider: String, model: String, address: String) -> Bool {
         guard let h = handle else { return false }
@@ -697,6 +697,17 @@ final class Machine {
 
     /// Start a new conversation. The skills stay.
     func chatClear() { call { trs80_chat_do($0, Native.ChatDo.clear.rawValue) } }
+
+    /// Keep the chat's downloaded skills in `file`, and use the ones kept there.
+    func chatKeep(_ file: URL) {
+        call { h in file.path.withCString { trs80_chat_keep(h, $0) } }
+    }
+
+    /// Ask GitHub whether there are newer skills. Nothing is downloaded.
+    func chatSkillsCheck() { call { trs80_chat_do($0, Native.ChatDo.skillsCheck.rawValue) } }
+
+    /// Download the skills the settings offer, to be used and kept.
+    func chatSkillsDownload() { call { trs80_chat_do($0, Native.ChatDo.skillsDownload.rawValue) } }
 
     /// Check the key typed for `provider` before it is kept; for Ollama, that it answers at
     /// `address`.

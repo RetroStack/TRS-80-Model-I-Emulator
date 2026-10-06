@@ -102,8 +102,8 @@ struct ChatState: Equatable {
     /// Whether there is an edit of the model's to undo.
     var undo = false
     var rows: [Row] = []
-    /// What became of the RetroStack skills.
-    var skills = ""
+    /// The RetroStack skills: what is kept, and the settings' buttons.
+    var skills = Skills()
     var check = Progress()
     var models = Progress()
     /// What the chat was last set up with.
@@ -128,6 +128,23 @@ struct ChatState: Equatable {
         var best: String?
     }
 
+    /// What the settings say of the skills: the `note`, whether Check can be pressed, and what
+    /// the Download button says when there is one.
+    struct Skills: Equatable {
+        var note = ""
+        var check = false
+        var download: String?
+
+        static func of(_ value: Any?) -> Skills {
+            guard let o = value as? [String: Any] else { return Skills() }
+            return Skills(
+                note: o["note"] as? String ?? "",
+                check: o["check"] as? Bool ?? false,
+                download: o["download"] as? String
+            )
+        }
+    }
+
     struct Model: Equatable, Hashable {
         let id: String
         let name: String
@@ -144,7 +161,7 @@ struct ChatState: Equatable {
             rows: (o["rows"] as? [[String: Any]] ?? []).map {
                 Row(kind: $0["kind"] as? String ?? "prose", text: $0["text"] as? String ?? "")
             },
-            skills: o["skills"] as? String ?? "",
+            skills: Skills.of(o["skills"]),
             check: progress(o["check"]),
             models: progress(o["models"]),
             provider: setup["provider"] as? String ?? "",

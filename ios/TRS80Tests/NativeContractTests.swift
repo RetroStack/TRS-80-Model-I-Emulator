@@ -160,6 +160,8 @@ struct NativeContractTests {
             ("CHAT_EDITED", .edited),
             ("CHAT_STOP", .stop),
             ("CHAT_CLEAR", .clear),
+            ("CHAT_SKILLS_CHECK", .skillsCheck),
+            ("CHAT_SKILLS_DOWNLOAD", .skillsDownload),
         ]
         for (name, what) in pairs {
             #expect(try Self.constant(name, in: ffi) == Int(what.rawValue), "\(name)")
@@ -474,7 +476,7 @@ struct ChatModelTests {
     func state() {
         let state = ChatState.of(
             #"{"version":7,"busy":true,"undo":false,"rows":[{"kind":"you","text":"hello"}],"#
-                + #""skills":"8 skills","check":{"state":"failed","provider":"openai","why":"refused"},"#
+                + #""skills":{"note":"8 skills","check":true,"download":null},"check":{"state":"failed","provider":"openai","why":"refused"},"#
                 + #""models":{"state":"listed","provider":"ollama","models":[{"id":"qwen3:4b","name":"qwen3:4b"}],"#
                 + #""best":null},"setup":{"provider":"ollama","model":"","address":"http://localhost:11434"}}"#
         )
@@ -483,6 +485,7 @@ struct ChatModelTests {
         #expect(state.check == ChatState.Progress(state: "failed", provider: "openai", why: "refused"))
         #expect(state.models.models.map(\.id) == ["qwen3:4b"])
         #expect(state.models.best == nil)
+        #expect(state.skills == ChatState.Skills(note: "8 skills", check: true, download: nil))
         #expect((state.provider, state.address) == ("ollama", "http://localhost:11434"))
         #expect(ChatState.of("") == ChatState())
     }
@@ -632,6 +635,8 @@ struct LibraryTests {
         trs80_key(nil, 0, true, KeySource.keyboard.rawValue)
         trs80_reset(nil, false)
         trs80_chat_do(nil, Native.ChatDo.stop.rawValue)
+        trs80_chat_do(nil, Native.ChatDo.skillsDownload.rawValue)
+        trs80_chat_keep(nil, nil)
         trs80_chat_done(nil, 1, 200, nil, 0, nil)
         trs80_free(nil)
     }

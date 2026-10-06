@@ -1201,7 +1201,25 @@ pub extern "C" fn trs80_chat_undo(handle: *mut c_void) -> *mut c_char {
     })
 }
 
-/// The person typed in the editor, pressed Stop, or pressed Clear: one call, for three buttons.
+/// Keep the chat's downloaded skills in the file at `path`, and use the ones kept there. The app
+/// chooses it, in its own container and outside the Documents folder the model's file tool works
+/// in. Nothing is fetched: only the skills' Check and Download go to GitHub.
+///
+/// # Safety
+///
+/// `path` must be null or a valid NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_chat_keep(handle: *mut c_void, path: *const c_char) {
+    guarded((), || {
+        let emu = emu!(handle);
+        if let Some(path) = borrow(path) {
+            emu.chat_keep(PathBuf::from(path));
+        }
+    })
+}
+
+/// The person typed in the editor, pressed Stop, Clear, or one of the skills' Check and Download:
+/// one call, for the five buttons.
 #[no_mangle]
 pub extern "C" fn trs80_chat_do(handle: *mut c_void, what: c_int) {
     guarded((), || {
@@ -1210,6 +1228,8 @@ pub extern "C" fn trs80_chat_do(handle: *mut c_void, what: c_int) {
             CHAT_EDITED => emu.chat_edited(),
             CHAT_STOP => emu.chat_stop(),
             CHAT_CLEAR => emu.chat_clear(),
+            CHAT_SKILLS_CHECK => emu.chat_skills_check(),
+            CHAT_SKILLS_DOWNLOAD => emu.chat_skills_download(),
             other => remember(format!("no chat action numbered {other}")),
         }
     })
@@ -1219,6 +1239,8 @@ pub extern "C" fn trs80_chat_do(handle: *mut c_void, what: c_int) {
 pub const CHAT_EDITED: c_int = 0;
 pub const CHAT_STOP: c_int = 1;
 pub const CHAT_CLEAR: c_int = 2;
+pub const CHAT_SKILLS_CHECK: c_int = 3;
+pub const CHAT_SKILLS_DOWNLOAD: c_int = 4;
 
 /// Check the key typed for `provider` before it is kept, or with `list`, list its models. False,
 /// with the reason in [`trs80_last_error`], for a provider there is no such thing as.
@@ -1339,6 +1361,8 @@ mod tests {
             trs80_store_done(null, 1, std::ptr::null(), 0, std::ptr::null());
             trs80_chat_done(null, 1, 200, std::ptr::null(), 0, std::ptr::null());
             trs80_chat_do(null, CHAT_STOP);
+            trs80_chat_do(null, CHAT_SKILLS_DOWNLOAD);
+            trs80_chat_keep(null, std::ptr::null());
             trs80_free(null);
         }
     }
@@ -1647,8 +1671,7 @@ mod tests {
         let c = |s: &str| CString::new(s).unwrap();
         let last_row = || json(trs80_text(handle, TEXT_CHAT, 0, 0))["rows"][1].clone();
         let ticket = |job: &serde_json::Value| job["ticket"].as_u64().unwrap();
-        // The next job that is not the skills' fetch, which is told there was no answer: the
-        // network is not a test's to use.
+        // The next job. Nothing goes to GitHub unasked.
         let next = || -> serde_json::Value {
             let give_up = Instant::now() + Duration::from_secs(30);
             loop {
@@ -1659,12 +1682,11 @@ mod tests {
                     continue;
                 }
                 let job = json(job);
-                if !job["url"].as_str().unwrap_or("").contains("github") {
-                    return job;
-                }
-                let offline = c("offline");
-                let none = std::ptr::null();
-                unsafe { trs80_chat_done(handle, ticket(&job), 0, none, 0, offline.as_ptr()) };
+                assert!(
+                    !job["url"].as_str().unwrap_or("").contains("github"),
+                    "{job}"
+                );
+                return job;
             }
         };
 

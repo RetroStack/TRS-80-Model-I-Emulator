@@ -151,6 +151,9 @@ pub struct Emu {
     /// Rust, the same way the desktop window decides them. The app carries the requests, adding
     /// the key itself: the key never crosses into this library.
     chat: Option<Chat>,
+    /// Where the chat's downloaded skills are kept: a file the app chose, out of reach of the
+    /// model's own file tool, since what is kept there becomes part of the model's instructions.
+    skills_file: Option<PathBuf>,
 }
 
 impl Emu {
@@ -185,6 +188,7 @@ impl Emu {
             flash: Default::default(),
             names: Names::default(),
             chat: None,
+            skills_file: None,
         })
     }
 
@@ -214,6 +218,7 @@ impl Emu {
         // new machine. Its calls are made on a thread of its own, and one may be under way on the
         // old machine right now: the old machine is shut down only once that call is done.
         next.chat = self.chat.take();
+        next.skills_file = self.skills_file.take();
         let tools = next.chat_tools();
         // Swap rather than assign field by field: the old session's thread is shut down
         // by `Drop`, and doing it in the wrong order would leave two machines running.
@@ -1219,9 +1224,49 @@ impl Emu {
         };
         match &mut self.chat {
             Some(chat) => chat.set_setup(setup),
-            None => self.chat = Some(Chat::new(setup, self.chat_tools())),
+            None => {
+                self.chat = Some(Chat::new(setup, self.chat_tools()));
+                self.load_skills();
+            }
         }
         Ok(())
+    }
+
+    /// Keep the chat's downloaded skills in `path`, and use the ones kept there already. Called
+    /// once by the app, before or after the chat begins.
+    pub fn chat_keep(&mut self, path: PathBuf) {
+        self.skills_file = Some(path);
+        self.load_skills();
+    }
+
+    /// Use the skills kept from an earlier run, if there are any. A copy that is refused says why
+    /// in the settings.
+    fn load_skills(&mut self) {
+        let (Some(chat), Some(path)) = (&mut self.chat, &self.skills_file) else {
+            return;
+        };
+        if let Ok(text) = std::fs::read_to_string(path) {
+            let _ = chat.load_skills(&text);
+        }
+    }
+
+    /// Write skills just downloaded where they are kept. A copy that cannot be written is still
+    /// used, and the settings say why it was not kept.
+    fn keep_skills(&mut self) {
+        let Some(chat) = &mut self.chat else {
+            return;
+        };
+        let (Some(text), Some(path)) = (chat.take_skills(), &self.skills_file) else {
+            return;
+        };
+        let kept = match path.parent() {
+            Some(folder) => std::fs::create_dir_all(folder),
+            None => Ok(()),
+        }
+        .and_then(|()| trs80_host::files::replace(path, text.as_bytes()));
+        if let Err(e) = kept {
+            chat.skills_not_kept(e.to_string());
+        }
     }
 
     /// Every provider, for the settings, as JSON: `[{"id", "name", "keyed", "hint", "sends",
@@ -1292,12 +1337,17 @@ impl Emu {
             Listing::Failed(p, why) => json!({ "state": "failed", "provider": p.id(), "why": why }),
         };
         let setup = chat.setup();
+        let skills = chat.skills_status();
         json!({
             "version": chat.version(),
             "busy": chat.busy(),
             "undo": chat.can_undo(),
             "rows": rows,
-            "skills": chat.skills_note(),
+            "skills": {
+                "note": skills.note,
+                "check": skills.can_check,
+                "download": skills.download,
+            },
             "check": check,
             "models": models,
             "setup": { "provider": setup.provider.id(), "model": setup.model, "address": setup.address },
@@ -1371,6 +1421,7 @@ impl Emu {
         if let Some(chat) = &mut self.chat {
             chat.done(ticket, answer);
         }
+        self.keep_skills();
     }
 
     /// Answer the editor's job with the source as it is now. The new source comes back when the
@@ -1401,6 +1452,20 @@ impl Emu {
     pub fn chat_clear(&mut self) {
         if let Some(chat) = &mut self.chat {
             chat.clear();
+        }
+    }
+
+    /// Ask GitHub whether there are newer skills than the ones kept. Nothing is downloaded.
+    pub fn chat_skills_check(&mut self) {
+        if let Some(chat) = &mut self.chat {
+            chat.skills_check();
+        }
+    }
+
+    /// Download the skills the settings offer, to be used and kept.
+    pub fn chat_skills_download(&mut self) {
+        if let Some(chat) = &mut self.chat {
+            chat.skills_download();
         }
     }
 
@@ -2734,8 +2799,8 @@ mod tests {
         reply.to_string().into_bytes()
     }
 
-    /// The next job that is not a fetch for the skills, which are answered as unreachable: the
-    /// network is not a test's to use. Waits for the chat's machine calls to come back.
+    /// The next job. Nothing goes to GitHub unasked. Waits for the chat's machine calls to come
+    /// back.
     fn next_job(e: &mut Emu) -> serde_json::Value {
         let give_up = Instant::now() + Duration::from_secs(30);
         loop {
@@ -2743,10 +2808,8 @@ mod tests {
                 Some(job) => {
                     let job: serde_json::Value = serde_json::from_str(&job).unwrap();
                     let url = job["url"].as_str().unwrap_or("");
-                    if !url.contains("github") {
-                        return job;
-                    }
-                    e.chat_done(job["ticket"].as_u64().unwrap(), Err("offline".into()));
+                    assert!(!url.contains("github"), "{url}");
+                    return job;
                 }
                 None => {
                     assert!(Instant::now() < give_up, "no job came");
@@ -2775,6 +2838,95 @@ mod tests {
         let job = next_job(e);
         e.chat_done(job["ticket"].as_u64().unwrap(), Ok((200, reply)));
         job
+    }
+
+    /// The skills as the settings show them.
+    fn skills(e: &Emu) -> serde_json::Value {
+        let state: serde_json::Value = serde_json::from_str(&e.chat_state()).unwrap();
+        state["skills"].clone()
+    }
+
+    /// Download pressed: GitHub's answers for a plugin of one skill, carried to the end.
+    fn download_skills(e: &mut Emu) {
+        e.chat_skills_download();
+        let give_up = Instant::now() + Duration::from_secs(30);
+        while let Some(job) = e.chat_next() {
+            assert!(Instant::now() < give_up);
+            let job: serde_json::Value = serde_json::from_str(&job).unwrap();
+            let url = job["url"].as_str().unwrap();
+            assert_eq!(job["key"], "none", "the skills go without a key");
+            let body = if url.ends_with("/commits/main") {
+                "0123456789abcdef0123456789abcdef01234567".to_string()
+            } else if url.contains("/git/trees/") {
+                r#"{"tree":[{"path":"plugin/skills/z80/SKILL.md","type":"blob","size":50}]}"#
+                    .to_string()
+            } else {
+                "---\nname: z80\ndescription: Writing Z80.\n---\n# Z80\n".to_string()
+            };
+            e.chat_done(
+                job["ticket"].as_u64().unwrap(),
+                Ok((200, body.into_bytes())),
+            );
+        }
+    }
+
+    /// Nothing goes to GitHub until Download is pressed; what comes is kept in the file the app
+    /// chose, and a new start, or a new machine, uses it with nothing fetched.
+    #[test]
+    fn the_chats_skills_are_downloaded_when_asked_and_kept() {
+        let mut e = emu("chat-skills");
+        let file = e.root.join("skills").join("skills.json");
+        e.chat_setup("anthropic", "claude-test", "").unwrap();
+        e.chat_keep(file.clone());
+        assert!(e.chat_next().is_none(), "nothing is fetched by itself");
+        let offered = skills(&e);
+        assert!(offered["note"].as_str().unwrap().contains("not downloaded"));
+        assert_eq!(
+            (&offered["check"], &offered["download"]),
+            (&true.into(), &"Download".into())
+        );
+
+        download_skills(&mut e);
+        let kept = skills(&e);
+        assert!(
+            kept["note"]
+                .as_str()
+                .unwrap()
+                .contains("1 from plugin commit 0123456"),
+            "{kept}"
+        );
+        assert_eq!(kept["download"], serde_json::Value::Null);
+        assert!(std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("Writing Z80."));
+
+        // A new machine keeps the skills, and where they are kept.
+        e.reconfigure(MachineConfig::base_16k()).unwrap();
+        assert_eq!(e.skills_file.as_deref(), Some(file.as_path()));
+
+        // A new start, told where they are before the chat begins, uses them.
+        let mut again = emu("chat-skills-again");
+        again.chat_keep(file);
+        again.chat_setup("anthropic", "claude-test", "").unwrap();
+        assert!(skills(&again)["note"]
+            .as_str()
+            .unwrap()
+            .contains("1 from plugin commit 0123456"));
+        assert!(again.chat_next().is_none());
+    }
+
+    /// Skills that cannot be written are still used, and the settings say why they were not kept.
+    #[test]
+    fn skills_that_cannot_be_kept_are_used_and_said() {
+        let mut e = emu("chat-skills-unkept");
+        let blocker = e.root.join("not-a-folder");
+        std::fs::write(&blocker, b"a file").unwrap();
+        e.chat_setup("anthropic", "claude-test", "").unwrap();
+        e.chat_keep(blocker.join("skills.json"));
+        download_skills(&mut e);
+        let note = skills(&e)["note"].as_str().unwrap().to_string();
+        assert!(note.contains("1 from plugin commit 0123456"), "{note}");
+        assert!(note.contains("could not be kept"), "{note}");
     }
 
     /// A request says whose key goes in it and in which header, and never holds one. With a key

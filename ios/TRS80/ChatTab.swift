@@ -63,11 +63,12 @@ final class ChatModel {
 
     func providerOf(_ id: String) -> ChatProvider? { providers.first { $0.id == id } }
 
-    /// Begins the chat, the first time the tab is shown, and fetches the skills. With no key kept,
-    /// or nothing to choose a model from, the settings open by themselves.
+    /// Begins the chat, the first time the tab is shown, with the skills kept from an earlier run.
+    /// With no key kept, or nothing to choose a model from, the settings open by themselves.
     func open() {
         guard !begun else { return }
         begun = true
+        if let file = Self.skillsFile() { machine.chatKeep(file) }
         machine.chatSetup(provider: provider, model: model, address: address)
         pump()
         let p = provider
@@ -103,6 +104,33 @@ final class ChatModel {
     func clear() {
         machine.chatClear()
         pump()
+    }
+
+    /// Asks GitHub whether there are newer skills. Nothing is downloaded.
+    func checkSkills() {
+        machine.chatSkillsCheck()
+        pump()
+    }
+
+    /// Downloads the skills the settings offer.
+    func downloadSkills() {
+        machine.chatSkillsDownload()
+        pump()
+    }
+
+    /// Where the downloaded skills are kept: Application Support, in a folder left out of
+    /// backups, since they can be downloaded again. Not Documents, which the Files app shows and
+    /// the model's file tool works in: what is kept here becomes part of the model's instructions.
+    static func skillsFile() -> URL? {
+        guard let support = try? FileManager.default.url(
+            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
+        ) else { return nil }
+        var folder = support.appendingPathComponent("skills", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var away = URLResourceValues()
+        away.isExcludedFromBackup = true
+        try? folder.setResourceValues(away)
+        return folder.appendingPathComponent("skills.json")
     }
 
     /// Puts the source back as it was before the model's edits.
@@ -537,8 +565,17 @@ struct ChatSettings: View {
                     if let provider, provider.keyed, chat.kept[provider.id] == true {
                         Button("Forget key", role: .destructive) { chat.forget() }.disabled(!idle)
                     }
+                }
+                Section {
+                    Button("Check for updates") { chat.checkSkills() }
+                        .disabled(!chat.state.skills.check)
+                    if let label = chat.state.skills.download {
+                        Button(label) { chat.downloadSkills() }
+                    }
+                } header: {
+                    Text("RetroStack skills")
                 } footer: {
-                    Text(chat.state.skills)
+                    Text(chat.state.skills.note)
                 }
             }
             .navigationTitle("Chat settings")

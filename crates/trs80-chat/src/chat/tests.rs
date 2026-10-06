@@ -1,6 +1,7 @@
 use super::*;
 use crate::providers::{Format, OLLAMA_ADDRESS};
 use serde_json::{json, Value};
+use std::time::{Duration, Instant};
 use trs80_agent::Agent;
 use trs80_core::{MachineConfig, Roms};
 use trs80_host::{Session, Speed};
@@ -55,18 +56,11 @@ fn body(request: &Request) -> Value {
     serde_json::from_slice(request.body.as_deref().unwrap()).unwrap()
 }
 
-/// The next request for the model, answering any fetch for the skills on the way with no
-/// answer, so the question goes without them.
+/// The next request for the model. Nothing goes to GitHub unless the person asks for it.
 fn reply_job(chat: &mut Chat) -> (u64, Request, Key) {
-    loop {
-        let (ticket, request, key) = fetch(job(chat));
-        if request.url.contains("github") {
-            assert_eq!(key, Key::None, "the skills go without a key");
-            chat.done(ticket, Err("offline".into()));
-            continue;
-        }
-        return (ticket, request, key);
-    }
+    let (ticket, request, key) = fetch(job(chat));
+    assert!(!request.url.contains("github"), "{}", request.url);
+    (ticket, request, key)
 }
 
 fn ask_offline(chat: &mut Chat, prompt: &str) -> (u64, Request, Key) {
@@ -199,11 +193,12 @@ fn a_question_runs_a_machine_call_and_sends_back_what_it_saw_in_each_format() {
     }
 }
 
-/// Canned answers for a plugin of one skill, with a file it names.
+/// A download, from canned answers, of a plugin of one skill with a file it names.
 fn skills_ready(chat: &mut Chat) {
     let commit = "0123456789abcdef0123456789abcdef01234567";
-    chat.open();
-    let (ticket, _, _) = fetch(job(chat));
+    chat.skills_download();
+    let (ticket, _, key) = fetch(job(chat));
+    assert_eq!(key, Key::None, "the skills go without a key");
     chat.done(ticket, Ok((200, commit.as_bytes().to_vec())));
     let (ticket, _, _) = fetch(job(chat));
     let tree = json!({"tree": [
@@ -211,7 +206,6 @@ fn skills_ready(chat: &mut Chat) {
         {"path": "plugin/skills/z80-assembly/references/codes.md", "type": "blob", "size": 50}
     ]});
     chat.done(ticket, Ok((200, tree.to_string().into_bytes())));
-    // Every file, the one the skill names too.
     let skill = "---\nname: z80-assembly\ndescription: Writing Z80 assembly.\n---\n# Z80\n";
     while let Some(Job::Fetch {
         ticket, request, ..
@@ -224,10 +218,7 @@ fn skills_ready(chat: &mut Chat) {
         };
         chat.done(ticket, Ok((200, text)));
     }
-    assert!(
-        chat.take_skills().is_some(),
-        "fetched skills are to be kept"
-    );
+    assert!(chat.take_skills().is_some(), "a download is to be kept");
     assert!(
         chat.skills_note().contains("1 from plugin commit 0123456"),
         "{}",
@@ -236,7 +227,8 @@ fn skills_ready(chat: &mut Chat) {
 }
 
 /// A round with a call for the machine, one for the editor and one for a skill file, read from
-/// the copy: all three are answered before the next request goes, in the order they were made.
+/// the downloaded copy: all three are answered before the next request goes, in the order they
+/// were made.
 #[test]
 fn a_round_of_machine_editor_and_skill_calls_goes_back_whole() {
     let session = machine(Speed::Unthrottled);
@@ -406,26 +398,43 @@ fn no_request_built_here_carries_a_key() {
     session.shutdown();
 }
 
-/// The first question waits for the skills; it does not wait for ever.
+/// A question goes at once, skills or none. Only a Check goes to GitHub, and it carries on
+/// through Stop and Clear.
 #[test]
-fn a_question_does_not_go_until_the_skills_come_or_fail() {
+fn a_question_goes_at_once_and_github_is_asked_only_by_check() {
     let session = machine(Speed::Unthrottled);
     let mut chat = Chat::new(setup(Provider::OpenAi), factory(&session));
     assert!(chat.ask("hi"));
-    let (ticket, _, _) = fetch(job(&mut chat));
-    assert_eq!(
-        chat.next_job(),
-        None,
-        "held while the skills are on their way"
-    );
-    chat.done(ticket, Ok((429, Vec::new())));
     let (_, request, _) = fetch(job(&mut chat));
     assert!(request.url.ends_with("/chat/completions"));
+    assert_eq!(chat.next_job(), None, "nothing else goes");
+    let body = body(&request);
     assert!(
-        chat.skills_note().contains("limit"),
-        "{}",
-        chat.skills_note()
+        !body.to_string().contains("trs80_skill"),
+        "no skills, no skill tool"
     );
+
+    let before = chat.version();
+    chat.skills_check();
+    assert!(chat.version() > before);
+    assert!(!chat.skills_status().can_check, "one check at a time");
+    let (ticket, request, key) = fetch(job(&mut chat));
+    assert!(request.url.ends_with("/commits/main"), "{}", request.url);
+    assert_eq!(key, Key::None);
+    chat.stop();
+    chat.clear();
+    chat.done(
+        ticket,
+        Ok((200, b"0123456789abcdef0123456789abcdef01234567".to_vec())),
+    );
+    let status = chat.skills_status();
+    assert!(
+        status.note.ends_with("Version 0123456 is on GitHub."),
+        "{}",
+        status.note
+    );
+    assert_eq!(status.download.as_deref(), Some("Download 0123456"));
+    assert_eq!(chat.next_job(), None, "and nothing is downloaded by itself");
     session.shutdown();
 }
 
@@ -440,8 +449,6 @@ fn a_question_needs_a_model_and_ollama_a_proper_address() {
         factory(&session),
     );
     assert!(chat.ask("hi"));
-    let (ticket, _, _) = fetch(job(&mut chat));
-    chat.done(ticket, Err("offline".into()));
     assert_eq!(chat.next_job(), None);
     assert!(matches!(chat.rows().last(), Some(Row::Error(e)) if e.contains("choose a model")));
 

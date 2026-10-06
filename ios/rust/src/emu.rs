@@ -1208,7 +1208,7 @@ impl Emu {
     }
 
     /// Talk to `provider` (its id), with `model`, and find Ollama at `address`. The first call
-    /// starts the conversation, and the skills are fetched then.
+    /// starts the conversation.
     pub fn chat_setup(&mut self, provider: &str, model: &str, address: &str) -> Result<(), String> {
         let provider = Provider::from_id(provider)
             .ok_or_else(|| format!("there is no provider {provider:?}"))?;
@@ -1219,11 +1219,7 @@ impl Emu {
         };
         match &mut self.chat {
             Some(chat) => chat.set_setup(setup),
-            None => {
-                let mut chat = Chat::new(setup, self.chat_tools());
-                chat.open();
-                self.chat = Some(chat);
-            }
+            None => self.chat = Some(Chat::new(setup, self.chat_tools())),
         }
         Ok(())
     }

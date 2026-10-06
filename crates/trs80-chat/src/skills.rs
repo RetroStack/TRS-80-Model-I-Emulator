@@ -1,12 +1,13 @@
-//! The RetroStack plugin's skills, fetched from GitHub and kept, for any model.
+//! The RetroStack plugin's skills, downloaded when the person says so, for any model.
 //!
 //! The skills live in their own repository and change there; nothing of them is kept in this
-//! one. When the chat is first opened with none kept, the latest commit is found, its tree is
-//! read, and every Markdown file under the skills is fetched from that commit, so all of them come
-//! from the same one. They are kept as one copy: the front end writes it out
-//! ([`Skills::take_unsaved`]) and hands it back at the next start ([`Skills::load`]). The model
-//! is given each skill's name and description; a skill's body, and the files it refers to, it
-//! reads from the copy when it wants them, as Claude Code reads them from the plugin.
+//! one. Nothing is fetched by itself. **Check** asks GitHub for the latest commit on `main`, and
+//! says whether it is the one kept. **Download** reads that commit's tree and fetches every
+//! Markdown file under the skills from it, so all of them come from one commit, and keeps them as
+//! one copy: the front end writes it out ([`Skills::take_unsaved`]) and hands it back at the next
+//! start ([`Skills::load`]). The model is given each kept skill's name and description; a skill's
+//! body, and the files it refers to, it reads from the copy when it wants them, as Claude Code
+//! reads them from the plugin.
 //!
 //! Everything is fetched without an account.
 
@@ -77,6 +78,15 @@ struct Pack {
     index: Vec<Skill>,
 }
 
+/// What is known of the latest commit on GitHub.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Remote {
+    Unknown,
+    Checking,
+    Known(String),
+    Failed(String),
+}
+
 /// A download under way.
 #[derive(Debug)]
 struct Run {
@@ -97,14 +107,40 @@ enum Download {
     Failed(String),
 }
 
-/// The skills: the copy kept, and the fetching of one.
+/// Where the front end keeps the copy, for the settings to say.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Place {
+    /// Not said: the front end keeps it somewhere of its own.
+    Unsaid,
+    At(String),
+    /// Nowhere: it lasts the session.
+    Nowhere,
+}
+
+/// What the settings show of the skills: a line, and which of the two buttons there are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Status {
+    pub note: String,
+    /// Whether Check can be pressed.
+    pub can_check: bool,
+    /// What the Download button says, when there is one to press.
+    pub download: Option<String>,
+}
+
+/// The skills: the copy kept, and the checking and downloading of another.
 #[derive(Debug)]
 pub struct Skills {
     kept: Option<Pack>,
+    /// Why the copy handed back at the start could not be used.
+    unreadable: Option<String>,
+    remote: Remote,
     download: Download,
     pending: HashSet<Fetch>,
     /// Whether a download has come in that the front end has not taken to keep.
     unsaved: bool,
+    place: Place,
+    /// Why the last copy could not be kept.
+    not_kept: Option<String>,
 }
 
 impl Default for Skills {
@@ -118,38 +154,61 @@ impl Skills {
     pub fn new() -> Skills {
         Skills {
             kept: None,
+            unreadable: None,
+            remote: Remote::Unknown,
             download: Download::Idle,
             pending: HashSet::new(),
             unsaved: false,
+            place: Place::Unsaid,
+            not_kept: None,
         }
     }
 
-    /// Start fetching, unless skills are kept or on their way. A fetch that came to nothing
-    /// starts again.
-    pub fn start(&mut self) -> Vec<(Fetch, Request)> {
-        if self.kept.is_some() || matches!(self.download, Download::Running(_)) {
+    /// Whether a check or a download is under way. Neither starts while one is.
+    pub fn busy(&self) -> bool {
+        self.remote == Remote::Checking || matches!(self.download, Download::Running(_))
+    }
+
+    /// Ask GitHub for the latest commit, to see whether it is the one kept.
+    pub fn check(&mut self) -> Vec<(Fetch, Request)> {
+        if self.busy() {
             return Vec::new();
         }
+        self.remote = Remote::Checking;
+        if matches!(self.download, Download::Failed(_)) {
+            self.download = Download::Idle;
+        }
+        self.ask(vec![(Fetch::Head, head())])
+    }
+
+    /// Download the commit Check found, or with none found, the latest. Nothing happens while a
+    /// check or a download is under way, or when that commit is the one kept.
+    pub fn download(&mut self) -> Vec<(Fetch, Request)> {
+        if self.busy() {
+            return Vec::new();
+        }
+        let known = match &self.remote {
+            Remote::Known(sha) => Some(sha.clone()),
+            _ => None,
+        };
+        if known.is_some() && known.as_deref() == self.kept_commit() {
+            return Vec::new();
+        }
+        if matches!(self.remote, Remote::Failed(_)) {
+            self.remote = Remote::Unknown;
+        }
         self.download = Download::Running(Run {
-            commit: None,
+            commit: known.clone(),
             truncated: false,
             tree: BTreeMap::new(),
             files: HashMap::new(),
             queue: VecDeque::new(),
             total: 0,
         });
-        self.ask(vec![(Fetch::Head, head())])
-    }
-
-    /// Whether they are here, or have failed to come: either way the chat need not wait for them
-    /// any longer.
-    pub fn settled(&self) -> bool {
-        !matches!(self.download, Download::Running(_))
-    }
-
-    /// Whether the last attempt came to nothing, so the next prompt should try again.
-    pub fn failed(&self) -> bool {
-        matches!(self.download, Download::Failed(_))
+        match known {
+            Some(commit) => self.ask(vec![(Fetch::Tree, tree_request(&commit))]),
+            None => self.ask(vec![(Fetch::Head, head())]),
+        }
     }
 
     fn ask(&mut self, wanted: Vec<(Fetch, Request)>) -> Vec<(Fetch, Request)> {
@@ -157,6 +216,10 @@ impl Skills {
             self.pending.insert(fetch.clone());
         }
         wanted
+    }
+
+    fn kept_commit(&self) -> Option<&str> {
+        self.kept.as_ref().map(|p| p.commit.as_str())
     }
 
     /// A request has been answered: `Ok` with the status and the body, or `Err` with why it
@@ -186,16 +249,30 @@ impl Skills {
     }
 
     fn head_came(&mut self, latest: Result<String, String>) -> Vec<(Fetch, Request)> {
-        let Download::Running(run) = &mut self.download else {
+        if self.remote == Remote::Checking {
+            self.remote = match latest {
+                Ok(sha) => Remote::Known(sha),
+                Err(why) => Remote::Failed(why),
+            };
             return Vec::new();
-        };
-        match latest {
-            Ok(sha) => {
-                run.commit = Some(sha.clone());
-                self.ask(vec![(Fetch::Tree, tree_request(&sha))])
-            }
-            Err(why) => self.fail(why),
         }
+        if !matches!(self.download, Download::Running(_)) {
+            return Vec::new();
+        }
+        let sha = match latest {
+            Ok(sha) => sha,
+            Err(why) => return self.fail(why),
+        };
+        self.remote = Remote::Known(sha.clone());
+        if self.kept_commit() == Some(sha.as_str()) {
+            // What is kept is the latest: there is nothing to download.
+            self.download = Download::Idle;
+            return Vec::new();
+        }
+        if let Download::Running(run) = &mut self.download {
+            run.commit = Some(sha.clone());
+        }
+        self.ask(vec![(Fetch::Tree, tree_request(&sha))])
     }
 
     fn tree_came(&mut self, body: Result<Vec<u8>, String>) -> Vec<(Fetch, Request)> {
@@ -285,15 +362,18 @@ impl Skills {
                 return self.fail("no skill in it could be read".to_string());
             }
             self.kept = Some(pack);
+            self.unreadable = None;
+            self.not_kept = None;
             self.unsaved = true;
             return Vec::new();
         }
         self.ask(wanted)
     }
 
-    /// The download comes to nothing.
+    /// The download comes to nothing: what is kept stays, and so does what Check found.
     fn fail(&mut self, why: String) -> Vec<(Fetch, Request)> {
         self.download = Download::Failed(why);
+        // A check never runs beside a download, so everything still out was the download's.
         self.pending.clear();
         Vec::new()
     }
@@ -320,35 +400,106 @@ impl Skills {
     /// Use the copy kept from an earlier run, as [`Skills::take_unsaved`] gave it. A copy that is
     /// not whole, or holds anything but the skills' Markdown files, is not used at all.
     pub fn load(&mut self, text: &str) -> Result<(), String> {
-        self.kept = Some(unpack(text)?);
-        Ok(())
+        match unpack(text) {
+            Ok(pack) => {
+                self.kept = Some(pack);
+                self.unreadable = None;
+                Ok(())
+            }
+            Err(why) => {
+                self.unreadable = Some(why.clone());
+                Err(why)
+            }
+        }
     }
 
-    /// What the settings say about the skills.
-    pub fn note(&self) -> String {
-        match (&self.kept, &self.download) {
+    /// Say where the copy is kept: a path, or `None` for nowhere, so it lasts the session.
+    pub fn keep_at(&mut self, place: Option<String>) {
+        self.place = match place {
+            Some(path) => Place::At(path),
+            None => Place::Nowhere,
+        };
+    }
+
+    /// The copy could not be kept, and why. It is still used for the session.
+    pub fn not_kept(&mut self, why: String) {
+        self.not_kept = Some(why);
+    }
+
+    /// What the settings show.
+    pub fn status(&self) -> Status {
+        let mut note = match (&self.kept, &self.unreadable) {
             (Some(pack), _) => {
                 let cut = if pack.truncated {
                     "; GitHub cut the list of its files short, so some may be missing"
                 } else {
                     ""
                 };
-                format!(
+                let mut note = format!(
                     "The RetroStack skills: {} from plugin commit {}{cut}.",
                     pack.index.len(),
                     short(&pack.commit)
-                )
+                );
+                match (&self.not_kept, &self.place) {
+                    (Some(why), _) => note.push_str(&format!(" They could not be kept: {why}.")),
+                    (None, Place::At(path)) => note.push_str(&format!(" Kept in {path}.")),
+                    (None, Place::Nowhere) => note.push_str(
+                        " They last this session: there is no settings file to keep them beside.",
+                    ),
+                    (None, Place::Unsaid) => {}
+                }
+                note
             }
-            (None, Download::Failed(why)) => {
-                format!("The RetroStack skills could not be fetched: {why}.")
+            (None, Some(why)) => {
+                format!("The saved skills could not be read ({why}); download them again.")
             }
-            (None, Download::Running(_)) => {
-                "Fetching the RetroStack skills from GitHub…".to_string()
+            (None, None) => {
+                "The RetroStack skills are not downloaded. The chat works without them.".to_string()
             }
-            (None, Download::Idle) => {
-                "The RetroStack skills are fetched when the chat is first opened.".to_string()
+        };
+        let activity = match (&self.download, &self.remote) {
+            (Download::Running(run), _) => match (&run.commit, run.total) {
+                (None, _) => "Checking GitHub…".to_string(),
+                (Some(sha), 0) => format!("Downloading {}…", short(sha)),
+                (Some(sha), total) => format!(
+                    "Downloading {}: {} of {total} files…",
+                    short(sha),
+                    run.files.len()
+                ),
+            },
+            (_, Remote::Checking) => "Checking GitHub…".to_string(),
+            (Download::Failed(why), _) => format!("Could not download: {why}."),
+            (_, Remote::Failed(why)) => format!("Could not check: {why}."),
+            (_, Remote::Known(sha)) if Some(sha.as_str()) == self.kept_commit() => {
+                "This is the latest.".to_string()
             }
+            (_, Remote::Known(sha)) if self.kept.is_some() => {
+                format!("Version {} is available.", short(sha))
+            }
+            (_, Remote::Known(sha)) => format!("Version {} is on GitHub.", short(sha)),
+            (_, Remote::Unknown) => String::new(),
+        };
+        if !activity.is_empty() {
+            note.push(' ');
+            note.push_str(&activity);
         }
+        let download = match &self.remote {
+            _ if self.busy() => None,
+            Remote::Known(sha) if Some(sha.as_str()) == self.kept_commit() => None,
+            Remote::Known(sha) => Some(format!("Download {}", short(sha))),
+            _ if self.kept.is_none() => Some("Download".to_string()),
+            _ => None,
+        };
+        Status {
+            note,
+            can_check: !self.busy(),
+            download,
+        }
+    }
+
+    /// The settings' line on its own.
+    pub fn note(&self) -> String {
+        self.status().note
     }
 
     /// What the model is told about the skills, after everything else: what they are, that their
@@ -399,7 +550,7 @@ impl Skills {
             return answer(call, NOT_NEEDED.to_string());
         }
         let Some(pack) = &self.kept else {
-            return failed(call, "the skills are not here: they could not be fetched");
+            return failed(call, "there are no skills here: none have been downloaded");
         };
         let Some(folder) = pack
             .index
@@ -731,6 +882,7 @@ mod tests {
     use super::*;
 
     const COMMIT: &str = "31886c3aace22793e8ec11d880f015fb171f5172";
+    const NEWER: &str = "9f2e4c1b0a8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f";
 
     const DEVELOP: &str = "---\nname: trs80-develop\ndescription: This skill should be used when \
         the user asks \"does this actually work\". Requires the TRS-80 emulator on the PATH; to \
@@ -800,10 +952,10 @@ mod tests {
         asked
     }
 
-    /// The whole fetch, from canned answers: the commit, its tree, every file.
+    /// A download from nothing, through the latest commit, of the canned tree.
     fn downloaded() -> Skills {
         let mut s = Skills::new();
-        let first = s.start();
+        let first = s.download();
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].0, Fetch::Head);
         assert!(first[0]
@@ -828,7 +980,7 @@ mod tests {
             ],
             "every Markdown file but the setup skill's and the one too large"
         );
-        assert!(s.settled() && !s.failed());
+        assert!(!s.busy());
         s
     }
 
@@ -845,6 +997,28 @@ mod tests {
     }
 
     #[test]
+    fn nothing_is_fetched_until_asked_and_the_chat_goes_without() {
+        let s = Skills::new();
+        assert_eq!(s.index(), None);
+        assert!(s.pending.is_empty());
+        assert_eq!(
+            s.status(),
+            Status {
+                note: "The RetroStack skills are not downloaded. The chat works without them."
+                    .into(),
+                can_check: true,
+                download: Some("Download".into()),
+            }
+        );
+        let o = s.read(&reading("trs80-develop", None));
+        assert!(
+            o.error && o.text.contains("none have been downloaded"),
+            "{}",
+            o.text
+        );
+    }
+
+    #[test]
     fn the_index_names_each_skill_without_the_terminal_sentence() {
         let s = downloaded();
         let index = s.index().unwrap();
@@ -858,8 +1032,13 @@ mod tests {
         assert!(!index.contains("- trs80-setup"));
         assert!(!index.contains("- shared"));
         assert_eq!(
-            s.note(),
-            "The RetroStack skills: 2 from plugin commit 31886c3."
+            s.status(),
+            Status {
+                note: "The RetroStack skills: 2 from plugin commit 31886c3. This is the latest."
+                    .into(),
+                can_check: true,
+                download: None,
+            }
         );
     }
 
@@ -914,6 +1093,74 @@ mod tests {
     }
 
     #[test]
+    fn check_says_whether_the_kept_copy_is_the_latest() {
+        // Nothing kept: what is on GitHub is offered.
+        let mut s = Skills::new();
+        let out = s.check();
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].0, Fetch::Head);
+        assert!(!s.status().can_check && s.status().download.is_none());
+        assert!(s.status().note.ends_with("Checking GitHub…"));
+        assert!(s.done(Fetch::Head, head_answer(COMMIT)).is_empty());
+        let status = s.status();
+        assert!(
+            status.note.ends_with("Version 31886c3 is on GitHub."),
+            "{}",
+            status.note
+        );
+        assert_eq!(status.download.as_deref(), Some("Download 31886c3"));
+        assert_eq!(s.index(), None, "a check downloads nothing");
+
+        // The same commit kept: the latest, and nothing offered.
+        let mut s = downloaded();
+        s.check();
+        s.done(Fetch::Head, head_answer(COMMIT));
+        assert!(s.status().note.ends_with("This is the latest."));
+        assert_eq!(s.status().download, None);
+        assert!(
+            s.download().is_empty(),
+            "the kept commit is not downloaded again"
+        );
+
+        // Another commit: offered, and the kept one still used.
+        s.check();
+        s.done(Fetch::Head, head_answer(NEWER));
+        let status = s.status();
+        assert!(
+            status.note.ends_with("Version 9f2e4c1 is available."),
+            "{}",
+            status.note
+        );
+        assert_eq!(status.download.as_deref(), Some("Download 9f2e4c1"));
+        assert!(s.index().unwrap().contains("31886c3"));
+    }
+
+    #[test]
+    fn a_download_after_a_check_takes_exactly_the_commit_offered() {
+        let mut s = downloaded();
+        assert!(s.take_unsaved().is_some());
+        s.check();
+        s.done(Fetch::Head, head_answer(NEWER));
+        let out = s.download();
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].0, Fetch::Tree, "no second ask for the latest commit");
+        assert!(out[0].1.url.contains(&format!("/git/trees/{NEWER}?")));
+        let files = s.done(Fetch::Tree, Ok((200, tree_of(&FILES, false))));
+        assert!(
+            s.status()
+                .note
+                .contains("Downloading 9f2e4c1: 0 of 4 files…"),
+            "{}",
+            s.note()
+        );
+        // The old copy is used until the new one is whole.
+        assert!(s.index().unwrap().contains("31886c3"));
+        serve_files(&mut s, files, NEWER);
+        assert!(s.index().unwrap().contains("9f2e4c1"));
+        assert!(s.take_unsaved().unwrap().contains(NEWER));
+    }
+
+    #[test]
     fn at_most_a_few_files_are_out_at_once() {
         let many: Vec<(String, u64)> = (0..20)
             .map(|i| {
@@ -926,7 +1173,7 @@ mod tests {
             .collect();
         let listed: Vec<(&str, u64)> = many.iter().map(|(p, n)| (p.as_str(), *n)).collect();
         let mut s = Skills::new();
-        s.start();
+        s.download();
         s.done(Fetch::Head, head_answer(COMMIT));
         let first = s.done(Fetch::Tree, Ok((200, tree_of(&listed, false))));
         assert_eq!(first.len(), AT_ONCE);
@@ -935,10 +1182,12 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_file_fails_the_fetch_and_the_next_start_tries_again() {
-        let mut s = Skills::new();
-        s.start();
-        s.done(Fetch::Head, head_answer(COMMIT));
+    fn a_failed_file_keeps_the_copy_and_the_offer() {
+        let mut s = downloaded();
+        s.take_unsaved();
+        s.check();
+        s.done(Fetch::Head, head_answer(NEWER));
+        s.download();
         let files = s.done(Fetch::Tree, Ok((200, tree_of(&FILES, false))));
         let (fetch, _) = files[0].clone();
         assert!(s.done(fetch, Err("timed out".into())).is_empty());
@@ -946,16 +1195,20 @@ mod tests {
         for (fetch, _) in files.into_iter().skip(1) {
             assert!(s.done(fetch, Ok((200, b"# x\n".to_vec()))).is_empty());
         }
-        assert!(s.settled() && s.failed());
+        let status = s.status();
         assert!(
-            s.note().contains("could not be fetched: plugin/skills/"),
+            status.note.contains("Could not download: plugin/skills/"),
             "{}",
-            s.note()
+            status.note
         );
-        assert!(s.note().contains("timed out"));
-        assert_eq!(s.index(), None);
+        assert!(status.note.contains("timed out"));
+        assert_eq!(
+            status.download.as_deref(),
+            Some("Download 9f2e4c1"),
+            "still offered"
+        );
+        assert!(s.index().unwrap().contains("31886c3"), "the old copy stays");
         assert_eq!(s.take_unsaved(), None);
-        assert_eq!(s.start().len(), 1, "a failure is tried again");
     }
 
     #[test]
@@ -972,7 +1225,7 @@ mod tests {
         let weighed: Vec<(&str, u64)> = heavy.iter().map(|(p, n)| (p.as_str(), *n)).collect();
         for tree in [tree_of(&listed, false), tree_of(&weighed, false)] {
             let mut s = Skills::new();
-            s.start();
+            s.download();
             s.done(Fetch::Head, head_answer(COMMIT));
             assert!(s.done(Fetch::Tree, Ok((200, tree))).is_empty());
             assert!(
@@ -982,6 +1235,18 @@ mod tests {
             );
             assert!(s.pending.is_empty());
         }
+    }
+
+    #[test]
+    fn nothing_starts_while_a_check_or_a_download_is_under_way() {
+        let mut s = Skills::new();
+        s.check();
+        assert!(s.check().is_empty() && s.download().is_empty());
+        s.done(Fetch::Head, head_answer(COMMIT));
+        s.download();
+        assert!(s.check().is_empty() && s.download().is_empty());
+        let status = s.status();
+        assert!(!status.can_check && status.download.is_none());
     }
 
     #[test]
@@ -1055,11 +1320,38 @@ mod tests {
             let err = t.load(&text).unwrap_err();
             assert!(err.contains(why), "{why}: {err}");
             assert_eq!(t.index(), None);
+            let status = t.status();
+            assert!(
+                status
+                    .note
+                    .starts_with("The saved skills could not be read"),
+                "{}",
+                status.note
+            );
+            assert_eq!(status.download.as_deref(), Some("Download"));
         }
     }
 
     #[test]
-    fn githubs_limits_and_silence_are_noted_and_the_next_start_tries_again() {
+    fn where_the_copy_is_kept_is_said() {
+        let mut s = downloaded();
+        s.keep_at(Some("/home/me/trs80-skills.json".into()));
+        assert!(
+            s.note().contains("Kept in /home/me/trs80-skills.json."),
+            "{}",
+            s.note()
+        );
+        s.not_kept("the disk is full".into());
+        assert!(s
+            .note()
+            .contains("They could not be kept: the disk is full."));
+        let mut s = downloaded();
+        s.keep_at(None);
+        assert!(s.note().contains("They last this session"), "{}", s.note());
+    }
+
+    #[test]
+    fn githubs_limits_and_silence_are_noted() {
         for (answer, said) in [
             (
                 Ok((403, br#"{"message":"API rate limit exceeded"}"#.to_vec())),
@@ -1073,16 +1365,20 @@ mod tests {
             (Ok((200, b"<html>".to_vec())), "not a commit"),
         ] {
             let mut s = Skills::new();
-            s.start();
+            s.check();
+            s.done(Fetch::Head, answer.clone());
+            assert!(s.note().contains("Could not check: "), "{}", s.note());
+            assert!(s.note().contains(said), "{}", s.note());
+            assert!(s.status().can_check, "it can be tried again");
+            let mut s = Skills::new();
+            s.download();
             s.done(Fetch::Head, answer);
-            assert!(s.settled() && s.failed());
+            assert!(s.note().contains("Could not download: "), "{}", s.note());
             assert!(s.note().contains(said), "{}", s.note());
             assert_eq!(s.index(), None);
-            assert_eq!(s.start().len(), 1, "a failure is tried again");
         }
-        // Done stays done, and an answer nobody is waiting for is ignored.
+        // An answer nobody is waiting for is ignored.
         let mut s = downloaded();
-        assert!(s.start().is_empty());
         assert!(s
             .done(Fetch::Tree, Ok((200, tree_of(&FILES, false))))
             .is_empty());
@@ -1091,7 +1387,7 @@ mod tests {
     #[test]
     fn a_tree_github_cut_short_is_said() {
         let mut s = Skills::new();
-        s.start();
+        s.download();
         s.done(Fetch::Head, head_answer(COMMIT));
         let files = s.done(Fetch::Tree, Ok((200, tree_of(&FILES, true))));
         serve_files(&mut s, files, COMMIT);
@@ -1126,8 +1422,8 @@ mod tests {
         );
     }
 
-    /// The real repository, keyless. Ignored by default: it needs the network and GitHub's
-    /// patience.
+    /// The real repository, keyless: a check, then a download. Ignored by default: it needs the
+    /// network and GitHub's patience.
     #[test]
     #[ignore]
     fn the_real_skills_come_from_github() {
@@ -1152,8 +1448,11 @@ mod tests {
                 queue.extend(s.done(fetch, answer));
             }
         };
-        let start = s.start();
-        run(&mut s, start);
+        let check = s.check();
+        run(&mut s, check);
+        assert!(s.status().download.is_some(), "{}", s.note());
+        let download = s.download();
+        run(&mut s, download);
         let index = s.index().unwrap_or_else(|| panic!("{}", s.note()));
         for skill in ["trs80-develop", "trs80-emulator", "z80-assembly"] {
             assert!(index.contains(&format!("- {skill}: ")), "{index}");

@@ -228,12 +228,10 @@ impl ChatTab {
         }
     }
 
-    /// Start the conversation: fetch the skills, and find out whether there is a key. With no key,
-    /// or nothing to choose a model from, the settings open by themselves.
+    /// Start the conversation, and find out whether there is a key. With no key, or nothing to
+    /// choose a model from, the settings open by themselves.
     fn begin(&mut self, tools: trs80_chat::Factory) {
-        let mut chat = Chat::new(self.setup.clone(), tools);
-        chat.open();
-        self.chat = Some(chat);
+        self.chat = Some(Chat::new(self.setup.clone(), tools));
         let provider = self.setup.provider;
         if provider.keyed() {
             self.look_up(provider);
@@ -1210,7 +1208,7 @@ mod tests {
         for words in [
             "none kept; Save keeps it in the test keychain",
             "the tools read from the machine go to Anthropic.",
-            "The RetroStack skills could not be fetched: GitHub could not be reached: offline.",
+            "The RetroStack skills are not downloaded. The chat works without them.",
         ] {
             assert!(said.contains(words), "{words:?} is not in:\n{said}");
         }
@@ -1393,13 +1391,10 @@ mod tests {
         let saved = ready(&keys);
         net.answer(MESSAGES, 200, &says("Too late."));
         let mut harness = harness(app(&keys, &net, saved));
-        until(&mut harness, |app| {
-            let chat = app.chat.chat.as_ref();
-            chat.is_some_and(|c| c.skills_note().contains("could not be fetched"))
-        });
+        until(&mut harness, |app| app.chat.chat.is_some());
         type_prompt(&mut harness, "what is on the screen?");
         harness.key_press(egui::Key::Enter);
-        // Out, rather than only asked: the first question can wait a moment for the skills.
+        // Out, rather than only asked: it is carried on a thread of its own.
         until(&mut harness, |_| !net.carried(MESSAGES).is_empty());
         assert!(harness.state().chat.chat.as_ref().is_some_and(Chat::busy));
         harness.get_by_label("Stop").click();

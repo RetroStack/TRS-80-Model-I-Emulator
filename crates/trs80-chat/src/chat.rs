@@ -12,18 +12,15 @@
 
 use crate::history::{Call, Conversation, Outcome, Stop, Turn, CUT_OFF};
 use crate::providers::{Provider, MAX_TOKENS};
-use crate::skills::{Fetch, Skills};
+use crate::skills::{Fetch, Skills, Status};
 use crate::tools::{self, failed, Kind, Seen};
 use crate::transcript::{self, said, summary, Row};
 use crate::wire::{failure, Failure, Request};
 use crate::worker::{Factory, Worker};
 use std::collections::{HashMap, VecDeque};
-use std::time::{Duration, Instant};
 
 /// How many rounds of calls one question may take before the chat stops and says so.
 pub const ROUNDS: u32 = 24;
-/// How long the first question waits for the skills before it goes without them.
-pub const SKILLS_WAIT: Duration = Duration::from_secs(10);
 
 /// Which provider, which model, and where Ollama is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,10 +99,6 @@ pub struct Chat {
     round: Option<Round>,
     rounds: u32,
     busy: bool,
-    /// When a question is held for the skills: until when.
-    holding: Option<Instant>,
-    /// Whether a question has been held for them yet. Only the first one ever is.
-    held: bool,
     skills: Skills,
     seen: Seen,
     /// The source as it was before the model's first change since the person last typed.
@@ -133,8 +126,6 @@ impl Chat {
             round: None,
             rounds: 0,
             busy: false,
-            holding: None,
-            held: false,
             skills: Skills::new(),
             seen: Seen::default(),
             undo: None,
@@ -143,7 +134,8 @@ impl Chat {
             listing: Listing::Idle,
             list_generation: 0,
             survey: settings::Survey::default(),
-            version: 0,
+            // Never 0, which a front end can keep for no chat at all.
+            version: 1,
             worker: Worker::spawn(factory),
         }
     }
@@ -186,16 +178,51 @@ impl Chat {
         self.skills.note()
     }
 
-    /// Use the skills kept from an earlier run. Refused, with why, when the copy is not whole.
+    /// What the settings show of the skills: the line, and which buttons there are.
+    pub fn skills_status(&self) -> Status {
+        self.skills.status()
+    }
+
+    /// Ask GitHub whether there are newer skills than the ones kept. Nothing is downloaded.
+    pub fn skills_check(&mut self) {
+        for (fetch, request) in self.skills.check() {
+            self.fetch_for_skills(fetch, request);
+        }
+        self.touch();
+    }
+
+    /// Download the skills Check found, or the latest, to be used and kept in place of the ones
+    /// kept. Only ever done when the person says so.
+    pub fn skills_download(&mut self) {
+        for (fetch, request) in self.skills.download() {
+            self.fetch_for_skills(fetch, request);
+        }
+        self.touch();
+    }
+
+    /// Use the skills kept from an earlier run. Refused, with why, when the copy is not whole;
+    /// the settings then say so.
     pub fn load_skills(&mut self, text: &str) -> Result<(), String> {
         let loaded = self.skills.load(text);
         self.touch();
         loaded
     }
 
-    /// Skills just fetched, as the text to keep, once.
+    /// Skills a download has just brought, as the text to keep, once.
     pub fn take_skills(&mut self) -> Option<String> {
         self.skills.take_unsaved()
+    }
+
+    /// Say where the skills are kept, for the settings: a path, or `None` for nowhere.
+    pub fn skills_keep_at(&mut self, place: Option<String>) {
+        self.skills.keep_at(place);
+        self.touch();
+    }
+
+    /// The skills could not be kept, and why. They are still used for the session.
+    pub fn skills_not_kept(&mut self, why: String) {
+        self.skills.not_kept(why);
+        self.touch();
     }
 
     fn touch(&mut self) {
@@ -206,15 +233,6 @@ impl Chat {
         let t = self.next_ticket;
         self.next_ticket += 1;
         t
-    }
-
-    /// Fetch the skills, if they are not here and not on their way. Done when the chat is first
-    /// opened, and at a question after they failed.
-    pub fn open(&mut self) {
-        for (fetch, request) in self.skills.start() {
-            self.fetch_for_skills(fetch, request);
-        }
-        self.touch();
     }
 
     /// Hand the front end a fetch for the skills, which goes without a key.
@@ -239,41 +257,21 @@ impl Chat {
         self.rows.push(Row::You(prompt.to_string()));
         self.busy = true;
         self.rounds = 0;
-        // Fetched when the chat was opened, or now; and tried again after a failure, though only
-        // the first question ever waits for them.
-        self.open();
-        if self.skills.settled() || self.held {
-            self.send();
-        } else {
-            self.held = true;
-            self.holding = Some(Instant::now() + SKILLS_WAIT);
-        }
+        self.send();
         self.touch();
         true
     }
 
     /// The next thing the front end has to do, if there is one.
     ///
-    /// Also where machine calls that have finished are taken in, and where a question held for
-    /// the skills goes on without them once it has waited long enough; so a front end calls this
-    /// often while [`Chat::busy`].
+    /// Also where machine calls that have finished are taken in, so a front end calls this often
+    /// while [`Chat::busy`].
     pub fn next_job(&mut self) -> Option<Job> {
         for (generation, ticket, outcome) in self.worker.answered() {
             if let Some(Waiting::Call { index, .. }) = self.waiting.remove(&ticket) {
                 if generation == self.generation {
                     self.answer(index, outcome);
                 }
-            }
-        }
-        if let Some(until) = self.holding {
-            if self.skills.settled() || Instant::now() >= until {
-                self.holding = None;
-                if !self.skills.settled() {
-                    self.rows.push(Row::Note(
-                        "going on without the skills, which are slow to come".into(),
-                    ));
-                }
-                self.send();
             }
         }
         self.jobs.pop_front()
@@ -342,7 +340,6 @@ impl Chat {
     fn end(&mut self) {
         self.busy = false;
         self.round = None;
-        self.holding = None;
         self.touch();
     }
 

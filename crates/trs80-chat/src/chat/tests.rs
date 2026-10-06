@@ -211,9 +211,19 @@ fn skills_ready(chat: &mut Chat) {
         {"path": "plugin/skills/z80-assembly/references/codes.md", "type": "blob", "size": 50}
     ]});
     chat.done(ticket, Ok((200, tree.to_string().into_bytes())));
-    let (ticket, _, _) = fetch(job(chat));
+    // Every file, the one the skill names too.
     let skill = "---\nname: z80-assembly\ndescription: Writing Z80 assembly.\n---\n# Z80\n";
-    chat.done(ticket, Ok((200, skill.as_bytes().to_vec())));
+    while let Some(Job::Fetch {
+        ticket, request, ..
+    }) = chat.next_job()
+    {
+        let text = if request.url.ends_with("/SKILL.md") {
+            skill.as_bytes().to_vec()
+        } else {
+            b"LD A,n is 3E n".to_vec()
+        };
+        chat.done(ticket, Ok((200, text)));
+    }
     assert!(
         chat.skills_note().contains("1 from plugin commit 0123456"),
         "{}",
@@ -221,8 +231,8 @@ fn skills_ready(chat: &mut Chat) {
     );
 }
 
-/// A round with a call for the machine, one for the editor and one for a skill file still to be
-/// fetched: all three are answered before the next request goes, in the order they were made.
+/// A round with a call for the machine, one for the editor and one for a skill file, read from
+/// the copy: all three are answered before the next request goes, in the order they were made.
 #[test]
 fn a_round_of_machine_editor_and_skill_calls_goes_back_whole() {
     let session = machine(Speed::Unthrottled);
@@ -251,10 +261,9 @@ fn a_round_of_machine_editor_and_skill_calls_goes_back_whole() {
     ];
     chat.done(ticket, Ok((200, calling(Provider::Anthropic, &calls))));
 
-    // The editor's job and the skill's fetch, in some order, and then the next request once the
-    // machine call is in too.
+    // The editor's job, and then the next request once the machine call is in too. The skill
+    // file is read with no fetch.
     let mut answered_editor = false;
-    let mut fetched_skill = false;
     let next = loop {
         match job(&mut chat) {
             Job::Editor { ticket } => {
@@ -265,19 +274,11 @@ fn a_round_of_machine_editor_and_skill_calls_goes_back_whole() {
                 );
                 answered_editor = true;
             }
-            Job::Fetch {
-                ticket, request, ..
-            } if request.url.contains("raw.githubusercontent.com") => {
-                assert!(request
-                    .url
-                    .ends_with("/plugin/skills/z80-assembly/references/codes.md"));
-                chat.done(ticket, Ok((200, b"LD A,n is 3E n".to_vec())));
-                fetched_skill = true;
-            }
             Job::Fetch { request, .. } => break request,
         }
     };
-    assert!(answered_editor && fetched_skill);
+    assert!(answered_editor);
+    assert!(!next.url.contains("github"), "{}", next.url);
     let seen = results(Provider::Anthropic, &next);
     assert_eq!(seen.len(), 3);
     assert!(seen[0].contains("PC="), "{}", seen[0]);

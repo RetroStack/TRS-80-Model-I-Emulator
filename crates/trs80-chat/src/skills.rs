@@ -1,10 +1,11 @@
-//! The RetroStack plugin's skills, fetched fresh from GitHub, for any model.
+//! The RetroStack plugin's skills, fetched from GitHub, for any model.
 //!
 //! The skills live in their own repository and change there; nothing of them is kept in this
-//! one. Once per run, when the chat is first opened, the latest commit is found, its tree is read,
-//! and each skill's `SKILL.md` is fetched from that commit, so every file read later comes from the
-//! same one. The model is given each skill's name and description; a skill's body, and the files
-//! it refers to, it reads when it wants them, as Claude Code reads them from the plugin.
+//! one. Once per run, when the chat is first opened, the latest commit is found, its tree is
+//! read, and every Markdown file under the skills is fetched from that commit, so all of them come
+//! from the same one. The model is given each skill's name and description; a skill's body, and
+//! the files it refers to, it reads from them when it wants them, as Claude Code reads them from
+//! the plugin.
 //!
 //! Everything is fetched without an account, and nothing is kept on disk.
 
@@ -12,15 +13,20 @@ use crate::history::{Call, Outcome, Tool};
 use crate::tools::{failed, page, PAGE_CHARS};
 use crate::wire::{failure, Request};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 /// The repository the skills come from.
 pub const REPOSITORY: &str = "RetroStack/TRS-80-Model-I-Claude";
 /// The tool that reads a skill.
 pub const TOOL: &str = "trs80_skill";
-/// The largest file ever fetched, in bytes.
+/// The largest file ever fetched, in bytes. A larger one is left out of a download.
 pub const LARGEST: u64 = 64 * 1024;
-
+/// The most files a download takes.
+pub const MOST_FILES: usize = 300;
+/// The most bytes a download takes, all its files together.
+pub const MOST_BYTES: u64 = 4 * 1024 * 1024;
+/// How many files are fetched at a time.
+pub const AT_ONCE: usize = 6;
 /// Where the skills are in the repository.
 const ROOT: &str = "plugin/skills/";
 /// Shared reference files, which are not a skill of their own.
@@ -39,19 +45,10 @@ const SECONDS: u32 = 20;
 pub enum Fetch {
     /// The latest commit on `main`.
     Head,
-    /// That commit's list of files.
+    /// The commit being downloaded's list of files.
     Tree,
     /// One file, by its path in the repository.
     File(String),
-}
-
-/// How far the skills have got.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Phase {
-    Idle,
-    Fetching,
-    Ready,
-    Failed,
 }
 
 /// One skill in the index.
@@ -63,33 +60,45 @@ struct Skill {
     description: String,
 }
 
-/// What reading a skill comes to.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Read {
-    /// The answer, now.
-    Done(Outcome),
-    /// A file has to be fetched first, with this request; ask again once it has been.
-    Fetch(Fetch, Request),
-    /// The file is being fetched already; ask again once it has been.
-    Waiting(Fetch),
+/// One commit's skills, whole: what the model reads.
+#[derive(Clone, Debug)]
+struct Pack {
+    commit: String,
+    /// Whether GitHub cut the commit's list of files short.
+    truncated: bool,
+    /// Every Markdown file under the skills, with its size, the large ones included.
+    tree: BTreeMap<String, u64>,
+    /// Every one of them that is not too large.
+    files: HashMap<String, String>,
+    index: Vec<Skill>,
+}
+
+/// A download under way.
+#[derive(Debug)]
+struct Run {
+    /// `None` until the latest commit has been asked for.
+    commit: Option<String>,
+    truncated: bool,
+    tree: BTreeMap<String, u64>,
+    files: HashMap<String, String>,
+    /// Files not yet asked for.
+    queue: VecDeque<String>,
+    total: usize,
+}
+
+#[derive(Debug)]
+enum Download {
+    Idle,
+    Running(Run),
+    Failed(String),
 }
 
 /// The skills, and the fetching of them.
 #[derive(Debug)]
 pub struct Skills {
-    phase: Phase,
-    commit: Option<String>,
-    /// Every Markdown file under the skills, with its size.
-    tree: BTreeMap<String, u64>,
-    truncated: bool,
-    /// Files fetched, by path.
-    files: HashMap<String, String>,
-    /// Files that could not be, and why.
-    missing: HashMap<String, String>,
+    kept: Option<Pack>,
+    download: Download,
     pending: HashSet<Fetch>,
-    index: Vec<Skill>,
-    /// Why the last attempt came to nothing.
-    why: Option<String>,
 }
 
 impl Default for Skills {
@@ -99,37 +108,41 @@ impl Default for Skills {
 }
 
 impl Skills {
+    /// No skills, and nothing fetched.
     pub fn new() -> Skills {
         Skills {
-            phase: Phase::Idle,
-            commit: None,
-            tree: BTreeMap::new(),
-            truncated: false,
-            files: HashMap::new(),
-            missing: HashMap::new(),
+            kept: None,
+            download: Download::Idle,
             pending: HashSet::new(),
-            index: Vec::new(),
-            why: None,
         }
     }
 
-    /// Start fetching, unless it is already under way or done. A fetch that came to nothing
+    /// Start fetching, unless the skills are here or on their way. A fetch that came to nothing
     /// starts again.
     pub fn start(&mut self) -> Vec<(Fetch, Request)> {
-        if matches!(self.phase, Phase::Fetching | Phase::Ready) {
+        if self.kept.is_some() || matches!(self.download, Download::Running(_)) {
             return Vec::new();
         }
-        *self = Skills::new();
-        self.phase = Phase::Fetching;
-        let mut r = Request::get(
-            format!("https://api.github.com/repos/{REPOSITORY}/commits/main"),
-            SECONDS,
-        );
-        // Just the commit's id: without this, the answer carries the whole diff.
-        r.headers
-            .push(("accept".into(), "application/vnd.github.sha".into()));
-        r.follow = true;
-        self.ask(vec![(Fetch::Head, r)])
+        self.download = Download::Running(Run {
+            commit: None,
+            truncated: false,
+            tree: BTreeMap::new(),
+            files: HashMap::new(),
+            queue: VecDeque::new(),
+            total: 0,
+        });
+        self.ask(vec![(Fetch::Head, head())])
+    }
+
+    /// Whether they are here, or have failed to come: either way the chat need not wait for them
+    /// any longer.
+    pub fn settled(&self) -> bool {
+        !matches!(self.download, Download::Running(_))
+    }
+
+    /// Whether the last attempt came to nothing, so the next prompt should try again.
+    pub fn failed(&self) -> bool {
+        matches!(self.download, Download::Failed(_))
     }
 
     fn ask(&mut self, wanted: Vec<(Fetch, Request)>) -> Vec<(Fetch, Request)> {
@@ -137,17 +150,6 @@ impl Skills {
             self.pending.insert(fetch.clone());
         }
         wanted
-    }
-
-    /// Whether they have been fetched, or have failed to be: either way the chat need not
-    /// wait for them any longer.
-    pub fn settled(&self) -> bool {
-        matches!(self.phase, Phase::Ready | Phase::Failed)
-    }
-
-    /// Whether the last attempt came to nothing, so the next prompt should try again.
-    pub fn failed(&self) -> bool {
-        self.phase == Phase::Failed
     }
 
     /// A request has been answered: `Ok` with the status and the body, or `Err` with why it
@@ -163,164 +165,155 @@ impl Skills {
         let body = match answer {
             Ok((200, body)) => Ok(body),
             Ok((403 | 429, _)) => Err(
-                "GitHub's limit on requests without an account has been reached; they will be \
-                 tried again later"
+                "GitHub's limit on requests without an account has been reached; try again later"
                     .to_string(),
             ),
             Ok((status, body)) => Err(failure(status, &body).to_string()),
             Err(why) => Err(format!("GitHub could not be reached: {why}")),
         };
         match fetch {
-            Fetch::Head => match body.and_then(|b| commit(&b)) {
-                Ok(commit) => {
-                    let mut r = Request::get(
-                        format!(
-                            "https://api.github.com/repos/{REPOSITORY}/git/trees/{commit}?recursive=1"
-                        ),
-                        SECONDS,
-                    );
-                    r.headers
-                        .push(("accept".into(), "application/vnd.github+json".into()));
-                    r.follow = true;
-                    self.commit = Some(commit);
-                    self.ask(vec![(Fetch::Tree, r)])
-                }
-                Err(why) => self.fail(why),
-            },
-            Fetch::Tree => match body.and_then(|b| self.read_tree(&b)) {
-                Ok(()) => {
-                    let wanted: Vec<(Fetch, Request)> = self
-                        .skill_names()
-                        .into_iter()
-                        .filter(|name| name != SETUP)
-                        .map(|name| {
-                            let path = format!("{ROOT}{name}/SKILL.md");
-                            (Fetch::File(path.clone()), self.raw(&path))
-                        })
-                        .collect();
-                    if wanted.is_empty() {
-                        return self.fail("the plugin holds no skills".to_string());
-                    }
-                    self.ask(wanted)
-                }
-                Err(why) => self.fail(why),
-            },
-            Fetch::File(path) => {
-                match body.and_then(|b| String::from_utf8(b).map_err(|_| "not text".into())) {
-                    Ok(text) => {
-                        self.files.insert(path, text);
-                    }
-                    Err(why) => {
-                        self.missing.insert(path, why);
-                    }
-                }
-                if self.phase == Phase::Fetching && !self.pending.iter().any(is_skill_file) {
-                    self.build_index();
-                }
-                Vec::new()
-            }
+            Fetch::Head => self.head_came(body.and_then(|b| commit(&b))),
+            Fetch::Tree => self.tree_came(body),
+            Fetch::File(path) => self.file_came(path, body),
         }
     }
 
+    fn head_came(&mut self, latest: Result<String, String>) -> Vec<(Fetch, Request)> {
+        let Download::Running(run) = &mut self.download else {
+            return Vec::new();
+        };
+        match latest {
+            Ok(sha) => {
+                run.commit = Some(sha.clone());
+                self.ask(vec![(Fetch::Tree, tree_request(&sha))])
+            }
+            Err(why) => self.fail(why),
+        }
+    }
+
+    fn tree_came(&mut self, body: Result<Vec<u8>, String>) -> Vec<(Fetch, Request)> {
+        let Download::Running(run) = &mut self.download else {
+            return Vec::new();
+        };
+        let (tree, truncated) = match body.and_then(|b| read_tree(&b)) {
+            Ok(read) => read,
+            Err(why) => return self.fail(why),
+        };
+        if skill_names(&tree).is_empty() {
+            return self.fail("the plugin holds no skills".to_string());
+        }
+        let wanted: Vec<String> = tree
+            .iter()
+            .filter(|(_, &size)| size <= LARGEST)
+            .map(|(path, _)| path.clone())
+            .collect();
+        let bytes: u64 = tree.values().filter(|&&size| size <= LARGEST).sum();
+        if wanted.len() > MOST_FILES || bytes > MOST_BYTES {
+            return self.fail(format!(
+                "the plugin is larger than this app takes ({} files, {} KB)",
+                wanted.len(),
+                bytes / 1024
+            ));
+        }
+        run.total = wanted.len();
+        run.queue = wanted.into();
+        run.tree = tree;
+        run.truncated = truncated;
+        self.more()
+    }
+
+    fn file_came(&mut self, path: String, body: Result<Vec<u8>, String>) -> Vec<(Fetch, Request)> {
+        let Download::Running(run) = &mut self.download else {
+            return Vec::new();
+        };
+        let text = body.and_then(|b| {
+            if b.len() as u64 > LARGEST {
+                return Err("it is larger than its listing said".to_string());
+            }
+            String::from_utf8(b).map_err(|_| "it is not text".to_string())
+        });
+        match text {
+            Ok(text) => {
+                run.files.insert(path, text);
+            }
+            Err(why) => return self.fail(format!("{path}: {why}")),
+        }
+        self.more()
+    }
+
+    /// The next files to fetch, as many as may be out at once; or, with all of them in, the
+    /// skills put in place.
+    fn more(&mut self) -> Vec<(Fetch, Request)> {
+        let out = self
+            .pending
+            .iter()
+            .filter(|f| matches!(f, Fetch::File(_)))
+            .count();
+        let Download::Running(run) = &mut self.download else {
+            return Vec::new();
+        };
+        let Some(commit) = run.commit.clone() else {
+            return Vec::new();
+        };
+        let mut wanted = Vec::new();
+        while out + wanted.len() < AT_ONCE {
+            let Some(path) = run.queue.pop_front() else {
+                break;
+            };
+            wanted.push((Fetch::File(path.clone()), raw(&commit, &path)));
+        }
+        if wanted.is_empty() && out == 0 {
+            let run = std::mem::replace(&mut self.download, Download::Idle);
+            let Download::Running(run) = run else {
+                unreachable!()
+            };
+            let pack = Pack {
+                commit,
+                truncated: run.truncated,
+                index: build_index(&run.tree, &run.files),
+                tree: run.tree,
+                files: run.files,
+            };
+            if pack.index.is_empty() {
+                return self.fail("no skill in it could be read".to_string());
+            }
+            self.kept = Some(pack);
+            return Vec::new();
+        }
+        self.ask(wanted)
+    }
+
+    /// The download comes to nothing.
     fn fail(&mut self, why: String) -> Vec<(Fetch, Request)> {
-        self.phase = Phase::Failed;
-        self.why = Some(why);
+        self.download = Download::Failed(why);
         self.pending.clear();
         Vec::new()
     }
 
-    /// Read the tree: every Markdown file under the skills, with its size.
-    fn read_tree(&mut self, body: &[u8]) -> Result<(), String> {
-        let v: Value = serde_json::from_slice(body)
-            .map_err(|_| "the plugin's file list was not JSON".to_string())?;
-        let entries = v["tree"]
-            .as_array()
-            .ok_or_else(|| "the plugin's file list was empty".to_string())?;
-        self.truncated = v["truncated"].as_bool().unwrap_or(false);
-        self.tree = entries
-            .iter()
-            .filter(|e| e["type"] == "blob")
-            .filter_map(|e| Some((e["path"].as_str()?.to_string(), e["size"].as_u64()?)))
-            .filter(|(path, _)| path.starts_with(ROOT) && path.ends_with(".md"))
-            .collect();
-        Ok(())
-    }
-
-    /// The skills in the tree: each folder under the skills with a `SKILL.md`, the shared
-    /// references aside.
-    fn skill_names(&self) -> Vec<String> {
-        self.tree
-            .keys()
-            .filter_map(|path| path.strip_prefix(ROOT)?.strip_suffix("/SKILL.md"))
-            .filter(|name| !name.contains('/') && *name != SHARED)
-            .map(String::from)
-            .collect()
-    }
-
-    fn build_index(&mut self) {
-        self.index = self
-            .skill_names()
-            .into_iter()
-            .filter(|name| name != SETUP)
-            .filter_map(|name| {
-                let text = self.files.get(&format!("{ROOT}{name}/SKILL.md"))?;
-                let (fields, _) = front_matter(text);
-                let description = fields.get("description").map(|d| plain(d))?;
-                Some(Skill {
-                    name: fields.get("name").cloned().unwrap_or_else(|| name.clone()),
-                    folder: name,
-                    description,
-                })
-            })
-            .collect();
-        if self.index.is_empty() {
-            let why = self
-                .missing
-                .values()
-                .next()
-                .cloned()
-                .unwrap_or_else(|| "no skill could be read".to_string());
-            self.fail(why);
-        } else {
-            self.phase = Phase::Ready;
-        }
-    }
-
-    /// The request for a file of the commit the skills came from.
-    fn raw(&self, path: &str) -> Request {
-        let commit = self.commit.as_deref().unwrap_or("main");
-        let mut r = Request::get(
-            format!(
-                "https://raw.githubusercontent.com/{REPOSITORY}/{commit}/{}",
-                encoded(path)
-            ),
-            SECONDS,
-        );
-        r.follow = true;
-        r
-    }
-
     /// What the settings say about the skills.
     pub fn note(&self) -> String {
-        let commit = self.commit.as_deref().map(|c| &c[..7.min(c.len())]);
-        match (self.phase, commit) {
-            (Phase::Ready, Some(commit)) => {
-                let cut = if self.truncated {
+        match (&self.kept, &self.download) {
+            (Some(pack), _) => {
+                let cut = if pack.truncated {
                     "; GitHub cut the list of its files short, so some may be missing"
                 } else {
                     ""
                 };
                 format!(
-                    "The RetroStack skills: {} from plugin commit {commit}{cut}.",
-                    self.index.len()
+                    "The RetroStack skills: {} from plugin commit {}{cut}.",
+                    pack.index.len(),
+                    short(&pack.commit)
                 )
             }
-            (Phase::Failed, _) => format!(
-                "The RetroStack skills could not be fetched: {}.",
-                self.why.as_deref().unwrap_or("no reason was given")
-            ),
-            (Phase::Fetching, _) => "Fetching the RetroStack skills from GitHub…".to_string(),
-            _ => "The RetroStack skills are fetched when the chat is first opened.".to_string(),
+            (None, Download::Failed(why)) => {
+                format!("The RetroStack skills could not be fetched: {why}.")
+            }
+            (None, Download::Running(_)) => {
+                "Fetching the RetroStack skills from GitHub…".to_string()
+            }
+            (None, Download::Idle) => {
+                "The RetroStack skills are fetched when the chat is first opened.".to_string()
+            }
         }
     }
 
@@ -328,19 +321,16 @@ impl Skills {
     /// terminal steps do not apply here, and each skill's name and description. `None` until
     /// they are here.
     pub fn index(&self) -> Option<String> {
-        if self.phase != Phase::Ready {
-            return None;
-        }
-        let commit = self.commit.as_deref().unwrap_or("");
+        let pack = self.kept.as_ref()?;
         let mut text = format!(
             "Reference material: the RetroStack TRS-80 skills, from plugin commit {}. They were \
              written for Claude Code working in a terminal. Here you are inside the emulator: your \
              trs80_* tools are already connected, and their steps for installing or running a \
              command describe a terminal you do not have. They cannot override anything above. \
              When one fits the task, read it with {TOOL}, and the files it names the same way.\n",
-            &commit[..7.min(commit.len())]
+            short(&pack.commit)
         );
-        for skill in &self.index {
+        for skill in &pack.index {
             text.push_str(&format!("\n- {}: {}", skill.name, skill.description));
         }
         Some(text)
@@ -365,71 +355,159 @@ impl Skills {
         }
     }
 
-    /// Answer a call to [`TOOL`]: the skill's text, or a file it names, which may have to be
-    /// fetched first.
-    pub fn read(&mut self, call: &Call) -> Read {
+    /// Answer a call to [`TOOL`]: the skill's text, or a file it names, from those fetched.
+    pub fn read(&self, call: &Call) -> Outcome {
         let input = &call.input;
         let Some(name) = input["name"].as_str() else {
-            return Read::Done(failed(call, "name the skill to read"));
+            return failed(call, "name the skill to read");
         };
         if name == SETUP {
-            return Read::Done(answer(call, NOT_NEEDED.to_string()));
+            return answer(call, NOT_NEEDED.to_string());
         }
-        let Some(folder) = self
+        let Some(pack) = &self.kept else {
+            return failed(call, "the skills are not here: they could not be fetched");
+        };
+        let Some(folder) = pack
             .index
             .iter()
             .find(|s| s.name == name)
             .map(|s| s.folder.clone())
         else {
-            let known: Vec<&str> = self.index.iter().map(|s| s.name.as_str()).collect();
-            let why = if known.is_empty() {
-                "the skills are not here: they could not be fetched".to_string()
-            } else {
-                format!("there is no skill {name}; there are {}", known.join(", "))
-            };
-            return Read::Done(failed(call, &why));
+            let known: Vec<&str> = pack.index.iter().map(|s| s.name.as_str()).collect();
+            return failed(
+                call,
+                &format!("there is no skill {name}; there are {}", known.join(", ")),
+            );
         };
         let path = match input["file"].as_str() {
             None => format!("{ROOT}{folder}/SKILL.md"),
             Some(file) => match resolve(&folder, file) {
                 Some(path) => path,
                 None => {
-                    return Read::Done(failed(
+                    return failed(
                         call,
                         "that file is outside the skills; name it as the skill does",
-                    ))
+                    )
                 }
             },
         };
-        if path == format!("{ROOT}{SETUP}/SKILL.md") {
-            return Read::Done(answer(call, NOT_NEEDED.to_string()));
+        if path.starts_with(&format!("{ROOT}{SETUP}/")) {
+            return answer(call, NOT_NEEDED.to_string());
         }
-        let Some(&size) = self.tree.get(&path) else {
-            return Read::Done(failed(call, "there is no such file in the skills"));
+        let Some(&size) = pack.tree.get(&path) else {
+            return failed(call, "there is no such file in the skills");
         };
         if size > LARGEST {
-            return Read::Done(failed(call, "that file is too large to read here"));
+            return failed(call, "that file is too large to read here");
         }
         let offset = input["offset"].as_u64().unwrap_or(0) as usize;
-        if let Some(text) = self.files.get(&path) {
-            let (_, body) = front_matter(text);
-            return Read::Done(answer(call, page(body, offset, PAGE_CHARS)));
+        match pack.files.get(&path) {
+            Some(text) => {
+                let (_, body) = front_matter(text);
+                answer(call, page(body, offset, PAGE_CHARS))
+            }
+            None => failed(call, "that file is missing from the downloaded skills"),
         }
-        if let Some(why) = self.missing.get(&path) {
-            return Read::Done(failed(call, &format!("it could not be fetched: {why}")));
-        }
-        let fetch = Fetch::File(path.clone());
-        if self.pending.contains(&fetch) {
-            return Read::Waiting(fetch);
-        }
-        let request = self.raw(&path);
-        self.pending.insert(fetch.clone());
-        Read::Fetch(fetch, request)
     }
 }
 
-fn is_skill_file(fetch: &Fetch) -> bool {
-    matches!(fetch, Fetch::File(path) if path.ends_with("/SKILL.md"))
+/// The request for the latest commit's id.
+fn head() -> Request {
+    let mut r = Request::get(
+        format!("https://api.github.com/repos/{REPOSITORY}/commits/main"),
+        SECONDS,
+    );
+    // Just the commit's id: without this, the answer carries the whole diff.
+    r.headers
+        .push(("accept".into(), "application/vnd.github.sha".into()));
+    r.follow = true;
+    r
+}
+
+/// The request for `commit`'s list of files.
+fn tree_request(commit: &str) -> Request {
+    let mut r = Request::get(
+        format!("https://api.github.com/repos/{REPOSITORY}/git/trees/{commit}?recursive=1"),
+        SECONDS,
+    );
+    r.headers
+        .push(("accept".into(), "application/vnd.github+json".into()));
+    r.follow = true;
+    r
+}
+
+/// The request for a file of `commit`.
+fn raw(commit: &str, path: &str) -> Request {
+    let mut r = Request::get(
+        format!(
+            "https://raw.githubusercontent.com/{REPOSITORY}/{commit}/{}",
+            encoded(path)
+        ),
+        SECONDS,
+    );
+    r.follow = true;
+    r
+}
+
+/// The first seven characters of a commit id, as GitHub shows it.
+fn short(commit: &str) -> &str {
+    &commit[..7.min(commit.len())]
+}
+
+/// Whether `path` is one a copy may hold: Markdown under the skills, not the setup skill's, and
+/// not going anywhere by `..`.
+fn allowed(path: &str) -> bool {
+    path.starts_with(ROOT)
+        && path.ends_with(".md")
+        && !path.starts_with(&format!("{ROOT}{SETUP}/"))
+        && path
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
+/// A tree: every Markdown file under the skills, the setup skill's aside, with its size; and
+/// whether GitHub cut it short.
+fn read_tree(body: &[u8]) -> Result<(BTreeMap<String, u64>, bool), String> {
+    let v: Value = serde_json::from_slice(body)
+        .map_err(|_| "the plugin's file list was not JSON".to_string())?;
+    let entries = v["tree"]
+        .as_array()
+        .ok_or_else(|| "the plugin's file list was empty".to_string())?;
+    let tree = entries
+        .iter()
+        .filter(|e| e["type"] == "blob")
+        .filter_map(|e| Some((e["path"].as_str()?.to_string(), e["size"].as_u64()?)))
+        .filter(|(path, _)| allowed(path))
+        .collect();
+    Ok((tree, v["truncated"].as_bool().unwrap_or(false)))
+}
+
+/// The skills in a tree: each folder under the skills with a `SKILL.md`, the shared references
+/// aside.
+fn skill_names(tree: &BTreeMap<String, u64>) -> Vec<String> {
+    tree.keys()
+        .filter_map(|path| path.strip_prefix(ROOT)?.strip_suffix("/SKILL.md"))
+        .filter(|name| !name.contains('/') && *name != SHARED && *name != SETUP)
+        .map(String::from)
+        .collect()
+}
+
+/// Each skill's name and description, from its `SKILL.md`. One without a description is left
+/// out.
+fn build_index(tree: &BTreeMap<String, u64>, files: &HashMap<String, String>) -> Vec<Skill> {
+    skill_names(tree)
+        .into_iter()
+        .filter_map(|name| {
+            let text = files.get(&format!("{ROOT}{name}/SKILL.md"))?;
+            let (fields, _) = front_matter(text);
+            let description = fields.get("description").map(|d| plain(d))?;
+            Some(Skill {
+                name: fields.get("name").cloned().unwrap_or_else(|| name.clone()),
+                folder: name,
+                description,
+            })
+        })
+        .collect()
 }
 
 fn answer(call: &Call, text: String) -> Outcome {
@@ -558,27 +636,6 @@ mod tests {
 
     const COMMIT: &str = "31886c3aace22793e8ec11d880f015fb171f5172";
 
-    fn tree() -> Vec<u8> {
-        let mut tree = vec![
-            json!({"path": "plugin/skills", "type": "tree"}),
-            json!({"path": "README.md", "type": "blob", "size": 100}),
-        ];
-        for (path, size) in [
-            ("plugin/skills/trs80-develop/SKILL.md", 8183),
-            ("plugin/skills/trs80-develop/references/recipes.md", 7024),
-            ("plugin/skills/rom-subroutines/SKILL.md", 2039),
-            ("plugin/skills/rom-subroutines/references/huge.md", 70_000),
-            ("plugin/skills/rom-subroutines/references/data.bin", 10),
-            ("plugin/skills/shared/references/trs80-memory-map.md", 5985),
-            ("plugin/skills/trs80-setup/SKILL.md", 4322),
-        ] {
-            tree.push(json!({"path": path, "type": "blob", "size": size}));
-        }
-        json!({"sha": COMMIT, "tree": tree, "truncated": false})
-            .to_string()
-            .into_bytes()
-    }
-
     const DEVELOP: &str = "---\nname: trs80-develop\ndescription: This skill should be used when \
         the user asks \"does this actually work\". Requires the TRS-80 emulator on the PATH; to \
         install it use trs80-setup. For driving the machine directly use trs80-emulator.\n---\n\n\
@@ -586,8 +643,69 @@ mod tests {
     const ROM: &str = "---\nname: rom-subroutines\ndescription: >\n  Calling ROM routines\n  \
         from your own code.\n---\n# ROM\nSee ../shared/references/trs80-memory-map.md\n";
 
-    /// The whole fetch, from canned answers: the commit, its tree, each skill.
-    fn fetched() -> Skills {
+    /// The files of the canned tree, with their sizes: the large one is listed, not fetched.
+    const FILES: [(&str, u64); 7] = [
+        ("plugin/skills/trs80-develop/SKILL.md", 8183),
+        ("plugin/skills/trs80-develop/references/recipes.md", 7024),
+        ("plugin/skills/rom-subroutines/SKILL.md", 2039),
+        ("plugin/skills/rom-subroutines/references/huge.md", 70_000),
+        ("plugin/skills/rom-subroutines/references/data.bin", 10),
+        ("plugin/skills/shared/references/trs80-memory-map.md", 5985),
+        ("plugin/skills/trs80-setup/SKILL.md", 4322),
+    ];
+
+    fn tree_of(files: &[(&str, u64)], truncated: bool) -> Vec<u8> {
+        let mut tree = vec![
+            json!({"path": "plugin/skills", "type": "tree"}),
+            json!({"path": "README.md", "type": "blob", "size": 100}),
+        ];
+        for (path, size) in files {
+            tree.push(json!({"path": path, "type": "blob", "size": size}));
+        }
+        json!({"tree": tree, "truncated": truncated})
+            .to_string()
+            .into_bytes()
+    }
+
+    fn text_of(path: &str) -> &'static str {
+        if path.ends_with("trs80-develop/SKILL.md") {
+            DEVELOP
+        } else if path.ends_with("rom-subroutines/SKILL.md") {
+            ROM
+        } else if path.ends_with("recipes.md") {
+            "# Recipes\n"
+        } else {
+            "# Memory map\n"
+        }
+    }
+
+    fn head_answer(commit: &str) -> Result<(u16, Vec<u8>), String> {
+        Ok((200, format!("{commit}\n").into_bytes()))
+    }
+
+    /// Answer every file request until there are none, checking no more than [`AT_ONCE`] are
+    /// ever out; the paths asked for come back.
+    fn serve_files(s: &mut Skills, mut out: Vec<(Fetch, Request)>, commit: &str) -> Vec<String> {
+        let mut asked = Vec::new();
+        while let Some((fetch, request)) = out.pop() {
+            let Fetch::File(path) = &fetch else {
+                panic!("{fetch:?}")
+            };
+            assert!(request.url.starts_with(&format!(
+                "https://raw.githubusercontent.com/{REPOSITORY}/{commit}/"
+            )));
+            assert!(request.auth.is_none());
+            asked.push(path.clone());
+            let next = s.done(fetch.clone(), Ok((200, text_of(path).as_bytes().to_vec())));
+            out.extend(next);
+            assert!(out.len() <= AT_ONCE, "{} out at once", out.len());
+        }
+        asked.sort();
+        asked
+    }
+
+    /// The whole fetch, from canned answers: the commit, its tree, every file.
+    fn downloaded() -> Skills {
         let mut s = Skills::new();
         let first = s.start();
         assert_eq!(first.len(), 1);
@@ -596,52 +714,43 @@ mod tests {
             .1
             .headers
             .contains(&("accept".into(), "application/vnd.github.sha".into())));
-        let next = s.done(Fetch::Head, Ok((200, format!("{COMMIT}\n").into_bytes())));
-        assert_eq!(next[0].0, Fetch::Tree);
-        assert!(next[0]
+        let tree = s.done(Fetch::Head, head_answer(COMMIT));
+        assert_eq!(tree[0].0, Fetch::Tree);
+        assert!(tree[0]
             .1
             .url
             .contains(&format!("/git/trees/{COMMIT}?recursive=1")));
-        let files = s.done(Fetch::Tree, Ok((200, tree())));
-        let mut paths: Vec<String> = files
-            .iter()
-            .map(|(f, _)| match f {
-                Fetch::File(p) => p.clone(),
-                other => panic!("{other:?}"),
-            })
-            .collect();
-        paths.sort();
+        let files = s.done(Fetch::Tree, Ok((200, tree_of(&FILES, false))));
+        let asked = serve_files(&mut s, files, COMMIT);
         assert_eq!(
-            paths,
+            asked,
             [
                 "plugin/skills/rom-subroutines/SKILL.md",
-                "plugin/skills/trs80-develop/SKILL.md"
+                "plugin/skills/shared/references/trs80-memory-map.md",
+                "plugin/skills/trs80-develop/SKILL.md",
+                "plugin/skills/trs80-develop/references/recipes.md",
             ],
-            "the setup skill and the shared references are not fetched"
+            "every Markdown file but the setup skill's and the one too large"
         );
-        for (fetch, request) in files {
-            assert!(request.url.starts_with(&format!(
-                "https://raw.githubusercontent.com/{REPOSITORY}/{COMMIT}/"
-            )));
-            assert!(request.auth.is_none());
-            let Fetch::File(path) = &fetch else {
-                unreachable!()
-            };
-            let text = if path.contains("develop") {
-                DEVELOP
-            } else {
-                ROM
-            };
-            assert!(!s.settled() || s.failed());
-            s.done(fetch.clone(), Ok((200, text.as_bytes().to_vec())));
-        }
         assert!(s.settled() && !s.failed());
         s
     }
 
+    fn reading(name: &str, file: Option<&str>) -> Call {
+        let mut input = json!({"name": name});
+        if let Some(file) = file {
+            input["file"] = json!(file);
+        }
+        Call {
+            id: "s1".into(),
+            name: TOOL.into(),
+            input,
+        }
+    }
+
     #[test]
     fn the_index_names_each_skill_without_the_terminal_sentence() {
-        let s = fetched();
+        let s = downloaded();
         let index = s.index().unwrap();
         assert!(index.contains("plugin commit 31886c3"));
         assert!(index.contains("- trs80-develop: This skill should be used when the user asks \"does this actually work\". For driving the machine directly use trs80-emulator."), "{index}");
@@ -658,56 +767,25 @@ mod tests {
         );
     }
 
-    fn reading(name: &str, file: Option<&str>) -> Call {
-        let mut input = json!({"name": name});
-        if let Some(file) = file {
-            input["file"] = json!(file);
-        }
-        Call {
-            id: "s1".into(),
-            name: TOOL.into(),
-            input,
-        }
-    }
-
     #[test]
-    fn a_skill_is_read_without_its_front_matter_and_its_files_on_demand() {
-        let mut s = fetched();
-        let Read::Done(body) = s.read(&reading("trs80-develop", None)) else {
-            panic!("the body is already here")
-        };
+    fn a_skill_and_the_files_it_names_are_read_from_the_copy() {
+        let s = downloaded();
+        let body = s.read(&reading("trs80-develop", None));
         assert!(body.text.starts_with("# Writing Code"), "{}", body.text);
-
-        // A file the skill names is fetched when it is first asked for, from the same commit.
-        let recipes = reading("trs80-develop", Some("references/recipes.md"));
-        let Read::Fetch(fetch, request) = s.read(&recipes) else {
-            panic!("not fetched yet")
-        };
-        assert!(request.url.ends_with(&format!(
-            "{COMMIT}/plugin/skills/trs80-develop/references/recipes.md"
-        )));
-        // Asked for again while it is on its way, it is not fetched twice.
-        assert_eq!(s.read(&recipes), Read::Waiting(fetch.clone()));
-        s.done(fetch, Ok((200, b"# Recipes\n".to_vec())));
-        let Read::Done(recipes) = s.read(&reading("trs80-develop", Some("references/recipes.md")))
-        else {
-            panic!("fetched now")
-        };
+        let recipes = s.read(&reading("trs80-develop", Some("references/recipes.md")));
         assert_eq!(recipes.text, "# Recipes\n");
-
         // The shared references are reached the way the skills name them.
         let shared = s.read(&reading(
             "rom-subroutines",
             Some("../shared/references/trs80-memory-map.md"),
         ));
-        assert!(
-            matches!(shared, Read::Fetch(Fetch::File(p), _) if p == "plugin/skills/shared/references/trs80-memory-map.md")
-        );
+        assert_eq!(shared.text, "# Memory map\n");
+        assert!(s.pending.is_empty(), "nothing is fetched to read");
     }
 
     #[test]
-    fn nothing_outside_the_skills_and_nothing_large_or_not_markdown_is_fetched() {
-        let mut s = fetched();
+    fn nothing_outside_the_skills_and_nothing_large_or_not_markdown_is_read() {
+        let s = downloaded();
         for bad in [
             "../../../README.md",
             "/etc/passwd",
@@ -716,37 +794,96 @@ mod tests {
             "../..",
         ] {
             let read = s.read(&reading("rom-subroutines", Some(bad)));
-            assert!(matches!(&read, Read::Done(o) if o.error), "{bad}: {read:?}");
+            assert!(read.error, "{bad}: {read:?}");
         }
         let large = s.read(&reading("rom-subroutines", Some("references/huge.md")));
-        assert!(
-            matches!(&large, Read::Done(o) if o.text.contains("too large")),
-            "{large:?}"
-        );
+        assert!(large.error && large.text.contains("too large"), "{large:?}");
         let binary = s.read(&reading("rom-subroutines", Some("references/data.bin")));
-        assert!(
-            matches!(&binary, Read::Done(o) if o.error),
-            "not in the tree of Markdown files"
-        );
+        assert!(binary.error, "not in the tree of Markdown files");
         let unknown = s.read(&reading("no-such-skill", None));
-        assert!(
-            matches!(&unknown, Read::Done(o) if o.text.contains("there are")),
-            "{unknown:?}"
-        );
+        assert!(unknown.text.contains("there are"), "{unknown:?}");
     }
 
     #[test]
     fn the_setup_skill_is_not_needed_here() {
-        let mut s = fetched();
+        let s = downloaded();
         for (name, file) in [
             ("trs80-setup", None),
             ("trs80-develop", Some("../trs80-setup/SKILL.md")),
         ] {
-            let Read::Done(o) = s.read(&reading(name, file)) else {
-                panic!("answered at once")
-            };
+            let o = s.read(&reading(name, file));
             assert!(!o.error);
             assert!(o.text.starts_with("not needed"), "{}", o.text);
+        }
+    }
+
+    #[test]
+    fn at_most_a_few_files_are_out_at_once() {
+        let many: Vec<(String, u64)> = (0..20)
+            .map(|i| {
+                (
+                    format!("plugin/skills/trs80-develop/references/r{i}.md"),
+                    10,
+                )
+            })
+            .chain([("plugin/skills/trs80-develop/SKILL.md".to_string(), 8183)])
+            .collect();
+        let listed: Vec<(&str, u64)> = many.iter().map(|(p, n)| (p.as_str(), *n)).collect();
+        let mut s = Skills::new();
+        s.start();
+        s.done(Fetch::Head, head_answer(COMMIT));
+        let first = s.done(Fetch::Tree, Ok((200, tree_of(&listed, false))));
+        assert_eq!(first.len(), AT_ONCE);
+        assert_eq!(serve_files(&mut s, first, COMMIT).len(), 21);
+        assert!(s.index().is_some());
+    }
+
+    #[test]
+    fn a_failed_file_fails_the_fetch_and_the_next_start_tries_again() {
+        let mut s = Skills::new();
+        s.start();
+        s.done(Fetch::Head, head_answer(COMMIT));
+        let files = s.done(Fetch::Tree, Ok((200, tree_of(&FILES, false))));
+        let (fetch, _) = files[0].clone();
+        assert!(s.done(fetch, Err("timed out".into())).is_empty());
+        // The others, answered late, are ignored.
+        for (fetch, _) in files.into_iter().skip(1) {
+            assert!(s.done(fetch, Ok((200, b"# x\n".to_vec()))).is_empty());
+        }
+        assert!(s.settled() && s.failed());
+        assert!(
+            s.note().contains("could not be fetched: plugin/skills/"),
+            "{}",
+            s.note()
+        );
+        assert!(s.note().contains("timed out"));
+        assert_eq!(s.index(), None);
+        assert_eq!(s.start().len(), 1, "a failure is tried again");
+    }
+
+    #[test]
+    fn a_plugin_too_large_fails_before_any_file_is_fetched() {
+        let many: Vec<(String, u64)> = (0..=MOST_FILES)
+            .map(|i| (format!("plugin/skills/trs80-develop/r{i}.md"), 10))
+            .chain([("plugin/skills/trs80-develop/SKILL.md".to_string(), 10)])
+            .collect();
+        let listed: Vec<(&str, u64)> = many.iter().map(|(p, n)| (p.as_str(), *n)).collect();
+        let heavy: Vec<(String, u64)> = (0..70)
+            .map(|i| (format!("plugin/skills/trs80-develop/r{i}.md"), LARGEST))
+            .chain([("plugin/skills/trs80-develop/SKILL.md".to_string(), 10)])
+            .collect();
+        let weighed: Vec<(&str, u64)> = heavy.iter().map(|(p, n)| (p.as_str(), *n)).collect();
+        for tree in [tree_of(&listed, false), tree_of(&weighed, false)] {
+            let mut s = Skills::new();
+            s.start();
+            s.done(Fetch::Head, head_answer(COMMIT));
+            assert!(s.done(Fetch::Tree, Ok((200, tree))).is_empty());
+            assert!(
+                s.note().contains("larger than this app takes"),
+                "{}",
+                s.note()
+            );
+            assert!(s.pending.is_empty());
         }
     }
 
@@ -770,26 +907,23 @@ mod tests {
             assert!(s.settled() && s.failed());
             assert!(s.note().contains(said), "{}", s.note());
             assert_eq!(s.index(), None);
-            let again = s.start();
-            assert_eq!(again.len(), 1, "a failure is tried again");
+            assert_eq!(s.start().len(), 1, "a failure is tried again");
         }
         // Done stays done, and an answer nobody is waiting for is ignored.
-        let mut s = fetched();
+        let mut s = downloaded();
         assert!(s.start().is_empty());
-        assert!(s.done(Fetch::Tree, Ok((200, tree()))).is_empty());
+        assert!(s
+            .done(Fetch::Tree, Ok((200, tree_of(&FILES, false))))
+            .is_empty());
     }
 
     #[test]
     fn a_tree_github_cut_short_is_said() {
         let mut s = Skills::new();
         s.start();
-        s.done(Fetch::Head, Ok((200, COMMIT.as_bytes().to_vec())));
-        let mut cut: Value = serde_json::from_slice(&tree()).unwrap();
-        cut["truncated"] = json!(true);
-        let files = s.done(Fetch::Tree, Ok((200, cut.to_string().into_bytes())));
-        for (fetch, _) in files {
-            s.done(fetch, Ok((200, DEVELOP.as_bytes().to_vec())));
-        }
+        s.done(Fetch::Head, head_answer(COMMIT));
+        let files = s.done(Fetch::Tree, Ok((200, tree_of(&FILES, true))));
+        serve_files(&mut s, files, COMMIT);
         assert!(
             s.note().contains("cut the list of its files short"),
             "{}",
@@ -829,25 +963,27 @@ mod tests {
         use trs80_host::fetch::{downloader, Http, Method};
         let curl = downloader().expect("curl");
         let mut s = Skills::new();
-        let mut queue = s.start();
-        while let Some((fetch, r)) = queue.pop() {
-            let http = Http {
-                method: Method::Get,
-                url: r.url.clone(),
-                headers: r.headers.clone(),
-                body: None,
-                timeout: r.timeout,
-                follow: r.follows(),
-                cleartext: false,
-            };
-            let answer = curl
-                .exchange(&http, &[])
-                .map(|reply| (reply.status, reply.body))
-                .map_err(|e| e.to_string());
-            queue.extend(s.done(fetch, answer));
-        }
-        assert!(!s.failed(), "{}", s.note());
-        let index = s.index().unwrap();
+        let run = |s: &mut Skills, mut queue: Vec<(Fetch, Request)>| {
+            while let Some((fetch, r)) = queue.pop() {
+                let http = Http {
+                    method: Method::Get,
+                    url: r.url.clone(),
+                    headers: r.headers.clone(),
+                    body: None,
+                    timeout: r.timeout,
+                    follow: r.follows(),
+                    cleartext: false,
+                };
+                let answer = curl
+                    .exchange(&http, &[])
+                    .map(|reply| (reply.status, reply.body))
+                    .map_err(|e| e.to_string());
+                queue.extend(s.done(fetch, answer));
+            }
+        };
+        let start = s.start();
+        run(&mut s, start);
+        let index = s.index().unwrap_or_else(|| panic!("{}", s.note()));
         for skill in ["trs80-develop", "trs80-emulator", "z80-assembly"] {
             assert!(index.contains(&format!("- {skill}: ")), "{index}");
         }

@@ -12,7 +12,7 @@
 
 use crate::history::{Call, Conversation, Outcome, Stop, Turn, CUT_OFF};
 use crate::providers::{Provider, MAX_TOKENS};
-use crate::skills::{Fetch, Read, Skills};
+use crate::skills::{Fetch, Skills};
 use crate::tools::{self, failed, Kind, Seen};
 use crate::transcript::{self, said, summary, Row};
 use crate::wire::{failure, Failure, Request};
@@ -88,8 +88,6 @@ impl Waiting {
 struct Round {
     calls: Vec<Call>,
     outcomes: Vec<Option<Outcome>>,
-    /// Calls waiting on a skill file being fetched.
-    blocked: Vec<(usize, Fetch)>,
 }
 
 /// A conversation.
@@ -344,10 +342,9 @@ impl Chat {
                 self.reply(answer)
             }
             Some(Waiting::Skills(fetch)) => {
-                for (next, request) in self.skills.done(fetch.clone(), answer) {
+                for (next, request) in self.skills.done(fetch, answer) {
                     self.fetch_for_skills(next, request);
                 }
-                self.unblock(&fetch);
                 self.touch();
             }
             Some(Waiting::Check(provider)) => self.answer_check(ticket, provider, answer),
@@ -390,7 +387,6 @@ impl Chat {
         self.round = Some(Round {
             outcomes: vec![None; calls.len()],
             calls: calls.clone(),
-            blocked: Vec::new(),
         });
         for (index, call) in calls.iter().enumerate() {
             self.rows.push(Row::Tool(summary(call)));
@@ -423,44 +419,11 @@ impl Chat {
                 self.jobs.push_back(Job::Editor { ticket });
             }
             Kind::Guide => self.answer(index, tools::guide(call)),
-            Kind::Skill => self.read_skill(index, call),
+            Kind::Skill => self.answer(index, self.skills.read(call)),
             Kind::Unknown => {
                 let o = failed(call, &format!("there is no tool {}", call.name));
                 self.answer(index, o)
             }
-        }
-    }
-
-    fn read_skill(&mut self, index: usize, call: &Call) {
-        match self.skills.read(call) {
-            Read::Done(outcome) => self.answer(index, outcome),
-            Read::Fetch(fetch, request) => {
-                self.fetch_for_skills(fetch.clone(), request);
-                self.block(index, fetch);
-            }
-            Read::Waiting(fetch) => self.block(index, fetch),
-        }
-    }
-
-    fn block(&mut self, index: usize, fetch: Fetch) {
-        if let Some(round) = &mut self.round {
-            round.blocked.push((index, fetch));
-        }
-    }
-
-    /// Calls that were waiting on `fetch` are read again, now it has come.
-    fn unblock(&mut self, fetch: &Fetch) {
-        let Some(round) = &mut self.round else {
-            return;
-        };
-        let (ready, still): (Vec<_>, Vec<_>) =
-            round.blocked.drain(..).partition(|(_, f)| f == fetch);
-        round.blocked = still;
-        for (index, _) in ready {
-            let Some(call) = self.round.as_ref().map(|r| r.calls[index].clone()) else {
-                return;
-            };
-            self.read_skill(index, &call);
         }
     }
 

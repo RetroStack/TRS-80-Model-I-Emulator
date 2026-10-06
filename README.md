@@ -204,14 +204,16 @@ The model's files are confined:
 only when you say so:
 - In the chat's settings, **Check for updates** asks GitHub for the latest commit of the plugin's
   `main`, and nothing more. **Download** fetches every skill and reference of that commit, and keeps
-  them in `trs80-skills.json` beside `trs80.toml`. Nothing goes to GitHub until you press one.
+  them in your own folder: `~/Library/Application Support/trs80/skills.json` on macOS,
+  `%APPDATA%\trs80\skills.json` on Windows, `~/.local/share/trs80/skills.json` on Linux. Never in
+  the folder you started in, so a folder of games cannot bring skills of its own. Nothing goes to GitHub until you press one.
 - Until you download them, the chat works without them. Once downloaded, they are used at every
   start; a newer version is offered, with its commit, only when you check.
 - The model is given each skill's name and description, and reads a skill's text, or one of its
   references, from the kept copy only when it needs it. That is how Claude Code loads them, and
   every provider gets them the same way.
-- With no settings file (`--no-config`), the skills last the session, and nothing is kept or read
-  from the working folder.
+- With no settings file (`--no-config`), the skills last the session, and nothing is kept or
+  read.
 - Nothing of the plugin ships with the emulator.
 
 Disks:

@@ -57,7 +57,7 @@ under the MIT licence, copyright (c) 2026 RetroStack (Marcel Erz). **It is not r
 this project either.**
 - Nothing of the plugin is in this repository or in any binary built from it.
 - Its skills are downloaded from GitHub, all from one commit, only when the person presses
-  Download in the chat's settings, and kept beside their settings file for later runs.
+  Download in the chat's settings, and kept in their own user folder for later runs.
 - They go to the language model the person chose, as part of the conversation.
 
 ## Test images

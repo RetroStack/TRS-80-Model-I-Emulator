@@ -178,20 +178,23 @@ pub(crate) struct ChatTab {
     /// The transcript as drawn, with what the fonts lack swapped out, and the chat's version it
     /// was made from.
     shown: Option<(u64, Vec<Row>)>,
-    /// Where the downloaded skills are kept: beside the settings file, or with none, nowhere.
+    /// Where the downloaded skills are kept: in this user's own folder, or with no settings file,
+    /// nowhere.
     skills_file: Option<PathBuf>,
 }
 
-/// The file the downloaded skills are kept in, beside the settings file.
-pub(crate) const SKILLS_FILE: &str = "trs80-skills.json";
+/// The file the downloaded skills are kept in, in this user's own folder.
+pub(crate) const SKILLS_FILE: &str = "skills.json";
 
-/// Where the skills are kept for the settings file at `settings`.
+/// Where the skills are kept, with a settings file at `settings`.
 ///
-/// Only ever beside a settings file this app writes. With none (`--no-config`), nothing is kept
-/// and nothing is loaded: a `trs80-skills.json` that came with a folder of games must not become
-/// the model's instructions.
+/// In this user's own folder ([`trs80_host::files::user_dir`]), never beside the settings file:
+/// that is wherever the window was started, and a skills file that came with a folder of games
+/// must not become the model's instructions. The skills are the plugin's, not the folder's, so
+/// one copy serves every folder. With no settings file (`--no-config`), nothing is kept or
+/// loaded.
 pub(crate) fn skills_file(settings: Option<&Path>) -> Option<PathBuf> {
-    settings.map(|path| path.with_file_name(SKILLS_FILE))
+    settings.and_then(|_| trs80_host::files::user_dir().map(|dir| dir.join(SKILLS_FILE)))
 }
 
 impl ChatTab {
@@ -529,8 +532,8 @@ impl ChatTab {
         changed
     }
 
-    /// Write skills just downloaded beside the settings file. With nowhere to keep them, they
-    /// last the session, and the settings say so.
+    /// Write skills just downloaded where they are kept. With nowhere to keep them, they last the
+    /// session, and the settings say so.
     fn keep_skills(&mut self) {
         let Some(chat) = self.chat.as_mut() else {
             return;
@@ -538,7 +541,12 @@ impl ChatTab {
         let (Some(text), Some(path)) = (chat.take_skills(), &self.skills_file) else {
             return;
         };
-        if let Err(e) = trs80_host::files::replace(path, text.as_bytes()) {
+        let kept = match path.parent() {
+            Some(folder) => std::fs::create_dir_all(folder),
+            None => Ok(()),
+        }
+        .and_then(|()| trs80_host::files::replace(path, text.as_bytes()));
+        if let Err(e) = kept {
             chat.skills_not_kept(e.to_string());
         }
     }
@@ -1325,13 +1333,22 @@ mod tests {
         dir
     }
 
-    /// Check finds a version, Download fetches it and keeps it beside the settings file, and the
-    /// next start uses it without going to GitHub.
+    /// Check finds a version, Download fetches it and keeps it, and the next start uses it without
+    /// going to GitHub. It is kept in the user's own folder, never beside the settings file.
     #[test]
     fn skills_are_checked_downloaded_kept_and_used_again() {
         let dir = scratch("skills");
-        let file = skills_file(Some(&dir.join("trs80.toml"))).unwrap();
-        assert_eq!(file, dir.join(SKILLS_FILE));
+        let beside = skills_file(Some(&dir.join("trs80.toml")));
+        assert_eq!(
+            beside,
+            trs80_host::files::user_dir().map(|d| d.join(SKILLS_FILE))
+        );
+        assert!(
+            !beside.is_some_and(|f| f.starts_with(&dir)),
+            "not where the window started"
+        );
+        assert_eq!(skills_file(None), None);
+        let file = dir.join("kept").join(SKILLS_FILE);
         let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
         github(&net);
         let mut first = harness(app_keeping(
@@ -1383,10 +1400,12 @@ mod tests {
     #[test]
     fn skills_with_nowhere_to_go_last_the_session() {
         let dir = scratch("nowhere");
+        // A file where the folder should be.
+        std::fs::write(dir.join("blocked"), b"a file").unwrap();
         for (file, said) in [
             (None, "They last this session"),
             (
-                Some(dir.join("missing").join(SKILLS_FILE)),
+                Some(dir.join("blocked").join(SKILLS_FILE)),
                 "They could not be kept: ",
             ),
         ] {
@@ -1403,7 +1422,7 @@ mod tests {
         }
         assert_eq!(
             std::fs::read_dir(&dir).unwrap().count(),
-            0,
+            1,
             "nothing was written"
         );
         std::fs::remove_dir_all(&dir).unwrap();

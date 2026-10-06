@@ -24,7 +24,6 @@
 # loaded. Absolute paths on whoever's machine wrote it, so it is theirs and not the
 # repository's — the same reasoning as the two directories above.
 /trs80.toml
-/trs80-skills.json
 
 # Screenshots and tape recordings written next to the binary by `--png` and `--record`,
 # whose defaults are bare relative filenames.

@@ -56,8 +56,8 @@ The assembler's Chat tab fetches the skills of
 under the MIT licence, copyright (c) 2026 RetroStack (Marcel Erz). **It is not redistributed by
 this project either.**
 - Nothing of the plugin is in this repository or in any binary built from it.
-- When the tab is first opened, its skills are fetched from GitHub, all from one commit, and kept in
-  memory for that run.
+- Its skills are downloaded from GitHub, all from one commit, only when the person presses
+  Download in the chat's settings, and kept beside their settings file for later runs.
 - They go to the language model the person chose, as part of the conversation.
 
 ## Test images

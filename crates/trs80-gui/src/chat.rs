@@ -15,6 +15,7 @@
 
 use crate::{App, WARN};
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex, OnceLock, PoisonError};
 use trs80_chat::providers::{Provider, OLLAMA_ADDRESS};
 use trs80_chat::wire::{Method, Request};
@@ -177,6 +178,20 @@ pub(crate) struct ChatTab {
     /// The transcript as drawn, with what the fonts lack swapped out, and the chat's version it
     /// was made from.
     shown: Option<(u64, Vec<Row>)>,
+    /// Where the downloaded skills are kept: beside the settings file, or with none, nowhere.
+    skills_file: Option<PathBuf>,
+}
+
+/// The file the downloaded skills are kept in, beside the settings file.
+pub(crate) const SKILLS_FILE: &str = "trs80-skills.json";
+
+/// Where the skills are kept for the settings file at `settings`.
+///
+/// Only ever beside a settings file this app writes. With none (`--no-config`), nothing is kept
+/// and nothing is loaded: a `trs80-skills.json` that came with a folder of games must not become
+/// the model's instructions.
+pub(crate) fn skills_file(settings: Option<&Path>) -> Option<PathBuf> {
+    settings.map(|path| path.with_file_name(SKILLS_FILE))
 }
 
 impl ChatTab {
@@ -186,6 +201,7 @@ impl ChatTab {
         transport: Transport,
         keys: Arc<dyn Keys>,
         inline: bool,
+        skills_file: Option<PathBuf>,
     ) -> ChatTab {
         let provider = saved.provider.as_deref().and_then(Provider::from_id);
         let (sent, news) = mpsc::channel();
@@ -209,13 +225,15 @@ impl ChatTab {
             news,
             repaint: None,
             shown: None,
+            skills_file,
         }
     }
 
-    /// The tab that talks to the world: curl, and the system's keychain.
-    pub(crate) fn system(saved: &trs80_host::settings::Chat) -> ChatTab {
+    /// The tab that talks to the world: curl, and the system's keychain. The skills are kept
+    /// beside the settings file at `settings`, if there is one.
+    pub(crate) fn system(saved: &trs80_host::settings::Chat, settings: Option<&Path>) -> ChatTab {
         let keys = Arc::new(SystemKeys::default());
-        ChatTab::new(saved, Arc::new(curl), keys, false)
+        ChatTab::new(saved, Arc::new(curl), keys, false, skills_file(settings))
     }
 
     /// What the settings file is given. Never a key.
@@ -228,10 +246,21 @@ impl ChatTab {
         }
     }
 
-    /// Start the conversation, and find out whether there is a key. With no key, or nothing to
-    /// choose a model from, the settings open by themselves.
+    /// Start the conversation with the skills kept from an earlier run, if there are any, and
+    /// find out whether there is a key. With no key, or nothing to choose a model from, the
+    /// settings open by themselves.
     fn begin(&mut self, tools: trs80_chat::Factory) {
-        self.chat = Some(Chat::new(self.setup.clone(), tools));
+        let mut chat = Chat::new(self.setup.clone(), tools);
+        chat.skills_keep_at(self.skills_file.as_ref().map(|p| p.display().to_string()));
+        if let Some(text) = self
+            .skills_file
+            .as_ref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+        {
+            // Refused, the settings say why.
+            let _ = chat.load_skills(&text);
+        }
+        self.chat = Some(chat);
         let provider = self.setup.provider;
         if provider.keyed() {
             self.look_up(provider);
@@ -494,9 +523,24 @@ impl ChatTab {
                 }
             }
         }
+        self.keep_skills();
         self.follow();
         self.fill_models();
         changed
+    }
+
+    /// Write skills just downloaded beside the settings file. With nowhere to keep them, they
+    /// last the session, and the settings say so.
+    fn keep_skills(&mut self) {
+        let Some(chat) = self.chat.as_mut() else {
+            return;
+        };
+        let (Some(text), Some(path)) = (chat.take_skills(), &self.skills_file) else {
+            return;
+        };
+        if let Err(e) = trs80_host::files::replace(path, text.as_bytes()) {
+            chat.skills_not_kept(e.to_string());
+        }
     }
 
     /// Carry one request, with the key it names: the one kept for its provider, read on the
@@ -694,6 +738,8 @@ impl ChatTab {
         let kept = kept.get(&form.provider).copied().flatten();
         let idle = form.saving == Saving::Idle;
         let (mut save, mut forget, mut close, mut again) = (false, false, false, false);
+        let (mut check_skills, mut download_skills) = (false, false);
+        let skills = chat.skills_status();
         egui::ScrollArea::vertical()
             .id_salt("chat-settings")
             .auto_shrink([false, false])
@@ -769,8 +815,30 @@ impl ChatTab {
                     None => {}
                 }
                 ui.separator();
-                ui.small(chat.skills_note());
+                ui.small(&skills.note);
+                ui.horizontal(|ui| {
+                    check_skills = button(
+                        ui,
+                        "Check for updates",
+                        skills.can_check,
+                        "ask GitHub whether there are newer skills; nothing is downloaded",
+                    );
+                    if let Some(label) = &skills.download {
+                        download_skills = button(
+                            ui,
+                            label,
+                            true,
+                            "download these skills from GitHub and keep them",
+                        );
+                    }
+                });
             });
+        if check_skills {
+            chat.skills_check();
+        }
+        if download_skills {
+            chat.skills_download();
+        }
         if form.provider != before {
             let shown = form.provider;
             form.model = if shown == self.setup.provider {
@@ -1103,6 +1171,16 @@ mod tests {
 
     /// A window on the Chat tab, over a machine, with this network and keychain.
     fn app(keys: &Arc<FakeKeys>, net: &Arc<Net>, saved: trs80_host::settings::Chat) -> App {
+        app_keeping(keys, net, saved, None)
+    }
+
+    /// The same, keeping the skills in `skills_file`.
+    fn app_keeping(
+        keys: &Arc<FakeKeys>,
+        net: &Arc<Net>,
+        saved: trs80_host::settings::Chat,
+        skills_file: Option<PathBuf>,
+    ) -> App {
         use trs80_core::{MachineConfig, Roms};
         let roms = Roms::embedded();
         let session = trs80_host::Session::spawn(
@@ -1119,7 +1197,7 @@ mod tests {
             None,
         );
         let inline = net.gate.is_none();
-        app.chat = ChatTab::new(&saved, transport(net), keys.clone(), inline);
+        app.chat = ChatTab::new(&saved, transport(net), keys.clone(), inline, skills_file);
         app.editor.pane = Pane::Chat;
         app
     }
@@ -1212,7 +1290,123 @@ mod tests {
         ] {
             assert!(said.contains(words), "{words:?} is not in:\n{said}");
         }
+        assert!(harness.query_by_label("Check for updates").is_some());
+        assert!(harness.query_by_label("Download").is_some());
+        assert!(
+            net.carried(GITHUB).is_empty(),
+            "nothing goes to GitHub unasked"
+        );
         harness.state().session.shutdown();
+    }
+
+    const GITHUB: &str = "https://api.github.com/";
+    const HEAD: &str = "https://api.github.com/repos/RetroStack/TRS-80-Model-I-Claude/commits/main";
+    const TREE: &str = "https://api.github.com/repos/RetroStack/TRS-80-Model-I-Claude/git/trees/";
+    const SKILL: &str = "https://raw.githubusercontent.com/RetroStack/TRS-80-Model-I-Claude/\
+                         0123456789abcdef0123456789abcdef01234567/plugin/skills/z80-assembly/SKILL.md";
+    const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    /// GitHub's answers for a plugin of one skill, at commit [`SHA`].
+    fn github(net: &Net) {
+        net.answer(HEAD, 200, SHA);
+        let tree = r#"{"tree": [{"path": "plugin/skills/z80-assembly/SKILL.md", "type": "blob", "size": 60}]}"#;
+        net.answer(TREE, 200, tree);
+        net.answer(
+            SKILL,
+            200,
+            "---\nname: z80-assembly\ndescription: Writing Z80 assembly.\n---\n# Z80\n",
+        );
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("trs80-gui-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Check finds a version, Download fetches it and keeps it beside the settings file, and the
+    /// next start uses it without going to GitHub.
+    #[test]
+    fn skills_are_checked_downloaded_kept_and_used_again() {
+        let dir = scratch("skills");
+        let file = skills_file(Some(&dir.join("trs80.toml"))).unwrap();
+        assert_eq!(file, dir.join(SKILLS_FILE));
+        let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
+        github(&net);
+        let mut first = harness(app_keeping(
+            &keys,
+            &net,
+            Default::default(),
+            Some(file.clone()),
+        ));
+        first.run();
+        first.get_by_label("Check for updates").click();
+        first.run();
+        assert!(
+            text(&first).contains("Version 0123456 is on GitHub."),
+            "{}",
+            text(&first)
+        );
+        assert!(net.carried(TREE).is_empty(), "a check downloads nothing");
+        first.get_by_label("Download 0123456").click();
+        first.run();
+        let said = text(&first);
+        assert!(
+            said.contains("The RetroStack skills: 1 from plugin commit 0123456."),
+            "{said}"
+        );
+        assert!(
+            said.contains(&format!("Kept in {}.", file.display())),
+            "{said}"
+        );
+        assert!(first.query_by_label("Download 0123456").is_none());
+        let kept = std::fs::read_to_string(&file).unwrap();
+        assert!(kept.contains(SHA) && kept.contains("Writing Z80 assembly."));
+        first.state().session.shutdown();
+
+        let again = Arc::new(Net::default());
+        let mut second = harness(app_keeping(&keys, &again, Default::default(), Some(file)));
+        second.run();
+        let said = text(&second);
+        assert!(
+            said.contains("The RetroStack skills: 1 from plugin commit 0123456."),
+            "{said}"
+        );
+        assert!(again.carried(GITHUB).is_empty() && again.carried("https://raw").is_empty());
+        second.state().session.shutdown();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// With no settings file the skills last the session; and a copy that cannot be written is
+    /// still used, and the settings say why it was not kept.
+    #[test]
+    fn skills_with_nowhere_to_go_last_the_session() {
+        let dir = scratch("nowhere");
+        for (file, said) in [
+            (None, "They last this session"),
+            (
+                Some(dir.join("missing").join(SKILLS_FILE)),
+                "They could not be kept: ",
+            ),
+        ] {
+            let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
+            github(&net);
+            let mut harness = harness(app_keeping(&keys, &net, Default::default(), file));
+            harness.run();
+            harness.get_by_label("Download").click();
+            harness.run();
+            let text = text(&harness);
+            assert!(text.contains("1 from plugin commit 0123456."), "{text}");
+            assert!(text.contains(said), "{said:?} is not in:\n{text}");
+            harness.state().session.shutdown();
+        }
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            0,
+            "nothing was written"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Save checks a key before it keeps it. A refused one is kept nowhere and the settings say

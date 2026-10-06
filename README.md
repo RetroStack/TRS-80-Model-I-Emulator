@@ -199,15 +199,20 @@ The model's files are confined:
 - To use Ollama on another computer, start it there with `OLLAMA_HOST=0.0.0.0` and enter that
   computer's address. Only Ollama is ever sent over plain `http://`, and it is never sent a key.
 
-**The RetroStack skills.** When the tab is first opened, it fetches the skills of the
-[RetroStack plugin](https://github.com/RetroStack/TRS-80-Model-I-Claude) from GitHub, all from
-one commit of its `main`:
+**The RetroStack skills.** The chat can use the skills of the
+[RetroStack plugin](https://github.com/RetroStack/TRS-80-Model-I-Claude), downloaded from GitHub
+only when you say so:
+- In the chat's settings, **Check for updates** asks GitHub for the latest commit of the plugin's
+  `main`, and nothing more. **Download** fetches every skill and reference of that commit, and keeps
+  them in `trs80-skills.json` beside `trs80.toml`. Nothing goes to GitHub until you press one.
+- Until you download them, the chat works without them. Once downloaded, they are used at every
+  start; a newer version is offered, with its commit, only when you check.
 - The model is given each skill's name and description, and reads a skill's text, or one of its
-  references, only when it needs it. That is how Claude Code loads them, and every provider gets
-  them the same way.
-- The settings say which commit was loaded, or why none was.
-- Nothing of the plugin ships with the emulator. A change pushed to the plugin reaches the next
-  run of every window.
+  references, from the kept copy only when it needs it. That is how Claude Code loads them, and
+  every provider gets them the same way.
+- With no settings file (`--no-config`), the skills last the session, and nothing is kept or read
+  from the working folder.
+- Nothing of the plugin ships with the emulator.
 
 Disks:
 

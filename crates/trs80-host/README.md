@@ -49,6 +49,7 @@ blocks the machine at all.
 | `AudioSink` / `AudioBridge` | the trait a real device implements, and the integrating resampler in front of it |
 | `MediaLibrary` / `media::place` | the folders playable media is looked for in, the one a new file goes to, and adding a file there without ever replacing a different one |
 | `fetch` | a transfer through whatever the machine already has, curl, wget or PowerShell: `downloader()`, then `get` or `post`, each with a time limit and temporary files of its own; and `exchange`, a call to a web API that brings back its status and body whatever the status, with its headers on curl's standard input |
+| `files` | `replace(path, bytes)`: a file written whole or not at all, through a sibling temp file and a rename, the temp file removed again if anything fails |
 | `keychain` | a secret such as an API key kept in the system's own store, through a program it already has: `security` on macOS, `secret-tool` on Linux, the PasswordVault through Windows PowerShell 5.1. The secret goes in on standard input and never in an argument; `Keychain::system()` is `None` where there is no store |
 | `HostError` | a bad config, or a machine thread that has stopped |
 

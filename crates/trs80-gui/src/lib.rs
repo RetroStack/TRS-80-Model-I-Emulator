@@ -422,7 +422,7 @@ impl App {
         let integer_scale = started.display.integer_scale;
         let write_back_on_exit = started.save_disks_on_exit;
         let save_on_exit = started.save_on_exit;
-        let chat = chat::ChatTab::system(&started.chat);
+        let chat = chat::ChatTab::system(&started.chat, save_to.as_deref());
         App {
             chargen: CharGen::new(roms).expect("character ROM is 1024 bytes"),
             roms: roms.clone(),

@@ -4,6 +4,7 @@
 #
 #   ./ios/test.sh              the Rust crate, then the app's unit tests in a simulator
 #   ./ios/test.sh --rust-only  just the Rust crate, for a quick loop
+#   ./ios/test.sh --strict     fail, not pass with a note, if the app's tests cannot run
 #
 # ## Why this exists rather than a CI job
 #
@@ -29,13 +30,31 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 
 rust_only=false
+# Where nobody reads the output, a note is not enough. `CI` is what every hosted runner sets.
+strict=false
+[ -n "${CI:-}" ] && strict=true
 for arg in "$@"; do
     case "$arg" in
         --rust-only) rust_only=true ;;
-        -h|--help) sed -n '2,12p' "$0" | sed 's/^#\{1,2\} \{0,1\}//'; exit 0 ;;
+        --strict) strict=true ;;
+        -h|--help) sed -n '2,13p' "$0" | sed 's/^#\{1,2\} \{0,1\}//'; exit 0 ;;
         *) echo "error: unknown option $arg (try --help)" >&2; exit 2 ;;
     esac
 done
+
+# What every "could not run the app's tests" branch below ends with.
+#
+# By default that is a pass: the note above it has said what is missing, and a machine with
+# Rust and no Xcode should not be told its tests are broken. But a script that is being used
+# as a gate must not pass without testing, and it did, silently to anything that reads only
+# the exit status. So with --strict the same branch is a failure.
+skip() {
+    if [ "$strict" = true ]; then
+        echo "error: the app's tests could not be run, and --strict (or CI) asks for them." >&2
+        exit 1
+    fi
+    exit 0
+}
 
 # Cargo is usually not on the PATH a launcher or a build phase inherits, and this is the
 # single most common reason a script like this fails. Look where it actually lives first.
@@ -115,7 +134,7 @@ if ! xcodebuild -version >/dev/null 2>&1; then
     fi
     echo "      The Rust tests above have already passed; they are the ones that cover"
     echo "      the emulator."
-    exit 0
+    skip
 fi
 
 # Pick whatever iPhone simulator this machine actually has rather than naming one: the
@@ -127,7 +146,7 @@ if [ -z "$device" ]; then
     echo
     echo "note: no iPhone simulator is available, so the app's tests were not run."
     echo "      Install a simulator runtime from Xcode > Settings > Components."
-    exit 0
+    skip
 fi
 
 echo

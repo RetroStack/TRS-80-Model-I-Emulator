@@ -4,6 +4,7 @@
 #
 #   ./android/test.sh              the Rust crate, then the app's JVM tests
 #   ./android/test.sh --rust-only  just the Rust crate, for a quick loop
+#   ./android/test.sh --strict     fail, not pass with a note, if the JVM tests cannot run
 #
 # ## Why this exists rather than a CI job
 #
@@ -23,13 +24,31 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 
 rust_only=false
+# Where nobody reads the output, a note is not enough. `CI` is what every hosted runner sets.
+strict=false
+[ -n "${CI:-}" ] && strict=true
 for arg in "$@"; do
     case "$arg" in
         --rust-only) rust_only=true ;;
-        -h|--help) sed -n '2,12p' "$0" | sed 's/^#\{1,2\} \{0,1\}//'; exit 0 ;;
+        --strict) strict=true ;;
+        -h|--help) sed -n '2,13p' "$0" | sed 's/^#\{1,2\} \{0,1\}//'; exit 0 ;;
         *) echo "error: unknown option $arg (try --help)" >&2; exit 2 ;;
     esac
 done
+
+# What every "could not run the JVM tests" branch below ends with.
+#
+# By default that is a pass: the note above it has said what is missing, and a machine set
+# up for the Rust half only should not be told its tests are broken. But a script that is
+# being used as a gate must not pass without testing, and it did, silently to anything that
+# reads only the exit status. So with --strict the same branch is a failure.
+skip() {
+    if [ "$strict" = true ]; then
+        echo "error: the app's JVM tests could not be run, and --strict (or CI) asks for them." >&2
+        exit 1
+    fi
+    exit 0
+}
 
 # Cargo is usually not on the PATH a launcher or a build phase inherits, and this is the
 # single most common reason a script like this fails. Look where it actually lives first.
@@ -64,7 +83,7 @@ if [ ! -f "$here/local.properties" ] && [ -z "${ANDROID_HOME:-}" ] && [ -z "${AN
     echo
     echo "note: no Android SDK found, so the app's JVM tests were not run."
     echo "      Point \$ANDROID_HOME at an SDK, or write android/local.properties."
-    exit 0
+    skip
 fi
 
 # Gradle needs a JDK, and macOS ships a `java` stub that exists on the PATH and then reports
@@ -109,7 +128,7 @@ if java -version >/dev/null 2>&1; then
         echo "      ${JAVA_HOME:-the JDK on the PATH} is too old for AGP 8 and Kotlin 2.1."
         echo "      The Rust tests above have already passed; they are the ones that cover"
         echo "      the emulator."
-        exit 0
+        skip
     fi
     if [ -n "${JAVA_HOME:-}" ]; then
         echo
@@ -123,7 +142,7 @@ else
     echo "      until it is symlinked; this script looks inside the keg regardless."
     echo "      The Rust tests above have already passed; they are the ones that cover"
     echo "      the emulator."
-    exit 0
+    skip
 fi
 
 # The JVM tests do not load the native library — they read the Rust *source* and compare it
@@ -146,7 +165,7 @@ if command -v rustup >/dev/null 2>&1; then
         echo "      rustup target add x86_64-linux-android  (or the ABI your device uses)."
         echo "      The Rust tests above have already passed; they are the ones that cover"
         echo "      the emulator."
-        exit 0
+        skip
     fi
 fi
 

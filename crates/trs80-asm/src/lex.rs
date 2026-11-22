@@ -231,7 +231,7 @@ pub fn line(src: &str) -> Result<Vec<Spanned>, LexError> {
 /// What a run of bytes in a line is, without saying yet what it *means*.
 ///
 /// [`Piece`] is [`Spanned`]'s counterpart for anyone who has to put the line back on a
-/// screen rather than assemble it. Three things make [`line`] unusable for that, and all
+/// screen rather than assemble it. Three things make [`line()`] unusable for that, and all
 /// three are deliberate on its part:
 ///
 /// - **No extents.** `Spanned` has a start and no end, and the end cannot be recovered from
@@ -242,7 +242,7 @@ pub fn line(src: &str) -> Result<Vec<Spanned>, LexError> {
 /// - **No whitespace**, which a gutter and a caret both need to agree with the text about.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PieceKind {
-    /// A label, mnemonic, directive, register or symbol — [`line`] cannot tell these apart
+    /// A label, mnemonic, directive, register or symbol — [`line()`] cannot tell these apart
     /// either. Which one it is is [`crate::hl`]'s question.
     Ident,
     Num,
@@ -250,7 +250,7 @@ pub enum PieceKind {
     Punct,
     Comment,
     Space,
-    /// From where the line stopped making sense to the end of it. [`line`] would have
+    /// From where the line stopped making sense to the end of it. [`line()`] would have
     /// returned `Err` here and given up on the whole line; a screen still has to draw it.
     Bad,
 }
@@ -266,10 +266,10 @@ pub struct Piece {
 
 /// Scan one line into pieces, keeping everything — comments, whitespace and all.
 ///
-/// Never fails. Where [`line`] returns `Err` and abandons the line, this marks the rest of
+/// Never fails. Where [`line()`] returns `Err` and abandons the line, this marks the rest of
 /// it [`PieceKind::Bad`] and stops, because a text view still has to draw those bytes.
 ///
-/// This is a second scanner beside [`line`] rather than a refactor of it. `line` is the
+/// This is a second scanner beside [`line()`] rather than a refactor of it. `line` is the
 /// assembler's hot path, run twice over every line of every source; widening `Spanned` to
 /// carry extents and trivia would slow the thing that matters for the sake of the thing
 /// that does not. The two are pinned to each other by a test instead —

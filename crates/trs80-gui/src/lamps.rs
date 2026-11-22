@@ -14,7 +14,7 @@
 //!
 //! ## Drawn, not typed
 //!
-//! The icons come from [`crate::icons`], which paints them from lines and arcs. They were
+//! The icons come from `icons`, which paints them from lines and arcs. They were
 //! emoji until the toolbar arrived with drawn ones beside them, and the change fixed more
 //! than the mismatch: the printer lamp had been a sheet of paper because no font egui
 //! bundles carries a printer, and the whole set had been restricted to one font because

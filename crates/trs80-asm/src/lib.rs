@@ -67,7 +67,7 @@ pub struct Diagnostic {
     ///
     /// `None` far more often than you would hope, and deliberately so. Only the lexer
     /// reports a position: everything the two passes find travels as `Result<_, String>`
-    /// through [`Pass::line`], [`expr::Parser`] and `inst`'s `EncResult`, none of which
+    /// through `Pass::line`, [`expr::Parser`] and `inst`'s `EncResult`, none of which
     /// carry one. Those columns are recovered afterwards from the wording of the message
     /// (see `subject`), and recovery that is not certain reports nothing at all.
     ///

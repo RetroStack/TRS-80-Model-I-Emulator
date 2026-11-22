@@ -5,7 +5,7 @@
 //! Because it has to agree with the assembler about the same text. Whether `JP` is a
 //! mnemonic or a label, whether `DEFM` is a directive, whether `C` after `RET` is the carry
 //! flag or register C — every one of those is a question [`crate::inst`] and
-//! [`crate::is_directive`] already answer, and a highlighter that answers them a second time
+//! `is_directive` already answer, and a highlighter that answers them a second time
 //! is a highlighter free to disagree. A reader who sees `DEFM` coloured as an ordinary symbol
 //! concludes the assembler does not know it, and goes looking for the wrong bug.
 //!

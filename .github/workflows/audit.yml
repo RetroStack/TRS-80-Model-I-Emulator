@@ -11,12 +11,12 @@ on:
     branches: [main]
     paths:
       - "**/Cargo.toml"
-      - "Cargo.lock"
+      - "**/Cargo.lock"
       - ".github/workflows/audit.yml"
   pull_request:
     paths:
       - "**/Cargo.toml"
-      - "Cargo.lock"
+      - "**/Cargo.lock"
       - ".github/workflows/audit.yml"
   schedule:
     - cron: "0 6 * * 1"
@@ -52,3 +52,11 @@ jobs:
       # is upstream and blocking every pull request on it would only teach people to
       # ignore a red mark.
       - run: cargo audit
+
+      # The two bridge crates are workspaces of their own, each with its own lockfile,
+      # and this workflow read only the root's. They resolve `jni` and `android_logger`,
+      # which the root never sees, and their own versions of what the three share. So
+      # an advisory against any of that went unreported, and a commit that touched only
+      # a bridge lockfile did not start this workflow at all.
+      - run: cargo audit --file android/rust/Cargo.lock
+      - run: cargo audit --file ios/rust/Cargo.lock

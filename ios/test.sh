@@ -6,17 +6,18 @@
 #   ./ios/test.sh --rust-only  just the Rust crate, for a quick loop
 #   ./ios/test.sh --strict     fail, not pass with a note, if the app's tests cannot run
 #
-# ## Why this exists rather than a CI job
+# ## What CI covers, and what only this covers
 #
-# The repository's workflow runs `cargo test --workspace` from the root. This crate is not
-# in that workspace — `ios/rust/Cargo.toml` declares its own empty `[workspace]` table on
-# purpose, so that Cargo stops walking up and this folder stays self-contained. The
-# consequence is that nothing outside this folder has ever compiled, let alone tested, a
-# line of it.
+# This crate is not in the root workspace — `ios/rust/Cargo.toml` declares its own empty
+# `[workspace]` table on purpose, so that Cargo stops walking up and this folder stays
+# self-contained. For a long time the consequence was that nothing outside this folder had
+# ever compiled, let alone tested, a line of it.
 #
-# So this script is the only thing that makes the tests in here real. It is deliberately
-# self-contained: it knows nothing about the Android folder and nothing about the root
-# workspace, and running it must not require either of them.
+# CI has a job for the crate now, `bridges` in .github/workflows/ci.yml: it lints it and
+# runs the first half of this script. The second half, the app's tests in a simulator, runs
+# nowhere but here. The script is deliberately self-contained: it knows nothing about the
+# Android folder and nothing about the root workspace, and running it must not require
+# either.
 #
 # ## The crate is tested on the host, not on a device
 #
@@ -73,7 +74,8 @@ if ! command -v cargo >/dev/null 2>&1; then
 fi
 
 echo "==> the emulator crate"
-(cd "$here/rust" && cargo test)
+# --locked, as CI runs it: a stale lockfile is something to fix and commit.
+(cd "$here/rust" && cargo test --locked)
 
 if [ "$rust_only" = true ]; then
     echo

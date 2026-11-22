@@ -109,6 +109,45 @@ jobs:
           target/release/trs80 run --type 'PRINT 2+2\n' | grep -q ' 4' \
             || { echo "the machine did not answer"; exit 1; }
 
+  # The two crates that carry the emulator onto a phone: android/rust (JNI) and ios/rust
+  # (a C ABI). Each declares a workspace of its own, so every `--workspace` step in this
+  # file passes them by. For as long as they have existed nothing here compiled a line of
+  # either, and they hold a third of the Rust in the repository. A change to trs80-host or
+  # trs80-agent that broke a bridge, or a fix made to one bridge and not its twin, was
+  # found by whoever next opened Android Studio or Xcode.
+  #
+  # On the runner's own target, not the phone's: what is checked here is that the bridge
+  # compiles against the crates it wraps, is lint-clean, and passes its tests, and none
+  # of that needs an NDK or an iOS SDK. `jni` builds anywhere, by design; see its comment
+  # in android/rust/Cargo.toml. The Kotlin and Swift halves are still tested only by
+  # android/test.sh and ios/test.sh.
+  bridges:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "Android bridge", os: ubuntu-22.04, dir: android/rust }
+          - { name: "iOS bridge", os: macos-14, dir: ios/rust }
+    env:
+      MANIFEST: ${{ matrix.dir }}/Cargo.toml
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          key: bridge
+          workspaces: ${{ matrix.dir }}
+      - run: cargo fmt --check --manifest-path "$MANIFEST"
+      # `--locked` on both, so a bridge lockfile that has fallen behind the crates it
+      # depends on fails here rather than being quietly rewritten on the runner.
+      - run: cargo clippy --all-targets --locked --manifest-path "$MANIFEST" -- -D warnings
+      - run: cargo test --locked --manifest-path "$MANIFEST"
+
   lint:
     runs-on: ubuntu-22.04
     steps:

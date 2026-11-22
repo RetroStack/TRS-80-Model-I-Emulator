@@ -284,7 +284,9 @@ val buildRust by tasks.registering {
         logger.lifecycle("  ndk:   ${ndkDir.absolutePath}")
         val args = mutableListOf("ndk")
         wantedAbis.forEach { args += listOf("-t", it) }
-        args += listOf("-o", out.absolutePath, "--platform", "26", "build")
+        // --locked, as CI builds the crate: a lockfile that has fallen behind is an error to
+        // fix and commit, not something for a Gradle build to rewrite on the way past.
+        args += listOf("-o", out.absolutePath, "--platform", "26", "build", "--locked")
         if (release) args += "--release"
 
         val result = providers.exec {
@@ -319,6 +321,13 @@ val buildRust by tasks.registering {
                   rustup target add ${wantedAbis.mapNotNull { abiTargets[it] }.joinToString(" ")}
                 """.trimIndent()
             )
+        }
+        // A build that succeeded may still have had something to say. Cargo's output is
+        // captured so that a failure can quote it, and until now a success threw it away:
+        // a compiler warning in this crate was printed nowhere, by anything.
+        val said = result.standardError.asText.get()
+        if (said.lineSequence().any { it.startsWith("warning") }) {
+            logger.warn(said.trim())
         }
     }
 }

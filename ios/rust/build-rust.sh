@@ -80,7 +80,9 @@ fi
 built=""
 for target in $targets; do
     echo "building the emulator for $target ($profile)"
-    cargo build $flags --target "$target"
+    # --locked: a lockfile that has fallen behind is an error to fix and commit, not
+    # something for an Xcode build phase to rewrite on the way past.
+    cargo build --locked $flags --target "$target"
     built="$built target/$target/$outdir/libtrs80_ios.a"
 done
 

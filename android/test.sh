@@ -6,18 +6,18 @@
 #   ./android/test.sh --rust-only  just the Rust crate, for a quick loop
 #   ./android/test.sh --strict     fail, not pass with a note, if the JVM tests cannot run
 #
-# ## Why this exists rather than a CI job
+# ## What CI covers, and what only this covers
 #
-# The repository's workflow runs `cargo test --workspace` from the root. This crate is not
-# in that workspace — `android/rust/Cargo.toml` declares its own empty `[workspace]` table
-# on purpose, so that Cargo stops walking up and this folder stays self-contained. The
-# consequence is that nothing outside this folder has ever compiled, let alone tested, a
-# line of it. `no_key_appears_on_two_caps` guards the whole drawn keyboard and had never
-# once run.
+# This crate is not in the root workspace — `android/rust/Cargo.toml` declares its own empty
+# `[workspace]` table on purpose, so that Cargo stops walking up and this folder stays
+# self-contained. For a long time the consequence was that nothing outside this folder had
+# ever compiled, let alone tested, a line of it. `no_key_appears_on_two_caps` guards the
+# whole drawn keyboard and had never once run.
 #
-# So this script is the only thing that makes the tests in here real. It is deliberately
-# self-contained: it knows nothing about the iOS folder and nothing about the root
-# workspace, and running it must not require either of them.
+# CI has a job for the crate now, `bridges` in .github/workflows/ci.yml: it lints it and
+# runs the first half of this script. The second half, the app's JVM tests, runs nowhere
+# but here. The script is deliberately self-contained: it knows nothing about the iOS
+# folder and nothing about the root workspace, and running it must not require either.
 
 set -eu
 
@@ -67,7 +67,8 @@ if ! command -v cargo >/dev/null 2>&1; then
 fi
 
 echo "==> the emulator crate"
-(cd "$here/rust" && cargo test)
+# --locked, as CI runs it: a stale lockfile is something to fix and commit.
+(cd "$here/rust" && cargo test --locked)
 
 if [ "$rust_only" = true ]; then
     echo

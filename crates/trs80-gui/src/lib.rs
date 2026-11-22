@@ -2926,6 +2926,122 @@ mod tests {
         app.session.shutdown();
     }
 
+    /// One of this crate's own source files, named as the glyph test reports it.
+    macro_rules! own {
+        ($file:literal) => {
+            ($file, include_str!($file))
+        };
+    }
+
+    /// A source file of a crate whose words this window draws as they come.
+    macro_rules! theirs {
+        ($krate:literal, $file:literal) => {
+            (
+                concat!($krate, "/", $file),
+                include_str!(concat!("../../", $krate, "/src/", $file)),
+            )
+        };
+    }
+
+    /// Every source file whose string literals can reach this window, for
+    /// [`every_glyph_the_window_draws_exists_in_the_font`] to read.
+    ///
+    /// All of them, not the ones known to hold a non-ASCII character today: a file that
+    /// has none costs nothing to read, and a file left off is one whose next label is
+    /// unchecked. [`the_glyph_test_reads_every_source_file`] holds this list to the
+    /// folders it is drawn from.
+    const GLYPH_SOURCES: &[(&str, &str)] = &[
+        own!("lib.rs"),
+        own!("browser.rs"),
+        own!("chat.rs"),
+        own!("debugger.rs"),
+        own!("editor.rs"),
+        own!("icons.rs"),
+        own!("keymap.rs"),
+        // `lamps.rs` was once missing from this list, so the six lamp glyphs it draws
+        // were unchecked while its own doc comment said this test covered them. It
+        // holds the largest run of non-ASCII literals in the crate.
+        own!("lamps.rs"),
+        own!("library.rs"),
+        own!("pills.rs"),
+        own!("retrostore.rs"),
+        own!("toolbar.rs"),
+        own!("settings/mod.rs"),
+        own!("settings/model.rs"),
+        own!("settings/restart.rs"),
+        own!("settings/saved.rs"),
+        own!("settings/setup.rs"),
+        own!("settings/state.rs"),
+        // The Chat tab draws the chat's own words, its notes and errors, the providers'
+        // names and what each is sent, word for word.
+        theirs!("trs80-chat", "lib.rs"),
+        theirs!("trs80-chat", "chat.rs"),
+        theirs!("trs80-chat", "chat/settings.rs"),
+        theirs!("trs80-chat", "chat/tests.rs"),
+        theirs!("trs80-chat", "completions.rs"),
+        theirs!("trs80-chat", "history.rs"),
+        theirs!("trs80-chat", "messages.rs"),
+        theirs!("trs80-chat", "ollama.rs"),
+        theirs!("trs80-chat", "providers.rs"),
+        theirs!("trs80-chat", "skills.rs"),
+        theirs!("trs80-chat", "tools.rs"),
+        theirs!("trs80-chat", "transcript.rs"),
+        theirs!("trs80-chat", "wire.rs"),
+        theirs!("trs80-chat", "worker.rs"),
+        // The RetroStore tab draws what that crate says about a title word for word, so
+        // its literals are this window's too.
+        theirs!("trs80-retrostore", "lib.rs"),
+        theirs!("trs80-retrostore", "api.rs"),
+        theirs!("trs80-retrostore", "load.rs"),
+        theirs!("trs80-retrostore", "store.rs"),
+        theirs!("trs80-retrostore", "wire.rs"),
+    ];
+
+    /// [`GLYPH_SOURCES`] is kept by hand, so a file can be left off it. `lamps.rs` was;
+    /// then `icons.rs` and the chat's `tools.rs` were, the second with an ellipsis in it.
+    /// And a file split out of one already listed would take its labels out of the check
+    /// while the check stayed green.
+    ///
+    /// This walks the three source folders and fails on any `.rs` file the glyph test
+    /// does not read, naming it.
+    #[test]
+    fn the_glyph_test_reads_every_source_file() {
+        fn walk(dir: &std::path::Path, prefix: &str, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).expect("a source folder to read") {
+                let entry = entry.expect("an entry in a source folder");
+                let name = format!("{prefix}{}", entry.file_name().to_string_lossy());
+                if entry.path().is_dir() {
+                    walk(&entry.path(), &format!("{name}/"), found);
+                } else if name.ends_with(".rs") {
+                    found.push(name);
+                }
+            }
+        }
+
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("this crate sits in a folder of crates");
+        let mut found = Vec::new();
+        walk(&crates.join("trs80-gui/src"), "", &mut found);
+        for theirs in ["trs80-chat", "trs80-retrostore"] {
+            walk(
+                &crates.join(theirs).join("src"),
+                &format!("{theirs}/"),
+                &mut found,
+            );
+        }
+        found.sort();
+
+        let unread: Vec<&String> = found
+            .iter()
+            .filter(|file| !GLYPH_SOURCES.iter().any(|(name, _)| name == file))
+            .collect();
+        assert!(
+            unread.is_empty(),
+            "the glyph test does not read these, so add each to GLYPH_SOURCES: {unread:?}"
+        );
+    }
+
     /// Every non-ASCII character this window draws must exist in the font that draws it.
     ///
     /// egui's Proportional family is `[Ubuntu-Light, NotoEmoji, emoji-icon-font]`
@@ -2949,70 +3065,6 @@ mod tests {
     /// this test is in the proportional family.
     #[test]
     fn every_glyph_the_window_draws_exists_in_the_font() {
-        const SOURCES: &[(&str, &str)] = &[
-            ("lib.rs", include_str!("lib.rs")),
-            ("debugger.rs", include_str!("debugger.rs")),
-            ("editor.rs", include_str!("editor.rs")),
-            ("browser.rs", include_str!("browser.rs")),
-            ("library.rs", include_str!("library.rs")),
-            ("retrostore.rs", include_str!("retrostore.rs")),
-            ("pills.rs", include_str!("pills.rs")),
-            ("chat.rs", include_str!("chat.rs")),
-            // The Chat tab draws the chat's own words, its notes and errors, the providers' names
-            // and what each is sent, word for word.
-            (
-                "trs80-chat/chat.rs",
-                include_str!("../../trs80-chat/src/chat.rs"),
-            ),
-            (
-                "trs80-chat/chat/settings.rs",
-                include_str!("../../trs80-chat/src/chat/settings.rs"),
-            ),
-            (
-                "trs80-chat/providers.rs",
-                include_str!("../../trs80-chat/src/providers.rs"),
-            ),
-            (
-                "trs80-chat/skills.rs",
-                include_str!("../../trs80-chat/src/skills.rs"),
-            ),
-            (
-                "trs80-chat/transcript.rs",
-                include_str!("../../trs80-chat/src/transcript.rs"),
-            ),
-            (
-                "trs80-chat/wire.rs",
-                include_str!("../../trs80-chat/src/wire.rs"),
-            ),
-            // The RetroStore tab draws what that crate says about a title word for word, so
-            // its literals are this window's too.
-            (
-                "trs80-retrostore/load.rs",
-                include_str!("../../trs80-retrostore/src/load.rs"),
-            ),
-            (
-                "trs80-retrostore/store.rs",
-                include_str!("../../trs80-retrostore/src/store.rs"),
-            ),
-            (
-                "trs80-retrostore/api.rs",
-                include_str!("../../trs80-retrostore/src/api.rs"),
-            ),
-            ("keymap.rs", include_str!("keymap.rs")),
-            // `lamps.rs` was missing from this list, so the six lamp glyphs it draws
-            // were unchecked — while its own doc comment said this test covered them.
-            // The one file in `src/` that the gate did not see, and the one holding the
-            // largest run of non-ASCII literals in the crate.
-            ("lamps.rs", include_str!("lamps.rs")),
-            ("toolbar.rs", include_str!("toolbar.rs")),
-            ("settings/mod.rs", include_str!("settings/mod.rs")),
-            ("settings/setup.rs", include_str!("settings/setup.rs")),
-            ("settings/model.rs", include_str!("settings/model.rs")),
-            ("settings/restart.rs", include_str!("settings/restart.rs")),
-            ("settings/state.rs", include_str!("settings/state.rs")),
-            ("settings/saved.rs", include_str!("settings/saved.rs")),
-        ];
-
         let ctx = egui::Context::default();
         // One empty pass builds the font atlas. `Context::fonts` panics with "No fonts
         // available until first call to Context::run()" before this, and `run` is
@@ -3021,7 +3073,7 @@ mod tests {
         let font = egui::FontId::proportional(14.0);
 
         let mut missing: Vec<String> = Vec::new();
-        for (name, src) in SOURCES {
+        for (name, src) in GLYPH_SOURCES {
             for (line, ch) in string_literal_chars(src) {
                 if !ch.is_ascii() && !ctx.fonts(|f| f.has_glyph(&font, ch)) {
                     missing.push(format!("{name}:{line} {ch:?} (U+{:04X})", ch as u32));

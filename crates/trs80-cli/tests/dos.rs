@@ -223,6 +223,13 @@ fn a_system_needs_somewhere_to_put_the_controller() {
 /// This is also how the test suite stays offline: CI never reaches the network, and the
 /// interesting behaviour — that a machine without curl is redirected rather than left
 /// with an error — is the one worth pinning anyway.
+///
+/// Not on Windows, where an empty `PATH` hides nothing: a program is looked for in the
+/// system directory before `PATH` is consulted, and `curl.exe` and `powershell.exe` both
+/// live there. The test ran there anyway, found curl, downloaded LDOS from the network
+/// and failed on the first assertion. Nothing a test can set makes Windows forget where
+/// its own tools are, and the redirect itself is the same code on every platform.
+#[cfg(not(windows))]
 #[test]
 fn fetch_without_a_downloader_says_how_to_do_it_by_hand() {
     let s = Scratch::new("nofetch");

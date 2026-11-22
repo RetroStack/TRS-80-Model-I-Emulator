@@ -178,9 +178,12 @@ fn the_file_tool_still_refuses_an_absolute_path() {
     let file = scratch.path().join("prog.cmd");
     std::fs::write(&file, cmd_file(0x7000, &[0xC9], 0x7000)).unwrap();
 
+    // A Windows path is full of backslashes, and a backslash inside a JSON string starts
+    // an escape. Left as they were, the request was refused as malformed before the file
+    // tool ever saw the path, and this test failed on Windows without testing anything.
     let call = format!(
         r#"{{"tool":"trs80_file","op":"load","kind":"cmd","path":"{}"}}"#,
-        file.to_str().unwrap()
+        file.to_str().unwrap().replace('\\', r"\\")
     );
     let (text, _) = run(None, &["tool", &call]);
     assert!(text.contains("absolute paths are refused"), "{text}");

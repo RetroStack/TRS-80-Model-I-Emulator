@@ -41,8 +41,9 @@ pub struct Root(PathBuf);
 /// Why a path was refused.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RootError {
-    /// An absolute path. Refused whether or not it happens to fall inside the root, so
-    /// that the rule is one a caller can hold in its head.
+    /// An absolute path, or on Windows one that starts at a root or names a drive.
+    /// Refused whether or not it happens to fall inside the root, so that the rule is
+    /// one a caller can hold in its head.
     Absolute,
     /// The path leaves the root — by `..`, or through a symlink that pointed out.
     Escapes,
@@ -80,7 +81,16 @@ impl Root {
 
     /// Resolve a request's path against the root, or say why it cannot be.
     pub fn resolve(&self, p: &Path) -> Result<PathBuf, RootError> {
-        if p.is_absolute() {
+        // Not `is_absolute()`, which on Windows also wants a drive: `/etc/passwd` and
+        // `\Windows` are rooted but not absolute there, and `C:name` is a drive with no
+        // root. Joining any of the three onto the root throws part of the root away, so
+        // each names a place the caller chose rather than one inside it. Asking what the
+        // path starts with refuses all of them, and on Unix it is the same question
+        // `is_absolute()` asked.
+        if matches!(
+            p.components().next(),
+            Some(Component::Prefix(_) | Component::RootDir)
+        ) {
             return Err(RootError::Absolute);
         }
         if p.components().any(|c| c == Component::ParentDir) {
@@ -159,6 +169,19 @@ mod tests {
         // convenience, because a caller can state it without knowing where the root is.
         let inside = r.path().join("inside.txt");
         assert_eq!(r.resolve(&inside), Err(RootError::Absolute));
+
+        // Windows has shapes Unix does not, and `Path::is_absolute` says no to two of
+        // them: a root with no drive, and a drive with no root. This test's first
+        // assertion failed there for as long as that was the question asked.
+        #[cfg(windows)]
+        for p in [
+            r"\Windows\win.ini",
+            r"C:win.ini",
+            r"C:\Windows\win.ini",
+            r"\\server\share\file",
+        ] {
+            assert_eq!(r.resolve(Path::new(p)), Err(RootError::Absolute), "{p}");
+        }
     }
 
     #[test]

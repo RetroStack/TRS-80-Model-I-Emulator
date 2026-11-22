@@ -37,9 +37,14 @@ const GOLDEN_HASH: u64 = 0xCDB0_06B1_7D5C_759D;
 /// written by older builds still decode correctly — what changed is one field's value,
 /// not where or how it is written. A genuine format change still needs the version bump
 /// the header describes.
-const GOLDEN_EI_LEN: usize = 50_476;
+///
+/// And a second time, for the same kind of reason: the machine below now writes the
+/// drive-select latch as well as the cassette latch, so two fields that had been zero
+/// hold values. Five more bytes, all of them the motor one-shot's deadline, which is a
+/// varint and was a single zero byte before.
+const GOLDEN_EI_LEN: usize = 50_481;
 /// FNV-1a of the expanded machine below.
-const GOLDEN_EI_HASH: u64 = 0xE4DB_B22C_1182_0ADD;
+const GOLDEN_EI_HASH: u64 = 0xAC2A_2AE9_D566_858B;
 
 fn fnv1a(bytes: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -122,7 +127,13 @@ fn canonical_ei() -> Machine {
     // The Expansion Interface is memory-mapped, so this reaches it without executing a
     // single ROM instruction — the machine stays unbooted, and the bytes stay a
     // property of the format rather than of emulation behaviour.
-    m.poke(0x37E4, 0x01); // drive-select latch, cassette unit 2, motor one-shot armed
+    //
+    // `37E0` and `37E4` are two latches, and for a long time only the second was written
+    // here, under a comment that described the first. `Ei::latched_select` and
+    // `Ei::oneshot_until` therefore stayed zero, and those are two of the fields the
+    // paragraph above is about.
+    m.poke(0x37E0, 0x02); // drive-select latch: drive 1, and the motor one-shot armed
+    m.poke(0x37E4, 0x01); // cassette latch: unit 2
     m.poke(0x37ED, 12); // FD1771 track register
     m.poke(0x37EE, 34); // sector register
     m

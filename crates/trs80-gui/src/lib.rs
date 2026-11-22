@@ -3090,30 +3090,126 @@ mod tests {
         );
     }
 
-    /// The characters inside `"…"` literals, with their line numbers.
+    /// The characters inside string literals, with the line each is on.
     ///
-    /// Deliberately small: this crate has no raw strings and no `'"'` character literal,
-    /// so tracking line comments and backslash escapes is enough. It over-reports rather
-    /// than under-reports — a `"` inside a comment would start a phantom literal — and
-    /// over-reporting only costs a false failure someone would immediately see.
+    /// A scanner, not a parser, but one that knows the five things that decide whether a
+    /// `"` opens a string: a line comment, a character literal, a lifetime, a raw string
+    /// and a backslash. It used to know two of them and forget what it knew at the end of
+    /// every line, which was sound for as long as these files had no raw string, no `'"'`
+    /// and no literal continued onto a second line. They have all three now, and the
+    /// second line of a continued literal was scanned as code: skipped, and anything
+    /// typed there unchecked.
+    ///
+    /// An escape is dropped, `\u{…}` included, as it always was. That is the way to hand
+    /// this window a character it cannot draw without failing the test that checks it
+    /// can: the chat's own tests do it, to feed `drawable` an arrow and a kanji.
     fn string_literal_chars(src: &str) -> Vec<(usize, char)> {
+        let chars: Vec<char> = src.chars().collect();
+        let at = |i: usize| chars.get(i).copied();
         let mut out = Vec::new();
-        for (n, line) in src.lines().enumerate() {
-            let mut chars = line.chars().peekable();
-            let mut in_string = false;
-            while let Some(c) = chars.next() {
-                match c {
-                    '\\' if in_string => {
-                        chars.next();
+        let (mut i, mut line) = (0, 1);
+        while let Some(c) = at(i) {
+            match c {
+                '\n' => line += 1,
+                '/' if at(i + 1) == Some('/') => {
+                    while at(i + 1).is_some_and(|c| c != '\n') {
+                        i += 1;
                     }
-                    '"' => in_string = !in_string,
-                    '/' if !in_string && chars.peek() == Some(&'/') => break,
-                    _ if in_string => out.push((n + 1, c)),
-                    _ => {}
                 }
+                // `'x'`, `'"'` and `'\''` are characters; `'a` in `&'a str` is not. What
+                // tells them apart is where the closing quote is.
+                '\'' if at(i + 1) == Some('\\') => {
+                    i += 3;
+                    while at(i).is_some_and(|c| c != '\'') {
+                        i += 1;
+                    }
+                }
+                '\'' if at(i + 2) == Some('\'') => i += 2,
+                // `r"…"` and `r#"…"#`: no escapes inside, and it ends at a quote followed
+                // by as many hashes as it began with.
+                'r' if !(i > 0 && (chars[i - 1].is_alphanumeric() || chars[i - 1] == '_')) => {
+                    let hashes = chars[i + 1..].iter().take_while(|c| **c == '#').count();
+                    if at(i + 1 + hashes) == Some('"') {
+                        i += 2 + hashes;
+                        while let Some(c) = at(i) {
+                            let closes = c == '"'
+                                && chars[i + 1..]
+                                    .iter()
+                                    .take(hashes)
+                                    .filter(|c| **c == '#')
+                                    .count()
+                                    == hashes;
+                            if closes {
+                                i += hashes;
+                                break;
+                            }
+                            if c == '\n' {
+                                line += 1;
+                            } else {
+                                out.push((line, c));
+                            }
+                            i += 1;
+                        }
+                    }
+                }
+                '"' => {
+                    i += 1;
+                    while let Some(c) = at(i) {
+                        match c {
+                            '"' => break,
+                            '\\' => {
+                                i += 1;
+                                if at(i) == Some('\n') {
+                                    line += 1;
+                                }
+                            }
+                            '\n' => line += 1,
+                            _ => out.push((line, c)),
+                        }
+                        i += 1;
+                    }
+                }
+                _ => {}
             }
+            i += 1;
         }
         out
+    }
+
+    /// The scanner above decides what the glyph test sees, so it gets a test of its own.
+    ///
+    /// Each case hides one non-ASCII character where a simpler scanner loses its place,
+    /// and the last line checks that nothing outside a literal was taken for one.
+    #[test]
+    fn the_literal_scanner_reads_what_a_string_holds_and_nothing_else() {
+        let src = [
+            r#"let a = "one é \"#,                        // 1: continued onto the next line
+            r#"    two ü";"#,                             // 2: which is still inside it
+            r#"let b = '"'; let c = "three ß";"#,         // 3: a quote that opens nothing
+            r#"let d: &'static str = "four ñ";"#,         // 4: a lifetime, not a character
+            r##"let e = r#"five "å" \"#; let f = "ø";"##, // 5: a raw string, quotes and all
+            r#"let g = "six \u{2026}";"#,                 // 6: named, not typed, so not read
+            r#"let h = 'ö'; // "seven ä""#,               // 7: a character and a comment
+            r#"let i = "eight \" ï";"#,                   // 8: an escaped quote
+        ]
+        .join("\n");
+
+        let drawn: Vec<(usize, char)> = string_literal_chars(&src)
+            .into_iter()
+            .filter(|(_, c)| !c.is_ascii())
+            .collect();
+        assert_eq!(
+            drawn,
+            [
+                (1, 'é'),
+                (2, 'ü'),
+                (3, 'ß'),
+                (4, 'ñ'),
+                (5, 'å'),
+                (5, 'ø'),
+                (8, 'ï'),
+            ]
+        );
     }
 
     /// A screen with `READY` on it, rendered the way the window renders one.

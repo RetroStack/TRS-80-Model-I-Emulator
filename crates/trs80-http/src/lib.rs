@@ -662,14 +662,29 @@ mod tests {
         let typed =
             call(r#"{"tool":"trs80_key","text":"PRINT 2+2\n","settle":"none","echo":"none"}"#);
         assert!(typed.contains("200 OK"), "{typed}");
-        assert!(
-            !typed.contains("\\\"text\\\""),
-            "echo:\"none\" still returned a body: {typed}"
+        // The reply's JSON, read as JSON. This used to look for the text `\"text\"`,
+        // backslashes included, which no reply contains: the key is not escaped inside
+        // its own document. So the assertion held whatever came back.
+        let screen_in = |reply: &str| -> Option<String> {
+            let (_, json) = reply.split_once("\r\n\r\n").expect("a head, then a body");
+            let json: serde_json::Value = serde_json::from_str(json).expect("a JSON body");
+            json["body"]["text"].as_str().map(str::to_string)
+        };
+        assert_eq!(
+            screen_in(&typed),
+            None,
+            "echo:\"none\" still returned a screen: {typed}"
         );
 
         // Nothing was waited for, so wait now — this is the 200 ms poll's job on the
-        // real page.
-        call(r#"{"tool":"trs80_run","until":"idle"}"#);
+        // real page. It asks for no particular echo, so it gets the default, the last few
+        // lines, and that makes it the control for the assertion above: this reply does
+        // carry a screen, with the answer on it.
+        let idle = call(r#"{"tool":"trs80_run","until":"idle"}"#);
+        assert!(
+            screen_in(&idle).is_some_and(|screen| screen.contains(" 4")),
+            "a reply that echoes should carry the screen: {idle}"
+        );
 
         let mut s = std::net::TcpStream::connect(addr).unwrap();
         write!(s, "GET /screen.txt HTTP/1.1\r\nHost: {addr}\r\n\r\n").unwrap();

@@ -33,3 +33,8 @@
 # Claude Code's per-machine settings: which MCP servers this checkout enables.
 # Local to whoever cloned it, never shared.
 .claude/settings.local.json
+
+# The working notes of a sweep: the findings its commits are made from, one card per finding.
+# A few megabytes of planning text and none of it source. What a sweep changed is in
+# CHANGELOG.md and in the commits themselves.
+/.sweep/

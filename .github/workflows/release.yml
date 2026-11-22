@@ -21,8 +21,12 @@ jobs:
         include:
           - target: aarch64-apple-darwin
             os: macos-14
+          # macos-15-intel, not macos-13: GitHub retired the macOS 13 image, and a job
+          # that names it is never given a runner. It waited and was cancelled, which
+          # `publish` below reads as a failed build — so no release could be published
+          # at all, and install-binary.sh had nothing to fetch on an Intel Mac.
           - target: x86_64-apple-darwin
-            os: macos-13
+            os: macos-15-intel
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-22.04
           # The one an agent or a server actually wants: links nothing outside libc,

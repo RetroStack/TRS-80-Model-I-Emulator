@@ -84,3 +84,23 @@ message lists them. They are concentrated here:
 
 After a rewording, run the workspace's tests and both `android/test.sh` and `ios/test.sh`: the
 two bridge crates are outside the workspace and carry their own copies of some of this text.
+
+## Where code and tests go
+
+- A module with submodules is a folder with a `mod.rs` in it: `settings/mod.rs` beside
+  `settings/setup.rs`, never `settings.rs` beside a `settings/` folder. One spelling, so a
+  file is found where its siblings are.
+- A file's tests are a `#[cfg(test)] mod tests` at the end of that file, after all of its
+  code and never between two items.
+- When that module passes about 300 lines it becomes a file of its own beside the code,
+  `tests.rs` in the same folder, declared `#[cfg(test)] mod tests;`.
+- A test sits with the code it tests. A test of `MachineConfig` belongs in `config.rs`,
+  whichever file first needed it.
+- A test that drives more than one crate, or the `trs80` binary, goes in the crate's `tests/`
+  folder, with what several of them share in `tests/common/mod.rs`.
+- A commit that moves code changes nothing else, and moves about 450 lines at most: a moved
+  line shows twice in a diff, once leaving and once arriving. A test keeps its name when it
+  moves, and `cargo test -p <crate> -- --list` before and after is the check.
+- A new source file in `trs80-gui`, `trs80-chat` or `trs80-retrostore` is added to
+  `GLYPH_SOURCES` in `crates/trs80-gui/src/lib.rs`. `the_glyph_test_reads_every_source_file`
+  fails until it is.

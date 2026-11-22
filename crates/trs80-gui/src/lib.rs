@@ -2975,7 +2975,7 @@ mod tests {
         // The Chat tab draws the chat's own words, its notes and errors, the providers'
         // names and what each is sent, word for word.
         theirs!("trs80-chat", "lib.rs"),
-        theirs!("trs80-chat", "chat.rs"),
+        theirs!("trs80-chat", "chat/mod.rs"),
         theirs!("trs80-chat", "chat/settings.rs"),
         theirs!("trs80-chat", "chat/tests.rs"),
         theirs!("trs80-chat", "completions.rs"),

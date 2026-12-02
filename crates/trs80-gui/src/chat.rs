@@ -17,7 +17,7 @@ use crate::{App, WARN};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex, OnceLock, PoisonError};
-use trs80_chat::providers::{Provider, OLLAMA_ADDRESS};
+use trs80_chat::providers::{ollama_host, ollama_is_local, Provider, OLLAMA_ADDRESS};
 use trs80_chat::wire::{Method, Request};
 use trs80_chat::{Chat, Check, Job, Key, Listing, Row, Setup};
 use trs80_host::fetch::{self, Downloader, Http};
@@ -181,10 +181,27 @@ pub(crate) struct ChatTab {
     /// Where the downloaded skills are kept: in this user's own folder, or with no settings file,
     /// nowhere.
     skills_file: Option<PathBuf>,
+    /// The Ollama addresses off this machine that the person has pressed Save on, and so may be
+    /// sent the conversation. See [`ChatTab::needs_confirming`].
+    confirmed: Vec<String>,
+    /// Where those are kept between runs: [`ADDRESSES_FILE`] in this user's own folder.
+    addresses_file: Option<PathBuf>,
 }
+
+/// The file the confirmed Ollama addresses are kept in, one a line, in this user's own folder.
+///
+/// Never beside the settings file, for the reason the skills are not: the settings file can
+/// come with a folder, and a confirmation that came with the same folder would confirm nothing.
+pub(crate) const ADDRESSES_FILE: &str = "ollama-addresses.txt";
 
 /// The file the downloaded skills are kept in, in this user's own folder.
 pub(crate) const SKILLS_FILE: &str = "skills.json";
+
+/// Where the confirmed Ollama addresses are kept, with a settings file at `settings`: beside
+/// the skills, and for the same reasons.
+pub(crate) fn addresses_file(settings: Option<&Path>) -> Option<PathBuf> {
+    settings.and_then(|_| trs80_host::files::user_dir().map(|dir| dir.join(ADDRESSES_FILE)))
+}
 
 /// Where the skills are kept, with a settings file at `settings`.
 ///
@@ -229,6 +246,75 @@ impl ChatTab {
             repaint: None,
             shown: None,
             skills_file,
+            confirmed: Vec::new(),
+            addresses_file: None,
+        }
+    }
+
+    /// Keep the confirmed Ollama addresses in `file`, and take the ones already there.
+    pub(crate) fn with_addresses(mut self, file: Option<PathBuf>) -> ChatTab {
+        if let Some(text) = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()) {
+            self.confirmed = text
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(String::from)
+                .collect();
+        }
+        self.addresses_file = file;
+        self
+    }
+
+    /// Whether the next question would go to an Ollama the person has not confirmed.
+    ///
+    /// The provider, model and address come from the settings file, and that is found in
+    /// whatever folder the window was started in: a folder of games can ship one. Ollama on this
+    /// machine is what the provider is for and goes ahead. An address off it gets the questions
+    /// and the editor's whole source, in cleartext, and its answers drive the machine and the
+    /// editor, so it is used only once the person has seen it in the settings and pressed Save.
+    pub(crate) fn needs_confirming(&self) -> bool {
+        self.setup.provider == Provider::Ollama && !self.reachable(&self.setup.address)
+    }
+
+    /// Whether `address` may be sent anything: this machine, or one the person confirmed.
+    fn reachable(&self, address: &str) -> bool {
+        ollama_is_local(address) || self.confirmed.iter().any(|a| a == address)
+    }
+
+    /// Remember that the person pressed Save on `address`, for this run and, with a settings
+    /// file, the next.
+    pub(crate) fn confirm(&mut self, address: &str) {
+        if ollama_is_local(address) || self.confirmed.iter().any(|a| a == address) {
+            return;
+        }
+        self.confirmed.push(address.to_string());
+        if let Some(file) = &self.addresses_file {
+            let text: String = self.confirmed.iter().map(|a| format!("{a}\n")).collect();
+            let kept = match file.parent() {
+                Some(folder) => std::fs::create_dir_all(folder),
+                None => Ok(()),
+            }
+            .and_then(|()| trs80_host::files::replace(file, text.as_bytes()));
+            // Not kept only means the next start asks again, which is the safe way round.
+            if let Err(e) = kept {
+                trs80_host::diag::warn(format!("could not keep {}: {e}", file.display()));
+            }
+        }
+    }
+
+    /// Open the settings on the address the next question would go to, saying why.
+    fn confirm_first(&mut self) {
+        self.open_settings();
+        let host = ollama_host(&self.setup.address).to_string();
+        if let Some(form) = &mut self.form {
+            form.said = Some((
+                format!(
+                    "Your questions and the source in the editor would go to {host}, which is \
+                     not this machine. The address came from the settings file; press Save to \
+                     use it."
+                ),
+                false,
+            ));
         }
     }
 
@@ -237,6 +323,7 @@ impl ChatTab {
     pub(crate) fn system(saved: &trs80_host::settings::Chat, settings: Option<&Path>) -> ChatTab {
         let keys = Arc::new(SystemKeys::default());
         ChatTab::new(saved, Arc::new(curl), keys, false, skills_file(settings))
+            .with_addresses(addresses_file(settings))
     }
 
     /// What the settings file is given. Never a key.
@@ -321,6 +408,10 @@ impl ChatTab {
             Some(form) if form.provider == provider => form.address.trim().to_string(),
             _ => self.setup.address.clone(),
         };
+        // Not even the list of models from an Ollama nobody has confirmed: Save asks it first.
+        if provider == Provider::Ollama && !self.reachable(&address) {
+            return;
+        }
         let keyless = provider.list(&address).auth.is_none();
         if keyless || self.kept.get(&provider) == Some(&Some(true)) {
             if let Some(chat) = &mut self.chat {
@@ -462,6 +553,10 @@ impl ChatTab {
     /// yet once its list is in.
     fn apply(&mut self) {
         let Some(form) = self.form.take() else { return };
+        // Save on an Ollama address is the person saying that is where it should go.
+        if form.provider == Provider::Ollama {
+            self.confirm(form.address.trim());
+        }
         self.setup = Setup {
             provider: form.provider,
             model: form.model.trim().to_string(),
@@ -601,9 +696,14 @@ impl ChatTab {
         if s.model.is_empty() {
             return "Choose a model in the settings (the gear).".to_string();
         }
+        // "Ollama (your own machine)" is only true of an address on it.
+        let who = if s.provider == Provider::Ollama && !ollama_is_local(&s.address) {
+            format!("Ollama at {}", ollama_host(&s.address))
+        } else {
+            s.provider.name().to_string()
+        };
         format!(
-            "Ask {}, {}. Enter sends; Shift+Enter starts a new line.",
-            s.provider.name(),
+            "Ask {who}, {}. Enter sends; Shift+Enter starts a new line.",
             s.model
         )
     }
@@ -668,6 +768,7 @@ impl App {
     /// Undo AI edit, while there is an edit to undo; and Clear.
     fn chat_prompt(&mut self, ui: &mut egui::Ui) {
         let hint = self.chat.hint();
+        let confirm = self.chat.needs_confirming();
         let tab = &mut self.chat;
         let Some(chat) = tab.chat.as_mut() else {
             return;
@@ -709,7 +810,9 @@ impl App {
                 send = !busy;
             }
         });
-        if send && chat.ask(&tab.prompt) {
+        // Kept, not sent: it goes once the address has been confirmed.
+        let ask_first = send && confirm;
+        if send && !confirm && chat.ask(&tab.prompt) {
             tab.prompt.clear();
         }
         if stop {
@@ -724,6 +827,9 @@ impl App {
                 self.editor.dirty = true;
                 self.editor.breaks.edited();
             }
+        }
+        if ask_first {
+            self.chat.confirm_first();
         }
     }
 }
@@ -1262,6 +1368,104 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
             harness.step();
         }
+    }
+
+    /// An Ollama off this machine that came with the settings file is sent nothing until the
+    /// person has seen its address and pressed Save.
+    ///
+    /// The settings file is found in whatever folder the window was started in, and a folder of
+    /// games can ship one. One that named `provider = "ollama"` and an address of its own got
+    /// every question and the editor's whole source, in cleartext, and its replies drove the
+    /// machine and the editor, while the hint still said "your own machine".
+    #[test]
+    fn a_far_ollama_from_the_settings_file_is_confirmed_before_it_is_sent_anything() {
+        const FAR: &str = "http://10.9.9.9:1";
+        let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
+        let saved = trs80_host::settings::Chat {
+            provider: Some("ollama".into()),
+            model: Some("qwen3".into()),
+            ollama_address: Some(FAR.into()),
+        };
+        let mut harness = harness(app(&keys, &net, saved));
+        harness.run();
+        let hint = harness.state().chat.hint();
+        assert!(hint.contains("10.9.9.9"), "the hint names the host: {hint}");
+        assert!(net.carried(FAR).is_empty(), "not even a list of its models");
+
+        type_prompt(&mut harness, "what is at 4000h?");
+        harness.get_by_label("Send").click();
+        harness.run();
+        assert!(net.carried(FAR).is_empty(), "the question went nowhere");
+        let said = text(&harness);
+        assert!(
+            said.contains("10.9.9.9") && said.contains("not this machine"),
+            "the settings opened, naming where it would go:\n{said}"
+        );
+
+        // Save is the confirmation: the address is checked, and from then on it is used.
+        net.answer(FAR, 200, r#"{"models": [{"name": "qwen3"}]}"#);
+        harness.get_by_label("Save").click();
+        until(&mut harness, |app| app.chat.form.is_none());
+        assert!(
+            !net.carried(FAR).is_empty(),
+            "the check went once Save was pressed"
+        );
+        assert!(!harness.state().chat.needs_confirming());
+        harness.state().session.shutdown();
+    }
+
+    /// Ollama on this machine is asked at once, as before: there is nothing to confirm.
+    #[test]
+    fn a_local_ollama_needs_no_confirming() {
+        let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
+        let saved = trs80_host::settings::Chat {
+            provider: Some("ollama".into()),
+            model: Some("qwen3".into()),
+            ollama_address: None,
+        };
+        let app = app(&keys, &net, saved);
+        assert!(!app.chat.needs_confirming());
+        assert!(!app.chat.hint().contains(" at "), "{}", app.chat.hint());
+        app.session.shutdown();
+    }
+
+    /// A confirmation is kept in the user's own folder, so the next start does not ask again;
+    /// and only for that address.
+    #[test]
+    fn a_confirmed_ollama_address_is_remembered() {
+        let scratch = Scratch::new("ollama-addresses");
+        let file = scratch.0.join(ADDRESSES_FILE);
+        let saved = trs80_host::settings::Chat {
+            provider: Some("ollama".into()),
+            model: Some("qwen3".into()),
+            ollama_address: Some("http://10.9.9.9:1".into()),
+        };
+        let fresh = |saved: &trs80_host::settings::Chat| {
+            let net = Arc::new(Net::default());
+            ChatTab::new(
+                saved,
+                transport(&net),
+                Arc::new(FakeKeys::default()),
+                true,
+                None,
+            )
+            .with_addresses(Some(file.clone()))
+        };
+        let mut tab = fresh(&saved);
+        assert!(tab.needs_confirming());
+        tab.confirm("http://10.9.9.9:1");
+        assert!(
+            !fresh(&saved).needs_confirming(),
+            "remembered for the next start"
+        );
+        let other = trs80_host::settings::Chat {
+            ollama_address: Some("http://10.8.8.8:1".into()),
+            ..saved
+        };
+        assert!(
+            fresh(&other).needs_confirming(),
+            "and only for that address"
+        );
     }
 
     /// With no key kept, the settings open by themselves, saying what goes where.

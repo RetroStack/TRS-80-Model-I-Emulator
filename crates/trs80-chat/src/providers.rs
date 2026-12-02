@@ -49,6 +49,36 @@ pub const CHECK_SECONDS: u32 = 20;
 /// Where Ollama is unless the person says otherwise.
 pub const OLLAMA_ADDRESS: &str = "http://localhost:11434";
 
+/// The host in an Ollama address, as a person would read it: `10.0.0.5` in
+/// `http://10.0.0.5:11434`. The address itself, if it has no recognisable host.
+pub fn ollama_host(address: &str) -> &str {
+    let rest = address
+        .strip_prefix("http://")
+        .or_else(|| address.strip_prefix("https://"))
+        .unwrap_or(address);
+    let rest = rest.split('/').next().unwrap_or(rest);
+    let host = match rest.strip_prefix('[') {
+        // `[::1]:11434`: the brackets hold the host, and its colons are not a port.
+        Some(v6) => v6.split(']').next().unwrap_or(v6),
+        None => rest.rsplit_once(':').map_or(rest, |(host, _)| host),
+    };
+    if host.is_empty() {
+        address
+    } else {
+        host
+    }
+}
+
+/// Whether an Ollama address is this machine: `localhost`, or an address on the loopback
+/// interface. Anything else carries the conversation, and the source in the editor, off it.
+pub fn ollama_is_local(address: &str) -> bool {
+    let host = ollama_host(address);
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.to_canonical().is_loopback())
+}
+
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 
 impl Provider {
@@ -363,6 +393,22 @@ fn seconds(iso: &str) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_ollama_address_names_its_host_and_whether_it_is_this_machine() {
+        use super::{ollama_host, ollama_is_local};
+        for (address, host, local) in [
+            ("http://localhost:11434", "localhost", true),
+            ("http://127.0.0.1:11434/", "127.0.0.1", true),
+            ("https://[::1]:11434", "::1", true),
+            ("http://10.0.0.5:11434", "10.0.0.5", false),
+            ("http://attacker.example:11434", "attacker.example", false),
+            ("http://[fd00::5]:11434", "fd00::5", false),
+        ] {
+            assert_eq!(ollama_host(address), host, "{address}");
+            assert_eq!(ollama_is_local(address), local, "{address}");
+        }
+    }
+
     use super::*;
     use crate::wire::Method;
 

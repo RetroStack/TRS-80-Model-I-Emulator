@@ -13,7 +13,7 @@
 //! | `POST /tool` | one tool call, JSON in and JSON out |
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{IpAddr, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use trs80_agent::{encode, Agent, Body};
 use trs80_core::{CellRect, Roms, TextEncoding};
@@ -53,6 +53,20 @@ fn mint_token() -> String {
         return String::new();
     }
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Whether a request is local: it came from this machine, and it names this machine.
+///
+/// Both halves, and the first is the one that holds. The `Host` header is written by the
+/// client, so on its own it proved nothing: a LAN peer of `serve --bind 0.0.0.0` that sent
+/// `Host: 127.0.0.1` was let through with no token. The peer's address comes from the kernel.
+/// The `Host` half stays because it is the DNS-rebinding defence: a page rebound to
+/// 127.0.0.1 arrives from loopback but still names its own domain.
+///
+/// A local proxy or port-forwarder in front of this server makes everything it carries
+/// arrive from loopback, and so counts as local; the README says so.
+fn is_local(peer: Option<IpAddr>, host: &str) -> bool {
+    peer.is_some_and(|ip| ip.to_canonical().is_loopback()) && is_loopback(host)
 }
 
 /// Whether a `Host` header names the loopback interface.
@@ -143,12 +157,12 @@ impl Server {
     /// The token is accepted from the query string as well as the header because an
     /// `<img>` tag cannot send a header — the page's own picture requests are plain
     /// GETs the browser makes, so a header-only gate would refuse every frame.
-    fn may_view(&self, host: &str, token: &str) -> Result<(), &'static str> {
+    fn may_view(&self, peer: Option<IpAddr>, host: &str, token: &str) -> Result<(), &'static str> {
         // `self.token` is empty only when the randomness source failed. An absent
         // header is also empty, so comparing the two would make that case *allow*
         // everything — the token has to be checked for existence separately, or the
         // failure of the entropy source becomes the removal of the check.
-        if !is_loopback(host) && (self.token.is_empty() || token != self.token) {
+        if !is_local(peer, host) && (self.token.is_empty() || token != self.token) {
             return Err(
                 "this server answers on loopback only; reach it at 127.0.0.1, \
                         or use the ?token= URL it printed at startup",
@@ -170,8 +184,14 @@ impl Server {
     /// interface — must carry this run's token instead, which only the page we served
     /// has. The `Origin` check still runs on top, to keep another page on the same host
     /// from posting here.
-    fn may_call(&self, host: &str, origin: &str, token: &str) -> Result<(), &'static str> {
-        self.may_view(host, token)?;
+    fn may_call(
+        &self,
+        peer: Option<IpAddr>,
+        host: &str,
+        origin: &str,
+        token: &str,
+    ) -> Result<(), &'static str> {
+        self.may_view(peer, host, token)?;
         if !origin.is_empty()
             && origin != format!("http://{host}")
             && origin != format!("https://{host}")
@@ -210,16 +230,15 @@ impl Server {
         // the bundled page requests, cache-busting every frame, so its picture had
         // never once loaded.
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
+        // Who is asking, from the kernel rather than from anything the request says.
+        let peer = stream.peer_addr().ok().map(|a| a.ip());
         // Not the two the page polls several times a second, which would bury everything
         // else; and never the query, which is where the run token rides.
         if !matches!(path, "/screen.png" | "/screen.txt") {
-            let peer = stream
-                .peer_addr()
-                .map(|a| a.to_string())
-                .unwrap_or_default();
             trs80_host::diag::debug(|| {
                 let (method, path) = (diag::clean(method), diag::clean(path));
-                format!("http {method} {path} from {peer}")
+                let from = peer.map(|ip| ip.to_string()).unwrap_or_default();
+                format!("http {method} {path} from {from}")
             });
         }
 
@@ -285,7 +304,7 @@ impl Server {
         }
 
         // Before the route: every one of these reveals or drives the machine.
-        if let Err(why) = self.may_view(&host, &token) {
+        if let Err(why) = self.may_view(peer, &host, &token) {
             let mut sink = Vec::new();
             let _ = (&mut reader).take(len as u64).read_to_end(&mut sink);
             return refuse(&mut stream, 403, why.as_bytes());
@@ -328,7 +347,7 @@ impl Server {
                 // whatever the peer has not yet read — so the client loses the very
                 // explanation being sent. `len` is bounded above, so this reads at most
                 // `MAX_BODY`.
-                if let Err(why) = self.may_call(&host, &origin, &token) {
+                if let Err(why) = self.may_call(peer, &host, &origin, &token) {
                     let mut sink = Vec::new();
                     let _ = (&mut reader).take(len as u64).read_to_end(&mut sink);
                     return refuse(&mut stream, 403, why.as_bytes());
@@ -393,10 +412,10 @@ impl Server {
                         "an upload needs this run's token, even on loopback",
                     );
                 }
-                if let Err(why) = self.may_call(&host, &origin, &token) {
+                if let Err(why) = self.may_call(peer, &host, &origin, &token) {
                     return drain(&mut stream, &mut reader, 403, why);
                 }
-                if !is_loopback(&host) && !self.remote_uploads {
+                if !is_local(peer, &host) && !self.remote_uploads {
                     return drain(
                         &mut stream,
                         &mut reader,
@@ -751,11 +770,50 @@ mod tests {
         let mut server = Server::new(session.clone(), &Roms::embedded()).unwrap();
         server.token = String::new();
 
-        assert!(server.may_call("attacker.example", "", "").is_err());
-        assert!(server.may_call("attacker.example", "", "anything").is_err());
+        let here = Some(std::net::IpAddr::from([127, 0, 0, 1]));
+        assert!(server.may_call(here, "attacker.example", "", "").is_err());
+        assert!(server
+            .may_call(here, "attacker.example", "", "anything")
+            .is_err());
         // Loopback still works: losing the token closes the door it guards, not the
         // one the user is standing at.
-        assert!(server.may_call("127.0.0.1:8080", "", "").is_ok());
+        assert!(server.may_call(here, "127.0.0.1:8080", "", "").is_ok());
+        session.shutdown();
+    }
+
+    /// A peer off this machine is remote whatever `Host` it sends.
+    ///
+    /// "Local" used to be decided by the `Host` header alone, and the client writes that. Under
+    /// `serve --bind 0.0.0.0`, anyone on the network who sent `Host: 127.0.0.1` was let through
+    /// with no token: the page, with the token in it, and every tool call.
+    #[test]
+    fn a_peer_off_this_machine_needs_the_token_whatever_host_it_names() {
+        let session = Session::spawn(
+            MachineConfig::base_16k(),
+            Roms::embedded(),
+            Speed::Unthrottled,
+        )
+        .unwrap();
+        let server = Server::new(session.clone(), &Roms::embedded()).unwrap();
+        let lan: Option<std::net::IpAddr> = Some("192.168.1.5".parse().unwrap());
+        let here: Option<std::net::IpAddr> = Some("127.0.0.1".parse().unwrap());
+        let mapped: Option<std::net::IpAddr> = Some("::ffff:127.0.0.1".parse().unwrap());
+
+        assert!(server.may_view(lan, "127.0.0.1:8080", "").is_err());
+        assert!(server.may_call(lan, "127.0.0.1:8080", "", "").is_err());
+        assert!(
+            server
+                .may_call(lan, "127.0.0.1:8080", "", server.token())
+                .is_ok(),
+            "with the token it is let in, as before"
+        );
+        // A loopback peer is still local, under either spelling of its address.
+        assert!(server.may_call(here, "127.0.0.1:8080", "", "").is_ok());
+        assert!(server.may_call(mapped, "localhost:8080", "", "").is_ok());
+        // And a loopback peer naming another host is still remote: the rebinding defence.
+        assert!(server.may_call(here, "attacker.example", "", "").is_err());
+        // No address at all is remote: fail closed.
+        assert!(server.may_view(None, "127.0.0.1", "").is_err());
         session.shutdown();
     }
 

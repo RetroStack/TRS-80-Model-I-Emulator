@@ -49,10 +49,14 @@ banner shows. The token travels in an `X-TRS80-Token` header or a `token=` query
 parameter, and the query form is a necessity rather than a convenience: an `<img>` tag
 cannot send a header, so a header-only gate would refuse the page its own frames.
 
-Loopback is established from the `Host` header, not from comparing `Host` against
-`Origin`, because that comparison proves nothing — DNS rebinding puts a page from
-`attacker.example` on this socket while the browser still sends `Host: attacker.example`
-and an `Origin` that matches it. The `Origin` check still runs on top of the token, to
+A request is local only when it arrives from a loopback address *and* its `Host` header
+names loopback. The address comes from the kernel, so a peer on the network cannot claim to be
+local by sending `Host: 127.0.0.1`, which until the sweep at bc72d53 was all it took. The
+`Host` half is the defence against DNS rebinding, and it is why `Host` is not merely compared
+with `Origin`: that comparison proves nothing, because rebinding puts a page from
+`attacker.example` on this socket while the browser still sends `Host: attacker.example` and an
+`Origin` that matches it. A proxy or port-forwarder running on this machine makes every request
+it carries arrive from loopback, so whatever it lets in counts as local. The `Origin` check still runs on top of the token, to
 stop another page on the same host from posting here, and no CORS header is sent, so a
 cross-site page cannot read a reply either.
 

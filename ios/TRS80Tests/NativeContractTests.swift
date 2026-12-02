@@ -390,7 +390,7 @@ struct NativeContractTests {
 
     @Test("The lamps are in the same order on both sides")
     func lampOrder() throws {
-        let lamps = try Self.source("src/lamps.rs")
+        let lamps = try Self.shared("src/lamps.rs")
         guard let body = try Regex(#"pub enum Which \{([\s\S]*?)\n\}"#)
             .firstMatch(in: lamps)?[1].range.map({ String(lamps[$0]) })
         else {

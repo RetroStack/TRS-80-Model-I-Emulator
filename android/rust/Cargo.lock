@@ -618,6 +618,7 @@ name = "trs80-mobile"
 version = "0.1.0"
 dependencies = [
  "trs80-core",
+ "trs80-host",
 ]
 
 [[package]]

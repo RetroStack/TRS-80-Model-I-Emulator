@@ -12,3 +12,4 @@
 //! depend on it by path and re-export its modules, so their own code reads as it did.
 
 pub mod keys;
+pub mod lamps;

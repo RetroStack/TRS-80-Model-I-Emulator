@@ -18,6 +18,7 @@ own Cargo workspace, so CI built neither copy. Here it is a member of the root w
 | | |
 |---|---|
 | `keys` | the Model I keyboard as data: every matrix position, the layout an app draws, its families and shades, and which control is holding a key down |
+| `lamps` | the status row: which of the seven lamps is lit, at what level, and which is flashing with activity |
 
 ## How it is checked
 
@@ -32,6 +33,6 @@ crate's source by path, and check that the numbers and names each app keeps matc
 
 ## Where it sits
 
-Depends on `trs80-core`. Used by the two bridge crates, `trs80-android` and `trs80-ios`.
+Depends on `trs80-core` and `trs80-host`. Used by the two bridge crates, `trs80-android` and `trs80-ios`.
 
 Part of [TRS-80 Model I](../../README.md).

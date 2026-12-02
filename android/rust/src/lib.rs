@@ -14,7 +14,7 @@ pub mod audio;
 pub mod emu;
 pub mod frame;
 pub use trs80_mobile::keys;
-pub mod lamps;
+pub use trs80_mobile::lamps;
 pub mod pad;
 pub mod syntax;
 

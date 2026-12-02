@@ -330,7 +330,7 @@ class NativeContractTest {
      */
     @Test
     fun `the lamps are in the same order on both sides`() {
-        val lamps = File("../rust/src/lamps.rs").readText()
+        val lamps = File("../../crates/trs80-mobile/src/lamps.rs").readText()
         val body = Regex("""pub enum Which \{(.*?)\n\}""", RegexOption.DOT_MATCHES_ALL)
             .find(lamps)!!
             .groupValues[1]

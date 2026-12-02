@@ -10,3 +10,4 @@ publish = false
 
 [dependencies]
 trs80-core = { workspace = true }
+trs80-host = { workspace = true }

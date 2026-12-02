@@ -1,12 +1,15 @@
-//! What the window's tests share: a window over a real machine, a scratch folder, and what the
-//! status bar says.
+//! What the window's tests share: a window over a real machine, a scratch folder, what the
+//! status bar says, and the text of an accessibility tree.
 //!
 //! Each of these was written out by hand where it was first needed: the window eight times
-//! across five files, the scratch folder and the status reader twice each. The copies had
-//! started to differ in small ways (one scratch folder was never created, another never
+//! across five files, the scratch folder and the status reader twice each, and the walk that
+//! reads text out of the accessibility tree six times. The copies had started to differ in
+//! small ways (one scratch folder was never created, another never
 //! removed), which is the usual first step of copies drifting apart.
 
 use crate::App;
+use egui_kittest::kittest::{AccessKitNode, NodeT};
+use egui_kittest::Harness;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use trs80_core::{MachineConfig, Roms};
@@ -85,4 +88,52 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// Every node of the harness's accessibility tree, in order.
+pub(crate) fn nodes<'h, S>(harness: &'h Harness<'_, S>) -> impl Iterator<Item = AccessKitNode<'h>> {
+    harness
+        .root()
+        .children_recursive()
+        .map(|n| n.accesskit_node())
+}
+
+/// Every word `keep` accepts, a line each: each node's label, then its value.
+///
+/// Both, because neither is a preference. A widget carries its caption as the label, but a
+/// plain `ui.label` and a text box carry theirs as the value, and `ui.small` and
+/// `ui.colored_label` put every word in a `TextRun` child, as that child's value.
+pub(crate) fn text<S>(
+    harness: &Harness<'_, S>,
+    keep: impl Fn(&AccessKitNode<'_>) -> bool,
+) -> String {
+    let mut out = String::new();
+    for node in nodes(harness).filter(|n| keep(n)) {
+        for text in [node.label(), node.value()].into_iter().flatten() {
+            out.push_str(&text);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// The label of every node `keep` accepts, in order.
+pub(crate) fn labels<S>(
+    harness: &Harness<'_, S>,
+    keep: impl Fn(&AccessKitNode<'_>) -> bool,
+) -> Vec<String> {
+    nodes(harness)
+        .filter(|n| keep(n))
+        .filter_map(|n| n.label())
+        .collect()
+}
+
+/// Every node, for [`text`] and [`labels`].
+pub(crate) fn any(_: &AccessKitNode<'_>) -> bool {
+    true
+}
+
+/// A button, for [`labels`].
+pub(crate) fn button(n: &AccessKitNode<'_>) -> bool {
+    n.role() == egui::accesskit::Role::Button
 }

@@ -1534,6 +1534,7 @@ impl Marks<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testkit;
 
     /// The numbers follow the viewport, not the column that was reserved for them.
     ///
@@ -2158,21 +2159,11 @@ mod tests {
 
     /// The caption of every greyed button that `draw` puts on screen, in order.
     fn greyed(app: &mut App, mut draw: impl FnMut(&mut App, &mut egui::Ui)) -> Vec<String> {
-        use egui_kittest::kittest::NodeT;
-        let mut out = Vec::new();
-        {
-            let mut harness = egui_kittest::Harness::builder()
-                .with_size(egui::vec2(1400.0, 700.0))
-                .build_ui(|ui| draw(app, ui));
-            harness.run();
-            for node in harness.root().children_recursive() {
-                let node = node.accesskit_node();
-                if node.role() == egui::accesskit::Role::Button && node.is_disabled() {
-                    out.extend(node.label());
-                }
-            }
-        }
-        out
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1400.0, 700.0))
+            .build_ui(|ui| draw(app, ui));
+        harness.run();
+        testkit::labels(&harness, |n| testkit::button(n) && n.is_disabled())
     }
 
     /// The strip offers what can be done now, and nothing else.
@@ -2270,26 +2261,19 @@ mod tests {
     /// The panel opens on the registers, and its tabs come in the order they are documented in.
     #[test]
     fn the_panel_opens_on_the_registers_with_its_tabs_in_order() {
-        use egui_kittest::kittest::NodeT;
         let mut app = app();
         assert_eq!(app.editor.pane, crate::browser::Pane::Registers);
         let view = (**app.session.view()).clone();
 
-        let mut buttons = Vec::new();
-        {
+        let buttons = {
             let mut harness = egui_kittest::Harness::builder()
                 .with_size(egui::vec2(860.0, 620.0))
                 .build_ui(|ui| {
                     let _ = app.editor_layout(ui, &view);
                 });
             harness.run();
-            for node in harness.root().children_recursive() {
-                let node = node.accesskit_node();
-                if node.role() == egui::accesskit::Role::Button {
-                    buttons.extend(node.label());
-                }
-            }
-        }
+            testkit::labels(&harness, testkit::button)
+        };
         let at = buttons
             .iter()
             .position(|b| b == "Registers")
@@ -2861,25 +2845,11 @@ mod tests {
         size: egui::Vec2,
         mut draw: impl FnMut(&mut App, &mut egui::Ui),
     ) -> String {
-        use egui_kittest::kittest::NodeT;
-        let mut out = String::new();
-        {
-            let mut harness = egui_kittest::Harness::builder()
-                .with_size(size)
-                .build_ui(|ui| draw(app, ui));
-            harness.run();
-            for node in harness.root().children_recursive() {
-                let node = node.accesskit_node();
-                for text in [node.label(), node.value().map(|v| v.to_owned())]
-                    .into_iter()
-                    .flatten()
-                {
-                    out.push_str(&text);
-                    out.push('\n');
-                }
-            }
-        }
-        out
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(size)
+            .build_ui(|ui| draw(app, ui));
+        harness.run();
+        testkit::text(&harness, testkit::any)
     }
 
     /// **Compile changes nothing in the machine.** That is what makes it the button you lean

@@ -1031,7 +1031,6 @@ impl App {
 mod tests {
     use super::*;
     use egui::accesskit::Role;
-    use egui_kittest::kittest::NodeT;
     use egui_kittest::Harness;
     use trs80_core::MachineConfig;
     use trs80_host::Speed;
@@ -1082,8 +1081,7 @@ mod tests {
                     .with_size(egui::vec2(900.0, 2400.0))
                     .build_ui(|ui| app.setup_ui(ui, &view));
                 harness.run();
-                for node in harness.root().children_recursive() {
-                    let node = node.accesskit_node();
+                for node in crate::testkit::nodes(&harness) {
                     // A `TextRun` is the text *inside* the `Label` above it, so it says
                     // the same thing twice.
                     if node.role() == Role::TextRun {

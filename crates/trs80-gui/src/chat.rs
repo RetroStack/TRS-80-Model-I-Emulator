@@ -1240,15 +1240,7 @@ mod tests {
 
     /// Every word on screen, a line each.
     fn text(harness: &Harness<'_, App>) -> String {
-        let mut out = String::new();
-        for node in harness.root().children_recursive() {
-            let node = node.accesskit_node();
-            for text in [node.label(), node.value()].into_iter().flatten() {
-                out.push_str(&text);
-                out.push('\n');
-            }
-        }
-        out
+        testkit::text(harness, testkit::any)
     }
 
     /// Type `prompt` into the prompt.

@@ -712,8 +712,6 @@ mod tests {
     /// toolbar, and so would the snapshot test that reads the same tree.
     #[test]
     fn every_button_reaches_the_accessibility_tree() {
-        use egui_kittest::kittest::NodeT;
-
         let bar = Bar {
             pending: 3,
             slot_named: true,
@@ -733,13 +731,7 @@ mod tests {
             });
         harness.run();
 
-        let found: Vec<String> = harness
-            .root()
-            .children_recursive()
-            .map(|n| n.accesskit_node())
-            .filter(|n| n.role() == egui::accesskit::Role::Button)
-            .filter_map(|n| n.label())
-            .collect();
+        let found = crate::testkit::labels(&harness, crate::testkit::button);
         assert_eq!(
             found,
             vec![

@@ -119,7 +119,7 @@ pub struct SerialHost {
 impl SerialHost {
     pub fn connect(&mut self, spec: &str) -> Result<(), SerialError> {
         self.endpoint = Endpoint::parse(spec)?;
-        crate::diag::debug(|| format!("serial: plugged into {spec}"));
+        crate::diag::debug(|| format!("serial: plugged into {}", crate::diag::clean(spec)));
         Ok(())
     }
 

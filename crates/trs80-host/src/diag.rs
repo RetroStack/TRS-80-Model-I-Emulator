@@ -11,8 +11,12 @@
 //! - **stderr only.** stdout is a protocol channel in `trs80 mcp` and a data channel in `trs80
 //!   tool` and `basic tokenize -o -`, so a debug line there would corrupt what a program reads.
 //! - **No secrets and no contents.** A line names a method, a host, a path, a status and a
-//!   time. Never a header, a body, a query string, a key or a prompt: a log is pasted into bug
-//!   reports.
+//!   time. Never a header, a body, a query string, a URL's user and password, a key or a
+//!   prompt: a log is pasted into bug reports. [`place`] and [`scrub`] take those out of a URL
+//!   and out of an error that quotes one.
+//! - **Nothing a peer can forge a line with.** A method, a path or a tool name came from
+//!   whoever sent the request; [`clean`] escapes the control characters that would let one
+//!   start a line of its own, and keeps it short.
 //! - **Not in a hot path.** Code that runs every slice or every frame logs only when something
 //!   changes, never on every pass.
 //! - **Desktop only.** The pure crates and `trs80-chat` report through their return values; they
@@ -54,11 +58,49 @@ fn say_if<D: Display>(on: bool, msg: impl FnOnce() -> D) {
     }
 }
 
-/// A URL as a log line may show it: the scheme, host and path, without the query or fragment,
-/// where a token or a key could be.
-pub fn place(url: &str) -> &str {
+/// A URL as a log line may show it: the scheme, host and path, without a user and password
+/// before the host or the query and fragment after the path, where a token or a key could be.
+pub fn place(url: &str) -> String {
     let end = url.find(['?', '#']).unwrap_or(url.len());
-    &url[..end]
+    let url = &url[..end];
+    let Some(scheme) = url.find("://").map(|i| i + 3) else {
+        return url.to_string();
+    };
+    let host_end = url[scheme..].find('/').map_or(url.len(), |i| scheme + i);
+    match url[scheme..host_end].rfind('@') {
+        Some(at) => format!("{}{}", &url[..scheme], &url[scheme + at + 1..]),
+        None => url.to_string(),
+    }
+}
+
+/// Text that may quote a URL, such as an error from a download, with every URL in it passed
+/// through [`place`].
+pub fn scrub(text: &str) -> String {
+    text.split(' ')
+        .map(|word| {
+            if word.contains("://") {
+                place(word)
+            } else {
+                word.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Something a peer sent, made safe to put in a line: control characters escaped, so a
+/// newline cannot start a forged line of its own, and at most 200 characters of it.
+pub fn clean(text: &str) -> String {
+    const MOST: usize = 200;
+    let mut out: String = text
+        .chars()
+        .take(MOST)
+        .flat_map(char::escape_debug)
+        .collect();
+    if text.chars().nth(MOST).is_some() {
+        out.push('…');
+    }
+    out
 }
 
 #[cfg(test)]
@@ -96,5 +138,33 @@ mod tests {
             "http://127.0.0.1:8080/"
         );
         assert_eq!(place("https://example.com/a/b"), "https://example.com/a/b");
+    }
+
+    /// A user and password in a URL are as secret as a key in its query.
+    #[test]
+    fn a_logged_place_drops_a_user_and_password() {
+        assert_eq!(
+            place("https://me:hunter2@example.com/a?x=1"),
+            "https://example.com/a"
+        );
+        assert_eq!(place("https://example.com/a@b"), "https://example.com/a@b");
+    }
+
+    /// An error that quotes the URL it failed on loses the same parts.
+    #[test]
+    fn a_scrubbed_error_quotes_its_url_without_the_secret_parts() {
+        assert_eq!(
+            scrub("could not fetch https://me:pw@x.org/f?key=k: (6) Could not resolve host"),
+            "could not fetch https://x.org/f (6) Could not resolve host"
+        );
+    }
+
+    /// A path sent by a peer cannot start a line of its own, or fill the log.
+    #[test]
+    fn what_a_peer_sent_is_escaped_and_cut_short() {
+        assert_eq!(clean("/a\ntrs80: forged"), "/a\\ntrs80: forged");
+        assert_eq!(clean("GET\r\n"), "GET\\r\\n");
+        let long = "x".repeat(500);
+        assert_eq!(clean(&long).chars().count(), 201);
     }
 }

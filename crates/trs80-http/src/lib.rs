@@ -17,7 +17,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use trs80_agent::{encode, Agent, Body};
 use trs80_core::{CellRect, Roms, TextEncoding};
-use trs80_host::Session;
+use trs80_host::{diag, Session};
 
 /// Largest request body accepted. A tool call is a few hundred bytes of JSON; a
 /// megabyte is generous and still small enough that claiming it costs nothing.
@@ -217,7 +217,10 @@ impl Server {
                 .peer_addr()
                 .map(|a| a.to_string())
                 .unwrap_or_default();
-            trs80_host::diag::debug(|| format!("http {method} {path} from {peer}"));
+            trs80_host::diag::debug(|| {
+                let (method, path) = (diag::clean(method), diag::clean(path));
+                format!("http {method} {path} from {peer}")
+            });
         }
 
         // Headers: the content length, and the Origin/Host pair that says whether a
@@ -455,7 +458,10 @@ fn query_token(query: &str) -> String {
 /// much body the request claimed and whether it is safe to read — the 413 gate runs
 /// first precisely so that an unbounded claim is refused without being read at all.
 fn refuse(stream: &mut TcpStream, status: u16, body: &[u8]) -> std::io::Result<()> {
-    trs80_host::diag::debug(|| format!("http {status}: {}", String::from_utf8_lossy(body)));
+    trs80_host::diag::debug(|| {
+        let why = diag::clean(&String::from_utf8_lossy(body));
+        format!("http {status}: {why}")
+    });
     reply(stream, status, "text/plain", body)
 }
 

@@ -11,6 +11,7 @@
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use trs80_agent::{Agent, Body};
+use trs80_host::diag;
 
 /// The revision this server prefers, and what it names when it has no better answer.
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
@@ -236,9 +237,10 @@ pub fn serve(
 
         let answer = handle(agent, method, params);
         trs80_host::diag::debug(|| {
+            // Both came from the client, so neither may start a line of its own.
             let what = match &tool {
-                Some(t) if method == "tools/call" => format!("{method} {t}"),
-                _ => method.to_string(),
+                Some(t) if method == "tools/call" => format!("{method} {}", diag::clean(t)),
+                _ => diag::clean(method),
             };
             let ms = started.elapsed().as_millis();
             match &answer {

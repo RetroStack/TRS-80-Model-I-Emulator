@@ -169,7 +169,10 @@ impl Downloader {
             let ms = started.elapsed().as_millis();
             match &answer {
                 Ok(reply) => format!("fetch {method} {place}: {} in {ms} ms", reply.status),
-                Err(e) => format!("fetch {method} {place}: failed in {ms} ms: {e}"),
+                Err(e) => format!(
+                    "fetch {method} {place}: failed in {ms} ms: {}",
+                    crate::diag::scrub(&e.to_string())
+                ),
             }
         });
         answer
@@ -252,7 +255,10 @@ impl Downloader {
                     "fetch {method} {place} with {tool}: {} bytes in {ms} ms",
                     bytes.len()
                 ),
-                Err(e) => format!("fetch {method} {place} with {tool}: failed in {ms} ms: {e}"),
+                Err(e) => format!(
+                    "fetch {method} {place} with {tool}: failed in {ms} ms: {}",
+                    crate::diag::scrub(&e.to_string())
+                ),
             }
         });
         answer

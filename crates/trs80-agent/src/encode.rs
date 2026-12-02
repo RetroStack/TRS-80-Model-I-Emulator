@@ -159,7 +159,7 @@ pub fn png_rgb(w: u32, h: u32, rgb: &[u8]) -> Result<Vec<u8>, png::EncodingError
         let mut enc = png::Encoder::new(&mut out, w, h);
         enc.set_color(png::ColorType::Rgb);
         enc.set_depth(png::BitDepth::Eight);
-        enc.set_compression(png::Compression::Best);
+        enc.set_compression(png::Compression::High);
         enc.write_header()?.write_image_data(rgb)?;
     }
     Ok(out)
@@ -189,7 +189,7 @@ pub fn png(bmp: &Bitmap, scale: u32) -> Result<Vec<u8>, png::EncodingError> {
         let mut enc = png::Encoder::new(&mut out, w, h);
         enc.set_color(png::ColorType::Grayscale);
         enc.set_depth(png::BitDepth::Eight);
-        enc.set_compression(png::Compression::Best);
+        enc.set_compression(png::Compression::High);
         enc.write_header()?.write_image_data(&raw)?;
     }
     Ok(out)
@@ -487,7 +487,12 @@ mod tests {
         let decoder = png::Decoder::new(std::io::Cursor::new(&bytes));
         let mut reader = decoder.read_info().unwrap();
         assert_eq!((reader.info().width, reader.info().height), (12, 24));
-        let mut buf = vec![0; reader.output_buffer_size()];
+        let mut buf = vec![
+            0;
+            reader
+                .output_buffer_size()
+                .expect("a frame that fits in memory")
+        ];
         let info = reader.next_frame(&mut buf).unwrap();
         // The lit pixel became a 2x2 block of white.
         assert_eq!(buf[(2 * info.width + 2) as usize], 0xFF);

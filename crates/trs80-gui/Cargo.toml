@@ -22,8 +22,9 @@ trs80-retrostore = { workspace = true }
 # The editor's Chat tab: the conversation, its providers and its tools are decided there, and
 # only drawn and carried here.
 trs80-chat = { workspace = true }
-# Decoding the store's thumbnails, which it is asked for as PNGs. eframe already builds this
-# crate with PNG for the window's icon on some systems, so it adds nothing to a build.
+# Decoding the store's thumbnails, which it is asked for as PNGs. `image` reads them with the
+# same `png` crate the agent writes screenshots with (the workspace's `png`, which must stay on
+# the version `image` uses), so this adds a decoder and not a second copy of the codec.
 image = { version = "0.25", default-features = false, features = ["png"] }
 # Optional so the window can be built on a machine with no audio development
 # headers — on Linux cpal links ALSA through pkg-config, which is the one native

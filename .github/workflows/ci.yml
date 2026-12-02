@@ -168,6 +168,9 @@ jobs:
       # Cheapest check here and the only one with no build: it needs no dependencies
       # resolved, so it fails in seconds rather than after the clippy compile.
       - run: cargo fmt --all --check
+      # The two phone bridges have lockfiles of their own, and nothing kept them on the
+      # versions this workspace is tested with. No build either: it reads the three files.
+      - run: sh scripts/check-lockfiles.sh
       - name: System packages
         run: |
           sudo apt-get update

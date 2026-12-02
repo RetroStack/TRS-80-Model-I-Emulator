@@ -44,7 +44,9 @@ fn the_app_icon_is_the_drawing() {
         return;
     }
 
-    let mut decoder = png::Decoder::new(fs::File::open(icon_path()).unwrap());
+    let mut decoder = png::Decoder::new(std::io::BufReader::new(
+        fs::File::open(icon_path()).unwrap(),
+    ));
     decoder.set_transformations(png::Transformations::IDENTITY);
     let mut reader = decoder.read_info().unwrap();
     let info = reader.info();
@@ -54,7 +56,12 @@ fn the_app_icon_is_the_drawing() {
         (png::ColorType::Rgb, png::BitDepth::Eight),
         "the App Store refuses an icon with an alpha channel"
     );
-    let mut got = vec![0; reader.output_buffer_size()];
+    let mut got = vec![
+        0;
+        reader
+            .output_buffer_size()
+            .expect("an icon that fits in memory")
+    ];
     reader.next_frame(&mut got).unwrap();
     let differ = got
         .chunks(3)

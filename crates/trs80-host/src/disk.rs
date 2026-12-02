@@ -118,6 +118,10 @@ fn make_room(path: &Path) -> Result<(), DiskError> {
 /// error half way through leaves the image truncated, and the original is gone. Writing
 /// beside it and renaming means the source survives anything short of a completed
 /// write. Write-back re-encodes the whole image, so there is a lot to lose here.
+///
+/// Through [`files::replace`](crate::files::replace), whose temp file is made new: a disk
+/// in a downloaded folder can come with a link where the temp file goes, and a plain write
+/// there followed it.
 fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), DiskError> {
     // A read-only source stays read-only. `rename` over one succeeds on Unix whenever
     // the *directory* is writable, which is not what "cannot be written back to" has
@@ -128,22 +132,10 @@ fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), DiskError> {
         }
     }
 
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(".trs80-tmp");
-    let tmp = path.with_file_name(name);
-
     // Errors here used to be flattened into `ReadOnlyFile`, so a full disk, a deleted
     // parent directory and an unwritable file all said the same wrong thing.
-    let named = |e: std::io::Error| DiskError::Named(format!("{}: {e}", path.display()));
-    if let Err(e) = std::fs::write(&tmp, bytes) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(named(e));
-    }
-    if let Err(e) = std::fs::rename(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(named(e));
-    }
-    Ok(())
+    crate::files::replace(path, bytes)
+        .map_err(|e| DiskError::Named(format!("{}: {e}", path.display())))
 }
 
 impl DiskHost {
@@ -312,6 +304,31 @@ mod tests {
 
     fn write_blank(path: &Path, format: Format) {
         std::fs::write(path, format.write(&jv1::blank(35)).unwrap()).unwrap();
+    }
+
+    /// A link planted where the write-back's temp file goes is not written through.
+    ///
+    /// A disk in a downloaded folder can come with `<image>.trs80-tmp` beside it as a link,
+    /// and the write-back wrote the whole re-encoded image to wherever it pointed.
+    #[cfg(unix)]
+    #[test]
+    fn saving_a_disk_does_not_follow_a_planted_link() {
+        let path = temp("planted.jv1");
+        write_blank(&path, Format::Jv1);
+        let elsewhere = temp("planted.elsewhere");
+        std::fs::write(&elsewhere, b"not yours").unwrap();
+        let tmp = temp("planted.jv1.trs80-tmp");
+        let _ = std::fs::remove_file(&tmp);
+        std::os::unix::fs::symlink(&elsewhere, &tmp).unwrap();
+
+        let mut m = machine();
+        let host = DiskHost::default();
+        m.insert_disk(0, std::sync::Arc::new(jv1::blank(35)));
+        host.save_as(&m, 0, &path, Format::Jv1, true).unwrap();
+        assert_eq!(std::fs::read(&elsewhere).unwrap(), b"not yours");
+        for p in [&path, &elsewhere, &tmp] {
+            let _ = std::fs::remove_file(p);
+        }
     }
 
     /// Writing to a mounted disk must not touch the file until someone says so.

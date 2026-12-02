@@ -405,9 +405,11 @@ pub fn place(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
             Ok(there) if there == bytes => return Ok(path),
             Ok(_) => continue,
             Err(e) if e.kind() == ErrorKind::NotFound => {
+                // Made new, never opened: a link planted at the hidden name is removed
+                // rather than written through.
                 let part = dir.join(format!(".{candidate}.part-{}", std::process::id()));
-                let written =
-                    std::fs::write(&part, bytes).and_then(|()| std::fs::rename(&part, &path));
+                let written = crate::files::write_fresh(&part, bytes)
+                    .and_then(|()| std::fs::rename(&part, &path));
                 if written.is_err() {
                     let _ = std::fs::remove_file(&part);
                 }
@@ -512,6 +514,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    /// A link planted at the hidden name a new file is written under is not followed.
+    #[cfg(unix)]
+    #[test]
+    fn placing_a_file_does_not_follow_a_planted_link() {
+        let dir = scratch("planted");
+        let elsewhere = dir.join("elsewhere");
+        std::fs::write(&elsewhere, b"not yours").unwrap();
+        let part = dir.join(format!(".game.cas.part-{}", std::process::id()));
+        std::os::unix::fs::symlink(&elsewhere, &part).unwrap();
+
+        let placed = place(&dir, "game.cas", b"tape").unwrap();
+        assert_eq!(std::fs::read(&elsewhere).unwrap(), b"not yours");
+        assert_eq!(std::fs::read(placed).unwrap(), b"tape");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn touch(dir: &Path, rel: &str, bytes: usize) {

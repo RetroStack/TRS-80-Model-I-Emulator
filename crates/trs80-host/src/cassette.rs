@@ -249,9 +249,13 @@ impl TapeHost {
     }
 
     /// Write a recording to a path, choosing the container from its extension.
+    ///
+    /// Whole or not at all, through [`files::replace`](crate::files::replace): a write cut
+    /// short used to leave the file truncated, and when it was the tape being replaced, that
+    /// tape was gone.
     pub fn save(&self, path: &Path) -> Result<usize, TapeError> {
         let bytes = self.commit(Format::of_path(path))?;
-        std::fs::write(path, &bytes)?;
+        crate::files::replace(path, &bytes)?;
         Ok(bytes.len())
     }
 

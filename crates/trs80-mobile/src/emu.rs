@@ -531,7 +531,7 @@ impl Emu {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{name}: {e}"))?;
         }
-        std::fs::write(&path, text.as_bytes()).map_err(|e| format!("{name}: {e}"))
+        trs80_host::files::replace(&path, text.as_bytes()).map_err(|e| format!("{name}: {e}"))
     }
 
     /// Only assembly, and only inside the sandbox `resolve` already enforces.
@@ -966,7 +966,7 @@ impl Emu {
         let path = self.resolve(name)?;
         let snap = self.session.with(|c| c.machine.snapshot());
         let bytes = postcard_encode(&snap)?;
-        std::fs::write(&path, bytes).map_err(|e| format!("{name}: {e}"))
+        trs80_host::files::replace(&path, &bytes).map_err(|e| format!("{name}: {e}"))
     }
 
     pub fn load_state(&self, name: &str) -> Result<(), String> {

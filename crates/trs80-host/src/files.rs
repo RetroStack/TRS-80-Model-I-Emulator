@@ -13,19 +13,25 @@ pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut tmp = OsString::from(path.as_os_str());
     tmp.push(".trs80-tmp");
     let tmp = PathBuf::from(tmp);
-    // A link here is removed, not followed; anything else left over from a write that died goes
-    // the same way.
-    let _ = std::fs::remove_file(&tmp);
-    let written = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp)
-        .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()))
-        .and_then(|()| std::fs::rename(&tmp, path));
+    let written = write_fresh(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, path));
     if written.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
     written
+}
+
+/// Write `bytes` to a file made new at `path`, and wait until they are on the disk.
+///
+/// Whatever is at `path` already goes first. A link planted there is removed, not followed, so
+/// the bytes cannot be steered onto another file; anything left over from a write that died
+/// goes the same way. For the hidden half of a write that is renamed into place afterwards.
+pub fn write_fresh(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let _ = std::fs::remove_file(path);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()))
 }
 
 /// This user's own folder for what the app keeps between runs, whichever folder it was started

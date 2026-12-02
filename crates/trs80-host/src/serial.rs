@@ -212,9 +212,9 @@ impl SerialHost {
         self.dropped
     }
 
-    /// Write the transcript out.
+    /// Write the transcript out, whole or not at all.
     pub fn save(&self, path: &Path) -> Result<usize, SerialError> {
-        std::fs::write(path, &self.transcript)?;
+        crate::files::replace(path, &self.transcript)?;
         Ok(self.transcript.len())
     }
 }

@@ -391,19 +391,21 @@ impl Settings {
 
     /// Write it, banner and all.
     ///
-    /// Through a sibling temp file and a rename, like the disk write-back: quitting is
-    /// exactly when a machine gets shut down under you, and a half-written settings file
+    /// Through [`files::replace`](crate::files::replace), like the disk write-back: quitting
+    /// is exactly when a machine gets shut down under you, and a half-written settings file
     /// that fails to parse would take the next launch's defaults with it.
+    ///
+    /// And not through a plain write to a temp file of its own, as it was. The file lives in
+    /// the folder the program was started in, which may be a downloaded games folder, and a
+    /// link planted at `trs80.toml.trs80-tmp` was followed: closing the window wrote the
+    /// settings over whatever it pointed at.
     pub fn write(&self, path: &Path) -> Result<(), SettingsError> {
         let body = toml::to_string_pretty(self).expect("a Settings always serialises");
         let text = format!("{BANNER}\n{body}");
-        let tmp = path.with_extension("toml.trs80-tmp");
-        let fail = |source| SettingsError::Write {
+        crate::files::replace(path, text.as_bytes()).map_err(|source| SettingsError::Write {
             path: path.to_path_buf(),
             source,
-        };
-        std::fs::write(&tmp, text.as_bytes()).map_err(fail)?;
-        std::fs::rename(&tmp, path).map_err(fail)
+        })
     }
 
     /// `./trs80.toml`, if it is there.
@@ -447,6 +449,32 @@ mod tests {
         p.push(format!("trs80-config-{}-{name}.toml", std::process::id()));
         let _ = std::fs::remove_file(&p);
         p
+    }
+
+    /// A link planted where the temp file goes is not written through.
+    ///
+    /// The settings file lives in whatever folder the program was started in, and that can
+    /// be a downloaded games folder. One that shipped `trs80.toml.trs80-tmp` as a link had
+    /// its target overwritten with these settings the moment the window closed.
+    #[cfg(unix)]
+    #[test]
+    fn writing_the_settings_does_not_follow_a_planted_link() {
+        let path = scratch("planted");
+        let elsewhere = path.with_extension("elsewhere");
+        std::fs::write(&elsewhere, b"not yours").unwrap();
+        let tmp = path.with_extension("toml.trs80-tmp");
+        let _ = std::fs::remove_file(&tmp);
+        std::os::unix::fs::symlink(&elsewhere, &tmp).unwrap();
+
+        Settings::default().write(&path).unwrap();
+        assert_eq!(std::fs::read(&elsewhere).unwrap(), b"not yours");
+        assert!(
+            Settings::read(&path).is_ok(),
+            "and the settings were written"
+        );
+        for p in [&path, &elsewhere, &tmp] {
+            let _ = std::fs::remove_file(p);
+        }
     }
 
     /// A machine nobody could ask for with flags, written and read back unchanged.

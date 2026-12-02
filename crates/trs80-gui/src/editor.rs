@@ -714,7 +714,8 @@ impl App {
                 .save_file(),
         };
         let Some(path) = path else { return };
-        match std::fs::write(&path, self.editor.text.as_bytes()) {
+        // Whole or not at all: a save cut short must not leave the source truncated.
+        match trs80_host::files::replace(&path, self.editor.text.as_bytes()) {
             Ok(()) => {
                 let said = format!("saved {}", file_name(&path));
                 self.editor.path = Some(path);

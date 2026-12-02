@@ -156,12 +156,19 @@ impl DiskHost {
     /// A file the filesystem says is read-only comes up write-protected, because the
     /// alternative is letting the machine write for an hour and discovering at eject
     /// that none of it can be saved.
+    ///
+    /// A disk already in the drive with writes the file does not have is written back first,
+    /// as `eject` does. If that fails the new disk is refused and the old one stays in, writes
+    /// and all: replacing it would throw those writes away, and every caller but the window
+    /// (which ejects first) used to do exactly that.
     pub fn insert(&mut self, m: &mut Machine, drive: usize, path: &Path) -> Result<(), DiskError> {
-        let state = self
-            .drives
-            .get_mut(drive)
-            .ok_or(DiskError::NoDrive(drive))?;
+        if drive >= self.drives.len() {
+            return Err(DiskError::NoDrive(drive));
+        }
+        // Read before anything else changes, so an unreadable file disturbs nothing.
         let (format, image) = Self::read(path)?;
+        self.flush(m, drive)?;
+        let state = &mut self.drives[drive];
         let read_only = std::fs::metadata(path)
             .map(|md| md.permissions().readonly())
             .unwrap_or(false);
@@ -376,6 +383,74 @@ mod tests {
         let track = fdc.drives[drive].track_mut(0).unwrap();
         let found = track.find(0, 2, None, Density::Single).unwrap();
         track.write_sector_data(&found, &[0xA5; 256]);
+    }
+
+    /// A disk put in over one with unsaved writes saves those writes first.
+    ///
+    /// `Machine::insert_disk` replaces the image and clears the drive's patches, so every
+    /// write since the last flush went with the old disk. The window ejects first, which
+    /// flushes; the agent's `load disk`, both phones' inserts and the library's "Insert in
+    /// drive 0" called this directly and lost them.
+    #[test]
+    fn a_disk_put_in_over_a_modified_one_saves_it_first() {
+        let first = temp("over-first.jv1");
+        let second = temp("over-second.jv1");
+        write_blank(&first, Format::Jv1);
+        write_blank(&second, Format::Jv1);
+        let before = std::fs::read(&first).unwrap();
+
+        let mut m = machine();
+        let mut host = DiskHost::default();
+        host.insert(&mut m, 0, &first).unwrap();
+        dirty_drive(&mut m, 0);
+        host.insert(&mut m, 0, &second).unwrap();
+
+        assert_ne!(
+            std::fs::read(&first).unwrap(),
+            before,
+            "the writes reached the first disk"
+        );
+        assert!(
+            host.drives[0].label.contains("over-second"),
+            "the new one is in"
+        );
+        assert!(!m.disk_dirty(0), "and the new disk is clean");
+        for p in [first, second] {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+
+    /// When those writes cannot be saved, the new disk is refused and the old one stays in,
+    /// writes and all, rather than being lost for the sake of the swap.
+    #[cfg(unix)]
+    #[test]
+    fn a_disk_whose_writes_cannot_be_saved_stays_in() {
+        use std::os::unix::fs::PermissionsExt;
+        let first = temp("stuck-first.jv1");
+        let second = temp("stuck-second.jv1");
+        write_blank(&first, Format::Jv1);
+        write_blank(&second, Format::Jv1);
+
+        let mut m = machine();
+        let mut host = DiskHost::default();
+        host.insert(&mut m, 0, &first).unwrap();
+        dirty_drive(&mut m, 0);
+        // Read-only from now on: the flush the swap needs will be refused.
+        std::fs::set_permissions(&first, std::fs::Permissions::from_mode(0o444)).unwrap();
+
+        let err = host
+            .insert(&mut m, 0, &second)
+            .expect_err("the swap is refused");
+        assert!(
+            err.to_string().contains("stuck-first"),
+            "names the disk: {err}"
+        );
+        assert!(m.disk_dirty(0), "the old disk is still in, with its writes");
+        assert!(host.drives[0].label.contains("stuck-first"));
+        let _ = std::fs::set_permissions(&first, std::fs::Permissions::from_mode(0o644));
+        for p in [first, second] {
+            let _ = std::fs::remove_file(p);
+        }
     }
 
     /// One unsaveable drive must not cost the others their contents.

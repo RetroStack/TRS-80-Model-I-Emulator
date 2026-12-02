@@ -16,6 +16,8 @@ mod library;
 mod pills;
 mod retrostore;
 mod settings;
+#[cfg(test)]
+mod testkit;
 mod toolbar;
 
 use eframe::egui;
@@ -2550,6 +2552,7 @@ fn app_icon() -> egui::IconData {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testkit::{self, said, Scratch};
     use trs80_core::video::VRAM_LEN;
 
     /// A screenshot carries the phosphor colour and the scanline dimming.
@@ -2611,66 +2614,6 @@ mod tests {
         );
     }
 
-    /// A window over a real machine, for the tests that need one.
-    ///
-    /// `App` needs a GL context to *paint*, not to be built, so the routing every door
-    /// goes through can be driven here rather than by clicking.
-    fn windowed(config: trs80_core::MachineConfig) -> App {
-        let roms = Roms::embedded();
-        let session = Session::spawn(config, roms.clone(), trs80_host::Speed::Unthrottled)
-            .expect("a machine thread");
-        App::new(
-            session,
-            &roms,
-            trs80_host::MediaLibrary::from_dirs(Vec::new()),
-            trs80_host::Settings::default(),
-            None,
-        )
-    }
-
-    /// A scratch directory that cleans itself up.
-    struct Scratch(std::path::PathBuf);
-
-    impl Scratch {
-        fn new(name: &str) -> Scratch {
-            let mut p = std::env::temp_dir();
-            p.push(format!("trs80-gui-{}-{name}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&p);
-            std::fs::create_dir_all(&p).expect("scratch directory");
-            Scratch(p)
-        }
-        /// A tape file. The container only has to decode: what is on it does not matter
-        /// to a test about which deck it lands in.
-        fn tape(&self, name: &str) -> std::path::PathBuf {
-            let p = self.0.join(name);
-            std::fs::write(&p, vec![0u8; 512]).expect("write tape");
-            p
-        }
-        /// A real blank disk surface, which `DiskHost::insert` will accept.
-        fn disk(&self, name: &str) -> std::path::PathBuf {
-            let p = self.0.join(name);
-            let layout = trs80_disk::Layout::TRSDOS_SD;
-            let image = trs80_disk::geometry::blank_image(&layout);
-            let bytes = trs80_disk::Format::Jv1.write(&image).expect("encode");
-            std::fs::write(&p, bytes).expect("write disk");
-            p
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    /// What the status bar is saying.
-    fn said(app: &App) -> String {
-        app.status
-            .as_ref()
-            .map(|s| s.text.clone())
-            .unwrap_or_default()
-    }
-
     /// A character generator can come from a file, and a file that is not one says so.
     ///
     /// `CharSource::File` was drawn, compared and saved, but nothing could choose it, and
@@ -2683,7 +2626,7 @@ mod tests {
         let font = dir.0.join("font.bin");
         let glyphs: Vec<u8> = (0..1024u32).map(|i| (i * 7) as u8).collect();
         std::fs::write(&font, &glyphs).expect("write font");
-        let mut app = windowed(trs80_core::MachineConfig::base_16k());
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Unthrottled);
 
         app.model.set(Edit::CharSet(CharSource::File(font.clone())));
         app.model.set(Edit::CharSetB(CharSource::File(font)));
@@ -2716,7 +2659,7 @@ mod tests {
     #[test]
     fn a_second_tape_replaces_the_first() {
         let dir = Scratch::new("tape-swap");
-        let mut app = windowed(trs80_core::MachineConfig::base_16k());
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Unthrottled);
 
         app.accept_file(dir.tape("first.cas"), false);
         assert!(said(&app).contains("deck 0"), "{}", said(&app));
@@ -2749,18 +2692,10 @@ mod tests {
         dir.tape("game.cas");
         std::fs::write(dir.0.join("raw.bin"), vec![0u8; 32]).unwrap();
 
-        let roms = Roms::embedded();
-        let session = Session::spawn(
+        let mut app = testkit::app_with(
             trs80_core::MachineConfig::base_16k(),
-            roms.clone(),
-            trs80_host::Speed::Unthrottled,
-        )
-        .expect("a machine thread");
-        let mut app = App::new(
-            session,
-            &roms,
-            trs80_host::MediaLibrary::from_dirs(vec![dir.0.clone()]),
-            trs80_host::Settings::default(),
+            Speed::Unthrottled,
+            vec![dir.0.clone()],
             None,
         );
 
@@ -2812,7 +2747,7 @@ mod tests {
     #[test]
     fn a_tape_the_machine_is_reading_is_not_swapped() {
         let dir = Scratch::new("tape-motor");
-        let mut app = windowed(trs80_core::MachineConfig::base_16k());
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Unthrottled);
         app.accept_file(dir.tape("playing.cas"), false);
 
         // Start the motor on the deck the machine selects.
@@ -2846,7 +2781,7 @@ mod tests {
     #[test]
     fn a_second_disk_replaces_the_first_through_an_eject() {
         let dir = Scratch::new("disk-swap");
-        let mut app = windowed(trs80_core::MachineConfig::ei_48k_disk());
+        let mut app = testkit::app(trs80_core::MachineConfig::ei_48k_disk(), Speed::Unthrottled);
 
         // This machine has two drives on the cable, and a free one always wins over a
         // swap — so filling both is what it takes to reach the swap at all.
@@ -2884,7 +2819,7 @@ mod tests {
     #[test]
     fn a_disk_needs_a_controller() {
         let dir = Scratch::new("disk-none");
-        let mut app = windowed(trs80_core::MachineConfig::base_16k());
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Unthrottled);
         app.accept_file(dir.disk("nowhere.dsk"), false);
         assert!(
             said(&app).contains("controller") || said(&app).contains("drive"),
@@ -2906,18 +2841,10 @@ mod tests {
         path.push(format!("trs80-window-save-{}.toml", std::process::id()));
         let _ = std::fs::remove_file(&path);
 
-        let roms = Roms::embedded();
-        let session = Session::spawn(
+        let mut app = testkit::app_with(
             trs80_core::MachineConfig::ei_48k(),
-            roms.clone(),
-            trs80_host::Speed::Unthrottled,
-        )
-        .expect("a machine thread");
-        let mut app = App::new(
-            session,
-            &roms,
-            trs80_host::MediaLibrary::from_dirs(Vec::new()),
-            trs80_host::Settings::default(),
+            Speed::Unthrottled,
+            Vec::new(),
             Some(path.clone()),
         );
 
@@ -2959,20 +2886,7 @@ mod tests {
     /// A run that owns no file says so instead of pretending to save.
     #[test]
     fn a_window_with_nowhere_to_save_does_not_pretend() {
-        let roms = Roms::embedded();
-        let session = Session::spawn(
-            trs80_core::MachineConfig::base_16k(),
-            roms.clone(),
-            trs80_host::Speed::Unthrottled,
-        )
-        .expect("a machine thread");
-        let mut app = App::new(
-            session,
-            &roms,
-            trs80_host::MediaLibrary::from_dirs(Vec::new()),
-            trs80_host::Settings::default(),
-            None,
-        );
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Unthrottled);
         app.save_on_exit = true;
         assert!(!app.save_settings(), "nowhere to write means no save");
         app.session.shutdown();
@@ -3017,6 +2931,7 @@ mod tests {
         own!("library.rs"),
         own!("pills.rs"),
         own!("retrostore.rs"),
+        own!("testkit.rs"),
         own!("toolbar.rs"),
         own!("settings/mod.rs"),
         own!("settings/model.rs"),

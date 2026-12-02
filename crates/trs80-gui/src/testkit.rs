@@ -1,0 +1,88 @@
+//! What the window's tests share: a window over a real machine, a scratch folder, and what the
+//! status bar says.
+//!
+//! Each of these was written out by hand where it was first needed: the window eight times
+//! across five files, the scratch folder and the status reader twice each. The copies had
+//! started to differ in small ways (one scratch folder was never created, another never
+//! removed), which is the usual first step of copies drifting apart.
+
+use crate::App;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+use trs80_core::{MachineConfig, Roms};
+use trs80_host::{MediaLibrary, Session, Settings, Speed};
+
+/// A window over a real machine, built the way the real one is.
+///
+/// `App` needs a GL context to *paint*, not to be built, so what the window does with a click
+/// can be driven from here rather than by clicking.
+pub(crate) fn app(config: MachineConfig, speed: Speed) -> App {
+    app_with(config, speed, Vec::new(), None)
+}
+
+/// [`app`], with a media library searching `media` and the settings written to `save_to`.
+pub(crate) fn app_with(
+    config: MachineConfig,
+    speed: Speed,
+    media: Vec<PathBuf>,
+    save_to: Option<PathBuf>,
+) -> App {
+    let roms = Roms::embedded();
+    let session = Session::spawn(config, roms.clone(), speed).expect("a machine thread");
+    App::new(
+        session,
+        &roms,
+        MediaLibrary::from_dirs(media),
+        Settings::default(),
+        save_to,
+    )
+}
+
+/// What the status bar is saying, or nothing.
+pub(crate) fn said(app: &App) -> String {
+    app.status
+        .as_ref()
+        .map(|s| s.text.clone())
+        .unwrap_or_default()
+}
+
+/// A scratch folder, created empty and removed when dropped.
+///
+/// The name carries the process and a counter as well as the caller's label, so two tests
+/// that pick the same label cannot share a folder.
+pub(crate) struct Scratch(pub(crate) PathBuf);
+
+impl Scratch {
+    pub(crate) fn new(name: &str) -> Scratch {
+        static N: AtomicU32 = AtomicU32::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        let p = std::env::temp_dir().join(format!("trs80-gui-{}-{n}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).expect("scratch directory");
+        Scratch(p)
+    }
+
+    /// A tape file. The container only has to decode: what is on it does not matter to a
+    /// test about which deck it lands in.
+    pub(crate) fn tape(&self, name: &str) -> PathBuf {
+        let p = self.0.join(name);
+        std::fs::write(&p, vec![0u8; 512]).expect("write tape");
+        p
+    }
+
+    /// A real blank disk surface, which `DiskHost::insert` will accept.
+    pub(crate) fn disk(&self, name: &str) -> PathBuf {
+        let p = self.0.join(name);
+        let layout = trs80_disk::Layout::TRSDOS_SD;
+        let image = trs80_disk::geometry::blank_image(&layout);
+        let bytes = trs80_disk::Format::Jv1.write(&image).expect("encode");
+        std::fs::write(&p, bytes).expect("write disk");
+        p
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}

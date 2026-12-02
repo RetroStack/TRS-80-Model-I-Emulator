@@ -1067,6 +1067,7 @@ fn stand_in(c: char) -> &'static str {
 mod tests {
     use super::*;
     use crate::browser::Pane;
+    use crate::testkit::{self, Scratch};
     use egui::accesskit::Role;
     use egui_kittest::kittest::{NodeT, Queryable};
     use egui_kittest::Harness;
@@ -1189,20 +1190,9 @@ mod tests {
         saved: trs80_host::settings::Chat,
         skills_file: Option<PathBuf>,
     ) -> App {
-        use trs80_core::{MachineConfig, Roms};
-        let roms = Roms::embedded();
-        let session = trs80_host::Session::spawn(
-            MachineConfig::base_16k(),
-            roms.clone(),
+        let mut app = testkit::app(
+            trs80_core::MachineConfig::base_16k(),
             trs80_host::Speed::Paused,
-        )
-        .expect("a machine thread");
-        let mut app = App::new(
-            session,
-            &roms,
-            trs80_host::MediaLibrary::from_dirs(Vec::new()),
-            trs80_host::Settings::default(),
-            None,
         );
         let inline = net.gate.is_none();
         app.chat = ChatTab::new(&saved, transport(net), keys.clone(), inline, skills_file);
@@ -1326,25 +1316,19 @@ mod tests {
         );
     }
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("trs80-gui-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     /// Check finds a version, Download fetches it and keeps it, and the next start uses it without
     /// going to GitHub. It is kept in the user's own folder, never beside the settings file.
     #[test]
     fn skills_are_checked_downloaded_kept_and_used_again() {
-        let dir = scratch("skills");
+        let scratch = Scratch::new("skills");
+        let dir = &scratch.0;
         let beside = skills_file(Some(&dir.join("trs80.toml")));
         assert_eq!(
             beside,
             trs80_host::files::user_dir().map(|d| d.join(SKILLS_FILE))
         );
         assert!(
-            !beside.is_some_and(|f| f.starts_with(&dir)),
+            !beside.is_some_and(|f| f.starts_with(dir)),
             "not where the window started"
         );
         assert_eq!(skills_file(None), None);
@@ -1392,14 +1376,14 @@ mod tests {
         );
         assert!(again.carried(GITHUB).is_empty() && again.carried("https://raw").is_empty());
         second.state().session.shutdown();
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// With no settings file the skills last the session; and a copy that cannot be written is
     /// still used, and the settings say why it was not kept.
     #[test]
     fn skills_with_nowhere_to_go_last_the_session() {
-        let dir = scratch("nowhere");
+        let scratch = Scratch::new("nowhere");
+        let dir = &scratch.0;
         // A file where the folder should be.
         std::fs::write(dir.join("blocked"), b"a file").unwrap();
         for (file, said) in [
@@ -1421,11 +1405,10 @@ mod tests {
             harness.state().session.shutdown();
         }
         assert_eq!(
-            std::fs::read_dir(&dir).unwrap().count(),
+            std::fs::read_dir(dir).unwrap().count(),
             1,
             "nothing was written"
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Save checks a key before it keeps it. A refused one is kept nowhere and the settings say

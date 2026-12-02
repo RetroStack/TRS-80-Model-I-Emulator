@@ -1030,12 +1030,11 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::App;
     use egui::accesskit::Role;
     use egui_kittest::kittest::NodeT;
     use egui_kittest::Harness;
-    use trs80_core::{MachineConfig, Roms};
-    use trs80_host::{MediaLibrary, Session, Settings, Speed};
+    use trs80_core::MachineConfig;
+    use trs80_host::Speed;
 
     /// Render every tab and write down what it contains.
     ///
@@ -1058,22 +1057,18 @@ mod tests {
     /// not as what is selected. Tabs, buttons, tick boxes, radio buttons, text boxes and
     /// every line of prose are covered.
     fn snapshot() -> String {
-        let roms = Roms::embedded();
-        let session = Session::spawn(MachineConfig::ei_48k_disk(), roms.clone(), Speed::Paused)
-            .expect("a machine thread");
-        let view = (*session.view()).clone();
         // A path to save to, because that is how the window is always launched: the CLI
         // hands it `Settings::default_path()` even in a directory with no file yet, and
         // with `None` the General tab hides the save controls this test is here to watch.
-        let mut app = App::new(
-            session,
-            &roms,
-            MediaLibrary::from_dirs(Vec::new()),
-            Settings::default(),
+        let mut app = crate::testkit::app_with(
+            MachineConfig::ei_48k_disk(),
+            Speed::Paused,
+            Vec::new(),
             // A fixed, made-up path rather than a scratch directory: the General tab
             // prints it, so a real temporary name would change the snapshot every run.
             Some(std::path::PathBuf::from("/tmp/trs80-snapshot/trs80.toml")),
         );
+        let view = (**app.session.view()).clone();
 
         let mut out = String::new();
         for tab in Tab::ALL {

@@ -359,11 +359,10 @@ fn button(ui: &mut egui::Ui, loading: &Loading, waiting: bool) -> Option<Press> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testkit::{self, said, Scratch};
     use egui_kittest::kittest::{NodeT, Queryable};
-    use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use trs80_core::{MachineConfig, Roms};
-    use trs80_host::Session;
+    use trs80_core::MachineConfig;
 
     /// A protobuf message written by hand, field by field, as the store's schema numbers them.
     #[derive(Default)]
@@ -431,46 +430,12 @@ mod tests {
         })
     }
 
-    /// A scratch media folder that cleans itself up.
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new(name: &str) -> Scratch {
-            let mut p = std::env::temp_dir();
-            p.push(format!("trs80-store-{}-{name}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&p);
-            Scratch(p)
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
     /// A running machine whose library saves into `media`, and whose store answers in-process.
     fn app(config: MachineConfig, transport: Transport, media: &Scratch) -> App {
-        let roms = Roms::embedded();
-        let session = Session::spawn(config, roms.clone(), trs80_host::Speed::Unthrottled)
-            .expect("a machine thread");
-        let mut app = App::new(
-            session,
-            &roms,
-            trs80_host::MediaLibrary::from_dirs(Vec::new()),
-            trs80_host::Settings::default(),
-            None,
-        );
+        let mut app = testkit::app(config, trs80_host::Speed::Unthrottled);
         app.store = StoreTab::new(transport, true);
         app.media_dir = media.0.display().to_string();
         app
-    }
-
-    fn said(app: &App) -> String {
-        app.status
-            .as_ref()
-            .map(|s| s.text.clone())
-            .unwrap_or_default()
     }
 
     #[test]

@@ -2828,17 +2828,9 @@ mod tests {
 
     /// A window with a paused machine, built the way the real one is.
     fn app() -> App {
-        use trs80_core::{MachineConfig, Roms};
-        use trs80_host::{MediaLibrary, Session, Settings, Speed};
-        let roms = Roms::embedded();
-        let session = Session::spawn(MachineConfig::base_16k(), roms.clone(), Speed::Paused)
-            .expect("a machine thread");
-        App::new(
-            session,
-            &roms,
-            MediaLibrary::from_dirs(Vec::new()),
-            Settings::default(),
-            None,
+        crate::testkit::app(
+            trs80_core::MachineConfig::base_16k(),
+            trs80_host::Speed::Paused,
         )
     }
 

@@ -280,6 +280,12 @@ memory map, or the full recipe for checking code it wrote. For a packaged, cross
 setup rather than a source checkout, use
 [RetroStack/TRS-80-Model-I-Claude](https://github.com/RetroStack/TRS-80-Model-I-Claude).
 
+**When something goes wrong**, set `TRS80_LOG=1` and run it again. Every MCP request, every
+request to the browser view, every download or web API call and every serial connection is
+then named on stderr, with its status and how long it took. Never on stdout, so `trs80 mcp`
+and `trs80 tool` work exactly as before, and never with a header, a body, a key or a query
+string, so the log can be pasted into a bug report.
+
 ## For an agent
 
 ```json

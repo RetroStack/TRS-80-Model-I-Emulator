@@ -227,8 +227,26 @@ pub fn serve(
         };
         let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
         let params = msg.get("params").cloned().unwrap_or(json!({}));
+        // The tool's name and nothing of its arguments, which carry the model's source code.
+        let tool = params
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let started = std::time::Instant::now();
 
-        let reply = match handle(agent, method, params) {
+        let answer = handle(agent, method, params);
+        trs80_host::diag::debug(|| {
+            let what = match &tool {
+                Some(t) if method == "tools/call" => format!("{method} {t}"),
+                _ => method.to_string(),
+            };
+            let ms = started.elapsed().as_millis();
+            match &answer {
+                Ok(_) => format!("mcp {what} in {ms} ms"),
+                Err((code, _)) => format!("mcp {what}: error {code} in {ms} ms"),
+            }
+        });
+        let reply = match answer {
             Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
             Err((code, message)) => {
                 json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})

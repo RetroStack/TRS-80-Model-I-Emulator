@@ -158,6 +158,24 @@ impl Downloader {
     /// An error is a transfer that did not happen: no connection, a timeout, a refused
     /// redirect. A server that answered, with any status at all, is a [`Reply`].
     pub fn exchange(self, http: &Http, secret: &[(String, String)]) -> Result<Reply, FetchError> {
+        let started = std::time::Instant::now();
+        let answer = self.exchange_once(http, secret);
+        crate::diag::debug(|| {
+            let method = match http.method {
+                Method::Get => "GET",
+                Method::Post => "POST",
+            };
+            let place = crate::diag::place(&http.url);
+            let ms = started.elapsed().as_millis();
+            match &answer {
+                Ok(reply) => format!("fetch {method} {place}: {} in {ms} ms", reply.status),
+                Err(e) => format!("fetch {method} {place}: failed in {ms} ms: {e}"),
+            }
+        });
+        answer
+    }
+
+    fn exchange_once(self, http: &Http, secret: &[(String, String)]) -> Result<Reply, FetchError> {
         if self != Downloader::Curl {
             return Err(FetchError::NeedsCurl);
         }
@@ -218,6 +236,29 @@ impl Downloader {
     }
 
     fn fetch(
+        self,
+        url: &str,
+        body: Option<&[u8]>,
+        progress: Progress,
+    ) -> Result<Vec<u8>, FetchError> {
+        let started = std::time::Instant::now();
+        let answer = self.fetch_once(url, body, progress);
+        crate::diag::debug(|| {
+            let method = if body.is_some() { "POST" } else { "GET" };
+            let (tool, place) = (self.name(), crate::diag::place(url));
+            let ms = started.elapsed().as_millis();
+            match &answer {
+                Ok(bytes) => format!(
+                    "fetch {method} {place} with {tool}: {} bytes in {ms} ms",
+                    bytes.len()
+                ),
+                Err(e) => format!("fetch {method} {place} with {tool}: failed in {ms} ms: {e}"),
+            }
+        });
+        answer
+    }
+
+    fn fetch_once(
         self,
         url: &str,
         body: Option<&[u8]>,

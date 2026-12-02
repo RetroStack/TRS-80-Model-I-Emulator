@@ -27,6 +27,7 @@
 
 pub mod audio;
 pub mod cassette;
+pub mod diag;
 pub mod disk;
 pub mod dos;
 pub mod fetch;

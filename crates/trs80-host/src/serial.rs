@@ -119,6 +119,7 @@ pub struct SerialHost {
 impl SerialHost {
     pub fn connect(&mut self, spec: &str) -> Result<(), SerialError> {
         self.endpoint = Endpoint::parse(spec)?;
+        crate::diag::debug(|| format!("serial: plugged into {spec}"));
         Ok(())
     }
 
@@ -181,7 +182,8 @@ impl SerialHost {
                 }
             }
             Endpoint::Listening(listener) => {
-                if let Ok((stream, _)) = listener.accept() {
+                if let Ok((stream, peer)) = listener.accept() {
+                    crate::diag::debug(|| format!("serial: {peer} connected"));
                     let _ = stream.set_nodelay(true);
                     let _ = stream.set_nonblocking(true);
                     self.endpoint = Endpoint::Tcp(stream);

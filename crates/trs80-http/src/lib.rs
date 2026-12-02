@@ -210,6 +210,15 @@ impl Server {
         // the bundled page requests, cache-busting every frame, so its picture had
         // never once loaded.
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
+        // Not the two the page polls several times a second, which would bury everything
+        // else; and never the query, which is where the run token rides.
+        if !matches!(path, "/screen.png" | "/screen.txt") {
+            let peer = stream
+                .peer_addr()
+                .map(|a| a.to_string())
+                .unwrap_or_default();
+            trs80_host::diag::debug(|| format!("http {method} {path} from {peer}"));
+        }
 
         // Headers: the content length, and the Origin/Host pair that says whether a
         // browser POST came from our own page or someone else's. Bounded in count as
@@ -446,6 +455,7 @@ fn query_token(query: &str) -> String {
 /// much body the request claimed and whether it is safe to read — the 413 gate runs
 /// first precisely so that an unbounded claim is refused without being read at all.
 fn refuse(stream: &mut TcpStream, status: u16, body: &[u8]) -> std::io::Result<()> {
+    trs80_host::diag::debug(|| format!("http {status}: {}", String::from_utf8_lossy(body)));
     reply(stream, status, "text/plain", body)
 }
 

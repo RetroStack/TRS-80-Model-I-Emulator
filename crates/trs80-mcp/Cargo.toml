@@ -9,10 +9,11 @@ repository.workspace = true
 
 [dependencies]
 trs80-agent = { workspace = true }
+# The `TRS80_LOG` debug lines on stderr. Already in the tree through the agent.
+trs80-host = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
 # Tests only: the schema checks and the contention harness build a real machine.
-# The server itself reaches one through trs80-agent and names neither crate.
+# The server itself reaches one through trs80-agent.
 trs80-core = { workspace = true }
-trs80-host = { workspace = true }

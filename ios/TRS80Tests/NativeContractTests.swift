@@ -39,6 +39,17 @@ struct NativeContractTests {
         return try String(contentsOf: url, encoding: .utf8)
     }
 
+    /// The portable half both bridges re-export, `crates/trs80-mobile` at the repository root.
+    static let sharedDirectory: URL = rustDirectory
+        .deletingLastPathComponent()          // .../ios
+        .deletingLastPathComponent()          // the repository
+        .appendingPathComponent("crates/trs80-mobile")
+
+    static func shared(_ name: String) throws -> String {
+        let url = sharedDirectory.appendingPathComponent(name)
+        return try String(contentsOf: url, encoding: .utf8)
+    }
+
     /// `pub const NAME: c_int = 7;`
     static func constant(_ name: String, in source: String) throws -> Int {
         let pattern = "const\\s+\(name)\\s*:\\s*c_int\\s*=\\s*(\\d+)\\s*;"
@@ -80,7 +91,7 @@ struct NativeContractTests {
     /// space bar the other hand is holding.
     @Test("The input sources have the same numbers in Swift, Rust and the header")
     func inputSources() throws {
-        let keys = try Self.source("src/keys.rs")
+        let keys = try Self.shared("src/keys.rs")
         let header = try Self.source("include/trs80.h")
 
         for (variant, swift) in [("Keyboard", KeySource.keyboard), ("Pad", KeySource.pad)] {
@@ -119,7 +130,7 @@ struct NativeContractTests {
     /// fail anywhere: ENTER would quietly come out black.
     @Test("The keyboard's families have the same numbers in Swift and Rust")
     func keyboardFamilies() throws {
-        let keys = try Self.source("src/keys.rs")
+        let keys = try Self.shared("src/keys.rs")
         let body = try #require(
             try Regex(#"pub enum Family \{([\s\S]*?)\n\}"#).firstMatch(in: keys)?[1].substring,
             "Family is not declared in keys.rs"

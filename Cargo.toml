@@ -19,6 +19,7 @@ default-members = [
     "crates/trs80-mcp",
     "crates/trs80-chat",
     "crates/trs80-http",
+    "crates/trs80-mobile",
     "crates/trs80-cli",
 ]
 
@@ -48,6 +49,7 @@ trs80-chat = { path = "crates/trs80-chat" }
 # the window would drag cpal in behind the CLI's `audio` feature's back.
 trs80-gui = { path = "crates/trs80-gui", default-features = false }
 trs80-http = { path = "crates/trs80-http" }
+trs80-mobile = { path = "crates/trs80-mobile" }
 
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 serde_json = "1"

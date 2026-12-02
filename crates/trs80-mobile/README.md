@@ -1,0 +1,37 @@
+# trs80-mobile
+
+The portable half of the Android and iOS apps: everything the phone apps decide, as ordinary
+Rust with no platform in it.
+
+Each app has a bridge crate, [`android/rust`](../../android/rust) and
+[`ios/rust`](../../ios/rust). A bridge converts types at its platform's boundary (JNI on
+Android, a C ABI on iOS) and nothing else, and re-exports this crate's modules, so the code on
+either side of the boundary reads the same on both phones. What the app does is decided here,
+once, and drawn by Kotlin and Swift.
+
+This crate used to be two copies, one in each bridge, kept in step by hand. Each bridge is its
+own Cargo workspace, so CI built neither copy. Here it is a member of the root workspace, and
+`cargo test` builds and tests it with everything else, on a machine with no phone toolchain.
+
+## What is in it
+
+| | |
+|---|---|
+| `keys` | the Model I keyboard as data: every matrix position, the layout an app draws, its families and shades, and which control is holding a key down |
+
+## How it is checked
+
+```sh
+cargo test -p trs80-mobile
+./android/test.sh   # the Android bridge and app, against this crate
+./ios/test.sh       # the iOS bridge and app, against this crate
+```
+
+The apps' contract tests (`NativeContractTest.kt`, `NativeContractTests.swift`) read this
+crate's source by path, and check that the numbers and names each app keeps match it.
+
+## Where it sits
+
+Depends on `trs80-core`. Used by the two bridge crates, `trs80-android` and `trs80-ios`.
+
+Part of [TRS-80 Model I](../../README.md).

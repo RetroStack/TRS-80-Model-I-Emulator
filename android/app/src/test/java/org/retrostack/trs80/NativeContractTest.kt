@@ -30,7 +30,7 @@ class NativeContractTest {
     }
 
     private val lib: String by lazy { File("../rust/src/lib.rs").readText() }
-    private val keys: String by lazy { File("../rust/src/keys.rs").readText() }
+    private val keys: String by lazy { File("../../crates/trs80-mobile/src/keys.rs").readText() }
 
     /** `const NAME: jint = 7;` */
     private fun rustConst(name: String): Int {

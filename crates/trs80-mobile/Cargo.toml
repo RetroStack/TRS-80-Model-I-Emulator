@@ -1,0 +1,12 @@
+[package]
+name = "trs80-mobile"
+description = "The portable half of the TRS-80 Model I emulator's Android and iOS apps"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+trs80-core = { workspace = true }

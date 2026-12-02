@@ -23,6 +23,9 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+# The portable half: what the app does, as ordinary Rust with no platform in it. One crate for
+# both apps, built and tested by the root workspace; this crate converts types and re-exports it.
+trs80-mobile = { path = "../../crates/trs80-mobile" }
 trs80-core = { path = "../../crates/trs80-core" }
 trs80-host = { path = "../../crates/trs80-host" }
 trs80-tape = { path = "../../crates/trs80-tape" }

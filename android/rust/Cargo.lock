@@ -545,6 +545,7 @@ dependencies = [
  "trs80-disk",
  "trs80-host",
  "trs80-icon",
+ "trs80-mobile",
  "trs80-retrostore",
  "trs80-tape",
 ]
@@ -610,6 +611,13 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "trs80-agent",
+]
+
+[[package]]
+name = "trs80-mobile"
+version = "0.1.0"
+dependencies = [
+ "trs80-core",
 ]
 
 [[package]]

@@ -271,6 +271,8 @@ fn corrupt_data_crc(track: &mut Track, found: &crate::track::FoundSector) {
 pub fn write(image: &DiskImage) -> Result<Vec<u8>, ImageError> {
     let mut headers: Vec<[u8; 3]> = Vec::new();
     let mut data: Vec<u8> = Vec::new();
+    // Where the first block's sectors end in `data`, once there are enough to fill it.
+    let mut first_data = usize::MAX;
 
     for t in 0..image.tracks() {
         for side in 0..image.sides() {
@@ -299,6 +301,9 @@ pub fn write(image: &DiskImage) -> Result<Vec<u8>, ImageError> {
                     flags |= FLAG_ERROR;
                 }
                 headers.push([found.id.track, found.id.sector, flags]);
+                if headers.len() == HEADERS {
+                    first_data = data.len() + found.id.len();
+                }
                 match track.read_sector_data(&found) {
                     Some(d) => data.extend_from_slice(d),
                     None => data.resize(data.len() + found.id.len(), 0),
@@ -311,12 +316,19 @@ pub fn write(image: &DiskImage) -> Result<Vec<u8>, ImageError> {
         return Err(ImageError::TooManySectors { limit: HEADERS * 2 });
     }
 
-    let mut out = Vec::with_capacity(BLOCK_LEN + data.len());
+    // Each block is followed by its own sectors, which is where `parse` looks for the
+    // second: straight after the first block's data. Writing the first block and then every
+    // sector, as this once did, put the second block's sectors where its directory belongs.
+    let writable = !image.write_protected();
+    let mut out = Vec::with_capacity(2 * BLOCK_LEN + data.len());
     let first = headers.len().min(HEADERS);
-    emit_block(&mut out, &headers[..first], !image.write_protected());
-    // Only the first block's data goes here; a second block would need its own split,
-    // and no Model I disk comes close to 2,901 sectors.
-    out.extend_from_slice(&data);
+    let split = first_data.min(data.len());
+    emit_block(&mut out, &headers[..first], writable);
+    out.extend_from_slice(&data[..split]);
+    if headers.len() > HEADERS {
+        emit_block(&mut out, &headers[HEADERS..], writable);
+        out.extend_from_slice(&data[split..]);
+    }
     Ok(out)
 }
 
@@ -443,6 +455,36 @@ mod tests {
     }
 
     /// Write protection is a byte, and it is inverted relative to the obvious reading.
+    /// A disk of more sectors than one header block holds is written as two blocks, each
+    /// followed by its own sectors, which is how it is read.
+    ///
+    /// The writer accepted up to two blocks' worth but emitted only the first block, then the
+    /// data of every sector. Reading took the data after the first block's sectors for a
+    /// second directory: an 82-track double-sided double-density disk (2,936 sectors) failed
+    /// as truncated, and smaller overflows lost their last sectors silently. Write-back
+    /// re-encodes into the container the disk came from, so a loaded two-block JV3 was
+    /// corrupted by being saved.
+    #[test]
+    fn a_disk_of_more_than_one_header_block_round_trips() {
+        let layout = crate::geometry::Layout {
+            tracks: 82,
+            sides: 2,
+            ..crate::geometry::Layout::TRSDOS_DD
+        };
+        let img = crate::geometry::blank_image(&layout);
+        let sectors: usize = (0..img.tracks())
+            .flat_map(|t| (0..img.sides()).map(move |s| (t, s)))
+            .filter_map(|(t, s)| img.track(t, s))
+            .map(|k| k.idams.len())
+            .sum();
+        assert!(
+            sectors > HEADERS,
+            "the test needs a second block: {sectors}"
+        );
+        let bytes = write(&img).unwrap();
+        same_sectors(&img, &parse(&bytes).expect("both blocks read back"));
+    }
+
     #[test]
     fn write_protection_round_trips() {
         let img = image(2, 1, Density::Single);

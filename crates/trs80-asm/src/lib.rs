@@ -65,11 +65,11 @@ pub struct Diagnostic {
     /// Where on the line the problem is, as a **0-based byte offset** into `source` — the
     /// same convention [`lex::Spanned::col`] and [`lex::LexError::col`] use.
     ///
-    /// `None` far more often than you would hope, and deliberately so. Only the lexer
-    /// reports a position: everything the two passes find travels as `Result<_, String>`
-    /// through `Pass::line`, [`expr::Parser`] and `inst`'s `EncResult`, none of which
-    /// carry one. Those columns are recovered afterwards from the wording of the message
-    /// (see `subject`), and recovery that is not certain reports nothing at all.
+    /// `None` more often than you would hope, and deliberately so. The lexer reports a
+    /// position; everything the two passes find travels as an [`AsmError`], which names the
+    /// token it is about when there is one, and the column is where that token is on the
+    /// line. A token that appears twice, or one the lexer kept no spelling of (a number, a
+    /// string), gives no column: that is not certain, so nothing is reported.
     ///
     /// A caret on the wrong token is worse than no caret: it sends someone to study a line
     /// that is fine, and they believe it, because the tool sounded sure.
@@ -236,6 +236,75 @@ struct SrcLine {
     number: usize,
     text: String,
     toks: Vec<Spanned>,
+}
+
+/// What went wrong on a line, and the token on it the problem is about, if one is.
+///
+/// The token is what puts a caret under the right place, and it is named where the error is
+/// made, by the code that knows which token it was looking at. It used to be read back out
+/// of the message afterwards (a backticked word, an "unknown instruction" prefix, an "is not
+/// defined" suffix), so rewording a message could silently cost it its caret, and a message
+/// that named its token any other way, such as the duplicate-label one, never had one.
+///
+/// Displays as the message alone, so turning one into text is what it always was.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct AsmError {
+    pub message: String,
+    /// The token's spelling, compared without regard to case. `None` when the problem is not
+    /// one token's: a value out of range, an operand that does not fit.
+    pub subject: Option<String>,
+}
+
+impl AsmError {
+    /// An error about one token on the line.
+    pub fn about(subject: impl Into<String>, message: impl Into<String>) -> AsmError {
+        AsmError {
+            message: message.into(),
+            subject: Some(subject.into()),
+        }
+    }
+}
+
+impl From<String> for AsmError {
+    fn from(message: String) -> AsmError {
+        AsmError {
+            message,
+            subject: None,
+        }
+    }
+}
+
+impl From<&str> for AsmError {
+    fn from(message: &str) -> AsmError {
+        AsmError::from(message.to_string())
+    }
+}
+
+impl core::fmt::Display for AsmError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl core::error::Error for AsmError {}
+
+/// What a token is called in source, for an error about it: its spelling, or `None` for one
+/// whose spelling the lexer did not keep (a number, a string), which no caret could find.
+pub(crate) fn spelling(tok: &Tok) -> Option<String> {
+    match tok {
+        Tok::Ident(name) => Some(name.clone()),
+        Tok::Punct(c) => Some(c.to_string()),
+        Tok::Here => Some("$".to_string()),
+        Tok::Num(_) | Tok::Str(_) => None,
+    }
+}
+
+/// An error about `tok`, with it as the subject when it can be found on the line.
+pub(crate) fn about_token(tok: &Tok, message: String) -> AsmError {
+    match spelling(tok) {
+        Some(s) => AsmError::about(s, message),
+        None => AsmError::from(message),
+    }
 }
 
 struct Symbols {
@@ -462,61 +531,32 @@ pub fn assemble(src: &str, mut opts: Options) -> Result<Assembly, Vec<Diagnostic
 
 impl core::error::Error for Diagnostic {}
 
-fn diag(l: &SrcLine, severity: Severity, message: impl Into<String>) -> Diagnostic {
-    let message = message.into();
-    let (col, len) = locate(l, &message).unzip_or_default();
+fn diag(l: &SrcLine, severity: Severity, error: impl Into<AsmError>) -> Diagnostic {
+    let error = error.into();
+    let (col, len) = error
+        .subject
+        .as_deref()
+        .and_then(|subject| locate(l, subject))
+        .unzip_or_default();
     Diagnostic {
         line: l.number,
         col,
         len,
         severity,
-        message,
+        message: error.message,
         source: l.text.clone(),
     }
 }
 
-/// The identifier a message is about, read out of the message's own wording.
-///
-/// The two passes throw positions away — `Pass::line`, `expr::Parser::expr` and `inst`'s
-/// public `EncResult` all return `Result<_, String>` — so there is nothing to thread
-/// through. What there *is* is the message, and these messages name the token they are
-/// about. Recovering it from there costs nothing and breaks no published signature.
-///
-/// Only the shapes the assembler actually produces are recognised, rather than anything
-/// resembling a word. A general "find any word that is also a token" rule would happily
-/// match `A` in "LD needs a register pair" and point at a register that is not the
-/// problem. Better to return nothing for a message this does not know.
-fn subject(message: &str) -> Option<&str> {
-    // `Tok`'s Display already wraps an identifier in backticks, so any message built from
-    // a token says which one — as long as it says it once. Two pairs is two plausible
-    // carets and no way to choose between them.
-    // Splitting on a backtick puts the quoted runs at the odd indices, so `skip(1)` then
-    // `step_by(2)` walks exactly the candidates and nothing else.
-    let mut quoted = message.split('`').skip(1).step_by(2);
-    match (quoted.next(), quoted.next()) {
-        (Some(one), None) => return Some(one),
-        // Two candidates and no way to choose between them.
-        (Some(_), Some(_)) => return None,
-        (None, _) => {}
-    }
-    // The three shapes built from a bare `&str` rather than from a token.
-    for prefix in ["unknown instruction ", "unknown directive "] {
-        if let Some(rest) = message.strip_prefix(prefix) {
-            return Some(rest);
-        }
-    }
-    message.strip_suffix(" is not defined")
-}
-
-/// Where on the line that identifier is, if exactly one token is it.
+/// Where on the line `want` is, if exactly one token is it.
 ///
 /// Case-insensitively, because a mnemonic reaches the message already upper-cased
 /// (`inst::encode` does that at its door) while the source may well be lower-case.
 ///
 /// **Exactly one, or nothing.** `LD A,FOO+FOO` names `FOO` twice and there is no reason to
 /// prefer either; underlining the first would be a guess dressed as a fact.
-fn locate(l: &SrcLine, message: &str) -> Option<(usize, usize)> {
-    let want = subject(message)?.trim();
+fn locate(l: &SrcLine, want: &str) -> Option<(usize, usize)> {
+    let want = want.trim();
     if want.is_empty() {
         return None;
     }
@@ -699,7 +739,7 @@ impl Pass {
         self.started = false;
     }
 
-    fn line(&mut self, l: &SrcLine, syms: &mut Symbols) -> Result<(), String> {
+    fn line(&mut self, l: &SrcLine, syms: &mut Symbols) -> Result<(), AsmError> {
         if self.done || l.toks.is_empty() {
             self.record(l, &[]);
             return Ok(());
@@ -743,7 +783,7 @@ impl Pass {
 
         let Some(Tok::Ident(word)) = p.peek().cloned() else {
             return Err(match p.peek() {
-                Some(t) => format!("expected an instruction, found {t}"),
+                Some(t) => about_token(t, format!("expected an instruction, found {t}")),
                 None => "expected an instruction".into(),
             });
         };
@@ -755,7 +795,7 @@ impl Pass {
             // not, so `DB 1 2 3` assembled as `DB 1` and dropped the rest, and
             // `ORG 100h JUNK` was accepted — shifting every address after it.
             if !p.at_end() {
-                return Err("trailing text after the operands".to_string());
+                return Err("trailing text after the operands".into());
             }
             self.record(l, &bytes);
             return Ok(());
@@ -768,7 +808,7 @@ impl Pass {
         );
         let (a, b, c) = self.operands(&mut p, syms, branch)?;
         if !p.at_end() {
-            return Err("trailing text after the operands".to_string());
+            return Err("trailing text after the operands".into());
         }
         let enc = inst::encode(&word, &a, &b, &c, start, !self.lenient)?;
         self.emit(&enc.bytes);
@@ -782,13 +822,13 @@ impl Pass {
         name: &str,
         value: i64,
         is_address: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), AsmError> {
         let key = syms.qualify(name);
         match syms.map.get_mut(&key) {
             Some(existing) if self.lenient => {
-                return Err(format!(
-                    "{name} is defined twice (first as {:#06X})",
-                    existing.value
+                return Err(AsmError::about(
+                    name,
+                    format!("{name} is defined twice (first as {:#06X})", existing.value),
                 ));
             }
             // Pass two: a value that differs from the one pass one settled on, for a symbol
@@ -796,10 +836,13 @@ impl Pass {
             // The first pass runs until no value moves, so this is a definition that never
             // settles, such as two `EQU`s defined in terms of each other.
             Some(existing) if existing.value != value && existing.refs > 0 => {
-                return Err(format!(
-                    "{name} changed value between passes ({:#06X}, then {value:#06X}); \
-                     it is defined in terms of something that depends on it",
-                    existing.value
+                return Err(AsmError::about(
+                    name,
+                    format!(
+                        "{name} changed value between passes ({:#06X}, then {value:#06X}); \
+                         it is defined in terms of something that depends on it",
+                        existing.value
+                    ),
                 ));
             }
             Some(existing) => {
@@ -827,7 +870,7 @@ impl Pass {
         syms: &mut Symbols,
         label: Option<&str>,
         l: &SrcLine,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<Vec<u8>, AsmError> {
         let u = word.trim_start_matches('.').to_ascii_uppercase();
         if IGNORED.contains(&u.as_str()) {
             // These take a listing-control operand we do not interpret — a title
@@ -873,7 +916,7 @@ impl Pass {
                     } else {
                         let v = p.expr(&mut ctx)?;
                         if !(-128..=255).contains(&v.0) {
-                            return Err(format!("{} does not fit in a byte", v.0));
+                            return Err(format!("{} does not fit in a byte", v.0).into());
                         }
                         bytes.push(v.0 as u8);
                     }
@@ -899,7 +942,7 @@ impl Pass {
             "DS" | "DEFS" => {
                 let n = p.expr(&mut ctx)?.0;
                 if !(0..=0x10000).contains(&n) {
-                    return Err(format!("DS {n} is not a sensible size"));
+                    return Err(format!("DS {n} is not a sensible size").into());
                 }
                 let fill = if p.eat_punct(',') {
                     p.expr(&mut ctx)?.0 as u8
@@ -916,7 +959,7 @@ impl Pass {
                 // the remainder below then divides by zero.
                 let n = p.expr(&mut ctx)?.0;
                 if !(1..=0xFFFF).contains(&n) {
-                    return Err(format!("ALIGN {n} is not a sensible alignment"));
+                    return Err(format!("ALIGN {n} is not a sensible alignment").into());
                 }
                 let n = n as u16;
                 let pad = (n - (self.pc % n)) % n;
@@ -933,7 +976,7 @@ impl Pass {
                 let _ = l;
                 Ok(Vec::new())
             }
-            other => Err(format!("unknown directive {other}")),
+            other => Err(AsmError::about(other, format!("unknown directive {other}"))),
         }
     }
 
@@ -948,7 +991,7 @@ impl Pass {
         p: &mut Parser,
         syms: &mut Symbols,
         branch: bool,
-    ) -> Result<(Op, Op, Op), String> {
+    ) -> Result<(Op, Op, Op), AsmError> {
         let a = self.operand(p, syms, branch)?;
         let mut b = Op::None;
         let mut c = Op::None;
@@ -966,7 +1009,7 @@ impl Pass {
         p: &mut Parser,
         syms: &mut Symbols,
         prefer_cond: bool,
-    ) -> Result<Op, String> {
+    ) -> Result<Op, AsmError> {
         if p.at_end() {
             return Ok(Op::None);
         }
@@ -977,7 +1020,7 @@ impl Pass {
             p.pos += 1;
             let inner = self.paren_body(p, syms)?;
             if !p.eat_punct(')') {
-                return Err("expected a closing parenthesis".to_string());
+                return Err("expected a closing parenthesis".into());
             }
             return Ok(inner);
         }
@@ -1029,7 +1072,7 @@ impl Pass {
 
     /// Contents of a bracketed operand: a register, an indexed reference, or an
     /// address.
-    fn paren_body(&mut self, p: &mut Parser, syms: &mut Symbols) -> Result<Op, String> {
+    fn paren_body(&mut self, p: &mut Parser, syms: &mut Symbols) -> Result<Op, AsmError> {
         if let Some(Tok::Ident(name)) = p.peek().cloned() {
             let after = p.toks_at(p.pos + 1);
             let ends = matches!(after, Some(Tok::Punct(')')));
@@ -1200,13 +1243,13 @@ mod tests {
         );
     }
 
-    /// The column for everything the two passes find, recovered from the message's wording.
+    /// The column for everything the two passes find, from the token each error names.
     ///
-    /// These are the errors people actually make. They travel as `Result<_, String>`
-    /// through `Pass::line`, `expr::Parser` and `inst`'s public `EncResult`, so there is no
-    /// position to thread through — only the message, which names the token it is about.
+    /// These are the errors people actually make. They travel as an `AsmError` through
+    /// `Pass::line`, `expr::Parser` and `inst`'s public `EncResult`, each naming the token it
+    /// is about where it is made.
     #[test]
-    fn the_column_heuristic_finds_the_offending_token() {
+    fn each_error_puts_its_caret_on_the_token_it_names() {
         // A symbol that never resolves: the commonest error there is.
         let d = &diags("\tLD A,FOO\n")[0];
         assert!(d.message.contains("is not defined"), "{}", d.message);
@@ -1219,16 +1262,42 @@ mod tests {
         assert!(d.message.contains("unknown instruction"), "{}", d.message);
         assert_eq!(underlined(d), "ldx");
 
-        // Punctuation, reached through `Tok`'s Display, which backticks what it quotes.
+        // Punctuation that cannot start an expression.
         let d = &diags("\tLD A,)\n")[0];
-        assert!(d.message.contains('`'), "{}", d.message);
+        assert!(d.message.contains("cannot start"), "{}", d.message);
         assert_eq!(underlined(d), ")");
+
+        // A label defined twice, which the wording never let a caret find: it names the
+        // label bare, without the backticks a token's own display adds.
+        let d = &diags("HERE:\tNOP\nHERE:\tNOP\n")[0];
+        assert!(d.message.contains("defined twice"), "{}", d.message);
+        assert_eq!(underlined(d), "HERE");
+    }
+
+    /// The caret is the error's own, not something read out of its words: a message can be
+    /// reworded however anyone likes and keep its caret. That is what the assembler's
+    /// messages could not do while the caret came from matching their wording.
+    #[test]
+    fn a_caret_does_not_depend_on_the_wording() {
+        let l = SrcLine {
+            number: 1,
+            text: "\tLD A,FOO".into(),
+            toks: lex::line("\tLD A,FOO").unwrap(),
+        };
+        let d = diag(
+            &l,
+            Severity::Error,
+            AsmError::about("foo", "no such thing, sorry"),
+        );
+        assert_eq!(underlined(&d), "FOO");
+        let d = diag(&l, Severity::Error, "`FOO` is not defined");
+        assert_eq!(d.col, None, "a message that names no subject gets no caret");
     }
 
     /// A message this cannot place reports nothing, and a name it could place twice reports
     /// nothing either.
     ///
-    /// **This is the property that makes the heuristic safe to ship.** A caret on the wrong
+    /// **This is the property that makes a caret safe to ship.** A caret on the wrong
     /// token is worse than no caret: the editor scrolls somewhere, underlines a line that is
     /// fine, and is believed. So the rule is exactly one match or none — never a guess, and
     /// never a confident `0`.
@@ -1244,10 +1313,8 @@ mod tests {
         );
         assert_eq!(d.len, 0, "no column means no extent either");
 
-        // A message that names no token at all.
-        assert_eq!(subject("expected an instruction"), None);
-        // Two backticked tokens: ambiguous, so neither.
-        assert_eq!(subject("`A` and `B` disagree"), None);
+        // An error that names no token at all.
+        assert_eq!(AsmError::from("expected an instruction").subject, None);
         // And a number, whose source spelling lexing threw away.
         assert_eq!(spelt(&Tok::Num(64), "64"), None);
     }

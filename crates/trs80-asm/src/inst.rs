@@ -172,7 +172,7 @@ pub struct Encoded {
     pub bytes: Vec<u8>,
 }
 
-pub type EncResult = Result<Encoded, String>;
+pub type EncResult = Result<Encoded, crate::AsmError>;
 
 fn ok(bytes: &[u8]) -> EncResult {
     Ok(Encoded {
@@ -181,7 +181,7 @@ fn ok(bytes: &[u8]) -> EncResult {
 }
 
 fn bad(m: impl Into<String>) -> EncResult {
-    Err(m.into())
+    Err(crate::AsmError::from(m.into()))
 }
 
 fn imm8(v: Value) -> Result<u8, String> {
@@ -387,7 +387,10 @@ pub fn encode(mnemonic: &str, a: &Op, b: &Op, c: &Op, pc: u16, resolved: bool) -
         "RETN" => ok(&[0xED, 0x45]),
         "RRD" => ok(&[0xED, 0x67]),
         "RLD" => ok(&[0xED, 0x6F]),
-        _ => bad(format!("unknown instruction {m}")),
+        _ => Err(crate::AsmError::about(
+            m.clone(),
+            format!("unknown instruction {m}"),
+        )),
     }
 }
 

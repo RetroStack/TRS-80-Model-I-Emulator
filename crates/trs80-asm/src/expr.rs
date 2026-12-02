@@ -5,7 +5,6 @@
 
 use crate::lex::{Spanned, Tok};
 use alloc::format;
-use alloc::string::{String, ToString};
 
 /// A resolved expression value.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -72,11 +71,11 @@ impl<'a> Parser<'a> {
         false
     }
 
-    pub fn expr(&mut self, ctx: &mut dyn Ctx) -> Result<Value, String> {
+    pub fn expr(&mut self, ctx: &mut dyn Ctx) -> Result<Value, crate::AsmError> {
         self.binary(ctx, 0)
     }
 
-    fn binary(&mut self, ctx: &mut dyn Ctx, min: u8) -> Result<Value, String> {
+    fn binary(&mut self, ctx: &mut dyn Ctx, min: u8) -> Result<Value, crate::AsmError> {
         let mut lhs = self.unary(ctx)?;
         while let Some((op, prec)) = self.peek_operator() {
             if prec < min {
@@ -128,7 +127,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn unary(&mut self, ctx: &mut dyn Ctx) -> Result<Value, String> {
+    fn unary(&mut self, ctx: &mut dyn Ctx) -> Result<Value, crate::AsmError> {
         // Each prefix operator and each open bracket costs a stack frame, and a
         // source line can carry as many as it likes. INCLUDE has had a nesting cap
         // since it was written; expressions need the same, because overflowing the
@@ -136,14 +135,14 @@ impl<'a> Parser<'a> {
         self.depth += 1;
         if self.depth > MAX_DEPTH {
             self.depth -= 1;
-            return Err("expression nested too deeply".to_string());
+            return Err("expression nested too deeply".into());
         }
         let r = self.unary_inner(ctx);
         self.depth -= 1;
         r
     }
 
-    fn unary_inner(&mut self, ctx: &mut dyn Ctx) -> Result<Value, String> {
+    fn unary_inner(&mut self, ctx: &mut dyn Ctx) -> Result<Value, crate::AsmError> {
         if self.eat_punct('-') {
             // -i64::MIN has no i64 result, and `1 SHL 63` reaches i64::MIN.
             let v = self.unary(ctx)?.0;
@@ -164,9 +163,9 @@ impl<'a> Parser<'a> {
         self.primary(ctx)
     }
 
-    fn primary(&mut self, ctx: &mut dyn Ctx) -> Result<Value, String> {
+    fn primary(&mut self, ctx: &mut dyn Ctx) -> Result<Value, crate::AsmError> {
         let Some(tok) = self.peek().cloned() else {
-            return Err("expression ended early".to_string());
+            return Err("expression ended early".into());
         };
         match tok {
             Tok::Num(n) => {
@@ -183,14 +182,14 @@ impl<'a> Parser<'a> {
                     1 => Ok(Value(s[0] as i64)),
                     // Two characters make a word, which is how `DW 'AB'` works.
                     2 => Ok(Value(s[0] as i64 | (s[1] as i64) << 8)),
-                    n => Err(format!("a {n}-character string is not a number")),
+                    n => Err(format!("a {n}-character string is not a number").into()),
                 }
             }
             Tok::Punct('(') => {
                 self.pos += 1;
                 let v = self.expr(ctx)?;
                 if !self.eat_punct(')') {
-                    return Err("expected a closing parenthesis".to_string());
+                    return Err("expected a closing parenthesis".into());
                 }
                 Ok(v)
             }
@@ -199,10 +198,16 @@ impl<'a> Parser<'a> {
                 match ctx.lookup(&name) {
                     Some(v) => Ok(Value(v)),
                     None if ctx.lenient() => Ok(Value(0)),
-                    None => Err(format!("{name} is not defined")),
+                    None => Err(crate::AsmError::about(
+                        name.clone(),
+                        format!("{name} is not defined"),
+                    )),
                 }
             }
-            other => Err(format!("{other} cannot start an expression")),
+            other => Err(crate::about_token(
+                &other,
+                format!("{other} cannot start an expression"),
+            )),
         }
     }
 }
@@ -233,7 +238,7 @@ enum Kind {
     Mod,
 }
 
-fn apply(k: Kind, a: i64, b: i64) -> Result<i64, String> {
+fn apply(k: Kind, a: i64, b: i64) -> Result<i64, crate::AsmError> {
     Ok(match k {
         Kind::Or => a | b,
         Kind::Xor => a ^ b,
@@ -254,13 +259,13 @@ fn apply(k: Kind, a: i64, b: i64) -> Result<i64, String> {
         // is reachable, because `1 SHL 63` above produces i64::MIN.
         Kind::Div => {
             if b == 0 {
-                return Err("division by zero".to_string());
+                return Err("division by zero".into());
             }
             a.checked_div(b).ok_or("division overflows")?
         }
         Kind::Mod => {
             if b == 0 {
-                return Err("division by zero".to_string());
+                return Err("division by zero".into());
             }
             a.checked_rem(b).ok_or("division overflows")?
         }

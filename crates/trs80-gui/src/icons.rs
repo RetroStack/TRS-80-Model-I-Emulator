@@ -93,7 +93,7 @@ impl Icon {
 /// A point inside an icon's box, in fractions of it, y downwards.
 ///
 /// Every icon below is written in these fractions and carries no pixel size, so the set
-/// scales together if [`ICON_BOX`] ever changes.
+/// scales together if [`ICON_BOX`](crate::toolbar::ICON_BOX) ever changes.
 fn u(r: egui::Rect, x: f32, y: f32) -> egui::Pos2 {
     egui::pos2(r.min.x + r.width() * x, r.min.y + r.height() * y)
 }

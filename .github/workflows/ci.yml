@@ -147,6 +147,11 @@ jobs:
       # depends on fails here rather than being quietly rewritten on the runner.
       - run: cargo clippy --all-targets --locked --manifest-path "$MANIFEST" -- -D warnings
       - run: cargo test --locked --manifest-path "$MANIFEST"
+      # Everything in a bridge is reached from the app, not from a published API, so its
+      # private items are its documentation.
+      - run: cargo doc --no-deps --locked --document-private-items --manifest-path "$MANIFEST"
+        env:
+          RUSTDOCFLAGS: -D warnings
 
   lint:
     runs-on: ubuntu-22.04
@@ -180,6 +185,13 @@ jobs:
       # doc comments carry enough of its reasoning that a dead cross-reference is a
       # real loss. Two had accumulated before anyone ran this.
       - run: cargo doc --workspace --no-deps --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
+      # Again with the private items, whose links the run above never resolves. Most of
+      # this project's reasoning is written on private items, and two of those links had
+      # gone dead with nothing to say so. Both runs are needed: the one above is the only
+      # one that objects to a public page linking to a private item.
+      - run: cargo doc --workspace --no-deps --locked --document-private-items
         env:
           RUSTDOCFLAGS: -D warnings
 

@@ -33,7 +33,8 @@ pub(crate) const ICON_BOX: f32 = 22.0;
 /// The caption, under the icon. Small on purpose: it names a button whose icon has
 /// already said what it is, and the tooltip carries the sentence.
 pub(crate) const CAPTION: f32 = 9.0;
-/// Between buttons. egui's default is 8, which this bar cannot afford — see [`BUDGET`].
+/// Between buttons. egui's default is 8, which this bar cannot afford — see `BUDGET`
+/// below, which exists only under test.
 pub(crate) const ITEM_GAP: f32 = 6.0;
 /// Between groups of buttons.
 pub(crate) const GROUP_GAP: f32 = 10.0;

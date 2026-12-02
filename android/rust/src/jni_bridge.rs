@@ -12,6 +12,9 @@
 //! [`nativeFree`]. That is the only arrangement that works when the Java side owns the
 //! lifetime and can drop its reference at a moment the Rust side does not choose.
 //!
+//! [`nativeNew`]: Java_org_retrostack_trs80_Native_nativeNew
+//! [`nativeFree`]: Java_org_retrostack_trs80_Native_nativeFree
+//!
 //! A zero handle means "already freed" and every entry point returns a default rather
 //! than dereferencing it. This is not defensive padding: `Activity.onDestroy` and a
 //! finaliser both run, in an order the runtime picks, and a configuration change —

@@ -10,7 +10,7 @@
 //! and the audio ring on the host; what is left to go wrong on a device is the type
 //! conversion, which is the part a compiler checks.
 
-pub mod audio;
+pub use trs80_mobile::audio;
 pub mod emu;
 pub use trs80_mobile::frame;
 pub use trs80_mobile::keys;

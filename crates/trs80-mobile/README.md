@@ -22,6 +22,7 @@ own Cargo workspace, so CI built neither copy. Here it is a member of the root w
 | `pad` | the two-handed game pad over the screen: its mapping, kept as JSON and repaired when read, and the stick geometry that turns a thumb into matrix keys |
 | `syntax` | one line of assembly as coloured runs, from the assembler's own reading of each word, flat so it can cross JNI and a C ABI |
 | `frame` | the screen as RGBA bytes: the phosphor colour, the scanline gaps and the cache that skips a frame nothing changed |
+| `audio` | the lock-free ring between the machine thread and the platform's real-time audio callback |
 
 ## How it is checked
 

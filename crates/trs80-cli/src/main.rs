@@ -848,6 +848,17 @@ fn teardown(m: &MachineArgs, session: &Session) {
     save_or_warn_about_disks(m, session);
 }
 
+/// End a session: save what the flags asked to keep, then stop the machine.
+///
+/// Every subcommand that runs a machine ends through here. They used to spell out the
+/// two calls each, and the ones that did not (`asm --run`, `basic run`, `mcp --gui`)
+/// were exactly the ones whose `--record`, `--serial-log` and `--save-disks` did
+/// nothing.
+pub(crate) fn end_session(m: &MachineArgs, session: &Session) {
+    teardown(m, session);
+    session.shutdown();
+}
+
 /// Write out what `--record` captured.
 ///
 /// An empty capture is a warning, not a failure. `trs80 run --record out.cas` where the
@@ -1435,8 +1446,7 @@ fn run(args: RunArgs) -> Result<()> {
         }
     }
     out.flush()?;
-    teardown(&args.machine, &session);
-    session.shutdown();
+    end_session(&args.machine, &session);
     // After the screen, because the screen is the diagnostic for a wait that expired —
     // but a failure all the same: a script running `trs80 run --until … && …` must not
     // carry on with a machine that never reached the state it asked for.
@@ -1513,8 +1523,7 @@ fn gui(args: GuiArgs) -> Result<()> {
              agent, `trs80 serve` for a browser view, or `trs80 run` for one-shot output"
         )
     });
-    teardown(&args.machine, &keep);
-    keep.shutdown();
+    end_session(&args.machine, &keep);
     out
 }
 
@@ -1565,8 +1574,7 @@ fn mcp(args: McpArgs) -> Result<()> {
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     let served = trs80_mcp::serve(&mut agent, stdin.lock(), stdout.lock());
-    teardown(&args.machine, &session);
-    session.shutdown();
+    end_session(&args.machine, &session);
     served?;
     Ok(())
 }
@@ -1642,8 +1650,7 @@ fn serve(args: ServeArgs) -> Result<()> {
         }
     }
     let served = server.serve(listener);
-    teardown(&args.machine, &keep);
-    keep.shutdown();
+    end_session(&args.machine, &keep);
     served?;
     Ok(())
 }
@@ -1685,8 +1692,7 @@ fn tool(args: ToolArgs) -> Result<()> {
             }
         }
     }
-    teardown(&args.machine, &session);
-    session.shutdown();
+    end_session(&args.machine, &session);
     if failed {
         bail!("one or more tool calls failed");
     }

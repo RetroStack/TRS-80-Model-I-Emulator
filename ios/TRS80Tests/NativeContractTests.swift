@@ -241,7 +241,7 @@ struct NativeContractTests {
         let ffi = try Self.source("src/ffi.rs")
         #expect(try Self.constant("TEXT_SYNTAX", in: ffi) == Int(Native.Text.syntax.rawValue))
 
-        let syntax = try Self.source("src/syntax.rs")
+        let syntax = try Self.shared("src/syntax.rs")
         guard let count = try Regex(#"pub const KINDS: usize = (\d+);"#)
             .firstMatch(in: syntax)?[1].range.map({ Int(syntax[$0]) ?? 0 })
         else {

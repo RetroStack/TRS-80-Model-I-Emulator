@@ -12,3 +12,4 @@ publish = false
 trs80-core = { workspace = true }
 trs80-host = { workspace = true }
 serde_json = { workspace = true }
+trs80-asm = { workspace = true }

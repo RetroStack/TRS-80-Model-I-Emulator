@@ -89,7 +89,7 @@ class NativeContractTest {
      */
     @Test
     fun `every syntax kind has a number the palette can hold`() {
-        val syntax = File("../rust/src/syntax.rs").readText()
+        val syntax = File("../../crates/trs80-mobile/src/syntax.rs").readText()
         val m = Regex("""pub const KINDS: usize = (\d+);""").find(syntax)
         assertTrue("KINDS is not declared in syntax.rs", m != null)
         val kinds = m!!.groupValues[1].toInt()

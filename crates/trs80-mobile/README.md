@@ -20,6 +20,7 @@ own Cargo workspace, so CI built neither copy. Here it is a member of the root w
 | `keys` | the Model I keyboard as data: every matrix position, the layout an app draws, its families and shades, and which control is holding a key down |
 | `lamps` | the status row: which of the seven lamps is lit, at what level, and which is flashing with activity |
 | `pad` | the two-handed game pad over the screen: its mapping, kept as JSON and repaired when read, and the stick geometry that turns a thumb into matrix keys |
+| `syntax` | one line of assembly as coloured runs, from the assembler's own reading of each word, flat so it can cross JNI and a C ABI |
 
 ## How it is checked
 
@@ -34,6 +35,6 @@ crate's source by path, and check that the numbers and names each app keeps matc
 
 ## Where it sits
 
-Depends on `trs80-core` and `trs80-host`. Used by the two bridge crates, `trs80-android` and `trs80-ios`.
+Depends on `trs80-core`, `trs80-host` and `trs80-asm`. Used by the two bridge crates, `trs80-android` and `trs80-ios`.
 
 Part of [TRS-80 Model I](../../README.md).

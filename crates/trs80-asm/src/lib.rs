@@ -242,6 +242,9 @@ struct Symbols {
     map: BTreeMap<String, Symbol>,
     /// The most recent global label, which scopes `.NAME` locals.
     scope: String,
+    /// Every symbol's value at the end of the previous lenient pass, for reading one that
+    /// this pass has not reached yet. Empty on the first.
+    guess: BTreeMap<String, i64>,
 }
 
 impl Symbols {
@@ -263,9 +266,17 @@ struct EvalCtx<'a> {
 impl Ctx for EvalCtx<'_> {
     fn lookup(&mut self, name: &str) -> Option<i64> {
         let key = self.syms.qualify(name);
-        let s = self.syms.map.get_mut(&key)?;
-        s.refs += 1;
-        Some(s.value)
+        match self.syms.map.get_mut(&key) {
+            Some(s) => {
+                s.refs += 1;
+                Some(s.value)
+            }
+            // A symbol defined further down, read in a lenient pass: last pass's value, which
+            // is what lets a forward `EQU` settle. Never in pass two, where every symbol is
+            // in the map and anything else is an error.
+            None if self.lenient => self.syms.guess.get(&key).copied(),
+            None => None,
+        }
     }
     fn here(&self) -> u16 {
         self.pc
@@ -307,21 +318,39 @@ pub fn assemble(src: &str, mut opts: Options) -> Result<Assembly, Vec<Diagnostic
         return Err(errors);
     }
 
-    let mut syms = Symbols {
-        map: BTreeMap::new(),
-        scope: String::new(),
-    };
-
-    // Pass 1: place every label. Lengths are known from the syntax alone.
-    let mut pass1 = Pass::new(opts.origin, true);
-    for l in &lines {
-        if let Err(e) = pass1.line(l, &mut syms) {
-            errors.push(diag(l, Severity::Error, e));
+    // Pass 1: place every label. Lengths are known from the syntax alone, but values are not:
+    // a symbol read before it is defined reads as zero the first time round, so an `EQU`
+    // built on a later label (`BUFEND EQU BUF+256` above `BUF:`) came out wrong, and pass
+    // two encoded every use above the definition with the wrong value, silently. So the
+    // lenient pass runs again, reading each forward symbol as the last run left it, until no
+    // value moves. A chain of n forward steps takes n + 1 runs; a definition that never
+    // settles is caught in pass two.
+    const MOST_RUNS: usize = 8;
+    let mut guess = BTreeMap::new();
+    let mut runs = 1;
+    let (pass1, mut syms) = loop {
+        let mut syms = Symbols {
+            map: BTreeMap::new(),
+            scope: String::new(),
+            guess: core::mem::take(&mut guess),
+        };
+        let mut pass = Pass::new(opts.origin, true);
+        for l in &lines {
+            if let Err(e) = pass.line(l, &mut syms) {
+                errors.push(diag(l, Severity::Error, e));
+            }
         }
-    }
-    if !errors.is_empty() {
-        return Err(errors);
-    }
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        let values: BTreeMap<String, i64> =
+            syms.map.iter().map(|(k, s)| (k.clone(), s.value)).collect();
+        if values == syms.guess || runs == MOST_RUNS {
+            break (pass, syms);
+        }
+        guess = values;
+        runs += 1;
+    };
 
     // Reference counts are for the report, and both passes walk every expression, so
     // start the count from the pass that produces the output.
@@ -759,6 +788,17 @@ impl Pass {
             Some(existing) if self.lenient => {
                 return Err(format!(
                     "{name} is defined twice (first as {:#06X})",
+                    existing.value
+                ));
+            }
+            // Pass two: a value that differs from the one pass one settled on, for a symbol
+            // already used above this line, means those uses were encoded with the wrong one.
+            // The first pass runs until no value moves, so this is a definition that never
+            // settles, such as two `EQU`s defined in terms of each other.
+            Some(existing) if existing.value != value && existing.refs > 0 => {
+                return Err(format!(
+                    "{name} changed value between passes ({:#06X}, then {value:#06X}); \
+                     it is defined in terms of something that depends on it",
                     existing.value
                 ));
             }
@@ -1420,6 +1460,29 @@ mod tests {
              .LOOP:  NOP\n");
         // Each DJNZ reaches its own .LOOP, so both displacements are 0.
         assert_eq!(bytes, vec![0x10, 0x00, 0x00, 0x10, 0x00, 0x00]);
+    }
+
+    /// An `EQU` that refers forward assembles with its real value.
+    ///
+    /// Pass one reads a symbol it has not met yet as zero, so `BUFEND EQU BUF+256` above
+    /// `BUF:` was stored as 0100h, and pass two encoded `LD HL,BUFEND` with that before its own
+    /// definition put the right value in. The bytes were wrong, the symbol table looked right,
+    /// and nothing was said.
+    #[test]
+    fn a_forward_referenced_equ_assembles_with_its_real_value() {
+        let src = "\tORG\t7000h\n\tLD\tHL,BUFEND\nBUFEND\tEQU\tBUF+256\nBUF:\tDS\t256\n";
+        assert_eq!(&asm(src)[..3], &[0x21, 0x03, 0x71]);
+        // Two steps forward, which a single extra pass would not settle.
+        let src = "\tORG\t7000h\n\tLD\tHL,A1\nA1\tEQU\tA2+1\nA2\tEQU\tA3+1\nA3:\tNOP\n";
+        assert_eq!(&asm(src)[..3], &[0x21, 0x05, 0x70]);
+    }
+
+    /// A definition that never settles is an error rather than a guess.
+    #[test]
+    fn a_symbol_whose_value_never_settles_is_an_error() {
+        let src = "\tORG\t7000h\n\tLD\tHL,X\nX\tEQU\tY+1\nY\tEQU\tX+1\n";
+        let said = err(src);
+        assert!(said.contains("changed value between passes"), "{said}");
     }
 
     /// A forward label reads as zero in pass one, so range-checking there rejected

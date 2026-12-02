@@ -14,16 +14,20 @@
 # ever compiled, let alone tested, a line of it.
 #
 # CI has a job for the crate now, `bridges` in .github/workflows/ci.yml: it lints it and
-# runs the first half of this script. The second half, the app's tests in a simulator, runs
-# nowhere but here. The script is deliberately self-contained: it knows nothing about the
-# Android folder and nothing about the root workspace, and running it must not require
-# either.
+# runs the first half of this script. The second half, the app's tests in a simulator, runs nowhere
+# but here.
+#
+# Most of what the app decides is not in this crate at all but in `crates/trs80-mobile`, a
+# member of the root workspace that both bridges depend on by path. CI tests it with the
+# rest of the workspace, and this script tests it too, so that a change to it is checked
+# against this app in one run. The script knows nothing about the Android folder.
 #
 # ## The crate is tested on the host, not on a device
 #
-# `cargo test` builds for the machine it runs on. That is exactly right here: the parts of
-# this crate with tests — the key layout, the frame builder, the lamps, the sandbox rule
-# and the C-ABI contract — are portable Rust with no iOS dependency. The part that *is*
+# `cargo test` builds for the machine it runs on. That is exactly right here: the parts
+# with tests — the key layout, the frame builder, the lamps and the sandbox rule in the
+# shared crate, and the C-ABI contract in this one — are portable Rust with no iOS
+# dependency. The part that *is*
 # iOS-specific is the Swift half, and that is what the simulator pass below covers.
 
 set -eu
@@ -73,8 +77,11 @@ if ! command -v cargo >/dev/null 2>&1; then
     exit 1
 fi
 
-echo "==> the emulator crate"
+echo "==> the shared half, crates/trs80-mobile"
 # --locked, as CI runs it: a stale lockfile is something to fix and commit.
+cargo test --locked --manifest-path "$here/../crates/trs80-mobile/Cargo.toml"
+
+echo "==> the bridge crate"
 (cd "$here/rust" && cargo test --locked)
 
 if [ "$rust_only" = true ]; then

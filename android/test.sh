@@ -16,8 +16,12 @@
 #
 # CI has a job for the crate now, `bridges` in .github/workflows/ci.yml: it lints it and
 # runs the first half of this script. The second half, the app's JVM tests, runs nowhere
-# but here. The script is deliberately self-contained: it knows nothing about the iOS
-# folder and nothing about the root workspace, and running it must not require either.
+# but here.
+#
+# Most of what the app decides is not in this crate at all but in `crates/trs80-mobile`, a
+# member of the root workspace that both bridges depend on by path. CI tests it with the
+# rest of the workspace, and this script tests it too, so that a change to it is checked
+# against this app in one run. The script knows nothing about the iOS folder.
 
 set -eu
 
@@ -66,8 +70,11 @@ if ! command -v cargo >/dev/null 2>&1; then
     exit 1
 fi
 
-echo "==> the emulator crate"
+echo "==> the shared half, crates/trs80-mobile"
 # --locked, as CI runs it: a stale lockfile is something to fix and commit.
+cargo test --locked --manifest-path "$here/../crates/trs80-mobile/Cargo.toml"
+
+echo "==> the bridge crate"
 (cd "$here/rust" && cargo test --locked)
 
 if [ "$rust_only" = true ]; then

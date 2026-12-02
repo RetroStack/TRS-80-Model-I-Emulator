@@ -103,16 +103,15 @@ looks in the obvious places first and says so plainly when it cannot find it.
 Or the two halves by hand:
 
 ```sh
-cd rust && cargo test                                   # the emulator bridge
+cargo test -p trs80-mobile                              # from the repository root
+cd rust && cargo test                                   # the C ABI itself
 xcodebuild -scheme TRS80 -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M4)' test
 ```
 
-`test.sh` exists because nothing outside this folder runs either of them. The repository's
-workflow tests the root workspace, and `rust/Cargo.toml` declares its own empty
-`[workspace]` on purpose so that this folder stays self-contained — which also means no CI
-job has ever compiled a line of it. Running `./test.sh` is what makes these tests real. It
-picks whatever iPhone simulator the machine actually has, rather than naming one that a
-later Xcode may not ship.
+`test.sh` runs all three. CI runs the two Rust ones (the shared crate with the root
+workspace, the bridge in its `bridges` job), but the simulator pass runs nowhere else, so
+`./test.sh` is what checks the two languages against each other. It picks whatever iPhone
+simulator the machine actually has, rather than naming one that a later Xcode may not ship.
 
 `cargo test` needs no simulator and covers everything that decides what the app *does*,
 because that is all in Rust: the sandbox rule, the frame cache, the lamp logic, the
@@ -147,7 +146,14 @@ tests check the library, not the app's instance of it.
 
 ```
 ios/
-  rust/          A Rust static library: the emulator, plus a C ABI
+  rust/          A Rust static library: the C ABI over crates/trs80-mobile
+    src/lib.rs       re-exports the shared half
+    src/ffi.rs       type conversion, and nothing else
+    include/trs80.h  the boundary, hand-written and pinned by a test
+    tests/app_icon.rs   the app icon, painted from the shared drawing
+  TRS80/         The SwiftUI app
+  TRS80Tests/    The contract tests
+crates/trs80-mobile/   The portable half, shared with the Android app
     src/emu.rs       every decision about what a control means
     src/frame.rs     video RAM to RGBA: phosphor, scanlines
     src/lamps.rs     the seven status lamps: presence, and activity
@@ -155,17 +161,13 @@ ios/
     src/pad.rs       the game pad: its mapping, and where the thumb is pointing
     src/syntax.rs    one line of source, classified and coloured for the editor
     src/audio.rs     a lock-free ring to the audio device
-    src/ffi.rs       type conversion, and nothing else
-    include/trs80.h  the boundary, hand-written and pinned by a test
-    tests/app_icon.rs   the app icon, painted from the shared drawing
-  TRS80/         The SwiftUI app
-  TRS80Tests/    The contract tests
 ```
 
 ### The split, and why it is where it is
 
-Everything that decides behaviour is in Rust, in `emu.rs`; everything in `ffi.rs` is type
-conversion. That is not tidiness, it is what makes the port testable. `cargo test` runs on
+Everything that decides behaviour is in Rust, in `crates/trs80-mobile`'s `emu.rs`, the same
+file the Android app uses; everything in `ffi.rs` is type conversion. A change to the shared
+crate is a change to both apps: run both `ios/test.sh` and `android/test.sh`. That is not tidiness, it is what makes the port testable. `cargo test` runs on
 a development machine with no simulator; what is left to go wrong is the conversion, which
 a compiler checks.
 

@@ -133,14 +133,14 @@ picture the whole area. That is what it is for.
 Or the two halves by hand:
 
 ```sh
-cd rust && cargo test          # the emulator bridge: sandbox, frame, lamps, keyboard, audio
+cargo test -p trs80-mobile     # from the repository root: sandbox, frame, lamps, keyboard, audio
+cd rust && cargo test          # the JNI surface itself
 ./gradlew test                 # the JNI contract, on the JVM — no device needed
 ```
 
-`test.sh` exists because nothing outside this folder runs either of them. The repository's
-workflow tests the root workspace, and `rust/Cargo.toml` declares its own empty
-`[workspace]` on purpose so that this folder stays self-contained — which also means no CI
-job has ever compiled a line of it. Running `./test.sh` is what makes these tests real.
+`test.sh` runs all three. CI runs the first two (the shared crate with the root workspace,
+the bridge in its `bridges` job), but `./gradlew test` runs nowhere else, so `./test.sh` is
+what checks the two languages against each other.
 
 Both run without a device. `cargo test` covers everything that decides what the app
 *does*, because that is all in Rust; `./gradlew test` checks the boundary between the two
@@ -152,7 +152,12 @@ languages, which nothing else checks — see below.
 
 ```
 android/
-  rust/          A Rust library: the emulator, plus a JNI surface
+  rust/          A Rust library: the JNI surface over crates/trs80-mobile
+    src/lib.rs       re-exports the shared half, and installs the panic logger
+    src/jni_bridge.rs   type conversion, and nothing else
+    tests/launcher_icon.rs   the launcher icon, written from the shared drawing
+  app/           The Compose app
+crates/trs80-mobile/   The portable half, shared with the iOS app
     src/emu.rs       every decision about what a control means
     src/frame.rs     video RAM to RGBA: phosphor, scanlines
     src/lamps.rs     the seven status lamps: presence, and activity
@@ -160,22 +165,20 @@ android/
     src/pad.rs       the game pad: its mapping, and where the thumb is pointing
     src/syntax.rs    one line of source, classified and coloured for the editor
     src/audio.rs     a lock-free ring to the audio device
-    src/jni_bridge.rs   type conversion, and nothing else
-    tests/launcher_icon.rs   the launcher icon, written from the shared drawing
-  app/           The Compose app
 ```
 
 ### The split, and why it is where it is
 
-Everything that decides behaviour is in Rust, in `emu.rs`, and everything in
-`jni_bridge.rs` is type conversion. That is not tidiness: it is what makes the port
+Everything that decides behaviour is in Rust, in `crates/trs80-mobile`'s `emu.rs`, and
+everything in `jni_bridge.rs` is type conversion. That is not tidiness: it is what makes the port
 testable. `cargo test` runs the sandbox rule, the frame cache, the lamp logic, the
 keyboard layout and the audio ring on a development machine with no device and no NDK.
 What is left to go wrong on a device is the conversion, which the compiler checks.
 
-It is also what stops the two platforms drifting. The other one has the same `emu.rs`
-shape behind a C ABI instead of a JNI one, so "what does the Reset button do" has one
-answer.
+It is also what stops the two platforms drifting. The iOS app uses the same `emu.rs`, the
+same file rather than a copy, behind a C ABI instead of a JNI one, so "what does the Reset
+button do" has one answer. A change to the shared crate is a change to both apps: run both
+`android/test.sh` and `ios/test.sh`.
 
 ### The one genuinely fragile seam
 

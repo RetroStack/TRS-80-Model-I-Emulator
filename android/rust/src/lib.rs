@@ -1,14 +1,15 @@
 //! The TRS-80 Model I, for Android.
 //!
 //! Two halves. The portable one is ordinary Rust with no Android in it, and is where
-//! every decision about what the app *does* is made; it builds and tests on a development
-//! machine with no device and no NDK. The other half is a set of JNI entry points that
-//! convert types and nothing else.
+//! every decision about what the app *does* is made: it is `trs80_mobile`, shared with the
+//! iOS app, and re-exported here module by module. It builds and tests on a development
+//! machine with no device and no NDK. The other half, this crate, is a set of JNI entry
+//! points that convert types and nothing else.
 //!
-//! Keeping the split sharp is what makes the port testable. `cargo test` in this
-//! directory exercises the sandbox rule, the frame cache, the keyboard layout, the lamps
-//! and the audio ring on the host; what is left to go wrong on a device is the type
-//! conversion, which is the part a compiler checks.
+//! Keeping the split sharp is what makes the port testable. `cargo test -p trs80-mobile`
+//! exercises the sandbox rule, the frame cache, the keyboard layout, the lamps and the audio
+//! ring on the host; what is left to go wrong on a device is the type conversion, which is
+//! the part a compiler checks.
 
 pub use trs80_mobile::audio;
 pub use trs80_mobile::emu;

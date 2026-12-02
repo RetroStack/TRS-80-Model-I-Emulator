@@ -311,7 +311,7 @@ struct NativeContractTests {
     }
 
     static func section(from start: String, to end: String) throws -> String {
-        let emu = try source("src/emu.rs")
+        let emu = try shared("src/emu.rs")
         guard let from = emu.range(of: start),
               let to = emu.range(of: end, range: from.upperBound..<emu.endIndex)
         else {

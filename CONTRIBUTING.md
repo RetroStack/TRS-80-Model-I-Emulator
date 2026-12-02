@@ -80,7 +80,7 @@ message lists them. They are concentrated here:
 | Command line | `crates/trs80-cli/tests/` |
 | Assembler | the test modules in `crates/trs80-asm/src/lib.rs` and `src/out.rs` |
 | Desktop window | the test modules in `crates/trs80-gui/src/`, and `settings/tabs.snapshot`, which holds the setup window's text whole |
-| Phones | the test modules in `android/rust/src/emu.rs` and `ios/rust/src/ffi.rs`, and the contract tests in each app |
+| Phones | the test modules in `crates/trs80-mobile/src/emu.rs` and `ios/rust/src/ffi.rs`, and the contract tests in each app |
 
 After a rewording, run the workspace's tests and both `android/test.sh` and `ios/test.sh`: the
 two bridge crates are outside the workspace and carry their own copies of some of this text.

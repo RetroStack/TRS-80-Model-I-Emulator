@@ -1,14 +1,16 @@
 //! The TRS-80 Model I, for iPhone and iPad.
 //!
 //! Two halves. The portable one is ordinary Rust with no Apple in it, and is where every
-//! decision about what the app *does* is made; it builds and tests on a development
+//! decision about what the app *does* is made: it is `trs80_mobile`, shared with the
+//! Android app, and re-exported here module by module. It builds and tests on a development
 //! machine with no simulator and no device. The other half is [`ffi`]: C entry points that
 //! convert types and nothing else.
 //!
-//! Keeping the split sharp is what makes the port testable. `cargo test` in this
-//! directory exercises the sandbox rule, the frame cache, the keyboard layout, the lamps,
-//! the audio ring *and* the ABI's null-handle behaviour on the host. What is left to go
-//! wrong on a device is the Swift side's use of a header, which the compiler checks.
+//! Keeping the split sharp is what makes the port testable. `cargo test -p trs80-mobile`
+//! exercises the sandbox rule, the frame cache, the keyboard layout, the lamps and the audio
+//! ring on the host, and `cargo test` in this directory the ABI's null-handle behaviour.
+//! What is left to go wrong on a device is the Swift side's use of a header, which the
+//! compiler checks.
 //!
 //! # A static library, not a dynamic one
 //!

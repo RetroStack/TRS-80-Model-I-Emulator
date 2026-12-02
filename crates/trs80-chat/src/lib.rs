@@ -7,26 +7,26 @@
 //! HTTP code adds the key, and so a key never enters this crate and cannot leak out of it.
 //!
 //! [`wire`] is a request and what can go wrong with one. [`history`] is the conversation, kept in
-//! a form that belongs to no provider. [`messages`] and [`completions`] are the two formats almost
-//! every provider speaks, and [`ollama`] is Ollama's own. [`providers`] says what is particular to
+//! a form that belongs to no provider. `messages` and `completions` are the two formats almost
+//! every provider speaks, and `ollama` is Ollama's own. [`providers`] says what is particular to
 //! each provider: where it is, where the key goes, and which of its models can call tools.
-//! [`tools`] is what the model can call, and what it is told before it starts, and [`skills`] the
+//! `tools` is what the model can call, and what it is told before it starts, and `skills` the
 //! RetroStack plugin's skills, fetched fresh from GitHub for whichever model it is.
 //!
-//! [`Chat`] is the conversation itself, and what a front end drives; [`transcript`] is what the
+//! [`Chat`] is the conversation itself, and what a front end drives; `transcript` is what the
 //! person sees of it, and how much of it is sent.
 
 pub mod chat;
-pub mod completions;
+pub(crate) mod completions;
 pub mod history;
-pub mod messages;
-pub mod ollama;
+pub(crate) mod messages;
+pub(crate) mod ollama;
 pub mod providers;
-pub mod skills;
-pub mod tools;
-pub mod transcript;
+pub(crate) mod skills;
+pub(crate) mod tools;
+pub(crate) mod transcript;
 pub mod wire;
-pub mod worker;
+pub(crate) mod worker;
 
 pub use chat::{Chat, Check, Job, Key, Listing, Setup};
 pub use transcript::Row;

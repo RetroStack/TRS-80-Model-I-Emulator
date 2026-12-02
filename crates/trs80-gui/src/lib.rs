@@ -10,12 +10,12 @@ mod chat;
 mod debugger;
 mod editor;
 mod icons;
-pub mod keymap;
-pub mod lamps;
+mod keymap;
+mod lamps;
 mod library;
 mod pills;
 mod retrostore;
-pub mod settings;
+mod settings;
 mod toolbar;
 
 use eframe::egui;
@@ -168,46 +168,46 @@ pub(crate) enum Request {
     Restart { flush: bool },
 }
 
-pub struct App {
-    session: Session,
-    request: Option<Request>,
+pub(crate) struct App {
+    pub(crate) session: Session,
+    pub(crate) request: Option<Request>,
     /// The machine being built, and the rules that keep it buildable.
-    model: settings::model::Model,
-    show_setup: bool,
-    tab: settings::setup::Tab,
+    pub(crate) model: settings::model::Model,
+    pub(crate) show_setup: bool,
+    pub(crate) tab: settings::setup::Tab,
     /// Typed paths for the two decks, so a tape can be loaded without the command line.
     tape_path: [String; 2],
     /// Searched before $TRS80_DISK_DIR and ./disks, the way `--disk-dir` is.
-    disk_dir: String,
+    pub(crate) disk_dir: String,
     /// The program to load, and where to jump once it is in.
-    program_path: String,
-    run_from: String,
+    pub(crate) program_path: String,
+    pub(crate) run_from: String,
     /// What was mounted when each slot was saved, so a restore can say if it moved.
     slot_media: std::collections::BTreeMap<String, settings::state::Mounted>,
     /// The name the state controls act on.
-    slot_name: String,
-    state_path: String,
+    pub(crate) slot_name: String,
+    pub(crate) state_path: String,
     /// Draw the raster at a whole number of host pixels per dot.
-    integer_scale: bool,
-    chargen: CharGen,
+    pub(crate) integer_scale: bool,
+    pub(crate) chargen: CharGen,
     /// The images this window was started with, so "restart machine" rebuilds the
     /// machine it was actually asked for rather than the built-in set.
-    roms: Roms,
+    pub(crate) roms: Roms,
     texture: Option<TextureHandle>,
     /// Screen version and generator the texture was built from, so it is only rebuilt
     /// on a change. The generator has to be part of it: switching fonts repaints every
     /// cell without touching video RAM, so the version alone would miss it.
     drawn: Option<TextureKey>,
-    key_mode: KeyMode,
-    show_debugger: bool,
-    show_editor: bool,
+    pub(crate) key_mode: KeyMode,
+    pub(crate) show_debugger: bool,
+    pub(crate) show_editor: bool,
     /// The assembly editor's buffer, its file, and the caches that make a long one typeable.
-    editor: editor::Editor,
-    scanlines: bool,
-    green: bool,
-    status: Option<Status>,
-    disasm_at: u16,
-    mem_at: u16,
+    pub(crate) editor: editor::Editor,
+    pub(crate) scanlines: bool,
+    pub(crate) green: bool,
+    pub(crate) status: Option<Status>,
+    pub(crate) disasm_at: u16,
+    pub(crate) mem_at: u16,
     /// Where a recording is written, edited in the cassette panel. The window has no
     /// file dialog, so it takes a path the way the debugger takes an address.
     record_to: String,
@@ -245,7 +245,7 @@ pub struct App {
     /// on the command line and there is no other way for it to reach here. `--disk-dir`
     /// had exactly this gap: the window rebuilt `DosLibrary::from_env()` and the flag
     /// was silently ignored.
-    media: trs80_host::MediaLibrary,
+    pub(crate) media: trs80_host::MediaLibrary,
     /// A folder typed into the library window, searched before the rest.
     pub(crate) media_dir: String,
     pub(crate) media_filter: String,
@@ -404,7 +404,7 @@ pub(crate) fn tip(ui: &egui::Ui, response: &egui::Response, text: &str) {
 }
 
 impl App {
-    pub fn new(
+    pub(crate) fn new(
         session: Session,
         roms: &Roms,
         media: trs80_host::MediaLibrary,
@@ -886,7 +886,7 @@ impl App {
     }
 
     /// Report something that worked.
-    fn say(&mut self, text: impl Into<String>) {
+    pub(crate) fn say(&mut self, text: impl Into<String>) {
         self.status = Some(Status {
             text: text.into(),
             failed: false,
@@ -895,7 +895,7 @@ impl App {
     }
 
     /// Report something that did not, which is styled differently and matters more.
-    fn fail(&mut self, text: impl Into<String>) {
+    pub(crate) fn fail(&mut self, text: impl Into<String>) {
         self.status = Some(Status {
             text: text.into(),
             failed: true,
@@ -987,7 +987,7 @@ impl App {
     /// made at all. A file chooser only offers files that already exist, so "Browse…"
     /// could never name a disk that is not there yet — which left typing the path as the
     /// only way in, and the New button lit only for a name that happened not to exist.
-    pub(crate) fn browse_new(
+    fn browse_new(
         title: &str,
         kind: &str,
         extensions: &[&str],
@@ -1025,7 +1025,7 @@ impl App {
             .map_err(|e| e.to_string())
     }
 
-    fn save_state_file(&mut self, path: &std::path::Path) {
+    pub(crate) fn save_state_file(&mut self, path: &std::path::Path) {
         match self.state_file(path, "save") {
             Ok(_) => {
                 let mounted = self.mounted();
@@ -1036,7 +1036,7 @@ impl App {
         }
     }
 
-    fn load_state_file(&mut self, path: &std::path::Path) {
+    pub(crate) fn load_state_file(&mut self, path: &std::path::Path) {
         let armed = self.session.with(|ctx| ctx.tape.recording.is_some());
         let name = path.display().to_string();
         match self.state_file(path, "load") {
@@ -1052,7 +1052,7 @@ impl App {
     }
 
     /// Save the machine into a named slot, and remember what was mounted at the time.
-    fn save_slot(&mut self, name: &str) {
+    pub(crate) fn save_slot(&mut self, name: &str) {
         let mut agent = match trs80_agent::Agent::new(self.session.clone(), &self.roms) {
             Ok(a) => a,
             Err(e) => return self.fail(e.to_string()),
@@ -1072,7 +1072,7 @@ impl App {
     }
 
     /// Put a slot back, and say what the restore could not put back with it.
-    fn load_slot(&mut self, name: &str) {
+    pub(crate) fn load_slot(&mut self, name: &str) {
         let armed = self.session.with(|ctx| ctx.tape.recording.is_some());
         let mut agent = match trs80_agent::Agent::new(self.session.clone(), &self.roms) {
             Ok(a) => a,
@@ -1127,7 +1127,7 @@ impl App {
     /// neighbours it `INCLUDE`s — `Options::include` is only wired up when a path was
     /// given, so reading the file here and passing `source` would have failed on an
     /// include with a missing-symbol error rather than a missing file.
-    fn load_program(&mut self, path: &std::path::Path) {
+    pub(crate) fn load_program(&mut self, path: &std::path::Path) {
         let Some(kind) = trs80_host::media::program_kind(path) else {
             return self.fail(format!(
                 "{}: not a program this machine can load. Source is .asm or .bas; a \
@@ -1190,7 +1190,7 @@ impl App {
     /// A jump, not a call: PC is set and `halted` cleared in the same mailbox turn as
     /// the run, nothing is pushed and nothing is restored. That is what `--start` does,
     /// and it is what a game loop needs.
-    fn run_from_address(&mut self, addr: &str) {
+    pub(crate) fn run_from_address(&mut self, addr: &str) {
         let mut agent = match trs80_agent::Agent::new(self.session.clone(), &self.roms) {
             Ok(a) => a,
             Err(e) => return self.fail(e.to_string()),
@@ -1525,7 +1525,7 @@ impl App {
     }
 
     /// Everything the settings file needs, read off the running window.
-    fn snapshot(&self) -> settings::saved::Snapshot {
+    pub(crate) fn snapshot(&self) -> settings::saved::Snapshot {
         let view = self.session.view();
         let (disks, tapes) = self.mounted_paths();
         settings::saved::Snapshot {
@@ -1613,7 +1613,7 @@ impl App {
     /// straight over a disk would drop every sector the machine had written to it. Ejecting
     /// first is the same thing the Storage tab's Eject button does, and it reports whether
     /// it wrote so the message can say so. Returns whether the disk went in.
-    fn insert_disk(&mut self, drive: usize, path: std::path::PathBuf) -> bool {
+    pub(crate) fn insert_disk(&mut self, drive: usize, path: std::path::PathBuf) -> bool {
         let shown = path.display().to_string();
         let name = path
             .file_name()

@@ -232,7 +232,7 @@ impl Provider {
     }
 
     /// The request for the models on offer. OpenRouter's list is public, so it goes without the
-    /// key. Ollama's needs a second step for each model, in [`crate::ollama`].
+    /// key. Ollama's needs a second step for each model, in `crate::ollama`.
     pub fn list(self, address: &str) -> Request {
         match self {
             Provider::Ollama => crate::ollama::tags(address),

@@ -52,6 +52,10 @@ conversation without a call ever finding its machine gone.
 | `worker` | the thread that makes the machine's calls, in order, on the conversation's own agent |
 | `transcript` | what the person sees: their questions, the model's prose and code apart, a line for each call, notes and errors. And how much of the conversation is sent, trimmed by whole questions from the oldest end |
 
+The front ends reach the crate through `Chat` and the names re-exported at its root (`Check`,
+`Job`, `Key`, `Listing`, `Setup`, `Row`, `Factory`), and through `wire`, `history` and
+`providers`. The other modules are internal to the crate, listed here so the code can be found.
+
 ## What is sent, and where
 
 Each request goes to its provider's fixed address, or to the Ollama address the person chose,

@@ -12,7 +12,7 @@ use std::sync::mpsc;
 use trs80_agent::Agent;
 
 /// Makes the agent the calls are made with, for the machine as it is now. Called on the worker's
-/// thread, the first time a call needs one and again after [`Worker::set_tools`].
+/// thread, the first time a call needs one and again after `Worker::set_tools`.
 pub type Factory = Box<dyn FnMut() -> Result<Agent, String> + Send>;
 
 /// A call's outcome, with the generation and ticket it was made under.

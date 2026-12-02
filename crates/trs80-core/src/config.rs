@@ -591,4 +591,13 @@ mod tests {
             .iter()
             .all(|n| !MachineConfig::preset(n).unwrap().lowercase_mod));
     }
+
+    /// A machine with a controller can be interrupted even with the clock switched off.
+    #[test]
+    fn a_disk_machine_has_interrupts_without_the_clock() {
+        let mut cfg = MachineConfig::ei_48k_disk();
+        cfg.ei.as_mut().unwrap().rtc = false;
+        assert!(cfg.has_interrupts());
+        assert!(cfg.validate().is_ok());
+    }
 }

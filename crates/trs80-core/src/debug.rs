@@ -192,61 +192,6 @@ impl Trace {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn breakpoints_round_trip() {
-        let mut bp = Breakpoints::new();
-        assert!(bp.is_empty());
-        assert!(bp.add(0x03E3));
-        assert!(!bp.add(0x03E3), "adding twice is a no-op");
-        assert!(bp.contains(0x03E3));
-        assert!(!bp.contains(0x03E4));
-        assert!(bp.add(0xFFFF));
-        assert_eq!(bp.list(), [0x03E3, 0xFFFF]);
-        assert!(bp.remove(0x03E3));
-        assert!(!bp.contains(0x03E3));
-        bp.clear();
-        assert!(bp.is_empty());
-    }
-
-    #[test]
-    fn trace_keeps_the_most_recent_entries_in_order() {
-        let mut t = Trace::with_capacity(3);
-        for pc in 0..5u16 {
-            t.push(TraceEntry {
-                cycle: pc as u64,
-                pc,
-                sp: 0,
-                af: 0,
-                bc: 0,
-                de: 0,
-                hl: 0,
-            });
-        }
-        let pcs: Vec<u16> = t.iter().map(|e| e.pc).collect();
-        assert_eq!(pcs, [2, 3, 4]);
-    }
-
-    #[test]
-    fn a_disabled_trace_records_nothing() {
-        let mut t = Trace::default();
-        assert!(!t.enabled());
-        t.push(TraceEntry {
-            cycle: 0,
-            pc: 1,
-            sp: 0,
-            af: 0,
-            bc: 0,
-            de: 0,
-            hl: 0,
-        });
-        assert!(t.is_empty());
-    }
-}
-
 /// Why the machine came to rest, and where.
 ///
 /// Distinct from [`StopReason`](crate::StopReason), which is one run's answer to its own
@@ -396,5 +341,60 @@ impl Watchpoints {
 
     fn hits(ranges: &[(u16, u16)], addr: u16) -> bool {
         ranges.iter().any(|&(lo, hi)| addr >= lo && addr <= hi)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn breakpoints_round_trip() {
+        let mut bp = Breakpoints::new();
+        assert!(bp.is_empty());
+        assert!(bp.add(0x03E3));
+        assert!(!bp.add(0x03E3), "adding twice is a no-op");
+        assert!(bp.contains(0x03E3));
+        assert!(!bp.contains(0x03E4));
+        assert!(bp.add(0xFFFF));
+        assert_eq!(bp.list(), [0x03E3, 0xFFFF]);
+        assert!(bp.remove(0x03E3));
+        assert!(!bp.contains(0x03E3));
+        bp.clear();
+        assert!(bp.is_empty());
+    }
+
+    #[test]
+    fn trace_keeps_the_most_recent_entries_in_order() {
+        let mut t = Trace::with_capacity(3);
+        for pc in 0..5u16 {
+            t.push(TraceEntry {
+                cycle: pc as u64,
+                pc,
+                sp: 0,
+                af: 0,
+                bc: 0,
+                de: 0,
+                hl: 0,
+            });
+        }
+        let pcs: Vec<u16> = t.iter().map(|e| e.pc).collect();
+        assert_eq!(pcs, [2, 3, 4]);
+    }
+
+    #[test]
+    fn a_disabled_trace_records_nothing() {
+        let mut t = Trace::default();
+        assert!(!t.enabled());
+        t.push(TraceEntry {
+            cycle: 0,
+            pc: 1,
+            sp: 0,
+            af: 0,
+            bc: 0,
+            de: 0,
+            hl: 0,
+        });
+        assert!(t.is_empty());
     }
 }

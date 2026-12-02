@@ -886,6 +886,9 @@ fn fill_ram(ram: &mut [u8], fill: RamFill) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::{EiConfig, RamSize, VideoConfig};
+    use crate::roms::CHAR_ROM_LEN;
+    use crate::test_support::test_roms;
 
     /// Sheet 4: the Expansion Interface decodes `/E8` for eight ports, and `U5A` on the
     /// card qualifies them on `A2`.
@@ -990,18 +993,6 @@ mod tests {
         assert_eq!(h.peek(0x37E0), irq_status::UNDRIVEN);
         assert!(!h.irq_asserted());
     }
-
-    /// A machine with a controller can be interrupted even with the clock switched off.
-    #[test]
-    fn a_disk_machine_has_interrupts_without_the_clock() {
-        let mut cfg = MachineConfig::ei_48k_disk();
-        cfg.ei.as_mut().unwrap().rtc = false;
-        assert!(cfg.has_interrupts());
-        assert!(cfg.validate().is_ok());
-    }
-    use crate::config::{EiConfig, RamSize, VideoConfig};
-    use crate::roms::CHAR_ROM_LEN;
-    use crate::test_support::test_roms;
 
     fn hw(cfg: MachineConfig) -> Hardware {
         Hardware::new(cfg, &test_roms())

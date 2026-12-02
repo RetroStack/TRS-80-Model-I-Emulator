@@ -188,7 +188,7 @@ impl Roms {
 }
 
 #[cfg(all(test, feature = "embedded-roms"))]
-mod system_rom_tests {
+mod tests {
     use super::*;
 
     const CHARSET: &[u8] = include_bytes!("../../../roms/char/character_set_16.bin");
@@ -294,11 +294,6 @@ mod system_rom_tests {
             }
         }
     }
-}
-
-#[cfg(all(test, feature = "embedded-roms"))]
-mod char_set_tests {
-    use super::*;
 
     #[test]
     fn every_character_set_is_a_character_rom() {

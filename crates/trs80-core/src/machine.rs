@@ -527,6 +527,15 @@ impl Machine {
                     self.record_trace();
                 }
                 self.cpu.step(&mut self.hw);
+                // The chip samples INT at the end of every instruction, and a request can
+                // rise mid-slice (a Force Interrupt, the end of a transfer) or become
+                // takeable mid-slice (the instruction after `EI`). Offered only at the
+                // boundary, it waited up to a whole slice. Testing `iff1` first keeps code
+                // running with interrupts off, the common case, to two loads.
+                if self.cpu.irq_accepted() {
+                    self.hw.cycle = self.cpu.cycles;
+                    self.maybe_interrupt();
+                }
                 if check_watch {
                     if let Some(hit) = self.hw.watch_hit.take() {
                         return self.outcome(start, StopReason::Watchpoint(hit));
@@ -922,5 +931,61 @@ mod tests {
 
         // Ordinary values are untouched.
         assert_eq!(Machine::ms_to_cycles(1000.0), CPU_HZ);
+    }
+
+    /// A machine at `0x7000` running `code`, with interrupts off and in mode 1, as the ROM
+    /// leaves them, and nothing else going on.
+    fn running(cfg: crate::MachineConfig, code: &[u8]) -> Machine {
+        let mut m = Machine::new(cfg, crate::Roms::embedded()).expect("a valid machine");
+        m.reset();
+        for (i, &b) in code.iter().enumerate() {
+            m.poke(0x7000 + i as u16, b);
+        }
+        m.cpu.pc = 0x7000;
+        m.cpu.iff1 = false;
+        m.cpu.iff2 = false;
+        m.cpu.im = 1;
+        m
+    }
+
+    /// T-states from now until the CPU reaches the mode-1 vector, or `None` within a frame.
+    fn until_vector(m: &mut Machine) -> Option<u64> {
+        let start = m.cpu.cycles;
+        let stops = StopSet::new().with(Stop::Pc(0x0038));
+        let out = m.run_until(&stops, start + 40_000);
+        matches!(out.reason, StopReason::Condition(_)).then(|| m.cpu.cycles - start)
+    }
+
+    /// An interrupt that is waiting when `EI` runs is taken one instruction later, as the chip
+    /// takes it, wherever in a slice that falls.
+    ///
+    /// The run loop offered interrupts only between slices, so a request that rose while
+    /// interrupts were off waited for the next slice boundary once `EI` turned them on: up to
+    /// 29,568 T-states, a sixtieth of a second, during which the program ran on as if no
+    /// interrupt were pending. `Machine::step` has always checked after every instruction.
+    #[test]
+    fn a_pending_interrupt_is_taken_one_instruction_after_ei() {
+        // EI; NOP; JR $.
+        let mut m = running(crate::MachineConfig::ei_48k(), &[0xFB, 0x00, 0x18, 0xFE]);
+        // The real-time clock ticked while interrupts were off.
+        m.hw.ei
+            .as_mut()
+            .expect("an Expansion Interface")
+            .timer_intrq = true;
+        let took = until_vector(&mut m).expect("the interrupt was never taken");
+        // EI (4) and the NOP after it (4), then the mode-1 acknowledge (13).
+        assert!(took <= 21, "taken {took} T-states after EI");
+    }
+
+    /// The same for a request the program raises itself mid-slice: a Force Interrupt with
+    /// "immediate" set raises INTRQ at once, and a `HALT` after `EI` waits for exactly that.
+    #[test]
+    fn an_interrupt_the_program_raises_is_taken_before_the_slice_ends() {
+        // LD A,0D8h; LD (37ECh),A; EI; HALT.
+        let code = [0x3E, 0xD8, 0x32, 0xEC, 0x37, 0xFB, 0x76];
+        let mut m = running(crate::MachineConfig::ei_48k_disk(), &code);
+        let took = until_vector(&mut m).expect("the interrupt was never taken");
+        // 7 + 13 + 4, a HALT cycle or two, and the acknowledge.
+        assert!(took <= 60, "taken {took} T-states after the command");
     }
 }

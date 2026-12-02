@@ -432,8 +432,26 @@ pub(super) fn read_text(p: &std::path::Path) -> Result<String, ToolError> {
     std::fs::read_to_string(p).map_err(|e| bad(format!("reading {}: {e}", p.display())))
 }
 
-pub(super) fn write_file(p: &std::path::Path, bytes: &[u8]) -> Result<(), ToolError> {
-    std::fs::write(p, bytes).map_err(|e| bad(format!("writing {}: {e}", p.display())))
+/// Write a file whole, and say whether one was there to replace.
+///
+/// Through [`trs80_host::files::replace`], never in place: a write cut short leaves the old
+/// file as it was, and a new file renamed over the old one does not write through a hard link
+/// to whatever file outside the root shares its inode, as `fs::write` did.
+pub(super) fn write_file(p: &std::path::Path, bytes: &[u8]) -> Result<bool, ToolError> {
+    let existed = p.exists();
+    trs80_host::files::replace(p, bytes)
+        .map_err(|e| bad(format!("writing {}: {e}", p.display())))?;
+    Ok(existed)
+}
+
+/// What a save's reply opens with: whether it made a file or replaced one. A save over an
+/// existing file is allowed, so the reply is where a caller learns that one was there.
+pub(super) fn wrote(replaced: bool) -> &'static str {
+    if replaced {
+        "replaced"
+    } else {
+        "wrote"
+    }
 }
 
 pub(super) fn bad(msg: impl Into<String>) -> ToolError {

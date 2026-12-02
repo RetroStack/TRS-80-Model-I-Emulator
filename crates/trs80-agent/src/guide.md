@@ -105,6 +105,10 @@ lines of segmented tones, or `audio silent`; an agent cannot hear a waveform. Ta
 `timeout_ms` — a tape plays at 500 baud), and `op:"record"` then `op:"save" kind:"tape"`
 writes what the ROM recorded.
 
+A save writes a new file and renames it into place, so a file of that name is replaced
+whole and the reply says `replaced` rather than `wrote` (a disk needs `force:true` for
+that). A save never names a hidden file: a path with a name starting with a dot is refused.
+
 ## The screen
 
 64 columns x 16 rows at `3C00`-`3FFF`, one byte per cell.

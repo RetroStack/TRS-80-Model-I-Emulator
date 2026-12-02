@@ -1461,3 +1461,91 @@ fn every_assembly_error_is_reported_not_just_the_first_eight() {
     assert!(text.contains("column "), "{text}");
     a.session.shutdown();
 }
+
+/// A save over a file that is there replaces it whole, through a new file, and says so.
+///
+/// Overwriting is the documented contract, and the chat and the RetroStack skills rely on it,
+/// so it stays (decision 3 of the sweep at bc72d53). What changes is how and what is said: the
+/// write went through `fs::write`, which truncated in place and wrote through a hard link to
+/// whatever file outside the root shared the inode, and the reply read the same whether a file
+/// had been made or one had been replaced.
+#[test]
+fn a_save_over_a_file_replaces_it_whole_and_says_so() {
+    let mut a = booted();
+    call(
+        &mut a,
+        Request::Trs80File(FileReq {
+            op: "load".into(),
+            kind: Some("bas".into()),
+            source: Some("10 PRINT \"NEW\"\n".into()),
+            ..Default::default()
+        }),
+    );
+    let target = tmp("replaced.bas");
+    std::fs::write(&target, b"10 PRINT \"OLD\"\n").unwrap();
+    // A second name for the same file, as a hard link outside the root would be.
+    let twin = tmp("replaced-twin.bas");
+    let _ = std::fs::remove_file(&twin);
+    std::fs::hard_link(&target, &twin).unwrap();
+
+    let said = call(
+        &mut a,
+        Request::Trs80File(FileReq {
+            op: "save".into(),
+            kind: Some("bas".into()),
+            path: Some("replaced.bas".into()),
+            ..Default::default()
+        }),
+    );
+    assert!(
+        said.contains("replaced"),
+        "the reply says a file was replaced: {said}"
+    );
+    let now = std::fs::read_to_string(&target).unwrap();
+    assert!(now.contains("NEW"), "the new program is in the file: {now}");
+    assert_eq!(
+        std::fs::read_to_string(&twin).unwrap(),
+        "10 PRINT \"OLD\"\n",
+        "and a hard link to the old file is left as it was"
+    );
+
+    // A save to a name that is free says it wrote one.
+    let _ = std::fs::remove_file(tmp("fresh.bas"));
+    let said = call(
+        &mut a,
+        Request::Trs80File(FileReq {
+            op: "save".into(),
+            kind: Some("bas".into()),
+            path: Some("./fresh.bas".into()),
+            ..Default::default()
+        }),
+    );
+    assert!(
+        said.contains("wrote") && !said.contains("replaced"),
+        "{said}"
+    );
+    for p in [target, twin, tmp("fresh.bas")] {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+/// A save never names a hidden file. `.git/config`, `.env` and `.ssh` are the files a
+/// prompt-injected model would aim at, and nothing the tool is for needs a name with a dot
+/// in front. `./x` is not one of them: that dot is the folder itself.
+#[test]
+fn a_save_to_a_hidden_name_is_refused() {
+    let mut a = booted();
+    for path in [".git/config", ".env", "sub/.hidden.bas"] {
+        let err = a
+            .dispatch(Request::Trs80File(FileReq {
+                op: "save".into(),
+                kind: Some("bas".into()),
+                path: Some(path.into()),
+                ..Default::default()
+            }))
+            .expect_err("a hidden name is refused")
+            .to_string();
+        assert!(err.contains(path) && err.contains("dot"), "{path}: {err}");
+    }
+    assert!(!tmp(".env").exists(), "and nothing was written");
+}

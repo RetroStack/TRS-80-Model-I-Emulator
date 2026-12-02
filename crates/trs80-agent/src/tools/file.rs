@@ -13,6 +13,24 @@ use super::*;
 
 impl Agent {
     pub(super) fn file(&mut self, mut r: FileReq) -> Result<Response, ToolError> {
+        // A save never names a hidden file. `.git/config`, `.env` and `~/.ssh` are where a
+        // prompt-injected model would aim, and nothing this tool is for needs a name with a
+        // dot in front. Only a name: `./x.bas` starts with the folder itself, which is a
+        // `CurDir`, not a `Normal` component, and stays valid.
+        if r.op == "save" {
+            if let Some(p) = &r.path {
+                let hidden = p.components().any(|c| {
+                    matches!(c, std::path::Component::Normal(name)
+                        if name.to_string_lossy().starts_with('.'))
+                });
+                if hidden {
+                    return Err(bad(format!(
+                        "{}: a save never names a hidden file, one starting with a dot",
+                        p.display()
+                    )));
+                }
+            }
+        }
         // Every filesystem sink below reads `r.path`, and the request came from a model.
         // Resolving here rather than at each sink is deliberate: there are eleven of
         // them, and a new one added later is confined without anyone remembering to.
@@ -190,8 +208,8 @@ impl Agent {
                 let bytes = self.session.with(|ctx| {
                     postcard::to_allocvec(&ctx.machine.snapshot()).map_err(|e| e.to_string())
                 });
-                super::request::write_file(&path, &bytes.map_err(bad)?)?;
-                format!("wrote {}", path.display())
+                let replaced = super::request::write_file(&path, &bytes.map_err(bad)?)?;
+                format!("{} {}", super::request::wrote(replaced), path.display())
             }
             ("load", "snapshot") => {
                 let path = super::request::need_path(&r, "load snapshot")?;
@@ -254,8 +272,12 @@ impl Agent {
                 let text = trs80_basic::detokenize(&program, &tokens);
                 match &r.path {
                     Some(p) => {
-                        super::request::write_file(p, text.as_bytes())?;
-                        format!("wrote {} line(s) to {}", program.lines.len(), p.display())
+                        let lines = program.lines.len();
+                        if super::request::write_file(p, text.as_bytes())? {
+                            format!("replaced {} with {lines} line(s)", p.display())
+                        } else {
+                            format!("wrote {lines} line(s) to {}", p.display())
+                        }
                     }
                     None => text,
                 }
@@ -500,8 +522,8 @@ impl Agent {
                 }
                 match &r.path {
                     Some(p) => {
-                        super::request::write_file(p, text.as_bytes())?;
-                        format!("wrote {}", p.display())
+                        let replaced = super::request::write_file(p, text.as_bytes())?;
+                        format!("{} {}", super::request::wrote(replaced), p.display())
                     }
                     None => text,
                 }
@@ -537,10 +559,12 @@ impl Agent {
                 let format = disk_format_of(&path)?;
                 let shown = path.display().to_string();
                 let force = r.force;
+                let replaced = path.exists();
                 self.session
                     .with(move |ctx| ctx.disk.save_as(&ctx.machine, drive, &path, format, force))
                     .map_err(|e| bad(e.to_string()))?;
-                format!("wrote {shown} as {}", format.name())
+                let wrote = super::request::wrote(replaced);
+                format!("{wrote} {shown} as {}", format.name())
             }
             ("eject", "disk") => {
                 let drive = check_drive(r.drive)?;
@@ -580,11 +604,16 @@ impl Agent {
             ("save", "cas" | "wav" | "cpt" | "tape") => {
                 let path = super::request::need_path(&r, "save tape")?;
                 check_container(kind, &path)?;
+                let (shown, replaced) = (path.display().to_string(), path.exists());
                 let n = self
                     .session
                     .with(move |ctx| ctx.tape.save(&path))
                     .map_err(|e| bad(e.to_string()))?;
-                format!("wrote {n} bytes")
+                if replaced {
+                    format!("replaced {shown} with {n} bytes")
+                } else {
+                    format!("wrote {n} bytes to {shown}")
+                }
             }
             // Not "drop": that already means deleting a checkpoint.
             ("eject", _) => {

@@ -116,6 +116,10 @@ pub struct TapeHost {
     pub recording: Option<usize>,
     /// Cycle at which recording was armed, so a commit only takes what came after.
     record_from: u64,
+    /// The take the recorder was stopped on: what was captured between arming and Stop, and
+    /// how many transitions of it were lost. Copied out at Stop, so nothing the machine writes
+    /// afterwards joins it and the rolling capture cannot trim it.
+    take: Option<(Vec<(u64, u8)>, u64)>,
 }
 
 impl TapeHost {
@@ -157,7 +161,7 @@ impl TapeHost {
             *d = DeckState::default();
         }
         if self.recording == Some(deck) {
-            self.recording = None;
+            self.disarm();
         }
     }
 
@@ -166,10 +170,25 @@ impl TapeHost {
         self.recording = Some(deck);
         self.record_from = now;
         self.dropped = 0;
+        self.take = None;
     }
 
+    /// Stop recording. The take ends here: a save afterwards writes what was recorded between
+    /// arming and now, however long it comes after.
+    ///
+    /// This used to clear `recording` and nothing else, so a save took everything captured
+    /// since arming up to the moment of the save, and a long wait let the rolling capture
+    /// trim the take's beginning without a word.
     pub fn disarm(&mut self) {
-        self.recording = None;
+        if self.recording.take().is_some() {
+            self.take = Some((self.armed_span().to_vec(), self.dropped));
+        }
+    }
+
+    /// What the capture holds from the moment the deck was armed.
+    fn armed_span(&self) -> &[(u64, u8)] {
+        let start = self.capture.partition_point(|&(c, _)| c < self.record_from);
+        &self.capture[start..]
     }
 
     /// Take a slice's worth of machine output.
@@ -224,14 +243,17 @@ impl TapeHost {
     }
 
     /// Encode what has been recorded since the deck was armed.
+    ///
+    /// While armed, that is everything captured so far; once stopped, the take as it was at
+    /// Stop.
     pub fn commit(&self, format: Format) -> Result<Vec<u8>, TapeError> {
-        if self.dropped > 0 {
-            return Err(TapeError::Incomplete {
-                dropped: self.dropped,
-            });
+        let (levels, dropped) = match (&self.take, self.recording) {
+            (Some((take, dropped)), None) => (take.as_slice(), *dropped),
+            _ => (self.armed_span(), self.dropped),
+        };
+        if dropped > 0 {
+            return Err(TapeError::Incomplete { dropped });
         }
-        let start = self.capture.partition_point(|&(c, _)| c < self.record_from);
-        let levels = &self.capture[start..];
         if levels.is_empty() {
             return Err(TapeError::Empty);
         }
@@ -411,6 +433,47 @@ mod tests {
                 "{format:?}"
             );
         }
+    }
+
+    /// Stop ends the take: what the machine writes afterwards is not part of the recording,
+    /// and losing the oldest of it to the rolling capture does not cut the take short.
+    ///
+    /// `disarm` only cleared `recording`, and `commit` took everything captured since arming,
+    /// up to the moment of the save. So a take saved a minute after Stop had a minute of
+    /// whatever came next on the end of it. And once disarmed, an overflow drained the take's
+    /// own leader without counting it, so a long enough wait saved a truncated tape as if
+    /// nothing had happened. The desktop window and both phones use this Stop.
+    #[test]
+    fn stop_ends_the_take() {
+        let take = levels_for(&[0x00, 0xA5, 0x55]);
+        let end = take.last().unwrap().cycle();
+        let mut only = TapeHost::default();
+        only.arm(0, 0);
+        only.feed(&take, 0);
+        let wanted = only.commit(Format::Cas).unwrap();
+
+        let mut h = TapeHost::default();
+        h.arm(0, 0);
+        h.feed(&take, 0);
+        h.disarm();
+        // The machine goes on writing to the port long after Stop.
+        let after: Vec<CasEvent> = (1..=CAPTURE_MAX as u64 + 10)
+            .map(|i| CasEvent::Level {
+                cycle: end + i * 1_000,
+                level: (i % 2) as u8,
+            })
+            .collect();
+        h.feed(&after, 3);
+        assert_eq!(
+            h.commit(Format::Cas)
+                .expect("the take is still there, whole"),
+            wanted,
+            "the saved take is what was recorded between arming and Stop"
+        );
+
+        // Arming again starts a new take: nothing has been written since.
+        h.arm(0, after.last().unwrap().cycle() + 1);
+        assert!(h.commit(Format::Cas).is_err(), "nothing recorded since");
     }
 
     /// A recording with a hole is refused, not silently shortened.

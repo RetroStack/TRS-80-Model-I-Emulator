@@ -83,6 +83,10 @@ to the file it came from instead. Either way you are told which drives were writ
 so work is never dropped silently. Write-back re-encodes the whole image rather than
 patching changed sectors, so a DMK can come back a different size than it went in.
 
+`serve` runs until you stop it with Ctrl-C or SIGTERM, and its session then ends the same
+way: disks written back or warned about, the recording and the serial log saved. A second
+Ctrl-C leaves at once, without saving.
+
 Disks go in before the machine executes anything. The ROM probes the floppy controller
 about 151,000 T-states into the boot, which an unthrottled machine reaches in well under
 a millisecond, so inserting them afterwards would be a race that is usually won — which

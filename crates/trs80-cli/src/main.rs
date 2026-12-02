@@ -1662,6 +1662,26 @@ fn serve(args: ServeArgs) -> Result<()> {
             );
         }
     }
+    // The server runs until Ctrl-C or SIGTERM, and then the session ends like any other.
+    // Nothing caught either before, so the process died in the accept loop and the
+    // teardown after it never ran: `--save-disks`, `--record` and `--serial-log` did
+    // nothing. A second signal leaves at once, for a teardown that is stuck.
+    let stop = server.stopper(&listener)?;
+    let mut asked = false;
+    let caught = ctrlc::set_handler(move || {
+        if asked {
+            std::process::exit(130);
+        }
+        asked = true;
+        eprintln!("trs80: ending the session; press Ctrl-C again to leave without saving");
+        stop.stop();
+    });
+    if let Err(e) = caught {
+        eprintln!(
+            "trs80: cannot catch Ctrl-C ({e}), so stopping this server will not save what \
+             --save-disks, --record or --serial-log ask for"
+        );
+    }
     let served = server.serve(listener);
     end_session(&args.machine, &keep);
     served?;

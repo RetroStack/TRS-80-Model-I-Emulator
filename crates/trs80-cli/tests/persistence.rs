@@ -372,3 +372,104 @@ fn a_failed_run_still_keeps_its_recording() {
         "the recording was lost with the error. stderr:\n{stderr}"
     );
 }
+
+/// `trs80 serve` writes its disks back when it is stopped with Ctrl-C.
+///
+/// The server looped for as long as the process lived, and a signal ended the process
+/// before the teardown after the loop could run: `--save-disks`, `--record` and
+/// `--serial-log` did nothing, and a written-to disk was dropped without a word.
+#[cfg(unix)]
+#[test]
+fn serve_ends_its_session_on_ctrl_c() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::process::Stdio;
+
+    let s = Scratch::new("serve");
+    let (disk, _) = scratch_disk(&s);
+    let before = std::fs::read(&disk).unwrap();
+
+    let mut child = Command::new(binary())
+        .args(hermetic(&[
+            "serve",
+            "--bind",
+            "127.0.0.1:0",
+            "--no-boot",
+            "--disk0",
+            disk.to_str().unwrap(),
+            "--save-disks",
+        ]))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the trs80 binary runs");
+
+    // The banner names the port the system picked.
+    let mut banner = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut banner)
+        .unwrap();
+    let addr = banner
+        .trim_start_matches("http://")
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_string();
+
+    let post = |body: &str| -> String {
+        let mut c = std::net::TcpStream::connect(&addr).expect("the server answers");
+        write!(
+            c,
+            "POST /tool HTTP/1.1\r\nHost: {addr}\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let mut out = String::new();
+        let _ = c.read_to_string(&mut out);
+        out
+    };
+    let source = WRITER_ASM.replace('\n', "\\n");
+    let loaded = post(&format!(
+        r#"{{"tool":"trs80_file","op":"load","kind":"asm","source":"{source}"}}"#
+    ));
+    assert!(loaded.contains("200 OK"), "the load failed:\n{loaded}");
+    let called = post(r#"{"tool":"trs80_run","call":"0x7000"}"#);
+    assert!(called.contains("200 OK"), "the call failed:\n{called}");
+
+    let killed = Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(killed.success());
+    let started = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if started.elapsed() > std::time::Duration::from_secs(30) {
+            let _ = child.kill();
+            panic!("serve went on running after Ctrl-C");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    let mut stderr = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut stderr)
+        .unwrap();
+
+    assert!(
+        status.success(),
+        "serve failed on Ctrl-C. stderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("drive0 written back"),
+        "the session ended without its teardown. stderr:\n{stderr}"
+    );
+    assert_ne!(
+        std::fs::read(&disk).unwrap(),
+        before,
+        "the disk was not written back"
+    );
+}

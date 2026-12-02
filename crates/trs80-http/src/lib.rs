@@ -13,7 +13,8 @@
 //! | `POST /tool` | one tool call, JSON in and JSON out |
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{IpAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use trs80_agent::{encode, Agent, Body};
 use trs80_core::{CellRect, Roms, TextEncoding};
@@ -100,6 +101,43 @@ pub struct Server {
     /// `--bind 0.0.0.0` is already deliberate, and this keeps its meaning from silently
     /// growing from "drive this machine" to "write files here".
     remote_uploads: bool,
+    /// Set by a [`Stop`] to end [`Server::serve`].
+    stopping: Arc<AtomicBool>,
+}
+
+/// Ends a running [`Server::serve`] from another thread, such as a signal handler.
+///
+/// `serve` used to loop for as long as the process lived, so nothing written after it ran:
+/// `trs80 serve` never wrote a disk back or saved a recording, whatever its flags said.
+#[derive(Clone)]
+pub struct Stop {
+    flag: Arc<AtomicBool>,
+    /// Where to connect to wake an `accept` that is waiting for a client.
+    wake: SocketAddr,
+}
+
+impl Stop {
+    /// Stop accepting. `serve` returns once the connection that wakes it arrives;
+    /// requests already being answered finish on their own threads.
+    pub fn stop(&self) {
+        self.flag.store(true, Ordering::SeqCst);
+        // `accept` blocks until someone connects, so connect.
+        let _ = TcpStream::connect_timeout(&self.wake, std::time::Duration::from_secs(1));
+    }
+}
+
+/// The address that reaches a listener bound to `addr`.
+///
+/// A listener on every interface (`0.0.0.0`, `::`) is reached through loopback:
+/// connecting to the unspecified address works on some systems and not on others.
+fn wake_addr(mut addr: SocketAddr) -> SocketAddr {
+    if addr.ip().is_unspecified() {
+        addr.set_ip(match addr.ip() {
+            IpAddr::V4(_) => Ipv4Addr::LOCALHOST.into(),
+            IpAddr::V6(_) => Ipv6Addr::LOCALHOST.into(),
+        });
+    }
+    addr
 }
 
 impl Server {
@@ -117,7 +155,16 @@ impl Server {
             token: mint_token(),
             uploads: None,
             remote_uploads: false,
+            stopping: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// A handle that ends [`Server::serve`] on `listener` when told to.
+    pub fn stopper(&self, listener: &TcpListener) -> std::io::Result<Stop> {
+        Ok(Stop {
+            flag: Arc::clone(&self.stopping),
+            wake: wake_addr(listener.local_addr()?),
+        })
     }
 
     /// Where uploads land, if they are on.
@@ -201,10 +248,16 @@ impl Server {
         Ok(())
     }
 
-    /// Serve until the listener is closed. One thread per connection.
+    /// Serve until the listener is closed or a [`Stop`] says so. One thread per
+    /// connection.
     pub fn serve(self, listener: TcpListener) -> std::io::Result<()> {
         let me = Arc::new(self);
         for stream in listener.incoming() {
+            // Before anything else: the connection that woke this loop is the stop's own,
+            // not a client to answer.
+            if me.stopping.load(Ordering::SeqCst) {
+                break;
+            }
             let Ok(stream) = stream else { continue };
             // A connection that opens and then says nothing would otherwise hold its
             // thread for as long as it liked. The thread-per-connection shape is
@@ -518,6 +571,50 @@ mod tests {
     use super::*;
     use trs80_core::{MachineConfig, Roms};
     use trs80_host::Speed;
+
+    /// `serve` returns once asked to stop, so what follows it runs: in `trs80 serve` that
+    /// is the teardown that writes disks back and saves recordings.
+    #[test]
+    fn a_stopped_server_returns_from_serve() {
+        let session = Session::spawn(
+            MachineConfig::base_16k(),
+            Roms::embedded(),
+            Speed::Unthrottled,
+        )
+        .unwrap();
+        let server = Server::new(session.clone(), &Roms::embedded()).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let stop = server.stopper(&listener).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(server.serve(listener).is_ok());
+        });
+        stop.stop();
+        assert_eq!(
+            rx.recv_timeout(std::time::Duration::from_secs(10)),
+            Ok(true),
+            "serve went on accepting after it was stopped"
+        );
+        session.shutdown();
+    }
+
+    /// A server bound to every interface is woken through loopback, which is always
+    /// reachable; connecting to the unspecified address does not work everywhere.
+    #[test]
+    fn a_wildcard_bind_is_woken_through_loopback() {
+        assert_eq!(
+            wake_addr("0.0.0.0:8080".parse().unwrap()),
+            "127.0.0.1:8080".parse().unwrap()
+        );
+        assert_eq!(
+            wake_addr("[::]:8080".parse().unwrap()),
+            "[::1]:8080".parse().unwrap()
+        );
+        assert_eq!(
+            wake_addr("192.168.1.5:8080".parse().unwrap()),
+            "192.168.1.5:8080".parse().unwrap()
+        );
+    }
 
     #[test]
     fn the_routes_answer() {

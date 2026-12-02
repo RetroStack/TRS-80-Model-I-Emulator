@@ -33,6 +33,9 @@ anyhow = { workspace = true }
 # screenshot encoder, non-optionally - so this is a direct edge on an existing crate
 # rather than a new dependency.
 flate2 = { workspace = true }
+# Catches Ctrl-C and SIGTERM so `trs80 serve` can end its session: write disks back, save the
+# recording and the serial log. Without it the signal ended the process first.
+ctrlc = { workspace = true }
 
 # The two features exist for one reason: `--no-default-features` must produce a binary
 # with no native dependencies at all. cpal links ALSA through pkg-config on Linux and

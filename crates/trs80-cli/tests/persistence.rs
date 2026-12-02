@@ -276,3 +276,99 @@ fn a_clean_disk_is_left_alone_and_unremarked() {
         "a clean disk was remarked on. stderr:\n{stderr}"
     );
 }
+
+/// `basic run` keeps what `--record` captured.
+///
+/// It takes every machine flag, `--record` among them, and used to end with a bare
+/// shutdown: the program saved itself to tape and the tape was never written.
+#[test]
+fn basic_run_keeps_its_recording() {
+    let s = Scratch::new("basicrec");
+    let src = s.path("p.bas");
+    let out = s.path("out.cas");
+    std::fs::write(&src, "10 X=42\n").unwrap();
+
+    let (stderr, ok) = run(&[
+        "basic",
+        "run",
+        src.to_str().unwrap(),
+        "--record",
+        out.to_str().unwrap(),
+        "--type",
+        "CSAVE\"A\"\n",
+    ]);
+
+    assert!(ok, "the run failed. stderr:\n{stderr}");
+    assert!(out.exists(), "no recording was written. stderr:\n{stderr}");
+    let info = Command::new(binary())
+        .args(["tape", "info", out.to_str().unwrap()])
+        .output()
+        .expect("tape info runs");
+    let text = String::from_utf8_lossy(&info.stdout);
+    assert!(
+        text.contains("BASIC program \"A\""),
+        "the recording is not a readable tape:\n{text}"
+    );
+}
+
+/// `asm --run` ends its session like every other subcommand that runs a machine.
+///
+/// It said nothing about a `--record` that caught nothing, because it never reached the
+/// code that looks.
+#[test]
+fn asm_run_ends_its_session_properly() {
+    let s = Scratch::new("asmrec");
+    let src = s.path("p.asm");
+    let out = s.path("out.cas");
+    std::fs::write(
+        &src,
+        "        ORG  7000H\n        RET\n        END  7000H\n",
+    )
+    .unwrap();
+
+    let (stderr, ok) = run(&[
+        "asm",
+        src.to_str().unwrap(),
+        "--run",
+        "--record",
+        out.to_str().unwrap(),
+    ]);
+
+    assert!(ok, "the run failed. stderr:\n{stderr}");
+    assert!(
+        stderr.contains("nothing recorded"),
+        "the session ended without its teardown. stderr:\n{stderr}"
+    );
+}
+
+/// A `run` that fails part-way still keeps what it was asked to keep.
+///
+/// A failing step returned straight out of the function, past the teardown, so a tape
+/// the machine had already written was lost along with the error.
+#[test]
+fn a_failed_run_still_keeps_its_recording() {
+    let s = Scratch::new("failrec");
+    let out = s.path("out.cas");
+
+    let (stderr, ok) = run(&[
+        "run",
+        "--record",
+        out.to_str().unwrap(),
+        "--type",
+        "10 X=42\n",
+        "--type",
+        "CSAVE\"A\"\n",
+        "--ms",
+        "30000",
+        // Not an address, so this step fails after the tape is written.
+        "--call",
+        "nowhere",
+        "--no-screen",
+    ]);
+
+    assert!(!ok, "a call to nowhere succeeded. stderr:\n{stderr}");
+    assert!(
+        out.exists(),
+        "the recording was lost with the error. stderr:\n{stderr}"
+    );
+}

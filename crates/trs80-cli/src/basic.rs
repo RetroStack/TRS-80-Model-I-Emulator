@@ -6,8 +6,9 @@ use crate::{print_screen, MachineArgs};
 use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
 use std::path::PathBuf;
-use trs80_agent::Request;
+use trs80_agent::{Agent, Request};
 use trs80_basic::Tokens;
+use trs80_host::Session;
 
 /// Where a Level II program starts on a 16K machine with no disk system.
 ///
@@ -184,7 +185,15 @@ fn run(a: BasicRunArgs) -> Result<()> {
     let src = std::fs::read_to_string(&a.source)
         .with_context(|| format!("reading {}", a.source.display()))?;
     let (session, mut agent) = crate::booted_agent(&a.machine, true)?;
+    // Ended like every other session, whichever way the steps go: this used to end with
+    // a bare shutdown, so `--record`, `--serial-log` and `--save-disks` did nothing.
+    let ran = run_steps(&a, src, &session, &mut agent);
+    crate::end_session(&a.machine, &session);
+    ran
+}
 
+/// Load the program, run it or type what was asked, and print the screen.
+fn run_steps(a: &BasicRunArgs, src: String, session: &Session, agent: &mut Agent) -> Result<()> {
     let loaded = agent.dispatch(Request::Trs80File(trs80_agent::FileReq {
         op: "load".into(),
         kind: Some("bas".into()),
@@ -201,10 +210,8 @@ fn run(a: BasicRunArgs) -> Result<()> {
         vec!["RUN\n".into()]
     };
     for text in typed {
-        crate::type_text(&mut agent, text, None)?;
+        crate::type_text(agent, text, None)?;
     }
 
-    print_screen(&session, &mut std::io::stdout().lock())?;
-    session.shutdown();
-    Ok(())
+    print_screen(session, &mut std::io::stdout().lock())
 }

@@ -1380,25 +1380,44 @@ fn load_file(
 
 fn run(args: RunArgs) -> Result<()> {
     let (session, mut agent) = booted_agent(&args.machine, !args.no_boot)?;
+    // The session ends properly whichever way the steps go. A step that failed used to
+    // return straight past the teardown, so a tape or disk the machine had already
+    // written went down with the error.
+    let ran = run_steps(&args, &session, &mut agent);
+    end_session(&args.machine, &session);
+    // After the screen, because the screen is the diagnostic for a wait that expired —
+    // but a failure all the same: a script running `trs80 run --until … && …` must not
+    // carry on with a machine that never reached the state it asked for.
+    if ran? {
+        let ceiling = args.timeout_ms.unwrap_or(RUN_WAIT_MS);
+        bail!(
+            "the wait expired after {ceiling:.0} ms of emulated time; raise it with \
+             --timeout-ms"
+        );
+    }
+    Ok(())
+}
 
+/// What `run` does between booting and ending the session. True when a wait expired.
+fn run_steps(args: &RunArgs, session: &Session, agent: &mut Agent) -> Result<bool> {
     for (path, forced) in [(&args.basic, Some("bas")), (&args.load, None)] {
         let Some(path) = path else { continue };
-        eprintln!("{}", load_file(&mut agent, path, forced)?.0);
+        eprintln!("{}", load_file(agent, path, forced)?.0);
     }
-    let settle = type_timeout(&args);
+    let settle = type_timeout(args);
     if let Some(path) = &args.type_basic {
         let source = std::fs::read_to_string(path)?;
         for line in source.lines() {
-            type_text(&mut agent, format!("{line}\n"), settle)?;
+            type_text(agent, format!("{line}\n"), settle)?;
         }
     }
     for text in &args.r#type {
-        type_text(&mut agent, unescape(text), settle)?;
+        type_text(agent, unescape(text), settle)?;
     }
     // The wait, if one was asked for, takes `--ms` with it; otherwise `--ms` keeps the
     // bare cycle advance it has always been.
     let mut timed_out = false;
-    match wait_request(&args) {
+    match wait_request(args) {
         Some(req) => {
             let out = agent.dispatch(trs80_agent::Request::Trs80Run(Box::new(req)))?;
             // To stderr, so `--no-screen` consumers keep stdout to themselves.
@@ -1427,7 +1446,7 @@ fn run(args: RunArgs) -> Result<()> {
     let stdout = std::io::stdout();
     let mut out = BufWriter::new(stdout.lock());
     if !args.no_screen {
-        print_screen(&session, &mut out)?;
+        print_screen(session, &mut out)?;
     }
     if args.blocks {
         let bmp = session.with(|c| c.machine.hw.video.render_blocks(CellRect::FULL));
@@ -1446,18 +1465,7 @@ fn run(args: RunArgs) -> Result<()> {
         }
     }
     out.flush()?;
-    end_session(&args.machine, &session);
-    // After the screen, because the screen is the diagnostic for a wait that expired —
-    // but a failure all the same: a script running `trs80 run --until … && …` must not
-    // carry on with a machine that never reached the state it asked for.
-    if timed_out {
-        let ceiling = args.timeout_ms.unwrap_or(RUN_WAIT_MS);
-        bail!(
-            "the wait expired after {ceiling:.0} ms of emulated time; raise it with \
-             --timeout-ms"
-        );
-    }
-    Ok(())
+    Ok(timed_out)
 }
 
 #[cfg(feature = "gui")]
@@ -1564,8 +1572,13 @@ fn mcp(args: McpArgs) -> Result<()> {
             // a process serving a model, and such a process has no business writing a
             // settings file into whatever directory it was launched in.
             let started = args.machine.effective_settings();
-            return trs80_gui::run(session, roms, media, started, None)
+            // The window takes the session, so keep a handle for ending it: without
+            // one, `--record` and `--serial-log` were lost when the window closed.
+            let keep = session.clone();
+            let out = trs80_gui::run(session, roms, media, started, None)
                 .map_err(|e| anyhow::anyhow!("{e}"));
+            end_session(&args.machine, &keep);
+            return out;
         }
         #[cfg(not(feature = "gui"))]
         bail!("this binary was built without the `gui` feature");

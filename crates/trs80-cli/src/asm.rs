@@ -5,7 +5,8 @@ use crate::{print_screen, MachineArgs};
 use anyhow::{bail, Context, Result};
 use clap::Args;
 use std::path::PathBuf;
-use trs80_agent::{Request, RunReq};
+use trs80_agent::{Agent, Request, RunReq};
+use trs80_host::Session;
 use trs80_tape::pulse::Geometry;
 
 #[derive(Args)]
@@ -179,7 +180,15 @@ pub fn asm(args: AsmArgs) -> Result<()> {
 /// Assemble into a booted machine and call the entry point.
 fn run_it(args: &AsmArgs, src: &str) -> Result<()> {
     let (session, mut agent) = crate::booted_agent(&args.machine, true)?;
+    // Ended like every other session, whichever way the steps go: this used to end with
+    // a bare shutdown, so `--record`, `--serial-log` and `--save-disks` did nothing.
+    let ran = call_it(args, src, &session, &mut agent);
+    crate::end_session(&args.machine, &session);
+    ran
+}
 
+/// Load the source, type what was asked, call the entry point and print the screen.
+fn call_it(args: &AsmArgs, src: &str, session: &Session, agent: &mut Agent) -> Result<()> {
     // Through the same dispatcher an agent uses, so this is not a second
     // implementation that can drift from the one being documented.
     let loaded = agent.dispatch(Request::Trs80File(trs80_agent::FileReq {
@@ -191,7 +200,7 @@ fn run_it(args: &AsmArgs, src: &str) -> Result<()> {
     println!("{}", loaded.to_text());
 
     for text in &args.r#type {
-        crate::type_text(&mut agent, crate::unescape(text), None)?;
+        crate::type_text(agent, crate::unescape(text), None)?;
     }
 
     // Read the value rather than the sentence it was printed in. This used to split
@@ -209,9 +218,7 @@ fn run_it(args: &AsmArgs, src: &str) -> Result<()> {
         None => println!("no entry point, so nothing was called; add END <label or address>"),
     }
 
-    print_screen(&session, &mut std::io::stdout().lock())?;
-    session.shutdown();
-    Ok(())
+    print_screen(session, &mut std::io::stdout().lock())
 }
 
 pub fn geometry(baud: u32) -> Result<Geometry> {

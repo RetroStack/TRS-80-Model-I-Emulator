@@ -622,10 +622,10 @@ impl App {
     /// thing the window never said a word about.
     fn video_tab(&mut self, ui: &mut egui::Ui) {
         Self::group(ui, "System ROM");
-        // Read-only. The window holds ROMs as bytes with no way to load a file — every
-        // ROM this program reads is read at startup from a flag — so offering a picker
-        // here would need `rebuild_roms` to grow file I/O and a failure path. Saying
-        // which ROM is running is worth doing on its own; changing it is a separate job.
+        // Read-only. Every system ROM this program reads is read at startup from a flag,
+        // and only the character generators below can be swapped from a file at a
+        // restart. Saying which ROM is running is worth doing on its own; changing it is
+        // a separate job.
         match (&self.started.roms.system, &self.started.roms.system_image) {
             (Some([a, b]), _) => {
                 ui.small(format!("A: {}", a.display()));
@@ -735,6 +735,21 @@ impl App {
                         .clicked()
                     {
                         self.model.set(make(CharSource::Builtin(c)));
+                    }
+                }
+                // No filter: a dumped 2316 is as often `.bin`, `.rom` or nothing at all,
+                // and the size check below is the test that matters.
+                if ui.selectable_label(false, "From file…").clicked() {
+                    let title = if second {
+                        "Second character generator"
+                    } else {
+                        "Character generator"
+                    };
+                    if let Some(p) = rfd::FileDialog::new().set_title(title).pick_file() {
+                        match crate::read_chargen(&p) {
+                            Ok(_) => self.model.set(make(CharSource::File(p))),
+                            Err(e) => self.fail(e),
+                        }
                     }
                 }
             });

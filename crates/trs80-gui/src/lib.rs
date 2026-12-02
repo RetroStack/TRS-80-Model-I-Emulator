@@ -28,7 +28,6 @@ use trs80_core::{
 
 use settings::restart::RestartPlan;
 use std::path::PathBuf;
-/// The eight-option replacement ROM, so the picker needs no files.
 use trs80_host::Media;
 use trs80_host::{MachineView, Session, Speed};
 
@@ -200,9 +199,6 @@ pub struct App {
     /// cell without touching video RAM, so the version alone would miss it.
     drawn: Option<TextureKey>,
     key_mode: KeyMode,
-    /// Pending configuration edits, applied on "restart machine".
-    /// A built-in ROM chosen at the window, applied on "restart machine". `None` means
-    /// keep whatever this window was started with, which may have come from files.
     show_debugger: bool,
     show_editor: bool,
     /// The assembly editor's buffer, its file, and the caches that make a long one typeable.
@@ -338,6 +334,24 @@ fn deck_for_tape(empty: &[bool], has_ei: bool) -> usize {
 /// at the next restart.
 fn drive_for_disk(present: &[bool], empty: &[bool]) -> Option<usize> {
     first_free_drive(present, empty).or_else(|| (0..present.len()).find(|&n| present[n]))
+}
+
+/// A character generator read from a file, or why it cannot be one.
+///
+/// Checked here rather than left to `Roms::validate`, whose error knows the length and not
+/// the file — and by the time the machine raises it, the old one has been torn down. A
+/// generator is exactly one 2316 mask ROM: 128 glyphs of eight rows.
+pub(crate) fn read_chargen(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
+    if bytes.len() != trs80_core::roms::CHAR_ROM_LEN {
+        return Err(format!(
+            "{} is {} bytes; a character generator is {}",
+            path.display(),
+            bytes.len(),
+            trs80_core::roms::CHAR_ROM_LEN
+        ));
+    }
+    Ok(bytes)
 }
 
 /// The colour the window already uses for anything the user should look twice at.
@@ -895,7 +909,8 @@ impl App {
         use settings::model::CharSource;
         let charset = match &self.model.pending().charset {
             CharSource::Builtin(c) => c.bytes().to_vec(),
-            _ => self.roms.charset.clone(),
+            CharSource::File(p) => read_chargen(p)?,
+            CharSource::AsStarted | CharSource::Empty => self.roms.charset.clone(),
         };
         let mut roms = Roms {
             system: self.roms.system.clone(),
@@ -905,8 +920,9 @@ impl App {
         // The second socket, which nothing could fill from the window before.
         let alt = match &self.model.pending().charset_b {
             CharSource::Builtin(c) => Some(c.bytes().to_vec()),
+            CharSource::File(p) => Some(read_chargen(p)?),
             CharSource::Empty => None,
-            _ => self.roms.charset_alt.clone(),
+            CharSource::AsStarted => self.roms.charset_alt.clone(),
         };
         if let Some(bytes) = alt {
             roms = roms.with_alt_charset(&bytes);
@@ -2653,6 +2669,42 @@ mod tests {
             .as_ref()
             .map(|s| s.text.clone())
             .unwrap_or_default()
+    }
+
+    /// A character generator can come from a file, and a file that is not one says so.
+    ///
+    /// `CharSource::File` was drawn, compared and saved, but nothing could choose it, and
+    /// `rebuild_roms` sent it to a catch-all arm that quietly kept the running generator.
+    /// So a settings file naming one restarted with the wrong glyphs and no word said.
+    #[test]
+    fn a_character_generator_file_reaches_the_restart() {
+        use settings::model::{CharSource, Edit};
+        let dir = Scratch::new("chargen-file");
+        let font = dir.0.join("font.bin");
+        let glyphs: Vec<u8> = (0..1024u32).map(|i| (i * 7) as u8).collect();
+        std::fs::write(&font, &glyphs).expect("write font");
+        let mut app = windowed(trs80_core::MachineConfig::base_16k());
+
+        app.model.set(Edit::CharSet(CharSource::File(font.clone())));
+        app.model.set(Edit::CharSetB(CharSource::File(font)));
+        let roms = app.rebuild_roms().expect("a 1024-byte file is a generator");
+        assert_eq!(roms.charset, glyphs, "socket A holds the file");
+        assert_eq!(
+            roms.charset_alt.as_deref(),
+            Some(&glyphs[..]),
+            "and so does socket B"
+        );
+
+        let short = dir.0.join("short.bin");
+        std::fs::write(&short, [0u8; 512]).expect("write short");
+        app.model.set(Edit::CharSet(CharSource::File(short)));
+        let err = app.rebuild_roms().expect_err("half a generator");
+        assert!(err.contains("short.bin") && err.contains("512"), "{err}");
+
+        app.model
+            .set(Edit::CharSet(CharSource::File(dir.0.join("missing.bin"))));
+        let err = app.rebuild_roms().expect_err("no file at all");
+        assert!(err.contains("missing.bin"), "names the file: {err}");
     }
 
     /// Picking a second tape replaces the first, rather than refusing.

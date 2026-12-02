@@ -17,7 +17,7 @@
 //! ask about. It also means the linker can drop what the app does not call.
 
 pub use trs80_mobile::audio;
-pub mod emu;
+pub use trs80_mobile::emu;
 pub mod ffi;
 pub use trs80_mobile::frame;
 pub use trs80_mobile::keys;

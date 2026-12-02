@@ -12,8 +12,12 @@
 //! depend on it by path and re-export its modules, so their own code reads as it did.
 
 pub mod audio;
+pub mod emu;
 pub mod frame;
 pub mod keys;
 pub mod lamps;
 pub mod pad;
 pub mod syntax;
+
+pub use emu::{Emu, Status};
+pub use frame::Look;

@@ -116,7 +116,7 @@ struct NativeContractTests {
     /// would draw black legends on black keys.
     @Test("The keyboard's colours are read by the names the library writes")
     func keyboardColours() throws {
-        let emu = try Self.source("src/emu.rs")
+        let emu = try Self.shared("src/emu.rs")
         let palette = try #require(emu.range(of: "\"palette\": {"), "the palette has moved in emu.rs")
         let written = Set(
             try Regex(#""(\w+)": PALETTE\."#).matchesAsStrings(in: String(emu[palette.lowerBound...]), group: 1)
@@ -262,7 +262,7 @@ struct NativeContractTests {
     /// neighbour, which is the kind of wrongness nobody notices in a screenshot.
     @Test("The debug readout's sentence and stop are read under the names the library writes")
     func debugReadout() throws {
-        let emu = try Self.source("src/emu.rs")
+        let emu = try Self.shared("src/emu.rs")
         for key in ["paused", "line", "place", "rest"] {
             #expect(emu.contains("\"\(key)\":"), "emu.rs no longer writes \(key)")
         }
@@ -281,7 +281,7 @@ struct NativeContractTests {
     /// no tip, rather than fail.
     @Test("The register pills and a tap's tip are read by the keys the library writes")
     func registerKeys() throws {
-        let emu = try Self.source("src/emu.rs")
+        let emu = try Self.shared("src/emu.rs")
         let regs = try String(
             contentsOf: Self.rustDirectory
                 .deletingLastPathComponent()

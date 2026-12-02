@@ -129,7 +129,7 @@ class NativeContractTest {
      */
     @Test
     fun `the keyboard's colours are read by the names Rust writes`() {
-        val emu = File("../rust/src/emu.rs").readText()
+        val emu = File("../../crates/trs80-mobile/src/emu.rs").readText()
         val from = emu.indexOf("\"palette\": {")
         assertTrue("the keyboard's palette has moved in emu.rs", from >= 0)
         val written = Regex(""""(\w+)": PALETTE\.""")
@@ -190,7 +190,7 @@ class NativeContractTest {
 
     /** The part of `emu.rs` that answers for the RetroStore: its requests and its rows. */
     private val store: String by lazy {
-        val emu = File("../rust/src/emu.rs").readText()
+        val emu = File("../../crates/trs80-mobile/src/emu.rs").readText()
         val from = emu.indexOf("// ---- the RetroStore")
         val to = emu.indexOf("// ---- the chat", from)
         assertTrue("the RetroStore section of emu.rs has moved", from >= 0 && to > from)
@@ -199,7 +199,7 @@ class NativeContractTest {
 
     /** The part of `emu.rs` that answers for the chat: its jobs, its state and its providers. */
     private val chat: String by lazy {
-        val emu = File("../rust/src/emu.rs").readText()
+        val emu = File("../../crates/trs80-mobile/src/emu.rs").readText()
         val from = emu.indexOf("// ---- the chat")
         val to = emu.indexOf("/// Everything a panel needs", from)
         assertTrue("the chat section of emu.rs has moved", from >= 0 && to > from)
@@ -268,7 +268,7 @@ class NativeContractTest {
      */
     @Test
     fun `the register pills and a tap's tip are read by the keys Rust writes`() {
-        val emu = File("../rust/src/emu.rs").readText()
+        val emu = File("../../crates/trs80-mobile/src/emu.rs").readText()
         val regs = File("../../crates/trs80-core/src/regs.rs").readText()
         val written = Regex(""""(\w+)":""").findAll(emu).map { it.groupValues[1] }.toSet() +
             Regex("""pub (\w+):""").findAll(regs).map { it.groupValues[1] }.toSet()

@@ -23,6 +23,7 @@ own Cargo workspace, so CI built neither copy. Here it is a member of the root w
 | `syntax` | one line of assembly as coloured runs, from the assembler's own reading of each word, flat so it can cross JNI and a C ABI |
 | `frame` | the screen as RGBA bytes: the phosphor colour, the scanline gaps and the cache that skips a frame nothing changed |
 | `audio` | the lock-free ring between the machine thread and the platform's real-time audio callback |
+| `emu` | `Emu`, the whole app as one object with a plain-Rust surface: the machine and its session, media and the library, the editor and debugger, the RetroStore, the chat and the game pad, every decision a button stands for, and every message the app shows |
 
 ## How it is checked
 
@@ -37,6 +38,7 @@ crate's source by path, and check that the numbers and names each app keeps matc
 
 ## Where it sits
 
-Depends on `trs80-core`, `trs80-host` and `trs80-asm`. Used by the two bridge crates, `trs80-android` and `trs80-ios`.
+Depends on `trs80-core`, `trs80-host`, `trs80-asm`, `trs80-agent` (loading a program, the
+editor, snapshots), `trs80-chat` and `trs80-retrostore`. Used by the two bridge crates, `trs80-android` and `trs80-ios`.
 
 Part of [TRS-80 Model I](../../README.md).

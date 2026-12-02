@@ -11,7 +11,7 @@
 //! conversion, which is the part a compiler checks.
 
 pub use trs80_mobile::audio;
-pub mod emu;
+pub use trs80_mobile::emu;
 pub use trs80_mobile::frame;
 pub use trs80_mobile::keys;
 pub use trs80_mobile::lamps;

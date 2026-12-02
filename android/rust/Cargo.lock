@@ -617,10 +617,14 @@ dependencies = [
 name = "trs80-mobile"
 version = "0.1.0"
 dependencies = [
+ "postcard",
  "serde_json",
+ "trs80-agent",
  "trs80-asm",
+ "trs80-chat",
  "trs80-core",
  "trs80-host",
+ "trs80-retrostore",
 ]
 
 [[package]]

@@ -13,3 +13,11 @@ trs80-core = { workspace = true }
 trs80-host = { workspace = true }
 serde_json = { workspace = true }
 trs80-asm = { workspace = true }
+postcard = { workspace = true }
+trs80-agent = { workspace = true }
+trs80-chat = { workspace = true }
+trs80-retrostore = { workspace = true }
+
+[dev-dependencies]
+# Tests only: a blank disk to insert and write to.
+trs80-disk = { workspace = true }

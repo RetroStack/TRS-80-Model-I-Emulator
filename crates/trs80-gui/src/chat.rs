@@ -203,6 +203,36 @@ pub(crate) fn addresses_file(settings: Option<&Path>) -> Option<PathBuf> {
     settings.and_then(|_| trs80_host::files::user_dir().map(|dir| dir.join(ADDRESSES_FILE)))
 }
 
+/// The `chat` folder inside `parent`, made if it is not there, as the root of the chat's file
+/// tool.
+///
+/// It has to be a real folder that is really inside `parent`. `parent` is usually the media
+/// folder, which can be `./media` in a downloaded folder, and one that shipped `chat` as a link
+/// would have had the model's saves land wherever it pointed: making the folder and taking it as
+/// a root both follow a link. So a link is refused outright, and what was made is checked against
+/// `parent` after the fact, which also catches a link in a part of the path nobody looked at.
+pub(crate) fn chat_root(parent: &Path) -> Result<trs80_agent::root::Root, String> {
+    let folder = parent.join("chat");
+    let shown = folder.display();
+    if std::fs::symlink_metadata(&folder).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(format!(
+            "the chat's folder {shown} is a link; the chat keeps its files only in a real folder"
+        ));
+    }
+    std::fs::create_dir_all(&folder).map_err(|e| format!("the chat's folder {shown}: {e}"))?;
+    let real = folder
+        .canonicalize()
+        .map_err(|e| format!("the chat's folder {shown}: {e}"))?;
+    let inside = parent.canonicalize().ok();
+    if real.parent() != inside.as_deref() {
+        return Err(format!(
+            "the chat's folder {shown} leads to {}, outside the folder it belongs in",
+            real.display()
+        ));
+    }
+    trs80_agent::root::Root::new(&real).map_err(|e| format!("the chat's folder {shown}: {e}"))
+}
+
 /// Where the skills are kept, with a settings file at `settings`.
 ///
 /// In this user's own folder ([`trs80_host::files::user_dir`]), never beside the settings file:
@@ -716,21 +746,25 @@ impl App {
     ///
     /// It is not shown the media library: as the command line's `agent_media_library` rules, a
     /// model sees only a folder named for it on purpose, and the window cannot tell which were.
+    ///
+    /// With no media folder at all it is a `chat` folder in this user's own folder, never one in
+    /// the system's temporary directory, which every user of the machine can write to.
     pub(crate) fn chat_tools(&self) -> trs80_chat::Factory {
         let session = self.session.clone();
         let roms = self.roms.clone();
-        let folder = match self.library().destination() {
-            Some(dir) => dir.join("chat"),
-            None => std::env::temp_dir().join("trs80-chat"),
-        };
+        let parent = self
+            .library()
+            .destination()
+            .map(Path::to_path_buf)
+            .or_else(trs80_host::files::user_dir);
         Box::new(move || {
-            std::fs::create_dir_all(&folder)
-                .and_then(|()| trs80_agent::root::Root::new(&folder))
-                .map_err(|e| format!("the chat's folder {}: {e}", folder.display()))
-                .and_then(|root| {
-                    trs80_agent::Agent::with_root(session.clone(), &roms, root)
-                        .map_err(|e| e.to_string())
-                })
+            let parent = parent
+                .as_deref()
+                .ok_or("the chat has no folder of its own: there is no media folder, and this system does not say where your own files go")?;
+            chat_root(parent).and_then(|root| {
+                trs80_agent::Agent::with_root(session.clone(), &roms, root)
+                    .map_err(|e| e.to_string())
+            })
         })
     }
 
@@ -1465,6 +1499,42 @@ mod tests {
         assert!(
             fresh(&other).needs_confirming(),
             "and only for that address"
+        );
+    }
+
+    /// The chat's folder is a real folder inside the media folder, never a link out of it.
+    ///
+    /// The media folder can be `./media` in a downloaded folder, which can ship a `chat` entry
+    /// as a link to anywhere. `create_dir_all` and `Root::new` both followed it, so the model's
+    /// saves landed wherever the link pointed.
+    #[cfg(unix)]
+    #[test]
+    fn a_chat_folder_that_is_a_link_is_refused() {
+        let media = Scratch::new("chat-media");
+        let outside = Scratch::new("chat-outside");
+        std::os::unix::fs::symlink(&outside.0, media.0.join("chat")).unwrap();
+
+        let err = chat_root(&media.0).expect_err("a linked chat folder is refused");
+        assert!(err.contains("chat") && err.contains("link"), "{err}");
+
+        let mut app = testkit::app(
+            trs80_core::MachineConfig::base_16k(),
+            trs80_host::Speed::Paused,
+        );
+        app.media_dir = media.0.display().to_string();
+        assert!((app.chat_tools())().is_err(), "the chat gets no agent");
+        assert_eq!(std::fs::read_dir(&outside.0).unwrap().count(), 0);
+        app.session.shutdown();
+    }
+
+    /// A real one is made inside the media folder and used.
+    #[test]
+    fn the_chat_folder_is_made_inside_the_media_folder() {
+        let media = Scratch::new("chat-made");
+        let root = chat_root(&media.0).expect("a chat folder");
+        assert_eq!(
+            root.path(),
+            media.0.canonicalize().unwrap().join("chat").as_path()
         );
     }
 

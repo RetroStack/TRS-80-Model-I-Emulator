@@ -66,15 +66,14 @@ fn hermetic(args: &[&str]) -> Vec<String> {
     out
 }
 
+/// The `trs80` binary this test run built, by the path Cargo gives an integration test.
+///
+/// Not worked out from where the test binary itself sits, as it was: newer Cargo places a
+/// test binary under `target/<profile>/build/…/out/`, not in `deps/`, and the walk from
+/// there found nothing. CI's headless job, which runs the newest stable toolchain, failed
+/// every test in this folder on it.
 fn binary() -> PathBuf {
-    // The integration test binary lives in target/<profile>/deps.
-    let mut p = std::env::current_exe().expect("test binary path");
-    p.pop();
-    if p.ends_with("deps") {
-        p.pop();
-    }
-    p.push(if cfg!(windows) { "trs80.exe" } else { "trs80" });
-    p
+    PathBuf::from(env!("CARGO_BIN_EXE_trs80"))
 }
 
 struct Scratch(PathBuf);

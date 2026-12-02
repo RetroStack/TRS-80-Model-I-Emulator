@@ -22,7 +22,7 @@ pub mod ffi;
 pub mod frame;
 pub use trs80_mobile::keys;
 pub use trs80_mobile::lamps;
-pub mod pad;
+pub use trs80_mobile::pad;
 pub mod syntax;
 
 pub use emu::{Emu, Status};

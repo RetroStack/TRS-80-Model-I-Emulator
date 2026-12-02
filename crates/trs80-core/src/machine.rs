@@ -114,6 +114,11 @@ pub enum StopReason {
     Breakpoint(u16),
     Watchpoint(WatchHit),
     Halted,
+    /// The machine was paused before the run reached its end: someone pressed Pause, or the
+    /// app went to the background. Never returned by the machine itself; a host that runs it
+    /// a slice at a time ends a run with it, rather than leave the run waiting on a machine
+    /// that is not going anywhere.
+    Paused,
 }
 
 impl StopReason {
@@ -127,7 +132,10 @@ impl StopReason {
         match self {
             StopReason::Breakpoint(_) => Some(crate::debug::Cause::Breakpoint),
             StopReason::Watchpoint(h) => Some(crate::debug::Cause::Watchpoint(*h)),
-            StopReason::Deadline | StopReason::Condition(_) | StopReason::Halted => None,
+            StopReason::Deadline
+            | StopReason::Condition(_)
+            | StopReason::Halted
+            | StopReason::Paused => None,
         }
     }
 }

@@ -28,8 +28,8 @@ struct PendingRun {
     /// `started_at` is: `Stop::KeyboardPolled` counts from the start of the *run*, and
     /// this loop hands the machine one slice at a time.
     polls_at_start: u64,
-    /// Speed to put back when the run finishes, if it overrode the setting.
-    restore_speed: Option<Speed>,
+    /// Whether the run overrode the speed, which `Ctx::end_override` puts back when it ends.
+    overrides: bool,
     /// Work to do the moment the run finishes, before another slice can execute.
     after: Option<Job>,
 }
@@ -56,6 +56,7 @@ pub(crate) fn run(
         } else {
             speed
         },
+        overriding: None,
         last_stop: None,
         once: None,
     };
@@ -102,7 +103,17 @@ pub(crate) fn run(
             }
         }
 
-        // 2. Nothing to do: block on the mailbox rather than spin a core.
+        // 2. Paused: a run in progress ends now, and the loop blocks on the mailbox rather
+        //    than spin a core.
+        //
+        //    It used to block only with no run pending. With one, it ran slices of one cycle
+        //    and published after each, so a paused machine crept on at full CPU while the
+        //    run's caller waited on a run that could not reach its end.
+        if ctx.pacer.is_paused() {
+            if let Some(p) = pending.take() {
+                finish(&mut ctx, p, StopReason::Paused);
+            }
+        }
         if ctx.pacer.is_paused() && pending.is_none() {
             publish(&ctx, &view, false);
             match rx.recv() {
@@ -159,20 +170,7 @@ pub(crate) fn run(
                 || ctx.machine.cycles() >= p.deadline;
             if done {
                 let p = pending.take().unwrap();
-                // Before anything else, and in particular before the next slice: a
-                // teardown exists precisely because the machine must not be left as
-                // the run left it.
-                if let Some(job) = p.after {
-                    job(&mut ctx);
-                }
-                if let Some(s) = p.restore_speed {
-                    ctx.override_speed(s);
-                }
-                let _ = p.reply.send(RunOutcome {
-                    reason: outcome.reason.clone(),
-                    cycles_run: ctx.machine.cycles().saturating_sub(p.started_at),
-                    cycles: ctx.machine.cycles(),
-                });
+                finish(&mut ctx, p, outcome.reason.clone());
             }
         }
 
@@ -248,6 +246,24 @@ pub(crate) fn run(
     }
 }
 
+/// End a run: its teardown, its speed, then its reply.
+///
+/// The teardown comes before anything else, and in particular before the next slice: it
+/// exists precisely because the machine must not be left as the run left it.
+fn finish(ctx: &mut Ctx, p: PendingRun, reason: StopReason) {
+    if let Some(job) = p.after {
+        job(ctx);
+    }
+    if p.overrides {
+        ctx.end_override();
+    }
+    let _ = p.reply.send(RunOutcome {
+        reason,
+        cycles_run: ctx.machine.cycles().saturating_sub(p.started_at),
+        cycles: ctx.machine.cycles(),
+    });
+}
+
 fn start_run(
     ctx: &mut Ctx,
     pending: &mut Option<PendingRun>,
@@ -260,17 +276,7 @@ fn start_run(
     if let Some(old) = pending.take() {
         // A cancelled run still has to be put back: its teardown is what undoes
         // whatever its setup did.
-        if let Some(job) = old.after {
-            job(ctx);
-        }
-        if let Some(s) = old.restore_speed {
-            ctx.override_speed(s);
-        }
-        let _ = old.reply.send(RunOutcome {
-            reason: StopReason::Deadline,
-            cycles_run: ctx.machine.cycles().saturating_sub(old.started_at),
-            cycles: ctx.machine.cycles(),
-        });
+        finish(ctx, old, StopReason::Deadline);
     }
 
     // The setup and the run happen together, with no slice between them; that is the
@@ -281,13 +287,12 @@ fn start_run(
 
     let started_at = ctx.machine.cycles();
     let polls_at_start = ctx.machine.hw.keyboard_polls;
-    let restore_speed = match req.pace {
+    let overrides = match req.pace {
         Pace::Turbo if ctx.pacer.speed() != Speed::Unthrottled => {
-            let old = ctx.pacer.speed();
             // `override_speed`, not `set_speed`: this is a speed for the duration of one run
             // and must not become the speed a later Resume chooses. See its doc comment.
             ctx.override_speed(Speed::Unthrottled);
-            Some(old)
+            true
         }
         _ => {
             // A paced run on a paused machine would never finish; treat the request
@@ -295,7 +300,7 @@ fn start_run(
             if ctx.pacer.is_paused() {
                 ctx.resume();
             }
-            None
+            false
         }
     };
 
@@ -306,7 +311,7 @@ fn start_run(
         reply,
         started_at,
         polls_at_start,
-        restore_speed,
+        overrides,
         after: jobs.after,
     });
 }

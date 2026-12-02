@@ -378,6 +378,9 @@ impl Agent {
             StopReason::Breakpoint(a) => format!("breakpoint={a:04X}"),
             StopReason::Watchpoint(w) => format!("watch={:04X}", w.addr),
             StopReason::Halted => "halted".into(),
+            // Someone else paused the machine before the run ended: a person pressing Pause,
+            // or a phone app going to the background. The header says `paused` too.
+            StopReason::Paused => "paused before the run ended".into(),
         };
         if let Some(pc) = start {
             // In the header rather than the body, so `echo:"none"` stays free.
@@ -520,6 +523,10 @@ impl Agent {
                  (stopped at PC={:04X})",
                 cpu.pc
             ),
+            StopReason::Paused => format!(
+                "called {entry:04X}, but the machine was paused after {ran} cycles, before it \
+                 returned (the call was abandoned there; the machine is back as it was)"
+            ),
         };
         text.push('\n');
         // Deliberately one compact line rather than the three `Registers::text` gives: this is a
@@ -558,6 +565,7 @@ impl Agent {
             StopReason::Watchpoint(_) => "watch",
             StopReason::Halted => "halted",
             StopReason::Deadline => "no-return",
+            StopReason::Paused => "paused",
         };
         Ok(Response {
             data: None,
@@ -1361,6 +1369,7 @@ impl Agent {
                                 match other {
                                     StopReason::Deadline => "ran out of time",
                                     StopReason::Halted => "executed HALT",
+                                    StopReason::Paused => "the machine was paused",
                                     _ => "stopped",
                                 }
                             ),

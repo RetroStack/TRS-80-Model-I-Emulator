@@ -253,6 +253,10 @@ pub struct Ctx {
     /// capture above still runs, so an agent can ask what was played either way.
     pub audio: Option<AudioBridge>,
     resume_speed: Speed,
+    /// While a turbo run has the machine flat out, the speed it took over from, which is the
+    /// one it goes back to afterwards. A speed chosen during the run replaces it, so the end of
+    /// the run cannot throw that choice away.
+    overriding: Option<Speed>,
     /// The stop the machine decided on for itself, held until something lets it go.
     ///
     /// Not cleared by [`pause`](Self::pause) — the auto-pause *is* what sets it, so clearing
@@ -270,6 +274,23 @@ impl Ctx {
     }
 
     pub fn set_speed(&mut self, s: Speed) {
+        // A turbo run in progress keeps the machine flat out; a speed chosen meanwhile is
+        // where it goes when the run ends. A pause is not deferred: it ends the run.
+        if s != Speed::Paused && self.overriding.is_some() {
+            self.overriding = Some(s);
+            self.resume_speed = s;
+            self.last_stop = None;
+            return;
+        }
+        if s == Speed::Paused {
+            if let Some(setting) = self.overriding.take() {
+                // A run that began on a paused machine took over from `Paused`, which is no
+                // speed to resume at; Resume keeps what it had.
+                if setting != Speed::Paused {
+                    self.resume_speed = setting;
+                }
+            }
+        }
         let c = self.machine.cycles();
         self.pacer.set_speed(s, c);
         if s != Speed::Paused {
@@ -298,18 +319,41 @@ impl Ctx {
     /// was paused left `resume_speed` at `Unthrottled`, so the next Resume ran the machine
     /// flat out instead of at the speed the person had chosen.
     pub(crate) fn override_speed(&mut self, s: Speed) {
+        self.overriding = Some(self.pacer.speed());
         let c = self.machine.cycles();
         self.pacer.set_speed(s, c);
     }
 
+    /// End a run's override: back to the speed it took over from, or to the one chosen while
+    /// it ran. Nothing to do if a pause ended the override first.
+    pub(crate) fn end_override(&mut self) {
+        if let Some(s) = self.overriding.take() {
+            let c = self.machine.cycles();
+            self.pacer.set_speed(s, c);
+        }
+    }
+
     pub fn pause(&mut self) {
         if self.pacer.speed() != Speed::Paused {
-            self.resume_speed = self.pacer.speed();
+            // Under a turbo run's override the speed to come back to is the setting, not the
+            // flat out the run asked for.
+            match self.overriding {
+                Some(Speed::Paused) => {}
+                Some(setting) => self.resume_speed = setting,
+                None => self.resume_speed = self.pacer.speed(),
+            }
             self.set_speed(Speed::Paused);
         }
     }
 
     pub fn resume(&mut self) {
+        // A turbo run that began on a paused machine would pause it again when it ends; a
+        // Resume meanwhile means it should not.
+        if self.overriding == Some(Speed::Paused) {
+            self.overriding = Some(self.resume_speed);
+            self.last_stop = None;
+            return;
+        }
         if self.pacer.speed() == Speed::Paused {
             let s = self.resume_speed;
             self.set_speed(s);
@@ -1179,6 +1223,74 @@ mod tests {
                 "a slice executed between the setup and the run it was paired with"
             );
         }
+        s.shutdown();
+    }
+
+    /// A run in progress, started on its own thread, and the handle that waits for it.
+    fn running(s: &Session, pace: Pace) -> std::thread::JoinHandle<RunOutcome> {
+        let s = s.clone();
+        std::thread::spawn(move || {
+            s.run(RunRequest {
+                stops: StopSet::new(),
+                max_cycles: Machine::ms_to_cycles(600_000.0),
+                pace,
+            })
+            .unwrap()
+        })
+    }
+
+    /// Pausing while a run is in progress ends the run then and there, says so, and leaves
+    /// the machine still.
+    ///
+    /// The loop blocked only when paused with *no* run pending. With one pending it ran slices
+    /// of one cycle, publishing after each, so a paused machine crept on and kept a core busy,
+    /// and the run's caller waited on a run that could never reach its end. Android pauses in
+    /// `onStop`, which is exactly when that happens.
+    #[test]
+    fn pausing_ends_a_run_in_progress_and_the_machine_stays_still() {
+        let s = session(Speed::AUTHENTIC);
+        let run = running(&s, Pace::AsConfigured);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        s.pause();
+        let out = run.join().unwrap();
+        assert!(matches!(out.reason, StopReason::Paused), "{:?}", out.reason);
+
+        let at = s.with(|c| c.machine.cycles());
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert_eq!(
+            s.with(|c| c.machine.cycles()),
+            at,
+            "a paused machine does not move"
+        );
+        assert!(s.view().paused);
+        s.shutdown();
+    }
+
+    /// A turbo run puts the speed back when it ends, but not over a choice made meanwhile.
+    ///
+    /// It restored the speed it found, which threw away a Pause, a Resume or a new speed that
+    /// arrived while it ran: the machine came back running at the old speed.
+    #[test]
+    fn a_speed_chosen_during_a_turbo_run_is_the_one_kept_afterwards() {
+        let s = session(Speed::AUTHENTIC);
+        let run = running(&s, Pace::Turbo);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        s.set_speed(Speed::Ratio(2.0));
+        assert_eq!(
+            s.with(|c| c.pacer.speed()),
+            Speed::Unthrottled,
+            "the run goes on flat out"
+        );
+        s.pause();
+        let out = run.join().unwrap();
+        assert!(matches!(out.reason, StopReason::Paused), "{:?}", out.reason);
+        assert_eq!(s.with(|c| c.pacer.speed()), Speed::Paused, "the pause held");
+        s.resume();
+        assert_eq!(
+            s.with(|c| c.pacer.speed()),
+            Speed::Ratio(2.0),
+            "and Resume goes to the speed chosen during the run, not flat out"
+        );
         s.shutdown();
     }
 }

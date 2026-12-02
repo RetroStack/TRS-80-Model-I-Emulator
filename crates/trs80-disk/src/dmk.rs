@@ -134,7 +134,12 @@ fn read_track(stored: &[u8], doubled: bool) -> Result<Track, ImageError> {
     let data = &stored[IDAM_TABLE_LEN..];
     // A single-density track in a file that doubles is stored at twice its length,
     // gaps included, so the whole track is halved rather than any part of it.
-    let halve = doubled && !any_double && !idams.is_empty();
+    //
+    // A track with no address marks at all counts as single density too: that is what
+    // `Track::density` calls it, so it is what `write` doubles. Leaving it unhalved here, as
+    // this once did, made each save store it at twice the length the last read gave it, and
+    // pad every track to match, until a track passed DMK's limit and the save failed.
+    let halve = doubled && !any_double;
     let bytes = if halve {
         data.iter().step_by(2).copied().collect()
     } else {
@@ -300,6 +305,41 @@ mod tests {
         let back = parse(&write(&d).unwrap()).unwrap();
         assert_eq!(back.sides(), 2);
         same(&d, &back);
+    }
+
+    /// A track with no address marks keeps its length however often the disk is saved.
+    ///
+    /// Such a track reads as single density, so a doubling file stores it twice over. Reading
+    /// halved a track only when it had address marks, so this one came back at its stored,
+    /// doubled length, and the next save doubled that again and padded every track to match.
+    /// A 40-track image of a 35-track disk has five of them, and the second write-back went
+    /// past DMK's 16,383-byte track limit and failed.
+    #[test]
+    fn an_unformatted_track_keeps_its_length_across_saves() {
+        let dd = Layout {
+            tracks: 2,
+            ..Layout::TRSDOS_DD
+        };
+        // Track 1, because a double-density blank keeps track 0 in FM for the boot ROM.
+        let all = vec![
+            [Some(blank_track(&dd, 1, 0)), None],
+            [Some(Track::new(vec![0x4E; 6250], vec![])), None],
+        ];
+        let d = DiskImage::new(all, 1, false);
+
+        let first = write(&d).unwrap();
+        assert_eq!(first[4] & FLAG_SD_SINGLE_BYTE, 0, "a file that doubles");
+        let back = parse(&first).unwrap();
+        assert_eq!(
+            back.track(1, 0).unwrap().len(),
+            6250,
+            "read back at its length"
+        );
+        let second = write(&back).unwrap();
+        assert_eq!(second.len(), first.len(), "the file did not grow");
+        let third = write(&parse(&second).unwrap()).unwrap();
+        assert_eq!(third, second, "and a third save writes the same bytes");
+        same(&back, &parse(&third).unwrap());
     }
 
     /// The shape every bootable double-density disk has: track 0 in FM so the FD1771

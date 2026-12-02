@@ -525,6 +525,14 @@ class Machine private constructor(
     }
 
     fun fail(text: String) {
+        Diag.warn(text)
+        _message.value = Message(text, failed = true)
+    }
+
+    /** [fail] for a native call that threw, keeping the exception in the log. */
+    private fun failed(e: RuntimeException) {
+        val text = e.message ?: "something went wrong"
+        Diag.warn(text, e)
         _message.value = Message(text, failed = true)
     }
 
@@ -546,7 +554,7 @@ class Machine private constructor(
         try {
             body()
         } catch (e: RuntimeException) {
-            fail(e.message ?: "something went wrong")
+            failed(e)
         }
     }
 
@@ -555,7 +563,7 @@ class Machine private constructor(
         return try {
             body()
         } catch (e: RuntimeException) {
-            fail(e.message ?: "something went wrong")
+            failed(e)
             fallback
         }
     }

@@ -30,16 +30,32 @@ mod jni_bridge;
 /// Without it a panic in the bridge aborts the process with nothing in the log but a
 /// SIGABRT and a native stack, which is unreadable in a store crash report — the message
 /// that would have explained it goes to stderr, and Android does not collect that.
+///
+/// `debug` is the app's `Diag.verbose`, which `adb shell setprop log.tag.trs80 DEBUG` turns
+/// on: the same switch for both languages. The panic line names the thread, because the
+/// machine thread and the chat's worker panic for different reasons.
 #[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "system" fn Java_org_retrostack_trs80_Native_nativeInstallLogging(
     _env: jni::JNIEnv,
     _class: jni::objects::JClass,
+    debug: jni::sys::jboolean,
 ) {
+    let level = if debug != 0 {
+        log::LevelFilter::Debug
+    } else {
+        log::LevelFilter::Info
+    };
     android_logger::init_once(
         android_logger::Config::default()
-            .with_max_level(log::LevelFilter::Info)
+            .with_max_level(level)
             .with_tag("trs80"),
     );
-    std::panic::set_hook(Box::new(|info| log::error!("{info}")));
+    std::panic::set_hook(Box::new(|info| {
+        let thread = std::thread::current();
+        log::error!(
+            "panic on thread {}: {info}",
+            thread.name().unwrap_or("unnamed")
+        );
+    }));
 }

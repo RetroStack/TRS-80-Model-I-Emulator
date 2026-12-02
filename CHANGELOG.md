@@ -48,3 +48,37 @@ changed.
   where the tests that pin them are, and where a module and its tests go. Five exceptions to
   the second were moved, with no change to any test.
 - rustdoc also checks links on private items, in the workspace and both bridges; four were dead.
+
+### Phase 1 — enabling restructures
+
+Mostly mechanical, to make later phases cheaper. Two additions are labelled below.
+
+- **The phones share one crate.** The half of each phone bridge that decides what the app does
+  (the emulator object, the keyboard, the game pad, the lamps, the screen, the audio ring and the
+  editor's colouring) was two copies, about 5,500 lines each, kept in step by hand. It is now
+  `crates/trs80-mobile`, a member of the root workspace, so `cargo test` and CI test it. The
+  bridges re-export it and keep only their boundary code. Both test scripts run it, and both
+  READMEs show where it is.
+- **The window's crate publishes only `run`.** `trs80-gui`'s modules and `App` are private, so
+  the compiler can see dead code in it. `App`'s members carry `pub(crate)` exactly when another
+  file uses them. `trs80-chat`'s internal modules are crate-private too.
+- **Feature: a character generator from a file.** Setup's Video tab offers "From file…" for
+  both generators. The model could already hold such a source and the settings file could name
+  one, but nothing could choose it. A generator named that way used to restart with the old
+  glyphs and no error. The file is now read and size-checked, and a wrong one is refused by
+  name.
+- **The window's tests share one kit:** one way to build a window over a real machine, one
+  scratch folder, one status reader and one walk of the accessibility tree, in place of eight,
+  three, two and six copies.
+- **One `png`, and lockfiles that agree.** The workspace moves to `png` 0.18, the version
+  `image` uses, so the root build stops compiling two copies. Both bridges' lockfiles are pinned
+  to the versions the root workspace is tested with. A new `scripts/check-lockfiles.sh`, run by
+  CI, fails when they drift. Each bridge now depends only on what it calls itself.
+- **Feature: `TRS80_LOG`.** Set it and every MCP request, browser-view request, download or web
+  API call and serial connection is named on stderr, with its status and time. stdout is
+  untouched, and no header, body, key, query string, password or control character a peer sent
+  reaches the log.
+- **The phone apps log.** Every failure an app shows is also a warning in logcat (tag `trs80`)
+  or the unified log (subsystem `org.retrostack.trs80`), on Android with the exception that
+  caused it. `adb shell setprop log.tag.trs80 DEBUG` also raises the Rust side's level there,
+  and a Rust panic names its thread.

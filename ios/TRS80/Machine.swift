@@ -840,7 +840,10 @@ final class Machine {
     // MARK: - Messages
 
     func say(_ text: String) { message = Message(text: text, failed: false) }
-    func fail(_ text: String) { message = Message(text: text, failed: true) }
+    func fail(_ text: String) {
+        Diag.warn(text)
+        message = Message(text: text, failed: true)
+    }
     func clearMessage() { message = nil }
 
     // MARK: - Plumbing

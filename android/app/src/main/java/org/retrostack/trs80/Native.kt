@@ -26,11 +26,14 @@ object Native {
 
     init {
         System.loadLibrary("trs80_android")
-        nativeInstallLogging()
+        nativeInstallLogging(Diag.verbose)
     }
 
-    /** Sends Rust panics to logcat, so a crash report has a message rather than a stack. */
-    private external fun nativeInstallLogging()
+    /**
+     * Sends Rust panics to logcat, so a crash report has a message rather than a stack, and
+     * the Rust side's own lines at debug level when [Diag.verbose] says they were asked for.
+     */
+    private external fun nativeInstallLogging(debug: Boolean)
 
     // ---- lifetime -----------------------------------------------------------------
 

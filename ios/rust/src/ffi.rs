@@ -700,6 +700,43 @@ pub unsafe extern "C" fn trs80_load_program(
     })
 }
 
+/// Add a file to the library without replacing one that is there. Returns JSON, which the
+/// caller frees: `{"path": "media/x (2).dsk", "said": "…"}`. NULL on failure, with the reason
+/// in `trs80_last_error`.
+///
+/// # Safety
+///
+/// `name` must be null or a valid NUL-terminated string, and `bytes` null or readable for
+/// `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_add_to_library(
+    handle: *mut c_void,
+    name: *const c_char,
+    bytes: *const c_uchar,
+    len: usize,
+) -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        let emu = emu!(handle, std::ptr::null_mut());
+        let Some(name) = borrow(name) else {
+            remember("no file was named");
+            return std::ptr::null_mut();
+        };
+        let bytes = match bytes.is_null() {
+            true => &[][..],
+            false => std::slice::from_raw_parts(bytes, len),
+        };
+        match emu.add_to_library(name, bytes) {
+            Ok((path, said)) => {
+                hand_over(serde_json::json!({ "path": path, "said": said }).to_string())
+            }
+            Err(e) => {
+                remember(e);
+                std::ptr::null_mut()
+            }
+        }
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn trs80_start_at(handle: *mut c_void, addr: c_int) {
     guarded((), || {

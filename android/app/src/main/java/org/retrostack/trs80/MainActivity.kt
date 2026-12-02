@@ -144,7 +144,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             runCatching {
                 val name = displayName(uri)
-                val inside = copyIntoLibrary(this@MainActivity, uri, name, m.root)
+                val inside = copyIntoLibrary(this@MainActivity, uri, name, m) ?: return@runCatching
                 when (File(name).extension.lowercase()) {
                     "dsk", "jv1", "jv3", "dmk" -> m.insertDisk(0, inside)
                     "cas", "cpt", "wav" -> m.insertTape(0, inside)
@@ -250,9 +250,8 @@ private fun Emulator(
         scope.launch {
             runCatching {
                 val name = uri.lastPathSegment?.substringAfterLast('/') ?: "file"
-                copyIntoLibrary(context, uri, name, machine.root)
+                copyIntoLibrary(context, uri, name, machine)
                 files = library(machine.root)
-                machine.say("added ${'$'}name")
             }.onFailure { machine.fail(it.message ?: "that file could not be added") }
         }
     }

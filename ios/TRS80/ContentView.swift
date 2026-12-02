@@ -152,13 +152,8 @@ struct ContentView: View {
         .fileImporter(isPresented: $picking, allowedContentTypes: [.data]) { result in
             switch result {
             case .success(let url):
-                do {
-                    let name = try copyIntoLibrary(url, root: machine.root)
+                if copyIntoLibrary(url, machine: machine) != nil {
                     files = library(in: machine.root)
-                    machine.say("added \(url.lastPathComponent)")
-                    _ = name
-                } catch {
-                    machine.fail("that file could not be added: \(error.localizedDescription)")
                 }
             case .failure(let error):
                 machine.fail(error.localizedDescription)
@@ -268,18 +263,14 @@ struct ContentView: View {
     }
 
     private func open(_ url: URL) {
-        do {
-            let name = try copyIntoLibrary(url, root: machine.root)
-            switch url.pathExtension.lowercased() {
-            case "dsk", "jv1", "jv3", "dmk": machine.insertDisk(0, name)
-            case "cas", "cpt", "wav": machine.insertTape(0, name)
-            default:
-                if let entry = machine.loadProgram(name) { machine.start(at: entry) }
-            }
-            refreshPanels()
-        } catch {
-            machine.fail("that file could not be opened: \(error.localizedDescription)")
+        guard let name = copyIntoLibrary(url, machine: machine) else { return }
+        switch url.pathExtension.lowercased() {
+        case "dsk", "jv1", "jv3", "dmk": machine.insertDisk(0, name)
+        case "cas", "cpt", "wav": machine.insertTape(0, name)
+        default:
+            if let entry = machine.loadProgram(name) { machine.start(at: entry) }
         }
+        refreshPanels()
     }
 
     /// The lifecycle, which is the whole of a mobile port's difficulty.

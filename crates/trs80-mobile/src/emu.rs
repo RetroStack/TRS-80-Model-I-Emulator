@@ -1105,6 +1105,30 @@ impl Emu {
         self.store.picture(id).map(<[u8]>::to_vec)
     }
 
+    /// Add a file the person picked, or opened from another app, to the library, and say what
+    /// it is called there: the path to hand back, and what to tell the person.
+    ///
+    /// Through [`trs80_host::media::place`], as a store title is: a file of that name holding
+    /// these bytes is used as it is, and a different one is never replaced. The new one goes in
+    /// as "name (2)" instead, so a disk the machine has written to keeps its writes.
+    pub fn add_to_library(&self, name: &str, bytes: &[u8]) -> Result<(String, String), String> {
+        let media = self.root.join("media");
+        let already = std::fs::read(media.join(name)).is_ok_and(|there| there == bytes);
+        let placed = trs80_host::media::place(&media, name, bytes)
+            .map_err(|e| format!("{name} could not be added: {e}"))?;
+        let saved = placed
+            .file_name()
+            .map_or_else(|| name.to_string(), |n| n.to_string_lossy().into_owned());
+        let said = if already {
+            format!("{saved} is already in the library")
+        } else if saved == name {
+            format!("added {saved}")
+        } else {
+            format!("added {saved}; the library already had a different {name}")
+        };
+        Ok((format!("media/{saved}"), said))
+    }
+
     /// Load a title this machine can run, and say what happened.
     ///
     /// Its file is saved into `media/` first, beside whatever is there and never over it: a
@@ -2730,6 +2754,40 @@ mod tests {
         );
         // Unlinking needs no write permission on the file, so nothing has to be put back.
         let _ = std::fs::remove_file(&mine);
+    }
+
+    /// A file the person adds never replaces one already in the library.
+    ///
+    /// Both apps used to copy straight over `media/<name>`: Android truncated it and wrote,
+    /// iOS deleted it and copied. A disk the machine had written to was replaced by the fresh
+    /// copy, and on iOS, opening a library file from Files deleted it outright, since the source
+    /// and the target were the same file.
+    #[test]
+    fn a_file_added_to_the_library_never_replaces_one_there() {
+        let e = emu("add-to-library");
+        let media = e.root.join("media");
+
+        let (path, said) = e.add_to_library("game.dsk", b"played").unwrap();
+        assert_eq!(path, "media/game.dsk");
+        assert_eq!(said, "added game.dsk");
+
+        let (path, said) = e.add_to_library("game.dsk", b"fresh copy").unwrap();
+        assert_eq!(path, "media/game (2).dsk");
+        assert_eq!(
+            said,
+            "added game (2).dsk; the library already had a different game.dsk"
+        );
+        assert_eq!(std::fs::read(media.join("game.dsk")).unwrap(), b"played");
+
+        let (path, said) = e.add_to_library("game.dsk", b"played").unwrap();
+        assert_eq!(
+            path, "media/game.dsk",
+            "the same bytes again are the same file"
+        );
+        assert_eq!(said, "game.dsk is already in the library");
+        assert_eq!(std::fs::read_dir(&media).unwrap().count(), 2);
+
+        assert!(e.add_to_library("../escape.dsk", b"x").is_err());
     }
 
     /// A loaded title is saved in the library, beside a file of the same name rather than over

@@ -226,6 +226,12 @@ object Native {
     /** Loads a program. Returns JSON: `{"said": "...", "entry": 32512}`. */
     external fun nativeLoadProgram(handle: Long, name: String): String?
 
+    /**
+     * Adds a file to the library without replacing one that is there, and returns JSON: its
+     * path in the library, and what to tell the person. Throws when it cannot be added.
+     */
+    external fun nativeAddToLibrary(handle: Long, name: String, bytes: ByteArray): String?
+
     external fun nativeStartAt(handle: Long, addr: Int)
 
     /** Writes a PNG of the screen and returns its path. */

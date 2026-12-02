@@ -350,6 +350,16 @@ class Machine private constructor(
 
     fun startAt(addr: Int) = guard { Native.nativeStartAt(handle, addr) }
 
+    /**
+     * Adds a file to the library and returns its path there, which may be "name (2)": a file
+     * already there is never replaced. Says what happened. Null when it could not be added.
+     */
+    fun addToLibrary(name: String, bytes: ByteArray): String? = guardValue(null) {
+        val json = JSONObject(Native.nativeAddToLibrary(handle, name, bytes) ?: "{}")
+        say(json.optString("said", "added $name"))
+        json.optString("path").ifEmpty { null }
+    }
+
     fun screenshot(): String? = guardValue(null) {
         val dir = File(root, "shots").apply { mkdirs() }
         val name = "shots/trs80-${System.currentTimeMillis()}.png"
@@ -842,17 +852,22 @@ class Machine private constructor(
  * survive a reboot, and a disk that could not be written back after one would lose
  * whatever was saved to it.
  */
-suspend fun copyIntoLibrary(context: Context, uri: android.net.Uri, name: String, root: File): String =
-    withContext(Dispatchers.IO) {
-        val media = File(root, "media").apply { mkdirs() }
-        val safe = name.substringAfterLast('/').ifBlank { "file" }
-        val target = File(media, safe)
+suspend fun copyIntoLibrary(
+    context: Context,
+    uri: android.net.Uri,
+    name: String,
+    machine: Machine,
+): String? {
+    val safe = name.substringAfterLast('/').ifBlank { "file" }
+    // Read here and placed by the library, which never writes over a file that is there: this
+    // used to open media/<name> for writing, truncating a disk the machine had written to.
+    val bytes = withContext(Dispatchers.IO) {
         context.contentResolver.openInputStream(uri).use { input ->
-            requireNotNull(input) { "$safe: nothing to read" }
-            target.outputStream().use { input.copyTo(it) }
+            requireNotNull(input) { "$safe: nothing to read" }.readBytes()
         }
-        "media/$safe"
     }
+    return machine.addToLibrary(safe, bytes)
+}
 
 /** Everything already in the library, newest first. */
 fun library(root: File): List<File> =

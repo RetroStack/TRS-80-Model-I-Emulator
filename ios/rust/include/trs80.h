@@ -301,6 +301,15 @@ bool trs80_file(trs80_t *handle, int op, int index, const char *name);
 /** Load a .cmd, .bas or .asm. Returns JSON `{"said": ..., "entry": ...}`. Caller frees. */
 char *trs80_load_program(trs80_t *handle, const char *name);
 
+/**
+ * Add a file to the library without replacing one that is there: a file of that name with
+ * these bytes is used as it is, and a different one makes this "name (2)". JSON
+ * `{"path": "media/...", "said": "..."}`, or NULL with the reason in `trs80_last_error`.
+ * Caller frees.
+ */
+char *trs80_add_to_library(trs80_t *handle, const char *name, const unsigned char *bytes,
+                           size_t len);
+
 /** Jump to an address and leave the machine running there. Nothing is pushed or restored. */
 void trs80_start_at(trs80_t *handle, int addr);
 

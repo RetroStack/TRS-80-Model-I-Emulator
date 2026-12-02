@@ -660,6 +660,41 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeLoadProgram<'a>(
     }
 }
 
+/// Add a file to the library without replacing one that is there. Returns JSON: its path in
+/// the library, and what to tell the person.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeAddToLibrary<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass,
+    handle: jlong,
+    name: JString,
+    bytes: JByteArray,
+) -> JString<'a> {
+    let null = JString::from(JObject::null());
+    let emu = emu!(handle, null);
+    let Some(name) = rust_string(&mut env, &name) else {
+        return throw(
+            &mut env,
+            "no file was named",
+            JString::from(JObject::null()),
+        );
+    };
+    let bytes = match env.convert_byte_array(&bytes) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            let why = format!("{name} could not be read: {e}");
+            return throw(&mut env, &why, JString::from(JObject::null()));
+        }
+    };
+    match emu.add_to_library(&name, &bytes) {
+        Ok((path, said)) => {
+            let json = serde_json::json!({ "path": path, "said": said }).to_string();
+            java_string(&mut env, &json)
+        }
+        Err(e) => throw(&mut env, &e, JString::from(JObject::null())),
+    }
+}
+
 #[no_mangle]
 pub extern "system" fn Java_org_retrostack_trs80_Native_nativeStartAt(
     mut env: JNIEnv,

@@ -512,6 +512,30 @@ final class Machine {
     ///
     /// A `.bas` has none, deliberately: `RUN` is how a person starts one.
     @discardableResult
+    /// Add a file to the library and return its path there, which may be "name (2)": a file
+    /// already there is never replaced. Says what happened; nil once the reason has been shown.
+    func addToLibrary(_ name: String, _ bytes: Data) -> String? {
+        guard let h = handle else { return nil }
+        let json = name.withCString { cname in
+            bytes.withUnsafeBytes { raw in
+                Native.takingString(trs80_add_to_library(
+                    UnsafeMutableRawPointer(h), cname,
+                    raw.bindMemory(to: UInt8.self).baseAddress, bytes.count
+                ))
+            }
+        }
+        guard let json,
+              let data = json.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let path = object["path"] as? String
+        else {
+            fail(Native.lastError ?? "\(name) could not be added")
+            return nil
+        }
+        say(object["said"] as? String ?? "added \(name)")
+        return path
+    }
+
     func loadProgram(_ name: String) -> Int? {
         guard let h = handle else { return nil }
         let json = name.withCString {
@@ -910,17 +934,29 @@ func library(in root: URL) -> [URL] {
 /// lies. That is also what makes a disk writable: a security-scoped URL is not guaranteed
 /// past the launch that produced it, and a disk that could not be written back afterwards
 /// would lose whatever was saved to it.
-func copyIntoLibrary(_ source: URL, root: URL) throws -> String {
-    let media = root.appendingPathComponent("media")
-    try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
-    let target = media.appendingPathComponent(source.lastPathComponent)
-
+///
+/// Never over a file that is there. This used to delete `media/<name>` and copy, which replaced
+/// a disk the machine had written to with a fresh copy, and when Files handed back a library
+/// file itself (open in place, with file sharing on) deleted it outright: the source and the
+/// target were the same file. A file already in the library is now used as it is, and anything
+/// else is placed by the library, which takes "name (2)" rather than replace one.
+///
+/// The path inside the app's storage, or nil once the reason has been shown.
+func copyIntoLibrary(_ source: URL, machine: Machine) -> String? {
+    let media = machine.root.appendingPathComponent("media")
+    let name = source.lastPathComponent
     let scoped = source.startAccessingSecurityScopedResource()
     defer { if scoped { source.stopAccessingSecurityScopedResource() } }
 
-    if FileManager.default.fileExists(atPath: target.path) {
-        try FileManager.default.removeItem(at: target)
+    let folder = source.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+    if folder == media.resolvingSymlinksInPath().standardizedFileURL {
+        return "media/\(name)"
     }
-    try FileManager.default.copyItem(at: source, to: target)
-    return "media/\(source.lastPathComponent)"
+    do {
+        let bytes = try Data(contentsOf: source)
+        return machine.addToLibrary(name, bytes)
+    } catch {
+        machine.fail("\(name) could not be read: \(error.localizedDescription)")
+        return nil
+    }
 }

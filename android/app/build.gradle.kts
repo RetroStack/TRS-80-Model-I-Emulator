@@ -244,7 +244,17 @@ val buildRust by tasks.registering {
     outputs.dir(jniLibsDir)
 
     doLast {
-        val release = gradle.startParameter.taskNames.any { it.contains("Release", true) }
+        // The release library unless only debug variants were asked for. `installDebug`,
+        // `testDebugUnitTest` and the Run button get debug Rust, `clean installDebug` too;
+        // a task named Release, or one that names no variant at all, gets release.
+        //
+        // The rule used to be release only if a task was *named* Release. `./gradlew
+        // assemble` and `build` name neither and build the release APK as well, so that APK
+        // was packaged with a debug library: the wrong panic strategy and a fraction of the
+        // speed, in the one artefact where both matter.
+        val asked = gradle.startParameter.taskNames
+        val release = asked.any { it.contains("Release", true) } ||
+            asked.none { it.contains("Debug", true) }
         val profile = if (release) "release" else "debug"
         val out = jniLibsDir.get().asFile
         out.mkdirs()

@@ -50,6 +50,18 @@ serde_json = "1"
 trs80-icon = { path = "../../crates/trs80-icon" }
 png = "0.17"
 
+# The root workspace's two development profiles, word for word. A crate outside that
+# workspace cannot inherit them, and without them `cargo test` in here ran the emulator
+# unoptimised, which the root manifest calls unusably slow, and is.
+#
+# "*" is every package but this one, and from in here that includes the emulator's own
+# crates: they are members of the root workspace, not of this one.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

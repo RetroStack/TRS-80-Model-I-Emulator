@@ -238,3 +238,45 @@ fn swapping_the_disk_under_a_restored_drive_drops_the_overlay() {
     );
     assert!(!m.disk_dirty(0));
 }
+
+/// A saved disk takes the identity of what it now holds, so a snapshot written to a file after
+/// the save restores with every write made since, the head where it was.
+///
+/// Saving folds the drive's writes into a new image, and `rebase` installed that image while
+/// keeping the old one's identity. A `.state` file written afterwards carried the stale id, so
+/// restoring it found no match, dropped every write made since the save and rewound the head:
+/// a game saved after a disk write-back came back without its later progress. In-process
+/// checkpoints hid it, because they keep the very same `Arc` and never compare ids.
+#[test]
+fn a_state_file_written_after_a_disk_save_keeps_the_writes_since() {
+    let mut m = disk_machine(jv1::blank(35));
+    let scribble = |m: &mut Machine, sector: u8, byte: u8| {
+        let track = m.hw.fdc.as_mut().unwrap().drives[0].track_mut(0).unwrap();
+        let found = track.find(3, sector, None, Density::Single).unwrap();
+        track.write_sector_data(&found, &[byte; 256]);
+    };
+    m.hw.fdc.as_mut().unwrap().drives[0].seek_to(3);
+    scribble(&mut m, 4, 0x11);
+    m.mark_disk_saved(0);
+    assert!(!m.disk_dirty(0), "a saved disk is not dirty");
+    scribble(&mut m, 5, 0x22);
+
+    // Through bytes, as a `.state` file is: nothing of this process's comes back with it.
+    let bytes = postcard::to_allocvec(&m.snapshot()).expect("encode");
+    let snap: trs80_core::Snapshot = postcard::from_bytes(&bytes).expect("decode");
+    m.restore(&snap).expect("restore");
+
+    let drive = &m.hw.fdc.as_ref().unwrap().drives[0];
+    let track = drive.track(0).unwrap();
+    let found = track.find(3, 5, None, Density::Single).unwrap();
+    assert_eq!(
+        track.read_sector_data(&found).unwrap()[0],
+        0x22,
+        "the write made after the save was dropped"
+    );
+    assert!(
+        m.disk_dirty(0),
+        "and it is still a write the file does not have"
+    );
+    assert_eq!(drive.head(), 3, "the head stayed where it was");
+}

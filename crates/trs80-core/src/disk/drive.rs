@@ -110,17 +110,24 @@ impl Drive {
     /// Fold the patches into the mounted image, as a host does after writing the disk
     /// back to its file.
     ///
-    /// Unlike [`Drive::insert`] the disk keeps its identity and the head does not move:
-    /// nothing has been swapped, the same disk has simply been saved. The drive stops
-    /// reporting itself dirty because it is not — the file and the image now agree.
+    /// Unlike [`Drive::insert`] the head does not move: nothing has been swapped, the
+    /// same disk has simply been saved. The drive stops reporting itself dirty because it
+    /// is not — the file and the image now agree.
     ///
-    /// A checkpoint taken before the save restores onto the folded image rather than
-    /// onto the one the file held when it was taken: `attach` sees the identity match
-    /// and replays the checkpoint's patches, so sectors it wrote come back, but sectors
-    /// written between the checkpoint and the save stay saved. That is inherent to a
-    /// snapshot that deliberately does not carry the disk — it is worth knowing, not
-    /// worth carrying a second copy of every mounted image to avoid.
+    /// The identity moves to the folded image, because that is what [`Drive::attach`]
+    /// will be handed when a snapshot comes back: the host's copy of the disk is the
+    /// saved one now. Keeping the old identity, as this once did, made every snapshot
+    /// written to a file after a save fail the check on restore, so the writes made since
+    /// the save were dropped and the head rewound.
+    ///
+    /// A checkpoint taken *before* the save carries the old identity, so it restores onto
+    /// the saved image with its patches dropped and the head rewound, as for a swapped
+    /// disk. Nothing it wrote is lost by that: every one of its writes was folded into the
+    /// image the save made. What it cannot do is undo writes made between it and the
+    /// save, which are on the file now. That is inherent to a snapshot that deliberately
+    /// does not carry the disk, and not worth a second copy of every mounted image.
     pub fn rebase(&mut self, image: Arc<DiskImage>) {
+        self.disk_id = image.id();
         self.image = Some(image);
         self.patches.clear();
     }

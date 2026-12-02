@@ -1,9 +1,10 @@
 //! The machine, and everything the app can ask it to do.
 //!
-//! One object with a plain-Rust surface. The binding layer above it is a C ABI that does
-//! nothing but convert types: every decision about what a button *means* is made in this
-//! file, so all of it is reachable from `cargo test` on a development machine with no
-//! device and no simulator attached.
+//! One object with a plain-Rust surface. The binding layer above — JNI on Android, a C ABI
+//! on iOS — does nothing but convert types: every decision about what a button *means* is
+//! made in this file, so the two platforms cannot drift into behaving differently, and all
+//! of it is reachable from `cargo test` on a development machine with no device or
+//! simulator attached.
 //!
 //! # What runs where
 //!
@@ -14,13 +15,15 @@
 //!
 //! That also settles a question a mobile port has and a desktop one does not: what
 //! happens when the app goes to the background. The machine is paused rather than left
-//! running — iOS suspends a backgrounded app within seconds and will terminate one that
-//! keeps a core busy, and a game that was running is better found paused than found dead.
+//! running, because a phone will kill a process that keeps a core busy while it is not on
+//! screen (iOS suspends a backgrounded app within seconds), and a game that was running is
+//! better found paused than found dead.
 //!
 //! # Errors are strings
 //!
-//! Every fallible call returns `Result<_, String>` and the binding layer hands the `Err`
-//! back as a C string the caller frees. This is not laziness about error types: these messages
+//! Every fallible call returns `Result<_, String>`. The binding layer turns the `Err` into
+//! an exception or a null on Android, and hands it back on iOS as a C string the caller
+//! frees. This is not laziness about error types: these messages
 //! are shown to a person, they come from six different crates with six different error
 //! enums, and nothing on either platform would do anything with a code except look up
 //! the same sentence.
@@ -95,10 +98,10 @@ pub struct Emu {
     /// What `pixels` currently holds, so a redraw with nothing changed costs nothing.
     drawn: Option<(u64, bool, bool, Look)>,
     audio: Option<Arc<Ring>>,
-    /// Where files the app hands us are allowed to come from: the app's Documents
-    /// directory. A phone has no `--media-dir`, and a path that escaped the container
-    /// would be refused by the operating system anyway — but see `resolve` for why that
-    /// is not what this relies on.
+    /// Where files the app hands us are allowed to come from: the app's own storage, its
+    /// files directory on Android and its Documents directory on iOS. A phone has no
+    /// `--media-dir`, and a path that escaped it would be refused by the operating system
+    /// anyway — but see `resolve` for why that is not what this relies on.
     root: PathBuf,
     /// The speed the app last asked for, `0.0` for Max.
     ///
@@ -798,7 +801,7 @@ impl Emu {
     /// Resolve a name the app handed us against the app's own storage.
     ///
     /// Everything that reaches a file goes through here. A phone has no media folder to
-    /// point at and no command line to point it with, so the container *is* the library —
+    /// point at and no command line to point it with, so the sandbox *is* the library —
     /// and a path that tried to leave it is refused here rather than relied on being
     /// refused by the operating system, because the operating system's refusal is a
     /// permission error that says nothing useful.
@@ -1852,7 +1855,7 @@ mod tests {
 
     fn temp_root(name: &str) -> PathBuf {
         let mut p = std::env::temp_dir();
-        p.push(format!("trs80-ios-{}-{name}", std::process::id()));
+        p.push(format!("trs80-mobile-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).expect("scratch directory");
         p
@@ -1866,11 +1869,11 @@ mod tests {
     /// The sandbox holds: a name that tries to walk out is refused, by this code rather
     /// than by the operating system.
     ///
-    /// **The security property of the whole port.** The app hands this object names that
-    /// came from a document picker, and its own container is the only place it has any
-    /// business reading. Relying on the sandbox to refuse would mean a permission error
-    /// that says nothing about what went wrong, and on a jailbroken device would mean no
-    /// refusal at all.
+    /// **The security property of the whole port.** Both platforms hand this object names
+    /// that came from a document picker, and the app's storage is the only place it has
+    /// any business reading. Relying on the sandbox to refuse would mean a permission
+    /// error that says nothing about what went wrong, and on a rooted or jailbroken device
+    /// would mean no refusal at all.
     #[test]
     fn a_name_cannot_walk_out_of_the_apps_storage() {
         let e = emu("sandbox");
@@ -2976,8 +2979,9 @@ mod tests {
 
     /// The machine is replaced while one of the model's calls runs on it. The old machine stops
     /// only once the call is done, without the app waiting for it, and the conversation goes on
-    /// with the new one. A machine shut down from under a call would panic the chat's worker,
-    /// and the conversation would wait on the call for ever.
+    /// with the new one. A machine shut down from under a call would panic the chat's worker:
+    /// on Android that aborts the app, and on iOS the conversation would wait on the call for
+    /// ever.
     #[test]
     fn a_new_machine_mid_call_keeps_the_conversation_and_the_old_one_stops_after_it() {
         let mut e = emu("chat-reconfigure");

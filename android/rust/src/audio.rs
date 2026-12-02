@@ -3,15 +3,19 @@
 //! The Model I has no sound chip. What it has is a two-bit DAC on the cassette port,
 //! and every game with sound drives it directly — so "audio" here is the cassette
 //! output, reconstructed into PCM by [`trs80_host::AudioBridge`] and handed to whatever
-//! the platform gives us: `AudioTrack` on Android, a render callback on iOS.
+//! the platform gives us: an `AudioTrack` on Android, and on iOS an `AVAudioSourceNode`
+//! render block, which runs on a real-time thread of Core Audio's own.
 //!
 //! # Why a ring and not a channel
 //!
 //! [`trs80_host::AudioSink::push`] is called from the machine thread inside a slice, and
 //! its contract is that it must not block and must not allocate. Both platforms call
 //! their side from a real-time audio thread with the same contract in the other
-//! direction. A mutex satisfies neither: the machine thread would occasionally wait on
-//! the audio callback, which is a glitch in the sound *and* a stutter in the emulation.
+//! direction, and Core Audio enforces it harder than most: a lock taken in its render
+//! block is a priority inversion against a thread the scheduler has promised the CPU to,
+//! and the symptom is a dropout rather than a delay. A mutex satisfies neither end — the
+//! machine thread would occasionally wait on the audio callback, which is a glitch in the
+//! sound *and* a stutter in the emulation.
 //!
 //! So: a single-producer single-consumer ring of `f32`, two atomic indices, no
 //! allocation after construction and no lock on either side. Exactly one thread writes

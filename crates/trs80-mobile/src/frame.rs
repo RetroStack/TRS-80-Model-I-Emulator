@@ -4,7 +4,8 @@
 //! window, the agent and the tests all go through — two renderers would drift, and the
 //! whole point of putting it in the core was that they cannot. What is left here is the
 //! part that is genuinely presentation: the phosphor colour, the scanline dimming, and
-//! packing the result as the RGBA bytes a `Bitmap` or an `MTLTexture` wants.
+//! packing the result as the RGBA bytes an Android `Bitmap`, a `CGImage` or an `MTLTexture`
+//! wants.
 //!
 //! # Why the texture is twice as tall as the machine's screen
 //!

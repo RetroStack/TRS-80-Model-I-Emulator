@@ -305,7 +305,7 @@ class NativeContractTest {
      */
     @Test
     fun `the frame buffer is the size Rust will write`() {
-        val frame = File("../rust/src/frame.rs").readText()
+        val frame = File("../../crates/trs80-mobile/src/frame.rs").readText()
         fun constant(name: String): Int {
             val m = Regex("""const $name: usize = ([^;]+);""").find(frame)
             assertTrue("$name is not declared in frame.rs", m != null)

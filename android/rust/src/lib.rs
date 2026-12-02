@@ -12,7 +12,7 @@
 
 pub mod audio;
 pub mod emu;
-pub mod frame;
+pub use trs80_mobile::frame;
 pub use trs80_mobile::keys;
 pub use trs80_mobile::lamps;
 pub use trs80_mobile::pad;

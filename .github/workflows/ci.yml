@@ -21,9 +21,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "macOS arm64", os: macos-14 }
-          # The last Intel image GitHub hosts. macos-13 was retired, and a job naming
-          # it is cancelled without ever starting, which left this row red for good.
+          # macos-15 and macos-15-intel, because GitHub has retired both images these rows
+          # named before, macos-14 and macos-13. A job naming a retired image is cancelled
+          # without ever starting, which left each row red for good.
+          - { name: "macOS arm64", os: macos-15 }
           - { name: "macOS x86_64", os: macos-15-intel }
           - { name: "Linux x86_64", os: ubuntu-22.04 }
           - { name: "Windows x86_64", os: windows-2022 }
@@ -129,7 +130,7 @@ jobs:
       matrix:
         include:
           - { name: "Android bridge", os: ubuntu-22.04, dir: android/rust }
-          - { name: "iOS bridge", os: macos-14, dir: ios/rust }
+          - { name: "iOS bridge", os: macos-15, dir: ios/rust }
     env:
       MANIFEST: ${{ matrix.dir }}/Cargo.toml
     steps:

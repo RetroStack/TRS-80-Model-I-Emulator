@@ -252,13 +252,13 @@
   // only when an upload would actually be accepted. The token rides in a header: this is
   // the one route that needs it even on loopback, because it is the one that writes to
   // the operator's disk.
-  const send = document.getElementById('send');
+  const sendRow = document.getElementById('send');
   const file = document.getElementById('file');
   async function probeUpload() {
     // A zero-byte POST with no name: rejected either way, but a 403 means the route is
     // shut and a 400 means it is open and did not like the request.
     const r = await fetch('/upload', { method: 'POST', headers: { 'X-TRS80-Token': TOKEN }, body: '' });
-    if (r.status !== 403) send.hidden = false;
+    if (r.status !== 403) sendRow.hidden = false;
   }
   file.addEventListener('change', async () => {
     const f = file.files[0];

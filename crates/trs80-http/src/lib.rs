@@ -853,6 +853,43 @@ mod tests {
         );
     }
 
+    /// The page's script declares no name twice at its top level.
+    ///
+    /// `const send` (the upload row) and `function send` (the key queue) shared the one
+    /// script scope. That is an early SyntaxError, so the browser ran none of the script:
+    /// no picture, no typing, no media list, no upload. The test above only greps for
+    /// literals, so it stayed green. This checks every declaration at the script's own
+    /// indent, which is two spaces.
+    #[test]
+    fn the_page_script_declares_no_name_twice() {
+        let script = PAGE
+            .split_once("<script>")
+            .and_then(|(_, rest)| rest.split_once("</script>"))
+            .map(|(body, _)| body)
+            .expect("the page has a script");
+        let mut seen = std::collections::HashMap::new();
+        for (n, line) in script.lines().enumerate() {
+            let Some(top) = line.strip_prefix("  ").filter(|l| !l.starts_with(' ')) else {
+                continue;
+            };
+            let top = top.strip_prefix("async ").unwrap_or(top);
+            let Some(rest) = ["const ", "let ", "var ", "function "]
+                .iter()
+                .find_map(|kw| top.strip_prefix(kw))
+            else {
+                continue;
+            };
+            let name: String = rest
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '$')
+                .collect();
+            if let Some(first) = seen.insert(name.clone(), n + 1) {
+                panic!("`{name}` is declared at script lines {first} and {}", n + 1);
+            }
+        }
+        assert!(seen.contains_key("tool"), "the scan found no declarations");
+    }
+
     /// If the randomness source fails there is no token, and an absent header is also
     /// empty — so a check written as "does the header match" would let everything
     /// through at the moment it was most needed.

@@ -1,6 +1,6 @@
 //! `trs80 tape` — convert between containers, inspect a tape, or pull a file off one.
 
-use crate::asm::{emit, geometry};
+use crate::asm::{emit, geometry, Status};
 use crate::container::{read_tape, write_tape, Container};
 use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
@@ -193,7 +193,7 @@ fn extract(a: ExtractArgs) -> Result<()> {
             } else {
                 payload
             };
-            emit(&a.out, &out)
+            emit(&a.out, &out, Status::around([&a.out]))
         }
         Some(TapeFile::System { records, .. }) => {
             if want_source && a.out.as_os_str() != "-" {
@@ -216,8 +216,12 @@ fn extract(a: ExtractArgs) -> Result<()> {
                 }
                 flat[at..at + r.data.len()].copy_from_slice(&r.data);
             }
-            println!("  machine code based at {base:04X}, {} bytes", flat.len());
-            emit(&a.out, &flat)
+            let status = Status::around([&a.out]);
+            status.say(format_args!(
+                "  machine code based at {base:04X}, {} bytes",
+                flat.len()
+            ));
+            emit(&a.out, &flat, status)
         }
         // `info` distinguishes these two and names what it found; extract used to
         // answer both with one sentence, so a tape that decoded perfectly but held an

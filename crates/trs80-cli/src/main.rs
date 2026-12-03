@@ -1468,7 +1468,9 @@ fn run_steps(args: &RunArgs, session: &Session, agent: &mut Agent) -> Result<boo
         if let Some(path) = &args.png {
             let png = trs80_agent::encode::png(&bmp, 2)?;
             std::fs::write(path, png)?;
-            writeln!(out, "wrote {}", path.display())?;
+            // To stderr, like the wait header: stdout is the screen, or nothing at all
+            // under `--no-screen`, and a script reading it does not want this line.
+            eprintln!("wrote {}", path.display());
         }
     }
     out.flush()?;

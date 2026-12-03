@@ -101,7 +101,8 @@ pub fn asm(args: AsmArgs) -> Result<()> {
 
     let bytes: usize = asm.image.segments.iter().map(|s| s.bytes.len()).sum();
     let entry = asm.image.entry;
-    println!(
+    let status = Status::around(args.list.iter().chain(&args.symbols));
+    status.say(format_args!(
         "{}: {bytes} bytes in {} segment(s), {} symbol(s){}",
         args.source.display(),
         asm.image.segments.len(),
@@ -110,15 +111,16 @@ pub fn asm(args: AsmArgs) -> Result<()> {
             Some(e) => format!(", entry {e:04X}"),
             None => ", no entry point (add END <label or address>)".into(),
         }
-    );
+    ));
 
     if let Some(path) = &args.list {
-        emit(path, asm.listing.as_bytes())?;
+        emit(path, asm.listing.as_bytes(), status)?;
     }
     if let Some(path) = &args.symbols {
         emit(
             path,
             trs80_asm::out::symbol_table(&asm.symbols, entry).as_bytes(),
+            status,
         )?;
     }
 
@@ -142,7 +144,7 @@ pub fn asm(args: AsmArgs) -> Result<()> {
         let out = match fmt {
             Container::Bin => {
                 let (base, flat) = trs80_asm::out::raw(&asm.image, 0)?;
-                println!("  raw image based at {base:04X}");
+                status.say(format_args!("  raw image based at {base:04X}"));
                 flat
             }
             Container::Cmd => trs80_asm::out::cmd(&asm.image, &name)?,
@@ -166,7 +168,11 @@ pub fn asm(args: AsmArgs) -> Result<()> {
             }
         };
         std::fs::write(path, &out).with_context(|| format!("writing {}", path.display()))?;
-        println!("  wrote {} ({} bytes, {fmt:?})", path.display(), out.len());
+        status.say(format_args!(
+            "  wrote {} ({} bytes, {fmt:?})",
+            path.display(),
+            out.len()
+        ));
     }
 
     if args.run {
@@ -230,12 +236,39 @@ pub fn geometry(baud: u32) -> Result<Geometry> {
 }
 
 /// Write to a file, or to stdout for `-`.
-pub fn emit(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
+pub fn emit(path: &std::path::Path, bytes: &[u8], status: Status) -> Result<()> {
     if path.as_os_str() == "-" {
         std::io::Write::write_all(&mut std::io::stdout().lock(), bytes)?;
     } else {
         std::fs::write(path, bytes).with_context(|| format!("writing {}", path.display()))?;
-        println!("  wrote {}", path.display());
+        status.say(format_args!("  wrote {}", path.display()));
     }
     Ok(())
+}
+
+/// Where a subcommand's status lines go.
+///
+/// Stdout, unless an output named `-` is sending data down it: then stderr, so the data
+/// comes out clean. `basic tokenize p.bas -o - > p.bin` wrote a file that began with the
+/// summary line, and `asm x.asm --symbols -` printed the summary above the table.
+#[derive(Clone, Copy)]
+pub struct Status {
+    to_stderr: bool,
+}
+
+impl Status {
+    /// For a command writing to `outputs`.
+    pub fn around<'a>(outputs: impl IntoIterator<Item = &'a PathBuf>) -> Status {
+        Status {
+            to_stderr: outputs.into_iter().any(|p| p.as_os_str() == "-"),
+        }
+    }
+
+    pub fn say(self, line: impl std::fmt::Display) {
+        if self.to_stderr {
+            eprintln!("{line}");
+        } else {
+            println!("{line}");
+        }
+    }
 }

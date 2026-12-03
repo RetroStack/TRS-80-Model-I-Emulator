@@ -1,6 +1,6 @@
 //! `trs80 basic` — tokenise, detokenise, or inject and run a BASIC program.
 
-use crate::asm::{emit, geometry};
+use crate::asm::{emit, geometry, Status};
 use crate::container::{read_tape, write_tape, Container};
 use crate::{print_screen, MachineArgs};
 use anyhow::{bail, Context, Result};
@@ -139,13 +139,14 @@ fn tokenize(a: TokenizeArgs) -> Result<()> {
             geometry(a.baud)?,
         )?,
     };
-    println!(
+    let status = Status::around([&a.out]);
+    status.say(format_args!(
         "{}: {} line(s), {} bytes at {txttab:04X}",
         a.source.display(),
         program.lines.len(),
         bytes.len()
-    );
-    emit(&a.out, &bytes)
+    ));
+    emit(&a.out, &bytes, status)
 }
 
 fn detokenize(a: DetokenizeArgs) -> Result<()> {
@@ -173,7 +174,7 @@ fn detokenize(a: DetokenizeArgs) -> Result<()> {
     let program = trs80_basic::Program::from_image(&image)?;
     let text = trs80_basic::detokenize(&program, &tokens());
     match &a.out {
-        Some(p) => emit(p, text.as_bytes()),
+        Some(p) => emit(p, text.as_bytes(), Status::around([p])),
         None => {
             print!("{text}");
             Ok(())

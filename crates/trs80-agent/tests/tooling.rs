@@ -1334,6 +1334,58 @@ fn a_balanced_call_with_a_supplied_sp_reports_no_warning() {
     );
 }
 
+/// `call` with an explicit `sp` puts the machine's own SP back afterwards.
+///
+/// The CPU saved for the restore was the one with the override already applied, so after
+/// the call the machine sat on the caller's stack: at `READY`, a call with `sp:0x7F00`
+/// left BASIC running on a stack it never set up, against the tool's promise that the
+/// machine is put back exactly as it was.
+#[test]
+fn a_call_with_a_supplied_sp_puts_the_machines_sp_back() {
+    let mut a = booted();
+    let sp = |a: &mut Agent| -> String {
+        let cpu = call(
+            a,
+            Request::Trs80State(StateReq {
+                what: Some(vec!["cpu".into()]),
+                ms: None,
+            }),
+        );
+        let at = cpu.find("SP=").expect("the readout names SP");
+        cpu[at..at + 7].to_string()
+    };
+    // Parked on `JR $`, which touches no stack, so SP holds still between the two reads.
+    // At READY the keyboard loop is in and out of subroutines and SP moves on its own.
+    call(
+        &mut a,
+        Request::Trs80Mem(MemReq {
+            addr: "0x7D00".into(),
+            data: Some("C9 18 FE".into()), // RET, then JR $ at 7D01
+            ..Default::default()
+        }),
+    );
+    call(
+        &mut a,
+        Request::Trs80Run(Box::new(RunReq {
+            start: Some("0x7D01".into()),
+            ms: Some(1.0),
+            echo: Some("none".into()),
+            ..Default::default()
+        })),
+    );
+    let before = sp(&mut a);
+    call(
+        &mut a,
+        Request::Trs80Run(Box::new(RunReq {
+            call: Some("0x7D00".into()),
+            sp: Some("0x7F00".into()),
+            echo: Some("none".into()),
+            ..Default::default()
+        })),
+    );
+    assert_eq!(sp(&mut a), before, "the call left SP at the override");
+}
+
 /// A wait that expires says so, and one that is satisfied does not.
 ///
 /// `settle_idle` returns `Ok(())` on an exhausted budget and `Agent::run` reports a

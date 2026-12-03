@@ -55,6 +55,18 @@ use request::{
 // The agent
 // ---------------------------------------------------------------------------
 
+/// What a `call`'s setup saves for its teardown and its report, on the machine thread.
+#[derive(Default)]
+struct Called {
+    /// The CPU before anything was touched: what the teardown puts back.
+    untouched: Option<Cpu>,
+    /// The CPU the routine was entered with, `sp` override applied: what the stack-balance
+    /// check compares against.
+    entry: Option<Cpu>,
+    /// The CPU as the routine left it.
+    after: Option<Cpu>,
+}
+
 /// Holds the session plus the small amount of per-client state that makes delta reads
 /// possible.
 pub struct Agent {
@@ -427,7 +439,7 @@ impl Agent {
         let sp = parse_reg(&r.sp, "sp")?;
 
         // Saved by the setup and read back by the teardown, both on the machine thread.
-        let state: Arc<Mutex<(Option<Cpu>, Option<Cpu>)>> = Arc::new(Mutex::new((None, None)));
+        let state: Arc<Mutex<Called>> = Arc::default();
         let setup = Arc::clone(&state);
         let finish = Arc::clone(&state);
 
@@ -441,15 +453,21 @@ impl Agent {
         let outcome = self.session.run_around(
             move |ctx| {
                 let m = &mut ctx.machine;
+                let mut saved = setup.lock().unwrap();
+                // Before anything is touched: this is what the teardown puts back. It
+                // used to be the entry state below, override included, so a call with
+                // `sp` left the machine on the caller's stack.
+                saved.untouched = Some(m.cpu.clone());
                 if let Some(v) = sp {
                     m.cpu.sp = v;
                 }
-                // Saved after the override, not before. The teardown compares the SP the
-                // routine came back with against this one, so recording the machine's
+                // After the override, not before. The stack-balance check compares the SP
+                // the routine came back with against this one, so recording the machine's
                 // own SP while the routine ran on a caller-supplied one made every such
                 // call report an unbalanced stack — a bare RET at `sp:0x7F00` was
                 // reported as "SP is -191 from where it started".
-                setup.lock().unwrap().0 = Some(m.cpu.clone());
+                saved.entry = Some(m.cpu.clone());
+                drop(saved);
                 // Push the sentinel the routine's own RET will return to.
                 let sp = m.cpu.sp.wrapping_sub(2);
                 m.write_bytes(sp, &CALL_RETURN.to_le_bytes());
@@ -478,10 +496,8 @@ impl Agent {
             move |ctx| {
                 let m = &mut ctx.machine;
                 let mut st = finish.lock().unwrap();
-                st.1 = Some(m.cpu.clone());
-                // Cloned, not taken: the entry state is also what the stack-balance
-                // check compares against once the run is back on the calling thread.
-                if let Some(saved) = st.0.clone() {
+                st.after = Some(m.cpu.clone());
+                if let Some(saved) = st.untouched.take() {
                     // Everything architectural goes back; emulated time does not, or
                     // the tape timeline and the pacer would both be rewound.
                     let cycles = m.cpu.cycles;
@@ -494,7 +510,7 @@ impl Agent {
 
         let (before, after) = {
             let st = state.lock().unwrap();
-            (st.0.clone(), st.1.clone())
+            (st.entry.clone(), st.after.clone())
         };
         let cpu = after.ok_or_else(|| bad("the call did not complete"))?;
 

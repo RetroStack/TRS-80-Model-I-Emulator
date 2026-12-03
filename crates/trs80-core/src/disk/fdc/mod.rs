@@ -153,6 +153,14 @@ pub struct Fdc {
 }
 
 impl Fdc {
+    /// Whether a transfer decoded from a snapshot can go on: see [`crate::bus::Hardware`]'s check.
+    pub(crate) fn check(&self) -> Result<(), &'static str> {
+        match &self.transfer {
+            Some(t) => t.check(),
+            None => Ok(()),
+        }
+    }
+
     pub fn new(specs: [DriveSpec; 4], doubler: Doubler) -> Fdc {
         Fdc {
             chips: [Regs::restored(); 2],

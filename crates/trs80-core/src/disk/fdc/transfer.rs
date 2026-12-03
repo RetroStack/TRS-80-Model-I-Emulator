@@ -40,6 +40,25 @@ pub(super) enum Xfer {
     WriteTrack,
 }
 
+impl Transfer {
+    /// Whether this transfer, decoded from a snapshot, can go on: a byte time of nothing
+    /// divides by zero, a CRC start past the buffer or a position past the length slices out
+    /// of range, and a length beyond two revolutions is no transfer the chip makes.
+    pub(super) fn check(&self) -> Result<(), &'static str> {
+        let most = 2 * Density::Double.bytes_per_revolution();
+        if self.byte_time == 0 {
+            return Err("a floppy transfer with no byte time");
+        }
+        if self.pos > self.len || self.len > most || self.buf.len() > most + 2 {
+            return Err("a floppy transfer past its own length");
+        }
+        if self.crc_from.is_some_and(|c| c > self.buf.len()) {
+            return Err("a floppy transfer's CRC starting past its data");
+        }
+        Ok(())
+    }
+}
+
 impl Xfer {
     const fn is_read(self) -> bool {
         matches!(self, Xfer::ReadSector | Xfer::ReadAddress | Xfer::ReadTrack)
@@ -818,6 +837,23 @@ mod tests {
             assert_eq!(track.read_sector_data(&found).unwrap()[0], 0xC0 | sector);
             assert_eq!(found.id.track, 7);
         }
+    }
+
+    /// A transfer from a snapshot that could not go on is refused: a byte time of nothing
+    /// divided by zero at the next data request, and a CRC start past the buffer sliced out of
+    /// range.
+    #[test]
+    fn a_transfer_that_could_not_go_on_is_refused() {
+        let mut f = fdc();
+        f.write(REG_SECTOR, 0, 0, SEL0);
+        f.write(REG_COMMAND, 0x80, 0, SEL0);
+        assert!(f.check().is_ok(), "a real read is fine");
+        f.transfer.as_mut().unwrap().byte_time = 0;
+        assert!(f.check().is_err());
+        let t = f.transfer.as_mut().unwrap();
+        t.byte_time = CYCLES_PER_BYTE_FM;
+        t.crc_from = Some(t.buf.len() + 1);
+        assert!(f.check().is_err());
     }
 
     /// An MFM format stream for `sectors` 256-byte sectors on `track`, the shape a

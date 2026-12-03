@@ -717,6 +717,17 @@ impl Machine {
         if snap.fingerprint != self.fingerprint {
             return Err(SnapshotError::ConfigMismatch);
         }
+        // The file's own fingerprint field is only a claim. The machine it carries has to be
+        // the one it names, and has to hang together, before anything is replaced: a top of
+        // RAM past the RAM, a short RAM or a clock at the end of time panicked the machine
+        // thread at its first access, which on Android aborts the app.
+        if fingerprint(&snap.hw.cfg, &self.roms) != self.fingerprint {
+            return Err(SnapshotError::ConfigMismatch);
+        }
+        snap.hw.check().map_err(SnapshotError::Invalid)?;
+        if snap.cpu.cycles > CYCLE_CEILING {
+            return Err(SnapshotError::Invalid("its clock is past any machine's"));
+        }
         self.cpu = snap.cpu.clone();
         self.hw = snap.hw.clone();
         // ROM is excluded from snapshots — it is identical for every machine with
@@ -875,6 +886,9 @@ impl core::fmt::Debug for Snapshot {
 pub enum SnapshotError {
     Version(u16),
     ConfigMismatch,
+    /// The snapshot does not hang together, and running it would fail at its first access:
+    /// a damaged or crafted file. Says what is wrong.
+    Invalid(&'static str),
 }
 
 impl core::fmt::Display for SnapshotError {
@@ -887,11 +901,16 @@ impl core::fmt::Display for SnapshotError {
             SnapshotError::ConfigMismatch => f.write_str(
                 "snapshot was taken on a machine with a different configuration or ROM set",
             ),
+            SnapshotError::Invalid(why) => write!(f, "snapshot cannot be restored: {why}"),
         }
     }
 }
 
 impl core::error::Error for SnapshotError {}
+
+/// Further than any real run can go: some 20,000 years of emulated time. A clock past it in a
+/// snapshot is damage, and adding a slice to it would overflow.
+pub(crate) const CYCLE_CEILING: u64 = 1 << 60;
 
 fn fingerprint(cfg: &MachineConfig, roms: &Roms) -> u64 {
     let mut h: u64 = 0xCBF2_9CE4_8422_2325;

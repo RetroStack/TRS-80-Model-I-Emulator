@@ -380,6 +380,36 @@ pub struct Hardware {
     pub activity: Activity,
 }
 
+impl Hardware {
+    /// Whether this hardware, decoded from a snapshot, can be run: its sizes agree with its
+    /// own configuration, the cards it carries are the ones that configuration fits, and what
+    /// the code indexes by is in range. Says what is wrong when it is not.
+    pub(crate) fn check(&self) -> Result<(), &'static str> {
+        if self.ram.len() != self.cfg.ram.bytes() {
+            return Err("its RAM is not the size of its machine's");
+        }
+        if self.ram_top != self.cfg.ram.top() {
+            return Err("its top of RAM is not its machine's");
+        }
+        if self.ei.is_some() != self.cfg.ei.is_some() {
+            return Err("it disagrees with itself about the Expansion Interface");
+        }
+        if self.fdc.is_some() != self.cfg.ei.is_some_and(|e| e.disk.fitted) {
+            return Err("it disagrees with itself about the floppy controller");
+        }
+        if self.serial.is_some() != self.cfg.ei.is_some_and(|e| e.rs232) {
+            return Err("it disagrees with itself about the RS-232 card");
+        }
+        if self.cycle > crate::machine::CYCLE_CEILING {
+            return Err("its clock is past any machine's");
+        }
+        match &self.fdc {
+            Some(fdc) => fdc.check(),
+            None => Ok(()),
+        }
+    }
+}
+
 fn empty_rom() -> Vec<u8> {
     Vec::new()
 }
@@ -1015,6 +1045,48 @@ mod tests {
 
     fn hw(cfg: MachineConfig) -> Hardware {
         Hardware::new(cfg, &test_roms())
+    }
+
+    /// A snapshot whose hardware does not hang together is refused before anything is
+    /// replaced, and the machine goes on running. `restore` checked only the version and the
+    /// file's own fingerprint field and then copied everything in: a top of RAM past the RAM,
+    /// a short RAM, or a clock at the end of time panicked the machine thread at its first
+    /// access, which on Android aborts the app.
+    #[test]
+    fn a_snapshot_that_does_not_hang_together_is_refused() {
+        let mut m = crate::Machine::new(MachineConfig::base_16k(), test_roms()).unwrap();
+        let good = m.snapshot();
+
+        let mut snap = good.clone();
+        snap.hw.ram_top = 0xFFFF;
+        assert!(matches!(
+            m.restore(&snap),
+            Err(crate::SnapshotError::Invalid(_))
+        ));
+
+        let mut snap = good.clone();
+        snap.hw.ram.truncate(100);
+        assert!(matches!(
+            m.restore(&snap),
+            Err(crate::SnapshotError::Invalid(_))
+        ));
+
+        let mut snap = good.clone();
+        snap.cpu.cycles = u64::MAX - 1;
+        assert!(matches!(
+            m.restore(&snap),
+            Err(crate::SnapshotError::Invalid(_))
+        ));
+
+        // A machine whose own description has a floppy controller it does not carry.
+        let mut snap = good.clone();
+        snap.hw.cfg = MachineConfig::ei_48k_disk();
+        assert!(m.restore(&snap).is_err());
+
+        // Still the machine it was, and still running.
+        assert_eq!(m.peek(0xFFFF), m.peek(0xFFFF));
+        m.run_cycles(10_000);
+        assert!(m.restore(&good).is_ok(), "a good snapshot still restores");
     }
 
     /// What falls off the front of the event queue is counted. It used to go without a

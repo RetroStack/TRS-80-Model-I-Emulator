@@ -35,6 +35,7 @@ pub mod files;
 pub mod keychain;
 pub mod media;
 pub mod pacer;
+pub mod restart;
 mod runner;
 pub mod serial;
 pub mod settings;

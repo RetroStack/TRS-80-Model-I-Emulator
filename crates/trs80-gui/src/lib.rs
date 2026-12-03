@@ -28,9 +28,9 @@ use trs80_core::{
     CellRect, CharGen, Dos, InputKind, InputSource, Key, Machine, Roms, TypingTiming,
 };
 
-use settings::restart::RestartPlan;
 use std::path::PathBuf;
 use trs80_chat::providers::Provider;
+use trs80_host::restart::RestartPlan;
 use trs80_host::Media;
 use trs80_host::{MachineView, Session, Speed};
 
@@ -3313,7 +3313,6 @@ mod tests {
         own!("toolbar.rs"),
         own!("settings/mod.rs"),
         own!("settings/model.rs"),
-        own!("settings/restart.rs"),
         own!("settings/saved.rs"),
         own!("settings/setup.rs"),
         own!("settings/state.rs"),
@@ -3340,6 +3339,8 @@ mod tests {
         theirs!("trs80-retrostore", "load.rs"),
         theirs!("trs80-retrostore", "store.rs"),
         theirs!("trs80-retrostore", "wire.rs"),
+        // What a restart would lose, worded by the host and shown in Setup's warning.
+        theirs!("trs80-host", "restart.rs"),
     ];
 
     /// [`GLYPH_SOURCES`] is kept by hand, so a file can be left off it. `lamps.rs` was;

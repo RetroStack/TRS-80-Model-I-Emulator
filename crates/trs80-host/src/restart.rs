@@ -8,10 +8,10 @@
 //! No `egui` here either. `DriveState` and `DeckState` are plain host structs, so working
 //! out the plan is a pure function over them and the config that is about to be built.
 
+use crate::cassette::DeckState;
+use crate::disk::DriveState;
 use std::path::PathBuf;
 use trs80_core::MachineConfig;
-use trs80_host::cassette::DeckState;
-use trs80_host::disk::DriveState;
 
 /// Why something cannot come back.
 #[derive(Clone, PartialEq, Eq, Debug)]

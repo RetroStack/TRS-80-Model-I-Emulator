@@ -45,6 +45,7 @@ blocks the machine at all.
 | `Pacer` | slice sizing and the sleeping. Slices are sized in *wall* time, so input latency stays about 8 ms at any speed |
 | `TapeHost` / `TapeFormat` | the decks, the recorder, and reading and writing `.cas`/`.wav`/`.cpt` |
 | `DiskHost` / `DriveState` | the four drives: reading an image, deciding what happens to what the machine writes, and putting it back |
+| `RestartPlan` / `Lost` | what building a new machine is about to do to what is loaded: which disks and tapes can go back in, which writes are still unsaved, and what cannot come back and why |
 | `SerialHost` / `Endpoint` | what the RS-232 card is plugged into — nothing, a loopback plug or a socket — and the transcript of what went over it |
 | `AudioSink` / `AudioBridge` | the trait a real device implements, and the integrating resampler in front of it |
 | `MediaLibrary` / `media::place` | the folders playable media is looked for in, the one a new file goes to, and adding a file there without ever replacing a different one |

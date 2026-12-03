@@ -304,6 +304,7 @@ impl MachineArgs {
         if let Some(path) = self.config_file.clone() {
             let found = trs80_host::Settings::read(&path)
                 .with_context(|| format!("reading settings from {}", path.display()))?;
+            let found = Self::vetted(found, &path, true)?;
             self.settings = Some(Self::without_missing_media(found));
             self.settings_path = Some(path);
             return Ok(());
@@ -313,6 +314,7 @@ impl MachineArgs {
         }
         match trs80_host::Settings::discover() {
             Ok(Some((path, found))) => {
+                let found = Self::vetted(found, &path, false)?;
                 self.settings = Some(Self::without_missing_media(found));
                 self.settings_path = Some(path);
             }
@@ -323,6 +325,70 @@ impl MachineArgs {
             Err(e) => eprintln!("trs80: ignoring the saved settings: {e}"),
         }
         Ok(())
+    }
+
+    /// Check the values a settings file holds before anything acts on them.
+    ///
+    /// A value that does not parse (a speed, a character set, a machine this build cannot
+    /// run) is an error in a file named with `--config`, which the user asked for. In a
+    /// file merely found it is reported and ignored: it stopped a bare `trs80` starting,
+    /// with an error that never mentioned the file, over a file the emulator wrote itself.
+    ///
+    /// A ROM or character-set file that has gone is reported once and the built-in one is
+    /// used, as remembered media is skipped. The path stays in the settings, so the next
+    /// save does not erase it for a drive that is only unplugged; `roms` skips it.
+    fn vetted(
+        mut found: trs80_host::Settings,
+        path: &Path,
+        named: bool,
+    ) -> Result<trs80_host::Settings> {
+        let mut wrong = Vec::new();
+        if let Some(v) = found.speed.take_if(|v| Speed::parse(v).is_none()) {
+            wrong.push(format!("speed {v:?} is not one; use {}", Speed::ACCEPTS));
+        }
+        let roms = &mut found.roms;
+        for (key, set) in [
+            ("charset_set", &mut roms.charset_set),
+            ("charset_b_set", &mut roms.charset_b_set),
+        ] {
+            if let Some(v) = set.take_if(|v| CharSet::parse(v).is_none()) {
+                wrong.push(format!(
+                    "{key} {v:?} is not a character set; the sets are 1, 2, 4, 8, 16 and 17"
+                ));
+            }
+        }
+        if let Err(e) = MachineConfig::from(&found.machine).validate() {
+            wrong.push(format!("the machine is not one this build can run: {e}"));
+            found.machine = (&MachineConfig::base_16k()).into();
+        }
+        if named && !wrong.is_empty() {
+            bail!(
+                "{}: {}. Fix the file, or leave it out with --no-config",
+                path.display(),
+                wrong.join("; ")
+            );
+        }
+        for w in wrong {
+            eprintln!("trs80: {}: {w}; ignoring it", path.display());
+        }
+
+        let r = &found.roms;
+        let roms = r.system.iter().flatten().chain(&r.system_image);
+        for gone in roms.filter(|p| !p.exists()) {
+            eprintln!(
+                "trs80: {} from {} is no longer there; using the built-in ROM",
+                gone.display(),
+                path.display()
+            );
+        }
+        for gone in r.charset.iter().chain(&r.charset_b).filter(|p| !p.exists()) {
+            eprintln!(
+                "trs80: {} from {} is no longer there; using the built-in character set",
+                gone.display(),
+                path.display()
+            );
+        }
+        Ok(found)
     }
 
     /// Drop anything the settings remember loading that is no longer there, once.
@@ -541,28 +607,34 @@ impl MachineArgs {
         };
 
         // A flag first, then whatever was saved. Each pair is resolved together so a
-        // saved file path is not half-overridden by a flag naming a built-in set.
+        // saved file path is not half-overridden by a flag naming a built-in set. A saved
+        // file that has gone is passed over: `vetted` has said so, once.
         let saved = self.saved().map(|c| &c.roms);
+        let there = |p: &Option<PathBuf>| p.clone().filter(|p| p.exists());
         let charset_file = self
             .charset
             .clone()
-            .or_else(|| saved.and_then(|r| r.charset.clone()));
+            .or_else(|| saved.and_then(|r| there(&r.charset)));
         let charset_named = self
             .charset_set
             .clone()
             .or_else(|| saved.and_then(|r| r.charset_set.clone()));
-        let rom_pair = self
-            .rom
-            .clone()
-            .or_else(|| saved.and_then(|r| r.system.as_ref().map(|p| p.to_vec())));
+        let rom_pair = self.rom.clone().or_else(|| {
+            saved.and_then(|r| {
+                r.system
+                    .as_ref()
+                    .filter(|pair| pair.iter().all(|p| p.exists()))
+                    .map(|p| p.to_vec())
+            })
+        });
         let rom_image = self
             .rom_image
             .clone()
-            .or_else(|| saved.and_then(|r| r.system_image.clone()));
+            .or_else(|| saved.and_then(|r| there(&r.system_image)));
         let charset_b_file = self
             .charset_b
             .clone()
-            .or_else(|| saved.and_then(|r| r.charset_b.clone()));
+            .or_else(|| saved.and_then(|r| there(&r.charset_b)));
         let charset_b_named = self
             .charset_b_set
             .clone()

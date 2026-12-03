@@ -120,7 +120,10 @@ A command-line flag always beats the file, so `trs80 --preset base-16k` is a 16K
 whatever the file says. `--config FILE` names another file and `--no-config` ignores the
 lot. The `[machine]` table is the emulator's own machine description written out
 verbatim, so it spells sizes the way the code does — `ram = "K48"`, not `"48K"` — and it
-is rewritten whole on each save, so comments added by hand do not survive.
+is rewritten whole on each save, so comments added by hand do not survive. Something the
+file names that is no longer any good, such as a ROM that was moved or a misspelled speed,
+is reported and passed over, so the emulator still starts; a moved file's path is kept for
+when it comes back. In a file named with `--config`, a bad value is an error instead.
 
 Only a bare `trs80`, `trs80 gui` and `trs80 run` look for that file on their own. `mcp`,
 `serve` and `tool` do not, because they are pointed at a directory by a model or a

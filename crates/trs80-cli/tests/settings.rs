@@ -186,6 +186,83 @@ fn a_remembered_file_that_moved_does_not_stop_the_emulator() {
     );
 }
 
+/// A remembered ROM or character set that has gone does not stop the emulator either.
+///
+/// They were read through a plain `?`, so a ROM file moved since the window saved it gave
+/// `Error: reading "/…/level1.bin"`, no window, and nothing pointing at `trs80.toml`.
+/// A path typed on the command line is still fatal: the user named it.
+#[test]
+fn a_remembered_rom_that_moved_does_not_stop_the_emulator() {
+    let dir = Dir::new("romgone");
+    dir.settings(
+        "version = 1\n[roms]\nsystem_image = \"/nowhere/level2.rom\"\n\
+         charset = \"/nowhere/font.bin\"\n",
+    );
+
+    let (out, ok) = run_in(dir.path(), &["run", "--type", "PRINT 1\\n"]);
+    assert!(ok, "a moved ROM must not stop the machine booting: {out}");
+    for gone in ["/nowhere/level2.rom", "/nowhere/font.bin"] {
+        assert_eq!(out.matches(gone).count(), 1, "{gone} named once: {out}");
+    }
+    assert!(
+        out.contains("trs80.toml"),
+        "and which file it came from: {out}"
+    );
+
+    let (out, ok) = run_in(
+        dir.path(),
+        &[
+            "run",
+            "--rom-image",
+            "/nowhere/typed.rom",
+            "--type",
+            "PRINT 1\\n",
+        ],
+    );
+    assert!(!ok, "a typed ROM that is not there is still fatal: {out}");
+}
+
+/// A value a found file gets wrong is reported and ignored, not fatal.
+///
+/// A bad saved speed or character set stopped a bare `trs80` starting, with an error that
+/// never mentioned the file it came from.
+#[test]
+fn a_bad_value_in_a_found_file_is_ignored_with_a_warning() {
+    let dir = Dir::new("badvalues");
+    dir.settings("version = 1\nspeed = \"warp\"\n[roms]\ncharset_set = \"99\"\n");
+
+    let (out, ok) = run_in(dir.path(), &["run", "--type", "PRINT 1\\n"]);
+    assert!(ok, "a bad saved value must not stop the machine: {out}");
+    for bad in ["\"warp\"", "\"99\""] {
+        assert_eq!(out.matches(bad).count(), 1, "{bad} reported once: {out}");
+    }
+    assert!(out.contains("trs80.toml"), "naming the file: {out}");
+}
+
+/// A file named with `--config` is held to what it says: the user asked for it.
+#[test]
+fn a_bad_value_in_a_named_file_is_an_error_that_names_it() {
+    let dir = Dir::new("badnamed");
+    let named = dir.path().join("mine.toml");
+    std::fs::write(&named, "version = 1\nspeed = \"warp\"\n").unwrap();
+
+    let (out, ok) = run_in(
+        dir.path(),
+        &[
+            "run",
+            "--config",
+            named.to_str().unwrap(),
+            "--type",
+            "PRINT 1\\n",
+        ],
+    );
+    assert!(
+        !ok,
+        "a named file with a bad value must not be half-applied: {out}"
+    );
+    assert!(out.contains("mine.toml") && out.contains("warp"), "{out}");
+}
+
 /// A flag can settle what the file turned on.
 ///
 /// `--audio` and `--save-disks` are bare switches with no negative form, so a file that

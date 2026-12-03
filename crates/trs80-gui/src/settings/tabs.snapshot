@@ -120,6 +120,8 @@
   Button Save
   Label Sound
   CheckBox Speaker (games use the tape port for sound)
+  Label Printer
+  Label the port is fitted but nothing is listening, so LPRINT waits for ever: set the printer to capture on the Machine tab, and what the machine prints appears here
 == Program ==
   Button General
   Button Machine

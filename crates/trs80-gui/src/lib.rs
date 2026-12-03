@@ -14,6 +14,7 @@ mod keymap;
 mod lamps;
 mod library;
 mod pills;
+mod printout;
 mod retrostore;
 mod settings;
 #[cfg(test)]
@@ -214,6 +215,8 @@ pub(crate) struct App {
     /// Where a recording is written, edited in the cassette panel. The window has no
     /// file dialog, so it takes a path the way the debugger takes an address.
     record_to: String,
+    /// The Printer group's copy of the printout; see [`printout::Printout`].
+    printout: printout::Printout,
     /// The path each drive's Insert button reads, and the New button writes. Per drive,
     /// so typing one does not disturb another.
     disk_path: [String; 4],
@@ -494,6 +497,7 @@ impl App {
             green,
             status: None,
             record_to: "recording.cas".into(),
+            printout: printout::Printout::default(),
             disk_path: Default::default(),
             pending_dos: Dos::default(),
             blank_confirm: None,
@@ -2047,7 +2051,13 @@ impl App {
                     // reading it. The bar redraws every 16 ms and a row of freshly built
                     // strings a frame would be pure garbage.
                     .on_hover_ui(|ui| {
-                        ui.label(lamps::tip(which, &view.config, &view.disk, &view.cassette));
+                        ui.label(lamps::tip(
+                            which,
+                            &view.config,
+                            &view.disk,
+                            &view.cassette,
+                            &view.printer,
+                        ));
                     });
                 if hit.clicked() {
                     open = Some(which.tab());
@@ -3310,6 +3320,7 @@ mod tests {
         own!("lamps.rs"),
         own!("library.rs"),
         own!("pills.rs"),
+        own!("printout.rs"),
         own!("retrostore.rs"),
         own!("testkit.rs"),
         own!("toolbar.rs"),

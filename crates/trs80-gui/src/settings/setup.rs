@@ -450,6 +450,9 @@ impl App {
 
         ui.separator();
         self.cassette_panel(ui);
+
+        ui.separator();
+        self.printer_panel(ui, view);
     }
 
     /// What is in the machine's memory: a program to put there, and the state of it.

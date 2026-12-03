@@ -46,6 +46,40 @@ impl PrinterHost {
     pub fn dropped(&self) -> u64 {
         self.dropped
     }
+
+    /// The printout as text: a carriage return, which is how the machine ends a line, as a
+    /// line feed (and a line feed straight after one dropped, so CR LF is one line end); a
+    /// tab and printable ASCII as they are; anything else as `·`, so what is shown still
+    /// counts what was printed.
+    pub fn text(&self) -> String {
+        let mut out = String::with_capacity(self.transcript.len());
+        let mut after_cr = false;
+        for &b in &self.transcript {
+            match b {
+                b'\r' => out.push('\n'),
+                b'\n' if after_cr => {}
+                b'\n' | b'\t' | 0x20..=0x7E => out.push(b as char),
+                _ => out.push('\u{b7}'),
+            }
+            after_cr = b == b'\r';
+        }
+        out
+    }
+
+    /// Write the printout out as [`text`](Self::text), whole or not at all. Says how many
+    /// bytes were printed, which is what a person counted, not how many the file holds.
+    pub fn save(&self, path: &std::path::Path) -> std::io::Result<usize> {
+        crate::files::replace(path, self.text().as_bytes()).map_err(|e| {
+            std::io::Error::new(e.kind(), format!("writing {}: {e}", path.display()))
+        })?;
+        Ok(self.transcript.len())
+    }
+
+    /// Throw the printout away, as tearing off the paper does.
+    pub fn clear(&mut self) {
+        self.transcript.clear();
+        self.dropped = 0;
+    }
 }
 
 #[cfg(test)]
@@ -66,5 +100,44 @@ mod tests {
         p.capture(&flood);
         assert_eq!(p.transcript().len(), TRANSCRIPT_MAX);
         assert_eq!(p.dropped(), 2);
+    }
+
+    /// A printout reads as text: the machine ends a line with a carriage return, which a
+    /// text file and a text box both want as a line feed, and a control code is shown as a
+    /// dot rather than dropped, so a count of what was printed still matches what is shown.
+    #[test]
+    fn a_printout_reads_as_lines_of_text() {
+        let mut p = PrinterHost::default();
+        let printed: Vec<MachineEvent> = b"HELLO\rWORLD\r\n\x1bE!"
+            .iter()
+            .map(|b| MachineEvent::PrinterByte(*b))
+            .collect();
+        p.capture(&printed);
+        assert_eq!(p.text(), "HELLO\nWORLD\n\u{b7}E!");
+    }
+
+    /// Saved as it is shown, and cleared when asked.
+    #[test]
+    fn a_printout_can_be_saved_and_cleared() {
+        let mut p = PrinterHost::default();
+        p.capture(&[
+            MachineEvent::PrinterByte(b'A'),
+            MachineEvent::PrinterByte(b'\r'),
+        ]);
+        let mut path = std::env::temp_dir();
+        path.push(format!("trs80-printout-{}.txt", std::process::id()));
+        assert_eq!(p.save(&path).unwrap(), 2);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "A\n");
+        let _ = std::fs::remove_file(&path);
+
+        let missing = std::env::temp_dir()
+            .join("trs80-no-such-folder")
+            .join("out.txt");
+        let e = p.save(&missing).unwrap_err();
+        assert!(e.to_string().contains("out.txt"), "{e}");
+
+        p.clear();
+        assert!(p.transcript().is_empty());
+        assert_eq!(p.dropped(), 0);
     }
 }

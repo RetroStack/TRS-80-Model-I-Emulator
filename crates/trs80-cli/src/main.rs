@@ -243,7 +243,8 @@ struct MachineArgs {
     #[arg(long, value_name = "DIR")]
     file_root: Option<PathBuf>,
     /// Attach a printer that is always ready and report what is sent to it through
-    /// `trs80_state what:["events"]`. Without it the status port never reports ready and
+    /// `trs80_state what:["events"]`, and in the window on the Storage tab's Printer group.
+    /// Without it the status port never reports ready and
     /// `LPRINT` hangs, exactly as on a real machine with nothing plugged in.
     #[arg(long)]
     printer: bool,

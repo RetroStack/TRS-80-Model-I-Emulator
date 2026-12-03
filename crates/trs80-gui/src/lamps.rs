@@ -49,7 +49,7 @@ use crate::settings::model::Printer;
 use crate::settings::setup::Tab;
 use eframe::egui::{Color32, Visuals};
 use trs80_core::{Activity, MachineConfig, CYCLES_PER_RTC_TICK};
-use trs80_host::{CassetteView, DiskView};
+use trs80_host::{CassetteView, DiskView, PrinterView};
 
 /// The green-screen phosphor, reused as "this is live" on a dark theme.
 use crate::GREEN;
@@ -200,8 +200,10 @@ impl Which {
     /// The tab that configures this, opened when the lamp is clicked.
     pub fn tab(self) -> Tab {
         match self {
-            Which::Floppy | Which::Cassette | Which::Sound => Tab::Storage,
-            Which::Printer | Which::Rs232 | Which::Clock | Which::Lowercase => Tab::Machine,
+            // The printer goes to Storage, where what it printed is: the question a lit
+            // printer lamp raises is "what did it print", not "what is fitted".
+            Which::Floppy | Which::Cassette | Which::Sound | Which::Printer => Tab::Storage,
+            Which::Rs232 | Which::Clock | Which::Lowercase => Tab::Machine,
         }
     }
 
@@ -257,9 +259,8 @@ pub fn level(which: Which, cfg: &MachineConfig, disk: &DiskView, cas: &CassetteV
             }
         }
         // `Live` here means the card is set to capture, which is a wiring question. It
-        // is deliberately *not* an activity light: printed bytes leave as
-        // `MachineEvent::PrinterByte` into a ring this window never drains, so there is
-        // no count to show and claiming one would be a lie. The tooltip says so.
+        // is deliberately *not* an activity light: that is the flash's job, and the count
+        // of what was printed is the tooltip's, from what the host keeps of it.
         Which::Printer => match Printer::of(cfg) {
             Printer::None => Level::Absent,
             Printer::Fitted => Level::Idle,
@@ -356,7 +357,13 @@ fn flashing(which: Which, live: Live) -> bool {
 /// These are the lamps' own words rather than the panels', which means they *can* drift
 /// from the panel that says the same thing — only [`Printer::describe`] is structurally
 /// shared. Worth knowing rather than papering over.
-pub fn tip(which: Which, cfg: &MachineConfig, disk: &DiskView, cas: &CassetteView) -> String {
+pub fn tip(
+    which: Which,
+    cfg: &MachineConfig,
+    disk: &DiskView,
+    cas: &CassetteView,
+    printer: &PrinterView,
+) -> String {
     let mut lines: Vec<String> = Vec::new();
     match which {
         Which::Floppy => {
@@ -441,15 +448,21 @@ pub fn tip(which: Which, cfg: &MachineConfig, disk: &DiskView, cas: &CassetteVie
             }
         }
         Which::Printer => {
-            lines.push(Printer::describe(Printer::of(cfg)).into());
-            // This used to say "not whether anything has been printed", which the flash
-            // makes false. The half that is still true is the half worth keeping: bytes
-            // leave as `MachineEvent::PrinterByte` into a ring this window never drains, so
-            // there is no count and a lit lamp must not be read as one.
+            let fitted = Printer::of(cfg);
+            lines.push(Printer::describe(fitted).into());
+            // A count now, because there is one: the host keeps what was printed, and the
+            // Storage tab shows it. Only while capturing, the one state that keeps anything.
+            if fitted == Printer::Capturing {
+                lines.push(match printer.held {
+                    0 => "nothing printed yet".into(),
+                    1 => "1 byte printed, kept on the Storage tab".into(),
+                    n => format!("{n} bytes printed, kept on the Storage tab"),
+                });
+            }
             lines.push(
-                "the level says what is fitted; the flash says the port was just used — \
-                 there is no count of what was printed, and the ready poll flashes too, so \
-                 a port with nothing listening flashes for as long as LPRINT waits"
+                "the level says what is fitted; the flash says the port was just used, and \
+                 the ready poll flashes too, so a port with nothing listening flashes for as \
+                 long as LPRINT waits"
                     .into(),
             );
         }
@@ -669,8 +682,8 @@ mod tests {
         assert_eq!(lvl(Which::Lowercase, &on, &d, &c), Level::Idle);
 
         let (said_off, said_on) = (
-            tip(Which::Lowercase, &off, &d, &c),
-            tip(Which::Lowercase, &on, &d, &c),
+            tip(Which::Lowercase, &off, &d, &c, &PrinterView::default()),
+            tip(Which::Lowercase, &on, &d, &c, &PrinterView::default()),
         );
         assert_ne!(said_off, said_on, "both states said the same thing");
         // The half that is worth reading is what happens *without* it, because that is
@@ -694,7 +707,7 @@ mod tests {
         };
         let c = CassetteView::default();
         assert_eq!(lvl(Which::Floppy, &cfg, &d, &c), Level::Idle);
-        let tip = tip(Which::Floppy, &cfg, &d, &c);
+        let tip = tip(Which::Floppy, &cfg, &d, &c, &PrinterView::default());
         assert!(tip.contains("boot sector"), "{tip}");
     }
 
@@ -708,7 +721,7 @@ mod tests {
         d.drives[0] = Some(slot("trsdos.dsk", false));
         let c = CassetteView::default();
         assert_eq!(lvl(Which::Floppy, &cfg, &d, &c), Level::Live);
-        let tip = tip(Which::Floppy, &cfg, &d, &c);
+        let tip = tip(Which::Floppy, &cfg, &d, &c, &PrinterView::default());
         assert!(
             tip.contains("trsdos.dsk") && tip.contains("track 17"),
             "{tip}"
@@ -726,7 +739,7 @@ mod tests {
         d.drives[0] = Some(slot("work.dsk", true));
         let c = CassetteView::default();
         assert_eq!(lvl(Which::Floppy, &cfg, &d, &c), Level::Attention);
-        assert!(tip(Which::Floppy, &cfg, &d, &c).contains("not saved"));
+        assert!(tip(Which::Floppy, &cfg, &d, &c, &PrinterView::default()).contains("not saved"));
     }
 
     /// An armed recording is memory that a restart throws away, so it outranks a tape
@@ -740,7 +753,9 @@ mod tests {
             ..CassetteView::default()
         };
         assert_eq!(lvl(Which::Cassette, &cfg, &d, &c), Level::Attention);
-        assert!(tip(Which::Cassette, &cfg, &d, &c).contains("not yet saved"));
+        assert!(
+            tip(Which::Cassette, &cfg, &d, &c, &PrinterView::default()).contains("not yet saved")
+        );
     }
 
     /// Dropped transitions mean the capture is short and will be refused, which is worth
@@ -754,26 +769,26 @@ mod tests {
             ..CassetteView::default()
         };
         assert_eq!(lvl(Which::Cassette, &cfg, &d, &c), Level::Attention);
-        let tip = tip(Which::Cassette, &cfg, &d, &c);
+        let tip = tip(Which::Cassette, &cfg, &d, &c, &PrinterView::default());
         assert!(
             tip.contains("143") && tip.contains("cannot be saved"),
             "{tip}"
         );
     }
 
-    /// The three printer states are distinguishable, and none of them claims a *count*.
+    /// The three printer states are distinguishable, and only a capturing printer counts.
     ///
     /// `Capturing` is a wiring question — the card is set to collect bytes — not a report
     /// that any have arrived, and that is what the level says. The flash says the port was
-    /// touched, which is a different claim and an honest one. What still does not exist is
-    /// a count: printed bytes leave as events into a ring this window never drains, so the
-    /// tooltip has to rule one out rather than let a lit lamp imply it.
+    /// touched, which is a different claim and an honest one. The count comes from what the
+    /// host keeps of the printout, so it is there only while capturing, the one state that
+    /// keeps anything; a fitted port with nothing listening must not seem to have printed.
     ///
-    /// This test asserted the tooltip said "not whether anything has been printed", which
-    /// the flash made false. It keeps its three level assertions and its point, and gains
-    /// the two flash cases that matter.
+    /// This test once required the tooltip to rule a count out, because printed bytes went
+    /// into a queue this window never drained. The host keeps them now and the Storage tab
+    /// shows them, so the count is true and the tooltip gives it.
     #[test]
-    fn the_printer_lamp_says_what_is_fitted_and_never_claims_a_count() {
+    fn the_printer_lamp_says_what_is_fitted_and_counts_what_is_kept() {
         let (d, c) = (DiskView::default(), CassetteView::default());
         let off = bare();
         let fitted = MachineConfig {
@@ -790,12 +805,25 @@ mod tests {
         assert_eq!(lvl(Which::Printer, &off, &d, &c), Level::Absent);
         assert_eq!(lvl(Which::Printer, &fitted, &d, &c), Level::Idle);
         assert_eq!(lvl(Which::Printer, &capturing, &d, &c), Level::Live);
-        for cfg in [&off, &fitted, &capturing] {
+        let printed = PrinterView {
+            held: 12,
+            dropped: 0,
+        };
+        assert!(
+            tip(Which::Printer, &capturing, &d, &c, &printed).contains("12 bytes printed"),
+            "a capturing printer counts what it kept"
+        );
+        for cfg in [&off, &fitted] {
             assert!(
-                tip(Which::Printer, cfg, &d, &c).contains("no count of what was printed"),
-                "the printer tooltip must not imply a byte count"
+                !tip(Which::Printer, cfg, &d, &c, &printed).contains("printed,"),
+                "a printer that keeps nothing claimed a count"
             );
         }
+        assert_eq!(
+            Which::Printer.tab(),
+            Tab::Storage,
+            "the lamp opens the printout"
+        );
 
         // A strobe flashes a fitted port and not an absent one, whatever the stamp says.
         let busy = Live {
@@ -831,7 +859,13 @@ mod tests {
             fitted: true,
             ..DiskView::default()
         };
-        let tip = tip(Which::Floppy, &cfg, &d, &CassetteView::default());
+        let tip = tip(
+            Which::Floppy,
+            &cfg,
+            &d,
+            &CassetteView::default(),
+            &PrinterView::default(),
+        );
         assert!(tip.contains("2 drives"), "{tip}");
         assert!(
             !tip.contains("drive 2"),
@@ -856,7 +890,13 @@ mod tests {
             fitted: true,
             ..DiskView::default()
         };
-        let tip = tip(Which::Floppy, &cfg, &d, &CassetteView::default());
+        let tip = tip(
+            Which::Floppy,
+            &cfg,
+            &d,
+            &CassetteView::default(),
+            &PrinterView::default(),
+        );
         assert!(tip.contains("0 drives"), "{tip}");
     }
 
@@ -874,7 +914,7 @@ mod tests {
         };
         for cfg in [bare(), disked(), lowercase] {
             for which in Which::ALL {
-                let tip = tip(which, &cfg, &d, &c);
+                let tip = tip(which, &cfg, &d, &c, &PrinterView::default());
                 assert!(!tip.trim().is_empty(), "{which:?} said nothing");
                 assert!(
                     tip.contains("click to open"),
@@ -907,7 +947,7 @@ mod tests {
         let c = CassetteView::default();
 
         let stopped = lvl(Which::Floppy, &cfg, &d, &c);
-        let words_stopped = tip(Which::Floppy, &cfg, &d, &c);
+        let words_stopped = tip(Which::Floppy, &cfg, &d, &c, &PrinterView::default());
         d.motor = true;
         assert_eq!(
             lvl(Which::Floppy, &cfg, &d, &c),
@@ -915,7 +955,7 @@ mod tests {
             "the motor moved the lamp"
         );
         assert_ne!(
-            tip(Which::Floppy, &cfg, &d, &c),
+            tip(Which::Floppy, &cfg, &d, &c, &PrinterView::default()),
             words_stopped,
             "the motor should still show in the tooltip"
         );

@@ -244,11 +244,9 @@ pub fn screen_text(
             text.push_str(&format!("{row}:"));
         }
         let mut line = String::with_capacity(rect.w as usize);
-        for col in rect.col..rect.col + rect.w {
-            line.push(trs80_core::video::code_to_char(
-                video.display_code(col as usize, row as usize),
-                enc,
-            ));
+        let cols = rect.col as usize..(rect.col + rect.w) as usize;
+        for code in video.text_codes(row as usize, cols) {
+            line.push(trs80_core::video::code_to_char(code, enc));
         }
         if trim {
             line.truncate(line.trim_end().len());
@@ -463,6 +461,17 @@ mod tests {
             v.write(i, c, 0);
         }
         v
+    }
+
+    /// On a 32-column screen the model reads each character once, as it reads on the
+    /// glass, not doubled across the two columns it fills.
+    #[test]
+    fn a_wide_screen_is_read_once_per_character() {
+        let mut v = screen_with("HXEXLXLXOX");
+        v.wide = true;
+        let row = CellRect::new(0, 0, 64, 1).unwrap();
+        let read = screen_text(&v, row, TextEncoding::Ascii, true, None);
+        assert_eq!(read.text, "HELLO\n");
     }
 
     #[test]

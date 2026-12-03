@@ -446,6 +446,24 @@ impl Video {
         )
     }
 
+    /// The display codes along `cols` of one row, as text reads them: each character on
+    /// screen once.
+    ///
+    /// In 32-column mode a character fills two columns, and reading both spelled every
+    /// word twice. So the right-hand column of each is skipped, unless the range starts
+    /// there, when that half is all of the character the range covers. Pixels still go
+    /// through [`display_code`](Self::display_code), which answers for every column.
+    pub fn text_codes(
+        &self,
+        row: usize,
+        cols: core::ops::Range<usize>,
+    ) -> impl Iterator<Item = u8> + '_ {
+        let wide = self.wide && self.cfg.allow_wide;
+        let first = cols.start;
+        cols.filter(move |&c| !(wide && c % 2 == 1 && c > first))
+            .map(move |c| self.display_code(c, row))
+    }
+
     /// Rasterise a rectangle of cells at full 6 x 12 dot resolution.
     ///
     /// Takes the whole generator set rather than one ROM, since which of the two is

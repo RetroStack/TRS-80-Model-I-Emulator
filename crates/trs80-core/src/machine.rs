@@ -681,15 +681,15 @@ impl Machine {
     ///
     /// With `trim`, trailing blanks are stripped from each line — worth doing for
     /// anything that pays by the token, since a mostly empty screen is mostly padding.
+    /// In 32-column mode each character is read once, though it covers two columns
+    /// ([`Video::text_codes`](crate::video::Video::text_codes)).
     pub fn text(&self, rect: CellRect, enc: TextEncoding, trim: bool) -> String {
         let mut out = String::with_capacity(rect.w as usize * rect.h as usize + rect.h as usize);
         for row in rect.row..rect.row + rect.h {
             let mut line = String::with_capacity(rect.w as usize);
-            for col in rect.col..rect.col + rect.w {
-                line.push(code_to_char(
-                    self.hw.video.display_code(col as usize, row as usize),
-                    enc,
-                ));
+            let cols = rect.col as usize..(rect.col + rect.w) as usize;
+            for code in self.hw.video.text_codes(row as usize, cols) {
+                line.push(code_to_char(code, enc));
             }
             if trim {
                 line.truncate(line.trim_end().len());
@@ -737,6 +737,16 @@ impl Machine {
         if fingerprint(&snap.hw.cfg, &self.roms) != self.fingerprint {
             return Err(SnapshotError::ConfigMismatch);
         }
+        // Nor does the fingerprint cover the doubler, the drives, the printer or the video
+        // options, and a restore replaces the configuration with the snapshot's: a Percom
+        // machine's state file turned a machine without a doubler into one with. So the
+        // whole configuration has to match, except how RAM was filled at power-on, which
+        // the snapshot's own RAM overrides.
+        let mut theirs = snap.hw.cfg.clone();
+        theirs.ram_fill = self.hw.cfg.ram_fill;
+        if theirs != self.hw.cfg {
+            return Err(SnapshotError::ConfigMismatch);
+        }
         snap.hw.check().map_err(SnapshotError::Invalid)?;
         if snap.cpu.cycles > CYCLE_CEILING {
             return Err(SnapshotError::Invalid("its clock is past any machine's"));
@@ -747,8 +757,10 @@ impl Machine {
         // already been reported. Taken from the hardware wholesale, a restore dropped every
         // watch set since the checkpoint and brought back ones taken away.
         let watch = core::mem::take(&mut self.hw.watch);
+        let fill = self.hw.cfg.ram_fill;
         self.hw = snap.hw.clone();
         self.hw.watch = watch;
+        self.hw.cfg.ram_fill = fill;
         self.hw.watch_hit = None;
         // ROM is excluded from snapshots — it is identical for every machine with
         // this fingerprint, and 12K per checkpoint would make the agent's
@@ -1105,6 +1117,92 @@ mod tests {
             0,
             "status {status:02X}"
         );
+    }
+
+    /// A 32-column screen reads as the characters on it, once each.
+    ///
+    /// In 32-column mode each character fills two columns, and the text readout walked all
+    /// 64, so `HELLO` read as `HHEELLLLOO`: a run waiting for `HELLO` after `CHR$(23)`
+    /// never stopped, and an agent reading the screen saw every word doubled.
+    #[test]
+    fn a_wide_screen_reads_each_character_once() {
+        let mut m = Machine::new(crate::MachineConfig::default(), crate::Roms::embedded())
+            .expect("a valid machine");
+        m.reset();
+        for col in 0..COLS as u16 {
+            m.poke(VRAM_BASE + col, b' ');
+        }
+        // The ROM's driver writes the even cells in this mode; the odd ones keep what they had.
+        for (i, &c) in b"HELLO".iter().enumerate() {
+            m.poke(VRAM_BASE + 2 * i as u16, c);
+            m.poke(VRAM_BASE + 2 * i as u16 + 1, b'X');
+        }
+        let row = CellRect {
+            col: 0,
+            row: 0,
+            w: 64,
+            h: 1,
+        };
+        assert_eq!(m.text(row, TextEncoding::Ascii, true), "HXEXLXLXOX\n");
+
+        m.hw.video.wide = true;
+        assert_eq!(m.text(row, TextEncoding::Ascii, true), "HELLO\n");
+        let stops = StopSet::new().with(Stop::ScreenContains {
+            rect: CellRect::FULL,
+            needle: "HELLO".into(),
+        });
+        let out = m.run_until(&stops, m.cpu.cycles + 1_000);
+        assert!(
+            matches!(out.reason, StopReason::Condition(_)),
+            "{:?}",
+            out.reason
+        );
+
+        // A rectangle that starts on the right half of a character still shows it.
+        let from_odd = CellRect {
+            col: 1,
+            row: 0,
+            w: 5,
+            h: 1,
+        };
+        assert_eq!(m.text(from_odd, TextEncoding::Ascii, true), "HEL\n");
+    }
+
+    /// A snapshot restores only onto the machine it was taken on, doubler, drives and
+    /// printer included.
+    ///
+    /// The fingerprint covers the RAM, the cards and the ROMs, not the doubler, the drive
+    /// specs, the printer or the video options, and a restore replaced the configuration
+    /// wholesale: a Percom machine's state file silently turned a machine without a doubler
+    /// into one with.
+    #[test]
+    fn a_snapshot_from_a_machine_with_another_doubler_is_refused() {
+        let roms = crate::Roms::embedded;
+        let mut percom = crate::MachineConfig::ei_48k_disk();
+        if let Some(ei) = percom.ei.as_mut() {
+            ei.disk.doubler = crate::Doubler::Percom;
+        }
+        let mut from = Machine::new(percom.clone(), roms()).expect("a valid machine");
+        from.reset();
+        let snap = from.snapshot();
+
+        let mut plain = Machine::new(crate::MachineConfig::ei_48k_disk(), roms()).expect("valid");
+        plain.reset();
+        assert_eq!(plain.restore(&snap), Err(SnapshotError::ConfigMismatch));
+        assert_eq!(
+            plain.config().ei.unwrap().disk.doubler,
+            crate::Doubler::None
+        );
+
+        // The same machine restores, and so does one that differs only in how its RAM was
+        // filled at power-on, which the snapshot's own RAM overrides anyway.
+        let mut same = Machine::new(percom.clone(), roms()).expect("valid");
+        assert_eq!(same.restore(&snap), Ok(()));
+        let mut refilled = percom.clone();
+        refilled.ram_fill = crate::RamFill::Pattern(0x5A);
+        assert_ne!(refilled.ram_fill, percom.ram_fill);
+        let mut other = Machine::new(refilled, roms()).expect("valid");
+        assert_eq!(other.restore(&snap), Ok(()));
     }
 
     /// Restoring a snapshot keeps the watchpoints set now, as it keeps the breakpoints.

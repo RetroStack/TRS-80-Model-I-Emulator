@@ -963,8 +963,12 @@ pub fn load(session: &Session, built: &Built, start: Start) -> Loaded {
         // state to press this in — having just fixed what the breakpoint showed — and moving the
         // program counter without resuming left "running at 7D00" on screen over a machine that
         // was not running at all.
+        //
+        // Woken too: a halted processor fetches nothing, so after a program that ended in HALT,
+        // moving the program counter alone left it halted for good.
         (Start::Run, Some(at), true) => {
             session.with(move |ctx| {
+                ctx.machine.cpu.halted = false;
                 ctx.machine.cpu.pc = at;
                 ctx.resume();
             });
@@ -974,6 +978,7 @@ pub fn load(session: &Session, built: &Built, start: Start) -> Loaded {
         // program counter, so no instruction can run between the two.
         (Start::AtEntry, Some(at), true) => {
             session.with(move |ctx| {
+                ctx.machine.cpu.halted = false;
                 ctx.machine.cpu.pc = at;
                 ctx.pause();
             });
@@ -1382,6 +1387,45 @@ mod tests {
 
         // The labels came out too, so a disassembly around it reads properly.
         assert!(labels(&b).contains(&(0x7D00u16, "GO".to_string())));
+    }
+
+    /// Run and Run-to-entry wake a halted processor.
+    ///
+    /// A halted Z80 fetches nothing, and both only moved the program counter: after a program
+    /// ended in HALT, Compile and Run said "running at 7D00" over a machine executing
+    /// nothing, and a step from the entry went nowhere. `trs80_run`'s `start` already wakes it.
+    #[test]
+    fn running_from_the_entry_wakes_a_halted_cpu() {
+        let s = session(RamSize::K16);
+        let halt = |s: &Session| {
+            s.with(|c| {
+                c.machine.cpu.halted = true;
+                c.pause();
+            })
+        };
+        let b = built(
+            "\tORG\t7D00h\nGO:\tDI\nHERE:\tJR\tHERE\n\tEND\tGO\n",
+            0x7D00,
+            K16,
+        );
+
+        halt(&s);
+        load(&s, &b, Start::Run);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while s.with(|c| c.machine.cpu.pc) != 0x7D01 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "it never reached the loop: the processor stayed halted"
+            );
+            std::thread::yield_now();
+        }
+
+        halt(&s);
+        load(&s, &b, Start::AtEntry);
+        assert!(
+            !s.with(|c| c.machine.cpu.halted),
+            "held at the entry, but still halted, so a step goes nowhere"
+        );
     }
 
     /// An incomplete load is not started. Turning a clear error into a hung machine is not an

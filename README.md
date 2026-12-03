@@ -287,7 +287,9 @@ setup rather than a source checkout, use
 request to the browser view, every download or web API call and every serial connection is
 then named on stderr, with its status and how long it took. Never on stdout, so `trs80 mcp`
 and `trs80 tool` work exactly as before, and never with a header, a body, a key or a query
-string, so the log can be pasted into a bug report.
+string, so the log can be pasted into a bug report. Put `trs80 --version` beside it: that
+names the commit the binary was built from (a release build says; a source build says
+`unknown`), the features it has and the platform.
 
 ## For an agent
 

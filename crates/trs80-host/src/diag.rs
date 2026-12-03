@@ -58,6 +58,32 @@ fn say_if<D: Display>(on: bool, msg: impl FnOnce() -> D) {
     }
 }
 
+/// The commit this was built from, when the build said: CI and the release workflow set
+/// `TRS80_BUILD_COMMIT` from `GITHUB_SHA`. Twelve characters, which is enough to find it and
+/// short enough to quote. `None` for a build that did not say, a source build most often.
+pub fn build_commit() -> Option<&'static str> {
+    commit_of(option_env!("TRS80_BUILD_COMMIT"))
+}
+
+fn commit_of(said: Option<&str>) -> Option<&str> {
+    let c = said?.trim();
+    (!c.is_empty()).then(|| &c[..c.len().min(12)])
+}
+
+/// The version to tell a client, `0.1.0+0123456789ab`: the commit as semver build metadata,
+/// so a version string that still parses as one says which build it is. Every build since
+/// v0.1.0 answered plain "0.1.0", the release and any later source build alike.
+pub fn version() -> String {
+    version_with(option_env!("TRS80_BUILD_COMMIT"))
+}
+
+fn version_with(said: Option<&str>) -> String {
+    match commit_of(said) {
+        Some(c) => format!("{}+{c}", env!("CARGO_PKG_VERSION")),
+        None => env!("CARGO_PKG_VERSION").to_string(),
+    }
+}
+
 /// A URL as a log line may show it: the scheme, host and path, without a user and password
 /// before the host or the query and fragment after the path, where a token or a key could be.
 pub fn place(url: &str) -> String {
@@ -107,6 +133,18 @@ pub fn clean(text: &str) -> String {
 mod tests {
     use super::*;
     use std::ffi::OsStr;
+
+    /// The version a client is told carries the commit as semver build metadata, so it is
+    /// still a version a client can parse, and plain where the build did not say.
+    #[test]
+    fn the_version_carries_the_commit_when_the_build_named_one() {
+        assert_eq!(
+            super::version_with(Some(" 0123456789abcdef0123 \n")),
+            format!("{}+0123456789ab", env!("CARGO_PKG_VERSION"))
+        );
+        assert_eq!(super::version_with(None), env!("CARGO_PKG_VERSION"));
+        assert_eq!(super::version_with(Some("")), env!("CARGO_PKG_VERSION"));
+    }
 
     /// With the switch off, a debug line is not even built. That is what makes it free to leave
     /// one in a path that runs often.

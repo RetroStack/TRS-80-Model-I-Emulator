@@ -10,6 +10,9 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # What `trs80 --version` and the MCP serverInfo name as the build's commit. Without it every
+  # build since v0.1.0 answered "0.1.0" and nothing more.
+  TRS80_BUILD_COMMIT: ${{ github.sha }}
 
 jobs:
   build:
@@ -82,6 +85,10 @@ jobs:
         run: |
           BIN="target/$TARGET/release/trs80$EXE"
           "$BIN" --version
+          if ! "$BIN" --version | grep -q "commit ${TRS80_BUILD_COMMIT:0:12}"; then
+            echo "the binary does not say which commit it was built from"
+            exit 1
+          fi
           if ! "$BIN" run --type 'PRINT 2+2\n' | grep -q ' 4'; then
             echo "the machine did not answer 2+2"
             exit 1

@@ -283,7 +283,9 @@ pub fn handle(agent: &mut Agent, method: &str, params: Value) -> Result<Value, (
         "initialize" => Ok(json!({
             "protocolVersion": negotiate(params.get("protocolVersion").and_then(Value::as_str)),
             "capabilities": {"tools": {}, "resources": {}},
-            "serverInfo": {"name": "trs80", "version": env!("CARGO_PKG_VERSION")},
+            // With the commit as build metadata when the build named one, so a client's
+            // log says which build answered.
+            "serverInfo": {"name": "trs80", "version": diag::version()},
             // Surfaced to the model at session start by clients that honour it (Claude
             // Code does). A resource is read only when something asks for it, so without
             // this the guide's rules of engagement reached nobody by default; this names

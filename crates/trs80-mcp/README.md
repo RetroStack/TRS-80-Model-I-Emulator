@@ -24,9 +24,12 @@ trs80 mcp --gui                  # an agent and a person on the same machine
 ```
 
 ```text
-{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"resources":{},"tools":{}},"instructions":"You are driving a TRS-80 Model I: …","protocolVersion":"2025-06-18","serverInfo":{"name":"trs80","version":"0.1.0"}}}
+{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"resources":{},"tools":{}},"instructions":"You are driving a TRS-80 Model I: …","protocolVersion":"2025-06-18","serverInfo":{"name":"trs80","version":"0.1.0+0123456789ab"}}}
 {"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"ok t=141ms v=1034 cur=10,0 idle matched","type":"text"},{"text":"MEM SIZE? _","type":"text"}]}}
 ```
+
+The `+0123456789ab` in the version is the commit the binary was built from, as semver build
+metadata, when the build named one (`TRS80_BUILD_COMMIT`, set by CI and the release builds).
 
 ## What is in it
 

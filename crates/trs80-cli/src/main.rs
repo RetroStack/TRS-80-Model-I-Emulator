@@ -25,10 +25,38 @@ mod media;
 mod tape;
 mod zip;
 
+/// What `--version` says: the version, then the commit, the features and the target, so a
+/// report can say which build it came from. `-V` keeps the one short line.
+fn long_version() -> &'static str {
+    static LONG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    LONG.get_or_init(|| {
+        let features: Vec<&str> = [
+            ("gui", cfg!(feature = "gui")),
+            ("audio", cfg!(feature = "audio")),
+        ]
+        .into_iter()
+        .filter_map(|(name, on)| on.then_some(name))
+        .collect();
+        format!(
+            "{}\ncommit {}\nfeatures {}\ntarget {}-{}",
+            env!("CARGO_PKG_VERSION"),
+            trs80_host::diag::build_commit().unwrap_or("unknown"),
+            if features.is_empty() {
+                "none".to_string()
+            } else {
+                features.join(", ")
+            },
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+        )
+    })
+}
+
 #[derive(Parser)]
 #[command(
     name = "trs80",
     version,
+    long_version = long_version(),
     about = "A TRS-80 Model I emulator",
     long_about = "A TRS-80 Model I emulator.\n\n\
                   With no subcommand it opens the desktop window, which is what a person \
@@ -2129,6 +2157,32 @@ mod tests {
             kind(&["trs80", "--media-dir", "/x"]),
             ErrorKind::UnknownArgument
         );
+    }
+
+    /// `--version` says which build this is. Every build since v0.1.0 answered "trs80 0.1.0",
+    /// so a report could not tell the release from a source build of any later commit, nor a
+    /// full build from a headless one.
+    #[test]
+    fn the_long_version_names_the_build() {
+        let long = long_version();
+        assert!(long.starts_with(env!("CARGO_PKG_VERSION")), "{long}");
+        assert!(long.contains("\ncommit "), "{long}");
+        assert!(long.contains(std::env::consts::OS), "{long}");
+        assert!(long.contains(std::env::consts::ARCH), "{long}");
+        let features = long
+            .lines()
+            .find_map(|l| l.strip_prefix("features "))
+            .expect("a features line");
+        assert_eq!(features.contains("gui"), cfg!(feature = "gui"), "{long}");
+        assert_eq!(
+            features.contains("audio"),
+            cfg!(feature = "audio"),
+            "{long}"
+        );
+        // The short form is unchanged.
+        use clap::CommandFactory;
+        let short = Cli::command().render_version();
+        assert_eq!(short.trim(), format!("trs80 {}", env!("CARGO_PKG_VERSION")));
     }
 
     /// The window a bare `trs80` opens is the one `trs80 gui` opens.

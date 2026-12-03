@@ -8,6 +8,8 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # Named by `trs80 --version` and the MCP serverInfo, as in the release builds.
+  TRS80_BUILD_COMMIT: ${{ github.sha }}
   # A CI runner has far fewer cores than a workstation. The contention harness is
   # meant to oversubscribe, not to take the whole job's time budget.
   WORKERS: "8"

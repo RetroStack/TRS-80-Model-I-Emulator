@@ -247,6 +247,39 @@ fn events_lost_before_they_were_read_are_counted() {
     a.session.shutdown();
 }
 
+/// The guide names every word the header can carry. It called the header "usually all the
+/// state you need" and listed none of them, and it still described `idle` as it was before the
+/// header began reporting the machine rather than the run.
+#[test]
+fn the_guide_names_every_word_the_header_can_carry() {
+    for word in [
+        "breakpoint",
+        "watch",
+        "halted",
+        "paused",
+        "idle",
+        "running",
+        super::request::TIMEOUT_NOTE,
+        "matched",
+        "started=",
+        "breakpoint=",
+        "watch=",
+        "returned",
+        "no-return",
+        "wrote=",
+        "region=",
+    ] {
+        assert!(
+            crate::GUIDE.contains(&format!("`{word}")),
+            "the guide does not name `{word}`"
+        );
+    }
+    assert!(
+        !crate::GUIDE.contains("means no run is in flight"),
+        "the guide still describes idle as it was"
+    );
+}
+
 /// Boot to the BASIC prompt the way an agent would: two calls.
 fn booted() -> Agent {
     let mut a = agent();

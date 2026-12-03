@@ -15,7 +15,36 @@ waiting costs nothing.
   only the rows that changed, or `=` if nothing did.
 - **Read the header.** Every response starts with
   `ok t=<emulated ms> v=<screen version> cur=<col>,<row> <state>`, which is
-  usually all the state you need.
+  usually all the state you need. The words are below.
+
+## Read the header
+
+The state word says what the *machine* is doing as the reply is written, whatever the call
+was:
+
+| state | meaning |
+|---|---|
+| `running` | executing, and not waiting for a key: a program at work, or one that never scans the keyboard |
+| `idle` | sitting in a keyboard loop, waiting for a key: at `READY`, or a program asking for input |
+| `paused` | stopped by a request: Pause, or a phone app gone to the background |
+| `halted` | the processor executed `HALT` and waits for an interrupt that will not come |
+| `breakpoint` | held on a breakpoint; the next run or `step` goes on from it |
+| `watch` | held where a watched address was read or written |
+
+After the state, a note says how the call ended, when there is something to say:
+
+| note | meaning |
+|---|---|
+| `matched` | the run's condition was met: its `until_text` appeared, or its `until` happened |
+| `timeout` | the run reached its time limit without meeting its condition; raise `timeout_ms` or look at the screen |
+| `started=7D00` | `start` left a program running from there; reaching the time limit is the point, not a timeout |
+| `breakpoint=7D03`, `watch=3C00` | the run stopped there, on a breakpoint or a watched address |
+| `halted` | the run ended because the processor halted |
+| `paused before the run ended` | something else paused the machine part way |
+| `returned` | a `call` came back to its caller |
+| `no-return` | a `call` ran out of time without returning; the machine is put back as it was |
+| `wrote=12` | `trs80_mem` wrote that many bytes |
+| `region=0,0,64,16` | `trs80_screen` read that region, as `col,row,w,h` |
 
 ## Booting
 
@@ -63,7 +92,8 @@ running** — for a game loop or anything that never returns. The header then re
 `started=7D00`; reaching the time limit is not a timeout, since a program still running is
 the point. A few things to know:
 
-- The header's `idle` afterwards means no run is in flight, not that the program stopped.
+- The header reads `running` while the program runs without scanning the keyboard, and
+  `idle` once it sits in a keyboard loop waiting for a key. Neither means it stopped.
 - `until:"idle"` never matches code that does not scan the keyboard. Watch a started
   program with `until_text`, `ms`, or `until:"change"`; type to it with `settle:"none"`.
 - A breakpoint reached while the program free-runs stops the machine on that instruction,

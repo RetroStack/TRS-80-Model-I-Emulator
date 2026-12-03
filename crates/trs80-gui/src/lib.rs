@@ -731,6 +731,9 @@ impl App {
     pub(crate) fn cassette_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("Cassette");
         let cas = self.session.view().cassette.clone();
+        // Deck 1 is selected through the Expansion Interface. Without one the machine cannot
+        // read it, as dropping a file and the media library already knew.
+        let has_ei = self.session.view().config.ei.is_some();
 
         // Two decks *and* a "Save to" read as three ways to do one thing. They are two
         // directions: the decks are what the machine plays, the recording is what it
@@ -747,7 +750,13 @@ impl App {
                         ui.label(format!("{deck}. (empty)"));
                     }
                 }
-                if cas.decks[deck].is_none() {
+                if cas.decks[deck].is_none() && deck == 1 && !has_ei {
+                    ui.label("needs an Expansion Interface (fit one on the Machine tab)");
+                    ui.add_enabled(false, egui::Button::new("Insert").small())
+                        .on_disabled_hover_text(
+                        "deck 1 is on the Expansion Interface, which this machine does not have",
+                    );
+                } else if cas.decks[deck].is_none() {
                     // There has never been a way to put a tape in from the window:
                     // Eject and Rewind sat here for something only `--tape` could load.
                     ui.add(
@@ -2765,6 +2774,43 @@ mod tests {
             dim.0 < bright.0 && dim.1 < bright.1 && dim.2 < bright.2,
             "the dim half should be darker: {dim:?} against {bright:?}"
         );
+    }
+
+    /// Deck 1 is offered only on a machine with an Expansion Interface, the only thing that
+    /// can select it.
+    ///
+    /// The panel offered a path, Browse and Insert for both decks whatever the machine, and
+    /// reported "tape in deck 1" for a tape the machine could never read. Dropping a file and
+    /// the media library already kept to deck 0 without one.
+    #[test]
+    fn deck_one_needs_an_expansion_interface() {
+        let browses = |config: trs80_core::MachineConfig| {
+            let mut app = testkit::app(config, Speed::Paused);
+            let (browse, said) = {
+                let mut harness = egui_kittest::Harness::builder()
+                    .with_size(egui::vec2(700.0, 500.0))
+                    .build_ui(|ui| app.cassette_panel(ui));
+                harness.run();
+                let browse = testkit::labels(&harness, testkit::button)
+                    .iter()
+                    .filter(|l| l.starts_with("Browse"))
+                    .count();
+                (browse, testkit::text(&harness, testkit::any))
+            };
+            app.session.shutdown();
+            (browse, said)
+        };
+
+        let (browse, said) = browses(trs80_core::MachineConfig::base_16k());
+        assert_eq!(
+            browse, 1,
+            "deck 1 offered on a machine that cannot select it"
+        );
+        assert!(said.contains("needs an Expansion Interface"), "{said}");
+
+        let (browse, said) = browses(trs80_core::MachineConfig::ei_48k());
+        assert_eq!(browse, 2, "both decks, with an interface");
+        assert!(!said.contains("needs an Expansion Interface"), "{said}");
     }
 
     /// A key held when the window loses focus is let go.

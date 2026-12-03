@@ -156,6 +156,30 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
+  # The tape and disk codecs run inside the Android app on its 32-bit ABIs too
+  # (armeabi-v7a and x86), where `usize` is 32 bits. Offset arithmetic that cannot wrap on
+  # a 64-bit runner can wrap there: a WAV chunk size near 4 GiB brought the chunk walk back
+  # to the same chunk for ever, and no test here could have seen it. Both crates are
+  # no_std and pure, so a 32-bit Linux target runs their tests as the phone would.
+  thirty-two-bit:
+    name: "Codecs on 32-bit (i686)"
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
+        with:
+          toolchain: stable
+          targets: i686-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          key: i686
+      # The 32-bit C runtime the test binaries link against.
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-multilib
+      - run: cargo test --locked --target i686-unknown-linux-gnu -p trs80-tape -p trs80-disk
+
   lint:
     runs-on: ubuntu-22.04
     steps:

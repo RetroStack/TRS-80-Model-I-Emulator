@@ -121,8 +121,16 @@ pub fn parse(bytes: &[u8]) -> Result<Audio, WavError> {
             b"data" => data = Some(&bytes[body_start..body_end]),
             _ => {}
         }
-        // Chunks are word-aligned, so an odd size carries a pad byte.
-        i = body_start + size + (size & 1);
+        // Chunks are word-aligned, so an odd size carries a pad byte. Checked, because on
+        // a 32-bit build a size near 4 GiB wrapped the sum back to this chunk and the walk
+        // never ended; a chunk that runs past the end of the file ends it.
+        match body_start
+            .checked_add(size)
+            .and_then(|n| n.checked_add(size & 1))
+        {
+            Some(next) if next < bytes.len() => i = next,
+            _ => break,
+        }
     }
 
     let (format, channels, rate, bits) = fmt.ok_or(WavError::NoFormatChunk)?;
@@ -317,6 +325,24 @@ mod tests {
     use alloc::vec;
 
     const PAYLOAD: [u8; 8] = [0x00, 0xA5, 0xD3, 0xD3, 0xD3, b'A', 0x5A, 0xFF];
+
+    /// A chunk whose size runs to the end of the address space ends the walk, rather than
+    /// bringing it back round.
+    ///
+    /// The next chunk's offset was `start + size + pad` in `usize`, which on a 32-bit build
+    /// (the Android app ships armeabi-v7a and x86) wraps: a size of FFFFFFF8 brought the
+    /// walk back to the same chunk, and a 20-byte file hung the machine thread for good.
+    /// A 64-bit build cannot wrap, so CI runs this crate's tests on i686 as well.
+    #[test]
+    fn a_chunk_as_long_as_the_address_space_ends_the_walk() {
+        let mut wav = b"RIFF\x00\x00\x00\x00WAVEJUNK".to_vec();
+        wav.extend_from_slice(&0xFFFF_FFF8u32.to_le_bytes());
+        assert_eq!(parse(&wav), Err(WavError::NoFormatChunk));
+        // Odd, so the pad byte is what would wrap.
+        let mut wav = b"RIFF\x00\x00\x00\x00WAVEJUNK".to_vec();
+        wav.extend_from_slice(&0xFFFF_FFF7u32.to_le_bytes());
+        assert_eq!(parse(&wav), Err(WavError::NoFormatChunk));
+    }
 
     fn leader_and_payload() -> Vec<u8> {
         let mut v = vec![0u8; 64];

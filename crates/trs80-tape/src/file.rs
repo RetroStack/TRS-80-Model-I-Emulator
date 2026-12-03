@@ -191,16 +191,25 @@ pub fn system_tape(name: &[u8], segments: &[(u16, Vec<u8>)], entry: u16) -> Vec<
 ///
 /// `None` therefore means only that there was nothing to read at all.
 pub fn parse_tape(bytes: &[u8]) -> Option<TapeFile> {
-    let body = match bytes.iter().position(|&b| b == SYNC_BYTE) {
-        Some(i) => &bytes[i + 1..],
-        None => bytes,
-    };
+    // The sync byte wherever it falls, as the ROM's search finds it one bit at a time: a
+    // file whose leader is not a whole number of bytes loads on the machine, so it has to
+    // parse here too. Bytes with no sync can still be a bare body, starting at a marker.
+    let bits = crate::pulse::Bits::from_bytes(bytes);
+    let synced = bits.find_sync(0).map(|after| bits.to_bytes_from(after));
+    let body: &[u8] = synced.as_deref().unwrap_or(bytes);
 
     // The ROM requires all three D3 bytes and restarts its count on any mismatch.
     if body.len() >= 4 && body[..3] == [BASIC_MARKER; 3] {
+        // CLOAD stops at the first three zero bytes, the last line's terminator and the
+        // null link after it, so nothing past them is part of the program.
+        let program = &body[4..];
+        let end = program
+            .windows(3)
+            .position(|w| w == [0, 0, 0])
+            .map_or(program.len(), |at| at + 3);
         return Some(TapeFile::Basic {
             name: body[3],
-            payload: body[4..].to_vec(),
+            payload: program[..end].to_vec(),
         });
     }
 
@@ -251,7 +260,11 @@ pub fn parse_tape(bytes: &[u8]) -> Option<TapeFile> {
         });
     }
 
-    (!body.is_empty()).then(|| TapeFile::Unknown(body.to_vec()))
+    // A sync byte and then nothing this recognises is a tape of unknown contents; no
+    // sync and no marker is not a tape at all.
+    synced
+        .filter(|body| !body.is_empty())
+        .map(TapeFile::Unknown)
 }
 
 /// The checksum a SYSTEM record should carry: an 8-bit additive sum over the two
@@ -371,6 +384,63 @@ mod tests {
                 joined.extend_from_slice(&records[2].data);
                 assert_eq!(joined, b);
             }
+            other => panic!("parsed as {other:?}"),
+        }
+    }
+
+    /// A tape whose sync byte is not on a byte boundary is found, as the ROM finds it.
+    ///
+    /// The ROM's sync search shifts one bit at a time, so such files load on the machine
+    /// and in the emulator, but `parse_tape` looked for A5 only on byte boundaries and
+    /// called them unknown.
+    #[test]
+    fn a_tape_whose_sync_is_off_a_byte_boundary_is_found() {
+        let payload = vec![0x1E, 0x42, 0x0A, 0x00, 0x93, 0x00, 0x00, 0x00];
+        let tape = basic_tape(b'Z', &payload);
+        // Three bits of extra leader in front shift everything after it.
+        let mut bits = crate::pulse::Bits::new();
+        for _ in 0..3 {
+            bits.push(false);
+        }
+        bits.bits.extend(crate::pulse::Bits::from_bytes(&tape).bits);
+        // And five after, so the last byte is whole.
+        for _ in 0..5 {
+            bits.push(false);
+        }
+        let shifted = bits.to_bytes();
+        match parse_tape(&shifted) {
+            Some(TapeFile::Basic { name, payload: p }) => {
+                assert_eq!(name, b'Z');
+                assert_eq!(p, payload);
+            }
+            other => panic!("parsed as {other:?}"),
+        }
+    }
+
+    /// Bytes with no sync byte and no marker in them are not a tape, and say so: they were
+    /// "unknown contents" after a leader and sync that were never there.
+    #[test]
+    fn bytes_with_no_sync_are_not_a_tape() {
+        assert_eq!(parse_tape(&[0u8; 10]), None);
+        assert_eq!(parse_tape(b"hello, world"), None);
+    }
+
+    /// A BASIC program ends where CLOAD stops reading, at the first three zero bytes, so
+    /// whatever follows on the tape is not taken for part of it.
+    #[test]
+    fn a_basic_program_ends_at_its_three_zeros() {
+        let payload = vec![0x1E, 0x42, 0x0A, 0x00, 0x93, 0x00, 0x00, 0x00];
+        let mut tape = basic_tape(b'Z', &payload);
+        tape.extend_from_slice(&[0xA5, 0x11, 0x22]);
+        match parse_tape(&tape) {
+            Some(TapeFile::Basic { payload: p, .. }) => assert_eq!(p, payload),
+            other => panic!("parsed as {other:?}"),
+        }
+        // With no end in it, what there is is kept.
+        let mut cut = basic_tape(b'Z', &payload);
+        cut.truncate(cut.len() - 2);
+        match parse_tape(&cut) {
+            Some(TapeFile::Basic { payload: p, .. }) => assert_eq!(p, payload[..6]),
             other => panic!("parsed as {other:?}"),
         }
     }

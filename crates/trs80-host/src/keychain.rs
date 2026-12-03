@@ -13,7 +13,6 @@
 //! These programs can be slow, PowerShell above all, and a locked keychain can put a prompt on the
 //! screen and wait for it, so a caller runs them on a worker thread rather than a UI's.
 
-use std::io::Write;
 use std::process::{Command, Stdio};
 
 /// The name every secret is kept under, beside its account.
@@ -107,21 +106,9 @@ impl Runner for System {
         env: &[(String, String)],
         input: &[u8],
     ) -> std::io::Result<Ran> {
-        let mut child = Command::new(program)
-            .args(args)
-            .envs(env.iter().map(|(k, v)| (k, v)))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        if let Some(mut stdin) = child.stdin.take() {
-            // A program that has already given up stops reading, and says why on stderr.
-            match stdin.write_all(input) {
-                Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => return Err(e),
-                _ => {}
-            }
-        }
-        let done = child.wait_with_output()?;
+        let mut command = Command::new(program);
+        command.args(args).envs(env.iter().map(|(k, v)| (k, v)));
+        let done = crate::fetch::run_with_input(&mut command, input)?;
         Ok(Ran {
             success: done.status.success(),
             code: done.status.code(),
@@ -240,17 +227,10 @@ impl Keychain {
     }
 
     fn refused(&self, what: &'static str, ran: &Ran) -> KeyError {
-        let said = String::from_utf8_lossy(&ran.stderr);
-        let why = said
-            .lines()
-            .chain(String::from_utf8_lossy(&ran.stdout).lines())
-            .map(str::trim)
-            .rfind(|l| !l.is_empty())
-            .map(String::from);
         KeyError::Refused {
             store: self.store.name(),
             what,
-            why,
+            why: crate::fetch::last_said(&[&ran.stderr, &ran.stdout]),
         }
     }
 

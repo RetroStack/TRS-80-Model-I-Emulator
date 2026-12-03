@@ -19,7 +19,7 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Whether a transfer shows its progress, and so how long it is given.
@@ -200,35 +200,17 @@ impl Downloader {
             &out.0,
             sent.as_ref().map(|f| f.0.as_path()),
         );
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|source| FetchError::Run {
+        let done =
+            run_with_input(&mut command, headers.as_bytes()).map_err(|source| FetchError::Run {
                 tool: self.name(),
                 source,
             })?;
-        if let Some(mut stdin) = child.stdin.take() {
-            // A curl that has already given up stops reading, and says why on stderr below.
-            match stdin.write_all(headers.as_bytes()) {
-                Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => return Err(e.into()),
-                _ => {}
-            }
-        }
-        let done = child.wait_with_output()?;
         let failed = |why: Option<String>| FetchError::Failed {
             url: http.url.clone(),
             why,
         };
         if !done.status.success() {
-            let said = String::from_utf8_lossy(&done.stderr);
-            let why = said
-                .lines()
-                .map(str::trim)
-                .rfind(|l| !l.is_empty())
-                .map(String::from);
-            return Err(failed(why));
+            return Err(failed(last_said(&[&done.stderr])));
         }
         let status = String::from_utf8_lossy(&done.stdout)
             .trim()
@@ -275,12 +257,15 @@ impl Downloader {
         progress: Progress,
     ) -> Result<Vec<u8>, FetchError> {
         // To a file rather than stdout: PowerShell has no clean binary stdout, and a transfer
-        // that stopped early is easier to spot as a short file than as a short pipe.
-        let out = Temp::new("out");
+        // that stopped early is easier to spot as a short file than as a short pipe. Both
+        // files are made here, new and private, so the tool writes into one that is ours: a
+        // name it made up itself, or a plain write, followed a link planted in a shared
+        // temp folder.
+        let (out, _) = Temp::create("out")?;
         let sent = match body {
             Some(bytes) => {
-                let file = Temp::new("body");
-                std::fs::write(&file.0, bytes)?;
+                let (file, mut handle) = Temp::create("body")?;
+                handle.write_all(bytes)?;
                 Some(file)
             }
             None => None,
@@ -299,15 +284,9 @@ impl Downloader {
             source,
         })?;
         if !status.success() {
-            let said = String::from_utf8_lossy(&said);
-            let why = said
-                .lines()
-                .map(str::trim)
-                .rfind(|l| !l.is_empty())
-                .map(String::from);
             return Err(FetchError::Failed {
                 url: url.to_string(),
-                why,
+                why: last_said(&[&said]),
             });
         }
         Ok(std::fs::read(&out.0)?)
@@ -319,8 +298,16 @@ impl Downloader {
         match self {
             Downloader::Curl => {
                 let mut c = Command::new("curl");
+                // First, or it does nothing: curl would read ~/.curlrc, where one line can turn
+                // on redirects to anywhere, or a trace that writes the transfer to a file.
+                c.arg("-q");
                 // `-f` fails on an HTTP error rather than saving the error page as the answer.
                 c.args(["-fL", "--max-time", &seconds]);
+                // An https download stays https, through every redirect. Only https: a local
+                // `file://` stays possible, which is how the offline test reaches it.
+                if url.starts_with("https://") {
+                    c.args(["--proto", "=https", "--proto-redir", "=https"]);
+                }
                 c.arg(match progress {
                     Progress::Bar => "--progress-bar",
                     Progress::Quiet => "-sS",
@@ -453,12 +440,20 @@ fn curl_exchange(http: &Http, keyed: bool, out: &Path, body: Option<&Path>) -> C
 struct Temp(PathBuf);
 
 impl Temp {
+    /// A path in the temp folder nobody can guess: the process id and a counter, as before, so
+    /// two transfers at once never collide, and a random part, so nobody can make the file or
+    /// a link at that name first and hold the transfer up.
     fn new(what: &str) -> Temp {
-        // The process ID alone is not enough once two transfers run at once.
+        use std::hash::BuildHasher;
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        // Seeded afresh from the system's randomness on every call; nothing here needs more.
+        let random = std::collections::hash_map::RandomState::new().hash_one(n);
         let mut path = std::env::temp_dir();
-        path.push(format!("trs80-fetch-{}-{n}.{what}", std::process::id()));
+        path.push(format!(
+            "trs80-fetch-{random:016x}-{}-{n}.{what}",
+            std::process::id()
+        ));
         Temp(path)
     }
 
@@ -474,6 +469,36 @@ impl Temp {
         let file = options.open(&temp.0)?;
         Ok((temp, file))
     }
+}
+
+/// Run a program with `input` on its standard input, and wait for everything it says.
+///
+/// A program that has already given up stops reading, which is a broken pipe here and not an
+/// error: why it gave up is on its stderr, in what comes back.
+pub(crate) fn run_with_input(command: &mut Command, input: &[u8]) -> std::io::Result<Output> {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        match stdin.write_all(input) {
+            Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => return Err(e),
+            _ => {}
+        }
+    }
+    child.wait_with_output()
+}
+
+/// The last thing a program said, reading `streams` in order as one: its reason for failing.
+pub(crate) fn last_said(streams: &[&[u8]]) -> Option<String> {
+    streams.iter().rev().find_map(|s| {
+        String::from_utf8_lossy(s)
+            .lines()
+            .map(str::trim)
+            .rfind(|l| !l.is_empty())
+            .map(String::from)
+    })
 }
 
 impl Drop for Temp {
@@ -503,12 +528,54 @@ mod tests {
             Progress::Quiet,
         );
         let a = args(&c);
+        // First, or curl reads ~/.curlrc, where one line can turn on redirects to anywhere or
+        // a trace of the whole transfer. And an https download stays https through redirects.
+        assert_eq!(a[0], "-q", "{a:?}");
+        for pair in [["--proto", "=https"], ["--proto-redir", "=https"]] {
+            assert!(
+                a.windows(2).any(|w| w == pair),
+                "{pair:?} missing from {a:?}"
+            );
+        }
         let at = a.iter().position(|x| x == "--url").unwrap();
         assert_eq!(a[at + 1], URL);
         assert_eq!(at + 2, a.len(), "nothing after it");
         assert!(a.contains(&String::from("@/tmp/b")), "{a:?}");
         assert!(a.contains(&String::from("--max-time")) && a.contains(&String::from("30")));
         assert!(a.contains(&String::from("-sS")));
+    }
+
+    /// A download's temporary files are made new, private to this user, under names nobody
+    /// can guess. They were named from the process id and a counter and written with a plain
+    /// write, so on a shared temp folder a link planted at the next name was followed.
+    #[test]
+    fn a_downloads_temporary_files_are_private_and_unguessable() {
+        let (one, _) = Temp::create("body").unwrap();
+        let (two, _) = Temp::create("body").unwrap();
+        let name = |t: &Temp| t.0.file_name().unwrap().to_string_lossy().into_owned();
+        let plain = format!("trs80-fetch-{}-", std::process::id());
+        assert!(!name(&one).starts_with(&plain), "{}", name(&one));
+        assert_ne!(name(&one), name(&two));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&one.0).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "{mode:o}");
+        }
+    }
+
+    /// Why a tool failed is the last thing it said, on stderr or, failing that, stdout.
+    #[test]
+    fn the_last_thing_a_tool_said_is_why_it_failed() {
+        assert_eq!(
+            last_said(&[b"curl: (6) one\ncurl: (7) two\n\n  \n"]).as_deref(),
+            Some("curl: (7) two")
+        );
+        assert_eq!(
+            last_said(&[b"\n", b"from stdout\n"]).as_deref(),
+            Some("from stdout")
+        );
+        assert_eq!(last_said(&[b"", b" "]), None);
     }
 
     #[test]

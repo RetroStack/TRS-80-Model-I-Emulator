@@ -1508,23 +1508,31 @@ impl App {
         let outcome = self.session.with(move |ctx| {
             let m = Machine::new(cfg, roms).map_err(|e| e.to_string())?;
             ctx.machine = m;
-            let mut back = 0;
+            // The new machine holds nothing, so neither do the records of what is in it until
+            // something is put back. Only the remounts used to be touched, and a disk in a
+            // drive that had gone stayed "in" it: saved into `[loaded]`, and the next launch
+            // fitted the removed controller back to hold it.
+            ctx.disk.drives = Default::default();
+            ctx.tape.decks = Default::default();
+            let (mut back, mut lost) = (0, 0);
             for (n, path) in &disks {
-                if ctx.disk.insert(&mut ctx.machine, *n, path).is_ok() {
-                    back += 1;
+                match ctx.disk.insert(&mut ctx.machine, *n, path) {
+                    Ok(()) => back += 1,
+                    Err(_) => lost += 1,
                 }
             }
             for (n, path) in &tapes {
-                if ctx.tape.insert(&mut ctx.machine, *n, path).is_ok() {
-                    back += 1;
+                match ctx.tape.insert(&mut ctx.machine, *n, path) {
+                    Ok(_) => back += 1,
+                    Err(_) => lost += 1,
                 }
             }
-            Ok::<usize, String>(back)
+            Ok::<(usize, usize), String>((back, lost))
         });
         self.drawn = None;
 
         match outcome {
-            Ok(back) => {
+            Ok((back, lost)) => {
                 // What was pending is what is running now, so Setup has nothing left to list
                 // as a change. Without this, every restart left its edits on show, and
                 // pressing Apply again restarted the machine a second time for nothing.
@@ -1533,9 +1541,12 @@ impl App {
                 // its next call, with the character set this one has.
                 let tools = self.chat_tools();
                 self.chat.set_tools(tools);
-                match back {
-                    0 => self.say("machine restarted"),
-                    n => self.say(format!("machine restarted, {n} back in place")),
+                match (back, lost) {
+                    (0, 0) => self.say("machine restarted"),
+                    (n, 0) => self.say(format!("machine restarted, {n} back in place")),
+                    (n, k) => self.fail(format!(
+                        "machine restarted, {n} back in place, {k} could not be read"
+                    )),
                 }
             }
             Err(e) => self.fail(e),
@@ -2697,6 +2708,36 @@ mod tests {
             dim.0 < bright.0 && dim.1 < bright.1 && dim.2 < bright.2,
             "the dim half should be darker: {dim:?} against {bright:?}"
         );
+    }
+
+    /// A restart forgets the media it did not put back.
+    ///
+    /// Only the planned remounts were re-inserted, and the host's records of the rest were
+    /// left as they were: a disk in a drive the new machine no longer has was still "in" it,
+    /// the settings saved it into `[loaded]`, and the next launch fitted the removed
+    /// controller back to hold it.
+    #[test]
+    fn a_restart_forgets_the_media_it_did_not_put_back() {
+        use settings::model::Edit;
+        let dir = Scratch::new("restart-lost");
+        let disk = dir.disk("d0.dsk");
+        let mut app = testkit::app(
+            trs80_core::MachineConfig::preset("ei-48k-disk").unwrap(),
+            Speed::Unthrottled,
+        );
+        app.session
+            .with(move |ctx| ctx.disk.insert(&mut ctx.machine, 0, &disk))
+            .expect("the disk goes in");
+
+        app.model.set(Edit::Controller(false));
+        app.apply_pending(true);
+
+        assert!(
+            !app.session.with(|ctx| ctx.disk.drives[0].loaded()),
+            "drive 0 is still recorded as holding a disk"
+        );
+        assert_eq!(app.snapshot().disks[0], None, "and it would be saved");
+        app.session.shutdown();
     }
 
     /// A character generator can come from a file, and a file that is not one says so.

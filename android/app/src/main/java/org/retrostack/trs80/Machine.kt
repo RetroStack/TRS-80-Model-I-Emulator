@@ -635,6 +635,14 @@ class Machine private constructor(
             return machine
         }
 
+        /**
+         * What Setup inserts when the Expansion Interface or the floppy controller is switched
+         * on: `ei`, a bare interface, and `drives`, those of a two-drive system. From the core,
+         * because a hand-built interface with `drives: []` was refused on every Apply.
+         */
+        fun fittings(): JSONObject =
+            JSONObject(Native.nativeText(0L, Native.Text.FITTINGS, 0, 0) ?: "{}")
+
         /** Every provider the chat can talk to. */
         fun chatProviders(): List<ChatProvider> =
             ChatProvider.all(Native.nativeText(0L, Native.Text.CHAT_PROVIDERS, 0, 0) ?: "[]")

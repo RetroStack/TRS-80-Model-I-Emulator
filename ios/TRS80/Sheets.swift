@@ -141,18 +141,9 @@ struct SettingsSheet: View {
         Binding(
             get: { ei != nil },
             set: { on in
-                // The shape the core expects, built here rather than parsed from a
-                // fragment: `MachineConfig` has no serde field defaults, so a partial
-                // document is refused for a missing field rather than for describing an
-                // impossible machine.
-                config["ei"] = on
-                    ? [
-                        "rtc": true,
-                        "printer_port": true,
-                        "rs232": false,
-                        "disk": ["fitted": false, "doubler": "None", "drives": []],
-                    ] as [String: Any]
-                    : nil
+                // The core's own bare interface. Built here by hand it carried `drives: []`,
+                // and a machine's four drives have no default, so every Apply was refused.
+                config["ei"] = on ? Machine.fittings()["ei"] : nil
             }
         )
     }
@@ -172,7 +163,14 @@ struct SettingsSheet: View {
         Binding(
             get: { disk?["fitted"] as? Bool ?? false },
             set: { value in
-                var d = disk ?? ["doubler": "None", "drives": []]
+                let bare = (Machine.fittings()["ei"] as? [String: Any])?["disk"] as? [String: Any]
+                var d = disk ?? bare ?? [:]
+                // A controller with no drive on its cable has nowhere to put a disk, so it comes
+                // with two, as a Model I disk system usually did.
+                let drives = d["drives"] as? [[String: Any]] ?? []
+                if value, !drives.contains(where: { $0["present"] as? Bool ?? false }) {
+                    d["drives"] = Machine.fittings()["drives"]
+                }
                 d["fitted"] = value
                 var next = ei ?? [:]
                 next["disk"] = d

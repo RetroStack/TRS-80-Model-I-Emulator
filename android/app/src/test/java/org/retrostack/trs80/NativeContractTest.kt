@@ -67,6 +67,7 @@ class NativeContractTest {
         assertEquals(rustConst("TEXT_DEBUG"), Native.Text.DEBUG)
         assertEquals(rustConst("TEXT_CHAT_PROVIDERS"), Native.Text.CHAT_PROVIDERS)
         assertEquals(rustConst("TEXT_CHAT"), Native.Text.CHAT)
+        assertEquals(rustConst("TEXT_FITTINGS"), Native.Text.FITTINGS)
     }
 
     @Test

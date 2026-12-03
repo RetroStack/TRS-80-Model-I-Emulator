@@ -349,6 +349,12 @@ enum {
      * models have got.
      */
     TRS80_TEXT_CHAT = 11,
+    /**
+     * What Setup inserts when the Expansion Interface or the floppy controller is switched on,
+     * as JSON: `{"ei": a bare interface, "drives": the drives of a two-drive system}`. From the
+     * core's own values, so no app builds these shapes by hand. Static: it describes the build.
+     */
+    TRS80_TEXT_FITTINGS = 12,
 };
 
 /** A readout, as text. Caller frees. `addr` and `count` are only used by DISASM. */

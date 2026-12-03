@@ -787,6 +787,7 @@ pub extern "C" fn trs80_text(
             TEXT_PAD_KEYS => return hand_over(crate::pad::assignable_json()),
             TEXT_SYNTAX => return hand_over(crate::syntax::palette_json()),
             TEXT_CHAT_PROVIDERS => return hand_over(Emu::chat_providers_json()),
+            TEXT_FITTINGS => return hand_over(Emu::fittings_json()),
             _ => {
                 let emu = emu!(handle, std::ptr::null_mut());
                 match what {
@@ -829,6 +830,9 @@ pub const TEXT_CHAT_PROVIDERS: c_int = 10;
 /// What the Chat tab and its settings draw, as JSON: the transcript, whether it is busy, whether
 /// there is an edit to undo, the skills, and where a key check and a list of models have got.
 pub const TEXT_CHAT: c_int = 11;
+/// What Setup inserts when the Expansion Interface or the floppy controller is switched on: a
+/// bare interface, and the drives of a two-drive system. Static: it describes the build.
+pub const TEXT_FITTINGS: c_int = 12;
 
 // ---- the debugger ---------------------------------------------------------------------
 

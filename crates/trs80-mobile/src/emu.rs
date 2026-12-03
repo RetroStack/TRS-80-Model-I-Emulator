@@ -291,6 +291,20 @@ impl Emu {
         serde_json::Value::Array(list).to_string()
     }
 
+    /// What Setup inserts when the Expansion Interface or the floppy controller is switched on:
+    /// `{"ei": <a bare interface>, "drives": <the drives a two-drive system has>}`.
+    ///
+    /// From the core's own values, so the apps never build these shapes by hand. Both did, with
+    /// `drives: []`, and a disk configuration has exactly four drives with no default: Apply was
+    /// refused from any machine without an interface. Static: it describes the build.
+    pub fn fittings_json() -> String {
+        serde_json::json!({
+            "ei": trs80_core::EiConfig::default(),
+            "drives": trs80_core::DiskConfig::TWO_DRIVES.drives,
+        })
+        .to_string()
+    }
+
     /// The drawn keyboard's layout, for the app to lay out and label.
     ///
     /// From [`crate::keys`], so both platforms draw the same keyboard and neither can
@@ -1886,6 +1900,34 @@ mod tests {
     fn emu(name: &str) -> Emu {
         Emu::new(MachineConfig::base_16k(), temp_root(name), Look::default())
             .expect("a machine starts")
+    }
+
+    /// What Setup inserts when the Expansion Interface or the controller is switched on makes
+    /// a machine the core accepts.
+    ///
+    /// Both sheets built the interface by hand with `drives: []`, and a disk configuration has
+    /// exactly four drives with no default, so Apply was refused ("invalid length 0") from any
+    /// machine without an interface: 32K, 48K and every card were out of reach. Switching the
+    /// controller on fitted one with nowhere to put a disk.
+    #[test]
+    fn the_fittings_make_machines_the_core_accepts() {
+        let fittings: serde_json::Value =
+            serde_json::from_str(&Emu::fittings_json()).expect("the fittings are JSON");
+        let mut machine = serde_json::to_value(MachineConfig::base_16k()).unwrap();
+
+        machine["ei"] = fittings["ei"].clone();
+        let with_ei = Emu::config_of_json(&machine.to_string()).expect("the interface fits");
+        assert!(with_ei.has_ei());
+
+        machine["ei"]["disk"]["fitted"] = true.into();
+        machine["ei"]["disk"]["drives"] = fittings["drives"].clone();
+        let with_disk = Emu::config_of_json(&machine.to_string()).expect("the controller fits");
+        let drives = with_disk.ei.unwrap().disk.drives;
+        assert_eq!(
+            drives.iter().filter(|d| d.present).count(),
+            2,
+            "two drives to use"
+        );
     }
 
     /// Starting a program jumps there and lets the machine go, and returns at once.

@@ -453,6 +453,12 @@ object Native {
          * coming, and where a key check and a list of models have got.
          */
         const val CHAT = 11
+
+        /**
+         * What Setup inserts when the Expansion Interface or the floppy controller is switched
+         * on: a bare interface, and the drives of a two-drive system. Static.
+         */
+        const val FITTINGS = 12
     }
 
     /** What [nativeChatDo] does, matching the `CHAT_` constants in `jni_bridge.rs`. */

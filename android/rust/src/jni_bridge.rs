@@ -768,6 +768,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeText<'a>(
         TEXT_PAD_KEYS => return java_string(&mut env, &crate::pad::assignable_json()),
         TEXT_SYNTAX => return java_string(&mut env, &crate::syntax::palette_json()),
         TEXT_CHAT_PROVIDERS => return java_string(&mut env, &Emu::chat_providers_json()),
+        TEXT_FITTINGS => return java_string(&mut env, &Emu::fittings_json()),
         _ => {
             let emu = emu!(handle, JString::from(JObject::null()));
             match what {
@@ -812,6 +813,9 @@ const TEXT_CHAT_PROVIDERS: jint = 10;
 /// What the Chat tab and its settings show: the transcript, whether an answer is coming, and
 /// where a key check and a list of models have got.
 const TEXT_CHAT: jint = 11;
+/// What Setup inserts when the Expansion Interface or the floppy controller is switched on: a
+/// bare interface, and the drives of a two-drive system. Static: it describes the build.
+const TEXT_FITTINGS: jint = 12;
 
 // ---- the chat -------------------------------------------------------------------------
 

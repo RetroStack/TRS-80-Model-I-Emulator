@@ -640,6 +640,15 @@ final class Machine {
     // MARK: - The chat
 
     /// Every provider the chat can talk to. Static: it describes the build.
+    /// What Setup inserts when the Expansion Interface or the floppy controller is switched on:
+    /// `ei`, a bare interface, and `drives`, those of a two-drive system. From the core, because
+    /// a hand-built interface with `drives: []` was refused on every Apply.
+    static func fittings() -> [String: Any] {
+        let text = Native.takingString(trs80_text(nil, Native.Text.fittings.rawValue, 0, 0)) ?? "{}"
+        let parsed = try? JSONSerialization.jsonObject(with: Data(text.utf8))
+        return parsed as? [String: Any] ?? [:]
+    }
+
     static func chatProviders() -> [ChatProvider] {
         ChatProvider.all(
             Native.takingString(trs80_text(nil, Native.Text.chatProviders.rawValue, 0, 0)) ?? "[]"

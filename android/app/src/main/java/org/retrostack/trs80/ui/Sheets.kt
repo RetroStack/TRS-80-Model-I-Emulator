@@ -355,20 +355,9 @@ fun SettingsSheet(
             ei != null,
         ) { on ->
             if (on) {
-                draft.put(
-                    "ei",
-                    JSONObject()
-                        .put("rtc", true)
-                        .put("printer_port", true)
-                        .put("rs232", false)
-                        .put(
-                            "disk",
-                            JSONObject()
-                                .put("fitted", false)
-                                .put("doubler", "None")
-                                .put("drives", org.json.JSONArray()),
-                        ),
-                )
+                // The core's own bare interface. Built here by hand it carried `drives: []`,
+                // and a machine's four drives have no default, so every Apply was refused.
+                draft.put("ei", Machine.fittings().getJSONObject("ei"))
             } else {
                 draft.remove("ei")
             }
@@ -396,7 +385,15 @@ fun SettingsSheet(
                 "An FD1771 at 37EC. With no disk in drive 0 the ROM waits for a boot " +
                     "sector for ever, which is what the real machine does too",
                 disk?.optBoolean("fitted", false) ?: false,
-            ) { put("ei", "disk", "fitted", value = it) }
+            ) { on ->
+                // A controller with no drive on its cable has nowhere to put a disk, so it
+                // comes with two, as a Model I disk system usually did.
+                val drives = disk?.optJSONArray("drives")
+                val none = (0 until (drives?.length() ?: 0))
+                    .none { drives!!.getJSONObject(it).optBoolean("present") }
+                if (on && none) put("ei", "disk", "drives", value = Machine.fittings().getJSONArray("drives"))
+                put("ei", "disk", "fitted", value = on)
+            }
         }
 
         Toggle(

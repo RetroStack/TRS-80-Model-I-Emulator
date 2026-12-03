@@ -50,6 +50,9 @@ pub(crate) struct Editor {
     pub(crate) path: Option<PathBuf>,
     /// Whether `text` differs from what is in `path`.
     pub(crate) dirty: bool,
+    /// Something asked for that would throw away unsaved changes, held until the strip under
+    /// the bar says what to do with them.
+    pub(crate) unsaved: Option<Unsaved>,
     /// The origin to assemble at, as typed. Parsed when Compile is pressed, so a half-typed
     /// address is not an error while you are typing it.
     pub(crate) origin: String,
@@ -111,6 +114,7 @@ impl Default for Editor {
             text: String::new(),
             path: None,
             dirty: false,
+            unsaved: None,
             origin: default_origin(),
             highlighter: Highlighter::default(),
             built: None,
@@ -128,18 +132,40 @@ impl Default for Editor {
     }
 }
 
+/// What would throw away unsaved changes, held until they are saved, discarded or kept.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Unsaved {
+    /// Open this file in place of the buffer.
+    Open(PathBuf),
+}
+
+/// What to do with unsaved changes that something wants to replace.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Answer {
+    /// Save them, then go on.
+    Save,
+    /// Throw them away and go on.
+    Discard,
+    /// Keep them, and do not go on.
+    Cancel,
+}
+
 impl Editor {
-    /// What to put in the title bar: the file, and whether it is unsaved.
-    fn title(&self) -> String {
-        let name = match &self.path {
+    /// The file's name, or `untitled`.
+    fn name(&self) -> String {
+        match &self.path {
             Some(p) => p
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| p.display().to_string()),
             None => "untitled".to_owned(),
-        };
+        }
+    }
+
+    /// What to put in the title bar: the file, and whether it is unsaved.
+    fn title(&self) -> String {
         let mark = if self.dirty { " *" } else { "" };
-        format!("TRS-80 assembler - {name}{mark}")
+        format!("TRS-80 assembler - {}{mark}", self.name())
     }
 
     /// Can this buffer be replaced without losing work?
@@ -555,6 +581,58 @@ impl App {
                 self.editor_compile(Some(trs80_agent::asm::Start::Run));
             }
         });
+        self.editor_unsaved_strip(ui);
+    }
+
+    /// The question held by [`Editor::unsaved`], asked under the bar: inline, as the disk
+    /// panel asks before formatting over a file, rather than in a modal.
+    fn editor_unsaved_strip(&mut self, ui: &mut egui::Ui) {
+        if self.editor.unsaved.is_none() {
+            return;
+        }
+        ui.horizontal(|ui| {
+            ui.colored_label(WARN, format!("{} has unsaved changes", self.editor.name()));
+            if ui
+                .button("Save")
+                .on_hover_text("save them first, then go on")
+                .clicked()
+            {
+                self.editor_answer(Answer::Save);
+            }
+            if ui
+                .button("Discard")
+                .on_hover_text("throw the changes away and go on")
+                .clicked()
+            {
+                self.editor_answer(Answer::Discard);
+            }
+            if ui.button("Cancel").clicked() {
+                self.editor_answer(Answer::Cancel);
+            }
+        });
+    }
+
+    /// Act on what the strip was answered.
+    pub(crate) fn editor_answer(&mut self, answer: Answer) {
+        let Some(waiting) = self.editor.unsaved.take() else {
+            return;
+        };
+        match answer {
+            Answer::Cancel => return,
+            Answer::Discard => {}
+            Answer::Save => {
+                self.editor_save(false);
+                // A save dialog dismissed, or a save that failed, leaves the changes where
+                // they were, and the question with them.
+                if !self.editor.untouched() {
+                    self.editor.unsaved = Some(waiting);
+                    return;
+                }
+            }
+        }
+        match waiting {
+            Unsaved::Open(path) => self.editor_read(path),
+        }
     }
 
     /// Ask for a breakpoint on a source line, or take one away.
@@ -693,6 +771,23 @@ impl App {
         else {
             return;
         };
+        self.editor_open_path(path);
+    }
+
+    /// Open `path` in place of the buffer, asking first if that would lose unsaved changes.
+    ///
+    /// It used to replace the buffer without looking, though the media library's preload has
+    /// always refused to: one click on Open… lost whatever had been typed.
+    pub(crate) fn editor_open_path(&mut self, path: PathBuf) {
+        if self.editor.untouched() {
+            self.editor_read(path);
+        } else {
+            self.editor.unsaved = Some(Unsaved::Open(path));
+        }
+    }
+
+    /// Put `path` in the buffer.
+    fn editor_read(&mut self, path: PathBuf) {
         match std::fs::read_to_string(&path) {
             Ok(text) => {
                 let said = format!("opened {}", file_name(&path));
@@ -2814,6 +2909,41 @@ mod tests {
 
         e.dirty = true;
         assert!(e.title().ends_with('*'), "{}", e.title());
+    }
+
+    /// Opening another file over unsaved changes asks first, and only Discard replaces them.
+    ///
+    /// Open… called `set_text` without looking, though the media library's preload has
+    /// refused to overwrite unsaved work all along: one click lost whatever was typed.
+    #[test]
+    fn opening_over_unsaved_changes_asks_first() {
+        let dir = testkit::Scratch::new("open-dirty");
+        let other = dir.0.join("other.asm");
+        std::fs::write(&other, "\tNOP\n").unwrap();
+        let mut app = app();
+        app.editor.text = "\tLD A,1\n".into();
+        app.editor.dirty = true;
+
+        app.editor_open_path(other.clone());
+        assert_eq!(app.editor.text, "\tLD A,1\n", "the typing was replaced");
+        assert_eq!(app.editor.unsaved, Some(Unsaved::Open(other.clone())));
+
+        app.editor_answer(Answer::Cancel);
+        assert_eq!(app.editor.text, "\tLD A,1\n");
+        assert_eq!(app.editor.unsaved, None);
+
+        app.editor_open_path(other.clone());
+        app.editor_answer(Answer::Discard);
+        assert_eq!(app.editor.text, "\tNOP\n", "Discard opens the file");
+        assert_eq!(app.editor.path.as_deref(), Some(other.as_path()));
+        assert_eq!(app.editor.unsaved, None);
+
+        // Nothing to lose, nothing to ask.
+        let third = dir.0.join("third.asm");
+        std::fs::write(&third, "\tRET\n").unwrap();
+        app.editor_open_path(third);
+        assert_eq!(app.editor.text, "\tRET\n");
+        app.session.shutdown();
     }
 
     /// A window with a paused machine, built the way the real one is.

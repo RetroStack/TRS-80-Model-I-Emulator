@@ -83,7 +83,7 @@ impl<'a> Parser<'a> {
             }
             self.pos += op.width;
             let rhs = self.binary(ctx, prec + 1)?;
-            lhs = Value(apply(op.kind, lhs.0, rhs.0)?);
+            lhs = Value(apply(op.kind, lhs.0, rhs.0, ctx.lenient())?);
         }
         Ok(lhs)
     }
@@ -238,7 +238,10 @@ enum Kind {
     Mod,
 }
 
-fn apply(k: Kind, a: i64, b: i64) -> Result<i64, crate::AsmError> {
+/// `lenient` is a pass that may read a forward symbol as a placeholder zero, so dividing by
+/// zero there yields a placeholder too: the pass that encodes has the real divisor, and
+/// says so if it really is zero.
+fn apply(k: Kind, a: i64, b: i64, lenient: bool) -> Result<i64, crate::AsmError> {
     Ok(match k {
         Kind::Or => a | b,
         Kind::Xor => a ^ b,
@@ -258,12 +261,18 @@ fn apply(k: Kind, a: i64, b: i64) -> Result<i64, crate::AsmError> {
         // panics in release as well as debug: i64::MIN / -1 has no i64 result. That
         // is reachable, because `1 SHL 63` above produces i64::MIN.
         Kind::Div => {
+            if b == 0 && lenient {
+                return Ok(0);
+            }
             if b == 0 {
                 return Err("division by zero".into());
             }
             a.checked_div(b).ok_or("division overflows")?
         }
         Kind::Mod => {
+            if b == 0 && lenient {
+                return Ok(0);
+            }
             if b == 0 {
                 return Err("division by zero".into());
             }

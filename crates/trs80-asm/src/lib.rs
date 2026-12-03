@@ -962,6 +962,9 @@ impl Pass {
                 // i64 does not survive `as u16`: any multiple of 65536 lands on 0, and
                 // the remainder below then divides by zero.
                 let n = p.expr(&mut ctx)?.0;
+                // A lenient pass reads a forward symbol as a placeholder zero; the pass
+                // that encodes has the real alignment, and checks it.
+                let n = if n == 0 && self.lenient { 1 } else { n };
                 if !(1..=0xFFFF).contains(&n) {
                     return Err(format!("ALIGN {n} is not a sensible alignment").into());
                 }
@@ -1555,6 +1558,26 @@ mod tests {
         let said = err("\tJR\n");
         assert!(said.contains("takes a target"), "{said}");
         assert_eq!(asm("\tJR\t$\n"), vec![0x18, 0xFE]);
+    }
+
+    /// Dividing by a symbol defined further down works, as it does with any other operator.
+    ///
+    /// Before its definition is reached, a lenient pass reads a forward symbol as zero, and
+    /// division by that placeholder was an error that ended the assembly: `DB 100/COUNT`
+    /// above `COUNT EQU 5` failed with "division by zero".
+    #[test]
+    fn dividing_by_a_symbol_defined_further_down_works() {
+        assert_eq!(asm("\tDB\t100/COUNT\nCOUNT\tEQU\t5\n"), vec![20]);
+        assert_eq!(asm("\tDB\t100 MOD COUNT\nCOUNT\tEQU\t7\n"), vec![2]);
+        // A real division by zero is still one.
+        assert!(err("\tDB\t1/0\n").contains("division by zero"));
+        // A table sized by a later count lays out as it would with the count first.
+        let src = "\tORG\t7000h\n\tDS\tSIZE\nEND1:\tNOP\nSIZE\tEQU\t4\n";
+        assert_eq!(asm(src).len(), 5);
+        // And an alignment named further down, which read as `ALIGN 0` and was refused.
+        let src = "\tORG\t7000h\n\tDB\t1\n\tALIGN\tN\n\tDB\t2\nN\tEQU\t4\n";
+        assert_eq!(asm(src), vec![1, 0, 0, 0, 2]);
+        assert!(err("\tALIGN\t0\n").contains("not a sensible alignment"));
     }
 
     /// An operand an instruction does not take is an error, not dropped.

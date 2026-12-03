@@ -1559,20 +1559,32 @@ impl App {
     ///
     /// Quitting is the wrong moment to raise anything, and a settings file that could not
     /// be saved has cost the user nothing they had before.
-    pub(crate) fn save_settings(&mut self) -> bool {
+    /// Write the settings file, or say why not. The error names the file.
+    pub(crate) fn save_settings(&mut self) -> Result<(), String> {
         let Some(path) = self.save_to.clone() else {
-            return false;
+            return Err("this run keeps no settings file".into());
         };
         let out = self.snapshot().into_settings(&self.started);
-        match out.write(&path) {
+        out.write(&path).map_err(|e| e.to_string())?;
+        self.started = out;
+        Ok(())
+    }
+
+    /// "Save settings now": write the file, and say in the window how that went.
+    ///
+    /// A failure used to go only to stderr, which a window launched from an icon has nowhere
+    /// to show, so the button seemed to do nothing.
+    pub(crate) fn save_settings_now(&mut self) {
+        match self.save_settings() {
             Ok(()) => {
-                self.started = out;
-                true
+                let shown = self
+                    .save_to
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default();
+                self.say(format!("settings saved to {shown}"));
             }
-            Err(e) => {
-                eprintln!("trs80: could not save settings: {e}");
-                false
-            }
+            Err(e) => self.fail(format!("could not save settings: {e}")),
         }
     }
 
@@ -2255,8 +2267,11 @@ impl eframe::App for App {
         self.keep_unsaved_source();
         // Before the disk write-back, because that clears the drives' dirty marks and
         // this wants to record what was mounted while the machine still says so.
-        if self.save_on_exit {
-            self.save_settings();
+        // On stderr: the window is going, so there is nowhere else left to say it.
+        if self.save_on_exit && self.save_to.is_some() {
+            if let Err(e) = self.save_settings() {
+                trs80_host::diag::warn(format!("could not save settings: {e}"));
+            }
         }
         // Ticked on the General tab, and the only chance to honour it. `try_with` rather
         // than `with`: the machine thread is being torn down around us, and a `with` on a
@@ -3138,7 +3153,10 @@ mod tests {
         app.write_back_on_exit = true;
         app.save_on_exit = true;
 
-        assert!(app.save_settings(), "the save should report success");
+        assert!(
+            app.save_settings().is_ok(),
+            "the save should report success"
+        );
         let back = trs80_host::Settings::read(&path).expect("the file should parse");
 
         assert!(back.display.green);
@@ -3224,7 +3242,31 @@ mod tests {
     fn a_window_with_nowhere_to_save_does_not_pretend() {
         let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Unthrottled);
         app.save_on_exit = true;
-        assert!(!app.save_settings(), "nowhere to write means no save");
+        assert!(
+            app.save_settings().is_err(),
+            "nowhere to write means no save"
+        );
+        app.session.shutdown();
+    }
+
+    /// "Save settings now" says so in the window when the file cannot be written.
+    ///
+    /// The failure went only to stderr, which a window launched from an icon has nowhere to
+    /// show: the button seemed to do nothing, and the file stayed unwritten.
+    #[test]
+    fn a_failed_save_now_says_so_in_the_window() {
+        let dir = Scratch::new("save-now");
+        let path = dir.0.join("no-such-folder").join("trs80.toml");
+        let mut app = testkit::app_with(
+            trs80_core::MachineConfig::base_16k(),
+            Speed::Unthrottled,
+            Vec::new(),
+            Some(path),
+        );
+        app.save_settings_now();
+        let status = app.status.as_ref().expect("it should have said something");
+        assert!(status.failed, "{}", status.text);
+        assert!(status.text.contains("no-such-folder"), "{}", status.text);
         app.session.shutdown();
     }
 

@@ -887,8 +887,8 @@ impl App {
                 "write {shown} without waiting for the window to close"
             ))
             .clicked();
-        if pressed && self.save_settings() {
-            self.say(format!("settings saved to {shown}"));
+        if pressed {
+            self.save_settings_now();
         }
         // On its own line rather than only in a tooltip: a tab about a file should say
         // which file, and the answer is the directory the emulator was started from,

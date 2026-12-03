@@ -392,6 +392,42 @@ impl Emu {
         .to_string()
     }
 
+    /// What each kind of file is and what its button says, by extension (lower case): `kind` is
+    /// `program`, `disk`, `tape` or `raw`; a program has `button` and `hint`; a disk or tape has
+    /// `button`; a raw image has `why_not`. Extensions the host does not read are left out.
+    ///
+    /// From the host's own classifier, so the apps stop keeping extension lists of their own.
+    /// They had drifted from it: a `.z80` showed "not a tape, disk or program", and a `.bas`
+    /// offered "Load and start" though BASIC only loads. Static: it describes the build.
+    pub fn media_json() -> String {
+        use trs80_host::media::{Media, EXTENSIONS};
+        let table: serde_json::Map<String, serde_json::Value> = EXTENSIONS
+            .iter()
+            .map(|ext| {
+                let media = Media::of_path(std::path::Path::new(&format!("x.{ext}")));
+                let row = match media {
+                    Media::Program("bas") => serde_json::json!({
+                        "kind": "program", "button": "Load",
+                        "hint": "Type RUN to start it — the machine must be at READY",
+                    }),
+                    Media::Program(_) => serde_json::json!({
+                        "kind": "program", "button": "Load and start",
+                        "hint": "Straight into memory, and started at its own entry point",
+                    }),
+                    Media::Disk => {
+                        serde_json::json!({ "kind": "disk", "button": "Insert in drive 0" })
+                    }
+                    Media::Tape => {
+                        serde_json::json!({ "kind": "tape", "button": "Insert in deck 0" })
+                    }
+                    other => serde_json::json!({ "kind": "raw", "why_not": other.why_not() }),
+                };
+                (ext.to_string(), row)
+            })
+            .collect();
+        serde_json::Value::Object(table).to_string()
+    }
+
     /// The drawn keyboard's layout, for the app to lay out and label.
     ///
     /// From [`crate::keys`], so both platforms draw the same keyboard and neither can
@@ -1994,6 +2030,29 @@ mod tests {
             debug["live"], false,
             "nothing is armed in a machine just built"
         );
+    }
+
+    /// The media table the apps classify files by says what the host says.
+    ///
+    /// Each app kept its own extension lists. They had drifted: a `.z80`, which the host loads
+    /// as assembly, showed "not a tape, disk or program", and a `.bas` offered "Load and start"
+    /// though BASIC only loads.
+    #[test]
+    fn the_media_table_says_what_the_host_says() {
+        let table: serde_json::Value =
+            serde_json::from_str(&Emu::media_json()).expect("the table is JSON");
+        assert_eq!(table["z80"]["kind"], "program");
+        assert_eq!(table["z80"]["button"], "Load and start");
+        assert_eq!(table["bas"]["button"], "Load");
+        assert!(table["bas"]["hint"].as_str().unwrap().contains("RUN"));
+        assert_eq!(table["jv3"]["kind"], "disk");
+        assert_eq!(table["wav"]["kind"], "tape");
+        assert_eq!(table["bin"]["kind"], "raw");
+        assert!(table["bin"]["why_not"]
+            .as_str()
+            .unwrap()
+            .contains("load address"));
+        assert!(table.get("txt").is_none(), "only what the host reads");
     }
 
     /// What Setup inserts when the Expansion Interface or the controller is switched on makes

@@ -269,9 +269,11 @@ struct ContentView: View {
 
     private func open(_ url: URL) {
         guard let name = copyIntoLibrary(url, machine: machine) else { return }
-        switch url.pathExtension.lowercased() {
-        case "dsk", "jv1", "jv3", "dmk": machine.insertDisk(0, name)
-        case "cas", "cpt", "wav": machine.insertTape(0, name)
+        // The host's table decides, as it does in the library. Anything it does not name is
+        // tried as a program, as before.
+        switch MediaKind.of(url.lastPathComponent, in: Machine.media)?.kind {
+        case "disk": machine.insertDisk(0, name)
+        case "tape": machine.insertTape(0, name)
         default:
             if let entry = machine.loadProgram(name) { machine.start(at: entry) }
         }

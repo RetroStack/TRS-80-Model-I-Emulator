@@ -414,11 +414,14 @@ struct LibraryRow: View {
     let file: URL
     let onLoad: (MediaAction) -> Void
 
+    /// The host's table, which says what the desktop and the agent say about the same file.
+    private var media: MediaKind? { MediaKind.of(file.lastPathComponent, in: Machine.media) }
+
     private var action: MediaAction? {
-        switch file.pathExtension.lowercased() {
-        case "dsk", "jv1", "jv3", "dmk": .disk
-        case "cas", "cpt", "wav": .tape
-        case "cmd", "bas", "asm": .program
+        switch media?.kind {
+        case "disk": .disk
+        case "tape": .tape
+        case "program": .program
         default: nil
         }
     }
@@ -427,17 +430,16 @@ struct LibraryRow: View {
         HStack {
             VStack(alignment: .leading) {
                 Text(file.lastPathComponent).lineLimit(1)
-                Text(size).font(.caption).foregroundStyle(.secondary)
+                Text([size, media?.hint].compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            switch action {
-            case .disk: Button("Insert in drive 0") { onLoad(.disk) }.buttonStyle(.bordered)
-            case .tape: Button("Insert in deck 0") { onLoad(.tape) }.buttonStyle(.bordered)
-            case .program: Button("Load and start") { onLoad(.program) }.buttonStyle(.bordered)
-            // Said rather than hidden: a file that is here and cannot be used is a
-            // question, and a row with no button does not answer it.
-            case nil:
-                Text("not a tape, disk or program")
+            if let action, let button = media?.button {
+                Button(button) { onLoad(action) }.buttonStyle(.bordered)
+            } else {
+                // Said rather than hidden: a file that is here and cannot be used is a
+                // question, and a row with no button does not answer it.
+                Text(media?.whyNot ?? "not a tape, disk or program")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

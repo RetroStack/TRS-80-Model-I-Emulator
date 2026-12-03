@@ -24,6 +24,38 @@ struct Look: Equatable {
     var scanlines = false
 }
 
+/// What a file is, and what its button says: from the host's own classifier, through
+/// `Native.Text.media`. The app kept extension lists of its own, which drifted from the host's: a
+/// `.z80` was "not a tape, disk or program", and a `.bas` offered "Load and start".
+///
+/// `kind` is `program`, `disk`, `tape` or `raw`; a raw image carries `whyNot` instead of a button.
+struct MediaKind: Equatable {
+    let kind: String
+    let button: String?
+    let hint: String?
+    let whyNot: String?
+
+    /// The table, keyed by lower-case extension.
+    static func table(_ json: String) -> [String: MediaKind] {
+        let parsed = try? JSONSerialization.jsonObject(with: Data(json.utf8))
+        let rows = parsed as? [String: [String: Any]] ?? [:]
+        return rows.mapValues { row in
+            MediaKind(
+                kind: row["kind"] as? String ?? "",
+                button: row["button"] as? String,
+                hint: row["hint"] as? String,
+                whyNot: row["why_not"] as? String
+            )
+        }
+    }
+
+    /// What `name` is, by its extension in any case, or nil for a file the host does not read.
+    static func of(_ name: String, in table: [String: MediaKind]) -> MediaKind? {
+        let ext = (name as NSString).pathExtension.lowercased()
+        return ext.isEmpty ? nil : table[ext]
+    }
+}
+
 /// What the editor draws while debugging, decoded from `Native.Text.debug`.
 ///
 /// Decided in Rust — see `emu.rs` — and only drawn here: which lines hold breakpoints, which line
@@ -639,7 +671,6 @@ final class Machine {
 
     // MARK: - The chat
 
-    /// Every provider the chat can talk to. Static: it describes the build.
     /// What Setup inserts when the Expansion Interface or the floppy controller is switched on:
     /// `ei`, a bare interface, and `drives`, those of a two-drive system. From the core, because
     /// a hand-built interface with `drives: []` was refused on every Apply.
@@ -649,6 +680,12 @@ final class Machine {
         return parsed as? [String: Any] ?? [:]
     }
 
+    /// The host's media table, read once: it describes the build.
+    static let media: [String: MediaKind] = MediaKind.table(
+        Native.takingString(trs80_text(nil, Native.Text.media.rawValue, 0, 0)) ?? "{}"
+    )
+
+    /// Every provider the chat can talk to. Static: it describes the build.
     static func chatProviders() -> [ChatProvider] {
         ChatProvider.all(
             Native.takingString(trs80_text(nil, Native.Text.chatProviders.rawValue, 0, 0)) ?? "[]"

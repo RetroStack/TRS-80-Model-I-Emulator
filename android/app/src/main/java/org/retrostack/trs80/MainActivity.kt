@@ -162,9 +162,11 @@ class MainActivity : ComponentActivity() {
             runCatching {
                 val name = displayName(uri)
                 val inside = copyIntoLibrary(this@MainActivity, uri, name, m) ?: return@runCatching
-                when (File(name).extension.lowercase()) {
-                    "dsk", "jv1", "jv3", "dmk" -> m.insertDisk(0, inside)
-                    "cas", "cpt", "wav" -> m.insertTape(0, inside)
+                // The host's table decides, as it does in the library. Anything it does not
+                // name is tried as a program, as before.
+                when (MediaKind.of(Machine.media, name)?.kind) {
+                    "disk" -> m.insertDisk(0, inside)
+                    "tape" -> m.insertTape(0, inside)
                     else -> m.loadProgram(inside)?.let { m.startAt(it) }
                 }
             }.onFailure { m.fail(it.message ?: "that file could not be opened") }

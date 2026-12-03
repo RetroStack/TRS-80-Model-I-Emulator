@@ -102,6 +102,9 @@ enum Native {
         /// What Setup inserts when the Expansion Interface or the floppy controller is switched
         /// on: a bare interface, and the drives of a two-drive system. Static.
         case fittings = 12
+
+        /// What each kind of file is and what its button says, by extension. Static.
+        case media = 13
     }
 
     /// What `trs80_chat_do` does, matching the `CHAT_` constants in `rust/src/ffi.rs`.

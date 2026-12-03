@@ -462,6 +462,9 @@ object Native {
          * on: a bare interface, and the drives of a two-drive system. Static.
          */
         const val FITTINGS = 12
+
+        /** What each kind of file is and what its button says, by extension. Static. */
+        const val MEDIA = 13
     }
 
     /** What [nativeChatDo] does, matching the `CHAT_` constants in `jni_bridge.rs`. */

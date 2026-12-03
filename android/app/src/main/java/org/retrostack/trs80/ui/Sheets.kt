@@ -42,6 +42,7 @@ import org.json.JSONObject
 import org.retrostack.trs80.Lamp
 import org.retrostack.trs80.Look
 import org.retrostack.trs80.Machine
+import org.retrostack.trs80.MediaKind
 
 /**
  * The sheets: settings, media, and the debugger.
@@ -636,11 +637,12 @@ private fun Slot(title: String, holding: String?, extra: String?, onEject: () ->
  */
 @Composable
 private fun LibraryRow(file: File, onLoad: (Action) -> Unit) {
-    val ext = file.extension.lowercase()
-    val action = when (ext) {
-        "dsk", "jv1", "jv3", "dmk" -> Action.DISK
-        "cas", "cpt", "wav" -> Action.TAPE
-        "cmd", "bas", "asm" -> Action.PROGRAM
+    // The host's table, which says what the desktop and the agent say about the same file.
+    val media = MediaKind.of(Machine.media, file.name)
+    val action = when (media?.kind) {
+        "disk" -> Action.DISK
+        "tape" -> Action.TAPE
+        "program" -> Action.PROGRAM
         else -> null
     }
     Row(
@@ -650,19 +652,19 @@ private fun LibraryRow(file: File, onLoad: (Action) -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(file.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                human(file.length()),
+                listOfNotNull(human(file.length()), media?.hint).joinToString(" · "),
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        when (action) {
-            Action.DISK -> Button(onClick = { onLoad(action) }) { Text("Insert in drive 0") }
-            Action.TAPE -> Button(onClick = { onLoad(action) }) { Text("Insert in deck 0") }
-            Action.PROGRAM -> Button(onClick = { onLoad(action) }) { Text("Load and start") }
+        val button = media?.button
+        if (action != null && button != null) {
+            Button(onClick = { onLoad(action) }) { Text(button) }
+        } else {
             // Said rather than hidden: a file that is here and cannot be used is a
             // question, and a row that silently has no button does not answer it.
-            null -> Text(
-                "not a tape, disk or program",
+            Text(
+                media?.whyNot ?: "not a tape, disk or program",
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

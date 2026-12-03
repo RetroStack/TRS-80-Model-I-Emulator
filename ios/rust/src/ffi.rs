@@ -792,6 +792,7 @@ pub extern "C" fn trs80_text(
             TEXT_SYNTAX => return hand_over(crate::syntax::palette_json()),
             TEXT_CHAT_PROVIDERS => return hand_over(Emu::chat_providers_json()),
             TEXT_FITTINGS => return hand_over(Emu::fittings_json()),
+            TEXT_MEDIA => return hand_over(Emu::media_json()),
             _ => {
                 let emu = emu!(handle, std::ptr::null_mut());
                 match what {
@@ -837,6 +838,9 @@ pub const TEXT_CHAT: c_int = 11;
 /// What Setup inserts when the Expansion Interface or the floppy controller is switched on: a
 /// bare interface, and the drives of a two-drive system. Static: it describes the build.
 pub const TEXT_FITTINGS: c_int = 12;
+/// What each kind of file is and what its button says, by extension, from the host's own
+/// classifier. Static: it describes the build.
+pub const TEXT_MEDIA: c_int = 13;
 
 // ---- the debugger ---------------------------------------------------------------------
 

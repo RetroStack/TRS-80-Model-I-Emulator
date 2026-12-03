@@ -359,6 +359,13 @@ enum {
      * core's own values, so no app builds these shapes by hand. Static: it describes the build.
      */
     TRS80_TEXT_FITTINGS = 12,
+    /**
+     * What each kind of file is and what its button says, by lower-case extension, as JSON:
+     * `kind` (program, disk, tape or raw), and `button` and `hint`, or `why_not` for a raw
+     * image. From the host's own classifier; an extension it does not read is left out.
+     * Static: it describes the build.
+     */
+    TRS80_TEXT_MEDIA = 13,
 };
 
 /** A readout, as text. Caller frees. `addr` and `count` are only used by DISASM. */

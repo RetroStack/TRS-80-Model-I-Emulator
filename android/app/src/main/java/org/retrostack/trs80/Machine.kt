@@ -38,6 +38,33 @@ data class Status(
 data class Look(val green: Boolean = false, val scanlines: Boolean = false)
 
 /**
+ * What a file is, and what its button says: from the host's own classifier, through
+ * [Native.Text.MEDIA]. The app kept extension lists of its own, which drifted from the host's:
+ * a `.z80` was "not a tape, disk or program", and a `.bas` offered "Load and start".
+ *
+ * [kind] is `program`, `disk`, `tape` or `raw`; a raw image carries [whyNot] instead of a button.
+ */
+data class MediaKind(val kind: String, val button: String?, val hint: String?, val whyNot: String?) {
+    companion object {
+        /** The table, keyed by lower-case extension. */
+        fun table(json: String): Map<String, MediaKind> {
+            val o = org.json.JSONObject(json)
+            return o.keys().asSequence().associateWith { ext ->
+                val row = o.getJSONObject(ext)
+                fun text(key: String) = row.optString(key).ifEmpty { null }
+                MediaKind(row.optString("kind"), text("button"), text("hint"), text("why_not"))
+            }
+        }
+
+        /** What [name] is, by its extension in any case, or null for a file the host does not read. */
+        fun of(table: Map<String, MediaKind>, name: String): MediaKind? {
+            val ext = name.substringAfterLast('.', "")
+            return if (ext.isEmpty()) null else table[ext.lowercase()]
+        }
+    }
+}
+
+/**
  * Start from the saved machine, or from the default one when this build refuses it.
  *
  * A saved machine can be refused after an update, because a preset was renamed or the
@@ -642,6 +669,11 @@ class Machine private constructor(
          */
         fun fittings(): JSONObject =
             JSONObject(Native.nativeText(0L, Native.Text.FITTINGS, 0, 0) ?: "{}")
+
+        /** The host's media table, read once: it describes the build. */
+        val media: Map<String, MediaKind> by lazy {
+            MediaKind.table(Native.nativeText(0L, Native.Text.MEDIA, 0, 0) ?: "{}")
+        }
 
         /** Every provider the chat can talk to. */
         fun chatProviders(): List<ChatProvider> =

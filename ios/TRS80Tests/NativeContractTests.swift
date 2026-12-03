@@ -157,6 +157,7 @@ struct NativeContractTests {
             ("TEXT_CHAT_PROVIDERS", .chatProviders),
             ("TEXT_CHAT", .chat),
             ("TEXT_FITTINGS", .fittings),
+            ("TEXT_MEDIA", .media),
         ]
         for (name, text) in pairs {
             #expect(try Self.constant(name, in: ffi) == Int(text.rawValue), "\(name)")

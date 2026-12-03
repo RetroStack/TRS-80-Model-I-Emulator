@@ -33,6 +33,12 @@ use std::path::{Path, PathBuf};
 /// folder of anything at all, crawled. Point them at one directory if you want one.
 pub const MEDIA_DIR_VAR: &str = "TRS80_MEDIA_DIR";
 
+/// Every extension [`Media::of_path`] knows, lower case. For a front end that classifies
+/// files by a table of its own, so that table comes from here; a test holds the two together.
+pub const EXTENSIONS: &[&str] = &[
+    "asm", "z80", "bas", "cmd", "dsk", "dmk", "jv1", "jv3", "cas", "cpt", "wav", "bin",
+];
+
 /// What the machine can do with a file.
 ///
 /// `Program` carries the *agent's* own `kind` string rather than a display name, so the
@@ -464,6 +470,22 @@ fn rank(media: &Media) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The list says every extension the classifier knows, and nothing it does not.
+    #[test]
+    fn the_extension_list_is_what_the_classifier_knows() {
+        for ext in EXTENSIONS {
+            let media = Media::of_path(Path::new(&format!("x.{ext}")));
+            assert!(
+                !matches!(media, Media::Unknown(_)),
+                "{ext} is listed but unknown"
+            );
+        }
+        // And the other way: a few that should not be there.
+        for ext in ["txt", "zip", "rom"] {
+            assert!(!EXTENSIONS.contains(&ext));
+        }
+    }
 
     #[test]
     fn a_file_is_added_to_the_first_folder_searched() {

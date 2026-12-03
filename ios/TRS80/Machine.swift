@@ -198,10 +198,10 @@ final class Machine {
                 trs80_new(rootPath, configText, look.green, look.scanlines)
             }
         }
-        guard let started else {
-            pixels.deallocate()
-            return nil
-        }
+        // No `deallocate` here: every stored property is set by now, so Swift runs `deinit`
+        // for this failed initialiser, and `deinit` frees the buffer. Freeing it here as well
+        // was a double free, which aborted the app on a saved machine the build refuses.
+        guard let started else { return nil }
         self.handle = OpaquePointer(started)
     }
 

@@ -99,8 +99,14 @@ class MainActivity : ComponentActivity() {
         )
         // The machine someone last chose, so the app comes back as they left it. Empty
         // means the default 16K, which is what most Model I software assumed.
-        val config = prefs.getString("config", "") ?: ""
-        val started = Machine.start(this, config, look)
+        val (started, refused) = startOrDefault(
+            prefs.getString("config", "") ?: "",
+            start = { Machine.start(this, it, look) },
+            forget = { prefs.edit().remove("config").apply() },
+        )
+        refused?.let {
+            started.fail("the saved machine would not start, so this is the default one: $it")
+        }
         machine = started
         val pump = Audio(started)
         audio = pump

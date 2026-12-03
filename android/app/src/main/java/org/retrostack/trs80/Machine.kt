@@ -38,6 +38,29 @@ data class Status(
 data class Look(val green: Boolean = false, val scanlines: Boolean = false)
 
 /**
+ * Start from the saved machine, or from the default one when this build refuses it.
+ *
+ * A saved machine can be refused after an update, because a preset was renamed or the
+ * configuration gained a field. `Machine.start` threw, nothing caught it and the preference
+ * stayed, so every launch crashed. Now the saved one is forgotten through [forget], the default
+ * starts, and the reason comes back to be shown. A default that will not start either still
+ * throws: nothing is left to fall back to. iOS recovers the same way.
+ */
+internal fun <M> startOrDefault(
+    saved: String,
+    start: (String) -> M,
+    forget: () -> Unit,
+): Pair<M, String?> {
+    if (saved.isEmpty()) return start("") to null
+    return try {
+        start(saved) to null
+    } catch (e: RuntimeException) {
+        forget()
+        start("") to (e.message ?: e.toString())
+    }
+}
+
+/**
  * What the editor draws while debugging, decoded from [Native.Text.DEBUG].
  *
  * Decided in Rust — see `emu.rs` — and only drawn here: which lines hold breakpoints, which line

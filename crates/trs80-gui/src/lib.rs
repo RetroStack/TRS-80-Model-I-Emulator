@@ -229,6 +229,9 @@ pub(crate) struct App {
     /// it, because the flag lives on the CLI's own arguments — but `on_exit` is ours.
     /// Off by default: quitting should not rewrite files nobody asked it to.
     pub(crate) write_back_on_exit: bool,
+    /// Where the assembler's unsaved source is kept when the window goes without asking, as
+    /// Cmd-Q on macOS does, and where it is found again next time. `None` keeps nothing.
+    pub(crate) recovery: Option<std::path::PathBuf>,
     /// Where the window leaves `write_back_on_exit` as it closes, for [`run`]'s caller,
     /// which writes disks back after the window has gone.
     pub(crate) exit_write_back: std::rc::Rc<std::cell::Cell<bool>>,
@@ -494,6 +497,7 @@ impl App {
             blank_confirm: None,
             write_back_on_exit,
             exit_write_back: Default::default(),
+            recovery: None,
             confirm_restart: false,
             disasm_text: String::new(),
             mem_text: String::new(),
@@ -2283,6 +2287,7 @@ impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         // First, so the caller hears the answer even if something below goes wrong.
         self.exit_write_back.set(self.write_back_on_exit);
+        self.keep_unsaved_source();
         // Before the disk write-back, because that clears the drives' dirty marks and
         // this wants to record what was mounted while the machine still says so.
         if self.save_on_exit {
@@ -2357,6 +2362,13 @@ impl eframe::App for App {
             .is_some_and(|s| s.at.elapsed() > STATUS_LIFETIME)
         {
             self.status = None;
+        }
+        // Closing over unsaved source asks first, in the assembler, as Open does there.
+        if ctx.input(|i| i.viewport().close_requested()) && self.editor_holds_the_close() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+        if std::mem::take(&mut self.editor.close_window) {
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
         }
         self.hotkeys(ctx);
         self.handle_input(ctx, &view);
@@ -2551,6 +2563,8 @@ pub fn run(
         Box::new(move |_cc| {
             let mut app = App::new(session, &roms, media, started, save_to);
             app.exit_write_back = report;
+            app.recovery = trs80_host::files::user_dir().map(|d| d.join("unsaved.asm"));
+            app.recover_editor();
             Ok(Box::new(app))
         }),
     )?;

@@ -53,6 +53,8 @@ pub(crate) struct Editor {
     /// Something asked for that would throw away unsaved changes, held until the strip under
     /// the bar says what to do with them.
     pub(crate) unsaved: Option<Unsaved>,
+    /// Set once quitting has been answered, for the window to close itself on its next frame.
+    pub(crate) close_window: bool,
     /// The origin to assemble at, as typed. Parsed when Compile is pressed, so a half-typed
     /// address is not an error while you are typing it.
     pub(crate) origin: String,
@@ -115,6 +117,7 @@ impl Default for Editor {
             path: None,
             dirty: false,
             unsaved: None,
+            close_window: false,
             origin: default_origin(),
             highlighter: Highlighter::default(),
             built: None,
@@ -137,6 +140,8 @@ impl Default for Editor {
 pub(crate) enum Unsaved {
     /// Open this file in place of the buffer.
     Open(PathBuf),
+    /// Close the window.
+    Quit,
 }
 
 /// What to do with unsaved changes that something wants to replace.
@@ -599,8 +604,12 @@ impl App {
             {
                 self.editor_answer(Answer::Save);
             }
+            let discard = match self.editor.unsaved {
+                Some(Unsaved::Quit) => "Discard and quit",
+                _ => "Discard",
+            };
             if ui
-                .button("Discard")
+                .button(discard)
                 .on_hover_text("throw the changes away and go on")
                 .clicked()
             {
@@ -632,7 +641,76 @@ impl App {
         }
         match waiting {
             Unsaved::Open(path) => self.editor_read(path),
+            Unsaved::Quit => {
+                // Emptied, so the close it asks for passes the check that stopped the first.
+                self.editor.set_text(String::new(), None);
+                self.editor.close_window = true;
+            }
         }
+    }
+
+    /// Whether a request to close the main window has to wait for the assembler's unsaved
+    /// source. If so, the question is put in the assembler, which is opened to ask it.
+    pub(crate) fn editor_holds_the_close(&mut self) -> bool {
+        if self.editor.untouched() {
+            return false;
+        }
+        self.show_editor = true;
+        self.editor.unsaved = Some(Unsaved::Quit);
+        true
+    }
+
+    /// Put back what the editor held when the window last went without saving it.
+    ///
+    /// The exit hook writes it to [`App::recovery`]; it comes back as unsaved, because it
+    /// still is, and the file goes, so it is not offered twice.
+    pub(crate) fn recover_editor(&mut self) {
+        let Some(path) = self.recovery.clone() else {
+            return;
+        };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return;
+        };
+        if !self.editor.untouched() {
+            return;
+        }
+        self.editor.set_text(text, None);
+        self.editor.dirty = true;
+        let _ = std::fs::remove_file(&path);
+        self.say(
+            "the assembler source not saved when the window last closed is back in the assembler",
+        );
+    }
+
+    /// Keep the assembler's unsaved source when the window goes without asking.
+    ///
+    /// Cmd-Q on macOS reaches only the exit hook, never the close request that would have
+    /// asked, so this is the one chance. Kept whole or not at all, in [`App::recovery`].
+    pub(crate) fn keep_unsaved_source(&mut self) {
+        if self.editor.untouched() {
+            return;
+        }
+        let text = self.editor.text.as_bytes();
+        let kept = self
+            .recovery
+            .as_ref()
+            .map(|path| -> std::io::Result<&PathBuf> {
+                if let Some(dir) = path.parent() {
+                    std::fs::create_dir_all(dir)?;
+                }
+                trs80_host::files::replace(path, text)?;
+                Ok(path)
+            });
+        trs80_host::diag::warn(match kept {
+            Some(Ok(path)) => format!(
+                "the assembler source was not saved; it is kept in {} and comes back next time",
+                path.display()
+            ),
+            Some(Err(e)) => {
+                format!("the assembler source was not saved, and could not be kept: {e}")
+            }
+            None => "the assembler source was not saved".to_string(),
+        });
     }
 
     /// Ask for a breakpoint on a source line, or take one away.
@@ -2944,6 +3022,64 @@ mod tests {
         app.editor_open_path(third);
         assert_eq!(app.editor.text, "\tRET\n");
         app.session.shutdown();
+    }
+
+    /// Closing the window over unsaved source asks first, in the assembler.
+    ///
+    /// Nothing read the editor on the way out, though dirty disks got a warning: the only
+    /// sign of unsaved source was a mark in the title of a window that may not be open.
+    #[test]
+    fn closing_over_unsaved_source_asks_first() {
+        let mut app = app();
+        assert!(
+            !app.editor_holds_the_close(),
+            "nothing to lose, nothing held"
+        );
+
+        app.editor.text = "\tLD A,1\n".into();
+        app.editor.dirty = true;
+        app.show_editor = false;
+        assert!(app.editor_holds_the_close(), "the close went through");
+        assert!(app.show_editor, "the question is asked where the source is");
+        assert_eq!(app.editor.unsaved, Some(Unsaved::Quit));
+
+        app.editor_answer(Answer::Cancel);
+        assert!(!app.editor.close_window);
+        assert_eq!(app.editor.text, "\tLD A,1\n");
+
+        assert!(app.editor_holds_the_close());
+        app.editor_answer(Answer::Discard);
+        assert!(app.editor.close_window, "Discard goes on to close");
+        assert!(
+            !app.editor_holds_the_close(),
+            "and the close it asks for is let through"
+        );
+        app.session.shutdown();
+    }
+
+    /// What Cmd-Q takes is kept, and is back in the assembler next time.
+    ///
+    /// Cmd-Q on macOS never reaches the close request, only the exit hook, so asking is not
+    /// possible there. The source is written to the user's folder instead.
+    #[test]
+    fn quitting_keeps_unsaved_source_for_next_time() {
+        let dir = testkit::Scratch::new("recovery");
+        let kept = dir.0.join("unsaved.asm");
+        let mut app = app();
+        app.recovery = Some(kept.clone());
+        app.editor.text = "\tLD A,1\n".into();
+        app.editor.dirty = true;
+        eframe::App::on_exit(&mut app, None);
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "\tLD A,1\n");
+        app.session.shutdown();
+
+        let mut next = self::app();
+        next.recovery = Some(kept.clone());
+        next.recover_editor();
+        assert_eq!(next.editor.text, "\tLD A,1\n");
+        assert!(next.editor.dirty, "back as unsaved, because it still is");
+        assert!(!kept.exists(), "taken back, so it is not offered twice");
+        next.session.shutdown();
     }
 
     /// A window with a paused machine, built the way the real one is.

@@ -426,6 +426,10 @@ pub fn assemble(src: &str, mut opts: Options) -> Result<Assembly, Vec<Diagnostic
     for s in syms.map.values_mut() {
         s.refs = 0;
     }
+    // And pass two starts at the top of the file, before any global label, as each lenient
+    // pass did. Left as pass one ended, a `.LOCAL` above the first global read as one under
+    // the last global in the file.
+    syms.scope = String::new();
 
     // Pass 2: encode, now that every symbol is known.
     let mut pass2 = Pass::new(opts.origin, false);
@@ -1527,6 +1531,30 @@ mod tests {
              .LOOP:  NOP\n");
         // Each DJNZ reaches its own .LOOP, so both displacements are 0.
         assert_eq!(bytes, vec![0x10, 0x00, 0x00, 0x10, 0x00, 0x00]);
+    }
+
+    /// A local label used before the first global reaches the one it names, not one under
+    /// the last global in the file.
+    ///
+    /// Pass two started in the scope pass one ended in, so `.SKIP` at the top read as
+    /// `MAIN.SKIP`, which did not exist; and where it did, a jump went to the wrong place
+    /// without a word.
+    #[test]
+    fn a_local_label_before_any_global_is_scoped_from_the_top() {
+        let src = "\tJR\t.SKIP\n\tNOP\n.SKIP:\tRET\nMAIN:\tNOP\n";
+        assert_eq!(asm(src), vec![0x18, 0x01, 0x00, 0xC9, 0x00]);
+        // And with a colliding local under the last global, each jump still finds its own.
+        let src = "\tORG\t0\n\tJR\t.L\n.L:\tNOP\nMAIN:\tJR\t.L\n\tNOP\n.L:\tRET\n";
+        assert_eq!(asm(src), vec![0x18, 0x00, 0x00, 0x18, 0x01, 0x00, 0xC9]);
+    }
+
+    /// `JR` always takes a target. On its own it assembled to the single byte 18h, so the
+    /// next instruction's first byte became the jump's displacement when it ran.
+    #[test]
+    fn a_bare_jr_is_an_error() {
+        let said = err("\tJR\n");
+        assert!(said.contains("takes a target"), "{said}");
+        assert_eq!(asm("\tJR\t$\n"), vec![0x18, 0xFE]);
     }
 
     /// An `EQU` that refers forward assembles with its real value.

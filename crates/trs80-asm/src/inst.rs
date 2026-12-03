@@ -112,7 +112,7 @@ const BLOCK: [(&str, u8); 16] = [
     ("INDR", 0xBA),
     ("OTDR", 0xBB),
 ];
-const SIMPLE: [(&str, u8); 15] = [
+const SIMPLE: [(&str, u8); 14] = [
     ("NOP", 0x00),
     ("RLCA", 0x07),
     ("RRCA", 0x0F),
@@ -127,7 +127,6 @@ const SIMPLE: [(&str, u8); 15] = [
     ("DI", 0xF3),
     ("EI", 0xFB),
     ("RET", 0xC9),
-    ("JR", 0x18),
 ];
 
 /// Look up an 8-bit register name.
@@ -225,7 +224,8 @@ pub fn encode(mnemonic: &str, a: &Op, b: &Op, c: &Op, pc: u16, resolved: bool) -
     let m = mnemonic.to_ascii_uppercase();
 
     if let Some(&(_, byte)) = SIMPLE.iter().find(|(n, _)| *n == m) {
-        // `RET cc` and `JR e` share names with no-operand forms.
+        // `RET cc` shares its name with the no-operand form. `JR` has none, so a bare
+        // `JR` goes on to its own arm and is refused for having no target.
         if matches!(a, Op::None) {
             return ok(&[byte]);
         }

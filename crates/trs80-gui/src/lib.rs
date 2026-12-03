@@ -235,6 +235,8 @@ pub(crate) struct App {
     /// Where the window leaves `write_back_on_exit` as it closes, for [`run`]'s caller,
     /// which writes disks back after the window has gone.
     pub(crate) exit_write_back: std::rc::Rc<std::cell::Cell<bool>>,
+    /// The machine keys a person is holding down, so they can all be let go when focus leaves.
+    held: std::collections::HashSet<Key>,
     /// Set when "Restart machine" is pressed with unwritten disk changes, so the button
     /// asks before discarding them. One flag rather than a modal: the panel is already
     /// on screen, and a modal over a live emulator is worse than a second button.
@@ -497,6 +499,7 @@ impl App {
             blank_confirm: None,
             write_back_on_exit,
             exit_write_back: Default::default(),
+            held: Default::default(),
             recovery: None,
             confirm_restart: false,
             disasm_text: String::new(),
@@ -576,81 +579,9 @@ impl App {
     /// exactly that.
     fn handle_input(&mut self, ctx: &egui::Context, view: &MachineView) {
         let lowercase = view.config.lowercase_mod;
-        // egui hands every widget the same event queue, and a `TextEdit` reads a
-        // filtered *copy* of it — so a focused text field does not stop the machine
-        // from also receiving what is typed into it. Without this, entering an address
-        // in the debugger types that address at the BASIC prompt as well, and Backspace
-        // is mapped to `Key::Left`, which is the ROM's destructive backspace.
-        //
-        // The function keys are not affected: `hotkeys` reads them before this runs, so
-        // F10 still closes the panel a field is being typed into.
-        if ctx.wants_keyboard_input() {
-            return;
-        }
-        let mut posts: Vec<(Key, bool)> = Vec::new();
-
-        ctx.input(|i| {
-            for event in &i.events {
-                match event {
-                    egui::Event::Key {
-                        key,
-                        pressed,
-                        modifiers,
-                        ..
-                    } => {
-                        // Function keys drive the emulator, not the machine.
-                        if matches!(
-                            key,
-                            egui::Key::F1
-                                | egui::Key::F2
-                                | egui::Key::F3
-                                | egui::Key::F4
-                                | egui::Key::F5
-                                | egui::Key::F6
-                                | egui::Key::F7
-                                | egui::Key::F8
-                                | egui::Key::F9
-                                | egui::Key::F10
-                                | egui::Key::F12
-                        ) {
-                            continue;
-                        }
-                        if let Some(k) = keymap::special(*key) {
-                            posts.push((k, *pressed));
-                            continue;
-                        }
-                        if self.key_mode == KeyMode::Positional {
-                            if let Some(k) = keymap::positional(*key) {
-                                posts.push((Key::Shift, modifiers.shift));
-                                posts.push((k, *pressed));
-                            }
-                        }
-                    }
-                    // In symbolic mode the text event is the source of truth, because
-                    // it already accounts for the host's own layout and modifiers.
-                    egui::Event::Text(t) if self.key_mode == KeyMode::Symbolic => {
-                        for ch in t.chars() {
-                            if let Some((k, shift)) =
-                                // The *running* machine's setting, not `pending`, which
-                                // is what the user has typed into the settings panel and
-                                // has not restarted into yet. Reading it here decoded
-                                // live keystrokes against a machine that does not exist.
-                                trs80_core::keyboard::ascii_to_key(ch, lowercase)
-                            {
-                                posts.push((Key::Shift, shift));
-                                posts.push((k, true));
-                                posts.push((k, false));
-                                if shift {
-                                    posts.push((Key::Shift, false));
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        });
-
+        let to_widget = ctx.wants_keyboard_input();
+        let events = ctx.input(|i| i.events.clone());
+        let posts = keyboard_posts(&events, self.key_mode, lowercase, to_widget, &mut self.held);
         if posts.is_empty() {
             return;
         }
@@ -662,9 +593,23 @@ impl App {
             let mut t = now;
             let mut i = 0;
             while i < posts.len() {
-                let (key, down) = posts[i];
+                let (key, down) = match posts[i] {
+                    // In its place in the order, so a key pressed earlier in the same frame
+                    // is let go too, rather than pressed after the release.
+                    Post::ReleaseAll => {
+                        ctx.machine.schedule_input(trs80_core::ScheduledInput {
+                            at: t,
+                            source: InputSource::Human,
+                            kind: InputKind::ReleaseAll,
+                        });
+                        i += 1;
+                        continue;
+                    }
+                    Post::Key(key, down) => (key, down),
+                };
                 // A press immediately followed by its own release is a tap.
-                let tap = down && posts.get(i + 1).is_some_and(|&(k2, d2)| k2 == key && !d2);
+                let tap =
+                    down && matches!(posts.get(i + 1), Some(&Post::Key(k2, false)) if k2 == key);
                 if tap {
                     let timing = TypingTiming::FAST;
                     ctx.machine.schedule_input(trs80_core::ScheduledInput {
@@ -2584,6 +2529,118 @@ pub fn run(
     })
 }
 
+/// What one frame's events ask of the machine's keyboard.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Post {
+    Key(Key, bool),
+    /// Let go of every key a person is holding.
+    ReleaseAll,
+}
+
+/// Translate one frame's events into what the machine's keyboard should do.
+///
+/// `held` is the keys pressed and not yet released, kept between frames. When focus leaves the
+/// window, or moves to a widget here (`to_widget`), they are all let go, once: winit sends no
+/// key-up after focus leaves on macOS, nor when a text field takes the keyboard, so a held
+/// arrow, Space or Esc stayed down in the matrix until it was pressed again.
+fn keyboard_posts(
+    events: &[egui::Event],
+    mode: KeyMode,
+    lowercase: bool,
+    to_widget: bool,
+    held: &mut std::collections::HashSet<Key>,
+) -> Vec<Post> {
+    use std::collections::HashSet;
+    fn let_go(posts: &mut Vec<Post>, held: &mut HashSet<Key>) {
+        if !held.is_empty() {
+            held.clear();
+            posts.push(Post::ReleaseAll);
+        }
+    }
+    fn press(posts: &mut Vec<Post>, held: &mut HashSet<Key>, k: Key, down: bool) {
+        if down {
+            held.insert(k);
+        } else {
+            held.remove(&k);
+        }
+        posts.push(Post::Key(k, down));
+    }
+    let mut posts = Vec::new();
+    // egui hands every widget the same event queue, and a `TextEdit` reads a
+    // filtered *copy* of it — so a focused text field does not stop the machine
+    // from also receiving what is typed into it. Without this, entering an address
+    // in the debugger types that address at the BASIC prompt as well, and Backspace
+    // is mapped to `Key::Left`, which is the ROM's destructive backspace.
+    //
+    // The function keys are not affected: `hotkeys` reads them before this runs, so
+    // F10 still closes the panel a field is being typed into.
+    if to_widget {
+        let_go(&mut posts, held);
+        return posts;
+    }
+    for event in events {
+        match event {
+            egui::Event::WindowFocused(false) => let_go(&mut posts, held),
+            egui::Event::Key {
+                key,
+                pressed,
+                modifiers,
+                ..
+            } => {
+                // Function keys drive the emulator, not the machine.
+                if matches!(
+                    key,
+                    egui::Key::F1
+                        | egui::Key::F2
+                        | egui::Key::F3
+                        | egui::Key::F4
+                        | egui::Key::F5
+                        | egui::Key::F6
+                        | egui::Key::F7
+                        | egui::Key::F8
+                        | egui::Key::F9
+                        | egui::Key::F10
+                        | egui::Key::F12
+                ) {
+                    continue;
+                }
+                if let Some(k) = keymap::special(*key) {
+                    press(&mut posts, held, k, *pressed);
+                    continue;
+                }
+                if mode == KeyMode::Positional {
+                    if let Some(k) = keymap::positional(*key) {
+                        press(&mut posts, held, Key::Shift, modifiers.shift);
+                        press(&mut posts, held, k, *pressed);
+                    }
+                }
+            }
+            // In symbolic mode the text event is the source of truth, because
+            // it already accounts for the host's own layout and modifiers.
+            egui::Event::Text(t) if mode == KeyMode::Symbolic => {
+                for ch in t.chars() {
+                    if let Some((k, shift)) =
+                        // The *running* machine's setting, not `pending`, which
+                        // is what the user has typed into the settings panel and
+                        // has not restarted into yet. Reading it here decoded
+                        // live keystrokes against a machine that does not exist.
+                        trs80_core::keyboard::ascii_to_key(ch, lowercase)
+                    {
+                        press(&mut posts, held, Key::Shift, shift);
+                        press(&mut posts, held, k, true);
+                        press(&mut posts, held, k, false);
+                        if shift {
+                            press(&mut posts, held, Key::Shift, false);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    posts
+}
+
 /// What to say about a setting whose value this build does not know, or `None` when it
 /// knows it or none was given.
 ///
@@ -2708,6 +2765,59 @@ mod tests {
             dim.0 < bright.0 && dim.1 < bright.1 && dim.2 < bright.2,
             "the dim half should be darker: {dim:?} against {bright:?}"
         );
+    }
+
+    /// A key held when the window loses focus is let go.
+    ///
+    /// winit sends no key-up after focus leaves the window on macOS, nor when focus moves to a
+    /// text field here, so a held arrow, Space or Esc stayed down in the matrix until it was
+    /// pressed again.
+    #[test]
+    fn a_held_key_is_let_go_when_focus_leaves() {
+        let down = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut held = std::collections::HashSet::new();
+        let posts = keyboard_posts(
+            &[down(egui::Key::ArrowRight)],
+            KeyMode::Symbolic,
+            false,
+            false,
+            &mut held,
+        );
+        assert_eq!(posts, vec![Post::Key(Key::Right, true)]);
+
+        let posts = keyboard_posts(
+            &[egui::Event::WindowFocused(false)],
+            KeyMode::Symbolic,
+            false,
+            false,
+            &mut held,
+        );
+        assert_eq!(posts, vec![Post::ReleaseAll], "focus left the window");
+        let again = keyboard_posts(
+            &[egui::Event::WindowFocused(false)],
+            KeyMode::Symbolic,
+            false,
+            false,
+            &mut held,
+        );
+        assert!(again.is_empty(), "once is enough");
+
+        // Focus moving to a field here: the field takes the events from then on.
+        keyboard_posts(
+            &[down(egui::Key::Space)],
+            KeyMode::Positional,
+            false,
+            false,
+            &mut held,
+        );
+        let posts = keyboard_posts(&[], KeyMode::Positional, false, true, &mut held);
+        assert_eq!(posts, vec![Post::ReleaseAll], "focus moved to a widget");
     }
 
     /// A restart forgets the media it did not put back.

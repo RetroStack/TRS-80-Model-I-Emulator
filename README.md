@@ -296,6 +296,13 @@ string, so the log can be pasted into a bug report. Put `trs80 --version` beside
 names the commit the binary was built from (a release build says; a source build says
 `unknown`), the features it has and the platform.
 
+## Phones and tablets
+
+The same emulator runs as an Android app and an iOS app, with the drawn keyboard, a game pad,
+the media library and the RetroStore, the assembler and its chat, and the debugger. Both are
+built from this repository: see [android/README.md](android/README.md) and
+[ios/README.md](ios/README.md) for what each does, how to build it and how it is tested.
+
 ## For an agent
 
 ```json
@@ -415,10 +422,15 @@ trs80-chat    a conversation with a language model that works the machine
 trs80-http    the tool dispatcher over HTTP, and a browser view
 trs80-gui     the desktop window
 trs80-cli     the `trs80` binary
+trs80-mobile  what both phone apps share: the machine, its readouts and the chat, behind one type
+
+android/rust  the JNI bridge the Android app calls, over trs80-mobile
+ios/rust      the C ABI the iOS app calls, over trs80-mobile (include/trs80.h)
 ```
 
 Each crate has a README of its own in `crates/<name>/`, with what it is, what it is used
-for, its public surface and how it is checked.
+for, its public surface and how it is checked. The two bridges are workspaces of their own,
+with lockfiles of their own, outside `crates/`; they depend on the workspace crates by path.
 
 `trs80-tape`, `trs80-disk`, `trs80-basic` and `trs80-asm` are `no_std` and know
 nothing about the machine — they are pure codecs, which is what lets the tests point them at the ROM and
@@ -461,7 +473,14 @@ cd tests/fixtures/z80-single-step && git sparse-checkout set v1
 ```
 
 Without them that test reports what it skipped and passes, so a fresh clone still
-builds green. The `zex` example above is a manual check, not part of `cargo test`: it
+builds green.
+
+The phone apps are tested by `android/test.sh` and `ios/test.sh`: each runs its bridge's Rust
+tests and then the app's own (JVM unit tests on Android, the iOS simulator's XCTest), and
+`--strict` makes a missing SDK or simulator a failure rather than a skip. CI builds, lints and
+tests both bridges on every push, but the Kotlin and Swift halves only through those scripts,
+so a change to a crate the bridges use (`trs80-core`, `trs80-host`, `trs80-agent`,
+`trs80-chat`, `trs80-retrostore`, `trs80-mobile`) is checked with both before it lands. The `zex` example above is a manual check, not part of `cargo test`: it
 needs `zexall.com` and `zexdoc.com` (Frank Cringle's exercisers, about 8 KB each), which
 are not in the repository either — drop them in `tests/fixtures/`.
 

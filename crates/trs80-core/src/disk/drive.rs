@@ -289,6 +289,28 @@ impl Drive {
         Some(&mut self.patches[at].data)
     }
 
+    /// The track under the head, ready to be formatted: as [`Drive::track_mut`], or a blank
+    /// track of `len` bytes of `filler` where the disk has none, a cylinder past the end of
+    /// the image or a side it never had. Formatting is what puts a track there; the head
+    /// cannot be past the drive's last cylinder, so neither can the track. `None` with no
+    /// disk in the drive.
+    pub fn track_for_format(&mut self, side: u8, len: usize, filler: u8) -> Option<&mut Track> {
+        let head = self.head;
+        let there = self.image.as_ref()?.track(head, side).is_some()
+            || self
+                .patches
+                .iter()
+                .any(|p| p.track == head && p.side == side);
+        if !there {
+            self.patches.push(Patch {
+                track: head,
+                side,
+                data: Track::new(alloc::vec![filler; len], Vec::new()),
+            });
+        }
+        self.track_mut(side)
+    }
+
     /// The disk as it now stands: what was mounted, plus everything written to it.
     ///
     /// This is what a host writes back to a file. It is built on demand rather than
@@ -299,8 +321,20 @@ impl Drive {
         if self.patches.is_empty() {
             return Some((**base).clone());
         }
-        let mut tracks = Vec::with_capacity(base.tracks() as usize);
-        for t in 0..base.tracks() {
+        // A format can have reached past the image's last cylinder or onto a side it did not
+        // have, and the disk grows to take it; the cylinders between stay unformatted.
+        let count = self
+            .patches
+            .iter()
+            .map(|p| p.track + 1)
+            .fold(base.tracks(), u8::max);
+        let sides = self
+            .patches
+            .iter()
+            .map(|p| p.side + 1)
+            .fold(base.sides(), u8::max);
+        let mut tracks = Vec::with_capacity(count as usize);
+        for t in 0..count {
             let mut sides: [Option<Track>; 2] = [None, None];
             for (s, slot) in sides.iter_mut().enumerate() {
                 let s = s as u8;
@@ -313,7 +347,7 @@ impl Drive {
             }
             tracks.push(sides);
         }
-        Some(DiskImage::new(tracks, base.sides(), base.write_protected()))
+        Some(DiskImage::new(tracks, sides, base.write_protected()))
     }
 }
 

@@ -367,11 +367,15 @@ impl Fdc {
                     self.fail(cycle, status::WRITE_PROTECT);
                     return;
                 }
-                let Some(track) = self.drives[n].track(side) else {
+                if !self.drives[n].loaded() {
                     self.fail(cycle, status::NOT_FOUND);
                     return;
-                };
-                let len = track.len();
+                }
+                // One revolution at the density being written, index to index, whatever
+                // was on the track before: sizing it from the old track cut an MFM format
+                // of an FM track off half way. A track the image does not have yet is made
+                // when the format is laid down; see `Drive::track_for_format`.
+                let len = density.bytes_per_revolution();
                 (Xfer::WriteTrack, Vec::with_capacity(len), len, 0)
             }
         };
@@ -493,15 +497,14 @@ impl Fdc {
             }
             Xfer::WriteTrack if t.pos > 0 => {
                 let density = t.density;
-                if let Some(track) = self.drives[n].track_mut(side) {
-                    let filler = match density {
-                        Density::Single => 0xFF,
-                        Density::Double => 0x4E,
-                    };
-                    let capacity = track.bytes.len();
+                let filler = match density {
+                    Density::Single => 0xFF,
+                    Density::Double => 0x4E,
+                };
+                if let Some(track) = self.drives[n].track_for_format(side, t.len, filler) {
                     track.bytes.clear();
                     track.bytes.extend_from_slice(&t.buf);
-                    track.bytes.resize(capacity, filler);
+                    track.bytes.resize(t.len, filler);
                     // After a format the only truth is the surface.
                     track.reindex(density);
                 }
@@ -815,6 +818,81 @@ mod tests {
             assert_eq!(track.read_sector_data(&found).unwrap()[0], 0xC0 | sector);
             assert_eq!(found.id.track, 7);
         }
+    }
+
+    /// An MFM format stream for `sectors` 256-byte sectors on `track`, the shape a
+    /// double-density `FORMAT` writes.
+    fn mfm_format(track: u8, sectors: u8) -> Vec<u8> {
+        let mut stream: Vec<u8> = Vec::new();
+        stream.extend([0x4E; 32]);
+        for sector in 0..sectors {
+            stream.extend([0x00; 12]);
+            stream.extend([0xF5, 0xF5, 0xF5, 0xFE, track, 0, sector, 1, 0xF7]);
+            stream.extend([0x4E; 22]);
+            stream.extend([0x00; 12]);
+            stream.extend([0xF5, 0xF5, 0xF5, 0xFB]);
+            stream.extend([0x40 | sector; 256]);
+            stream.push(0xF7);
+            stream.extend([0x4E; 24]);
+        }
+        stream.resize(Density::Double.bytes_per_revolution(), 0x4E);
+        stream
+    }
+
+    /// Formatting a single-density disk as double density, which is what anyone with a
+    /// doubler does with the blank disks every front end makes. Write Track sized its
+    /// buffer from the track already there, 3,125 bytes of FM, so an 18-sector MFM format
+    /// (some 6,200 bytes) was cut off half way and the second half of the track was lost.
+    #[test]
+    fn an_mfm_format_on_a_single_density_disk_gets_a_whole_double_density_track() {
+        let mut f = fdc_with(crate::config::Doubler::Percom);
+        f.set_controller(Controller::Fd1791);
+        f.drives[0].seek_to(1);
+
+        let mut cycle = 0u64;
+        f.write(REG_COMMAND, 0xF4, cycle, SEL0);
+        feed(&mut f, &mfm_format(1, 18), &mut cycle);
+
+        let track = f.drives[0].track(0).unwrap();
+        assert_eq!(track.len(), Density::Double.bytes_per_revolution());
+        assert_eq!(track.idams.len(), 18, "the format was cut short");
+        for sector in 0..18u8 {
+            let found = track
+                .find(1, sector, None, Density::Double)
+                .unwrap_or_else(|| panic!("sector {sector} vanished"));
+            assert!(
+                !track.data_crc_error(&found),
+                "sector {sector}: bad data CRC"
+            );
+            assert_eq!(track.read_sector_data(&found).unwrap()[0], 0x40 | sector);
+        }
+    }
+
+    /// Formatting a cylinder the image does not have. Blank disks have thirty-five tracks
+    /// and drives forty, so a forty-track `FORMAT` reached cylinder 35 and failed with
+    /// RECORD NOT FOUND, a status Write Track never gives on the chip. The disk grows to
+    /// the cylinder formatted, and the cylinders skipped stay unformatted.
+    #[test]
+    fn write_track_past_the_end_of_the_image_formats_a_new_track() {
+        let mut f = fdc_with(crate::config::Doubler::Percom);
+        f.set_controller(Controller::Fd1791);
+        f.drives[0].seek_to(37);
+
+        let mut cycle = 0u64;
+        f.write(REG_COMMAND, 0xF4, cycle, SEL0);
+        feed(&mut f, &mfm_format(37, 18), &mut cycle);
+        let cycle = settle(&f, cycle);
+        assert_eq!(f.status(cycle, SEL0) & status::NOT_FOUND, 0);
+
+        let track = f.drives[0].track(0).expect("the format made a track");
+        assert_eq!(track.idams.len(), 18);
+        let disk = f.drives[0].contents().unwrap();
+        assert_eq!(disk.tracks(), 38);
+        assert!(
+            disk.track(36, 0).is_none(),
+            "a skipped cylinder stays unformatted"
+        );
+        assert_eq!(disk.track(37, 0).unwrap().idams.len(), 18);
     }
 
     /// The MFM format stream, which is where the token expansion earns its keep: `F5`

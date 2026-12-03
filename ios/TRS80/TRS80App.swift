@@ -48,6 +48,15 @@ struct TRS80App: App {
             UserDefaults.standard.removeObject(forKey: "config")
             return
         }
+        // The game pad as it was left. Rust puts right anything in it that no longer makes
+        // sense, and says what it changed.
+        if let saved = UserDefaults.standard.string(forKey: "pad") {
+            let fixed = started.setPad(saved)
+            if !fixed.isEmpty {
+                let notes = fixed.split(separator: "\n").joined(separator: "; ")
+                started.say("the saved game pad was put right: \(notes)")
+            }
+        }
         machine = started
         audio = Audio(machine: started)
     }

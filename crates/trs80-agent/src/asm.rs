@@ -412,6 +412,14 @@ impl SourceBreaks {
         self.loaded = false;
     }
 
+    /// The machine was replaced by a new one, which holds none of the old one's breakpoints and
+    /// none of the build. The marks and the map stay, as they are about the source; nothing is
+    /// armed, and the next load arms them again.
+    pub fn machine_replaced(&mut self) {
+        self.armed.clear();
+        self.loaded = false;
+    }
+
     /// Ask for a breakpoint on a line, or take one away. Answers the line that changed.
     ///
     /// A click on a mark takes that mark away. Anywhere else, the line lands where

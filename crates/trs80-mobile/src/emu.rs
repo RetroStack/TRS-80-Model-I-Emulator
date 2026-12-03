@@ -222,6 +222,12 @@ impl Emu {
         // old machine right now: the old machine is shut down only once that call is done.
         next.chat = self.chat.take();
         next.skills_file = self.skills_file.take();
+        // The pad and the breakpoint marks are the person's, not the machine's, and the apps go on
+        // drawing them: left behind, a button labelled Z posted SPACE and the dots went. Nothing is
+        // held on the new machine, and nothing is armed in it until the next load.
+        next.pad = std::mem::take(&mut self.pad);
+        next.breaks = std::mem::take(&mut self.breaks);
+        next.breaks.machine_replaced();
         let tools = next.chat_tools();
         // Swap rather than assign field by field: the old session's thread is shut down
         // by `Drop`, and doing it in the wrong order would leave two machines running.
@@ -1900,6 +1906,40 @@ mod tests {
     fn emu(name: &str) -> Emu {
         Emu::new(MachineConfig::base_16k(), temp_root(name), Look::default())
             .expect("a machine starts")
+    }
+
+    /// A machine rebuilt by Apply, a preset or a store switch keeps the game pad and the
+    /// editor's breakpoint marks.
+    ///
+    /// `reconfigure` built the new machine with a default pad and no marks, while the apps kept
+    /// drawing the old ones: a button labelled Z posted SPACE, and the breakpoint dots vanished,
+    /// though they are meant to outlast everything but opening another file.
+    #[test]
+    fn a_rebuilt_machine_keeps_the_pad_and_the_marks() {
+        let mut emu = emu("rebuild-keeps");
+        let pad = pad::Pad {
+            on: true,
+            opacity: 40,
+            ..Default::default()
+        };
+        emu.set_pad(&pad.to_json());
+        let before = emu.pad().to_json();
+        emu.toggle_break(4);
+
+        emu.reconfigure(MachineConfig::base_16k())
+            .expect("it rebuilds");
+
+        assert_eq!(
+            emu.pad().to_json(),
+            before,
+            "the pad went back to its defaults"
+        );
+        let debug: serde_json::Value = serde_json::from_str(&emu.debug_json()).unwrap();
+        assert_eq!(debug["breaks"], serde_json::json!([4]), "the marks went");
+        assert_eq!(
+            debug["live"], false,
+            "nothing is armed in a machine just built"
+        );
     }
 
     /// What Setup inserts when the Expansion Interface or the controller is switched on makes

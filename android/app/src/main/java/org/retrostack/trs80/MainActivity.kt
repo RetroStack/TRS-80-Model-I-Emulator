@@ -107,6 +107,15 @@ class MainActivity : ComponentActivity() {
         refused?.let {
             started.fail("the saved machine would not start, so this is the default one: $it")
         }
+        // The game pad as it was left. Rust puts right anything in it that no longer makes
+        // sense, and says what it changed. It was never saved, so every launch began again
+        // from the default pad.
+        prefs.getString("pad", null)?.let { saved ->
+            val fixed = started.setPad(saved)
+            if (fixed.isNotEmpty()) {
+                started.say("the saved game pad was put right: ${fixed.lines().joinToString("; ")}")
+            }
+        }
         machine = started
         val pump = Audio(started)
         audio = pump
@@ -129,6 +138,7 @@ class MainActivity : ComponentActivity() {
                         },
                         onConfigChanged = { prefs.edit().putString("config", it).apply() },
                         onSoundChanged = { prefs.edit().putBoolean("sound", it).apply() },
+                        onPadChanged = { prefs.edit().putString("pad", it).apply() },
                     )
                 }
             }
@@ -209,6 +219,7 @@ private fun Emulator(
     onLookChanged: (Look) -> Unit,
     onConfigChanged: (String) -> Unit,
     onSoundChanged: (Boolean) -> Unit,
+    onPadChanged: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val status by machine.status.collectAsStateWithLifecycle()
@@ -413,7 +424,10 @@ private fun Emulator(
                     },
                 )
 
-                Sheet.PAD -> PadSheet(machine, pad) { pad = it }
+                Sheet.PAD -> PadSheet(machine, pad) {
+                    pad = it
+                    onPadChanged(machine.padJson())
+                }
 
                 Sheet.EDITOR -> EditorSheet(machine, editor, chat, status, below = {
                     // Unknown until the sheet has measured itself and has stops to be at.

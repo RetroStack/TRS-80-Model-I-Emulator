@@ -645,7 +645,11 @@ struct PadSheet: View {
     /// what is posted cannot drift apart.
     private func store(_ next: Machine.Pad) {
         machine.setPad(next.json())
-        pad = Machine.Pad.of(machine.padJSON())
+        let stored = machine.padJSON()
+        pad = Machine.Pad.of(stored)
+        // Kept, and put back at the next launch: it was never saved, so every launch began
+        // again from the default pad.
+        UserDefaults.standard.set(stored, forKey: "pad")
     }
 
     private func binding<T>(_ path: WritableKeyPath<Machine.Pad, T>) -> Binding<T> {

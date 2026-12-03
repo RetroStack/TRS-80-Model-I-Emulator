@@ -198,7 +198,8 @@ struct MachineArgs {
     /// Put a disk in drive 3.
     #[arg(long, value_name = "FILE")]
     disk3: Option<PathBuf>,
-    /// Fit a double-density adapter: `percom` or `tandy`. Implies a controller.
+    /// Fit a double-density adapter: `percom` or `tandy`. Implies a controller. `none`
+    /// takes out one the machine already has.
     #[arg(long, value_name = "PERCOM|TANDY")]
     doubler: Option<String>,
     /// Fit the RS-232 card and plug it into something: `loopback`, `tcp:HOST:PORT`,
@@ -456,7 +457,7 @@ impl MachineArgs {
                 (true, _) if self.dos.is_some() => Some("--dos"),
                 (true, _) => Some("--disk0..3"),
                 (_, Some(_)) => Some("--serial"),
-                _ if self.doubler()? != Doubler::None => Some("--doubler"),
+                _ if self.doubler()?.is_some_and(|d| d != Doubler::None) => Some("--doubler"),
                 _ if self.printer => Some("--printer"),
                 _ => None,
             };
@@ -502,24 +503,29 @@ impl MachineArgs {
     /// of literal-minded, and the Expansion Interface has to be there too — the
     /// controller lives on it.
     fn fit_disks(&self, cfg: &mut MachineConfig) -> Result<()> {
-        // An explicit `--doubler` wins; otherwise a named system asks for what it needs.
+        // A typed `--doubler` wins, `none` included; otherwise a named system that needs
+        // one asks for it; otherwise the machine keeps its own. An untyped flag used to
+        // read as `none` and be written over the machine's doubler whenever a disk was
+        // present, remembered ones included, so a saved Percom machine lost it for good.
         let doubler = match (self.doubler()?, self.dos()?) {
-            (Doubler::None, Some((dos, _))) => dos.doubler(),
-            (explicit, _) => explicit,
+            (Some(typed), _) => Some(typed),
+            (None, Some((dos, _))) if dos.doubler() != Doubler::None => Some(dos.doubler()),
+            _ => None,
         };
         let disks = self.disks()?;
-        if disks.iter().all(|d| d.is_none()) && doubler == Doubler::None {
-            return Ok(());
+        if disks.iter().any(Option::is_some) || doubler.is_some_and(|d| d != Doubler::None) {
+            let ei = cfg.ei.get_or_insert_with(Default::default);
+            ei.disk.fitted = true;
+            for (spec, path) in ei.disk.drives.iter_mut().zip(disks.iter()) {
+                spec.present = spec.present || path.is_some();
+            }
+            // A controller with nowhere to put a disk is not a machine anyone wants.
+            if ei.disk.drives.iter().all(|d| !d.present) {
+                ei.disk.drives[0].present = true;
+            }
         }
-        let ei = cfg.ei.get_or_insert_with(Default::default);
-        ei.disk.fitted = true;
-        ei.disk.doubler = doubler;
-        for (spec, path) in ei.disk.drives.iter_mut().zip(disks.iter()) {
-            spec.present = spec.present || path.is_some();
-        }
-        // A controller with nowhere to put a disk is not a machine anyone wants.
-        if ei.disk.drives.iter().all(|d| !d.present) {
-            ei.disk.drives[0].present = true;
+        if let (Some(d), Some(ei)) = (doubler, cfg.ei.as_mut()) {
+            ei.disk.doubler = d;
         }
         Ok(())
     }
@@ -710,11 +716,12 @@ impl MachineArgs {
         self.saved().map(|c| c.loaded.clone()).unwrap_or_default()
     }
 
-    fn doubler(&self) -> Result<Doubler> {
-        match self.doubler.as_deref() {
-            None => Ok(Doubler::None),
-            Some(s) => pick("doubler", s, &Doubler::ALL, Doubler::parse, Doubler::name),
-        }
+    /// The doubler `--doubler` names, or `None` when it was not typed.
+    fn doubler(&self) -> Result<Option<Doubler>> {
+        self.doubler
+            .as_deref()
+            .map(|s| pick("doubler", s, &Doubler::ALL, Doubler::parse, Doubler::name))
+            .transpose()
     }
 
     /// The speed to start at. Authentic unless something said otherwise.
@@ -2128,6 +2135,57 @@ mod tests {
             "the saved jumper was not named by any flag and must survive"
         );
         assert_eq!(cfg.ram_fill, trs80_core::config::RamFill::Pattern(0xE5));
+    }
+
+    /// A saved Percom machine, with the disk it last had in drive 0.
+    fn saved_percom_with_a_disk() -> trs80_host::Settings {
+        let core = MachineConfig::preset("ei-48k-doubler").unwrap();
+        assert_eq!(core.ei.as_ref().unwrap().disk.doubler, Doubler::Percom);
+        trs80_host::Settings {
+            machine: (&core).into(),
+            loaded: trs80_host::settings::Loaded {
+                disk0: Some(PathBuf::from("game.dsk")),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    fn doubler_of(args: &MachineArgs) -> Doubler {
+        args.config().unwrap().ei.unwrap().disk.doubler
+    }
+
+    /// A disk does not take away the machine's doubler.
+    ///
+    /// An untyped `--doubler` read as `none`, and fitting a controller for any disk wrote
+    /// that over the machine's own. A saved Percom machine that remembered a disk started
+    /// single-density, and the window then saved it that way, so the doubler was lost for
+    /// good. `--preset ei-48k-doubler --disk0 x` lost it the same way.
+    #[test]
+    fn a_disk_keeps_the_machine_doubler() {
+        let saved = MachineArgs {
+            settings: Some(saved_percom_with_a_disk()),
+            ..Default::default()
+        };
+        assert_eq!(doubler_of(&saved), Doubler::Percom, "the remembered disk");
+
+        let typed = MachineArgs {
+            preset: Some("ei-48k-doubler".into()),
+            disk0: Some(PathBuf::from("game.dsk")),
+            ..Default::default()
+        };
+        assert_eq!(doubler_of(&typed), Doubler::Percom, "a typed disk");
+    }
+
+    /// `--doubler none` takes a saved doubler out, as the flag says.
+    #[test]
+    fn doubler_none_clears_a_saved_one() {
+        let args = MachineArgs {
+            doubler: Some("none".into()),
+            settings: Some(saved_percom_with_a_disk()),
+            ..Default::default()
+        };
+        assert_eq!(doubler_of(&args), Doubler::None);
     }
 
     /// The saved speed, audio and write-back are defaults, not overrides.

@@ -159,7 +159,9 @@ impl Downloader {
     /// redirect. A server that answered, with any status at all, is a [`Reply`].
     pub fn exchange(self, http: &Http, secret: &[(String, String)]) -> Result<Reply, FetchError> {
         let started = std::time::Instant::now();
-        let answer = self.exchange_once(http, secret);
+        let answer = self
+            .exchange_once(http, secret)
+            .map_err(|e| named(e, &http.url));
         crate::diag::debug(|| {
             let method = match http.method {
                 Method::Get => "GET",
@@ -245,7 +247,9 @@ impl Downloader {
         progress: Progress,
     ) -> Result<Vec<u8>, FetchError> {
         let started = std::time::Instant::now();
-        let answer = self.fetch_once(url, body, progress);
+        let answer = self
+            .fetch_once(url, body, progress)
+            .map_err(|e| named(e, url));
         crate::diag::debug(|| {
             let method = if body.is_some() { "POST" } else { "GET" };
             let (tool, place) = (self.name(), crate::diag::place(url));
@@ -380,6 +384,19 @@ impl Downloader {
 ///
 /// `Expect:` with nothing after it stops curl asking leave to send a large body and then waiting
 /// a second for an answer that many servers never give.
+/// An io failure on this side of a transfer (a temporary file, the tool's output), said as a
+/// fetch of `url` that did not happen rather than as bare io text. The query is left off, as
+/// `diag` leaves it off, in case it carries something private.
+fn named(e: FetchError, url: &str) -> FetchError {
+    match e {
+        FetchError::Io(source) => FetchError::Failed {
+            url: crate::diag::place(url),
+            why: Some(source.to_string()),
+        },
+        other => other,
+    }
+}
+
 fn header_lines(
     plain: &[(String, String)],
     secret: &[(String, String)],

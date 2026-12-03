@@ -1426,7 +1426,9 @@ fn load_file(
     // Tape goes in a deck by path; source is read here so a relative path means
     // what the shell meant by it.
     if kind == "asm" || kind == "bas" {
-        req.source = Some(std::fs::read_to_string(path)?);
+        req.source = Some(
+            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?,
+        );
         let out = agent.dispatch(trs80_agent::Request::Trs80File(req))?;
         return Ok((out.to_text(), out.entry()));
     }
@@ -1448,7 +1450,7 @@ fn load_file(
         }
     };
     req.path = Some(PathBuf::from(name));
-    let root = Root::new(dir).with_context(|| format!("{}", dir.display()))?;
+    let root = Root::new(dir).with_context(|| format!("opening {}", dir.display()))?;
     let was = agent.set_root(root);
     let out = agent.dispatch(trs80_agent::Request::Trs80File(req));
     // Put the root back whichever way that went: the next call is someone else's.
@@ -1485,7 +1487,8 @@ fn run_steps(args: &RunArgs, session: &Session, agent: &mut Agent) -> Result<boo
     }
     let settle = type_timeout(args);
     if let Some(path) = &args.type_basic {
-        let source = std::fs::read_to_string(path)?;
+        let source =
+            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         for line in source.lines() {
             type_text(agent, format!("{line}\n"), settle)?;
         }
@@ -1539,7 +1542,7 @@ fn run_steps(args: &RunArgs, session: &Session, agent: &mut Agent) -> Result<boo
         }
         if let Some(path) = &args.png {
             let png = trs80_agent::encode::png(&bmp, 2)?;
-            std::fs::write(path, png)?;
+            std::fs::write(path, png).with_context(|| format!("writing {}", path.display()))?;
             // To stderr, like the wait header: stdout is the screen, or nothing at all
             // under `--no-screen`, and a script reading it does not want this line.
             eprintln!("wrote {}", path.display());

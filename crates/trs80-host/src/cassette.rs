@@ -59,6 +59,9 @@ pub enum TapeError {
         dropped: u64,
     },
     Empty,
+    /// A failure with the file it happened to, as `DiskError::Named` carries one: with two
+    /// decks and a recording, "No such file or directory" alone does not say which.
+    Named(String),
 }
 
 impl std::fmt::Display for TapeError {
@@ -73,6 +76,7 @@ impl std::fmt::Display for TapeError {
                  so the tape would be silently truncated"
             ),
             TapeError::Empty => write!(f, "nothing was recorded"),
+            TapeError::Named(m) => f.write_str(m),
         }
     }
 }
@@ -125,11 +129,14 @@ pub struct TapeHost {
 impl TapeHost {
     /// Decode a file into a playable tape.
     pub fn read(path: &Path) -> Result<TapeImage, TapeError> {
-        let bytes = std::fs::read(path)?;
+        let named =
+            |e: &dyn std::fmt::Display| TapeError::Named(format!("{}: {e}", path.display()));
+        let bytes = std::fs::read(path)
+            .map_err(|e| TapeError::Named(format!("reading {}: {e}", path.display())))?;
         let pulses = match Format::of_path(path) {
             Format::Cas => cas::cas_to_pulses(&bytes, Geometry::BAUD_500, LEAD_IN),
-            Format::Cpt => cpt::cpt_to_pulses(&bytes, LEAD_IN).map_err(TapeError::Codec)?,
-            Format::Wav => wav::wav_to_pulses(&bytes).map_err(TapeError::Wav)?,
+            Format::Cpt => cpt::cpt_to_pulses(&bytes, LEAD_IN).map_err(|e| named(&e))?,
+            Format::Wav => wav::wav_to_pulses(&bytes).map_err(|e| named(&e))?,
         };
         Ok(TapeImage::from_pulses(pulses.instants, LEAD_OUT))
     }
@@ -277,7 +284,8 @@ impl TapeHost {
     /// tape was gone.
     pub fn save(&self, path: &Path) -> Result<usize, TapeError> {
         let bytes = self.commit(Format::of_path(path))?;
-        crate::files::replace(path, &bytes)?;
+        crate::files::replace(path, &bytes)
+            .map_err(|e| TapeError::Named(format!("writing {}: {e}", path.display())))?;
         Ok(bytes.len())
     }
 
@@ -377,6 +385,32 @@ mod tests {
         h.feed(&levels_for(&payload), 0);
         assert_eq!(h.dropped(), 0, "the tally outlived the capture it counted");
         assert!(h.commit(Format::Cas).is_ok());
+    }
+
+    /// A tape that cannot be read or written says which file it was. The io and decoding
+    /// errors went through bare, so a missing tape was "No such file or directory (os error
+    /// 2)" and a broken one "not a WAV file", with two decks and a recording to choose from.
+    #[test]
+    fn a_tape_that_cannot_be_read_or_written_names_the_file() {
+        let dir = std::env::temp_dir().join(format!("trs80-tape-named-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let e = TapeHost::read(&dir.join("missing.cas")).unwrap_err();
+        assert!(e.to_string().contains("missing.cas"), "{e}");
+
+        let junk = dir.join("junk.wav");
+        std::fs::write(&junk, b"not a wave").unwrap();
+        let e = TapeHost::read(&junk).unwrap_err();
+        assert!(e.to_string().contains("junk.wav"), "{e}");
+
+        let mut host = TapeHost::default();
+        host.arm(0, 0);
+        host.feed(&levels_for(&[0x00, 0xA5, 0x55, 0x00]), 0);
+        let e = host
+            .save(&dir.join("no-such-folder").join("take.cas"))
+            .unwrap_err();
+        assert!(e.to_string().contains("take.cas"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn levels_for(bytes: &[u8]) -> Vec<CasEvent> {

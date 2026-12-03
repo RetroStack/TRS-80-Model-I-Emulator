@@ -26,12 +26,16 @@ pub enum SerialError {
     Io(std::io::Error),
     /// The endpoint spelling was not one of the ones that exist.
     Unknown(String),
+    /// A failure with the endpoint or file it happened to: "Connection refused" alone does
+    /// not say which address was refused.
+    Named(String),
 }
 
 impl std::fmt::Display for SerialError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             SerialError::Io(e) => write!(f, "{e}"),
+            SerialError::Named(m) => f.write_str(m),
             SerialError::Unknown(s) => write!(
                 f,
                 "unknown serial endpoint {s:?}; use none, loopback, \
@@ -75,9 +79,11 @@ impl Endpoint {
             return Ok(Endpoint::Loopback);
         }
         if let Some(addr) = s.strip_prefix("tcp:") {
-            let stream = TcpStream::connect(addr)?;
-            stream.set_nodelay(true)?;
-            stream.set_nonblocking(true)?;
+            let named =
+                |e: std::io::Error| SerialError::Named(format!("connecting to tcp:{addr}: {e}"));
+            let stream = TcpStream::connect(addr).map_err(named)?;
+            stream.set_nodelay(true).map_err(named)?;
+            stream.set_nonblocking(true).map_err(named)?;
             return Ok(Endpoint::Tcp(stream));
         }
         if let Some(port) = s.strip_prefix("listen:") {
@@ -87,8 +93,11 @@ impl Endpoint {
                 .trim()
                 .parse()
                 .map_err(|_| SerialError::Unknown(spec.to_string()))?;
-            let listener = TcpListener::bind(("127.0.0.1", port))?;
-            listener.set_nonblocking(true)?;
+            let named = |e: std::io::Error| {
+                SerialError::Named(format!("listening on 127.0.0.1:{port}: {e}"))
+            };
+            let listener = TcpListener::bind(("127.0.0.1", port)).map_err(named)?;
+            listener.set_nonblocking(true).map_err(named)?;
             return Ok(Endpoint::Listening(listener));
         }
         Err(SerialError::Unknown(spec.to_string()))
@@ -214,7 +223,8 @@ impl SerialHost {
 
     /// Write the transcript out, whole or not at all.
     pub fn save(&self, path: &Path) -> Result<usize, SerialError> {
-        crate::files::replace(path, &self.transcript)?;
+        crate::files::replace(path, &self.transcript)
+            .map_err(|e| SerialError::Named(format!("writing {}: {e}", path.display())))?;
         Ok(self.transcript.len())
     }
 }
@@ -366,6 +376,21 @@ mod tests {
         assert_eq!(got, b"OK", "the socket's reply never reached the machine");
         assert_eq!(host.transcript(), b"AT");
         assert_eq!(host.received(), b"OK");
+    }
+
+    /// An endpoint that cannot be reached, and a log that cannot be written, are named. The
+    /// io error went through bare, so `--serial tcp:…` that nobody answered said only
+    /// "Connection refused (os error 61)".
+    #[test]
+    fn an_endpoint_or_a_log_that_fails_is_named() {
+        let e = Endpoint::parse("tcp:127.0.0.1:1").unwrap_err();
+        assert!(e.to_string().contains("tcp:127.0.0.1:1"), "{e}");
+
+        let mut p = std::env::temp_dir();
+        p.push(format!("trs80-serial-none-{}", std::process::id()));
+        p.push("serial.txt");
+        let e = SerialHost::default().save(&p).unwrap_err();
+        assert!(e.to_string().contains("serial.txt"), "{e}");
     }
 
     #[test]

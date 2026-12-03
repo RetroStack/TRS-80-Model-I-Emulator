@@ -188,3 +188,31 @@ fn the_file_tool_still_refuses_an_absolute_path() {
     let (text, _) = run(None, &["tool", &call]);
     assert!(text.contains("absolute paths are refused"), "{text}");
 }
+
+/// A file that cannot be read is named. `--load` of source and `--type-basic` read with a
+/// bare `?`, and `--png` wrote with one, so the whole message was "No such file or directory
+/// (os error 2)", with nothing to say which of the paths on the line it meant.
+#[test]
+fn a_file_that_cannot_be_read_or_written_is_named() {
+    let dir = Scratch::new("named");
+    let missing = dir.path().join("nope.asm");
+    let (text, ok) = run(
+        None,
+        &["run", "--no-boot", "--load", missing.to_str().unwrap()],
+    );
+    assert!(!ok);
+    assert!(text.contains("nope.asm"), "{text}");
+
+    let basic = dir.path().join("typed.bas");
+    let (text, ok) = run(
+        None,
+        &["run", "--no-boot", "--type-basic", basic.to_str().unwrap()],
+    );
+    assert!(!ok);
+    assert!(text.contains("typed.bas"), "{text}");
+
+    let png = dir.path().join("no-such-folder").join("shot.png");
+    let (text, ok) = run(None, &["run", "--no-boot", "--png", png.to_str().unwrap()]);
+    assert!(!ok);
+    assert!(text.contains("shot.png"), "{text}");
+}

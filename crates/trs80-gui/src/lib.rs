@@ -787,7 +787,7 @@ impl App {
                                 self.tape_path[deck].clear();
                                 self.say(format!("tape in deck {deck}"));
                             }
-                            Err(e) => self.fail(e.to_string()),
+                            Err(e) => self.fail(format!("deck {deck}: {e}")),
                         }
                     }
                 }
@@ -956,7 +956,7 @@ impl App {
         match trs80_agent::encode::png_rgb(w as u32, h as u32, &rgb) {
             Ok(bytes) => match std::fs::write(&path, bytes) {
                 Ok(()) => self.say(format!("wrote {}", path.display())),
-                Err(e) => self.fail(e.to_string()),
+                Err(e) => self.fail(format!("writing {}: {e}", path.display())),
             },
             Err(e) => self.fail(e.to_string()),
         }
@@ -1659,7 +1659,7 @@ impl App {
                 ))
             }
             Err(e) => {
-                self.fail(e.to_string());
+                self.fail(format!("drive {drive}: {e}"));
                 return false;
             }
         }
@@ -2179,7 +2179,7 @@ impl App {
                             self.say(format!("drive {drive} ejected, changes written back"))
                         }
                         Ok(false) => self.say(format!("drive {drive} ejected")),
-                        Err(e) => self.fail(e.to_string()),
+                        Err(e) => self.fail(format!("drive {drive}: {e}")),
                     }
                 }
                 // `DiskHost::discard` has always existed and nothing called it, so the

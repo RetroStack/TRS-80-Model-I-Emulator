@@ -148,7 +148,8 @@ impl DiskHost {
         // paths was wrong.
         let bytes = std::fs::read(path)
             .map_err(|e| DiskError::Named(format!("reading {}: {e}", path.display())))?;
-        Ok(detect::parse(&bytes)?)
+        // And so is a file that turns out not to be a disk.
+        detect::parse(&bytes).map_err(|e| DiskError::Named(format!("{}: {e}", path.display())))
     }
 
     /// Put a disk in a drive.
@@ -307,6 +308,19 @@ mod tests {
         let mut p = std::env::temp_dir();
         p.push(format!("trs80-disk-test-{}-{name}", std::process::id()));
         p
+    }
+
+    /// A file that is not a disk says which file it was. Only io failures named the path, so
+    /// a text file put in drive 1 was "not a disk image in this format", four drives deep.
+    #[test]
+    fn a_file_that_is_not_a_disk_names_itself() {
+        let p = temp("notes.dsk");
+        std::fs::write(&p, b"").unwrap();
+        let Err(e) = DiskHost::read(&p) else {
+            panic!("an empty file read as a disk")
+        };
+        assert!(e.to_string().contains("notes.dsk"), "{e}");
+        let _ = std::fs::remove_file(&p);
     }
 
     fn write_blank(path: &Path, format: Format) {

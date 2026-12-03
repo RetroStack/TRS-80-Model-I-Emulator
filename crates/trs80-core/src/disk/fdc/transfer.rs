@@ -258,14 +258,17 @@ impl Fdc {
         };
         let density = self.density();
         let sector = self.chips[self.active as usize].sector;
+        let track = self.chips[self.active as usize].track;
         let side = self.side;
 
         // From where the head is, not from the index hole: two sectors sharing a number
-        // must come back in the order they pass under it.
+        // must come back in the order they pass under it. The ID field has to name the
+        // track in the register too, as on the chip, so a head that is not where the
+        // register says finds nothing.
         let from = self.drives[n].next_idam(side, cycle, byte_time(density));
         let Some(found) = self.drives[n]
             .track(side)
-            .and_then(|t| t.find(from, sector, None, density))
+            .and_then(|t| t.find_on(from, track, sector, None, density))
         else {
             // Five revolutions of looking, then RECORD NOT FOUND — which is also what an
             // empty drive produces, because there is nothing to find.
@@ -538,7 +541,7 @@ impl Fdc {
 mod tests {
     use super::*;
     use crate::disk::fdc::tests::{fdc, fdc_with, settle, SEL0};
-    use crate::disk::fdc::{REG_COMMAND, REG_DATA, REG_SECTOR};
+    use crate::disk::fdc::{REG_COMMAND, REG_DATA, REG_SECTOR, REG_TRACK};
     use crate::disk::DriveSpec;
     use alloc::sync::Arc;
     use trs80_disk::geometry::{blank_track, Layout};
@@ -564,8 +567,15 @@ mod tests {
             .collect();
         f.drives[0].insert(Arc::new(DiskImage::new(tracks, 1, false)));
         f.set_controller(Controller::Fd1791);
-        f.drives[0].seek_to(1);
+        over(&mut f, 1);
         f
+    }
+
+    /// Put drive 0's head over `track` with the track register saying so, as a Seek leaves
+    /// them. Read Sector and Write Sector look for ID fields naming the register's track.
+    fn over(f: &mut Fdc, track: u8) {
+        f.drives[0].seek_to(track);
+        f.write(REG_TRACK, track, 0, SEL0);
     }
 
     /// Move `n` bytes the way the ROM does: poll for the request, then take one.
@@ -670,6 +680,36 @@ mod tests {
         assert!(f.busy_until >= 5 * CYCLES_PER_REVOLUTION);
     }
 
+    /// Read Sector looks for an ID field whose track number is the track register's, as the
+    /// chip does, not just one with the right sector number.
+    ///
+    /// The search compared the sector number alone, so a head over track 5 with the
+    /// register saying 0 read track 5's sector as if all were well. The chip answers
+    /// RECORD NOT FOUND after five revolutions, which is how a DOS learns its register has
+    /// drifted, and what copy protection that numbers a track's IDs unlike the track relies on.
+    #[test]
+    fn a_sector_whose_id_names_another_track_is_not_found() {
+        let mut f = fdc();
+        f.drives[0].seek_to(5);
+        f.write(REG_SECTOR, 0, 0, SEL0);
+        f.write(REG_COMMAND, 0x8C, 0, SEL0);
+        let done = settle(&f, 0);
+        assert!(
+            f.status(done, SEL0) & status::NOT_FOUND != 0,
+            "track 5 read as track 0"
+        );
+        assert!(f.busy_until >= 5 * CYCLES_PER_REVOLUTION);
+
+        // With the register saying 5 it is found.
+        let mut cycle = done;
+        f.write(REG_TRACK, 5, cycle, SEL0);
+        f.write(REG_SECTOR, 0, cycle, SEL0);
+        f.write(REG_COMMAND, 0x8C, cycle, SEL0);
+        let out = drain(&mut f, 256, &mut cycle);
+        assert_eq!(out.len(), 256);
+        assert_eq!(f.status(cycle, SEL0) & status::NOT_FOUND, 0);
+    }
+
     #[test]
     fn an_empty_drive_reports_not_found_rather_than_not_ready() {
         let mut f = Fdc::new([DriveSpec::FITTED; 4], crate::config::Doubler::None);
@@ -745,7 +785,7 @@ mod tests {
     #[test]
     fn repeating_read_address_walks_the_track() {
         let mut f = fdc();
-        f.drives[0].seek_to(1);
+        over(&mut f, 1);
         let mut cycle = 0u64;
         let mut seen = Vec::new();
         for _ in 0..4 {
@@ -767,7 +807,7 @@ mod tests {
     #[test]
     fn read_address_returns_six_bytes_and_fills_the_sector_register() {
         let mut f = fdc();
-        f.drives[0].seek_to(9);
+        over(&mut f, 9);
         let mut cycle = 0u64;
         f.write(REG_COMMAND, 0xC4, cycle, SEL0);
         let six = drain(&mut f, 6, &mut cycle);
@@ -815,7 +855,7 @@ mod tests {
         stream.resize(capacity - 2, 0xFF);
 
         let mut cycle = 0u64;
-        f.drives[0].seek_to(7);
+        over(&mut f, 7);
         f.write(REG_COMMAND, 0xF4, cycle, SEL0);
         feed(&mut f, &stream, &mut cycle);
 
@@ -883,7 +923,7 @@ mod tests {
     fn an_mfm_format_on_a_single_density_disk_gets_a_whole_double_density_track() {
         let mut f = fdc_with(crate::config::Doubler::Percom);
         f.set_controller(Controller::Fd1791);
-        f.drives[0].seek_to(1);
+        over(&mut f, 1);
 
         let mut cycle = 0u64;
         f.write(REG_COMMAND, 0xF4, cycle, SEL0);
@@ -912,7 +952,7 @@ mod tests {
     fn write_track_past_the_end_of_the_image_formats_a_new_track() {
         let mut f = fdc_with(crate::config::Doubler::Percom);
         f.set_controller(Controller::Fd1791);
-        f.drives[0].seek_to(37);
+        over(&mut f, 37);
 
         let mut cycle = 0u64;
         f.write(REG_COMMAND, 0xF4, cycle, SEL0);
@@ -955,7 +995,7 @@ mod tests {
         stream.resize(capacity - 8, 0x4E);
 
         let mut cycle = 0u64;
-        f.drives[0].seek_to(3);
+        over(&mut f, 3);
         f.write(REG_COMMAND, 0xF4, cycle, SEL0);
         feed(&mut f, &stream, &mut cycle);
 
@@ -1025,7 +1065,7 @@ mod tests {
     fn a_driver_that_primes_then_settles_still_writes_the_whole_sector() {
         let mut f = dd_fdc();
         let mut cycle = 0u64;
-        f.drives[0].seek_to(4);
+        over(&mut f, 4);
         f.write(REG_SECTOR, 3, cycle, SEL0);
         f.write(REG_COMMAND, 0xAC, cycle, SEL0);
         let data: Vec<u8> = (0..256).map(|i| 0x33 ^ i as u8).collect();
@@ -1049,7 +1089,7 @@ mod tests {
     fn a_double_density_sector_can_be_written_and_read_back() {
         let mut f = dd_fdc();
         let mut cycle = 0u64;
-        f.drives[0].seek_to(4);
+        over(&mut f, 4);
         f.write(REG_SECTOR, 3, cycle, SEL0);
         f.write(REG_COMMAND, 0xAC, cycle, SEL0);
         let data: Vec<u8> = (0..256).map(|i| 0x80 ^ i as u8).collect();

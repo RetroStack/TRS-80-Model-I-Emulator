@@ -213,6 +213,37 @@ impl Track {
         side: Option<u8>,
         density: Density,
     ) -> Option<FoundSector> {
+        self.find_where(from, density, |id| {
+            id.sector == sector && side.is_none_or(|s| id.side == s)
+        })
+    }
+
+    /// [`find`](Self::find) as a controller's Read Sector and Write Sector search: the ID
+    /// field has to name `track` as well, the number in the track register.
+    ///
+    /// A sector whose ID says another track is passed over, so a head that is not where the
+    /// register says it is finds nothing, which the chip reports as RECORD NOT FOUND.
+    pub fn find_on(
+        &self,
+        from: usize,
+        track: u8,
+        sector: u8,
+        side: Option<u8>,
+        density: Density,
+    ) -> Option<FoundSector> {
+        self.find_where(from, density, |id| {
+            id.track == track && id.sector == sector && side.is_none_or(|s| id.side == s)
+        })
+    }
+
+    /// The next readable ID field in `density` that `wanted` accepts, from `from` round
+    /// once.
+    fn find_where(
+        &self,
+        from: usize,
+        density: Density,
+        wanted: impl Fn(&SectorId) -> bool,
+    ) -> Option<FoundSector> {
         let n = self.idams.len();
         for step in 0..n {
             let i = (from + step) % n;
@@ -222,15 +253,9 @@ impl Track {
             if found.density != density || found.id_crc_error {
                 continue;
             }
-            if found.id.sector != sector {
-                continue;
+            if wanted(&found.id) {
+                return Some(found);
             }
-            if let Some(s) = side {
-                if found.id.side != s {
-                    continue;
-                }
-            }
-            return Some(found);
         }
         None
     }

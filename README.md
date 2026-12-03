@@ -239,8 +239,12 @@ use.
 
 A disk goes in with `--disk0` through `--disk3` and its container is worked out from
 its contents, not its name — JV1, JV3 and DMK all travel as `.dsk`. What the machine
-writes is kept as an overlay and reaches the file when the disk is ejected, so a
-checkpoint restore really does undo it. `--doubler percom|tandy` fits a
+writes is kept as an overlay, so a checkpoint restore really does undo it. It reaches the
+file when the disk is ejected in the window or written back with the toolbar's Write, and
+the write-back re-encodes the image in the container it came in. When a session ends, writes
+that never reached the file are discarded, with a warning naming the drives, unless
+`--save-disks` was given or the General tab's "Write modified disks back to the files they
+came from" tick is on; `--save-disks false` overrides a saved setting. `--doubler percom|tandy` fits a
 double-density adapter; without one the FD1771 cannot see an MFM track at all, which is
 what the hardware does.
 
@@ -372,7 +376,9 @@ schema budget is unchanged. Two are worth calling out:
   drives, real rotation, and the Percom and Radio Shack doublers with an FD1791 beside
   it. Disks are held at track level — gaps, address marks and CRCs — in JV1, JV3 or DMK,
   sniffed by content because all three travel as `.dsk`. Writes are a copy-on-write
-  overlay, so a checkpoint really does undo them, and reach the file only on eject.
+  overlay, so a checkpoint really does undo them, and reach the file on eject or a
+  write-back; at the end of a session they are kept only with `--save-disks` or the
+  General tab's write-back tick, and are otherwise discarded with a warning.
   TRSDOS 2.3 boots to `DOS READY`; TRSDOS 2.7DD boots on either doubler.
 - **The RS-232-C card**: an HD6402 and a COM8116 on `E8`–`EB`, with the Expansion
   Interface decoding eight ports and the card claiming four. Both directions run at

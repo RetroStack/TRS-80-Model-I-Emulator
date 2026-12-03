@@ -299,11 +299,12 @@ pub struct FileReq {
     /// program, tokenised and written straight into memory; `"asm"` for Z80 source,
     /// assembled into memory at its `ORG`; `"cas"`, `"wav"` or `"cpt"` for a tape, with
     /// `"tape"` accepted as a synonym that picks the container from the path; `"disk"`
-    /// for a floppy image, whose container is always read from its contents.
+    /// for a floppy image, whose container is always read from its contents; `"media"` for
+    /// the media library, listed with `list` and loaded by label with `load`.
     #[serde(default)]
     pub kind: Option<String>,
     /// A checkpoint name; for `save asm` the start address; for `load asm` the origin
-    /// to use when the source has no `ORG`.
+    /// to use when the source has no `ORG`; for `load media` the label `list media` gave.
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]

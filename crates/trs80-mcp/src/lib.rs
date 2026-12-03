@@ -142,8 +142,8 @@ pub fn tool_schemas() -> Value {
                 "type": "object",
                 "properties": {
                     "op": {"type": "string", "enum": ["save", "load", "list", "drop", "eject", "record"]},
-                    "kind": {"type": "string", "enum": ["checkpoint", "snapshot", "bas", "asm", "cmd", "cas", "wav", "cpt", "tape", "disk"], "description": "tape picks the container from the path; a disk's is read from its contents"},
-                    "name": {"type": "string", "description": "checkpoint name, or start address for save:asm"},
+                    "kind": {"type": "string", "enum": ["checkpoint", "snapshot", "bas", "asm", "cmd", "cas", "wav", "cpt", "tape", "disk", "media"], "description": "tape picks the container from the path; a disk's is read from its contents"},
+                    "name": {"type": "string", "description": "checkpoint name, start address for save:asm, or media label"},
                     "path": {"type": "string"},
                     "source": {"type": "string", "description": "program text, for kind bas or asm"},
                     "deck": {"type": "integer", "description": "cassette deck 0 or 1"},
@@ -157,14 +157,23 @@ pub fn tool_schemas() -> Value {
             // Declaring this obliges every `trs80_file` reply to carry a
             // `structuredContent` conforming to it — not only the ops that have
             // something to say — so nothing is required and a reply with nothing to
-            // report sends `{}`. `load asm` is the only op filling it in today; the
-            // CLI used to recover these three numbers by splitting the English prose.
+            // report sends `{}`. Four ops fill it in: `load asm` (entry, bytes,
+            // segments, placements, not_stored, origin, ram_top), `load cmd` (entry,
+            // bytes, segments, not_stored), `list media` (items, total, dirs), and
+            // `load media`, which sends what loading that kind sends.
             "outputSchema": {
                 "type": "object",
                 "properties": {
                     "entry": {"type": ["integer", "null"]},
                     "bytes": {"type": "integer"},
-                    "segments": {"type": "integer"}
+                    "segments": {"type": "integer"},
+                    "placements": {"type": "array"},
+                    "not_stored": {"type": "array"},
+                    "origin": {"type": "integer"},
+                    "ram_top": {"type": "integer"},
+                    "items": {"type": "array"},
+                    "total": {"type": "integer"},
+                    "dirs": {"type": "array"}
                 }
             }
         }
@@ -506,6 +515,86 @@ mod tests {
         a.session.shutdown();
     }
 
+    /// And the kinds the other way: every kind the dispatcher names when it refuses one is in
+    /// the schema. `media` was taught by the guide and the README and handled by the dispatcher,
+    /// and no MCP client could see it.
+    #[test]
+    fn every_kind_the_dispatcher_takes_is_in_the_schema() {
+        let schemas = tool_schemas();
+        let file = schemas
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "trs80_file")
+            .unwrap();
+        let listed: Vec<&str> = file["inputSchema"]["properties"]["kind"]["enum"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        let mut a = agent();
+        let refused = a
+            .dispatch_json(r#"{"tool":"trs80_file","op":"load","kind":"bogus"}"#)
+            .unwrap_err()
+            .to_string();
+        let named = refused.split("use one of ").nth(1).expect(&refused);
+        for kind in named.split(", ") {
+            assert!(
+                listed.contains(&kind.trim()),
+                "{kind} is not in the schema: {listed:?}"
+            );
+        }
+        assert!(
+            named.contains("tape"),
+            "the refusal leaves out tape: {refused}"
+        );
+        a.session.shutdown();
+    }
+
+    /// Every key a `trs80_file` reply carries typed is declared in its outputSchema. It
+    /// declared three while `load asm` alone sends seven.
+    #[test]
+    fn every_typed_key_a_file_reply_carries_is_declared() {
+        let schemas = tool_schemas();
+        let file = schemas
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "trs80_file")
+            .unwrap();
+        let declared = file["outputSchema"]["properties"].as_object().unwrap();
+        for key in [
+            "entry",
+            "bytes",
+            "segments",
+            "not_stored",
+            "placements",
+            "origin",
+            "ram_top",
+            "items",
+            "total",
+            "dirs",
+        ] {
+            assert!(declared.contains_key(key), "{key} is not declared");
+        }
+        let mut a = agent();
+        let r = handle(
+            &mut a,
+            "tools/call",
+            json!({"name": "trs80_file", "arguments": {
+                "op": "load", "kind": "asm", "source": " ORG 7D00h\n RET\n END 7D00h\n"}}),
+        )
+        .unwrap();
+        for key in r["structuredContent"].as_object().unwrap().keys() {
+            assert!(
+                declared.contains_key(key),
+                "load asm sends {key}, undeclared"
+            );
+        }
+        a.session.shutdown();
+    }
+
     /// The other direction: a field on the request type that the schema never mentions
     /// is invisible to every MCP client, however well it works elsewhere.
     #[test]
@@ -556,9 +645,11 @@ mod tests {
     #[test]
     fn the_tool_schemas_stay_within_budget() {
         let json = tool_schemas().to_string();
-        // Roughly four characters per token for dense JSON, so this is ~1575 tokens.
+        // Roughly four characters per token for dense JSON, so this is ~1640 tokens. Raised
+        // from 6350 on purpose, once: the `media` kind and the seven typed keys `trs80_file`
+        // always sent were missing from the schemas, and no client could see them.
         assert!(
-            json.len() < 6350,
+            json.len() < 6600,
             "tool schemas are {} chars, over the budget",
             json.len()
         );

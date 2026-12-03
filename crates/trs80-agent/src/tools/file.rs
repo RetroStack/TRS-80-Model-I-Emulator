@@ -638,7 +638,7 @@ impl Agent {
             // a bogus` blamed the operation when it was the kind that was not recognised.
             (op, k) => {
                 const OPS: [&str; 6] = ["save", "load", "list", "drop", "eject", "record"];
-                const KINDS: [&str; 10] = [
+                const KINDS: [&str; 11] = [
                     "checkpoint",
                     "snapshot",
                     "bas",
@@ -647,6 +647,7 @@ impl Agent {
                     "cas",
                     "wav",
                     "cpt",
+                    "tape",
                     "disk",
                     "media",
                 ];

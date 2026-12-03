@@ -286,6 +286,21 @@ pub fn write(image: &DiskImage) -> Result<Vec<u8>, ImageError> {
                         why: "a sector that is not 128, 256, 512 or 1024 bytes",
                     });
                 };
+                // An entry places its sector by the track and side in it, so a sector whose ID
+                // names another track or side would move there on reload, and an ID of FF FF
+                // reads back as a free entry, shifting every later sector's data.
+                if found.id.track == FREE && found.id.sector == FREE {
+                    return Err(ImageError::Unrepresentable {
+                        format: "JV3",
+                        why: "a sector whose ID reads FF FF, which JV3 takes for a free entry",
+                    });
+                }
+                if found.id.track != t || found.id.side != side {
+                    return Err(ImageError::Unrepresentable {
+                        format: "JV3",
+                        why: "a sector whose ID names another track or side than it is on",
+                    });
+                }
                 let dam = found.dam.map_or(Dam::Fb, |(_, d)| d);
                 let mut flags = size_bits | dam.jv3_flags();
                 if found.density == Density::Double {
@@ -563,6 +578,47 @@ mod tests {
                 "written and parsed again",
             );
         }
+    }
+
+    /// A sector the directory would put somewhere else is refused rather than moved.
+    ///
+    /// A JV3 entry places its sector by the track and side in it, which were taken from
+    /// the sector's ID field. So a sector whose ID named another track moved to that track
+    /// on reload, and one whose ID read FF FF came back as a free entry, shifting every
+    /// later sector's data by the free entry's length.
+    #[test]
+    fn a_sector_a_jv3_directory_would_move_is_refused() {
+        let id = |track, side, sector| SectorId {
+            track,
+            side,
+            sector,
+            size_code: 1,
+        };
+        let disk = |odd: SectorId| {
+            let tracks = (0..3u8)
+                .map(|t| {
+                    let sector = if t == 2 { odd } else { id(t, 0, 1) };
+                    let track = format_track_mixed(
+                        Density::Single,
+                        Density::Single.bytes_per_revolution(),
+                        &[(sector, Dam::Fb, Density::Single)],
+                        0xE5,
+                    );
+                    [Some(track), None]
+                })
+                .collect();
+            DiskImage::new(tracks, 1, false)
+        };
+        for odd in [id(40, 0, 1), id(0xFF, 0, 0xFF), id(2, 1, 1)] {
+            assert!(
+                matches!(
+                    write(&disk(odd)),
+                    Err(ImageError::Unrepresentable { format: "JV3", .. })
+                ),
+                "{odd:?}"
+            );
+        }
+        assert!(write(&disk(id(2, 0, 1))).is_ok());
     }
 
     #[test]

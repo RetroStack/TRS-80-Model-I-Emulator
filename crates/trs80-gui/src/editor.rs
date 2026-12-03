@@ -140,6 +140,8 @@ impl Default for Editor {
 pub(crate) enum Unsaved {
     /// Open this file in place of the buffer.
     Open(PathBuf),
+    /// Start again with an empty, untitled buffer.
+    New,
     /// Close the window.
     Quit,
 }
@@ -518,6 +520,16 @@ impl App {
     /// Open, Save, and where the bytes will go.
     fn editor_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
+            // Greyed only when there is nothing to start again from: an empty, untitled buffer.
+            let fresh = self.editor.path.is_none() && self.editor.text.trim().is_empty();
+            if ui
+                .add_enabled(!fresh, egui::Button::new("New"))
+                .on_hover_text("an empty, untitled source: Save then asks where it goes")
+                .on_disabled_hover_text("this is a new source already")
+                .clicked()
+            {
+                self.editor_new();
+            }
             if ui.button("Open…").on_hover_text("an .asm source").clicked() {
                 self.editor_open();
             }
@@ -641,6 +653,7 @@ impl App {
         }
         match waiting {
             Unsaved::Open(path) => self.editor_read(path),
+            Unsaved::New => self.editor.set_text(String::new(), None),
             Unsaved::Quit => {
                 // Emptied, so the close it asks for passes the check that stopped the first.
                 self.editor.set_text(String::new(), None);
@@ -850,6 +863,18 @@ impl App {
             return;
         };
         self.editor_open_path(path);
+    }
+
+    /// Start an empty, untitled buffer, asking first if that would lose unsaved changes.
+    ///
+    /// Once a file was open the buffer stayed tied to it: a new program written over the old
+    /// text went over that file at the next Save.
+    pub(crate) fn editor_new(&mut self) {
+        if self.editor.untouched() {
+            self.editor.set_text(String::new(), None);
+        } else {
+            self.editor.unsaved = Some(Unsaved::New);
+        }
     }
 
     /// Open `path` in place of the buffer, asking first if that would lose unsaved changes.
@@ -2386,7 +2411,14 @@ mod tests {
         let mut app = app();
         assert_eq!(
             greyed(&mut app, |app, ui| app.editor_bar(ui)),
-            ["Save", "Save as…", "Compile", "Load", "Compile & run"]
+            [
+                "New",
+                "Save",
+                "Save as…",
+                "Compile",
+                "Load",
+                "Compile & run"
+            ]
         );
 
         let program = "\tORG\t7D00h\n\tRET\n\tEND\t7D00h\n";
@@ -2987,6 +3019,28 @@ mod tests {
 
         e.dirty = true;
         assert!(e.title().ends_with('*'), "{}", e.title());
+    }
+
+    /// New starts an untitled buffer, so the next Save asks where it goes. With a file open
+    /// there was no way back to untitled: a new program written over the old text and saved
+    /// went over the file that had been opened. Over unsaved changes it asks first.
+    #[test]
+    fn new_starts_an_untitled_buffer_and_asks_over_unsaved_changes() {
+        let mut app = app();
+        app.editor
+            .set_text("\tNOP\n".into(), Some(PathBuf::from("game.asm")));
+        app.editor_new();
+        assert_eq!(app.editor.path, None, "still tied to the file it opened");
+        assert_eq!(app.editor.text, "");
+
+        app.editor.text = "\tLD A,1\n".into();
+        app.editor.dirty = true;
+        app.editor_new();
+        assert_eq!(app.editor.text, "\tLD A,1\n", "the typing was thrown away");
+        assert_eq!(app.editor.unsaved, Some(Unsaved::New));
+        app.editor_answer(Answer::Discard);
+        assert_eq!(app.editor.text, "");
+        assert!(!app.editor.dirty);
     }
 
     /// Opening another file over unsaved changes asks first, and only Discard replaces them.

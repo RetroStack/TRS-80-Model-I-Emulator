@@ -3,6 +3,11 @@ package org.retrostack.trs80.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -494,7 +499,26 @@ fun MediaSheet(
     onPick: () -> Unit,
     onSwitched: () -> Unit,
     onClose: () -> Unit,
+    onFilesChanged: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    // A row's file waiting for a place to be exported to, and one waiting for a yes to delete.
+    var exporting by remember { mutableStateOf<File?>(null) }
+    var deleting by remember { mutableStateOf<File?>(null) }
+    val exporter = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream"),
+    ) { uri ->
+        val file = exporting
+        exporting = null
+        if (uri != null && file != null) {
+            scope.launch {
+                runCatching { export(context, file, uri) }
+                    .onSuccess { machine.say("exported ${file.name}") }
+                    .onFailure { machine.fail(it.message ?: "${file.name} was not exported") }
+            }
+        }
+    }
     val disk = details.optJSONObject("disk")
     val diskFitted = disk?.optBoolean("fitted", false) ?: false
     val drives = disk?.optJSONArray("drives")
@@ -572,7 +596,15 @@ fun MediaSheet(
             )
         }
         files.forEach { file ->
-            LibraryRow(file) { action ->
+            LibraryRow(
+                file,
+                onShare = { share(context, file) },
+                onExport = {
+                    exporting = file
+                    exporter.launch(file.name)
+                },
+                onDelete = { deleting = file },
+            ) { action ->
                 val name = "media/${file.name}"
                 when (action) {
                     Action.DISK -> machine.insertDisk(0, name)
@@ -582,6 +614,36 @@ fun MediaSheet(
                 onClose()
             }
         }
+    }
+
+    deleting?.let { file ->
+        fun names(list: org.json.JSONArray?) = (0 until (list?.length() ?: 0)).map {
+            val o = list!!.getJSONObject(it)
+            if (o.isNull("label")) null else o.getString("label")
+        }
+        val held = inUse(file.name, names(drives), names(decks))
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            text = {
+                Text(
+                    held?.let { "${file.name} is in $it. Take it out first, so nothing is lost." }
+                        ?: "Delete ${file.name}? It cannot be brought back.",
+                )
+            },
+            confirmButton = {
+                if (held == null) {
+                    TextButton(onClick = {
+                        deleting = null
+                        if (file.delete()) machine.say("deleted ${file.name}")
+                        else machine.fail("${file.name} could not be deleted")
+                        onFilesChanged()
+                    }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleting = null }) { Text(if (held == null) "Cancel" else "OK") }
+            },
+        )
     }
 }
 
@@ -636,7 +698,14 @@ private fun Slot(title: String, holding: String?, extra: String?, onEject: () ->
  * differently depending on something the person cannot see.
  */
 @Composable
-private fun LibraryRow(file: File, onLoad: (Action) -> Unit) {
+private fun LibraryRow(
+    file: File,
+    onShare: () -> Unit,
+    onExport: () -> Unit,
+    onDelete: () -> Unit,
+    onLoad: (Action) -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
     // The host's table, which says what the desktop and the agent say about the same file.
     val media = MediaKind.of(Machine.media, file.name)
     val action = when (media?.kind) {
@@ -668,6 +737,15 @@ private fun LibraryRow(file: File, onLoad: (Action) -> Unit) {
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+        // Share, Export and Delete: the only ways a file leaves the app's private storage.
+        Box {
+            IconButton(Icon.MORE, "More", { menu = true })
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text("Share") }, onClick = { menu = false; onShare() })
+                DropdownMenuItem(text = { Text("Export…") }, onClick = { menu = false; onExport() })
+                DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; onDelete() })
+            }
         }
     }
 }

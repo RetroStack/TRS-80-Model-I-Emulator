@@ -41,6 +41,8 @@ struct ContentView: View {
     /// closes is carried.
     @State private var chat: ChatModel
     @State private var mediaTab = MediaTab.library
+    /// A screenshot just taken, offered to another app through the share sheet.
+    @State private var shot: SharedFile?
     @State private var editorOpen = false
 
     @Environment(\.scenePhase) private var phase
@@ -174,6 +176,7 @@ struct ContentView: View {
         }
         // A file opened from Files, or shared from another app.
         .onOpenURL { url in open(url) }
+        .sheet(item: $shot) { file in ShareSheet(items: [file.url]) }
         .task {
             files = library(in: machine.root)
             refreshPanels()
@@ -205,7 +208,9 @@ struct ContentView: View {
                     machine.flushDisks()
                     refreshPanels()
                 },
-                onScreenshot: { machine.screenshot() },
+                // Offered straight to another app: in the app's own folder the picture could
+                // only be found by browsing it in Files.
+                onScreenshot: { shot = machine.screenshot().map(SharedFile.init) },
                 onKeyboard: { keyboardChoice = keyboardShown ? 2 : 1 },
                 onPad: { sheet = .pad },
                 onEditor: { editorOpen = true },
@@ -323,4 +328,21 @@ struct ContentView: View {
             break
         }
     }
+}
+
+/// A file handed to the share sheet.
+struct SharedFile: Identifiable {
+    let url: URL
+    var id: URL { url }
+}
+
+/// The system's share sheet, for a file the person may want somewhere else.
+struct ShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }

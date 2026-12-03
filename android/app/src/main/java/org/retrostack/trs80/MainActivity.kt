@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import org.retrostack.trs80.ui.startsWithKeyboard
+import org.retrostack.trs80.ui.share
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.DisposableEffect
@@ -345,7 +346,15 @@ private fun Emulator(
                 onSaveState = { machine.saveState("saves/quick.snap") },
                 onLoadState = { machine.loadState("saves/quick.snap") },
                 onWriteDisks = { machine.flushDisks() },
-                onScreenshot = { machine.screenshot() },
+                // Handed straight to the app the person chooses: the picture is otherwise in the
+            // app's private storage, where nothing else can reach it.
+            onScreenshot = {
+                machine.screenshot()?.let { path ->
+                    val shot = File(path).let { if (it.isAbsolute) it else File(machine.root, path) }
+                    runCatching { share(context, shot) }
+                        .onFailure { machine.fail("the screenshot could not be shared: ${it.message}") }
+                }
+            },
                 onKeyboard = {
                     keyboardOpen = !keyboardOpen
                     onKeyboardChanged(keyboardOpen)
@@ -490,6 +499,7 @@ private fun Emulator(
                     // A switch changes the machine as Apply does, so it is kept as Apply's is.
                     onSwitched = { onConfigChanged(machine.configJson()) },
                     onClose = { sheet = null },
+                    onFilesChanged = { files = library(machine.root) },
                 )
 
                 Sheet.DEBUGGER -> DebuggerSheet(

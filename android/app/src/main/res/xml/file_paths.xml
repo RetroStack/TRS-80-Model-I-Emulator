@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The folders another app can be handed a file from, through the FileProvider in the manifest:
+    the library, screenshots, saved states and sources. Nothing else in the app's storage, and
+    only one file at a time, for as long as the app it went to keeps the grant.
+-->
+<paths>
+    <files-path name="media" path="media/" />
+    <files-path name="shots" path="shots/" />
+    <files-path name="saves" path="saves/" />
+    <files-path name="src" path="src/" />
+</paths>

@@ -30,6 +30,12 @@ and a Compose app.
 Files open from a file manager as well as from the app: tapping a `.dsk` anywhere on the
 device offers this app, and it goes into drive 0.
 
+Files leave the app the same way they arrive, one at a time and only when asked. Each library
+row has Share, which hands the file to an app you choose, Export…, which copies it to a place
+you pick through the system's own save screen (a disk the machine has written to, with what it
+wrote), and Delete, which will not take a disk or tape that is in a drive or deck. Shot hands
+the picture to an app as it is taken; it is kept in the app as well.
+
 ## What it asks of the device
 
 **One permission: the internet,** for the RetroStore tab and the Chat tab, and nothing is

@@ -328,6 +328,20 @@ impl PartialEq for Activity {
 }
 impl Eq for Activity {}
 
+/// Events that fell off the front of [`Hardware::events`] because nothing drained the queue
+/// in time. A count for a diagnostic rather than part of the machine, so, like [`Activity`],
+/// it is skipped by serde and equal to everything: a restored snapshot still compares equal to
+/// the machine it came from.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DroppedEvents(pub u64);
+
+impl PartialEq for DroppedEvents {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for DroppedEvents {}
+
 /// Everything the CPU can reach.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hardware {
@@ -348,6 +362,9 @@ pub struct Hardware {
     pub port_ff: u8,
     pub cfg: MachineConfig,
     pub events: VecDeque<MachineEvent>,
+    /// What fell off the front of `events`. See [`DroppedEvents`].
+    #[serde(skip)]
+    pub events_dropped: DroppedEvents,
     /// Set when a read or write lands in an armed watch range; the run loop checks
     /// and clears it. Kept as a plain flag so the hot path costs one branch.
     pub watch_hit: Option<WatchHit>,
@@ -386,6 +403,7 @@ impl Hardware {
             serial: cfg.ei.filter(|e| e.rs232).map(|_| Serial::default()),
             port_ff: 0,
             events: VecDeque::new(),
+            events_dropped: DroppedEvents::default(),
             watch_hit: None,
             watch: Watchpoints::default(),
             cycle: 0,
@@ -429,6 +447,7 @@ impl Hardware {
         const MAX: usize = 4096;
         if self.events.len() >= MAX {
             self.events.pop_front();
+            self.events_dropped.0 += 1;
         }
         self.events.push_back(ev);
     }
@@ -996,6 +1015,21 @@ mod tests {
 
     fn hw(cfg: MachineConfig) -> Hardware {
         Hardware::new(cfg, &test_roms())
+    }
+
+    /// What falls off the front of the event queue is counted. It used to go without a
+    /// word, and with it printer output when a program wrote to ports nothing answers.
+    #[test]
+    fn events_pushed_past_the_queue_are_counted_as_dropped() {
+        let mut h = hw(MachineConfig::base_16k());
+        for value in 0..5000u32 {
+            h.push_event(MachineEvent::UnknownPortWrite {
+                port: 0,
+                value: value as u8,
+            });
+        }
+        assert_eq!(h.events.len(), 4096);
+        assert_eq!(h.events_dropped.0, 904);
     }
 
     /// **`region` is checked against the bus, not against a table.**

@@ -46,7 +46,7 @@ pub mod serial;
 pub mod sha256;
 pub mod video;
 
-pub use bus::{region, Activity, MachineEvent, Region};
+pub use bus::{region, Activity, DroppedEvents, MachineEvent, Region};
 pub use cassette::{CasEvent, Cassette, Deck, TapeImage, LEVEL_MV, REST_MV};
 pub use config::{
     CharGenJumper, ConfigError, DiskConfig, Doubler, EiConfig, MachineConfig, PrinterConfig,

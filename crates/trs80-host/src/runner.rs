@@ -50,6 +50,8 @@ pub(crate) fn run(
         tape: TapeHost::default(),
         disk: DiskHost::default(),
         serial: SerialHost::default(),
+        printer: crate::printer::PrinterHost::default(),
+        events_dropped: 0,
         audio: None,
         resume_speed: if speed == Speed::Paused {
             Speed::AUTHENTIC
@@ -235,11 +237,16 @@ pub(crate) fn run(
         // paced by the host clock: the card decides when a byte has finished arriving.
         ctx.serial.pump(&mut ctx.machine);
 
-        ctx.events.extend(ctx.machine.drain_events());
-        // Keep the buffer bounded for front-ends that never collect.
+        let drained = ctx.machine.drain_events();
+        // The printout is kept apart, where the rest of the traffic cannot push it out.
+        ctx.printer.capture(&drained);
+        ctx.events_dropped += ctx.machine.take_events_dropped();
+        ctx.events.extend(drained);
+        // Keep the buffer bounded for front-ends that never collect, and count what goes.
         if ctx.events.len() > 8192 {
             let drop = ctx.events.len() - 8192;
             ctx.events.drain(..drop);
+            ctx.events_dropped += drop as u64;
         }
         publish(&ctx, &view, pending.is_some());
         ctx.pacer.sleep_until(ctx.machine.cycles());
@@ -320,6 +327,10 @@ fn publish(ctx: &Ctx, view: &ArcSwap<MachineView>, running_job: bool) {
     let mut v = build_view(&ctx.machine, &ctx.pacer, running_job, ctx.last_stop);
     v.cassette = cassette_view(ctx);
     v.disk = disk_view(ctx);
+    v.printer = crate::PrinterView {
+        held: ctx.printer.transcript().len(),
+        dropped: ctx.printer.dropped(),
+    };
     view.store(Arc::new(v));
 }
 
@@ -413,6 +424,7 @@ pub(crate) fn build_view(
         running_job,
         cassette: CassetteView::default(),
         disk: DiskView::default(),
+        printer: crate::PrinterView::default(),
         // Copied wholesale rather than reduced to booleans here. Deciding *how long* a
         // lamp stays lit is the front-end's business — it knows its own repaint rate —
         // and `cycles` above is the other half of every one of these comparisons.

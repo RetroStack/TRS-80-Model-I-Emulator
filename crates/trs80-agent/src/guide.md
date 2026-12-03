@@ -253,7 +253,9 @@ printer "HELLO\r"
 ```
 
 Draining is the point: ask twice and the second reply is empty, so this reports what
-happened *between* two calls rather than everything since boot. Without `--printer` the
+happened *between* two calls rather than everything since boot. The queue is bounded: a
+program that writes to a port nothing answers pushes an event for every write, and when the
+oldest have to go the reply opens with `events dropped N`. Without `--printer` the
 status port never reports ready and `LPRINT` hangs, which is what a real machine with
 nothing plugged in does.
 

@@ -1056,9 +1056,20 @@ impl Agent {
         // bounded queue; until now nothing ever read it, so they were produced,
         // discarded, and invisible.
         if want("events") {
-            let events = self.session.take_events();
+            let (events, dropped) = self
+                .session
+                .with(|ctx| (ctx.take_events(), std::mem::take(&mut ctx.events_dropped)));
+            // Said first: what follows is then known to be the newest part, not all of it.
+            // The printout itself is never among what is lost; the host keeps it apart.
+            if dropped > 0 {
+                out.push_str(&format!(
+                    "events dropped {dropped} (the oldest, before anything read them)\n"
+                ));
+            }
             if events.is_empty() {
-                out.push_str("events none\n");
+                if dropped == 0 {
+                    out.push_str("events none\n");
+                }
             } else {
                 // Printer bytes are the common case and are worth reading as text.
                 let printed: String = events

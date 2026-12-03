@@ -35,6 +35,7 @@ pub mod files;
 pub mod keychain;
 pub mod media;
 pub mod pacer;
+pub mod printer;
 pub mod restart;
 mod runner;
 pub mod serial;
@@ -141,6 +142,9 @@ pub struct MachineView {
     pub running_job: bool,
     pub cassette: CassetteView,
     pub disk: DiskView,
+    /// How much printout the host is holding. The bytes themselves are read through the
+    /// mailbox, from [`Ctx::printer`]: a megabyte is too much to copy into every view.
+    pub printer: PrinterView,
     /// When the CPU last touched each device, for an activity lamp.
     ///
     /// Stamps rather than flags, and that is the reason they can travel through this view
@@ -149,6 +153,15 @@ pub struct MachineView {
     /// no way to notice. A cycle count is still true whenever it is read; the reader
     /// compares it against [`cycles`](Self::cycles) to decide how long a lamp stays lit.
     pub activity: Activity,
+}
+
+/// The printout the host is holding, counted.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PrinterView {
+    /// Bytes held.
+    pub held: usize,
+    /// Bytes that fell off the front of what is held.
+    pub dropped: u64,
 }
 
 /// What is in each drive, for a front-end that wants to show a head position.
@@ -250,6 +263,10 @@ pub struct Ctx {
     pub disk: DiskHost,
     /// What the RS-232 card is plugged into, and the record of what went over it.
     pub serial: SerialHost,
+    /// Everything printed, kept apart from the event queue so other events cannot push it out.
+    pub printer: printer::PrinterHost,
+    /// Events lost before anything read them, in the core's queue or in [`Ctx::events`].
+    pub events_dropped: u64,
     /// Live sound, if a front-end installed a device. Absent means silent — the
     /// capture above still runs, so an agent can ask what was played either way.
     pub audio: Option<AudioBridge>,
@@ -761,6 +778,52 @@ mod tests {
             "every armed breakpoint, ascending"
         );
         assert_eq!(v.watches.as_ref(), &[(0x3C00, 0x3FFF, true)]);
+    }
+
+    /// Printed output is kept whatever else the machine reports.
+    ///
+    /// Printer bytes travelled only as events, in queues bounded at both ends and shared with
+    /// an event for every write to a port nothing answers. A program that printed and then
+    /// wrote to such a port pushed its printout off the front, uncounted, and only the
+    /// agent's `events` read, which empties the queue, ever saw it.
+    #[test]
+    fn printed_bytes_survive_a_flood_of_other_events() {
+        let cfg = MachineConfig {
+            printer: trs80_core::PrinterConfig::Capture,
+            ..MachineConfig::ei_32k()
+        };
+        let s = Session::spawn(cfg, Roms::embedded(), Speed::Paused).unwrap();
+        // 7D00  LD   A,'X'
+        // 7D02  LD   (37E8h),A    ; the printer
+        // 7D05  LD   BC,10000
+        // 7D08  OUT  (0),A        ; a port nothing answers
+        // 7D0A  DEC  BC
+        // 7D0B  LD   A,B
+        // 7D0C  OR   C
+        // 7D0D  JR   NZ,7D08
+        // 7D0F  HALT
+        s.with(|c| {
+            c.machine.write_bytes(
+                0x7D00,
+                &[
+                    0x3E, b'X', 0x32, 0xE8, 0x37, 0x01, 0x10, 0x27, 0xD3, 0x00, 0x0B, 0x78, 0xB1,
+                    0x20, 0xF9, 0x76,
+                ],
+            );
+            c.machine.cpu.pc = 0x7D00;
+        });
+        s.run(RunRequest::for_cycles(2_000_000)).unwrap();
+
+        let (printed, dropped) = s.with(|c| (c.printer.transcript().to_vec(), c.events_dropped));
+        assert_eq!(printed, b"X", "the printout was lost");
+        assert!(
+            dropped > 0,
+            "the flood pushed events out without counting them"
+        );
+        // A paused machine publishes before it blocks on the mailbox again.
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(s.view().printer.held, 1, "the view says how much is held");
+        s.shutdown();
     }
 
     /// Wait until the machine is at rest, up to five seconds.

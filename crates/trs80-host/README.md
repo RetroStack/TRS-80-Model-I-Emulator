@@ -36,8 +36,8 @@ blocks the machine at all.
 | | |
 |---|---|
 | `Session` | the clonable handle: `spawn`, `spawn_with`, `with`, `post`, `run`, `view`, `set_speed`, `pause`, `reset`, `screen_text`, `take_events`, `shutdown` |
-| `Ctx` | what the machine thread owns, and what a `with` closure gets: the `Machine`, the pacer, checkpoints, events, the tape decks, the drives, the serial endpoint and the optional audio bridge |
-| `MachineView` | the lock-free snapshot republished once per slice — video RAM and its version, cursor, `PC`, speed, measured MHz, cassette state |
+| `Ctx` | what the machine thread owns, and what a `with` closure gets: the `Machine`, the pacer, checkpoints, events, the tape decks, the drives, the serial endpoint, the printout, a count of events lost before anything read them, and the optional audio bridge |
+| `MachineView` | the lock-free snapshot republished once per slice — video RAM and its version, cursor, `PC`, speed, measured MHz, cassette state, how much printout is held |
 | `RunRequest` / `Pace` | what to run and how: a `StopSet`, a mandatory `max_cycles` so no request can wedge the thread, and whether to run at the configured speed or flat out |
 | `Session::run_with` / `run_around` | setup and run in a single mailbox turn, which is the only way to close the window in which a free-running slice would execute first |
 | `Session::spawn_with` | work done before the machine executes a single instruction, for things that have to be true at power-on. A disk is the case: the ROM probes the controller about 151,000 T-states in |
@@ -47,6 +47,7 @@ blocks the machine at all.
 | `DiskHost` / `DriveState` | the four drives: reading an image, deciding what happens to what the machine writes, and putting it back |
 | `RestartPlan` / `Lost` | what building a new machine is about to do to what is loaded: which disks and tapes can go back in, which writes are still unsaved, and what cannot come back and why |
 | `SerialHost` / `Endpoint` | what the RS-232 card is plugged into — nothing, a loopback plug or a socket — and the transcript of what went over it |
+| `PrinterHost` | everything the printer printed, copied out of the event stream as it passes, so other events cannot push a printout out; bounded at a megabyte, and says how many bytes it dropped off the front |
 | `AudioSink` / `AudioBridge` | the trait a real device implements, and the integrating resampler in front of it |
 | `MediaLibrary` / `media::place` | the folders playable media is looked for in, the one a new file goes to, and adding a file there without ever replacing a different one |
 | `fetch` | a transfer through whatever the machine already has, curl, wget or PowerShell: `downloader()`, then `get` or `post`, each with a time limit and temporary files of its own; and `exchange`, a call to a web API that brings back its status and body whatever the status, with its headers on curl's standard input |

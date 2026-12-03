@@ -215,6 +215,38 @@ fn the_machine_can_report_what_it_did_besides_drawing() {
     a.session.shutdown();
 }
 
+/// Events lost before anything read them are said to be lost. The queue dropped its oldest
+/// without a word, so a reply listing the last few thousand writes read as the whole story.
+#[test]
+fn events_lost_before_they_were_read_are_counted() {
+    let mut a = agent();
+    // 7D00  LD BC,10000 / OUT (0),A / DEC BC / LD A,B / OR C / JR NZ / RET
+    a.session.with(|c| {
+        c.machine.write_bytes(
+            0x7D00,
+            &[
+                0x01, 0x10, 0x27, 0xD3, 0x00, 0x0B, 0x78, 0xB1, 0x20, 0xF9, 0xC9,
+            ],
+        )
+    });
+    a.dispatch_json(r#"{"tool":"trs80_run","call":"0x7D00"}"#)
+        .unwrap();
+    let r = a
+        .dispatch_json(r#"{"tool":"trs80_state","what":["events"]}"#)
+        .unwrap();
+    assert!(r.to_text().contains("events dropped "), "{}", r.to_text());
+    // Reading them takes the count with them, as it takes the events.
+    let again = a
+        .dispatch_json(r#"{"tool":"trs80_state","what":["events"]}"#)
+        .unwrap();
+    assert!(
+        again.to_text().contains("events none"),
+        "{}",
+        again.to_text()
+    );
+    a.session.shutdown();
+}
+
 /// Boot to the BASIC prompt the way an agent would: two calls.
 fn booted() -> Agent {
     let mut a = agent();

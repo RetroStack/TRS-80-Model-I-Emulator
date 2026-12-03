@@ -691,6 +691,12 @@ impl Machine {
         self.hw.events.drain(..).collect()
     }
 
+    /// How many events fell off the front of the queue since this was last asked, because
+    /// nothing drained it in time.
+    pub fn take_events_dropped(&mut self) -> u64 {
+        core::mem::take(&mut self.hw.events_dropped.0)
+    }
+
     // ---- snapshots --------------------------------------------------------------
 
     pub fn snapshot(&self) -> Snapshot {

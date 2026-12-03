@@ -431,7 +431,7 @@ final class Machine {
 
     /// The assembly already in the app's storage, so a file can be opened without a picker.
     func sourceFiles() -> [String] {
-        let exts: Set<String> = ["asm", "z80", "s", "mac"]
+        let exts = sourceExtensions
         return ["src", "media"].flatMap { dir -> [String] in
             let at = root.appendingPathComponent(dir)
             let names = (try? FileManager.default.contentsOfDirectory(atPath: at.path)) ?? []

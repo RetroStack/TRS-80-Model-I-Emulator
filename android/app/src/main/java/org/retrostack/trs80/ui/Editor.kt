@@ -25,6 +25,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -71,7 +72,13 @@ import java.io.File
  */
 @Stable
 class EditorState {
-    var name by mutableStateOf("src/program.asm")
+    var name by mutableStateOf(DEFAULT_NAME)
+
+    /**
+     * Whether [name] was chosen: by opening a source or saving under a name. Not for the template,
+     * whose name nobody chose, so its Save asks before it replaces a file already there.
+     */
+    var named by mutableStateOf(false)
     var report by mutableStateOf<Build?>(null)
     var note by mutableStateOf<String?>(null)
     var failed by mutableStateOf(false)
@@ -114,14 +121,39 @@ enum class Answer { SAVE, DISCARD, CANCEL }
 internal fun opensNow(unsaved: Boolean): Boolean = !unsaved
 
 /**
- * What to open once the question is answered: the source that was waiting, or nothing. A save
- * that failed opens nothing, so the work is still there to try again.
+ * What to go on with once the question is answered: what was waiting, or nothing. A save that
+ * failed goes on with nothing, so the work is still there to try again.
  */
-internal fun afterAnswer(answer: Answer, waiting: String, saved: Boolean): String? = when (answer) {
+internal fun <T> afterAnswer(answer: Answer, waiting: T, saved: Boolean): T? = when (answer) {
     Answer.DISCARD -> waiting
     Answer.SAVE -> waiting.takeIf { saved }
     Answer.CANCEL -> null
 }
+
+/** What was asked for over unsaved work: another source opened, or a new one started. */
+sealed interface Pending {
+    data class Open(val file: String) : Pending
+    data object New : Pending
+}
+
+/**
+ * What a source given the name [typed] is saved as: a plain file name under `src/`, with `.asm`
+ * added unless it already names an assembly source. Null for a name that is not a plain file name:
+ * empty, a path, or hidden.
+ */
+internal fun savedAsName(typed: String): String? {
+    val t = typed.trim()
+    if (t.isEmpty() || t.startsWith('.') || '/' in t || '\\' in t) return null
+    val ext = t.substringAfterLast('.', "").lowercase()
+    return "src/" + if (ext in SOURCE_EXTENSIONS) t else "$t.asm"
+}
+
+/**
+ * Whether Save can write where the buffer's name points without asking. A buffer started from the
+ * template carries a name nobody chose, and must not replace a file already there under it: it
+ * did, on every fresh launch, until there was a Save as.
+ */
+internal fun savesWithoutAsking(named: Boolean, exists: Boolean): Boolean = named || !exists
 
 /**
  * The editor's handle row: the usual drag handle in the middle, and the X that closes the editor
@@ -186,7 +218,7 @@ fun EditorSheet(
 ) {
     val colors = MaterialTheme.colorScheme
     var view by remember { mutableStateOf<CodeEditText?>(null) }
-    val sources = remember(machine) { sourcesIn(machine.root) }
+    var sources by remember(machine) { mutableStateOf(sourcesIn(machine.root)) }
     var debug by remember { mutableStateOf(Debug()) }
     // Moved on by anything here that changes what the readout would say, so it is read again.
     var asked by remember { mutableIntStateOf(0) }
@@ -194,8 +226,10 @@ fun EditorSheet(
     var focused by remember { mutableStateOf(false) }
     // Whether the chat's prompt has it, likewise.
     var prompting by remember { mutableStateOf(false) }
-    // A source tapped over unsaved work, waiting for Save, Discard or Cancel.
-    var waiting by remember { mutableStateOf<String?>(null) }
+    // A source tapped, or New, over unsaved work, waiting for Save, Discard or Cancel.
+    var waiting by remember { mutableStateOf<Pending?>(null) }
+    // The name being typed for Save as, while that question is open.
+    var naming by remember { mutableStateOf<String?>(null) }
     val focus = LocalFocusManager.current
 
     // The chat begins the first time its tab shows: nothing is fetched before.
@@ -247,17 +281,46 @@ fun EditorSheet(
         state.failed = wrong
     }
 
-    /** Write the buffer back to its file. True when it was written. */
-    fun save(): Boolean {
-        val saved = view?.let { machine.writeSource(state.name, it.source()) } == true
+    /** Write the buffer to [name], which it is called from then on. True when it was written. */
+    fun write(name: String): Boolean {
+        val saved = view?.let { machine.writeSource(name, it.source()) } == true
         if (saved) {
+            state.name = name
+            state.named = true
             state.unsaved = false
-            say("saved ${state.name.substringAfterLast('/')}")
+            sources = sourcesIn(machine.root)
+            say("saved ${name.substringAfterLast('/')}")
         } else {
             // The reason, as iOS gives it. The machine's message row has it, behind this editor.
-            say(machine.message.value?.text ?: "${state.name} was not saved", wrong = true)
+            say(machine.message.value?.text ?: "$name was not saved", wrong = true)
         }
         return saved
+    }
+
+    /**
+     * Write the buffer back to its file. True when it was written. A buffer whose name nobody
+     * chose asks for one instead of replacing a file already there.
+     */
+    fun save(): Boolean {
+        if (!savesWithoutAsking(state.named, File(machine.root, state.name).exists())) {
+            naming = ""
+            return false
+        }
+        return write(state.name)
+    }
+
+    /** Start again from the template, under the name nobody chose. */
+    fun startNew() {
+        view?.setSource(TEMPLATE)
+        state.blank = TEMPLATE.isBlank()
+        state.unsaved = false
+        state.name = DEFAULT_NAME
+        state.named = false
+        // A different document: its line 40 is not the last one's.
+        machine.edited(newDocument = true)
+        asked++
+        state.report = null
+        say("a new source")
     }
 
     /** Put [file] in the buffer in place of what is there. */
@@ -278,17 +341,26 @@ fun EditorSheet(
             machine.edited(newDocument = true)
             asked++
             state.name = file
+            state.named = true
             state.report = null
             say("opened ${file.substringAfterLast('/')}")
         }
     }
 
     // A source tapped while the buffer held unsaved work, until the question is answered.
-    waiting?.let { file ->
+    waiting?.let { pending ->
         fun answer(a: Answer) {
             val saved = a == Answer.SAVE && save()
             waiting = null
-            afterAnswer(a, file, saved)?.let(::open)
+            when (val next = afterAnswer(a, pending, saved)) {
+                is Pending.Open -> open(next.file)
+                Pending.New -> startNew()
+                null -> {}
+            }
+        }
+        val replacing = when (pending) {
+            is Pending.Open -> "Opening ${pending.file.substringAfterLast('/')}"
+            Pending.New -> "Starting a new source"
         }
         AlertDialog(
             onDismissRequest = { answer(Answer.CANCEL) },
@@ -296,7 +368,7 @@ fun EditorSheet(
             text = {
                 Text(
                     "${state.name.substringAfterLast('/')} has changes that are not saved. " +
-                        "Opening ${file.substringAfterLast('/')} replaces them.",
+                        "$replacing replaces them.",
                 )
             },
             confirmButton = { TextButton(onClick = { answer(Answer.SAVE) }) { Text("Save") } },
@@ -306,6 +378,40 @@ fun EditorSheet(
                     TextButton(onClick = { answer(Answer.DISCARD) }) { Text("Discard") }
                 }
             },
+        )
+    }
+
+    // Save as: a name for the source, kept in src/.
+    naming?.let { typed ->
+        val target = savedAsName(typed)
+        AlertDialog(
+            onDismissRequest = { naming = null },
+            title = { Text("Save as") },
+            text = {
+                Column {
+                    Text("A name for the source, kept in src/.")
+                    OutlinedTextField(
+                        value = typed,
+                        onValueChange = { naming = it },
+                        singleLine = true,
+                        placeholder = { Text("game") },
+                    )
+                    if (target != null && File(machine.root, target).exists()) {
+                        Text(
+                            "${target.substringAfterLast('/')} is there already, and saving " +
+                                "replaces it.",
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = target != null, onClick = {
+                    naming = null
+                    target?.let(::write)
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { naming = null }) { Text("Cancel") } },
         )
     }
 
@@ -340,6 +446,10 @@ fun EditorSheet(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Assembler", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.weight(1f))
+                    TextButton(onClick = {
+                        if (opensNow(state.unsaved)) startNew() else waiting = Pending.New
+                    }) { Text("New") }
+                    TextButton(enabled = !state.blank, onClick = { naming = "" }) { Text("Save as") }
                     OutlinedButton(enabled = state.unsaved, onClick = { save() }) { Text("Save") }
                 }
 
@@ -375,7 +485,7 @@ fun EditorSheet(
                     ) {
                         sources.forEach { file ->
                             TextButton(onClick = {
-                                if (opensNow(state.unsaved)) open(file) else waiting = file
+                                if (opensNow(state.unsaved)) open(file) else waiting = Pending.Open(file)
                             }) { Text(file.substringAfterLast('/'), fontSize = 12.sp) }
                         }
                     }
@@ -689,6 +799,12 @@ data class Build(
 /** Where a source with no `ORG` of its own is assembled. */
 private const val ORIGIN = 0x7D00
 
+/** What the template is called until it is saved under a name of its own. */
+private const val DEFAULT_NAME = "src/program.asm"
+
+/** What an assembly source can be called, here and in the source strip. */
+private val SOURCE_EXTENSIONS = setOf("asm", "z80", "s", "mac")
+
 private val TEMPLATE = """
 	ORG	7D00h
 
@@ -701,6 +817,6 @@ START:	RET
 private fun sourcesIn(root: File): List<String> =
     listOf("src", "media").flatMap { dir ->
         File(root, dir).listFiles().orEmpty()
-            .filter { it.isFile && it.extension.lowercase() in setOf("asm", "z80", "s", "mac") }
+            .filter { it.isFile && it.extension.lowercase() in SOURCE_EXTENSIONS }
             .map { "$dir/${it.name}" }
     }.sorted()

@@ -7,15 +7,39 @@ enum UnsavedAnswer { case save, discard, cancel }
 /// lose it, though the desktop asks first and the media library refuses outright.
 func opensNow(unsaved: Bool) -> Bool { !unsaved }
 
-/// What to open once the question is answered: the source that was waiting, or nothing. A save
-/// that failed opens nothing, so the work is still there to try again.
-func afterAnswer(_ answer: UnsavedAnswer, waiting: String, saved: Bool) -> String? {
+/// What to go on with once the question is answered: what was waiting, or nothing. A save that
+/// failed goes on with nothing, so the work is still there to try again.
+func afterAnswer<T>(_ answer: UnsavedAnswer, waiting: T, saved: Bool) -> T? {
     switch answer {
     case .discard: waiting
     case .save: saved ? waiting : nil
     case .cancel: nil
     }
 }
+
+/// What was asked for over unsaved work: another source opened, or a new one started.
+enum PendingSource: Equatable {
+    case open(String)
+    case new
+}
+
+/// What a source can be called, here and in the source strip.
+let sourceExtensions: Set<String> = ["asm", "z80", "s", "mac"]
+
+/// What a source given the name `typed` is saved as: a plain file name under `src/`, with `.asm`
+/// added unless it already names an assembly source. Nil for a name that is not a plain file name:
+/// empty, a path, or hidden.
+func savedAsName(_ typed: String) -> String? {
+    let t = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+    if t.isEmpty || t.hasPrefix(".") || t.contains("/") || t.contains("\\") { return nil }
+    let ext = (t as NSString).pathExtension.lowercased()
+    return "src/" + (sourceExtensions.contains(ext) ? t : "\(t).asm")
+}
+
+/// Whether Save can write where the buffer's name points without asking. A buffer started from the
+/// template carries a name nobody chose, and must not replace a file already there under it: it
+/// did, on every fresh launch, until there was a Save as.
+func savesWithoutAsking(named: Bool, exists: Bool) -> Bool { named || !exists }
 
 /// What the editor keeps while it is closed.
 ///
@@ -26,7 +50,10 @@ func afterAnswer(_ answer: UnsavedAnswer, waiting: String, saved: Bool) -> Strin
 @Observable
 final class EditorModel {
     var text = EditorView.template
-    var name = "src/program.asm"
+    var name = EditorView.defaultName
+    /// Whether `name` was chosen: by opening a source or saving under a name. Not for the
+    /// template, whose name nobody chose, so its Save asks before it replaces a file already there.
+    var named = false
     var build: Build?
     var note: String?
     var failed = false
@@ -191,8 +218,11 @@ struct EditorView: View {
     @State private var jump: CodeTextView.Jump?
     @State private var show: Int?
     @State private var sources: [String] = []
-    /// A source tapped over unsaved work, waiting for Save, Discard or Cancel.
-    @State private var waiting: String?
+    /// A source tapped, or New, over unsaved work, waiting for Save, Discard or Cancel.
+    @State private var waiting: PendingSource?
+    /// Whether Save as is asking for a name, and the name being typed.
+    @State private var naming = false
+    @State private var typedName = ""
     @State private var debug = Debug()
     /// Moved on by anything here that changes what the readout would say, so it is read again.
     @State private var asked = 0
@@ -312,6 +342,16 @@ struct EditorView: View {
                     Button("Save") { save() }
                     .buttonStyle(.bordered)
                     .disabled(!model.unsaved)
+                    Button("Save as") {
+                        typedName = ""
+                        naming = true
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(model.blank)
+                    Button("New") {
+                        if opensNow(unsaved: model.unsaved) { startNew() } else { waiting = .new }
+                    }
+                    .buttonStyle(.bordered)
                 }
                 .buttonStyle(.borderedProminent)
             }
@@ -324,7 +364,7 @@ struct EditorView: View {
                     HStack(spacing: 8) {
                         ForEach(sources, id: \.self) { file in
                             Button(fileName(file)) {
-                                if opensNow(unsaved: model.unsaved) { open(file) } else { waiting = file }
+                                if opensNow(unsaved: model.unsaved) { open(file) } else { waiting = .open(file) }
                             }
                             .font(.caption)
                         }
@@ -338,28 +378,81 @@ struct EditorView: View {
             isPresented: Binding(get: { waiting != nil }, set: { if !$0 { waiting = nil } }),
             titleVisibility: .visible,
             presenting: waiting
-        ) { file in
-            Button("Save") { answer(.save, file) }
-            Button("Discard", role: .destructive) { answer(.discard, file) }
-            Button("Cancel", role: .cancel) { answer(.cancel, file) }
-        } message: { file in
+        ) { pending in
+            Button("Save") { answer(.save, pending) }
+            Button("Discard", role: .destructive) { answer(.discard, pending) }
+            Button("Cancel", role: .cancel) { answer(.cancel, pending) }
+        } message: { pending in
+            let replacing = switch pending {
+            case .open(let file): "Opening \(fileName(file))"
+            case .new: "Starting a new source"
+            }
             Text(
                 "\(fileName(model.name)) has changes that are not saved. "
-                    + "Opening \(fileName(file)) replaces them."
+                    + "\(replacing) replaces them."
             )
+        }
+        .alert("Save as", isPresented: $naming) {
+            TextField("game", text: $typedName)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+            Button("Save") { if let target = savedAsName(typedName) { write(target) } }
+                .disabled(savedAsName(typedName) == nil)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            let target = savedAsName(typedName)
+            if let target, FileManager.default.fileExists(
+                atPath: machine.root.appendingPathComponent(target).path
+            ) {
+                Text("\(fileName(target)) is there already, and saving replaces it.")
+            } else {
+                Text("A name for the source, kept in src/.")
+            }
         }
     }
 
-    /// Write the buffer back to its file. True when it was written.
+    /// Write the buffer to `name`, which it is called from then on. True when it was written.
     @discardableResult
-    private func save() -> Bool {
-        guard machine.writeSource(model.name, model.text) else {
+    private func write(_ name: String) -> Bool {
+        guard machine.writeSource(name, model.text) else {
             say(machine.message?.text ?? "could not save", wrong: true)
             return false
         }
+        model.name = name
+        model.named = true
         model.unsaved = false
-        say("saved \(fileName(model.name))")
+        sources = machine.sourceFiles()
+        say("saved \(fileName(name))")
         return true
+    }
+
+    /// Write the buffer back to its file. True when it was written. A buffer whose name nobody
+    /// chose asks for one instead of replacing a file already there.
+    @discardableResult
+    private func save() -> Bool {
+        let exists = FileManager.default.fileExists(
+            atPath: machine.root.appendingPathComponent(model.name).path
+        )
+        guard savesWithoutAsking(named: model.named, exists: exists) else {
+            typedName = ""
+            naming = true
+            return false
+        }
+        return write(model.name)
+    }
+
+    /// Start again from the template, under the name nobody chose.
+    private func startNew() {
+        model.text = Self.template
+        model.blank = Self.template.allSatisfy(\.isWhitespace)
+        model.unsaved = false
+        model.name = Self.defaultName
+        model.named = false
+        // A different document: its line 40 is not the last one's.
+        machine.edited(newDocument: true)
+        asked += 1
+        model.build = nil
+        say("a new source")
     }
 
     /// Put `file` in the buffer in place of what is there.
@@ -377,15 +470,20 @@ struct EditorView: View {
         machine.edited(newDocument: true)
         asked += 1
         model.name = file
+        model.named = true
         model.build = nil
         say("opened \(fileName(file))")
     }
 
-    /// Act on the answer to opening `file` over unsaved work.
-    private func answer(_ answer: UnsavedAnswer, _ file: String) {
+    /// Act on the answer to what was asked for over unsaved work.
+    private func answer(_ answer: UnsavedAnswer, _ pending: PendingSource) {
         let saved = answer == .save && save()
         waiting = nil
-        if let next = afterAnswer(answer, waiting: file, saved: saved) { open(next) }
+        switch afterAnswer(answer, waiting: pending, saved: saved) {
+        case .open(let file): open(file)
+        case .new: startNew()
+        case nil: break
+        }
     }
 
     /// The source, and under it what its breakpoints are worth when that is less than they look.
@@ -690,6 +788,9 @@ struct EditorView: View {
 
     /// Where a source with no `ORG` of its own is assembled.
     private static let origin = 0x7D00
+
+    /// What the template is called until it is saved under a name of its own.
+    static let defaultName = "src/program.asm"
 
     static let template = """
     \tORG\t7D00h

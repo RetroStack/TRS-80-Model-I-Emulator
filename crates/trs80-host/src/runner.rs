@@ -167,11 +167,18 @@ pub(crate) fn run(
         };
 
         // 4. Finish the pending run if it is done.
+        //
+        // A run with a teardown, an agent's call, puts the machine back as it was, so a stop it
+        // ran into is reported in its reply and nowhere else. Read after the teardown, the
+        // program counter was the restored one: the stop was recorded at an address with no
+        // breakpoint on it, and the machine was parked there.
+        let mut put_back = false;
         if let Some(p) = &pending {
             let done = !matches!(outcome.reason, StopReason::Deadline)
                 || ctx.machine.cycles() >= p.deadline;
             if done {
                 let p = pending.take().unwrap();
+                put_back = p.after.is_some();
                 finish(&mut ctx, p, outcome.reason.clone());
             }
         }
@@ -186,7 +193,7 @@ pub(crate) fn run(
         //
         // After the pending run's reply and its speed restore, not before: restoring a run's
         // speed would otherwise undo the pause taken here.
-        if let Some(cause) = outcome.reason.cause() {
+        if let Some(cause) = outcome.reason.cause().filter(|_| !put_back) {
             let at = ctx.machine.cpu.pc;
             // Reaching a step over's own one-shot is the end of a step, not a breakpoint anybody
             // set, so it is not reported as one: the machine simply comes to rest there, and a

@@ -780,6 +780,45 @@ mod tests {
         assert_eq!(v.watches.as_ref(), &[(0x3C00, 0x3FFF, true)]);
     }
 
+    /// A breakpoint reached inside a run that puts the machine back afterwards, as an agent's
+    /// call does, leaves the machine running and records no stop.
+    ///
+    /// The teardown restores the processor before the runner looked at where it had stopped,
+    /// so the stop was recorded at the address the machine had been put back to, a breakpoint
+    /// nobody set, and the machine was paused there, while the call's reply said it was back
+    /// as it was.
+    #[test]
+    fn a_breakpoint_inside_a_call_leaves_the_machine_as_it_was() {
+        let s = session(Speed::Unthrottled);
+        s.with(|c| {
+            // 7D00  CALL 7D10 / RET     7D10  RET
+            c.machine.write_bytes(0x7D00, &[0xCD, 0x10, 0x7D, 0xC9]);
+            c.machine.poke(0x7D10, 0xC9);
+            c.machine.breakpoints.add(0x7D10);
+        });
+        let saved = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let (keep, back) = (saved.clone(), saved);
+        let out = s
+            .run_around(
+                move |ctx| {
+                    *keep.lock().unwrap() = Some(ctx.machine.cpu.clone());
+                    ctx.machine.cpu.pc = 0x7D00;
+                },
+                move |ctx| {
+                    let cycles = ctx.machine.cpu.cycles;
+                    ctx.machine.cpu = back.lock().unwrap().take().unwrap();
+                    ctx.machine.cpu.cycles = cycles;
+                },
+                RunRequest::for_cycles(100_000),
+            )
+            .unwrap();
+        assert_eq!(out.reason, StopReason::Breakpoint(0x7D10));
+        let (paused, stop) = s.with(|c| (c.pacer.is_paused(), c.last_stop));
+        assert!(!paused, "the machine was parked");
+        assert_eq!(stop, None, "a stop was recorded");
+        s.shutdown();
+    }
+
     /// Printed output is kept whatever else the machine reports.
     ///
     /// Printer bytes travelled only as events, in queues bounded at both ends and shared with

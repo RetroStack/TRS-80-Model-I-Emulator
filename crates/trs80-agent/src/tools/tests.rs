@@ -95,6 +95,53 @@ fn a_value_nobody_recognises_is_named_rather_than_defaulted() {
     a.session.shutdown();
 }
 
+/// An address above FFFF is refused wherever one is taken, not cut down to sixteen bits.
+///
+/// The parser returns 32 bits and every caller cast the answer to 16, so `break 0x17D00`
+/// armed 7D00 and `addr 0x13C00` read 3C00, both reported as success.
+#[test]
+fn an_address_above_ffff_is_refused_everywhere() {
+    let mut a = agent();
+    for call in [
+        r#"{"tool":"trs80_debug","op":"break","addr":"0x17D00"}"#,
+        r#"{"tool":"trs80_mem","addr":"0x13C00"}"#,
+        r#"{"tool":"trs80_run","call":"70000"}"#,
+        r#"{"tool":"trs80_run","start":"0x12000"}"#,
+        r#"{"tool":"trs80_run","until":"pc","pc":"0x17D00"}"#,
+        r#"{"tool":"trs80_file","op":"load","kind":"asm","name":"0x17D00","source":" NOP"}"#,
+    ] {
+        let e = a.dispatch_json(call).unwrap_err().to_string();
+        assert!(e.contains("FFFF"), "{call}: {e}");
+    }
+    // The 8-bit register is held to eight bits.
+    let e = a
+        .dispatch_json(r#"{"tool":"trs80_run","call":"0x7D00","a":"0x1FF"}"#)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("\"0x1FF\""), "{e}");
+    a.session.shutdown();
+}
+
+/// An address that was given but cannot be read is quoted, as it was written.
+///
+/// `until:"pc"` said it "needs a pc address" when one was given, and the call/start hint
+/// spliced the input into its examples, offering `0x0xZZ`.
+#[test]
+fn an_unreadable_address_is_quoted_not_spliced() {
+    let mut a = agent();
+    let e = a
+        .dispatch_json(r#"{"tool":"trs80_run","until":"pc","pc":"7D00"}"#)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("\"7D00\""), "{e}");
+    let e = a
+        .dispatch_json(r#"{"tool":"trs80_run","call":"0xZZ"}"#)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("\"0xZZ\"") && !e.contains("0x0x"), "{e}");
+    a.session.shutdown();
+}
+
 /// `start` takes the same address forms as `call`, and refuses to share a request
 /// with it: they are two different answers to where the program counter goes.
 #[test]

@@ -87,6 +87,23 @@ pub fn parse_hex(s: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
+/// Read a 16-bit address, refusing one above FFFF rather than cutting it down.
+///
+/// [`parse_addr`] answers 32 bits, and every caller cast that to 16: `break 0x17D00`
+/// armed 7D00 and `addr 0x13C00` read 3C00, both reported as success. The refusals were
+/// worded six ways, one of them splicing the input into its examples (`0x0xZZ`). `what`
+/// names the value, as the person or model wrote it: the argument or the flag.
+pub fn addr(what: &str, s: &str) -> Result<u16, crate::ToolError> {
+    let bad = |m: String| crate::ToolError::Bad(m);
+    let n = parse_addr(s).ok_or_else(|| {
+        bad(format!(
+            "{what} {s:?} is not an address: hex needs a marker, as in 0x7D00, 7D00h or \
+             $7D00, or give decimal"
+        ))
+    })?;
+    u16::try_from(n).map_err(|_| bad(format!("{what} {s:?} is beyond 0xFFFF, the last address")))
+}
+
 /// Parse an address the way a TRS-80 user would write one: decimal, `0x3C00`,
 /// `&H3C00`, `3C00h` or `$3C00`.
 pub fn parse_addr(s: &str) -> Option<u32> {

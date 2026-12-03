@@ -461,19 +461,24 @@ pub(super) fn bad(msg: impl Into<String>) -> ToolError {
 /// An address-style register value, as `call` and `start` take them.
 ///
 /// Hex needs a marker. Responses print addresses bare (`entry=7D00`), so feeding one
-/// straight back is the obvious mistake to make; say what the accepted forms are
-/// rather than just refusing.
+/// straight back is the obvious mistake to make; [`encode::addr`] says what the accepted
+/// forms are rather than just refusing.
 pub(super) fn parse_reg(v: &Option<String>, what: &str) -> Result<Option<u16>, ToolError> {
-    match v {
-        None => Ok(None),
-        Some(s) => encode::parse_addr(s)
-            .map(|n| Some(n as u16))
-            .ok_or_else(|| {
-                bad(format!(
-                "{what}: hex needs a marker — 0x{s}, {s}h or ${s} — or give decimal (got {s:?})"
-            ))
-            }),
-    }
+    v.as_deref().map(|s| encode::addr(what, s)).transpose()
+}
+
+/// An 8-bit register value. It was read as sixteen bits and cut down, so `a:0x1FF` set
+/// A to FF and said nothing.
+pub(super) fn parse_reg8(v: &Option<String>, what: &str) -> Result<Option<u8>, ToolError> {
+    let Some(n) = parse_reg(v, what)? else {
+        return Ok(None);
+    };
+    let s = v.as_deref().unwrap_or_default();
+    u8::try_from(n).map(Some).map_err(|_| {
+        bad(format!(
+            "{what} {s:?} is beyond 0xFF, the most eight bits hold"
+        ))
+    })
 }
 
 /// The container is decided by the path, so a `kind` that names a different one is a

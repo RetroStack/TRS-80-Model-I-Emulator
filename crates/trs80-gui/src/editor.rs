@@ -598,17 +598,22 @@ impl App {
     /// Assemble what is in the buffer, and hand it to the machine as `start` asks.
     fn editor_compile(&mut self, start: Option<trs80_agent::asm::Start>) {
         let typed = self.editor.origin.trim();
-        let Some(origin) = trs80_agent::encode::parse_addr(typed).filter(|a| *a <= 0xFFFF) else {
-            self.editor_tell(Said {
-                text: format!("origin {typed:?}: hex needs a marker, as in 7D00h or 0x7D00"),
-                failed: true,
-            });
-            return;
+        // The agent's reader, so above FFFF is refused for what it is rather than told to add
+        // a hex marker it already has.
+        let origin = match trs80_agent::encode::addr("origin", typed) {
+            Ok(origin) => origin,
+            Err(e) => {
+                self.editor_tell(Said {
+                    text: e.to_string(),
+                    failed: true,
+                });
+                return;
+            }
         };
         // Against the machine that is actually running, not against a default: the whole point
         // of the memory map is that 7D00h is fine on one machine and off the end of another.
         let ram_top = self.session.with(|ctx| ctx.machine.config().ram.top());
-        let built = trs80_agent::asm::build(&self.editor.text, origin as u16, ram_top, None);
+        let built = trs80_agent::asm::build(&self.editor.text, origin, ram_top, None);
 
         // The map is this build's, whether or not the build succeeded — a failed one has no
         // addresses at all, which is what `MapState::None` says. Either way the buffer now matches

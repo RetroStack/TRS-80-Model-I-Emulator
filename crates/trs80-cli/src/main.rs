@@ -1580,9 +1580,7 @@ fn gui(args: GuiArgs) -> Result<()> {
                     )
                 })?
             } else {
-                trs80_agent::encode::parse_addr(at).ok_or_else(|| {
-                    anyhow::anyhow!("--start {at:?}: hex needs a marker, e.g. 0x7000")
-                })? as u16
+                trs80_agent::encode::addr("--start", at)?
             };
             // Through the dispatcher, like `--load` above: the window and an agent
             // then cannot disagree about what starting a program means.

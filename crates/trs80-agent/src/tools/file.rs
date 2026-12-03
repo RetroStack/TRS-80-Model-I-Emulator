@@ -355,9 +355,7 @@ impl Agent {
                     .and_then(|p| p.parent())
                     .map(|p| p.to_path_buf());
                 let origin = match &r.name {
-                    Some(s) => encode::parse_addr(s)
-                        .ok_or_else(|| bad(format!("origin {s:?}: hex needs a marker")))?
-                        as u16,
+                    Some(s) => encode::addr("origin", s)?,
                     None => trs80_asm::Options::default().origin,
                 };
                 let ram_top = self.session.with(|ctx| ctx.machine.config().ram.top());
@@ -466,9 +464,10 @@ impl Agent {
                 )
             }
             ("save", "asm") => {
-                let addr = crate::encode::parse_addr(r.name.as_deref().unwrap_or("0x4000"))
-                    .ok_or_else(|| bad("save asm needs the start address in `name`"))?
-                    as u16;
+                let addr = crate::encode::addr(
+                    "start address (name)",
+                    r.name.as_deref().unwrap_or("0x4000"),
+                )?;
                 // Capped so one call cannot disassemble the whole address space into a
                 // Vec of formatted strings while holding the machine lock.
                 let len = r.len.unwrap_or(64).min(8192);

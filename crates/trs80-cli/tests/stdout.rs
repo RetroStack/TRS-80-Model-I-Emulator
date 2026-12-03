@@ -111,3 +111,48 @@ fn a_screenshot_does_not_announce_itself_on_stdout() {
     assert!(png.exists(), "no screenshot was written");
     assert_eq!(String::from_utf8_lossy(&out), "", "stdout was not empty");
 }
+
+/// An address above FFFF is refused, not cut down to sixteen bits.
+///
+/// `--org 0x17D00` assembled at 7D00 and said nothing.
+#[test]
+fn an_origin_above_ffff_is_refused() {
+    let s = Scratch::new("org");
+    let src = s.path("p.asm");
+    std::fs::write(&src, "        RET\n").unwrap();
+    let out = Command::new(binary())
+        .args(["asm", src.to_str().unwrap(), "--org", "0x17D00"])
+        .output()
+        .expect("the trs80 binary runs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "it assembled anyway: {stderr}");
+    assert!(
+        stderr.contains("0x17D00") && stderr.contains("FFFF"),
+        "{stderr}"
+    );
+}
+
+/// A tape name the machine cannot type is refused, not cut down to its low byte.
+#[test]
+fn a_tape_name_outside_ascii_is_refused() {
+    let s = Scratch::new("name");
+    let src = s.path("p.bas");
+    std::fs::write(&src, "10 PRINT 1\n").unwrap();
+    let out = Command::new(binary())
+        .args([
+            "basic",
+            "tokenize",
+            src.to_str().unwrap(),
+            "-o",
+            s.path("p.cas").to_str().unwrap(),
+            "--name",
+            "é",
+        ])
+        .output()
+        .expect("the trs80 binary runs");
+    assert!(
+        !out.status.success(),
+        "it wrote a tape named E9h: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

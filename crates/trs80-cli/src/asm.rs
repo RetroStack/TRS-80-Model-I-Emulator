@@ -52,9 +52,7 @@ pub fn asm(args: AsmArgs) -> Result<()> {
 
     let mut opts = trs80_asm::Options {
         origin: match &args.org {
-            Some(s) => trs80_agent::encode::parse_addr(s)
-                .ok_or_else(|| anyhow::anyhow!("--org {s:?}: hex needs a marker, e.g. 0x7D00"))?
-                as u16,
+            Some(s) => trs80_agent::encode::addr("--org", s)?,
             None => trs80_asm::Options::default().origin,
         },
         include: None,

@@ -48,7 +48,8 @@ pub use request::*;
 // `bad` and the small validators are part of the contract, not of the dispatcher,
 // but every handler here reaches for them.
 use request::{
-    bad, check_container, check_deck, check_drive, disk_format_of, parse_reg, TIMEOUT_NOTE,
+    bad, check_container, check_deck, check_drive, disk_format_of, parse_reg, parse_reg8,
+    TIMEOUT_NOTE,
 };
 
 // ---------------------------------------------------------------------------
@@ -322,11 +323,10 @@ impl Agent {
             Some("halt") => stops = stops.with(Stop::Halted),
             Some("input") => stops = stops.with(Stop::InputDrained),
             Some("pc") => {
-                let a =
+                let pc =
                     r.pc.as_deref()
-                        .and_then(encode::parse_addr)
                         .ok_or_else(|| bad("until:\"pc\" needs a pc address"))?;
-                stops = stops.with(Stop::Pc(a as u16));
+                stops = stops.with(Stop::Pc(encode::addr("pc", pc)?));
             }
             Some(other) => {
                 return Err(bad(format!(
@@ -427,7 +427,7 @@ impl Agent {
     fn call(&mut self, r: &RunReq) -> Result<Response, ToolError> {
         let entry = parse_reg(&r.call, "call")?.ok_or_else(|| bad("call needs an address"))?;
         let (a, bc, de) = (
-            parse_reg(&r.a, "a")?,
+            parse_reg8(&r.a, "a")?,
             parse_reg(&r.bc, "bc")?,
             parse_reg(&r.de, "de")?,
         );
@@ -473,7 +473,7 @@ impl Agent {
                 m.write_bytes(sp, &CALL_RETURN.to_le_bytes());
                 m.cpu.sp = sp;
                 if let Some(v) = a {
-                    m.cpu.a = v as u8;
+                    m.cpu.a = v;
                 }
                 if let Some(v) = bc {
                     (m.cpu.b, m.cpu.c) = ((v >> 8) as u8, v as u8);
@@ -856,9 +856,7 @@ impl Agent {
     // ---- trs80_mem ----------------------------------------------------------
 
     fn mem(&mut self, r: MemReq) -> Result<Response, ToolError> {
-        let addr = encode::parse_addr(&r.addr)
-            .ok_or_else(|| bad(format!("cannot parse address {:?}", r.addr)))?
-            as u16;
+        let addr = encode::addr("addr", &r.addr)?;
 
         if let Some(hex) = &r.data {
             let bytes = encode::parse_hex(hex)
@@ -1280,31 +1278,8 @@ impl Agent {
         // not given, and saying "break needs an address" to somebody who wrote `03E3` sends them
         // looking for a missing argument. `parse_addr` ends by trying decimal, so a bare hex string
         // is not an address at all — which is exactly the mistake worth naming.
-        let said = |what: &str, s: &str| {
-            bad(format!(
-                "could not read {what} {s:?}; write it as 03E3h, 0x03E3, $03E3 or in decimal"
-            ))
-        };
-        if let Some(s) = r.addr.as_deref() {
-            if encode::parse_addr(s).is_none() {
-                return Err(said("the address", s));
-            }
-        }
-        if let Some(s) = r.end.as_deref() {
-            if encode::parse_addr(s).is_none() {
-                return Err(said("the end address", s));
-            }
-        }
-        let addr = r
-            .addr
-            .as_deref()
-            .and_then(encode::parse_addr)
-            .map(|a| a as u16);
-        let end = r
-            .end
-            .as_deref()
-            .and_then(encode::parse_addr)
-            .map(|a| a as u16);
+        let addr = parse_reg(&r.addr, "addr")?;
+        let end = parse_reg(&r.end, "end")?;
 
         let text = match r.op.as_str() {
             "break" => {

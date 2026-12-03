@@ -118,9 +118,7 @@ fn tokenize(a: TokenizeArgs) -> Result<()> {
     })?;
 
     let txttab = match &a.txttab {
-        Some(s) => trs80_agent::encode::parse_addr(s)
-            .ok_or_else(|| anyhow::anyhow!("--txttab {s:?}: hex needs a marker, e.g. 0x42E9"))?
-            as u16,
+        Some(s) => trs80_agent::encode::addr("--txttab", s)?,
         None => DEFAULT_TXTTAB,
     };
     let image = program.image_at(txttab);
@@ -134,7 +132,7 @@ fn tokenize(a: TokenizeArgs) -> Result<()> {
         Container::Bin => image,
         Container::Cmd => bail!("a BASIC program is not a /CMD file"),
         tape => write_tape(
-            &trs80_tape::file::basic_tape(a.name as u8, &image),
+            &trs80_tape::file::basic_tape(name_byte(a.name)?, &image),
             tape,
             geometry(a.baud)?,
         )?,
@@ -147,6 +145,15 @@ fn tokenize(a: TokenizeArgs) -> Result<()> {
         bytes.len()
     ));
     emit(&a.out, &bytes, status)
+}
+
+/// The byte CSAVE records for `--name`. A character outside ASCII was cut down to its low
+/// eight bits, so `é` was written as E9h without a word.
+fn name_byte(name: char) -> Result<u8> {
+    if !name.is_ascii_graphic() {
+        bail!("--name {name:?} is not a character the machine can type; use a letter or digit");
+    }
+    Ok(name as u8)
 }
 
 fn detokenize(a: DetokenizeArgs) -> Result<()> {

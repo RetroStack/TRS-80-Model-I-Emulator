@@ -25,6 +25,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import org.retrostack.trs80.ui.startsWithKeyboard
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -118,6 +121,9 @@ class MainActivity : ComponentActivity() {
         // The game pad as it was left. Rust puts right anything in it that no longer makes
         // sense, and says what it changed. It was never saved, so every launch began again
         // from the default pad.
+        // Whether the keyboard was left out or put away; nothing on a first launch, when the
+        // screen's height decides.
+        val keyboardSaved = if (prefs.contains("keyboard")) prefs.getBoolean("keyboard", true) else null
         prefs.getString("pad", null)?.let { saved ->
             val fixed = started.setPad(saved)
             if (fixed.isNotEmpty()) {
@@ -147,6 +153,8 @@ class MainActivity : ComponentActivity() {
                         onConfigChanged = { prefs.edit().putString("config", it).apply() },
                         onSoundChanged = { prefs.edit().putBoolean("sound", it).apply() },
                         onPadChanged = { prefs.edit().putString("pad", it).apply() },
+                        keyboardSaved = keyboardSaved,
+                        onKeyboardChanged = { prefs.edit().putBoolean("keyboard", it).apply() },
                     )
                 }
             }
@@ -220,6 +228,12 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/**
+ * What the toolbar, the status bar and the rules between take from the machine's column, in dp:
+ * the rest is shared by the screen and the drawn keyboard.
+ */
+private const val BARS = 92f
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Emulator(
@@ -229,6 +243,8 @@ private fun Emulator(
     onConfigChanged: (String) -> Unit,
     onSoundChanged: (Boolean) -> Unit,
     onPadChanged: (String) -> Unit,
+    keyboardSaved: Boolean?,
+    onKeyboardChanged: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val status by machine.status.collectAsStateWithLifecycle()
@@ -239,7 +255,12 @@ private fun Emulator(
     var generation by remember { mutableLongStateOf(0L) }
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     var section by remember { mutableStateOf(Lamp.Section.MACHINE) }
-    var keyboardOpen by remember { mutableStateOf(true) }
+    // Kept across launches. On the first, out only where there is room for it and a usable
+    // screen both: on a phone on its side it left the picture 0 to 75 dp tall.
+    val screenHeight = LocalConfiguration.current.screenHeightDp.toFloat()
+    var keyboardOpen by remember {
+        mutableStateOf(keyboardSaved ?: startsWithKeyboard(screenHeight))
+    }
     // Held here rather than inside `Keyboard`, so the game pad can clear it too — see
     // [ShiftLatch]. Keyed on the machine: a restart is a new matrix with nothing held.
     val shift = remember(machine) { ShiftLatch(machine) }
@@ -305,81 +326,87 @@ private fun Emulator(
         (0 until (drives?.length() ?: 0)).any { drives!!.getJSONObject(it).optBoolean("dirty") }
     }
 
-    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        Toolbar(
-            paused = status.paused,
-            speed = status.speed,
-            disksDirty = disksDirty,
-            onPower = { machine.reset(hard = true) },
-            onReset = { machine.reset(hard = false) },
-            onPlayPause = { if (status.paused) machine.resume() else machine.pause() },
-            onSpeed = { machine.setSpeed(it) },
-            onMedia = {
-                files = library(machine.root)
-                details = machine.details()
-                sheet = Sheet.MEDIA
-            },
-            onSaveState = { machine.saveState("saves/quick.snap") },
-            onLoadState = { machine.loadState("saves/quick.snap") },
-            onWriteDisks = { machine.flushDisks() },
-            onScreenshot = { machine.screenshot() },
-            onKeyboard = { keyboardOpen = !keyboardOpen },
-            onPad = { sheet = Sheet.PAD },
-            onEditor = { sheet = Sheet.EDITOR },
-            onDebug = { sheet = Sheet.DEBUGGER },
-            onSettings = { section = Lamp.Section.MACHINE; sheet = Sheet.SETTINGS },
-        )
-        BarRule()
-
-        Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black)) {
-            Screen(machine, Modifier.fillMaxSize(), generation)
-            if (status.paused) {
-                Text(
-                    "paused",
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
-                )
-            }
-            // Over the screen and nothing else: a pad that covered the status bar would hide
-            // the lamps, which are how you tell what the machine is doing.
-            GamePad(machine, pad, shift)
-        }
-
-        if (keyboardOpen) {
-            BarRule()
-            Keyboard(machine, shift, Modifier.fillMaxWidth())
-        }
-
-        BarRule()
-        StatusBar(
-            status = status,
-            lamps = lamps,
-            message = message?.text,
-            failed = message?.failed == true,
-            onLamp = { lamp ->
-                // The sound lamp *is* the switch, rather than a link to one. "Why can I
-                // not hear anything" is the question this lamp exists to answer, and the
-                // answer being one tap away on the thing you are already looking at beats
-                // a sheet that has to be found first.
-                if (lamp == Lamp.SOUND) {
-                    if (audio.on) audio.stop() else audio.start()
-                    onSoundChanged(audio.on)
-                    return@StatusBar
-                }
-                section = lamp.section
-                // The two that are about media open media; the rest open setup. Tapping
-                // the floppy lamp because there is no disk in the drive should land on
-                // the drives, not on a list of switches.
-                sheet = if (lamp.section == Lamp.Section.STORAGE) {
+    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
+        val column = maxHeight.value
+        Column(Modifier.fillMaxSize()) {
+            Toolbar(
+                paused = status.paused,
+                speed = status.speed,
+                disksDirty = disksDirty,
+                onPower = { machine.reset(hard = true) },
+                onReset = { machine.reset(hard = false) },
+                onPlayPause = { if (status.paused) machine.resume() else machine.pause() },
+                onSpeed = { machine.setSpeed(it) },
+                onMedia = {
                     files = library(machine.root)
                     details = machine.details()
-                    mediaTab = MediaTab.LIBRARY
-                    Sheet.MEDIA
-                } else {
-                    Sheet.SETTINGS
+                    sheet = Sheet.MEDIA
+                },
+                onSaveState = { machine.saveState("saves/quick.snap") },
+                onLoadState = { machine.loadState("saves/quick.snap") },
+                onWriteDisks = { machine.flushDisks() },
+                onScreenshot = { machine.screenshot() },
+                onKeyboard = {
+                    keyboardOpen = !keyboardOpen
+                    onKeyboardChanged(keyboardOpen)
+                },
+                onPad = { sheet = Sheet.PAD },
+                onEditor = { sheet = Sheet.EDITOR },
+                onDebug = { sheet = Sheet.DEBUGGER },
+                onSettings = { section = Lamp.Section.MACHINE; sheet = Sheet.SETTINGS },
+            )
+            BarRule()
+
+            Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black)) {
+                Screen(machine, Modifier.fillMaxSize(), generation)
+                if (status.paused) {
+                    Text(
+                        "paused",
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
+                    )
                 }
-            },
-        )
+                // Over the screen and nothing else: a pad that covered the status bar would hide
+                // the lamps, which are how you tell what the machine is doing.
+                GamePad(machine, pad, shift)
+            }
+
+            if (keyboardOpen) {
+                BarRule()
+                Keyboard(machine, shift, column, reserved = BARS, modifier = Modifier.fillMaxWidth())
+            }
+
+            BarRule()
+            StatusBar(
+                status = status,
+                lamps = lamps,
+                message = message?.text,
+                failed = message?.failed == true,
+                onLamp = { lamp ->
+                    // The sound lamp *is* the switch, rather than a link to one. "Why can I
+                    // not hear anything" is the question this lamp exists to answer, and the
+                    // answer being one tap away on the thing you are already looking at beats
+                    // a sheet that has to be found first.
+                    if (lamp == Lamp.SOUND) {
+                        if (audio.on) audio.stop() else audio.start()
+                        onSoundChanged(audio.on)
+                        return@StatusBar
+                    }
+                    section = lamp.section
+                    // The two that are about media open media; the rest open setup. Tapping
+                    // the floppy lamp because there is no disk in the drive should land on
+                    // the drives, not on a list of switches.
+                    sheet = if (lamp.section == Lamp.Section.STORAGE) {
+                        files = library(machine.root)
+                        details = machine.details()
+                        mediaTab = MediaTab.LIBRARY
+                        Sheet.MEDIA
+                    } else {
+                        Sheet.SETTINGS
+                    }
+                },
+            )
+        }
     }
 
     if (sheet != null) {

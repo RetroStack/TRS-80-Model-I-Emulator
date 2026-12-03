@@ -62,9 +62,41 @@ final class ShiftLatch {
     }
 }
 
+// The keyboard's frame, in points: the case rim and the recess around the keys, top and bottom
+// together, and the gap between two rows. And how tall a cap can be: full size, and the least a
+// finger still hits.
+private let keyboardEdges = 14.0
+private let rowGap = 3.0
+private let maxCap = 44.0
+private let minCap = 24.0
+
+/// The keyboard's height, in points, with `rows` rows of caps `cap` points tall.
+func keyboardHeight(cap: Double, rows: Int) -> Double {
+    keyboardEdges + Double(rows) * cap + Double(rows - 1) * rowGap
+}
+
+/// How tall a cap is, in points, in a column `column` points tall of which `reserved` goes to the
+/// bars.
+///
+/// Fixed at 44 pt the keyboard took about 250, and on a phone on its side it left the emulated
+/// screen 0 to 75 pt tall, about 28 on an iPhone 15. Now the keyboard takes at most 45% of the
+/// column, and never so much that the screen keeps less than 35% of it, down to caps a finger
+/// still hits; below that it is put away rather than shrunk further.
+func capHeight(column: Double, reserved: Double, rows: Int) -> Double {
+    let budget = min(column * 0.45, column * 0.65 - reserved) - 0.5
+    return min(max((budget - keyboardHeight(cap: 0, rows: rows)) / Double(rows), minCap), maxCap)
+}
+
+/// Whether the keyboard is out on a first launch: not on a screen too short for the keyboard and a
+/// usable picture both, which is a phone on its side. Chosen once; the toggle is kept after that.
+func startsWithKeyboard(column: Double) -> Bool { column >= 480 }
+
 struct KeyboardView: View {
     let machine: Machine
     let shift: ShiftLatch
+    /// The height of the column the machine is drawn in, and what its bars take of it.
+    let column: Double
+    let reserved: Double
 
     @State private var layout = Native.Layout(width: 1, rows: [], palette: Native.deadLayoutPalette)
     @State private var held: Set<Int32> = []
@@ -72,6 +104,7 @@ struct KeyboardView: View {
     private var shifted: Bool { shift.on }
 
     var body: some View {
+        let capTall = capHeight(column: column, reserved: reserved, rows: max(layout.rows.count, 1))
         VStack(spacing: 3) {
             ForEach(Array(layout.rows.enumerated()), id: \.offset) { _, row in
                 GeometryReader { geometry in
@@ -99,6 +132,7 @@ struct KeyboardView: View {
                                 lit: held.contains(cap.code)
                                     || (shifted && cap.code == shiftCode),
                                 width: perUnit * CGFloat(cap.units),
+                                height: capTall,
                                 onDown: { down(cap) },
                                 onUp: { up(cap) }
                             )
@@ -109,7 +143,7 @@ struct KeyboardView: View {
                         }
                     }
                 }
-                .frame(height: 44)
+                .frame(height: capTall)
             }
         }
         .padding(4)
@@ -147,6 +181,7 @@ private struct KeyCap: View {
     let palette: Native.Palette
     let lit: Bool
     let width: CGFloat
+    let height: Double
     let onDown: () -> Void
     let onUp: () -> Void
 
@@ -164,7 +199,9 @@ private struct KeyCap: View {
     private var wordy: Bool { cap.label.count > 2 }
 
     /// A word on a one-key cap is printed smaller, as BREAK and CLEAR are on the machine.
-    private var legendSize: CGFloat { !wordy ? 17 : cap.units <= 4 ? 8 : 10 }
+    /// The legends scale with the cap, so a shorter key is the same key, smaller.
+    private var scale: CGFloat { height / maxCap }
+    private var legendSize: CGFloat { (!wordy ? 17 : cap.units <= 4 ? 8 : 10) * scale }
 
     /// Both legends at once on the keys that have two, the shifted one small and above —
     /// which is how the real caps are printed. Swapping the legend in only while shift was
@@ -192,10 +229,10 @@ private struct KeyCap: View {
             if twoLegends {
                 VStack(spacing: 0) {
                     Text(cap.shifted)
-                        .font(.system(size: 9))
+                        .font(.system(size: 9 * scale))
                         .foregroundStyle(palette.legendSmall)
                     Text(cap.label)
-                        .font(.system(size: 15))
+                        .font(.system(size: 15 * scale))
                         .foregroundStyle(legend)
                 }
                 .lineLimit(1)
@@ -207,7 +244,7 @@ private struct KeyCap: View {
                     .minimumScaleFactor(0.7)
             }
         }
-        .frame(width: width, height: 44)
+        .frame(width: width, height: height)
         // Nearly square, with a small radius. Phone-keypad rounding is the single biggest
         // thing that stops this reading as a 1977 keyboard.
         .clipShape(RoundedRectangle(cornerRadius: 3))

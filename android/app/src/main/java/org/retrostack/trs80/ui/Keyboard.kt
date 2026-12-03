@@ -63,12 +63,54 @@ import org.retrostack.trs80.Machine
  * a key needs: a game reading the matrix wants to know how long a key was held, and a
  * click event has already thrown that away.
  */
+// The keyboard's frame, in dp: the case rim and the recess around the keys, top and bottom
+// together, and the gap between two rows. And how tall a cap can be: full size, and the least a
+// finger still hits.
+private const val KEYBOARD_EDGES = 14f
+private const val ROW_GAP = 3f
+private const val MAX_CAP = 46f
+private const val MIN_CAP = 24f
+
+/** The keyboard's height, in dp, with [rows] rows of caps [cap] dp tall. */
+internal fun keyboardHeight(cap: Float, rows: Int): Float =
+    KEYBOARD_EDGES + rows * cap + (rows - 1) * ROW_GAP
+
+/**
+ * How tall a cap is, in dp, in a column [column] dp tall of which [reserved] goes to the bars.
+ *
+ * Fixed at 46 dp the keyboard took about 250, and on a phone on its side it left the emulated
+ * screen 0 to 75 dp tall. Now the keyboard takes at most 45% of the column, and never so much that
+ * the screen keeps less than 35% of it, down to caps a finger still hits; below that, it is put
+ * away rather than shrunk further.
+ */
+internal fun capHeight(column: Float, reserved: Float, rows: Int): Float {
+    val budget = minOf(column * 0.45f, column * 0.65f - reserved) - 0.5f
+    return ((budget - keyboardHeight(0f, rows)) / rows).coerceIn(MIN_CAP, MAX_CAP)
+}
+
+/**
+ * Whether the keyboard is out on a first launch: not on a screen too short for the keyboard and a
+ * usable picture both, which is a phone on its side. Chosen once; the toggle is kept after that.
+ */
+internal fun startsWithKeyboard(column: Float): Boolean = column >= 480f
+
+/**
+ * The drawn keyboard, its caps sized for a column [column] dp tall of which [reserved] goes to the
+ * bars.
+ */
 @Composable
-fun Keyboard(machine: Machine, shift: ShiftLatch, modifier: Modifier = Modifier) {
+fun Keyboard(
+    machine: Machine,
+    shift: ShiftLatch,
+    column: Float,
+    reserved: Float,
+    modifier: Modifier = Modifier,
+) {
     val layout = remember {
         runCatching { Machine.keyboard() }
             .getOrDefault(Machine.Layout(1, emptyList(), DEAD_PALETTE))
     }
+    val capDp = capHeight(column, reserved, layout.rows.size.coerceAtLeast(1))
     val shifted = shift.on
     val haptics = LocalHapticFeedback.current
 
@@ -96,6 +138,7 @@ fun Keyboard(machine: Machine, shift: ShiftLatch, modifier: Modifier = Modifier)
                     if (cap.indent > 0) Spacer(Modifier.weight(cap.indent.toFloat()))
                     Cap(
                         cap = cap,
+                        height = capDp,
                         palette = layout.palette,
                         shifted = shifted,
                         held = shifted && cap.code == SHIFT_CODE,
@@ -163,6 +206,7 @@ class ShiftLatch(private val machine: Machine) {
 @Composable
 private fun Cap(
     cap: Machine.Cap,
+    height: Float,
     palette: Machine.Palette,
     shifted: Boolean,
     held: Boolean,
@@ -188,9 +232,11 @@ private fun Cap(
     // committed to it.
     val twoLegends = cap.shifted.isNotEmpty()
 
+    // The legends scale with the cap, so a shorter key is the same key, smaller.
+    val scale = height / MAX_CAP
     Box(
         modifier
-            .height(46.dp)
+            .height(height.dp)
             // Nearly square, with a small radius. Phone-keypad rounding is the single
             // biggest thing that stops this reading as a 1977 keyboard.
             .clip(RoundedCornerShape(3.dp))
@@ -223,13 +269,13 @@ private fun Cap(
                 Text(
                     cap.shifted,
                     color = Color(palette.legendSmall),
-                    fontSize = 9.sp,
+                    fontSize = (9f * scale).sp,
                     maxLines = 1,
                 )
                 Text(
                     cap.label,
                     color = legend,
-                    fontSize = 15.sp,
+                    fontSize = (15f * scale).sp,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                 )
@@ -242,9 +288,9 @@ private fun Cap(
                 // machine. Never wrapped: with no shrink-to-fit here, a word too wide for its
                 // cap would otherwise be cut short on a small phone with large text.
                 fontSize = when {
-                    !wordy -> 17.sp
-                    cap.units <= ONE_KEY -> 8.sp
-                    else -> 10.sp
+                    !wordy -> (17f * scale).sp
+                    cap.units <= ONE_KEY -> (8f * scale).sp
+                    else -> (10f * scale).sp
                 },
                 fontWeight = if (wordy) FontWeight.Medium else FontWeight.Normal,
                 textAlign = TextAlign.Center,

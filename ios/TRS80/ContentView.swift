@@ -14,7 +14,15 @@ struct ContentView: View {
 
     @State private var generation: UInt64 = 0
     @State private var sheet: Sheet?
-    @State private var keyboardShown = true
+    /// Whether the keyboard was left out (1) or put away (2); 0 until it is first chosen, when
+    /// the height of the column decides: on a phone on its side it left the picture 28 pt tall.
+    @AppStorage("keyboard") private var keyboardChoice = 0
+    /// The height the machine's column was given, measured.
+    @State private var columnHeight = 800.0
+
+    private var keyboardShown: Bool {
+        keyboardChoice == 0 ? startsWithKeyboard(column: columnHeight) : keyboardChoice == 1
+    }
     /// Held here rather than inside `KeyboardView`, so the game pad can clear it too — see
     /// `ShiftLatch`. `@State` on a reference type keeps one instance across redraws.
     @State private var shift: ShiftLatch
@@ -198,7 +206,7 @@ struct ContentView: View {
                     refreshPanels()
                 },
                 onScreenshot: { machine.screenshot() },
-                onKeyboard: { keyboardShown.toggle() },
+                onKeyboard: { keyboardChoice = keyboardShown ? 2 : 1 },
                 onPad: { sheet = .pad },
                 onEditor: { editorOpen = true },
                 onDebug: { sheet = .debugger },
@@ -219,10 +227,13 @@ struct ContentView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The pad is drawn over the screen and kept to it: on a short screen it spilled
+            // over the toolbar.
+            .clipped()
 
             if keyboardShown {
                 BarRule()
-                KeyboardView(machine: machine, shift: shift)
+                KeyboardView(machine: machine, shift: shift, column: columnHeight, reserved: Self.bars)
             }
 
             BarRule()
@@ -235,7 +246,12 @@ struct ContentView: View {
         }
         .ignoresSafeArea(.keyboard)
         .background(Color(.systemBackground))
+        .onGeometryChange(for: Double.self) { $0.size.height } action: { columnHeight = $0 }
     }
+
+    /// What the toolbar, the status bar and the rules between take from the machine's column, in
+    /// points: the rest is shared by the screen and the drawn keyboard.
+    private static let bars = 90.0
 
     // MARK: - Actions
 

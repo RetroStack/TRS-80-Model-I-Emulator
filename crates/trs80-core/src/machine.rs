@@ -269,6 +269,9 @@ impl Machine {
     ///
     /// This is the power switch, not the RESET button — that is
     /// [`reset_button`](Self::reset_button), which is an NMI and leaves memory alone.
+    ///
+    /// Typing still queued ends here: keys not yet pressed never are, and a key that is down
+    /// with its release still to come is let go.
     pub fn reset(&mut self) {
         self.cpu.reset();
         self.hw.power_on_memory();
@@ -290,7 +293,17 @@ impl Machine {
         if let Some(fdc) = &mut self.hw.fdc {
             fdc.reset();
         }
-        self.inputs.clear();
+        // Scripted typing ends with the power, but a key already down lets go: its release
+        // was still in the queue, and dropping that with the rest left the key held in its
+        // source's plane, seen at MEM SIZE? and swallowing every later press of it. A key
+        // with no release queued is one a person is holding, and stays down until they let go.
+        for ev in core::mem::take(&mut self.inputs) {
+            match ev.kind {
+                InputKind::Key { key, down: false } => self.hw.keyboard.set(ev.source, key, false),
+                InputKind::ReleaseAll => self.hw.keyboard.release_all(ev.source),
+                InputKind::Key { down: true, .. } | InputKind::ResetButton => {}
+            }
+        }
         self.arm_rtc();
     }
 
@@ -729,7 +742,14 @@ impl Machine {
             return Err(SnapshotError::Invalid("its clock is past any machine's"));
         }
         self.cpu = snap.cpu.clone();
+        // What the debugger is watching for is the debugger's, not the machine's: it stays as
+        // it is now, as the breakpoints on `self` do, and a hit the snapshot carried has
+        // already been reported. Taken from the hardware wholesale, a restore dropped every
+        // watch set since the checkpoint and brought back ones taken away.
+        let watch = core::mem::take(&mut self.hw.watch);
         self.hw = snap.hw.clone();
+        self.hw.watch = watch;
+        self.hw.watch_hit = None;
         // ROM is excluded from snapshots — it is identical for every machine with
         // this fingerprint, and 12K per checkpoint would make the agent's
         // save/try/restore loop needlessly expensive.
@@ -1020,5 +1040,71 @@ mod tests {
         let took = until_vector(&mut m).expect("the interrupt was never taken");
         // 7 + 13 + 4, a HALT cycle or two, and the acknowledge.
         assert!(took <= 60, "taken {took} T-states after the command");
+    }
+
+    /// A power cycle part-way through typed text lets go of the key that was down.
+    ///
+    /// Reset threw away the queue of scheduled key events, releases included, but not the
+    /// matrix. A key already pressed lost the release that was coming, stayed down in its
+    /// source's plane, was seen by the ROM at MEM SIZE? and swallowed every later press of
+    /// the same key. Typing that has not happened yet ends with the power, as it would.
+    #[test]
+    fn a_reset_mid_typing_leaves_no_key_held() {
+        let mut m = Machine::new(crate::MachineConfig::default(), crate::Roms::embedded())
+            .expect("a valid machine");
+        m.reset();
+        let timing = TypingTiming::default();
+        m.type_text("AB", &timing, InputSource::Agent);
+        // Past the first press, short of its release.
+        m.run_cycles(timing.hold / 2);
+        assert!(m.hw.keyboard.any_down(), "the first key was never pressed");
+
+        m.reset();
+        assert!(
+            !m.hw.keyboard.any_down(),
+            "a key stayed down through the reset"
+        );
+        assert!(
+            m.inputs.is_empty(),
+            "the rest of the typing survived the reset"
+        );
+
+        // A key held by another source, with no release queued, is left as it is: a person
+        // is still holding it, and their own key-up will come.
+        m.hw.keyboard.set(InputSource::Human, Key::Space, true);
+        m.type_text("A", &timing, InputSource::Agent);
+        m.run_cycles(timing.hold / 2);
+        m.reset();
+        assert!(m.hw.keyboard.is_down(Key::Space));
+        assert!(!m.hw.keyboard.is_down(Key::A));
+    }
+
+    /// Restoring a snapshot keeps the watchpoints set now, as it keeps the breakpoints.
+    ///
+    /// Watch ranges and the last hit live on the hardware, which a restore replaced
+    /// wholesale, so loading a checkpoint dropped every watch set since, brought back ones
+    /// taken away, and could revive a hit already reported. Breakpoints live on the machine
+    /// and were untouched, so the two halves of the debugger disagreed. What to stop on is
+    /// the debugger's, not the machine's.
+    #[test]
+    fn a_restore_keeps_the_watchpoints_set_now() {
+        let mut m = Machine::new(crate::MachineConfig::default(), crate::Roms::embedded())
+            .expect("a valid machine");
+        m.reset();
+        m.hw.watch.watch_write(0x4000, 0x4001);
+        m.hw.watch_hit = Some(crate::debug::WatchHit {
+            addr: 0x4000,
+            write: true,
+            value: 1,
+        });
+        let snap = m.snapshot();
+
+        m.hw.watch.clear();
+        m.hw.watch.watch_write(0x5000, 0x5000);
+        m.hw.watch_hit = None;
+        m.restore(&snap).expect("the snapshot restores");
+
+        assert_eq!(m.hw.watch.list(), [(0x5000, 0x5000, true)]);
+        assert_eq!(m.hw.watch_hit, None, "a reported hit came back");
     }
 }

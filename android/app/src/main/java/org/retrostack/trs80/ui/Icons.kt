@@ -28,7 +28,7 @@ import kotlin.math.sin
 enum class Icon {
     POWER, RESET, PAUSE, PLAY, MEDIA, SAVE_STATE, LOAD_STATE, WRITE_DISKS,
     CAMERA, GEAR, CHIP, KEYBOARD, FLOPPY, PRINTER, SERIAL, CLOCK, SPEAKER,
-    STEP, OVER, AT_PC, EJECT, RECORD, GAMEPAD, LISTING, CHEVRON_DOWN, CHEVRON_UP, CLOSE,
+    STEP, OVER, AT_PC, EJECT, RECORD, GAMEPAD, LISTING, CHEVRON_DOWN, CHEVRON_UP, CLOSE, MORE,
 }
 
 /** Relative stroke width: a fraction of the box, so it scales with the icon. */
@@ -163,6 +163,13 @@ fun DrawScope.drawIcon(icon: Icon, rect: Rect, color: Color) {
             line(0.64f, 0.28f, 0.58f, 0.18f)
             line(0.42f, 0.18f, 0.58f, 0.18f)
             dot(0.50f, 0.53f, 0.15f, fill = false)
+        }
+
+        // More: three dots in a row, the usual sign for what did not fit.
+        Icon.MORE -> {
+            dot(0.22f, 0.5f, 0.07f)
+            dot(0.50f, 0.5f, 0.07f)
+            dot(0.78f, 0.5f, 0.07f)
         }
 
         // A gear: a ring and six teeth, which reads at 24 dp where eight does not.

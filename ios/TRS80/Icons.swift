@@ -18,7 +18,7 @@ import SwiftUI
 enum Icon: CaseIterable {
     case power, reset, pause, play, media, saveState, loadState, writeDisks
     case camera, gear, chip, keyboard, floppy, printer, serial, clock, speaker
-    case step, over, atPC, eject, record, gamepad, listing, chevronDown, chevronUp, close
+    case step, over, atPC, eject, record, gamepad, listing, chevronDown, chevronUp, close, more
 }
 
 /// An icon as a SwiftUI view.
@@ -278,6 +278,12 @@ func draw(_ icon: Icon, in rect: CGRect, context: inout GraphicsContext) {
     case .close:
         line(0.22, 0.22, 0.78, 0.78)
         line(0.78, 0.22, 0.22, 0.78)
+
+    // More: three dots in a row, the usual sign for what did not fit.
+    case .more:
+        dot(0.22, 0.5, 0.07)
+        dot(0.50, 0.5, 0.07)
+        dot(0.78, 0.5, 0.07)
 
     // A V, pointing the way the editor's panel will go: down to fold it away, up to bring it back.
     // The desktop's drawing, so the two read as one control.

@@ -19,6 +19,13 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,6 +59,59 @@ import kotlin.math.roundToInt
  * A panel fill a few steps from the buttons on it reads as an unfinished strip rather
  * than as a bar. The two share `surfaceVariant`, so the toolbar is one surface.
  */
+/**
+ * The actions that can move into More when the bar is too short for them, in the order they go:
+ * least reached for first. Power, Reset, Pause and Setup always stay on the bar.
+ */
+enum class Tool(val icon: Icon, val caption: String) {
+    SHOT(Icon.CAMERA, "Shot"),
+    WRITE(Icon.WRITE_DISKS, "Write"),
+    LOAD(Icon.LOAD_STATE, "Load"),
+    SAVE(Icon.SAVE_STATE, "Save"),
+    DEBUG(Icon.CHIP, "Debug"),
+    PAD(Icon.GAMEPAD, "Pad"),
+    CODE(Icon.LISTING, "Code"),
+    KEYS(Icon.KEYBOARD, "Keys"),
+    MEDIA(Icon.MEDIA, "Media"),
+}
+
+/**
+ * How the bar fits a width: [compactSpeed] when the slider gives way to a menu of speeds, and
+ * [more] the actions moved into the More menu.
+ */
+internal data class ToolbarPlan(val compactSpeed: Boolean, val more: List<Tool>)
+
+// What the bar's pieces take, in dp: a button, the bar's two edges, the two gaps around the
+// speed, and the speed as a slider or as a chip.
+private const val BUTTON = 52f
+private const val EDGES = 12f
+private const val GAPS = 20f
+private const val SPEED_FULL = 236f
+private const val SPEED_CHIP = 64f
+private const val ALWAYS = 4
+
+/** The width [plan] needs, in dp. */
+internal fun toolbarWidth(plan: ToolbarPlan): Float {
+    val buttons = ALWAYS + Tool.entries.size - plan.more.size + if (plan.more.isEmpty()) 0 else 1
+    return EDGES + GAPS + buttons * BUTTON + if (plan.compactSpeed) SPEED_CHIP else SPEED_FULL
+}
+
+/**
+ * How the bar fits [width] dp. The bar needed about 930 dp and a phone on its side has 640 to
+ * 915, so Compose squeezed Setup and its neighbours to nothing. Now the slider gives way first,
+ * then actions move into More, least used first: nothing is dropped, and nothing is made smaller
+ * than a finger.
+ */
+internal fun toolbarPlan(width: Float): ToolbarPlan {
+    val full = ToolbarPlan(compactSpeed = false, more = emptyList())
+    if (toolbarWidth(full) <= width) return full
+    for (moved in 0..Tool.entries.size) {
+        val plan = ToolbarPlan(compactSpeed = true, more = Tool.entries.take(moved))
+        if (toolbarWidth(plan) <= width) return plan
+    }
+    return ToolbarPlan(compactSpeed = true, more = Tool.entries.toList())
+}
+
 @Composable
 fun Toolbar(
     paused: Boolean,
@@ -73,40 +133,119 @@ fun Toolbar(
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(horizontal = 6.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(Icon.POWER, "Power", onPower)
-        IconButton(Icon.RESET, "Reset", onReset)
-        IconButton(
-            if (paused) Icon.PLAY else Icon.PAUSE,
-            if (paused) "Run" else "Pause",
-            onPlayPause,
+    fun action(tool: Tool): () -> Unit = when (tool) {
+        Tool.SHOT -> onScreenshot
+        Tool.WRITE -> onWriteDisks
+        Tool.LOAD -> onLoadState
+        Tool.SAVE -> onSaveState
+        Tool.DEBUG -> onDebug
+        Tool.PAD -> onPad
+        Tool.CODE -> onEditor
+        Tool.KEYS -> onKeyboard
+        Tool.MEDIA -> onMedia
+    }
+    // Off when there is nothing to write. A button that looks ready and does nothing is worse
+    // than one that says why it is not.
+    fun enabled(tool: Tool) = tool != Tool.WRITE || disksDirty
+
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val plan = toolbarPlan(maxWidth.value)
+        @Composable
+        fun Shown(tool: Tool) {
+            if (tool !in plan.more) IconButton(tool.icon, tool.caption, action(tool), enabled(tool))
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(Icon.POWER, "Power", onPower)
+            IconButton(Icon.RESET, "Reset", onReset)
+            IconButton(
+                if (paused) Icon.PLAY else Icon.PAUSE,
+                if (paused) "Run" else "Pause",
+                onPlayPause,
+            )
+
+            Spacer(Modifier.width(10.dp))
+            if (plan.compactSpeed) SpeedChip(speed, onSpeed) else SpeedGroup(speed, onSpeed)
+            Spacer(Modifier.width(10.dp))
+
+            listOf(Tool.MEDIA, Tool.SAVE, Tool.LOAD, Tool.WRITE, Tool.SHOT).forEach { Shown(it) }
+
+            Spacer(Modifier.weight(1f))
+
+            listOf(Tool.KEYS, Tool.PAD, Tool.CODE, Tool.DEBUG).forEach { Shown(it) }
+            if (plan.more.isNotEmpty()) {
+                MoreMenu(plan.more.reversed(), ::action, ::enabled)
+            }
+            IconButton(Icon.GEAR, "Setup", onSettings)
+        }
+    }
+}
+
+/** The actions that did not fit, behind one button, each still at a finger's size. */
+@Composable
+private fun MoreMenu(tools: List<Tool>, action: (Tool) -> () -> Unit, enabled: (Tool) -> Boolean) {
+    var open by remember { mutableStateOf(false) }
+    val ink = MaterialTheme.colorScheme.onSurfaceVariant
+    Box {
+        IconButton(Icon.MORE, "More", { open = true })
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            tools.forEach { tool ->
+                DropdownMenuItem(
+                    text = { Text(tool.caption) },
+                    leadingIcon = {
+                        Canvas(Modifier.size(22.dp)) {
+                            drawIcon(tool.icon, Rect(0f, 0f, size.width, size.height), ink)
+                        }
+                    },
+                    enabled = enabled(tool),
+                    onClick = {
+                        open = false
+                        action(tool)()
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** The speeds the chip offers when there is no room for the slider. */
+private val PRESETS = listOf(0.25, 0.5, 1.0, 2.0, 4.0, 10.0, 20.0, 0.0)
+
+/** The speed as a chip that opens a menu of speeds, for a bar too short for the slider. */
+@Composable
+private fun SpeedChip(speed: Double, onSpeed: (Double) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    fun label(v: Double) = if (v <= 0.0) "Max" else "${format(v)}x"
+    Box {
+        Text(
+            label(speed),
+            style = Mono,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .width(SPEED_CHIP.dp)
+                .height(48.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { open = true }
+                .semantics { contentDescription = "Speed ${label(speed)}" }
+                .padding(top = 14.dp),
         )
-
-        Spacer(Modifier.width(10.dp))
-        SpeedGroup(speed, onSpeed)
-        Spacer(Modifier.width(10.dp))
-
-        IconButton(Icon.MEDIA, "Media", onMedia)
-        IconButton(Icon.SAVE_STATE, "Save", onSaveState)
-        IconButton(Icon.LOAD_STATE, "Load", onLoadState)
-        // Off when there is nothing to write. A button that looks ready and does nothing
-        // is worse than one that says why it is not.
-        IconButton(Icon.WRITE_DISKS, "Write", onWriteDisks, enabled = disksDirty)
-        IconButton(Icon.CAMERA, "Shot", onScreenshot)
-
-        Spacer(Modifier.weight(1f))
-
-        IconButton(Icon.KEYBOARD, "Keys", onKeyboard)
-        IconButton(Icon.GAMEPAD, "Pad", onPad)
-        IconButton(Icon.LISTING, "Code", onEditor)
-        IconButton(Icon.CHIP, "Debug", onDebug)
-        IconButton(Icon.GEAR, "Setup", onSettings)
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            PRESETS.forEach { v ->
+                DropdownMenuItem(
+                    text = { Text(label(v)) },
+                    onClick = {
+                        open = false
+                        onSpeed(v)
+                    },
+                )
+            }
+        }
     }
 }
 

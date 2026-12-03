@@ -89,11 +89,12 @@
         can be started at once, a tape has to be loaded by the machine itself with
         <code>SYSTEM</code>, and a disk needs a reset before the ROM will boot it.
       </p>
-      <p>
+      <p id="pick">
         <select id="lib" aria-label="Media to load"></select>
         <button type="button" id="load">Load</button>
         <span id="why"></span>
       </p>
+      <p id="empty" hidden>Nothing to load yet. Send a file from this computer below.</p>
       <p id="send" hidden>
         <label for="file">Send a file from this computer:</label>
         <input type="file" id="file"
@@ -197,6 +198,8 @@
   const lib = document.getElementById('lib');
   const loadBtn = document.getElementById('load');
   const why = document.getElementById('why');
+  const pickRow = document.getElementById('pick');
+  const emptyNote = document.getElementById('empty');
   let items = [];
 
   // What the button should say, and whether loading should also start it. A program
@@ -236,7 +239,7 @@
     const r = await tool({ tool: 'trs80_file', op: 'list', kind: 'media' });
     // No library configured is the normal case, not an error: the controls stay hidden
     // rather than offering something that cannot work.
-    if (r.error || !r.data || !r.data.items || !r.data.items.length) return;
+    if (r.error || !r.data || !r.data.items) return;
     items = r.data.items;
     lib.innerHTML = '';
     for (const item of items) {
@@ -244,7 +247,11 @@
       opt.textContent = item.name + '  ·  ' + item.kind;
       lib.appendChild(opt);
     }
-    mediaBox.hidden = false;
+    // An empty list hides only the picker. The whole panel used to stay shut, and with
+    // uploads on and an empty folder the control for sending the first file is in it.
+    pickRow.hidden = !items.length;
+    emptyNote.hidden = items.length > 0;
+    if (items.length) mediaBox.hidden = false;
     refreshAction();
   }
 
@@ -258,7 +265,10 @@
     // A zero-byte POST with no name: rejected either way, but a 403 means the route is
     // shut and a 400 means it is open and did not like the request.
     const r = await fetch('/upload', { method: 'POST', headers: { 'X-TRS80-Token': TOKEN }, body: '' });
-    if (r.status !== 403) sendRow.hidden = false;
+    if (r.status !== 403) {
+      sendRow.hidden = false;
+      mediaBox.hidden = false;
+    }
   }
   file.addEventListener('change', async () => {
     const f = file.files[0];
@@ -279,6 +289,14 @@
     if (!r.ok) return say(text);
     say('sent — it is in the list now');
     await loadLibrary();
+    // Picked, so the next press of the button loads what was just sent.
+    let stored = '';
+    try { stored = JSON.parse(text).name || ''; } catch (_) {}
+    const at = items.findIndex(item => item.name === stored);
+    if (at >= 0) {
+      lib.selectedIndex = at;
+      refreshAction();
+    }
   });
 
   lib.addEventListener('change', refreshAction);

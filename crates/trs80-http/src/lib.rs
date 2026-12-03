@@ -880,6 +880,30 @@ mod tests {
         session.shutdown();
     }
 
+    /// With uploads on, the control for sending a file shows even when the list is empty.
+    ///
+    /// It sits inside the media panel, which opened only for a list with something in it,
+    /// so `trs80 serve --allow-upload` over an empty folder could never receive its first
+    /// file. Read from the page's two functions, since nothing here runs its script.
+    #[test]
+    fn the_page_offers_uploads_over_an_empty_list() {
+        let body = |name: &str| {
+            let from = PAGE
+                .find(&format!("async function {name}()"))
+                .unwrap_or_else(|| panic!("the page has no {name}"));
+            let rest = &PAGE[from..];
+            &rest[..rest.find("\n  }\n").expect("the function ends")]
+        };
+        assert!(
+            body("probeUpload").contains("mediaBox.hidden = false"),
+            "an open upload route does not open the panel it sits in"
+        );
+        assert!(
+            !body("loadLibrary").contains("!r.data.items.length) return"),
+            "an empty list still leaves the panel shut"
+        );
+    }
+
     /// The page's script declares no name twice at its top level.
     ///
     /// `const send` (the upload row) and `function send` (the key queue) shared the one

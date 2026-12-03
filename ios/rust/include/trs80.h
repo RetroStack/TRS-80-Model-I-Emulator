@@ -372,6 +372,12 @@ enum {
      * own. Static: it describes the build.
      */
     TRS80_TEXT_EDITOR = 14,
+    /**
+     * How the machine loads the tape in the deck given as the first argument, as a sentence:
+     * CLOAD for BASIC, SYSTEM and the program's name for machine code, from the tape itself.
+     * Empty for an empty deck.
+     */
+    TRS80_TEXT_TAPE_HINT = 15,
 };
 
 /** A readout, as text. Caller frees. `addr` and `count` are only used by DISASM. */

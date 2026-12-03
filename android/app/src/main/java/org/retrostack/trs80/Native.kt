@@ -468,6 +468,9 @@ object Native {
 
         /** Where the editor starts: the default origin and the template. Static. */
         const val EDITOR = 14
+
+        /** How the machine loads the tape in a deck, the first argument. Needs a machine. */
+        const val TAPE_HINT = 15
     }
 
     /** What [nativeChatDo] does, matching the `CHAT_` constants in `jni_bridge.rs`. */

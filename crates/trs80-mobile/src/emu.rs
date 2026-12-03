@@ -1027,6 +1027,16 @@ impl Emu {
             .map_err(|e| format!("{name}: {e}"))
     }
 
+    /// How the machine loads the tape in `deck`: CLOAD for BASIC, SYSTEM and its name for
+    /// machine code, from the tape itself. Empty for an empty deck.
+    pub fn tape_hint(&self, deck: usize) -> String {
+        let path = self
+            .session
+            .with(move |c| c.tape.decks.get(deck).and_then(|d| d.path.clone()));
+        path.map(|p| trs80_host::media::tape_hint(&p))
+            .unwrap_or_default()
+    }
+
     pub fn eject_tape(&self, deck: usize) {
         self.session
             .with(move |c| c.tape.eject(&mut c.machine, deck));
@@ -2007,6 +2017,23 @@ mod tests {
     fn emu(name: &str) -> Emu {
         Emu::new(MachineConfig::base_16k(), temp_root(name), Look::default())
             .expect("a machine starts")
+    }
+
+    /// The tape in a deck says how the machine loads it. Both apps said SYSTEM for every
+    /// tape, which a BASIC program saved with CSAVE does not answer to.
+    #[test]
+    fn a_tape_in_a_deck_says_how_it_loads() {
+        let root = temp_root("tape-hint");
+        std::fs::create_dir_all(root.join("media")).unwrap();
+        std::fs::write(
+            root.join("media/prog.cas"),
+            trs80_tape::basic_tape(b'A', &[0x00, 0x00]),
+        )
+        .unwrap();
+        let emu = Emu::new(MachineConfig::base_16k(), root, Look::default()).unwrap();
+        assert_eq!(emu.tape_hint(0), "", "an empty deck has nothing to say");
+        emu.insert_tape(0, "media/prog.cas").unwrap();
+        assert!(emu.tape_hint(0).contains("CLOAD"), "{}", emu.tape_hint(0));
     }
 
     /// A machine rebuilt by Apply, a preset or a store switch keeps the game pad and the

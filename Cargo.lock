@@ -3429,6 +3429,7 @@ dependencies = [
  "trs80-disk",
  "trs80-host",
  "trs80-retrostore",
+ "trs80-tape",
 ]
 
 [[package]]

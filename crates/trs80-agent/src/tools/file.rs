@@ -584,6 +584,8 @@ impl Agent {
                 let path = super::request::need_path(&r, "load tape")?;
                 let deck = check_deck(r.deck)?;
                 check_container(kind, &path)?;
+                // How the machine loads it, from the tape: the browser view shows this reply.
+                let how = trs80_host::media::tape_hint(&path);
                 self.session
                     .with(move |ctx| {
                         let m = &mut ctx.machine;
@@ -596,8 +598,8 @@ impl Agent {
                 // The drive arm above has always done it this way.
                 let v = self.session.with(|ctx| trs80_host::cassette_view(ctx));
                 match &v.decks[deck] {
-                    Some((name, _)) => format!("deck{deck} loaded {name}"),
-                    None => "loaded".into(),
+                    Some((name, _)) => format!("deck{deck} loaded {name}; {how}"),
+                    None => format!("loaded; {how}"),
                 }
             }
             ("save", "cas" | "wav" | "cpt" | "tape") => {

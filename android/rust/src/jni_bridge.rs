@@ -786,6 +786,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeText<'a>(
                 TEXT_DISASM => emu.disassemble(addr as u16, count.max(1) as usize),
                 TEXT_DEBUG => emu.debug_json(),
                 TEXT_CHAT => emu.chat_state(),
+                TEXT_TAPE_HINT => emu.tape_hint(addr.max(0) as usize),
                 other => {
                     return throw(
                         &mut env,
@@ -829,6 +830,9 @@ const TEXT_MEDIA: jint = 13;
 /// Where the editor starts: the assembler's default origin and the template. Static: it
 /// describes the build.
 const TEXT_EDITOR: jint = 14;
+/// How the machine loads the tape in the deck named by the first argument: CLOAD or SYSTEM and
+/// its name, from the tape itself. Empty for an empty deck.
+const TEXT_TAPE_HINT: jint = 15;
 
 // ---- the chat -------------------------------------------------------------------------
 

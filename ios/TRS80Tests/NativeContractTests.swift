@@ -159,6 +159,7 @@ struct NativeContractTests {
             ("TEXT_FITTINGS", .fittings),
             ("TEXT_MEDIA", .media),
             ("TEXT_EDITOR", .editor),
+            ("TEXT_TAPE_HINT", .tapeHint),
         ]
         for (name, text) in pairs {
             #expect(try Self.constant(name, in: ffi) == Int(text.rawValue), "\(name)")

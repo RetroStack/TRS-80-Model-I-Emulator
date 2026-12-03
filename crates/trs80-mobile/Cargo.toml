@@ -19,5 +19,6 @@ trs80-chat = { workspace = true }
 trs80-retrostore = { workspace = true }
 
 [dev-dependencies]
-# Tests only: a blank disk to insert and write to.
+# Tests only: a blank disk to insert and write to, and a tape to put in a deck.
 trs80-disk = { workspace = true }
+trs80-tape = { workspace = true }

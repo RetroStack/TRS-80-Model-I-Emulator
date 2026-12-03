@@ -551,8 +551,10 @@ final class Machine {
     /// kind of data loss this emulator can actually cause.
     func flushDisks() { file(.flushDisks, 0, "", "disks written back") }
 
+    // How to load it, from the tape: CLOAD for BASIC, SYSTEM and its name for machine code.
+    // Asked once the insert has worked, so the hint is the new tape's.
     func insertTape(_ deck: Int, _ name: String) {
-        file(.insertTape, deck, name, "deck \(deck): \(name) — type SYSTEM, the name, then /")
+        file(.insertTape, deck, name, "deck \(deck): \(name) — \(text(.tapeHint, deck) ?? "")")
     }
 
     func ejectTape(_ deck: Int) { file(.ejectTape, deck, "", "deck \(deck) emptied") }
@@ -966,18 +968,23 @@ final class Machine {
         return true
     }
 
-    private func text(_ what: Native.Text) -> String? {
+    private func text(_ what: Native.Text, _ arg: Int = 0) -> String? {
         guard let h = handle else { return nil }
-        return Native.takingString(trs80_text(UnsafeMutableRawPointer(h), what.rawValue, 0, 0))
+        return Native.takingString(
+            trs80_text(UnsafeMutableRawPointer(h), what.rawValue, Int32(arg), 0)
+        )
     }
 
-    private func file(_ op: Native.Op, _ index: Int, _ name: String, _ said: String) {
+    /// Do a file operation, and on success say `said`, worked out only then.
+    private func file(
+        _ op: Native.Op, _ index: Int, _ name: String, _ said: @autoclosure () -> String
+    ) {
         guard let h = handle else { return }
         let ok = name.withCString {
             trs80_file(UnsafeMutableRawPointer(h), op.rawValue, Int32(index), $0)
         }
         if ok {
-            say(said)
+            say(said())
         } else {
             fail(Native.lastError ?? "that did not work")
         }

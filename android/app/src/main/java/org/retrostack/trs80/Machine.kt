@@ -393,8 +393,9 @@ class Machine private constructor(
      */
     fun flushDisks() = file(Native.Op.FLUSH_DISKS, 0, "") { "disks written back" }
 
+    // How to load it, from the tape: CLOAD for BASIC, SYSTEM and its name for machine code.
     fun insertTape(deck: Int, name: String) = file(Native.Op.INSERT_TAPE, deck, name) {
-        "deck $deck: $name — type SYSTEM, the program's name, then /"
+        "deck $deck: $name — ${text(Native.Text.TAPE_HINT, deck).orEmpty()}"
     }
 
     fun ejectTape(deck: Int) = file(Native.Op.EJECT_TAPE, deck, "") { "deck $deck emptied" }
@@ -587,8 +588,8 @@ class Machine private constructor(
         true
     }
 
-    private fun text(what: Int): String? =
-        if (closed) null else Native.nativeText(handle, what, 0, 0)
+    private fun text(what: Int, arg: Int = 0): String? =
+        if (closed) null else Native.nativeText(handle, what, arg, 0)
 
     // ---- messages and failure ----------------------------------------------------
 

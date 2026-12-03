@@ -108,6 +108,9 @@ enum Native {
 
         /// Where the editor starts: the default origin and the template. Static.
         case editor = 14
+
+        /// How the machine loads the tape in a deck, the first argument. Needs a machine.
+        case tapeHint = 15
     }
 
     /// What `trs80_chat_do` does, matching the `CHAT_` constants in `rust/src/ffi.rs`.

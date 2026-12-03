@@ -97,7 +97,7 @@ impl App {
         }
     }
 
-    fn media_hint(&self, media: &Media) -> String {
+    fn media_hint(&self, media: &Media, path: &std::path::Path) -> String {
         match media {
             Media::Program("bas") => {
                 "tokenised straight into memory — the machine must be at READY. Type RUN \
@@ -114,10 +114,9 @@ impl App {
                     Some(_) => "",
                     None => "replaces the tape in the deck. ",
                 };
-                format!(
-                    "{swap}The machine still has to load it: type SYSTEM, then the \
-                     program's name, then / — about a minute of tape at 500 baud"
-                )
+                // From the tape itself: CLOAD for BASIC, SYSTEM and its name for machine code.
+                let how = trs80_host::media::tape_hint(path);
+                format!("{swap}The machine still has to load it: {how} — about a minute of tape at 500 baud")
             }
             Media::Disk => {
                 let swap = match (self.disk_drive(), self.free_drive()) {
@@ -127,7 +126,17 @@ impl App {
                     }
                     _ => "",
                 };
-                format!("{swap}The ROM only reads a boot sector at power-on, so press F5 after")
+                // F5 boots from drive 0 only; in another drive the disk is the DOS's to read.
+                match self.free_drive().or(self.disk_drive()) {
+                    Some(0) => format!(
+                        "{swap}The ROM only reads a boot sector at power-on, so press F5 after"
+                    ),
+                    Some(n) => format!(
+                        "{swap}Goes in drive {n}, for the DOS in drive 0 to read; F5 would \
+                         reboot from drive 0"
+                    ),
+                    None => swap.to_string(),
+                }
             }
             _ => media.describe(),
         }
@@ -279,9 +288,14 @@ impl App {
                             }
                             None => {
                                 let (text, start) = self.media_action(media);
+                                // On hover only: the hint reads a tape to tell how it loads,
+                                // and asks the machine which drive is free.
+                                let path = std::path::PathBuf::from(label);
                                 if ui
                                     .button(text)
-                                    .on_hover_text(self.media_hint(media))
+                                    .on_hover_ui(|ui| {
+                                        ui.label(self.media_hint(media, &path));
+                                    })
                                     .clicked()
                                 {
                                     self.accept_file(std::path::PathBuf::from(label), start);

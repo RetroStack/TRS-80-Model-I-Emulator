@@ -786,13 +786,14 @@ impl App {
                         .on_hover_text(".cas, .cpt or .wav — the format is read from the name")
                         .clicked()
                     {
+                        let hint = trs80_host::media::tape_hint(&here);
                         let outcome = self
                             .session
                             .with(move |ctx| ctx.tape.insert(&mut ctx.machine, deck, &here));
                         match outcome {
                             Ok(()) => {
                                 self.tape_path[deck].clear();
-                                self.say(format!("tape in deck {deck}"));
+                                self.say(format!("tape in deck {deck} — {hint}"));
                             }
                             Err(e) => self.fail(format!("deck {deck}: {e}")),
                         }
@@ -1365,10 +1366,8 @@ impl App {
                             Some(old) => format!("deck {deck}: {name} replaced {old}"),
                             None => format!("tape in deck {deck}"),
                         };
-                        self.say(format!(
-                            "{what} — type SYSTEM, then the program's name, then / to \
-                             load it"
-                        ))
+                        let hint = trs80_host::media::tape_hint(&path);
+                        self.say(format!("{what} — {hint}"))
                     }
                     (_, _, false, Err(e)) => self.fail(e.to_string()),
                 }
@@ -1657,13 +1656,18 @@ impl App {
             };
             ctx.disk.insert(m, drive, &path).map(|()| (out, wrote))
         });
+        // F5 only for drive 0, the one the ROM boots from: on any other drive it would reboot
+        // from drive 0 and end the session the disk was put in for.
+        let boot = if drive == 0 {
+            " — press F5 to boot it"
+        } else {
+            ""
+        };
         match outcome {
-            Ok((None, _)) => self.say(format!("drive {drive}: {shown} — press F5 to boot it")),
+            Ok((None, _)) => self.say(format!("drive {drive}: {shown}{boot}")),
             Ok((Some(old), wrote)) => {
                 let kept = if wrote { ", changes written back" } else { "" };
-                self.say(format!(
-                    "drive {drive}: {name} replaced {old}{kept} — press F5 to boot it"
-                ))
+                self.say(format!("drive {drive}: {name} replaced {old}{kept}{boot}"))
             }
             Err(e) => {
                 self.fail(format!("drive {drive}: {e}"));
@@ -2823,6 +2827,22 @@ mod tests {
             dim.0 < bright.0 && dim.1 < bright.1 && dim.2 < bright.2,
             "the dim half should be darker: {dim:?} against {bright:?}"
         );
+    }
+
+    /// F5 is offered only for drive 0, the only drive the ROM boots from. It was offered for
+    /// every drive, and on drive 1 it reboots from drive 0 and ends the DOS session the disk
+    /// was put in for.
+    #[test]
+    fn only_a_disk_in_drive_zero_is_told_to_press_f5() {
+        let dir = testkit::Scratch::new("f5");
+        let mut app = testkit::app(trs80_core::MachineConfig::ei_48k_disk(), Speed::Paused);
+        assert!(app.insert_disk(1, dir.disk("data.dsk")));
+        let said = testkit::said(&app);
+        assert!(!said.contains("F5"), "{said}");
+        assert!(app.insert_disk(0, dir.disk("boot.dsk")));
+        let said = testkit::said(&app);
+        assert!(said.contains("F5"), "{said}");
+        app.session.shutdown();
     }
 
     /// Discard asks first. It sat beside Eject as a small button of the same size, and one

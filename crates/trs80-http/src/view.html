@@ -86,8 +86,9 @@
         Files from the folder this server was started with — <code>--media-dir</code>, or
         <code>$TRS80_MEDIA_DIR</code>. The button says what will happen to the one you
         picked, because it depends on what it is: a program goes straight into memory and
-        can be started at once, a tape has to be loaded by the machine itself with
-        <code>SYSTEM</code>, and a disk needs a reset before the ROM will boot it.
+        can be started at once, a tape has to be loaded by the machine itself, with
+        <code>CLOAD</code> or <code>SYSTEM</code> as the reply says, and a disk needs a reset
+        before the ROM will boot it.
       </p>
       <p id="pick">
         <select id="lib" aria-label="Media to load"></select>
@@ -217,7 +218,7 @@
     }
     if (item.kind === 'tape') {
       return { text: 'Insert tape', start: false,
-               hint: 'then type SYSTEM, the name, and /' };
+               hint: 'then the machine loads it: the reply says CLOAD or SYSTEM' };
     }
     if (item.kind === 'disk') {
       return { text: 'Insert disk', start: false, hint: 'then reset to boot it' };

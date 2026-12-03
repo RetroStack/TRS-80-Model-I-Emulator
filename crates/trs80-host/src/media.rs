@@ -131,6 +131,36 @@ pub fn program_kind(path: &Path) -> Option<&'static str> {
     }
 }
 
+/// How the machine loads the tape at `path`, as the step after putting it in a deck.
+///
+/// A tape is loaded by the machine itself, and by one of two commands, which the tape's first
+/// file decides: BASIC saved with `CSAVE` answers to `CLOAD`, machine code to `SYSTEM` and its
+/// name. Every surface said SYSTEM for every tape. A `.cas` is read to tell; a recording or a
+/// `.cpt` would need decoding first, so it gets both ways.
+pub fn tape_hint(path: &Path) -> String {
+    let file = match extension(path).as_str() {
+        "cas" => std::fs::read(path)
+            .ok()
+            .and_then(|b| trs80_tape::parse_tape(&b)),
+        _ => None,
+    };
+    match file {
+        Some(trs80_tape::TapeFile::Basic { .. }) => "type CLOAD, then RUN".into(),
+        Some(trs80_tape::TapeFile::System { name, .. }) => {
+            let name = String::from_utf8_lossy(&name);
+            let name = name.trim_matches(|c: char| c == ' ' || c == '\0');
+            if name.is_empty() {
+                "type SYSTEM, then the program's name, then /".into()
+            } else {
+                format!("type SYSTEM, then {name}, then /")
+            }
+        }
+        Some(trs80_tape::TapeFile::Unknown(_)) | None => {
+            "type CLOAD for a BASIC program, or SYSTEM, its name and / for machine code".into()
+        }
+    }
+}
+
 /// What to call one of those kinds out loud.
 pub fn program_name(kind: &str) -> &'static str {
     match kind {
@@ -470,6 +500,33 @@ fn rank(media: &Media) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tape is loaded the way its first file says. Every surface told every tape to load
+    /// with SYSTEM, which a BASIC program saved with CSAVE does not answer to: it wants CLOAD.
+    #[test]
+    fn a_tape_says_how_the_machine_loads_it() {
+        let dir = std::env::temp_dir().join(format!("trs80-tape-hint-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let basic = dir.join("prog.cas");
+        std::fs::write(&basic, trs80_tape::basic_tape(b'A', &[0x00, 0x00])).unwrap();
+        let hint = tape_hint(&basic);
+        assert!(hint.contains("CLOAD") && !hint.contains("SYSTEM"), "{hint}");
+
+        let system = dir.join("game.cas");
+        let code = trs80_tape::system_tape(b"GAME", &[(0x7D00, vec![0xC9])], 0x7D00);
+        std::fs::write(&system, code).unwrap();
+        let hint = tape_hint(&system);
+        assert!(hint.contains("SYSTEM") && hint.contains("GAME"), "{hint}");
+        assert!(!hint.contains("CLOAD"), "{hint}");
+
+        // A recording cannot be read this cheaply, so it gets both ways.
+        let wav = dir.join("take.wav");
+        std::fs::write(&wav, b"RIFF").unwrap();
+        let hint = tape_hint(&wav);
+        assert!(hint.contains("CLOAD") && hint.contains("SYSTEM"), "{hint}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// The list says every extension the classifier knows, and nothing it does not.
     #[test]

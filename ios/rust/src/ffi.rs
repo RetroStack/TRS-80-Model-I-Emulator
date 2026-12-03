@@ -804,6 +804,7 @@ pub extern "C" fn trs80_text(
                     TEXT_DISASM => emu.disassemble(addr as u16, count.max(1) as usize),
                     TEXT_DEBUG => emu.debug_json(),
                     TEXT_CHAT => emu.chat_state(),
+                    TEXT_TAPE_HINT => emu.tape_hint(addr.max(0) as usize),
                     other => {
                         remember(format!("no readout numbered {other}"));
                         return std::ptr::null_mut();
@@ -845,6 +846,9 @@ pub const TEXT_MEDIA: c_int = 13;
 /// Where the editor starts: the assembler's default origin and the template. Static: it
 /// describes the build.
 pub const TEXT_EDITOR: c_int = 14;
+/// How the machine loads the tape in the deck named by the first argument: CLOAD or SYSTEM and
+/// its name, from the tape itself. Empty for an empty deck.
+pub const TEXT_TAPE_HINT: c_int = 15;
 
 // ---- the debugger ---------------------------------------------------------------------
 

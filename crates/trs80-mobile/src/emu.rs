@@ -159,19 +159,68 @@ pub struct Emu {
     skills_file: Option<PathBuf>,
 }
 
+/// What a rebuild says: that it happened, how much went back in, and what did not and why.
+fn rebuilt(plan: &trs80_host::restart::RestartPlan, unread: usize) -> String {
+    let mut said = String::from("machine rebuilt and powered on");
+    let back = (plan.remount_disks.len() + plan.remount_tapes.len()).saturating_sub(unread);
+    if back > 0 {
+        said.push_str(&format!(", {back} back in place"));
+    }
+    if unread > 0 {
+        said.push_str(&format!(", {unread} could not be read back"));
+    }
+    if plan.recording_armed {
+        said.push_str("; the recording that was running is gone");
+    }
+    for lost in &plan.lost {
+        said.push_str("; ");
+        said.push_str(&lost.describe());
+    }
+    said
+}
+
 impl Emu {
     /// Start a machine.
     ///
     /// `root` is the app's storage directory: media, snapshots and anything written back
     /// live under it, and it is the only place this object will read or write.
     pub fn new(cfg: MachineConfig, root: PathBuf, look: Look) -> Result<Emu, String> {
+        Emu::build(cfg, root, look, Vec::new(), Vec::new()).map(|(emu, _)| emu)
+    }
+
+    /// Start a machine with these disks and tapes already in it, and say how many of them could
+    /// not be read.
+    ///
+    /// In before the first instruction: the ROM looks for a boot disk about 151,000 T-states in,
+    /// and a disk put in by a later mailbox turn would race it.
+    fn build(
+        cfg: MachineConfig,
+        root: PathBuf,
+        look: Look,
+        disks: Vec<(usize, PathBuf)>,
+        tapes: Vec<(usize, PathBuf)>,
+    ) -> Result<(Emu, usize), String> {
         let roms = Roms::embedded();
         let chargen = CharGen::new(&roms).ok_or_else(|| {
             "this build has no character generator, so there is nothing to draw with".to_string()
         })?;
-        let session = Session::spawn(cfg, roms.clone(), Speed::AUTHENTIC)
-            .map_err(|e| format!("the machine would not start: {e}"))?;
-        Ok(Emu {
+        let unread = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = std::sync::Arc::clone(&unread);
+        let session = Session::spawn_with(cfg, roms.clone(), Speed::AUTHENTIC, move |ctx| {
+            let disks = disks
+                .iter()
+                .filter(|(n, path)| ctx.disk.insert(&mut ctx.machine, *n, path).is_err());
+            let mut missed = disks.count();
+            let tapes = tapes
+                .iter()
+                .filter(|(n, path)| ctx.tape.insert(&mut ctx.machine, *n, path).is_err());
+            missed += tapes.count();
+            count.store(missed, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        })
+        .map_err(|e| format!("the machine would not start: {e}"))?;
+        let unread = unread.load(std::sync::atomic::Ordering::SeqCst);
+        let emu = Emu {
             session,
             roms,
             chargen,
@@ -192,7 +241,8 @@ impl Emu {
             names: Names::default(),
             chat: None,
             skills_file: None,
-        })
+        };
+        Ok((emu, unread))
     }
 
     /// Throw this machine away and start another with a different configuration.
@@ -200,9 +250,40 @@ impl Emu {
     /// A Model I cannot gain RAM or an Expansion Interface while it is running, and
     /// pretending otherwise would be a lie with consequences — the ROM sizes memory once,
     /// at power-on. So the settings sheet's Apply is a power cycle, and says so.
-    pub fn reconfigure(&mut self, cfg: MachineConfig) -> Result<(), String> {
+    ///
+    /// The disks are written back first, and a disk that cannot be stops the rebuild, which would
+    /// otherwise lose it. What the new machine has room for goes back in; the answer says what came
+    /// back and names what did not. This used to do neither: what DOS had written since the last
+    /// save was lost, and the drives came up empty without a word.
+    pub fn reconfigure(&mut self, cfg: MachineConfig) -> Result<String, String> {
+        self.flush_disks().map_err(|e| {
+            format!("nothing was rebuilt, because a disk could not be written back: {e}")
+        })?;
+        let plan = self.session.with({
+            let cfg = cfg.clone();
+            move |c| {
+                // Nothing is dirty now, and saved states and the serial link are the desktop's
+                // to warn about.
+                trs80_host::restart::RestartPlan::of(
+                    &c.disk.drives,
+                    &[false; 4],
+                    &c.tape.decks,
+                    c.tape.recording,
+                    &cfg,
+                    0,
+                    false,
+                    false,
+                )
+            }
+        });
         let audio_was = self.audio.is_some();
-        let mut next = Emu::new(cfg, self.root.clone(), self.look)?;
+        let (mut next, unread) = Emu::build(
+            cfg,
+            self.root.clone(),
+            self.look,
+            plan.remount_disks.clone(),
+            plan.remount_tapes.clone(),
+        )?;
         if audio_was {
             next.set_audio(true)?;
         }
@@ -240,7 +321,7 @@ impl Emu {
             }
             None => old.session.shutdown(),
         }
-        Ok(())
+        Ok(rebuilt(&plan, unread))
     }
 
     pub fn config(&self) -> MachineConfig {
@@ -1194,11 +1275,10 @@ impl Emu {
     /// Rebuild the machine as a title's switch says, so the title can load, and say what
     /// happened.
     ///
-    /// A power cycle, like Apply in the settings, and the new machine starts with nothing in
-    /// it. So every disk is written back first, and when one cannot be, nothing is switched:
-    /// what the machine wrote to it would go with the old machine. The message names what
-    /// came out of the drives and decks, since none of it goes back in on its own. The app
-    /// saves the new machine as it does after Apply.
+    /// A power cycle, like Apply in the settings. So every disk is written back first, and when
+    /// one cannot be, nothing is switched: what the machine wrote to it would go with the old
+    /// machine. What the new machine can hold goes back in, and the message says what came back
+    /// and names what did not. The app saves the new machine as it does after Apply.
     pub fn store_switch(&mut self, id: &str) -> Result<String, String> {
         use trs80_retrostore::{Loading, Verdict};
         let now = self.config();
@@ -1208,34 +1288,7 @@ impl Emu {
         self.flush_disks().map_err(|e| {
             format!("nothing was switched, because a disk could not be written back: {e}")
         })?;
-        let out = self.media_in();
-        self.reconfigure(switch.apply(&now))?;
-        Ok(match out.is_empty() {
-            true => "machine rebuilt and powered on".into(),
-            false => format!(
-                "machine rebuilt and powered on, and these came out: {}",
-                out.join(", ")
-            ),
-        })
-    }
-
-    /// What is in the drives and decks, each as "LDOS.dsk from drive 0".
-    fn media_in(&self) -> Vec<String> {
-        self.session.with(|c| {
-            let disks = trs80_host::disk_view(c)
-                .drives
-                .into_iter()
-                .enumerate()
-                .filter_map(|(i, d)| d.map(|d| format!("{} from drive {i}", d.label)));
-            let tapes = c
-                .tape
-                .decks
-                .iter()
-                .enumerate()
-                .filter(|(_, d)| d.loaded())
-                .map(|(i, d)| format!("{} from deck {i}", d.label));
-            disks.chain(tapes).collect()
-        })
+        self.reconfigure(switch.apply(&now))
     }
 
     // ---- the chat ---------------------------------------------------------------------------
@@ -2821,8 +2874,49 @@ mod tests {
         );
     }
 
-    /// A switch is a power cycle, and the new machine starts empty, so every disk is written
-    /// back first and the message says what came out.
+    /// Apply and a preset write the disks back, and put back what the new machine can hold.
+    ///
+    /// `reconfigure` built the new machine and shut the old one down with neither: what DOS had
+    /// written since the last save was lost, the drives came up empty, and nothing said so.
+    #[test]
+    fn a_rebuild_writes_disks_back_and_puts_them_back() {
+        let ei_48k_disk = MachineConfig::ei_48k_disk();
+        let mut e = Emu::new(
+            ei_48k_disk.clone(),
+            temp_root("rebuild-disks"),
+            Look::default(),
+        )
+        .unwrap();
+        let mine = written_disk_in_drive_0(&e);
+
+        let ei_32k_disk = MachineConfig {
+            ram: trs80_core::RamSize::K32,
+            ..ei_48k_disk
+        };
+        let said = e.reconfigure(ei_32k_disk).expect("it rebuilds");
+        assert_ne!(
+            std::fs::read(&mine).unwrap(),
+            blank_disk(),
+            "the write was lost"
+        );
+        assert!(
+            e.session.with(|c| c.disk.drives[0].loaded()),
+            "the disk did not go back in"
+        );
+        assert_eq!(said, "machine rebuilt and powered on, 1 back in place");
+
+        // No controller to put it in: still written back, and named as left out.
+        let said = e
+            .reconfigure(MachineConfig::base_16k())
+            .expect("it rebuilds");
+        assert!(
+            said.contains("mine.dsk") && said.contains("no floppy controller"),
+            "{said}"
+        );
+    }
+
+    /// A switch is a power cycle, so every disk is written back first and put back in the new
+    /// machine, and the message says so.
     #[test]
     fn a_switch_writes_every_disk_back_first() {
         let ei_32k_disk = MachineConfig {
@@ -2836,7 +2930,7 @@ mod tests {
 
         assert_eq!(
             e.store_switch("g").unwrap(),
-            "machine rebuilt and powered on, and these came out: mine.dsk from drive 0"
+            "machine rebuilt and powered on, 1 back in place"
         );
         assert_eq!(e.config().ram, trs80_core::RamSize::K48);
         assert_ne!(

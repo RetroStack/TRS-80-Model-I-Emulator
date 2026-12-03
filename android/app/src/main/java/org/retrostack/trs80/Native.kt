@@ -58,8 +58,11 @@ object Native {
      *
      * A Model I cannot gain RAM while it is running: the ROM sizes memory once, at
      * power-on. So Apply is a power cycle, and the sheet says so rather than pretending.
+     * The disks are written back first, and what the new machine can hold goes back in.
+     *
+     * Returns what to tell the person: that it was rebuilt, what went back in and what did not.
      */
-    external fun nativeReconfigure(handle: Long, config: String): Boolean
+    external fun nativeReconfigure(handle: Long, config: String): String?
 
     // ---- drawing ------------------------------------------------------------------
 

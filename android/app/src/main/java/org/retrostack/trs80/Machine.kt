@@ -543,9 +543,9 @@ class Machine private constructor(
      * — comes back as a message rather than a silent no-op.
      */
     fun reconfigure(config: String): Boolean = guardValue(false) {
-        val ok = Native.nativeReconfigure(handle, config)
-        if (ok) say("machine rebuilt and powered on")
-        ok
+        val said = Native.nativeReconfigure(handle, config) ?: return@guardValue false
+        say(said)
+        true
     }
 
     private fun text(what: Int): String? =

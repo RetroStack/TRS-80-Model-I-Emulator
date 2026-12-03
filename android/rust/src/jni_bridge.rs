@@ -142,23 +142,28 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeFree(
 /// cycle, not a reconfiguration — a Model I cannot gain RAM while it is running, because
 /// the ROM sizes memory once at power-on.
 #[no_mangle]
-pub extern "system" fn Java_org_retrostack_trs80_Native_nativeReconfigure(
-    mut env: JNIEnv,
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeReconfigure<'a>(
+    mut env: JNIEnv<'a>,
     _class: JClass,
     handle: jlong,
     config: JString,
-) -> jboolean {
-    let emu = emu!(handle, JNI_FALSE);
+) -> JString<'a> {
+    let emu = emu!(handle, JString::from(JObject::null()));
     let Some(text) = rust_string(&mut env, &config) else {
-        return throw(&mut env, "no machine was given", JNI_FALSE);
+        return throw(
+            &mut env,
+            "no machine was given",
+            JString::from(JObject::null()),
+        );
     };
     let cfg = match text.trim() {
         s if s.starts_with('{') => Emu::config_of_json(s),
         name => Emu::preset(name),
     };
+    // What to tell the person: that it was rebuilt, what went back in and what did not.
     match cfg.and_then(|c| emu.reconfigure(c)) {
-        Ok(()) => JNI_TRUE,
-        Err(e) => throw(&mut env, &e, JNI_FALSE),
+        Ok(said) => java_string(&mut env, &said),
+        Err(e) => throw(&mut env, &e, JString::from(JObject::null())),
     }
 }
 

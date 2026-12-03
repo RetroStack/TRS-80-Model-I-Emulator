@@ -201,22 +201,26 @@ pub unsafe extern "C" fn trs80_free(handle: *mut c_void) {
 ///
 /// `handle` must be valid or null; `config` a valid NUL-terminated string or null.
 #[no_mangle]
-pub unsafe extern "C" fn trs80_reconfigure(handle: *mut c_void, config: *const c_char) -> bool {
-    guarded(false, || {
-        let emu = emu!(handle, false);
+pub unsafe extern "C" fn trs80_reconfigure(
+    handle: *mut c_void,
+    config: *const c_char,
+) -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        let emu = emu!(handle, std::ptr::null_mut());
         let Some(text) = borrow(config) else {
             remember("no machine was given");
-            return false;
+            return std::ptr::null_mut();
         };
         let cfg = match text.trim() {
             s if s.starts_with('{') => Emu::config_of_json(s),
             name => Emu::preset(name),
         };
+        // What to tell the person: that it was rebuilt, what went back in and what did not.
         match cfg.and_then(|c| emu.reconfigure(c)) {
-            Ok(()) => true,
+            Ok(said) => hand_over(said),
             Err(e) => {
                 remember(e);
-                false
+                std::ptr::null_mut()
             }
         }
     })
@@ -1504,10 +1508,12 @@ mod tests {
         unsafe { trs80_string_free(json) };
 
         let back = CString::new(text.clone()).unwrap();
+        let said = unsafe { trs80_reconfigure(handle, back.as_ptr()) };
         assert!(
-            unsafe { trs80_reconfigure(handle, back.as_ptr()) },
+            !said.is_null(),
             "the machine would not accept its own description"
         );
+        unsafe { trs80_string_free(said) };
 
         let after = trs80_text(handle, TEXT_CONFIG, 0, 0);
         let same = unsafe { CStr::from_ptr(after) }

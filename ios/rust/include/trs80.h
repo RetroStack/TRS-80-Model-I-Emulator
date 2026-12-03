@@ -70,9 +70,13 @@ void trs80_free(trs80_t *handle);
  *
  * A Model I sizes its memory once, at power-on, so this is a power cycle rather than a
  * reconfiguration — and the app says so rather than pretending a running machine could
- * gain RAM.
+ * gain RAM. The disks are written back first, and what the new machine can hold goes back
+ * in.
+ *
+ * Returns what to tell the person: that it was rebuilt, what went back in and what did
+ * not. Caller frees. NULL when it was refused, with the reason in trs80_last_error.
  */
-bool trs80_reconfigure(trs80_t *handle, const char *config);
+char *trs80_reconfigure(trs80_t *handle, const char *config);
 
 /* ---- drawing ------------------------------------------------------------------------ */
 

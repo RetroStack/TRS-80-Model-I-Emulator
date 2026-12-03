@@ -861,13 +861,13 @@ final class Machine {
     @discardableResult
     func reconfigure(_ config: String) -> Bool {
         guard let h = handle else { return false }
-        let ok = config.withCString { trs80_reconfigure(UnsafeMutableRawPointer(h), $0) }
-        if ok {
-            say("machine rebuilt and powered on")
-        } else {
+        let said = config.withCString { trs80_reconfigure(UnsafeMutableRawPointer(h), $0) }
+        guard let text = Native.takingString(said) else {
             fail(Native.lastError ?? "that machine could not be built")
+            return false
         }
-        return ok
+        say(text)
+        return true
     }
 
     // MARK: - Messages

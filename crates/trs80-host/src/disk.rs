@@ -126,16 +126,21 @@ fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), DiskError> {
     // A read-only source stays read-only. `rename` over one succeeds on Unix whenever
     // the *directory* is writable, which is not what "cannot be written back to" has
     // meant here, and not what someone who chmodded an image expects.
-    if let Ok(meta) = std::fs::metadata(path) {
-        if meta.permissions().readonly() {
-            return Err(DiskError::ReadOnlyFile(path.to_path_buf()));
-        }
+    let before = std::fs::metadata(path).ok().map(|m| m.permissions());
+    if before.as_ref().is_some_and(|p| p.readonly()) {
+        return Err(DiskError::ReadOnlyFile(path.to_path_buf()));
     }
 
     // Errors here used to be flattened into `ReadOnlyFile`, so a full disk, a deleted
     // parent directory and an unwritable file all said the same wrong thing.
     crate::files::replace(path, bytes)
-        .map_err(|e| DiskError::Named(format!("{}: {e}", path.display())))
+        .map_err(|e| DiskError::Named(format!("{}: {e}", path.display())))?;
+    // The new file came in with the defaults, so an image kept private came back readable by
+    // everyone. Its own permissions go back on it; the write has happened either way.
+    if let Some(p) = before {
+        let _ = std::fs::set_permissions(path, p);
+    }
+    Ok(())
 }
 
 impl DiskHost {
@@ -365,6 +370,26 @@ mod tests {
         for p in [&path, &elsewhere, &tmp] {
             let _ = std::fs::remove_file(p);
         }
+    }
+
+    /// A write-back keeps the image file's permissions. The new file went in with the
+    /// defaults, so an image kept private to its owner came back readable by everyone.
+    #[cfg(unix)]
+    #[test]
+    fn a_write_back_keeps_the_files_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = temp("private.jv1");
+        write_blank(&path, Format::Jv1);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        let mut m = machine();
+        let mut host = DiskHost::default();
+        host.insert(&mut m, 0, &path).unwrap();
+        dirty_drive(&mut m, 0);
+        assert!(host.flush(&mut m, 0).unwrap());
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(mode, 0o600, "{mode:o}");
     }
 
     /// Writing to a mounted disk must not touch the file until someone says so.

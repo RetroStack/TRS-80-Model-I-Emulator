@@ -68,6 +68,13 @@ pub enum SettingsError {
     },
     #[error("{path} was written by a newer version of this emulator (version {found}, this build knows {SETTINGS_VERSION})")]
     Version { path: PathBuf, found: u32 },
+    /// Something the settings hold cannot be written as TOML: a path that is not UTF-8.
+    #[error("writing {path}: {source}")]
+    Serialize {
+        path: PathBuf,
+        #[source]
+        source: toml::ser::Error,
+    },
 }
 
 /// Everything the emulator remembers between launches.
@@ -400,7 +407,12 @@ impl Settings {
     /// link planted at `trs80.toml.trs80-tmp` was followed: closing the window wrote the
     /// settings over whatever it pointed at.
     pub fn write(&self, path: &Path) -> Result<(), SettingsError> {
-        let body = toml::to_string_pretty(self).expect("a Settings always serialises");
+        // Not quite always: TOML is UTF-8 and a path need not be. That panicked, and on the way
+        // out of the window the panic skipped writing the disks back too.
+        let body = toml::to_string_pretty(self).map_err(|source| SettingsError::Serialize {
+            path: path.to_path_buf(),
+            source,
+        })?;
         let text = format!("{BANNER}\n{body}");
         crate::files::replace(path, text.as_bytes()).map_err(|source| SettingsError::Write {
             path: path.to_path_buf(),
@@ -443,6 +455,23 @@ impl Settings {
 mod tests {
     use super::*;
     use trs80_core::config::Doubler;
+
+    /// A path that cannot be written as TOML is an error, not a panic.
+    ///
+    /// TOML is UTF-8, and a path need not be (on Linux, any bytes; on Windows, a lone
+    /// surrogate). `write` panicked on one, and on the way out of the window that panic also
+    /// skipped writing the disks back.
+    #[cfg(unix)]
+    #[test]
+    fn a_path_toml_cannot_hold_is_an_error_not_a_panic() {
+        use std::os::unix::ffi::OsStrExt;
+        let mut s = Settings::default();
+        s.loaded.disk0 = Some(PathBuf::from(std::ffi::OsStr::from_bytes(b"\xFF.dsk")));
+        let path = scratch("not-utf8");
+        let e = s.write(&path).unwrap_err();
+        assert!(matches!(e, SettingsError::Serialize { .. }), "{e}");
+        assert!(!path.exists(), "nothing half-written is left");
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let mut p = std::env::temp_dir();

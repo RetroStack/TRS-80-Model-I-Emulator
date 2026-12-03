@@ -1538,8 +1538,22 @@ fn gui(args: GuiArgs) -> Result<()> {
              agent, `trs80 serve` for a browser view, or `trs80 run` for one-shot output"
         )
     });
-    end_session(&args.machine, &keep);
-    out
+    end_session(&as_closed(&args.machine, &out), &keep);
+    out.map(|_| ())
+}
+
+/// The machine flags as the window left them.
+///
+/// `--save-disks` is only where the window's "Write modified disks back" tick starts.
+/// Teardown went by the flag as typed, so unticking it in the window and closing still
+/// wrote every modified disk back.
+#[cfg(feature = "gui")]
+fn as_closed(m: &MachineArgs, closed: &Result<trs80_gui::Closed>) -> MachineArgs {
+    let mut m = m.clone();
+    if let Ok(closed) = closed {
+        m.save_disks = Some(closed.save_disks);
+    }
+    m
 }
 
 #[cfg(not(feature = "gui"))]
@@ -1584,8 +1598,8 @@ fn mcp(args: McpArgs) -> Result<()> {
             let keep = session.clone();
             let out = trs80_gui::run(session, roms, media, started, None)
                 .map_err(|e| anyhow::anyhow!("{e}"));
-            end_session(&args.machine, &keep);
-            return out;
+            end_session(&as_closed(&args.machine, &out), &keep);
+            return out.map(|_| ());
         }
         #[cfg(not(feature = "gui"))]
         bail!("this binary was built without the `gui` feature");
@@ -2186,6 +2200,25 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(doubler_of(&args), Doubler::None);
+    }
+
+    /// The window's last word on write-back is what teardown goes by.
+    ///
+    /// Start with `--save-disks`, untick "Write modified disks back", close the window:
+    /// teardown used the flag as typed and wrote the disks back anyway.
+    #[cfg(feature = "gui")]
+    #[test]
+    fn teardown_goes_by_the_tick_the_window_closed_with() {
+        let typed = MachineArgs {
+            save_disks: Some(true),
+            ..Default::default()
+        };
+        let unticked = Ok(trs80_gui::Closed { save_disks: false });
+        assert!(!as_closed(&typed, &unticked).saves_disks());
+
+        // A window that never opened changed nothing, so the flag stands.
+        let failed: Result<trs80_gui::Closed> = Err(anyhow::anyhow!("no display"));
+        assert!(as_closed(&typed, &failed).saves_disks());
     }
 
     /// The saved speed, audio and write-back are defaults, not overrides.

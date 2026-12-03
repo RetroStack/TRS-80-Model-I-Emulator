@@ -228,6 +228,9 @@ pub(crate) struct App {
     /// it, because the flag lives on the CLI's own arguments — but `on_exit` is ours.
     /// Off by default: quitting should not rewrite files nobody asked it to.
     pub(crate) write_back_on_exit: bool,
+    /// Where the window leaves `write_back_on_exit` as it closes, for [`run`]'s caller,
+    /// which writes disks back after the window has gone.
+    pub(crate) exit_write_back: std::rc::Rc<std::cell::Cell<bool>>,
     /// Set when "Restart machine" is pressed with unwritten disk changes, so the button
     /// asks before discarding them. One flag rather than a modal: the panel is already
     /// on screen, and a modal over a live emulator is worse than a second button.
@@ -469,6 +472,7 @@ impl App {
             pending_dos: Dos::default(),
             blank_confirm: None,
             write_back_on_exit,
+            exit_write_back: Default::default(),
             confirm_restart: false,
             disasm_text: String::new(),
             mem_text: String::new(),
@@ -2235,19 +2239,20 @@ impl App {
 }
 
 impl eframe::App for App {
-    /// Say what is being thrown away when the window goes.
+    /// Write disks back if "Write modified disks back" is ticked, and say what is being
+    /// thrown away if it is not.
     ///
     /// `run_and_return` is on, so closing the window normally returns from
     /// `run_native` and the CLI's own teardown runs. **Cmd-Q on macOS does not**: eframe
     /// says so itself, and `run_app_on_demand` never comes back — so without this hook
-    /// an hour of TRSDOS work leaves no trace at all. `trs80 mcp --gui` has no teardown
-    /// on any path, which makes this its only one.
+    /// an hour of TRSDOS work leaves no trace at all.
     ///
-    /// It warns rather than writes. Write-back here is the Eject button's job, right
-    /// beside a Discard button that exists precisely so a disk can be taken out and the
-    /// file left alone; quietly overwriting on exit would make that choice meaningless.
-    /// The same reasoning as `--save-disks` on the command line.
+    /// The tick is off unless asked for, the same reasoning as `--save-disks` on the
+    /// command line: write-back is otherwise the Eject button's job, right beside a
+    /// Discard button that exists so a disk can be taken out and the file left alone.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // First, so the caller hears the answer even if something below goes wrong.
+        self.exit_write_back.set(self.write_back_on_exit);
         // Before the disk write-back, because that clears the drives' dirty marks and
         // this wants to record what was mounted while the machine still says so.
         if self.save_on_exit {
@@ -2480,14 +2485,16 @@ impl eframe::App for App {
     }
 }
 
-/// Open the window. Blocks until it is closed.
+/// Open the window. Blocks until it is closed, and says how it was left.
 pub fn run(
     session: Session,
     roms: Roms,
     media: trs80_host::MediaLibrary,
     started: trs80_host::Settings,
     save_to: Option<std::path::PathBuf>,
-) -> eframe::Result<()> {
+) -> eframe::Result<Closed> {
+    let save_disks = std::rc::Rc::new(std::cell::Cell::new(started.save_disks_on_exit));
+    let report = std::rc::Rc::clone(&save_disks);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             // The `+ 280` was the side panel's allowance, and there is no side panel
@@ -2511,8 +2518,24 @@ pub fn run(
     eframe::run_native(
         "TRS-80 Model I",
         options,
-        Box::new(move |_cc| Ok(Box::new(App::new(session, &roms, media, started, save_to)))),
-    )
+        Box::new(move |_cc| {
+            let mut app = App::new(session, &roms, media, started, save_to);
+            app.exit_write_back = report;
+            Ok(Box::new(app))
+        }),
+    )?;
+    Ok(Closed {
+        save_disks: save_disks.get(),
+    })
+}
+
+/// How the window was left, for the caller's own teardown.
+#[derive(Clone, Copy, Debug)]
+pub struct Closed {
+    /// Whether "Write modified disks back" was ticked when the window closed. It starts
+    /// from `started.save_disks_on_exit`, and a caller that writes disks back after the
+    /// window must go by this rather than by its own flag, or unticking it does nothing.
+    pub save_disks: bool,
 }
 
 /// The icon the window, the Dock and the taskbar show: the machine on a desk, from
@@ -2881,6 +2904,24 @@ mod tests {
 
         app.session.shutdown();
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// Closing the window reports whether "Write modified disks back" was ticked.
+    ///
+    /// The command line writes disks back after the window has gone, and it decided from
+    /// `--save-disks` as typed at startup: start with write-back on, untick it, close the
+    /// window, and the disks were written back all the same.
+    #[test]
+    fn closing_reports_the_write_back_choice_it_closed_with() {
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Unthrottled);
+        let report = std::rc::Rc::clone(&app.exit_write_back);
+        report.set(true);
+
+        app.write_back_on_exit = false;
+        eframe::App::on_exit(&mut app, None);
+
+        assert!(!report.get(), "the untick did not reach the caller");
+        app.session.shutdown();
     }
 
     /// A run that owns no file says so instead of pretending to save.

@@ -139,7 +139,7 @@ pub fn program_kind(path: &Path) -> Option<&'static str> {
 /// `.cpt` would need decoding first, so it gets both ways.
 pub fn tape_hint(path: &Path) -> String {
     let file = match extension(path).as_str() {
-        "cas" => std::fs::read(path)
+        "cas" => crate::files::read_at_most(path, crate::files::TAPE_MOST)
             .ok()
             .and_then(|b| trs80_tape::parse_tape(&b)),
         _ => None,

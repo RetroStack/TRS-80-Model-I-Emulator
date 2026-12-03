@@ -203,17 +203,10 @@ impl Bits {
 
     /// Encode as a pulse timeline starting at `start`.
     pub fn to_pulses(&self, g: &Geometry, start: u64) -> Pulses {
-        self.to_pulses_pausing(g, start, usize::MAX, 0)
-    }
-
-    /// [`to_pulses`](Self::to_pulses), with `pause` more T-states of silence before bit `at`.
-    pub fn to_pulses_pausing(&self, g: &Geometry, start: u64, at: usize, pause: u64) -> Pulses {
-        let mut out = Vec::with_capacity(self.bits.len() * 2);
+        let ones = self.bits.iter().filter(|&&b| b).count();
+        let mut out = Vec::with_capacity(self.bits.len() + ones);
         let mut t = start;
-        for (i, &bit) in self.bits.iter().enumerate() {
-            if i == at {
-                t += pause;
-            }
+        for &bit in &self.bits {
             out.push(t);
             if bit {
                 out.push(t + g.data_offset);

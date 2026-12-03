@@ -1601,3 +1601,26 @@ fn a_save_to_a_hidden_name_is_refused() {
     }
     assert!(!tmp(".env").exists(), "and nothing was written");
 }
+
+/// A source file far larger than any program is refused from its size, before any of it is
+/// read: the file tool read whole files with no limit.
+#[test]
+fn a_source_file_too_large_to_be_one_is_refused_unread() {
+    let mut a = booted();
+    let p = tmp("huge.bas");
+    std::fs::File::create(&p)
+        .unwrap()
+        .set_len(64 << 20)
+        .unwrap();
+    let e = a
+        .dispatch(Request::Trs80File(FileReq {
+            op: "load".into(),
+            kind: Some("bas".into()),
+            path: Some("huge.bas".into()),
+            ..Default::default()
+        }))
+        .unwrap_err()
+        .to_string();
+    let _ = std::fs::remove_file(&p);
+    assert!(e.contains("huge.bas") && e.contains("more than"), "{e}");
+}

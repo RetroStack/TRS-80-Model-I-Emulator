@@ -11,7 +11,7 @@
 //! perfectly loadable. Reading through [`crate::pulse::decode_bytes`] re-aligns on
 //! the sync byte and so accepts either.
 
-use crate::pulse::{decode_bytes, Bits, Geometry, Pulses, Report};
+use crate::pulse::{decode_bytes, Geometry, Pulses, Report};
 use alloc::vec::Vec;
 
 /// The pause a Level II `CSAVE` leaves after the sync byte, in T-states beyond the cell.
@@ -34,12 +34,43 @@ pub const SYNC_PAUSE: u64 = 2_037;
 /// to speed, and starting a tape exactly on its first pulse is the one arrangement a
 /// real machine never sees. After the sync byte comes [`SYNC_PAUSE`], as on a tape the
 /// machine wrote.
+///
+/// Straight from the bytes, with room for exactly the pulses there will be: a clock pulse for
+/// every bit and a data pulse for every one. Going through a `Vec<bool>` first, and room for
+/// two pulses a bit, cost about 136 bytes for every byte of tape.
 pub fn cas_to_pulses(bytes: &[u8], g: Geometry, lead_in: u64) -> Pulses {
-    let bits = Bits::from_bytes(bytes);
-    match bits.find_sync(0) {
-        Some(after) => bits.to_pulses_pausing(&g, lead_in, after, SYNC_PAUSE),
-        None => bits.to_pulses(&g, lead_in),
+    let bit = |i: usize| bytes[i / 8] >> (7 - i % 8) & 1 != 0;
+    let total = bytes.len() * 8;
+    let ones: usize = bytes.iter().map(|b| b.count_ones() as usize).sum();
+    let after = sync_end(bytes);
+    let mut out = Vec::with_capacity(total + ones);
+    let mut t = lead_in;
+    for i in 0..total {
+        if Some(i) == after {
+            t += SYNC_PAUSE;
+        }
+        out.push(t);
+        if bit(i) {
+            out.push(t + g.data_offset);
+            t += g.cell_one;
+        } else {
+            t += g.cell_zero;
+        }
     }
+    Pulses::new(out)
+}
+
+/// The bit index just past the sync byte, found one bit at a time as the ROM finds it;
+/// [`Bits::find_sync`](crate::pulse::Bits::find_sync) without unpacking the bytes.
+fn sync_end(bytes: &[u8]) -> Option<usize> {
+    let mut acc = 0u8;
+    for i in 0..bytes.len() * 8 {
+        acc = acc << 1 | (bytes[i / 8] >> (7 - i % 8) & 1);
+        if i >= 7 && acc == crate::SYNC_BYTE {
+            return Some(i + 1);
+        }
+    }
+    None
 }
 
 /// Recover a `.CAS` file from a tape.

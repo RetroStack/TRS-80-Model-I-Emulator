@@ -106,7 +106,8 @@ pub fn disk(args: DiskArgs) -> Result<()> {
 }
 
 fn read(path: &Path) -> Result<(Format, DiskImage)> {
-    let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    let bytes = trs80_host::files::read_at_most(path, trs80_host::files::DISK_MOST)
+        .with_context(|| format!("reading {}", path.display()))?;
     detect::parse(&bytes).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))
 }
 

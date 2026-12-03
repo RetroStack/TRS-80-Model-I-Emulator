@@ -437,12 +437,22 @@ pub enum ToolError {
 /// `No such file or directory (os error 2)` with no path and no operation — while the
 /// CLI beside it says `reading "nope.jv1"` and the root check says which root refused.
 /// Same tool, wildly uneven answers.
+///
+/// Programs, sources and saved states, all of them far smaller than
+/// [`TEXT_MOST`](trs80_host::files::TEXT_MOST): a larger file is refused from its size before
+/// any of it is read, where this once read whatever it was pointed at.
 pub(super) fn read_file(p: &std::path::Path) -> Result<Vec<u8>, ToolError> {
-    std::fs::read(p).map_err(|e| bad(format!("reading {}: {e}", p.display())))
+    trs80_host::files::read_at_most(p, trs80_host::files::TEXT_MOST)
+        .map_err(|e| bad(format!("reading {}: {e}", p.display())))
 }
 
 pub(super) fn read_text(p: &std::path::Path) -> Result<String, ToolError> {
-    std::fs::read_to_string(p).map_err(|e| bad(format!("reading {}: {e}", p.display())))
+    String::from_utf8(read_file(p)?).map_err(|_| {
+        bad(format!(
+            "reading {}: stream did not contain valid UTF-8",
+            p.display()
+        ))
+    })
 }
 
 /// Write a file whole, and say whether one was there to replace.

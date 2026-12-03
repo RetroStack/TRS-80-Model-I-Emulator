@@ -131,9 +131,14 @@ impl TapeHost {
     pub fn read(path: &Path) -> Result<TapeImage, TapeError> {
         let named =
             |e: &dyn std::fmt::Display| TapeError::Named(format!("{}: {e}", path.display()));
-        let bytes = std::fs::read(path)
+        let format = Format::of_path(path);
+        let most = match format {
+            Format::Wav => crate::files::WAV_MOST,
+            Format::Cas | Format::Cpt => crate::files::TAPE_MOST,
+        };
+        let bytes = crate::files::read_at_most(path, most)
             .map_err(|e| TapeError::Named(format!("reading {}: {e}", path.display())))?;
-        let pulses = match Format::of_path(path) {
+        let pulses = match format {
             Format::Cas => cas::cas_to_pulses(&bytes, Geometry::BAUD_500, LEAD_IN),
             Format::Cpt => cpt::cpt_to_pulses(&bytes, LEAD_IN).map_err(|e| named(&e))?,
             Format::Wav => wav::wav_to_pulses(&bytes).map_err(|e| named(&e))?,
@@ -317,6 +322,20 @@ pub fn encode(p: &Pulses, format: Format) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A `.cas` too large to decode is refused from its size, before any of it is read.
+    ///
+    /// A tape becomes a pulse timeline at about a hundred bytes for every byte of tape, so
+    /// a 20 MB file asked for 2.7 GB on the machine thread: enough to end a phone app.
+    #[test]
+    fn a_tape_too_large_to_decode_is_refused_unread() {
+        let p =
+            std::env::temp_dir().join(format!("trs80-tape-test-{}-huge.cas", std::process::id()));
+        std::fs::File::create(&p).unwrap().set_len(2 << 20).unwrap();
+        let e = TapeHost::read(&p).map(|_| ()).unwrap_err().to_string();
+        let _ = std::fs::remove_file(&p);
+        assert!(e.contains("huge.cas") && e.contains("more than"), "{e}");
+    }
 
     /// The round-trip test above arms at cycle 0, where rebasing is a no-op, so it
     /// gives this path no coverage at all. A real deck is armed whenever the user

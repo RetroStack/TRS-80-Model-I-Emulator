@@ -146,7 +146,7 @@ impl DiskHost {
         // alone, so a missing image reached the agent — and a model — as bare
         // "No such file or directory (os error 2)" with no clue which of four drives'
         // paths was wrong.
-        let bytes = std::fs::read(path)
+        let bytes = crate::files::read_at_most(path, crate::files::DISK_MOST)
             .map_err(|e| DiskError::Named(format!("reading {}: {e}", path.display())))?;
         // And so is a file that turns out not to be a disk.
         detect::parse(&bytes).map_err(|e| DiskError::Named(format!("{}: {e}", path.display())))
@@ -308,6 +308,21 @@ mod tests {
         let mut p = std::env::temp_dir();
         p.push(format!("trs80-disk-test-{}-{name}", std::process::id()));
         p
+    }
+
+    /// A file far larger than any disk image is refused from its size, before any of it is
+    /// read: every loader read whole files with no limit.
+    #[test]
+    fn a_file_too_large_for_a_disk_is_refused_unread() {
+        let p = temp("huge.dmk");
+        // Sparse: 64 MiB that takes no room and no time to make.
+        std::fs::File::create(&p)
+            .unwrap()
+            .set_len(64 << 20)
+            .unwrap();
+        let e = DiskHost::read(&p).unwrap_err().to_string();
+        let _ = std::fs::remove_file(&p);
+        assert!(e.contains("huge.dmk") && e.contains("more than"), "{e}");
     }
 
     /// A file that is not a disk says which file it was. Only io failures named the path, so

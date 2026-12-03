@@ -4,7 +4,7 @@ use crate::asm::{emit, geometry, Status};
 use crate::container::{read_tape, write_tape, Container};
 use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use trs80_tape::file::TapeFile;
 
 #[derive(Args)]
@@ -66,12 +66,17 @@ pub fn tape(args: TapeArgs) -> Result<()> {
 }
 
 /// Read any container down to the byte stream a tape carries.
-fn stream(path: &PathBuf, baud: u32) -> Result<(Vec<u8>, Container)> {
-    let raw = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+fn stream(path: &Path, baud: u32) -> Result<(Vec<u8>, Container)> {
     let fmt = Container::of_path(path);
     if !fmt.is_tape() {
         bail!("{} is not a tape container", path.display());
     }
+    let most = match fmt {
+        Container::Wav => trs80_host::files::WAV_MOST,
+        _ => trs80_host::files::TAPE_MOST,
+    };
+    let raw = trs80_host::files::read_at_most(path, most)
+        .with_context(|| format!("reading {}", path.display()))?;
     Ok((read_tape(&raw, fmt, geometry(baud)?)?, fmt))
 }
 

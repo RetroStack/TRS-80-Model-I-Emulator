@@ -261,6 +261,51 @@ fn cload_hangs_on_the_v10_to_v12_family() {
     }
 }
 
+/// Every Level II ROM reads back the tape it has just written, pulse for pulse as it
+/// wrote it.
+///
+/// v1.0 to v1.2 could not: they look for the sync byte before working out CLOAD's
+/// argument and clearing the program, and reached the first byte after it a few T-states
+/// late for a latch that a clear could wipe the instant after a pulse arrived. The ROM's
+/// bit reader waits out the pulse before it clears, which is the sign that on the machine a
+/// clear sent while a pulse is still on the wire does not stick.
+#[test]
+fn every_level_two_rom_reads_back_its_own_recording() {
+    for rom in &LEVEL_TWO {
+        let mut m = booted_with_rom(MachineConfig::base_16k(), rom);
+        command(&mut m, "10 PRINT\"HI\"\n", 4_000.0);
+        command(&mut m, "20 END\n", 4_000.0);
+        let image = program_image(&m);
+
+        m.cassette_mut().out.take();
+        command(&mut m, "CSAVE\"B\"\n", 30_000.0);
+        let (evs, dropped) = m.cassette_mut().out.take();
+        assert_eq!(dropped, 0, "{}: the output log overflowed", rom.name);
+        let recorded = pulse::pulses_from_levels(evs.iter().filter_map(|e| match e {
+            CasEvent::Level { cycle, level } => Some((*cycle, *level)),
+            _ => None,
+        }));
+        // The same tape, wound back to a fifth of a second before its first pulse.
+        let first = recorded.instants[0];
+        let tape: Vec<u64> = recorded
+            .instants
+            .iter()
+            .map(|t| t - first + 200_000)
+            .collect();
+
+        command(&mut m, "NEW\n", 4_000.0);
+        m.insert_tape(0, Arc::new(TapeImage::from_pulses(tape, 1_000_000)));
+        command(&mut m, "CLOAD\"B\"\n", 40_000.0);
+        m.run_cycles(20_000_000);
+        assert_eq!(
+            program_image(&m),
+            image,
+            "{}: CLOAD did not read back its own CSAVE",
+            rom.name
+        );
+    }
+}
+
 /// **Every** Level II ROM writes a correct tape, including the four that cannot read
 /// one back.
 ///

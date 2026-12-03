@@ -51,6 +51,15 @@ use serde::{Deserialize, Serialize};
 /// resolves to 0 V.
 pub const LEVEL_MV: [i16; 4] = [460, 850, 0, 0];
 
+/// How long a pulse holds the input latch's set side after its instant, in T-states.
+///
+/// A pulse is not an instant on the wire: the writer's excursion lasts 454 T, and its
+/// instant is the `1 -> 2` transition in the middle (see `trs80_tape::pulse`). For the
+/// negative-going half that follows, the latch's set input is still held, so a clear sent
+/// then does not stick. The ROM's bit reader says as much: it waits out the pulse
+/// (`0248 LD B,60h / DJNZ $`) before its first clear, which would be needless otherwise.
+pub const PULSE_HOLD: u64 = 227;
+
 /// The idle level, and so the DC reference the audio path subtracts. Subtracting it
 /// makes silence exactly zero rather than a constant offset.
 pub const REST_MV: i16 = LEVEL_MV[0];
@@ -293,6 +302,19 @@ impl Deck {
         hit
     }
 
+    /// Whether the last pulse at or before `pos` is still holding the latch's set side.
+    ///
+    /// Only meaningful straight after [`advance`](Self::advance) to `pos`, which leaves the
+    /// cursor on the first pulse after it.
+    fn holding(&self, pos: u64, img: Option<&TapeImage>) -> bool {
+        let Some(img) = img else {
+            return false;
+        };
+        let last = (self.cursor as usize).checked_sub(1);
+        last.and_then(|i| img.pulses.get(i))
+            .is_some_and(|&p| p <= pos && pos < p + PULSE_HOLD)
+    }
+
     /// Rebuild the cursor from `seen`, after a snapshot restore or a seek.
     fn resync(&mut self, img: &TapeImage) {
         self.cursor = img.pulses.partition_point(|&p| p <= self.seen) as u32;
@@ -372,13 +394,16 @@ impl Cassette {
     /// Any `OUT` to port `FF` clears the latch, whether or not the value changed.
     ///
     /// The deck is advanced first so the elapsed interval is accounted for; a pulse
-    /// inside it was set and is now cleared, which is what the hardware does.
+    /// inside it was set and is now cleared, which is what the hardware does, unless it
+    /// is still on the wire and holding the set side ([`PULSE_HOLD`]).
     #[inline]
     pub fn clear_latch(&mut self, cycle: u64) {
         let i = self.selected();
         let img = self.images[i].as_deref();
-        self.decks[i].advance(cycle, img);
-        self.latch = false;
+        let deck = &mut self.decks[i];
+        deck.advance(cycle, img);
+        let pos = deck.live_pos(cycle);
+        self.latch = deck.holding(pos, img);
     }
 
     /// Record a change to the DAC. Callers must only invoke this on a genuine change
@@ -532,8 +557,30 @@ mod tests {
     fn an_out_with_an_unchanged_value_still_clears_the_latch() {
         let mut c = running();
         assert!(c.sample(1_000), "the pulse at 1000 should set the latch");
-        c.clear_latch(1_010); // no set_level call: the value did not change
-        assert!(!c.sample(1_020));
+        // Once the pulse has gone by: see `a_clear_while_the_pulse_is_on_the_wire_does_not_stick`.
+        c.clear_latch(1_300); // no set_level call: the value did not change
+        assert!(!c.sample(1_310));
+    }
+
+    /// The pulse holds the latch's set input for as long as it is on the wire, so a clear
+    /// sent before it has gone by does not stick. That is why the ROM's bit reader waits out
+    /// the pulse before its first clear.
+    ///
+    /// Modelled as an instant, a pulse could be cleared the moment after it arrived. Level
+    /// II v1.0 to v1.2 look for the sync byte before working out CLOAD's argument, and
+    /// reach the first byte after it a few T-states behind a real machine's margin: they
+    /// could not read even a tape they had just written.
+    #[test]
+    fn a_clear_while_the_pulse_is_on_the_wire_does_not_stick() {
+        let mut c = running();
+        assert!(c.sample(1_000));
+        c.clear_latch(1_100);
+        assert!(
+            c.sample(1_110),
+            "the pulse at 1000 is still on the wire at 1100"
+        );
+        c.clear_latch(1_000 + PULSE_HOLD);
+        assert!(!c.sample(1_000 + PULSE_HOLD + 10), "the pulse had gone by");
     }
 
     #[test]

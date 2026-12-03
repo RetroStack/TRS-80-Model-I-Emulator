@@ -256,6 +256,13 @@ impl Fdc {
             self.fail(cycle, 0);
             return;
         };
+        if !self.drives[n].spec.present {
+            self.fail(
+                cycle + settle + SEARCH_REVOLUTIONS * CYCLES_PER_REVOLUTION,
+                status::NOT_FOUND,
+            );
+            return;
+        }
         let density = self.density();
         let sector = self.chips[self.active as usize].sector;
         let track = self.chips[self.active as usize].track;
@@ -339,6 +346,15 @@ impl Fdc {
             self.fail(cycle, 0);
             return;
         };
+        // A drive that is not on the cable has nothing to read or format: the search runs
+        // out as it does on an empty drive.
+        if !self.drives[n].spec.present {
+            self.fail(
+                cycle + SEARCH_REVOLUTIONS * CYCLES_PER_REVOLUTION,
+                status::NOT_FOUND,
+            );
+            return;
+        }
         let density = self.density();
         let side = self.side;
         let byte_time = byte_time(density);

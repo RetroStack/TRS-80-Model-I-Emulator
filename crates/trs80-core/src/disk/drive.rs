@@ -26,6 +26,8 @@ pub const CYCLES_PER_BYTE_MFM: u64 = crate::CPU_HZ * 32 / 1_000_000;
 /// How a drive is fitted.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct DriveSpec {
+    /// On the cable. A drive that is not answers the controller with nothing: no index
+    /// pulses, no track-zero sensor, no sectors, so a Restore on it ends in a seek error.
     pub present: bool,
     /// Cylinders the head can reach. Forty is the common Model I drive; thirty-five is
     /// what TRSDOS formats.
@@ -170,8 +172,10 @@ impl Drive {
         self.head
     }
 
+    /// The track-zero sensor. It watches the head carriage, not the disk, so an empty
+    /// drive still has one; a drive not on the cable answers nothing.
     pub fn at_track_zero(&self) -> bool {
-        self.head == 0
+        self.spec.present && self.head == 0
     }
 
     /// Anything written since the disk was mounted.
@@ -232,9 +236,12 @@ impl Drive {
     }
 
     /// Whether the index hole is over the sensor right now.
+    ///
+    /// The hole is in the disk, so an empty drive never pulses, and neither does one that
+    /// is not on the cable. A DOS that finds no index pulses concludes there is no disk.
     #[inline]
     pub fn index(&self, cycle: u64) -> bool {
-        self.angle(cycle) < INDEX_PULSE_CYCLES
+        self.spec.present && self.image.is_some() && self.angle(cycle) < INDEX_PULSE_CYCLES
     }
 
     /// When the byte at `offset` in the track next passes the head, at or after

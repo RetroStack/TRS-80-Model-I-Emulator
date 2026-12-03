@@ -410,12 +410,19 @@ impl Fdc {
             return;
         };
 
+        // A drive that is not on the cable has no track-zero sensor to answer, so a Restore
+        // never finds home. Its steps go nowhere, and nothing ever reads where they went.
+        let present = self.drives[n].spec.present;
         let steps: u64;
         {
             let target = self.chips[self.active as usize].data;
             let was_inwards = self.chips[self.active as usize].stepped_in;
             let drive = &mut self.drives[n];
             match cmd & 0xF0 {
+                0x00 if !present => {
+                    // The chip gives up after 255 steps with no TR00, and says so.
+                    steps = 255;
+                }
                 0x00 => {
                     // Restore: outwards until the track-zero sensor fires, however wrong
                     // the track register happens to be.
@@ -448,6 +455,7 @@ impl Fdc {
             r.head_loaded = head;
             r.status = 0;
             match cmd & 0xF0 {
+                0x00 if !present => r.status |= status::SEEK_ERROR,
                 0x00 => r.track = 0,
                 0x10 => r.track = r.data,
                 0x40 | 0x50 => {
@@ -481,10 +489,11 @@ impl Fdc {
             // nothing to read.
             let want = self.chips[self.active as usize].track;
             let side = self.side;
-            let ok = self.drives[n]
-                .track(side)
-                .and_then(|t| t.sector_at(0))
-                .is_some_and(|f| !f.id_crc_error && f.id.track == want);
+            let ok = present
+                && self.drives[n]
+                    .track(side)
+                    .and_then(|t| t.sector_at(0))
+                    .is_some_and(|f| !f.id_crc_error && f.id.track == want);
             if !ok {
                 self.chip_mut().status |= status::SEEK_ERROR;
             }
@@ -503,6 +512,7 @@ impl Default for Fdc {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::disk::drive::CYCLES_PER_REVOLUTION;
     use alloc::sync::Arc;
     use trs80_disk::jv1;
 
@@ -529,6 +539,75 @@ mod tests {
     /// Where the command would end on its own, the way a poll loop waits it out.
     pub(super) fn settle(f: &Fdc, cycle: u64) -> u64 {
         f.busy_until.max(cycle)
+    }
+
+    /// A drive that is not on the cable answers nothing: no index pulses, no track-zero
+    /// sensor, no sectors.
+    ///
+    /// `DriveSpec::present` was read only by the settings screens. The controller treated
+    /// any selected drive as a working one, so a missing drive 2 pulsed INDEX like a
+    /// spinning disk, reported TRACK ZERO, and a Restore on it succeeded. A DOS probing
+    /// for drives took it for one with a disk in.
+    #[test]
+    fn a_drive_not_on_the_cable_answers_nothing() {
+        const SEL2: u8 = 0x04;
+        let mut f = fdc();
+        f.write(REG_COMMAND, 0x03, 0, SEL2);
+        let done = settle(&f, 0);
+        let s = f.status(done, SEL2);
+        assert!(
+            s & status::SEEK_ERROR != 0,
+            "a Restore found track zero: {s:02X}"
+        );
+        assert_eq!(s & status::TRACK_ZERO, 0, "{s:02X}");
+        assert_eq!(
+            s & status::NOT_READY,
+            0,
+            "READY comes from the select latch"
+        );
+        for cycle in (done..done + 2 * CYCLES_PER_REVOLUTION).step_by(500) {
+            assert_eq!(
+                f.status(cycle, SEL2) & status::INDEX,
+                0,
+                "an index pulse at {cycle}"
+            );
+        }
+
+        // Even with a disk somehow in it, nothing can be read from it.
+        f.drives[2].insert(Arc::new(jv1::blank(35)));
+        let at = done + 2 * CYCLES_PER_REVOLUTION;
+        f.write(REG_SECTOR, 0, at, SEL2);
+        f.write(REG_COMMAND, 0x8C, at, SEL2);
+        let read = settle(&f, at);
+        assert!(f.status(read, SEL2) & status::NOT_FOUND != 0);
+    }
+
+    /// An empty drive sends no index pulses either, because there is no disk for the hole
+    /// to be in, but its track-zero sensor still works: that is the head carriage, not the
+    /// disk.
+    #[test]
+    fn an_empty_drive_turns_no_index_past_the_sensor() {
+        const SEL1: u8 = 0x02;
+        let mut f = Fdc::new([DriveSpec::FITTED; 4], Doubler::None);
+        f.write(REG_COMMAND, 0x03, 0, SEL1);
+        let done = settle(&f, 0);
+        let s = f.status(done, SEL1);
+        assert!(s & status::TRACK_ZERO != 0, "{s:02X}");
+        assert_eq!(s & status::SEEK_ERROR, 0, "{s:02X}");
+        for cycle in (done..done + 2 * CYCLES_PER_REVOLUTION).step_by(500) {
+            assert_eq!(
+                f.status(cycle, SEL1) & status::INDEX,
+                0,
+                "an index pulse at {cycle}"
+            );
+        }
+        // A drive with a disk in still pulses, once a revolution.
+        f.drives[1].insert(Arc::new(jv1::blank(35)));
+        let pulses = (done..done + 2 * CYCLES_PER_REVOLUTION)
+            .step_by(500)
+            .filter(|&c| f.status(c, SEL1) & status::INDEX != 0)
+            .count();
+        assert!(pulses > 0, "a loaded drive stopped pulsing");
     }
 
     /// Type I status bit 5 is `HLD` AND `HLT`, and only `HLT` was modelled — so the bit

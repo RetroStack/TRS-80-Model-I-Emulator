@@ -42,7 +42,7 @@ assert_eq!(track.read_sector_data(&found).unwrap().len(), 256);
 | `FoundSector` | what a search turned up: the ID field, whether its CRC checks out, and where the data mark is |
 | `Dam` | the data address mark, in the three encodings that are secretly one number |
 | `crc16` | CRC-16/CCITT, the one every WD controller uses |
-| `Layout` / `format_track` | standard geometries, and how to write a blank track |
+| `Layout` / `format_track` / `format_track_mixed` | standard geometries, and how to write a blank track, at one density or with each sector at its own |
 | `jv1` | 256-byte sectors and nothing else: one side, single density, ten a track |
 | `jv3` | two header blocks of `(track, sector, flags)`, so density, address marks and deliberate CRC errors survive |
 | `dmk` | the whole track with its own IDAM table — the only container that loses nothing |

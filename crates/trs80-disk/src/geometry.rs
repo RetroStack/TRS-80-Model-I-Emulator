@@ -261,14 +261,36 @@ pub fn format_track(
     sectors: &[(SectorId, Dam)],
     data_fill: u8,
 ) -> Track {
-    let fill = match density {
+    let each: Vec<(SectorId, Dam, Density)> = sectors
+        .iter()
+        .map(|&(id, dam)| (id, dam, density))
+        .collect();
+    format_track_mixed(density, capacity, &each, data_fill)
+}
+
+/// [`format_track`] with each sector at its own density: its gaps, sync and CRCs follow
+/// that density's rules, so a controller reading at that density finds it, ID and data
+/// both checking out. `density` sets the trailing gap of an empty track.
+///
+/// A JV3 file can say a track carries sectors of both densities. Formatting the whole track
+/// at its first sector's density and relabelling the others left them with the wrong
+/// CRC rule (MFM's covers three A1 sync bytes, FM's does not) and an FM data mark further
+/// from its ID than an FM controller looks.
+pub fn format_track_mixed(
+    density: Density,
+    capacity: usize,
+    sectors: &[(SectorId, Dam, Density)],
+    data_fill: u8,
+) -> Track {
+    let density_of = |i: usize| sectors.get(i).map_or(density, |s| s.2);
+    let fill = match density_of(0) {
         Density::Single => FILL_FM,
         Density::Double => FILL_MFM,
     };
     let mut bytes: Vec<u8> = Vec::with_capacity(capacity);
     let mut idams = Vec::with_capacity(sectors.len());
 
-    match density {
+    match density_of(0) {
         Density::Single => bytes.extend(core::iter::repeat_n(FILL_FM, GAP1_FM)),
         Density::Double => {
             bytes.extend(core::iter::repeat_n(FILL_MFM, GAP1_MFM_4E));
@@ -277,7 +299,7 @@ pub fn format_track(
         }
     }
 
-    for (i, (id, dam)) in sectors.iter().enumerate() {
+    for (i, &(id, dam, density)) in sectors.iter().enumerate() {
         // An address mark's offset is a `u16`, so a track long enough to push one past
         // 65,535 cannot describe it. Stopping is the only honest option: truncating the
         // offset wraps it to near the start of the track, where `sector_at` decodes gap
@@ -338,16 +360,19 @@ pub fn format_track(
         };
         bytes.extend_from_slice(&data_crc.to_be_bytes());
 
-        // Gap 3, except after the last sector where the rest of the revolution is gap.
+        // Gap 3, except after the last sector where the rest of the revolution is gap. It
+        // runs out at this sector's density and ends in the sync the next one's needs.
         if i + 1 < sectors.len() {
             match density {
-                Density::Single => {
-                    bytes.extend(core::iter::repeat_n(FILL_FM, GAP3_FM_FF));
-                    bytes.extend(core::iter::repeat_n(0x00, GAP3_FM_ZEROS));
-                }
+                Density::Single => bytes.extend(core::iter::repeat_n(FILL_FM, GAP3_FM_FF)),
                 Density::Double => {
                     bytes.extend(core::iter::repeat_n(FILL_FM, GAP3_MFM_FF));
                     bytes.extend(core::iter::repeat_n(FILL_MFM, GAP3_MFM_4E));
+                }
+            }
+            match density_of(i + 1) {
+                Density::Single => bytes.extend(core::iter::repeat_n(0x00, GAP3_FM_ZEROS)),
+                Density::Double => {
                     bytes.extend(core::iter::repeat_n(0x00, GAP3_MFM_ZEROS));
                     bytes.extend(core::iter::repeat_n(A1, 3));
                 }

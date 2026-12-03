@@ -19,7 +19,7 @@
 //! getting one wrong silently mis-sizes every sector after it, so both are spelled out
 //! below and tested.
 
-use crate::geometry::format_track;
+use crate::geometry::format_track_mixed;
 use crate::{Dam, Density, DiskImage, ImageError, SectorId, Track};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -212,11 +212,13 @@ fn build(entries: &[Entry], bytes: &[u8], write_protect: bool) -> Result<DiskIma
                 continue;
             }
             let density = on_track[0].density;
-            let ids: Vec<_> = on_track.iter().map(|e| (e.id, e.dam)).collect();
+            // Each sector at its own density, which a JV3 entry records: its gaps and CRCs
+            // follow that density's rules, so a controller reading at it finds the sector.
+            let ids: Vec<_> = on_track.iter().map(|e| (e.id, e.dam, e.density)).collect();
             // Scaffolding: every sector the file supplies is overwritten below. The
             // fill only shows through for a sector the container declares and does not
             // supply, where `E5` is the more faithful answer than zeros.
-            let mut track = format_track(
+            let mut track = format_track_mixed(
                 density,
                 density.bytes_per_revolution(),
                 &ids,
@@ -239,11 +241,6 @@ fn build(entries: &[Entry], bytes: &[u8], write_protect: bool) -> Result<DiskIma
                 track.write_sector_data(&found, &bytes[e.at..e.at + e.len]);
                 if e.crc_error {
                     corrupt_data_crc(&mut track, &found);
-                }
-                // A sector written at a density other than the track's keeps its own,
-                // so a search for it still filters correctly.
-                if e.density != density {
-                    track.idams[i].density = e.density;
                 }
             }
             tracks[t as usize][side as usize] = Some(track);
@@ -515,6 +512,57 @@ mod tests {
         let bt = back.track(0, 0).unwrap();
         assert!(bt.data_crc_error(&bt.sector_at(2).unwrap()));
         assert!(!bt.data_crc_error(&bt.sector_at(1).unwrap()));
+    }
+
+    /// A JV3 file with `sectors` on track 1 — `(sector, double density)` — each filled
+    /// with its own number, after one ordinary sector on track 0.
+    fn mixed_file(sectors: &[(u8, bool)]) -> Vec<u8> {
+        let mut headers = vec![[0, 0, 0]];
+        let mut data = vec![0u8; 256];
+        for &(sector, double) in sectors {
+            let flags = if double { FLAG_DENSITY } else { 0 };
+            headers.push([1, sector, flags]);
+            data.extend(core::iter::repeat_n(sector, 256));
+        }
+        let mut out = Vec::new();
+        emit_block(&mut out, &headers, true);
+        out.extend_from_slice(&data);
+        out
+    }
+
+    /// A track carrying sectors of both densities reads back as written, with no CRC error
+    /// on either.
+    ///
+    /// The track was formatted at its first sector's density and the others relabelled
+    /// afterwards, keeping CRCs worked out by the wrong rule (MFM's covers three A1 sync
+    /// bytes, FM's does not). So the relabelled sector had an ID CRC error: a controller
+    /// search skipped it, and the next JV3 write flagged it as a bad sector.
+    #[test]
+    fn a_track_of_mixed_density_reads_back_as_written() {
+        for order in [[(1, false), (2, true)], [(2, true), (1, false)]] {
+            let img = parse(&mixed_file(&order)).unwrap();
+            let check = |img: &DiskImage, how: &str| {
+                let track = img.track(1, 0).unwrap();
+                for (sector, double) in order {
+                    let density = if double {
+                        Density::Double
+                    } else {
+                        Density::Single
+                    };
+                    let found = track
+                        .find(0, sector, None, density)
+                        .unwrap_or_else(|| panic!("{how}: sector {sector} not found"));
+                    assert!(!found.id_crc_error, "{how}: sector {sector}");
+                    assert!(!track.data_crc_error(&found), "{how}: sector {sector}");
+                    assert_eq!(track.read_sector_data(&found).unwrap()[0], sector, "{how}");
+                }
+            };
+            check(&img, "parsed");
+            check(
+                &parse(&write(&img).unwrap()).unwrap(),
+                "written and parsed again",
+            );
+        }
     }
 
     #[test]

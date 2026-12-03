@@ -173,6 +173,17 @@ pub fn write(image: &DiskImage) -> Result<Vec<u8>, ImageError> {
                 if track.idams.len() > MAX_IDAMS {
                     return Err(ImageError::TooManySectors { limit: MAX_IDAMS });
                 }
+                // A doubled image stores a single-density track at twice its length, and
+                // reading halves a track only when nothing on it is double density. One that
+                // starts single and mixes in double would go out doubled and come back
+                // unhalved, every offset on it wrong.
+                let mixes_in_double = track.idams.iter().any(|i| i.density == Density::Double);
+                if doubled && track.density() == Density::Single && mixes_in_double {
+                    return Err(ImageError::Unrepresentable {
+                        format: "DMK",
+                        why: "a track that starts in single density and mixes in double",
+                    });
+                }
                 let n = if doubled && track.density() == Density::Single {
                     track.len() * 2
                 } else {
@@ -252,6 +263,69 @@ mod tests {
     use super::*;
     use crate::geometry::{blank_track, Layout};
     use crate::Dam;
+
+    /// A three-track disk whose track 1 carries `sectors`, each `(sector, density)`, between
+    /// a single-density track 0 and a double-density track 2, so the image is doubled.
+    fn mixed(sectors: &[(u8, Density)]) -> DiskImage {
+        let id = |track, sector| crate::SectorId {
+            track,
+            side: 0,
+            sector,
+            size_code: 1,
+        };
+        let first = crate::geometry::format_track(
+            Density::Single,
+            Density::Single.bytes_per_revolution(),
+            &[(id(0, 0), Dam::Fb)],
+            0xE5,
+        );
+        let each: Vec<_> = sectors
+            .iter()
+            .map(|&(n, d)| (id(1, n), Dam::Fb, d))
+            .collect();
+        let second = crate::geometry::format_track_mixed(
+            Density::Double,
+            Density::Double.bytes_per_revolution(),
+            &each,
+            0xE5,
+        );
+        let third = crate::geometry::format_track(
+            Density::Double,
+            Density::Double.bytes_per_revolution(),
+            &[(id(2, 1), Dam::Fb)],
+            0xE5,
+        );
+        let tracks = alloc::vec![
+            [Some(first), None],
+            [Some(second), None],
+            [Some(third), None]
+        ];
+        DiskImage::new(tracks, 1, false)
+    }
+
+    /// A track that starts in single density and mixes in double cannot be stored, so it
+    /// is refused rather than written wrong.
+    ///
+    /// A doubled DMK stores a single-density track at twice its length, and reading halves a
+    /// track only when nothing on it is double density. Such a track was doubled on the way
+    /// out and not halved on the way in, so every offset on it came back wrong.
+    #[test]
+    fn a_track_that_starts_single_and_mixes_in_double_is_refused() {
+        let fm_first = mixed(&[(1, Density::Single), (2, Density::Double)]);
+        assert!(matches!(
+            write(&fm_first),
+            Err(ImageError::Unrepresentable { format: "DMK", .. })
+        ));
+
+        // Double first is stored as it is, and comes back with both sectors.
+        let mfm_first = mixed(&[(2, Density::Double), (1, Density::Single)]);
+        let back = parse(&write(&mfm_first).unwrap()).unwrap();
+        let track = back.track(1, 0).unwrap();
+        for (sector, density) in [(2, Density::Double), (1, Density::Single)] {
+            let found = track.find(0, sector, None, density).expect("found");
+            assert!(!found.id_crc_error && !track.data_crc_error(&found));
+        }
+    }
 
     fn disk(density: Density, tracks: u8, sides: u8) -> DiskImage {
         let layout = Layout {

@@ -226,6 +226,8 @@ pub(crate) struct App {
     /// Inline rather than a modal, for the reason `confirm_restart` is: a modal over a
     /// live emulator swallows the keystrokes meant for the machine.
     blank_confirm: Option<(usize, std::path::PathBuf)>,
+    /// A drive whose Discard was pressed, waiting for a yes: inline, as `blank_confirm` is.
+    discard_confirm: Option<usize>,
     /// Write every modified disk back to its file when the window closes.
     ///
     /// The command line has had `--save-disks` all along and the window could not offer
@@ -501,6 +503,7 @@ impl App {
             disk_path: Default::default(),
             pending_dos: Dos::default(),
             blank_confirm: None,
+            discard_confirm: None,
             write_back_on_exit,
             exit_write_back: Default::default(),
             held: Default::default(),
@@ -2194,18 +2197,17 @@ impl App {
                 }
                 // `DiskHost::discard` has always existed and nothing called it, so the
                 // window could only ever eject *through* a write-back — there was no way
-                // to take a disk out and leave the file as it was.
-                if slot.dirty
-                    && ui
+                // to take a disk out and leave the file as it was. It asks first, and stands
+                // apart from Eject: one click beside it lost every write, with no undo.
+                if slot.dirty {
+                    ui.add_space(12.0);
+                    if ui
                         .small_button("Discard")
                         .on_hover_text("take the disk out and throw away what was written to it")
                         .clicked()
-                {
-                    self.session.with(move |ctx| {
-                        let m = &mut ctx.machine;
-                        ctx.disk.discard(m, drive)
-                    });
-                    self.say(format!("drive {drive} ejected, changes discarded"));
+                    {
+                        self.discard_confirm = Some(drive);
+                    }
                 }
                 let mut protect = slot.write_protect;
                 if ui.checkbox(&mut protect, "protect").changed() {
@@ -2216,6 +2218,26 @@ impl App {
                     ui.colored_label(Color32::from_rgb(0xD0, 0x80, 0x40), "modified");
                 }
             });
+            if self.discard_confirm == Some(drive) {
+                ui.horizontal(|ui| {
+                    ui.colored_label(WARN, format!("Drive {drive}: throw away unsaved changes?"));
+                    if ui
+                        .button("Discard changes")
+                        .on_hover_text("take the disk out; the file stays as it was before them")
+                        .clicked()
+                    {
+                        self.discard_confirm = None;
+                        self.session.with(move |ctx| {
+                            let m = &mut ctx.machine;
+                            ctx.disk.discard(m, drive)
+                        });
+                        self.say(format!("drive {drive} ejected, changes discarded"));
+                    }
+                    if ui.button("Cancel").clicked() {
+                        self.discard_confirm = None;
+                    }
+                });
+            }
         }
         // Three unlabelled words under a list of drives read as a setting nobody could
         // find the control for. It is instrumentation: name each field, say so, and put
@@ -2801,6 +2823,51 @@ mod tests {
             dim.0 < bright.0 && dim.1 < bright.1 && dim.2 < bright.2,
             "the dim half should be darker: {dim:?} against {bright:?}"
         );
+    }
+
+    /// Discard asks first. It sat beside Eject as a small button of the same size, and one
+    /// click threw away every write the session had made to the disk, with no undo.
+    #[test]
+    fn discarding_a_disk_asks_first() {
+        use egui_kittest::kittest::Queryable;
+        let dir = testkit::Scratch::new("discard");
+        let disk = dir.disk("game.dsk");
+        let mut app = testkit::app(trs80_core::MachineConfig::ei_48k_disk(), Speed::Paused);
+        app.session.with(move |ctx| {
+            ctx.disk.insert(&mut ctx.machine, 0, &disk).unwrap();
+            let fdc = ctx.machine.hw.fdc.as_mut().unwrap();
+            fdc.drives[0].track_mut(0).unwrap().bytes[100] ^= 0xFF;
+        });
+        let mounted = |app: &App| {
+            app.session
+                .with(|ctx| ctx.machine.hw.fdc.as_ref().unwrap().drives[0].loaded())
+        };
+        std::thread::sleep(std::time::Duration::from_millis(50));
+
+        let press = |app: &mut App, label: &str| {
+            let view = (**app.session.view()).clone();
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(900.0, 600.0))
+                .build_ui(|ui| app.disk_panel(ui, &view));
+            harness.run();
+            harness.get_by_label(label).click();
+            harness.run();
+        };
+        press(&mut app, "Discard");
+        assert!(mounted(&app), "one click threw the writes away");
+        assert_eq!(app.discard_confirm, Some(0));
+
+        press(&mut app, "Cancel");
+        assert!(mounted(&app));
+        assert_eq!(app.discard_confirm, None);
+
+        press(&mut app, "Discard");
+        press(&mut app, "Discard changes");
+        assert!(
+            !mounted(&app),
+            "the confirmed discard did not take the disk out"
+        );
+        app.session.shutdown();
     }
 
     /// Deck 1 is offered only on a machine with an Expansion Interface, the only thing that

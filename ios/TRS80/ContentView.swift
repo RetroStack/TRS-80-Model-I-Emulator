@@ -112,6 +112,10 @@ struct ContentView: View {
             }
         }
         .sheet(item: $sheet) { which in
+            VStack(spacing: 0) {
+            // A failure raised while the sheet is open, which would otherwise land on the
+            // status bar the sheet covers.
+            SheetFailure(machine: machine)
             switch which {
             case .settings:
                 SettingsSheet(
@@ -147,6 +151,7 @@ struct ContentView: View {
 
             case .debugger:
                 DebuggerSheet(machine: machine, paused: machine.status.paused)
+            }
             }
         }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.data]) { result in

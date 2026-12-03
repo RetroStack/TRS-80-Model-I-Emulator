@@ -15,6 +15,38 @@ import SwiftUI
 /// settings cannot: a Model I sizes its memory once, at power-on, so changing the RAM or
 /// fitting a card is a power cycle. Pretending otherwise would leave the ROM running
 /// against a memory map that no longer matched, so Apply says what it does.
+/// The failure to show inside a sheet: one raised since it opened, `before` being the message
+/// there was then. Every result goes to the one status bar, which every sheet covers, so Apply
+/// refused, a title that would not load or an eject that could not write back used to leave the
+/// sheet open and say nothing anyone could see.
+func failureSince(_ message: Machine.Message?, before: Machine.Message?) -> Machine.Message? {
+    guard let message, message.failed, message != before else { return nil }
+    return message
+}
+
+/// A failure raised while a sheet is open, shown at its top.
+struct SheetFailure: View {
+    let machine: Machine
+    /// The message there was when the sheet opened, which is not news.
+    @State private var before: Machine.Message?
+
+    init(machine: Machine) {
+        self.machine = machine
+        _before = State(initialValue: machine.message)
+    }
+
+    var body: some View {
+        if let failure = failureSince(machine.message, before: before) {
+            Text(failure.text)
+                .font(.footnote)
+                .foregroundStyle(.red)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+        }
+    }
+}
+
 struct SettingsSheet: View {
     let machine: Machine
     @Binding var look: Look
@@ -85,6 +117,11 @@ struct SettingsSheet: View {
                         Text("48K").tag("K48")
                     }
                     .pickerStyle(.segmented)
+                    if ei == nil {
+                        Text("32K and 48K are on the Expansion Interface, so they need it switched on below.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
 
                     Toggle("Expansion Interface", isOn: eiBinding)
                     if ei != nil {

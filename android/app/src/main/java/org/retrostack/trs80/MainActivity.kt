@@ -60,6 +60,7 @@ import org.retrostack.trs80.ui.PadSheet
 import org.retrostack.trs80.ui.Screen
 import org.retrostack.trs80.ui.ShiftLatch
 import org.retrostack.trs80.ui.SettingsSheet
+import org.retrostack.trs80.ui.SheetFailure
 import org.retrostack.trs80.ui.StatusBar
 import org.retrostack.trs80.ui.StoreState
 import org.retrostack.trs80.ui.Toolbar
@@ -406,6 +407,10 @@ private fun Emulator(
                 if (editing) WindowInsets.safeDrawing else BottomSheetDefaults.windowInsets
             },
         ) {
+            // A failure raised while the sheet is open, which would otherwise land on the status
+            // line the sheet covers. The editor keeps its own status line.
+            val atOpen = remember(sheet) { message }
+            if (!editing) SheetFailure(message, atOpen)
             when (sheet) {
                 Sheet.SETTINGS -> SettingsSheet(
                     machine = machine,

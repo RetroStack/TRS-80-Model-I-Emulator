@@ -348,6 +348,13 @@ fun SettingsSheet(
         )
 
         RamRow(draft.optString("ram", "K16")) { put("ram", value = it) }
+        if (ei == null) {
+            Text(
+                "32K and 48K are on the Expansion Interface, so they need it switched on below.",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
 
         Toggle(
             "Expansion Interface",
@@ -424,6 +431,27 @@ fun SettingsSheet(
 }
 
 /** The four RAM sizes, which are the ones the machine was sold with. */
+/**
+ * The failure to show inside a sheet: one raised since it opened, [before] being the message
+ * there was then. Every result goes to the one status line, which every sheet covers, so
+ * Apply refused, a title that would not load or an eject that could not write back used to
+ * leave the sheet open and say nothing anyone could see.
+ */
+internal fun failureSince(message: Machine.Message?, before: Machine.Message?): Machine.Message? =
+    message?.takeIf { it.failed && it != before }
+
+/** A failure raised while a sheet is open, shown at its top. */
+@Composable
+fun SheetFailure(message: Machine.Message?, before: Machine.Message?) {
+    val failure = failureSince(message, before) ?: return
+    Text(
+        failure.text,
+        color = MaterialTheme.colorScheme.error,
+        style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+    )
+}
+
 @Composable
 private fun RamRow(current: String, onPick: (String) -> Unit) {
     Row(

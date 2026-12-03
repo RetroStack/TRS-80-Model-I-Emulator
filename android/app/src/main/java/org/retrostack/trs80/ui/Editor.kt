@@ -254,14 +254,22 @@ fun EditorSheet(
             state.unsaved = false
             say("saved ${state.name.substringAfterLast('/')}")
         } else {
-            say("${state.name} was not saved", wrong = true)
+            // The reason, as iOS gives it. The machine's message row has it, behind this editor.
+            say(machine.message.value?.text ?: "${state.name} was not saved", wrong = true)
         }
         return saved
     }
 
     /** Put [file] in the buffer in place of what is there. */
     fun open(file: String) {
-        machine.readSource(file)?.let {
+        val text = machine.readSource(file)
+        if (text == null) {
+            // Said here: the machine's message row, which has the reason, is behind this editor.
+            val why = machine.message.value?.text
+            say(why ?: "could not open ${file.substringAfterLast('/')}", wrong = true)
+            return
+        }
+        text.let {
             view?.setSource(it)
             // Set here, because `setSource` does not report an edit.
             state.blank = it.isBlank()

@@ -364,7 +364,11 @@ struct EditorView: View {
 
     /// Put `file` in the buffer in place of what is there.
     private func open(_ file: String) {
-        guard let source = machine.readSource(file) else { return }
+        guard let source = machine.readSource(file) else {
+            // Said here: the machine's message, which has the reason, is behind this editor.
+            say(machine.message?.text ?? "could not open \(fileName(file))", wrong: true)
+            return
+        }
         model.text = source
         // Set here: only typing reports an edit.
         model.blank = source.allSatisfy(\.isWhitespace)

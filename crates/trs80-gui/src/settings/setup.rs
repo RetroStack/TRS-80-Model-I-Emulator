@@ -869,10 +869,14 @@ impl App {
         Self::group(ui, "Saved settings");
         let Some(path) = save_to else {
             // Nothing to offer rather than a tick that would do nothing: a run started
-            // with --no-config, or the courtesy window over `trs80 mcp`, owns no file.
+            // with --no-config, the courtesy window over `trs80 mcp`, or a run whose
+            // settings file could not be read owns no file. The last used to be told to
+            // drop a --no-config it never passed; this window cannot tell which it is.
             ui.small(
-                "Settings are not being saved this run. Start the emulator without \
-                 --no-config, or name a file with --config, to keep them.",
+                "Settings are not being saved this run: it was started with --no-config, \
+                 it is the window beside `trs80 mcp`, or the settings file here could not \
+                 be read (the reason was printed when it started). Name a file with \
+                 --config to keep them.",
             );
             return;
         };

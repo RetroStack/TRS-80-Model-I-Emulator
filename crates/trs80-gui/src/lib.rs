@@ -30,6 +30,7 @@ use trs80_core::{
 
 use settings::restart::RestartPlan;
 use std::path::PathBuf;
+use trs80_chat::providers::Provider;
 use trs80_host::Media;
 use trs80_host::{MachineView, Session, Speed};
 
@@ -429,6 +430,26 @@ impl App {
             .as_deref()
             .and_then(KeyMode::parse)
             .unwrap_or_default();
+        let providers: Vec<&str> = Provider::ALL.iter().map(|p| p.id()).collect();
+        let unknown: Vec<String> = [
+            unknown_setting(
+                "key_mode",
+                started.display.key_mode.as_deref(),
+                KeyMode::parse,
+                "symbolic or positional",
+                KeyMode::default().name(),
+            ),
+            unknown_setting(
+                "chat provider",
+                started.chat.provider.as_deref(),
+                Provider::from_id,
+                &format!("one of {}", providers.join(", ")),
+                Provider::Anthropic.name(),
+            ),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         let folder = |p: &Option<std::path::PathBuf>| {
             p.as_ref()
                 .map(|p| p.display().to_string())
@@ -442,7 +463,7 @@ impl App {
         let write_back_on_exit = started.save_disks_on_exit;
         let save_on_exit = started.save_on_exit;
         let chat = chat::ChatTab::system(&started.chat, save_to.as_deref());
-        App {
+        let mut app = App {
             chargen: CharGen::new(roms).expect("character ROM is 1024 bytes"),
             roms: roms.clone(),
             session,
@@ -490,7 +511,16 @@ impl App {
             started,
             save_to,
             save_on_exit,
+        };
+        // Said in the window and on stderr: the window is where someone is looking, and
+        // stderr is where a launch from a terminal keeps it.
+        if !unknown.is_empty() {
+            for w in &unknown {
+                trs80_host::diag::warn(w);
+            }
+            app.fail(unknown.join("; "));
         }
+        app
     }
 
     /// Rebuild the screen texture from the published video RAM.
@@ -2529,6 +2559,24 @@ pub fn run(
     })
 }
 
+/// What to say about a setting whose value this build does not know, or `None` when it
+/// knows it or none was given.
+///
+/// The window fell back to the default without a word, and the next save wrote the default
+/// over the typo.
+fn unknown_setting<T>(
+    what: &str,
+    given: Option<&str>,
+    parse: impl Fn(&str) -> Option<T>,
+    known: &str,
+    fallback: &str,
+) -> Option<String> {
+    let given = given.filter(|v| parse(v).is_none())?;
+    Some(format!(
+        "{what} {given:?} in the settings is not {known}; using {fallback}"
+    ))
+}
+
 /// How the window was left, for the caller's own teardown.
 #[derive(Clone, Copy, Debug)]
 pub struct Closed {
@@ -2921,6 +2969,42 @@ mod tests {
         eframe::App::on_exit(&mut app, None);
 
         assert!(!report.get(), "the untick did not reach the caller");
+        app.session.shutdown();
+    }
+
+    /// A value the settings name that this build does not know is reported, not dropped
+    /// without a word.
+    ///
+    /// The window fell back to the default silently, and the next save wrote the default
+    /// over the typo, so `key_mode = "positinal"` simply turned into `symbolic`.
+    #[test]
+    fn an_unknown_setting_is_reported() {
+        let known = |given| unknown_setting("key_mode", given, KeyMode::parse, "x", "y");
+        assert!(known(Some("positional")).is_none());
+        assert!(known(None).is_none());
+        assert!(known(Some("nope")).is_some_and(|w| w.contains("\"nope\"")));
+
+        let mut started = trs80_host::Settings::default();
+        started.display.key_mode = Some("positinal".into());
+        started.chat.provider = Some("olama".into());
+        let roms = Roms::embedded();
+        let session = Session::spawn(
+            trs80_core::MachineConfig::base_16k(),
+            roms.clone(),
+            Speed::Unthrottled,
+        )
+        .unwrap();
+        let app = App::new(
+            session,
+            &roms,
+            trs80_host::MediaLibrary::from_dirs(Vec::new()),
+            started,
+            None,
+        );
+        let status = testkit::said(&app);
+        assert!(status.contains("\"positinal\""), "{status}");
+        assert!(status.contains("\"olama\""), "{status}");
+        assert_eq!(app.key_mode, KeyMode::Symbolic);
         app.session.shutdown();
     }
 

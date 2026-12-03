@@ -506,6 +506,28 @@ impl Machine {
         run_start: u64,
         polls_at_start: u64,
     ) -> RunOutcome {
+        // A watched access is reported by the slice that made it or by nothing. One made by a
+        // slice that was not watching was left behind, and the next slice that was stopped at
+        // an unrelated program counter, the hazard `step` is careful about.
+        let watching = stops.wants_watchpoint();
+        if !watching {
+            self.hw.watch_hit = None;
+        }
+        let out = self.slice(stops, deadline, run_start, polls_at_start);
+        if !watching {
+            self.hw.watch_hit = None;
+        }
+        out
+    }
+
+    /// [`run_slice`](Self::run_slice) itself.
+    fn slice(
+        &mut self,
+        stops: &StopSet,
+        deadline: u64,
+        run_start: u64,
+        polls_at_start: u64,
+    ) -> RunOutcome {
         let start = run_start;
         self.poll_mark = (self.cpu.cycles, self.hw.keyboard_polls);
         let check_halt = stops.wants_halt();
@@ -1052,6 +1074,32 @@ mod tests {
         let took = until_vector(&mut m).expect("the interrupt was never taken");
         // 7 + 13 + 4, a HALT cycle or two, and the acknowledge.
         assert!(took <= 60, "taken {took} T-states after the command");
+    }
+
+    /// A watched access made by a run that was not watching is not reported by the next run
+    /// that is, at whatever address that run happens to be.
+    ///
+    /// The hit was recorded on every watched access but taken only by a run watching for it,
+    /// so one left behind by a call, a typing run or a step over stopped a later run at an
+    /// unrelated program counter.
+    #[test]
+    fn a_hit_from_a_run_that_was_not_watching_does_not_stop_the_next() {
+        // LD A,1; LD (7E00h),A; JR $.
+        let code = [0x3E, 0x01, 0x32, 0x00, 0x7E, 0x18, 0xFE];
+        let mut m = running(crate::MachineConfig::default(), &code);
+        m.hw.watch.watch_write(0x7E00, 0x7E00);
+        let start = m.cpu.cycles;
+        m.run_until(&StopSet::new(), start + 1_000);
+        assert_eq!(m.peek(0x7E00), 1, "the write happened");
+
+        let watching = StopSet::new().with(Stop::Watchpoint);
+        let out = m.run_until(&watching, m.cpu.cycles + 1_000);
+        assert_eq!(
+            out.reason,
+            StopReason::Deadline,
+            "stopped at {:04X}",
+            m.cpu.pc
+        );
     }
 
     /// A power cycle part-way through typed text lets go of the key that was down.

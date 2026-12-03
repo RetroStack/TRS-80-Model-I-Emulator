@@ -1624,3 +1624,39 @@ fn a_source_file_too_large_to_be_one_is_refused_unread() {
     let _ = std::fs::remove_file(&p);
     assert!(e.contains("huge.bas") && e.contains("more than"), "{e}");
 }
+
+/// An armed watchpoint stops whatever run reaches it, a call included, and says so.
+///
+/// Only `trs80_run`'s plain runs added the watchpoint to their stops, so a call (and typing,
+/// a settle or a step over) ran straight past the watched write, and the hit it left behind
+/// stopped some later run at an address with nothing to do with it.
+#[test]
+fn a_watchpoint_stops_a_call_that_reaches_it() {
+    let mut a = booted();
+    call(
+        &mut a,
+        Request::Trs80File(FileReq {
+            op: "load".into(),
+            kind: Some("asm".into()),
+            source: Some("\tORG\t7D00h\n\tLD\tA,1\n\tLD\t(7E00h),A\n\tRET\n".into()),
+            ..Default::default()
+        }),
+    );
+    call(
+        &mut a,
+        Request::Trs80Debug(trs80_agent::DebugReq {
+            op: "watch".into(),
+            addr: Some("0x7E00".into()),
+            write: Some(true),
+            ..Default::default()
+        }),
+    );
+    let out = call(
+        &mut a,
+        Request::Trs80Run(Box::new(RunReq {
+            call: Some("0x7D00".into()),
+            ..Default::default()
+        })),
+    );
+    assert!(out.contains("stopped on the watchpoint at 7E00"), "{out}");
+}

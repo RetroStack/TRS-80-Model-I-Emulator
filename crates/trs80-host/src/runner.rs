@@ -318,8 +318,16 @@ fn start_run(
         }
     };
 
+    // Every run stops on an armed watchpoint, after the setup that may have armed it. Only the
+    // agent's `trs80_run` asked for it, so a call, typing, a settle or a step over ran past the
+    // watched access, and the hit it left behind stopped a later run somewhere unrelated.
+    let mut stops = req.stops;
+    if !ctx.machine.hw.watch.is_empty() {
+        stops = stops.with(trs80_core::Stop::Watchpoint);
+    }
+
     *pending = Some(PendingRun {
-        stops: req.stops,
+        stops,
         // Saturating: max_cycles comes from a caller-supplied duration.
         deadline: started_at.saturating_add(req.max_cycles),
         reply,

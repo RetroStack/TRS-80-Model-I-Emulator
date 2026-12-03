@@ -83,8 +83,7 @@ postcard wire format to exact bytes, because postcard is not self-describing and
 reordering a field would change the encoding with no compile error.
 `tests/shared_constants.rs` holds this crate and `trs80-tape` to the same clock and DAC
 levels. `tests/system_roms.rs` boots every system ROM in `roms/system/` and runs CLOAD on each
-Level II build: it completes on v1.3 and the patched v1.3, and a pinned, known defect hangs it
-on v1.0 to v1.2. `tests/disk_boot.rs` boots from a floppy against the real ROM, through the
+Level II build, from a synthesised tape and from the tape that build has just written. `tests/disk_boot.rs` boots from a floppy against the real ROM, through the
 drive-select latch, the motor one-shot and the FD1771. `tests/real_disks.rs` boots real
 operating systems when `TRS80_TEST_DISKS` names a folder of them, and skips otherwise, as CI
 does.

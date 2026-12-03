@@ -11,16 +11,35 @@
 //! perfectly loadable. Reading through [`crate::pulse::decode_bytes`] re-aligns on
 //! the sync byte and so accepts either.
 
-use crate::pulse::{decode_bytes, encode_bytes, Geometry, Pulses, Report};
+use crate::pulse::{decode_bytes, Bits, Geometry, Pulses, Report};
 use alloc::vec::Vec;
+
+/// The pause a Level II `CSAVE` leaves after the sync byte, in T-states beyond the cell.
+///
+/// `CSAVE` writes the leader and the sync byte, then works out its file name, then writes
+/// `D3 D3 D3` (`2BF5`: `CALL 0284` comes before `CALL 2337`), so every tape it makes has
+/// this stretch of silence there. Measured from the ROM's own output, the same on every
+/// Level II build. A `.CAS` file keeps the bytes and not the timing, so a tape played from
+/// one has to put it back.
+///
+/// Level II v1.0 to v1.2 need it. They look for the sync byte before working out CLOAD's
+/// argument and clearing the program, the reverse of v1.3, and on a tape without the pause
+/// the first `D3` has gone by before they are ready for it: CLOAD read on through the
+/// whole tape looking for a header it had missed.
+pub const SYNC_PAUSE: u64 = 2_037;
 
 /// Turn a `.CAS` file into a playable tape.
 ///
 /// `lead_in` is silence before the first pulse; a real deck needs a moment to come up
 /// to speed, and starting a tape exactly on its first pulse is the one arrangement a
-/// real machine never sees.
+/// real machine never sees. After the sync byte comes [`SYNC_PAUSE`], as on a tape the
+/// machine wrote.
 pub fn cas_to_pulses(bytes: &[u8], g: Geometry, lead_in: u64) -> Pulses {
-    encode_bytes(bytes, &g, lead_in)
+    let bits = Bits::from_bytes(bytes);
+    match bits.find_sync(0) {
+        Some(after) => bits.to_pulses_pausing(&g, lead_in, after, SYNC_PAUSE),
+        None => bits.to_pulses(&g, lead_in),
+    }
 }
 
 /// Recover a `.CAS` file from a tape.
@@ -42,6 +61,29 @@ mod tests {
         assert_eq!(&back[..], &cas[LEADER_LEN..]);
         assert!(report.dropouts.is_empty());
         assert!(report.baud.abs_diff(500) < 20);
+    }
+
+    /// The tape has the silence after the sync byte that `CSAVE` leaves, and nowhere else.
+    #[test]
+    fn a_cas_file_pauses_after_the_sync_byte_as_csave_does() {
+        let cas = file::basic_tape(b'A', &[0x00, 0x1A, 0x2B, 0x00, 0x00, 0x00]);
+        let g = Geometry::BAUD_500;
+        let p = cas_to_pulses(&cas, g, 0);
+        // The leader is a clock pulse a cell; the sync byte, A5, adds four data pulses and
+        // ends on a one.
+        let sync_end = LEADER_LEN * 8 + 12;
+        let gap = p.instants[sync_end] - p.instants[sync_end - 1];
+        assert_eq!(gap, g.cell_one - g.data_offset + SYNC_PAUSE);
+        // Every other gap is a cell's.
+        let longest_elsewhere = p
+            .instants
+            .windows(2)
+            .enumerate()
+            .filter(|&(i, _)| i != sync_end - 1)
+            .map(|(_, w)| w[1] - w[0])
+            .max()
+            .unwrap();
+        assert!(longest_elsewhere <= g.cell_zero, "{longest_elsewhere}");
     }
 
     #[test]

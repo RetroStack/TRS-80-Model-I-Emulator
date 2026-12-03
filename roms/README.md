@@ -81,11 +81,12 @@ v1.3 *does* differ from that family, in two immediates in the read-bit routine:
 | `0248` post-clock delay | `LD B,41h` (65) | `LD B,60h` (96) |
 | `024F` pre-sample delay | `LD B,76h` (118) | `LD B,85h` (133) |
 
-CLOAD works on v1.3 and the patched v1.3, and hangs on v1.0, v1.1a, v1.1b and v1.2: a known
-defect of this emulator, not of those ROMs. `system_roms.rs` runs CLOAD on every Level II image
-rather than assuming it; `cload_completes_on_the_v13_family` pins the working pair,
-`cload_hangs_on_the_v10_to_v12_family` pins the hang, and
-`cload_completes_on_every_level_two_rom` is ignored until it is fixed.
+CLOAD works on every Level II image. v1.0 to v1.2 differ from v1.3 in ROM B instead: their
+CLOAD finds the sync byte *before* it works out its argument and runs NEW, so they need the
+moment of silence a real `CSAVE` leaves after the sync byte, which a tape played from a `.CAS`
+file now has too. `system_roms.rs` runs CLOAD on every image, from a synthesised tape
+(`cload_completes_on_every_level_two_rom`) and from the tape each one has just written
+(`every_level_two_rom_reads_back_its_own_recording`).
 
 ## Provenance and licensing
 

@@ -142,47 +142,31 @@ fn program_image(m: &trs80_core::Machine) -> Vec<u8> {
     (start..end).map(|a| m.peek(a)).collect()
 }
 
-/// The ROMs on which `CLOAD` works today.
-const CLOAD_WORKS: [SystemRom; 2] = [rom!("level2-v1.3"), rom!("level2-v1.3-patched")];
-
-/// The ROMs on which it hangs. See `cload_hangs_on_the_v10_to_v12_family`.
-const CLOAD_HANGS: [SystemRom; 4] = [
-    rom!("level2-v1.0"),
-    rom!("level2-v1.1a"),
-    rom!("level2-v1.1b"),
-    rom!("level2-v1.2"),
-];
-
-/// The claim under test: "CLOAD never completes on Level II v1.0-v1.2."
+/// CLOAD reads a tape synthesised from a `.CAS` image on every Level II ROM.
 ///
-/// **It is true, and this test fails.** It is `#[ignore]`d so the suite stays honest
-/// about a defect nobody has fixed yet, rather than pretending the ROMs are untested.
-/// Run it with `cargo test -p trs80-core --test system_roms -- --ignored`.
+/// This was ignored as a known defect: on v1.0 to v1.2 CLOAD read the whole tape and sat
+/// at `0243h`, the clock-pulse wait, still asking for more. What the investigation found,
+/// so nobody repeats it:
 ///
-/// What I established while reproducing it, so the next person does not repeat it:
-///
-/// - It is **not** version-specific. Slots 1-4 are byte-identical over `01F0-02B0`, the
-///   whole cassette region, so v1.2 executes the same instructions as v1.0. Exactly two
-///   bytes in that region differ from v1.3 — the delay immediates at `0249` and `0250`,
-///   `41h`/`76h` against v1.3's `60h`/`85h`.
-/// - It is **not** the bit-read primitive. Calling `0241h` directly decodes a
-///   synthesised bit pattern correctly on all six ROMs.
-/// - It is **not** the byte path either. Driving `0296h` (sync search) and then `0235h`
-///   (read byte) from a stub pulls `D3 D3 D3 42` and the whole payload off the tape
-///   byte-for-byte identically on all six.
-/// - It is **not** the tape format. v1.0 and v1.3 `CSAVE` byte-identical tapes, and
-///   `file::basic_tape` matches both exactly. v1.0 cannot reload the tape it wrote.
-/// - Leader length and trailing zeros make no difference (tried 255/511/1279 leader
-///   bytes and 0/8 trailing).
-/// - When it hangs, the PC is pinned at `0243h` in 100% of samples — the
-///   `IN A,(FF)` / `JR NC` clock-pulse wait — with the motor still running. It has
-///   consumed the whole tape and is asking for more, so it never recognised the
-///   end-of-program terminator. v1.3 is idle in BASIC at `03EBh` by then.
-///
-/// That points at the BASIC-level `CLOAD` driver in ROM B, which differs across all of
-/// these versions, rather than at the cassette hardware model in ROM A.
+/// - The bit and byte primitives were never the problem. Slots 1-4 are byte-identical
+///   over `01F0-02B0`; driving `0296h` and `0235h` from a stub reads the whole payload on
+///   all six ROMs.
+/// - The difference is in ROM B's CLOAD at `2C1F`. v1.0 to v1.2 call `0293h`, which starts
+///   the motor and finds the sync byte, *first*, and only then work out the argument and
+///   run NEW; v1.3 does all of that before looking at the tape. So on v1.0 the tape keeps
+///   moving through the argument and NEW, and the first `D3` of the header arrives before
+///   the ROM is back in its bit loop. Locked on late, every bit after it was framed wrong,
+///   and the hunt for `D3 D3 D3` never ended.
+/// - A tape the machine writes has room for that: `CSAVE` writes the sync byte and then
+///   works out its file name before the header, which leaves 2,037 T-states of silence. A
+///   `.CAS` file keeps the bytes and not the silence, so `trs80_tape::cas_to_pulses` now
+///   puts it back (`SYNC_PAUSE`).
+/// - Even with the silence v1.0 missed by about 25 T-states, because a clear could wipe the
+///   latch the instant after a pulse arrived. On the machine a pulse holds the latch's set
+///   side while it is on the wire, which is why the ROM's bit reader waits the pulse out
+///   before clearing (`PULSE_HOLD`); `every_level_two_rom_reads_back_its_own_recording`
+///   pins that half.
 #[test]
-#[ignore = "known defect: CLOAD hangs on Level II v1.0-v1.2; see the doc comment"]
 fn cload_completes_on_every_level_two_rom() {
     for rom in &LEVEL_TWO {
         assert!(
@@ -195,9 +179,7 @@ fn cload_completes_on_every_level_two_rom() {
 
 /// Type a program, save it to a synthesised tape, `NEW`, and `CLOAD` it back.
 ///
-/// Returns whether the program came back. It reports rather than asserts because two
-/// tests want opposite answers from it — one pinning the ROMs where this works, one
-/// pinning the ones where it does not.
+/// Returns whether the program came back.
 fn cload_round_trip(rom: &SystemRom) -> bool {
     let mut m = booted_with_rom(MachineConfig::base_16k(), rom);
     command(&mut m, "10 PRINT\"HI\"\n", 4_000.0);
@@ -225,40 +207,6 @@ fn cload_round_trip(rom: &SystemRom) -> bool {
     m.run_cycles(20_000_000);
 
     program_image(&m) == image
-}
-
-/// CLOAD works on the v1.3 family, and this is the test that says so out loud.
-#[test]
-fn cload_completes_on_the_v13_family() {
-    for rom in &CLOAD_WORKS {
-        assert!(
-            cload_round_trip(rom),
-            "{}: CLOAD did not restore the program",
-            rom.name
-        );
-    }
-}
-
-/// A characterisation test: it pins a **defect**, not desired behaviour.
-///
-/// `CLOAD` hangs on v1.0 through v1.2 — the machine sits in the clock-pulse wait at
-/// `0243h` with the motor still turning, having read the whole tape without recognising
-/// the end of the program. The full investigation is in the doc comment on
-/// `cload_completes_on_every_level_two_rom`.
-///
-/// **If this test starts failing, that is good news**: someone fixed CLOAD. Delete this
-/// test, drop the `#[ignore]` from `cload_completes_on_every_level_two_rom`, and fold
-/// `CLOAD_HANGS` back into `CLOAD_WORKS`.
-#[test]
-fn cload_hangs_on_the_v10_to_v12_family() {
-    for rom in &CLOAD_HANGS {
-        assert!(
-            !cload_round_trip(rom),
-            "{}: CLOAD now works — see this test's doc comment, the fix needs \
-             recording rather than this test staying green",
-            rom.name
-        );
-    }
 }
 
 /// Every Level II ROM reads back the tape it has just written, pulse for pulse as it
@@ -306,13 +254,10 @@ fn every_level_two_rom_reads_back_its_own_recording() {
     }
 }
 
-/// **Every** Level II ROM writes a correct tape, including the four that cannot read
-/// one back.
+/// **Every** Level II ROM writes a correct tape.
 ///
-/// This is the assertion that moves the defect off the write path and onto the read
-/// path: v1.0 and v1.3 emit byte-identical streams, and both match what
-/// `file::basic_tape` synthesises. Whatever is wrong with CLOAD on v1.0-v1.2, it is not
-/// that those ROMs disagree about the format.
+/// v1.0 and v1.3 emit byte-identical streams, and both match what `file::basic_tape`
+/// synthesises, which is what kept the search for the v1.0 CLOAD hang on the read side.
 #[test]
 fn every_level_two_rom_writes_the_same_tape() {
     let mut written: Option<Vec<u8>> = None;
@@ -349,11 +294,11 @@ fn every_level_two_rom_writes_the_same_tape() {
     }
 }
 
-/// The closed loop, on the ROMs that can close it: the machine writes a tape, we decode
-/// it, hand it back, and it loads. No external ground truth anywhere.
+/// The closed loop through a `.CAS` image: the machine writes a tape, we decode it to
+/// bytes, play them back, and it loads. No external ground truth anywhere.
 #[test]
-fn the_v13_family_reads_the_tape_it_wrote() {
-    for rom in &CLOAD_WORKS {
+fn every_level_two_rom_reads_the_tape_it_wrote_through_a_cas_image() {
+    for rom in &LEVEL_TWO {
         let mut m = booted_with_rom(MachineConfig::base_16k(), rom);
         command(&mut m, "10 X=42\n", 4_000.0);
         let image = program_image(&m);

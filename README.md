@@ -393,8 +393,8 @@ schema budget is unchanged. Two are worth calling out:
   `--serial` says what is on the other end: `loopback`, `tcp:HOST:PORT` to dial out,
   `listen:PORT` to wait for a connection, or `none` for a card with nothing attached.
 - **The cassette**, in `.CAS`, `.WAV` and `.CPT`, at 500 baud and Level I's 250, with
-  two decks and a recorder. CLOAD works on Level II v1.3 and hangs on v1.0 to v1.2, a known
-  defect (see `roms/README.md`). Port `FF` bit 7 is modelled as what it is — a flip-flop
+  two decks and a recorder, and CLOAD works on every Level II build. Port `FF` bit 7 is
+  modelled as what it is — a flip-flop
   that a tape pulse sets and *any* `OUT` to the port clears — which is the fact the
   whole subsystem turns on and which no document states. The pulse geometry was
   measured from the ROM's own write routine rather than computed.
@@ -548,7 +548,7 @@ space, so `--rom-image <FILE>` needs nothing but the file:
 | `roms/system/` | |
 |---|---|
 | `level1.bin` | Level I BASIC. Four kilobytes; ROM B is not fitted |
-| `level2-v1.0.bin` … `level2-v1.2.bin` | the earlier Level II builds, which ask `MEMORY SIZE?`. CLOAD hangs on these here, a known defect; use v1.3 to load a tape |
+| `level2-v1.0.bin` … `level2-v1.2.bin` | the earlier Level II builds, which ask `MEMORY SIZE?` |
 | `level2-v1.3.bin` | the default, and what is embedded |
 | `level2-v1.3-patched.bin` | the keyboard-bounce patch, which is ROM A only |
 | `diagnostic.bin` | the community test ROM by Frank IZ8DWF, Dave KI3V and Adrian Black. Four kilobytes |

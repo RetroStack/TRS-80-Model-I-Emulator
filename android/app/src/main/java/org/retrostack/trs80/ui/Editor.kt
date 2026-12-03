@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -103,6 +104,25 @@ class EditorState {
     var live: CodeEditText? = null
 }
 
+/** What to do with unsaved work that opening another source would replace. */
+enum class Answer { SAVE, DISCARD, CANCEL }
+
+/**
+ * Whether a tapped source can replace the buffer at once. Not over unsaved work: one tap used to
+ * lose it, though the desktop asks first and the media library refuses outright.
+ */
+internal fun opensNow(unsaved: Boolean): Boolean = !unsaved
+
+/**
+ * What to open once the question is answered: the source that was waiting, or nothing. A save
+ * that failed opens nothing, so the work is still there to try again.
+ */
+internal fun afterAnswer(answer: Answer, waiting: String, saved: Boolean): String? = when (answer) {
+    Answer.DISCARD -> waiting
+    Answer.SAVE -> waiting.takeIf { saved }
+    Answer.CANCEL -> null
+}
+
 /**
  * The editor's handle row: the usual drag handle in the middle, and the X that closes the editor
  * at its right-hand end.
@@ -174,6 +194,8 @@ fun EditorSheet(
     var focused by remember { mutableStateOf(false) }
     // Whether the chat's prompt has it, likewise.
     var prompting by remember { mutableStateOf(false) }
+    // A source tapped over unsaved work, waiting for Save, Discard or Cancel.
+    var waiting by remember { mutableStateOf<String?>(null) }
     val focus = LocalFocusManager.current
 
     // The chat begins the first time its tab shows: nothing is fetched before.
@@ -225,6 +247,60 @@ fun EditorSheet(
         state.failed = wrong
     }
 
+    /** Write the buffer back to its file. True when it was written. */
+    fun save(): Boolean {
+        val saved = view?.let { machine.writeSource(state.name, it.source()) } == true
+        if (saved) {
+            state.unsaved = false
+            say("saved ${state.name.substringAfterLast('/')}")
+        } else {
+            say("${state.name} was not saved", wrong = true)
+        }
+        return saved
+    }
+
+    /** Put [file] in the buffer in place of what is there. */
+    fun open(file: String) {
+        machine.readSource(file)?.let {
+            view?.setSource(it)
+            // Set here, because `setSource` does not report an edit.
+            state.blank = it.isBlank()
+            state.unsaved = false
+            // A different document: its line 40 is not the last one's.
+            machine.edited(newDocument = true)
+            asked++
+            state.name = file
+            state.report = null
+            say("opened ${file.substringAfterLast('/')}")
+        }
+    }
+
+    // A source tapped while the buffer held unsaved work, until the question is answered.
+    waiting?.let { file ->
+        fun answer(a: Answer) {
+            val saved = a == Answer.SAVE && save()
+            waiting = null
+            afterAnswer(a, file, saved)?.let(::open)
+        }
+        AlertDialog(
+            onDismissRequest = { answer(Answer.CANCEL) },
+            title = { Text("Unsaved changes") },
+            text = {
+                Text(
+                    "${state.name.substringAfterLast('/')} has changes that are not saved. " +
+                        "Opening ${file.substringAfterLast('/')} replaces them.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { answer(Answer.SAVE) }) { Text("Save") } },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { answer(Answer.CANCEL) }) { Text("Cancel") }
+                    TextButton(onClick = { answer(Answer.DISCARD) }) { Text("Discard") }
+                }
+            },
+        )
+    }
+
     fun build(inject: Boolean, run: Boolean) {
         val editor = view ?: return
         val out = Build.of(machine.assemble(editor.source(), ORIGIN, inject, run))
@@ -256,14 +332,7 @@ fun EditorSheet(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Assembler", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.weight(1f))
-                    OutlinedButton(enabled = state.unsaved, onClick = {
-                        if (view?.let { machine.writeSource(state.name, it.source()) } == true) {
-                            state.unsaved = false
-                            say("saved ${state.name.substringAfterLast('/')}")
-                        } else {
-                            say("${state.name} was not saved", wrong = true)
-                        }
-                    }) { Text("Save") }
+                    OutlinedButton(enabled = state.unsaved, onClick = { save() }) { Text("Save") }
                 }
 
                 Row(
@@ -298,18 +367,7 @@ fun EditorSheet(
                     ) {
                         sources.forEach { file ->
                             TextButton(onClick = {
-                                machine.readSource(file)?.let {
-                                    view?.setSource(it)
-                                    // Set here, because `setSource` does not report an edit.
-                                    state.blank = it.isBlank()
-                                    state.unsaved = false
-                                    // A different document: its line 40 is not the last one's.
-                                    machine.edited(newDocument = true)
-                                    asked++
-                                    state.name = file
-                                    state.report = null
-                                    say("opened ${file.substringAfterLast('/')}")
-                                }
+                                if (opensNow(state.unsaved)) open(file) else waiting = file
                             }) { Text(file.substringAfterLast('/'), fontSize = 12.sp) }
                         }
                     }

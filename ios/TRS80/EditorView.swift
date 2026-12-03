@@ -1,5 +1,22 @@
 import SwiftUI
 
+/// What to do with unsaved work that opening another source would replace.
+enum UnsavedAnswer { case save, discard, cancel }
+
+/// Whether a tapped source can replace the buffer at once. Not over unsaved work: one tap used to
+/// lose it, though the desktop asks first and the media library refuses outright.
+func opensNow(unsaved: Bool) -> Bool { !unsaved }
+
+/// What to open once the question is answered: the source that was waiting, or nothing. A save
+/// that failed opens nothing, so the work is still there to try again.
+func afterAnswer(_ answer: UnsavedAnswer, waiting: String, saved: Bool) -> String? {
+    switch answer {
+    case .discard: waiting
+    case .save: saved ? waiting : nil
+    case .cancel: nil
+    }
+}
+
 /// What the editor keeps while it is closed.
 ///
 /// Held by `ContentView` rather than inside the editor, which is built afresh every time it
@@ -174,6 +191,8 @@ struct EditorView: View {
     @State private var jump: CodeTextView.Jump?
     @State private var show: Int?
     @State private var sources: [String] = []
+    /// A source tapped over unsaved work, waiting for Save, Discard or Cancel.
+    @State private var waiting: String?
     @State private var debug = Debug()
     /// Moved on by anything here that changes what the readout would say, so it is read again.
     @State private var asked = 0
@@ -290,14 +309,7 @@ struct EditorView: View {
                         Button("Compile & run") { assemble(inject: true, run: true) }
                     }
                     .disabled(model.blank)
-                    Button("Save") {
-                        if machine.writeSource(model.name, model.text) {
-                            model.unsaved = false
-                            say("saved \(fileName(model.name))")
-                        } else {
-                            say(machine.message?.text ?? "could not save", wrong: true)
-                        }
-                    }
+                    Button("Save") { save() }
                     .buttonStyle(.bordered)
                     .disabled(!model.unsaved)
                 }
@@ -312,18 +324,7 @@ struct EditorView: View {
                     HStack(spacing: 8) {
                         ForEach(sources, id: \.self) { file in
                             Button(fileName(file)) {
-                                if let source = machine.readSource(file) {
-                                    model.text = source
-                                    // Set here: only typing reports an edit.
-                                    model.blank = source.allSatisfy(\.isWhitespace)
-                                    model.unsaved = false
-                                    // A different document: its line 40 is not the last one's.
-                                    machine.edited(newDocument: true)
-                                    asked += 1
-                                    model.name = file
-                                    model.build = nil
-                                    say("opened \(fileName(file))")
-                                }
+                                if opensNow(unsaved: model.unsaved) { open(file) } else { waiting = file }
                             }
                             .font(.caption)
                         }
@@ -332,6 +333,55 @@ struct EditorView: View {
             }
         }
         .padding(.vertical, 8)
+        .confirmationDialog(
+            "Unsaved changes",
+            isPresented: Binding(get: { waiting != nil }, set: { if !$0 { waiting = nil } }),
+            titleVisibility: .visible,
+            presenting: waiting
+        ) { file in
+            Button("Save") { answer(.save, file) }
+            Button("Discard", role: .destructive) { answer(.discard, file) }
+            Button("Cancel", role: .cancel) { answer(.cancel, file) }
+        } message: { file in
+            Text(
+                "\(fileName(model.name)) has changes that are not saved. "
+                    + "Opening \(fileName(file)) replaces them."
+            )
+        }
+    }
+
+    /// Write the buffer back to its file. True when it was written.
+    @discardableResult
+    private func save() -> Bool {
+        guard machine.writeSource(model.name, model.text) else {
+            say(machine.message?.text ?? "could not save", wrong: true)
+            return false
+        }
+        model.unsaved = false
+        say("saved \(fileName(model.name))")
+        return true
+    }
+
+    /// Put `file` in the buffer in place of what is there.
+    private func open(_ file: String) {
+        guard let source = machine.readSource(file) else { return }
+        model.text = source
+        // Set here: only typing reports an edit.
+        model.blank = source.allSatisfy(\.isWhitespace)
+        model.unsaved = false
+        // A different document: its line 40 is not the last one's.
+        machine.edited(newDocument: true)
+        asked += 1
+        model.name = file
+        model.build = nil
+        say("opened \(fileName(file))")
+    }
+
+    /// Act on the answer to opening `file` over unsaved work.
+    private func answer(_ answer: UnsavedAnswer, _ file: String) {
+        let saved = answer == .save && save()
+        waiting = nil
+        if let next = afterAnswer(answer, waiting: file, saved: saved) { open(next) }
     }
 
     /// The source, and under it what its breakpoints are worth when that is less than they look.

@@ -76,7 +76,9 @@ pub fn parse_hex(s: &str) -> Option<Vec<u8>> {
         .filter(|c| !c.is_whitespace() && *c != ',' && *c != '$')
         .collect();
     let cleaned = cleaned.strip_prefix("0x").unwrap_or(&cleaned);
-    if cleaned.len() % 2 != 0 {
+    // Every character a hex digit before any pairing: they are paired by byte, and a
+    // character wider than a byte used to be cut in half there, which panics.
+    if cleaned.len() % 2 != 0 || !cleaned.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     (0..cleaned.len())
@@ -412,6 +414,22 @@ mod tests {
         assert_eq!(parse_hex("414243"), Some(vec![0x41, 0x42, 0x43]));
         assert_eq!(parse_hex("41,42"), Some(vec![0x41, 0x42]));
         assert_eq!(parse_hex("4"), None, "odd length is an error");
+    }
+
+    /// Anything but hex digits is refused, not sliced through.
+    ///
+    /// The digits were paired by byte offset after checking only that the byte count was
+    /// even, so a character wider than one byte was cut in half and the slice panicked:
+    /// "Aé1" or a smart-quoted search typed into a Find box took the window down, and on
+    /// Android the whole app.
+    #[test]
+    fn hex_with_wide_characters_is_refused_not_a_panic() {
+        assert_eq!(parse_hex("Aé1"), None);
+        assert_eq!(parse_hex("“HI”"), None);
+        assert_eq!(parse_hex("1Ａ"), None);
+        assert_eq!(parse_hex("0x4142"), Some(vec![0x41, 0x42]));
+        assert_eq!(parse_hex("$41 $42"), Some(vec![0x41, 0x42]));
+        assert!(crate::browse::Needle::parse("1Ａ").is_none());
     }
 
     /// A screen cleared to spaces, as the ROM leaves it, with `text` in the corner.

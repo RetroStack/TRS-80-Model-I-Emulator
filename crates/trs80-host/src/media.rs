@@ -104,14 +104,25 @@ impl Media {
         }
     }
 
-    /// Why it cannot be loaded, for the entries a picker shows but cannot act on.
-    pub fn why_not(&self) -> Option<&'static str> {
+    /// Why it cannot be loaded, naming what it is and what would load: the one wording the
+    /// library, the CLI's `--load`, an upload and a file dropped on the window all give,
+    /// each with its own file name in front. Each used to have a sentence of its own.
+    pub fn why_not(&self) -> Option<String> {
+        /// What does load, for a file that is none of it.
+        const READS: &str = "tapes are .cas, .wav and .cpt, disks .dsk, .dmk, .jv1 and \
+                             .jv3, and programs .asm, .z80, .bas and .cmd";
         match self {
             Media::Raw => Some(
                 "a .bin carries no load address, so nothing can load it — use the .cas \
-                 or the .asm beside it",
+                 or the .asm beside it"
+                    .into(),
             ),
-            Media::Unknown(_) => Some("not something this machine reads"),
+            Media::Unknown(ext) if ext.is_empty() => Some(format!(
+                "there is no telling what it is without an extension; {READS}"
+            )),
+            Media::Unknown(ext) => Some(format!(
+                "a .{ext} is not something this machine reads; {READS}"
+            )),
             _ => None,
         }
     }
@@ -500,6 +511,26 @@ fn rank(media: &Media) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Why a file cannot be loaded is said one way, naming what it is and what would load.
+    ///
+    /// Four surfaces each had their own sentence: the library said a .txt was "not
+    /// something this machine reads", the CLI listed the extensions, an upload called a .bin
+    /// "not a tape, disk or program", and a file dropped on the window was only described.
+    #[test]
+    fn why_a_file_cannot_load_names_it_and_what_would() {
+        let raw = Media::of_path(Path::new("game.bin")).why_not().unwrap();
+        assert!(raw.contains("no load address"), "{raw}");
+        let txt = Media::of_path(Path::new("notes.txt")).why_not().unwrap();
+        assert!(
+            txt.contains(".txt") && txt.contains(".cas") && txt.contains(".dsk"),
+            "{txt}"
+        );
+        assert!(!txt.contains("load address"), "{txt}");
+        let bare = Media::of_path(Path::new("README")).why_not().unwrap();
+        assert!(bare.contains("without an extension"), "{bare}");
+        assert_eq!(Media::of_path(Path::new("game.cas")).why_not(), None);
+    }
 
     /// A tape is loaded the way its first file says. Every surface told every tape to load
     /// with SYSTEM, which a BASIC program saved with CSAVE does not answer to: it wants CLOAD.

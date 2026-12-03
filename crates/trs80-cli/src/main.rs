@@ -1416,20 +1416,12 @@ fn load_kind(path: &Path) -> Result<&'static str> {
             path.display()
         ),
         // A `.bin` used to be treated as a tape, which meant it was put in the deck and
-        // reported as "loaded" while doing nothing at all. It carries no address to load
-        // it at — unlike a `/CMD`, which carries one per block.
-        trs80_host::Media::Raw => bail!(
-            "{}: a .bin has no load address in it, so assemble the source instead",
-            path.display()
-        ),
-        trs80_host::Media::Unknown(e) if e.is_empty() => bail!(
-            "{}: cannot tell what this is without an extension",
-            path.display()
-        ),
-        trs80_host::Media::Unknown(e) => bail!(
-            "{}: no loader for a .{e} file. Tapes are .cas, .wav and .cpt; source is \
-             .asm or .bas; a program is .cmd",
-            path.display()
+        // reported as "loaded" while doing nothing at all. Why a file cannot load is the
+        // library's sentence, so the two cannot disagree.
+        other @ (trs80_host::Media::Raw | trs80_host::Media::Unknown(_)) => bail!(
+            "{}: {}",
+            path.display(),
+            other.why_not().unwrap_or_default()
         ),
     })
 }

@@ -232,7 +232,7 @@
     loadBtn.textContent = a.text;
     loadBtn.disabled = !item || !item.loadable;
     why.textContent = item && !item.loadable
-      ? 'this one carries no load address, so nothing can load it'
+      ? (item.why || 'this one cannot be loaded')
       : a.hint;
   }
 

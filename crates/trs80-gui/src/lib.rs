@@ -1384,13 +1384,18 @@ impl App {
                     }
                 }
             }
-            other => self.fail(format!(
-                "{} is {}",
-                path.file_name()
+            // Why, as the library says it, rather than only what it is: a .bin dropped here
+            // was "a raw image" with nothing about what to use instead.
+            other => {
+                let name = path
+                    .file_name()
                     .and_then(|n| n.to_str())
-                    .unwrap_or("that file"),
-                other.describe()
-            )),
+                    .unwrap_or("that file");
+                self.fail(match other.why_not() {
+                    Some(why) => format!("{name}: {why}"),
+                    None => format!("{name} is {}", other.describe()),
+                })
+            }
         }
     }
 

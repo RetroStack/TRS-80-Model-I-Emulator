@@ -61,6 +61,8 @@ pub struct UploadDir {
 pub enum UploadError {
     /// The name is not one this will write.
     Name(&'static str),
+    /// Not a file the machine reads, with the library's reason.
+    Unreadable(String),
     /// Bigger than [`MAX_UPLOAD`], or past this run's budget.
     TooBig,
     /// Something is already called that.
@@ -72,6 +74,7 @@ impl std::fmt::Display for UploadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             UploadError::Name(why) => write!(f, "{why}"),
+            UploadError::Unreadable(why) => write!(f, "{why}"),
             UploadError::TooBig => write!(f, "too large"),
             UploadError::Exists => write!(f, "a file of that name is already here"),
             UploadError::Io(e) => write!(f, "{e}"),
@@ -156,10 +159,8 @@ impl UploadDir {
         // And it has to be something the machine can actually read, or it would sit
         // there being offered by a picker that cannot load it.
         let media = trs80_host::Media::of_path(Path::new(asked));
-        if !media.loadable() {
-            return Err(UploadError::Name(
-                "not a tape, disk or program this machine reads",
-            ));
+        if let Some(why) = media.why_not() {
+            return Err(UploadError::Unreadable(why));
         }
         let n = self.counter.fetch_add(1, Ordering::Relaxed);
         Ok(format!("{n:03}-{asked}"))
@@ -256,6 +257,18 @@ mod tests {
             let err = d.plan(asked).unwrap_err().to_string();
             assert!(!err.is_empty(), "{asked} was accepted");
         }
+    }
+
+    /// A file the machine cannot read is refused with the reason the library gives, which
+    /// names what it is. Both were "not a tape, disk or program this machine reads", which is
+    /// wrong for a .bin, and says nothing about what would do.
+    #[test]
+    fn a_file_the_machine_cannot_read_is_refused_with_its_reason() {
+        let d = dir();
+        let bin = d.plan("game.bin").unwrap_err().to_string();
+        assert!(bin.contains("no load address"), "{bin}");
+        let txt = d.plan("notes.txt").unwrap_err().to_string();
+        assert!(txt.contains(".txt"), "{txt}");
     }
 
     #[test]

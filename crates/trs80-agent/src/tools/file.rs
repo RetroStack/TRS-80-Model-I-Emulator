@@ -68,6 +68,9 @@ impl Agent {
                             "name": i.label,
                             "kind": i.media.tag(),
                             "loadable": i.media.loadable(),
+                            // Why a row cannot be loaded, in the library's words, for a
+                            // front end to show rather than guess; null when it can be.
+                            "why": i.media.why_not(),
                             "bytes": i.bytes,
                         })
                     })

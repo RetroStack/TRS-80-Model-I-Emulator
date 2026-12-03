@@ -853,6 +853,33 @@ mod tests {
         );
     }
 
+    /// "Load and start" sends the entry point as an address the agent reads.
+    ///
+    /// The page posted `start: r.data.entry`, a JSON number, and `start` takes a string, so
+    /// the call was refused and the page ignored the refusal: the program sat loaded and
+    /// stopped without a word. `toString(16)` writes lower case, which the agent takes.
+    #[test]
+    fn the_page_starts_a_program_with_an_address_the_agent_reads() {
+        let start = "start: '0x' + r.data.entry.toString(16)";
+        assert!(PAGE.contains(start), "the page does not send `{start}`");
+
+        let session = Session::spawn(
+            MachineConfig::base_16k(),
+            Roms::embedded(),
+            Speed::Unthrottled,
+        )
+        .unwrap();
+        let mut agent = Agent::new(session.clone(), &Roms::embedded()).unwrap();
+        let ok = agent.dispatch_json(r#"{"tool":"trs80_run","start":"0x7d00","ms":0}"#);
+        assert!(ok.is_ok_and(|r| r.header.contains("started=7D00")));
+        let refused = agent.dispatch_json(r#"{"tool":"trs80_run","start":32000,"ms":0}"#);
+        assert!(
+            refused.is_err(),
+            "a number is not the form the page must send"
+        );
+        session.shutdown();
+    }
+
     /// The page's script declares no name twice at its top level.
     ///
     /// `const send` (the upload row) and `function send` (the key queue) shared the one

@@ -290,11 +290,15 @@
     loadBtn.disabled = false;
     if (r.error) return say(r.error);
     say((r.body && r.body.text) || 'loaded');
-    const a = action(item);
-    if (a.start && r.data && r.data.entry != null) {
-      await tool({ tool: 'trs80_run', start: r.data.entry, ms: 0 });
-    }
     bump();
+    if (!action(item).start) return;
+    if (!r.data || r.data.entry == null) {
+      return say('loaded, but it names no entry point, so nothing was started');
+    }
+    // A string, as every address in a tool call is. The entry went as a JSON number, the
+    // agent refused it, and the program sat loaded and stopped without a word.
+    const s = await tool({ tool: 'trs80_run', start: '0x' + r.data.entry.toString(16), ms: 0 });
+    if (s.error) say(s.error);
   });
 
   let noteTimer = 0;

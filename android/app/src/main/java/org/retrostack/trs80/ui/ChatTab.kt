@@ -438,10 +438,35 @@ class ChatTabState(
  * [onFocus] says when the prompt has the keyboard, so the layout can give the chat the room.
  * [onSent] is called once a question has gone, to put the keyboard away.
  */
+/**
+ * What Clear asks before it empties the conversation. It acted on one tap, and took the only way
+ * back to the source before the model's edits with it; it says so while there is one.
+ */
+internal fun clearQuestion(undoable: Boolean): String =
+    if (undoable) "Clear the conversation? Undo AI edit goes with it." else "Clear the conversation?"
+
+/** What Forget key asks before it takes the key out of storage, as it did on one tap. */
+internal fun forgetQuestion(provider: String): String =
+    "Forget the $provider key? It has to be typed in again to use the chat."
+
 @Composable
 fun ChatPane(chat: ChatTabState, onFocus: (Boolean) -> Unit, onSent: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val state = chat.state
+    var askingClear by remember { mutableStateOf(false) }
+    if (askingClear) {
+        AlertDialog(
+            onDismissRequest = { askingClear = false },
+            text = { Text(clearQuestion(state.undo)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    askingClear = false
+                    chat.clear()
+                }) { Text("Clear", color = colors.error) }
+            },
+            dismissButton = { TextButton(onClick = { askingClear = false }) { Text("Cancel") } },
+        )
+    }
     val list = rememberLazyListState()
     var height by remember { mutableIntStateOf(0) }
     // The newest at the foot, as it comes and whenever the room changes: the keyboard coming up
@@ -502,7 +527,10 @@ fun ChatPane(chat: ChatTabState, onFocus: (Boolean) -> Unit, onSent: () -> Unit)
                 OutlinedButton(enabled = chat.prompt.isNotBlank(), onClick = ::send) { Text("Send") }
             }
             if (state.undo) OutlinedButton(onClick = chat::undo) { Text("Undo AI edit") }
-            OutlinedButton(enabled = state.rows.isNotEmpty() && !state.busy, onClick = chat::clear) {
+            OutlinedButton(
+                enabled = state.rows.isNotEmpty() && !state.busy,
+                onClick = { askingClear = true },
+            ) {
                 Text("Clear")
             }
         }
@@ -548,6 +576,20 @@ fun ChatSettings(chat: ChatTabState) {
     val provider = chat.providerOf(form.provider) ?: return
     val idle = form.saving == Saving.IDLE
     val kept = chat.kept[provider.id]
+    var askingForget by remember { mutableStateOf(false) }
+    if (askingForget) {
+        AlertDialog(
+            onDismissRequest = { askingForget = false },
+            text = { Text(forgetQuestion(provider.name)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    askingForget = false
+                    chat.forget()
+                }) { Text("Forget", color = colors.error) }
+            },
+            dismissButton = { TextButton(onClick = { askingForget = false }) { Text("Cancel") } },
+        )
+    }
     AlertDialog(
         onDismissRequest = chat::close,
         title = { Text("Chat settings") },
@@ -606,7 +648,7 @@ fun ChatSettings(chat: ChatTabState) {
                     Text(text, color = if (failed) colors.error else colors.onSurface, fontSize = 13.sp)
                 }
                 if (provider.keyed && kept == true) {
-                    TextButton(enabled = idle, onClick = chat::forget) { Text("Forget key") }
+                    TextButton(enabled = idle, onClick = { askingForget = true }) { Text("Forget key") }
                 }
                 val skills = chat.state.skills
                 Text(skills.note, color = colors.onSurfaceVariant, fontSize = 12.sp)

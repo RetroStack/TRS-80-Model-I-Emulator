@@ -155,6 +155,15 @@ pub(crate) struct Form {
 }
 
 /// The tab's state, which outlives the editor being closed.
+/// What the Chat tab is asking before it does it: both throw something away for good.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Ask {
+    /// Empty the conversation, and the undo of the model's edits with it.
+    Clear,
+    /// Take the key out of the keychain.
+    Forget,
+}
+
 pub(crate) struct ChatTab {
     /// The conversation, begun the first time the tab is shown.
     pub(crate) chat: Option<Chat>,
@@ -186,6 +195,8 @@ pub(crate) struct ChatTab {
     confirmed: Vec<String>,
     /// Where those are kept between runs: [`ADDRESSES_FILE`] in this user's own folder.
     addresses_file: Option<PathBuf>,
+    /// Clear or Forget key pressed, waiting for a yes: asked inline, as the disk panel asks.
+    asking: Option<Ask>,
 }
 
 /// The file the confirmed Ollama addresses are kept in, one a line, in this user's own folder.
@@ -278,6 +289,7 @@ impl ChatTab {
             skills_file,
             confirmed: Vec::new(),
             addresses_file: None,
+            asking: None,
         }
     }
 
@@ -809,6 +821,31 @@ impl App {
         };
         let (busy, undoable, empty) = (chat.busy(), chat.can_undo(), chat.rows().is_empty());
         let (mut send, mut stop, mut undo, mut clear) = (false, false, false, false);
+        // Clear asks first: one click emptied the conversation and took the only way back to
+        // the source before the model's edits with it. It says so while there is one.
+        let mut cleared = false;
+        if tab.asking == Some(Ask::Clear) {
+            ui.horizontal(|ui| {
+                let undo_too = if undoable {
+                    " Undo AI edit goes with it."
+                } else {
+                    ""
+                };
+                ui.colored_label(WARN, format!("Clear the conversation?{undo_too}"));
+                if button(
+                    ui,
+                    "Clear conversation",
+                    true,
+                    "start again; this cannot be undone",
+                ) {
+                    cleared = true;
+                    tab.asking = None;
+                }
+                if button(ui, "Cancel", true, "keep the conversation") {
+                    tab.asking = None;
+                }
+            });
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             // Right to left, so the buttons take their room first and the prompt has the rest.
             clear = button(ui, "Clear", !empty && !busy, "start a new conversation");
@@ -853,6 +890,9 @@ impl App {
             chat.stop();
         }
         if clear {
+            tab.asking = Some(Ask::Clear);
+        }
+        if cleared {
             chat.clear();
         }
         if undo {
@@ -877,6 +917,7 @@ impl ChatTab {
             form: Some(form),
             chat: Some(chat),
             kept,
+            asking,
             ..
         } = self
         else {
@@ -937,8 +978,11 @@ impl ChatTab {
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     save = button(ui, "Save", idle, "check the key, keep it, and use these");
-                    if form.provider.keyed() && kept == Some(true) {
-                        forget = button(ui, "Forget key", idle, "take the key out of the keychain");
+                    if form.provider.keyed()
+                        && kept == Some(true)
+                        && button(ui, "Forget key", idle, "take the key out of the keychain")
+                    {
+                        *asking = Some(Ask::Forget);
                     }
                     close = button(ui, "Close", true, "close the settings, keeping nothing");
                     match form.saving {
@@ -953,6 +997,28 @@ impl ChatTab {
                         }
                     }
                 });
+                // Forget key asks first: one click took the key out of the keychain.
+                if *asking == Some(Ask::Forget) {
+                    ui.horizontal(|ui| {
+                        let from = store.unwrap_or("this window");
+                        ui.colored_label(
+                            WARN,
+                            format!("Take the {} key out of {from}?", form.provider.name()),
+                        );
+                        if button(
+                            ui,
+                            "Forget the key",
+                            idle,
+                            "it has to be typed again to use",
+                        ) {
+                            forget = true;
+                            *asking = None;
+                        }
+                        if button(ui, "Cancel", true, "keep the key") {
+                            *asking = None;
+                        }
+                    });
+                }
                 match &form.said {
                     Some((text, true)) => {
                         ui.colored_label(WARN, text);
@@ -1774,6 +1840,74 @@ mod tests {
         harness.run();
         assert_eq!(harness.state().editor.text, before);
         assert!(harness.query_by_label("Undo AI edit").is_none());
+        harness.state().session.shutdown();
+    }
+
+    /// Clear asks first, and says the undo goes with the conversation. One click emptied the
+    /// transcript and dropped the only way back to the source as it was before the model's edits.
+    #[test]
+    fn clear_asks_first_and_says_the_undo_goes_too() {
+        let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
+        let saved = ready(&keys);
+        let replace = r#"{"op":"replace","old":"LD\tA,5","new":"LD\tA,6"}"#;
+        net.answer(MESSAGES, 200, &tool_use("trs80_editor", replace));
+        net.answer(MESSAGES, 200, &says("Done: A is now 6."));
+        let mut app = app(&keys, &net, saved);
+        app.editor.text = "\tLD\tA,5\n\tRET\n".into();
+        let mut harness = harness(app);
+        harness.run();
+        type_prompt(&mut harness, "make it six");
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+
+        harness.get_by_label("Clear").click();
+        harness.run();
+        let said = text(&harness);
+        assert!(
+            said.contains("Done: A is now 6."),
+            "one click cleared it: {said}"
+        );
+        assert!(said.contains("Undo AI edit goes with it"), "{said}");
+        harness.get_by_label("Cancel").click();
+        harness.run();
+        assert!(text(&harness).contains("Done: A is now 6."));
+        assert!(harness.query_by_label("Undo AI edit").is_some());
+
+        harness.get_by_label("Clear").click();
+        harness.run();
+        harness.get_by_label("Clear conversation").click();
+        harness.run();
+        assert!(!text(&harness).contains("Done: A is now 6."));
+        assert!(harness.query_by_label("Undo AI edit").is_none());
+        harness.state().session.shutdown();
+    }
+
+    /// Forget key asks first: one click took the key out of the keychain.
+    #[test]
+    fn forget_key_asks_first() {
+        let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
+        let saved = ready(&keys);
+        let mut app = app(&keys, &net, saved);
+        app.editor.pane = Pane::Registers;
+        let mut harness = editor(app);
+        harness.run();
+        harness.get_by_label("Chat").click();
+        harness.run();
+        harness.get_by_label("Chat settings").click();
+        harness.run();
+        harness.get_by_label("Forget key").click();
+        harness.run();
+        let has = |keys: &FakeKeys| keys.kept.lock().unwrap().contains_key(&Provider::Anthropic);
+        assert!(has(&keys), "one click forgot the key");
+        assert!(text(&harness).contains("out of"), "{}", text(&harness));
+        harness.get_by_label("Cancel").click();
+        harness.run();
+        assert!(has(&keys));
+        harness.get_by_label("Forget key").click();
+        harness.run();
+        harness.get_by_label("Forget the key").click();
+        harness.run();
+        assert!(!has(&keys), "the confirmed forget kept the key");
         harness.state().session.shutdown();
     }
 

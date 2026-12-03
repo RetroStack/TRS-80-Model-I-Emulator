@@ -397,10 +397,22 @@ final class ChatModel {
 ///
 /// `prompting` says when the prompt has the keyboard, so the editor can give the chat the room.
 /// A question sent puts the keyboard away.
+/// What Clear asks before it empties the conversation. It acted on one tap, and took the only way
+/// back to the source before the model's edits with it; it says so while there is one.
+func clearQuestion(undoable: Bool) -> String {
+    undoable ? "Clear the conversation? Undo AI edit goes with it." : "Clear the conversation?"
+}
+
+/// What Forget key asks before it takes the key out of the Keychain, as it did on one tap.
+func forgetQuestion(_ provider: String) -> String {
+    "Forget the \(provider) key? It has to be typed in again to use the chat."
+}
+
 struct ChatPane: View {
     @Bindable var chat: ChatModel
     @Binding var prompting: Bool
     @FocusState private var focused: Bool
+    @State private var askingClear = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -450,10 +462,18 @@ struct ChatPane: View {
                     if chat.state.undo {
                         Button("Undo AI edit") { chat.undo() }
                     }
-                    Button("Clear") { chat.clear() }
+                    Button("Clear") { askingClear = true }
                         .disabled(chat.state.rows.isEmpty || chat.state.busy)
                 }
                 .buttonStyle(.bordered)
+            }
+            .confirmationDialog(
+                clearQuestion(undoable: chat.state.undo),
+                isPresented: $askingClear,
+                titleVisibility: .visible
+            ) {
+                Button("Clear", role: .destructive) { chat.clear() }
+                Button("Cancel", role: .cancel) {}
             }
         }
         .padding(.vertical, 6)
@@ -515,6 +535,7 @@ private struct ChatRowView: View {
 struct ChatSettings: View {
     let chat: ChatModel
     @Bindable var form: ChatForm
+    @State private var askingForget = false
 
     var body: some View {
         let provider = chat.providerOf(form.provider)
@@ -563,7 +584,16 @@ struct ChatSettings: View {
                             .foregroundStyle(said.failed ? Color.red : Color.primary)
                     }
                     if let provider, provider.keyed, chat.kept[provider.id] == true {
-                        Button("Forget key", role: .destructive) { chat.forget() }.disabled(!idle)
+                        Button("Forget key", role: .destructive) { askingForget = true }
+                            .disabled(!idle)
+                            .confirmationDialog(
+                                forgetQuestion(provider.name),
+                                isPresented: $askingForget,
+                                titleVisibility: .visible
+                            ) {
+                                Button("Forget", role: .destructive) { chat.forget() }
+                                Button("Cancel", role: .cancel) {}
+                            }
                     }
                 }
                 Section {

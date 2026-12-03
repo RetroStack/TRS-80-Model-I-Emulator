@@ -1557,6 +1557,41 @@ mod tests {
         assert_eq!(asm("\tJR\t$\n"), vec![0x18, 0xFE]);
     }
 
+    /// An operand an instruction does not take is an error, not dropped.
+    ///
+    /// Every line's operands were parsed, up to three, but each instruction read only the
+    /// ones it uses: `LD A,B,C` gave 78, `RLC B,C` gave CB 00, `LDIR 5` gave ED B0, and a
+    /// copy target that was not a register became `(HL)`'s slot.
+    #[test]
+    fn operands_an_instruction_does_not_take_are_refused() {
+        for src in [
+            " LD A,B,C",
+            " RLC B,C",
+            " RLC (IX+1),5",
+            " BIT 1,(IX+0),B",
+            " SET 1,B,C",
+            " LDIR 5",
+            " NEG A",
+            " RETI 1",
+            " NOP 1",
+            " PUSH BC,DE",
+            " INC A,B",
+            " IM 1,2",
+            " RST 8,1",
+        ] {
+            let said = err(src);
+            assert!(!said.is_empty(), "{src} assembled silently");
+        }
+        // The forms that take them still do.
+        assert_eq!(asm(" RLC (IX+1),B"), vec![0xDD, 0xCB, 0x01, 0x00]);
+        assert_eq!(asm(" SET 1,(IX+2),C"), vec![0xDD, 0xCB, 0x02, 0xC9]);
+        assert_eq!(asm(" RES 0,(IY+0)"), vec![0xFD, 0xCB, 0x00, 0x86]);
+        assert_eq!(asm(" BIT 7,(IX+3)"), vec![0xDD, 0xCB, 0x03, 0x7E]);
+        assert_eq!(asm(" LDIR"), vec![0xED, 0xB0]);
+        assert_eq!(asm(" RET Z"), vec![0xC8]);
+        assert_eq!(asm(" IM 1"), vec![0xED, 0x56]);
+    }
+
     /// An `EQU` that refers forward assembles with its real value.
     ///
     /// Pass one reads a symbol it has not met yet as zero, so `BUFEND EQU BUF+256` above

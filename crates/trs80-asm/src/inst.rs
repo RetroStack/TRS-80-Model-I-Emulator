@@ -223,6 +223,23 @@ fn disp(v: Value) -> Result<u8, String> {
 pub fn encode(mnemonic: &str, a: &Op, b: &Op, c: &Op, pc: u16, resolved: bool) -> EncResult {
     let m = mnemonic.to_ascii_uppercase();
 
+    // Every line's operands are parsed, up to three, and each instruction below reads only
+    // the ones it uses, so one it does not take has to be refused here or it is silently
+    // dropped: `LD A,B,C` gave 78 and `LDIR 5` gave ED B0.
+    if let Some(most) = most_operands(&m) {
+        let given = [a, b, c]
+            .iter()
+            .take_while(|o| !matches!(o, Op::None))
+            .count();
+        if given > most {
+            return bad(match most {
+                0 => format!("{m} takes no operands"),
+                1 => format!("{m} takes one operand"),
+                n => format!("{m} takes at most {n} operands"),
+            });
+        }
+    }
+
     if let Some(&(_, byte)) = SIMPLE.iter().find(|(n, _)| *n == m) {
         // `RET cc` shares its name with the no-operand form. `JR` has none, so a bare
         // `JR` goes on to its own arm and is refused for having no target.
@@ -394,6 +411,29 @@ pub fn encode(mnemonic: &str, a: &Op, b: &Op, c: &Op, pc: u16, resolved: bool) -
     }
 }
 
+/// How many operands a known instruction takes at most, or `None` for a name this encoder
+/// does not know, which `encode` reports as unknown.
+fn most_operands(m: &str) -> Option<usize> {
+    if m == "RET" {
+        return Some(1);
+    }
+    if SIMPLE.iter().any(|(n, _)| *n == m) || BLOCK.iter().any(|(n, _)| *n == m) {
+        return Some(0);
+    }
+    Some(match m {
+        "NEG" | "RETI" | "RETN" | "RRD" | "RLD" => 0,
+        "PUSH" | "POP" | "INC" | "DEC" | "RST" | "IM" | "DJNZ" => 1,
+        // The rotates and BIT take a target, and the indexed rotates an undocumented
+        // register copy after it.
+        "RLC" | "RRC" | "RL" | "RR" | "SLA" | "SRA" | "SLL" | "SRL" | "BIT" => 2,
+        // `SET b,(IX+d),r` and `RES b,(IX+d),r` are the only three-operand forms.
+        "RES" | "SET" => 3,
+        "LD" | "EX" | "ADD" | "ADC" | "SUB" | "SBC" | "AND" | "XOR" | "OR" | "CP" | "JP"
+        | "CALL" | "JR" | "IN" | "OUT" => 2,
+        _ => return None,
+    })
+}
+
 fn ld(a: &Op, b: &Op) -> EncResult {
     use Op::*;
     match (a, b) {
@@ -560,6 +600,14 @@ fn inc_dec(m: &str, a: &Op) -> EncResult {
 /// Encode a `CB`-prefixed operation. `copy` carries the undocumented
 /// register-copy target for the indexed forms.
 fn cb(base: u8, target: &Op, copy: &Op) -> EncResult {
+    // Only the indexed forms have a copy, and only to a register: `RLC B,C` gave CB 00 and a
+    // copy to anything else became `(HL)`'s slot.
+    match (target, copy) {
+        (_, Op::None) => {}
+        (Op::MemIdx(..), Op::R8(r)) if *r != 6 => {}
+        (Op::MemIdx(..), _) => return bad("the copy after (IX+d) or (IY+d) has to be a register"),
+        _ => return bad("only an (IX+d) or (IY+d) target can be copied to a register"),
+    }
     match target {
         Op::R8(r) => ok(&[0xCB, base | r]),
         Op::MemR16(Reg16::Hl) => ok(&[0xCB, base | 6]),

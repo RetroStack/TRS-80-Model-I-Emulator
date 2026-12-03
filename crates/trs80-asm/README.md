@@ -43,7 +43,7 @@ trs80 asm demo.asm --symbols -           # symbol table to stdout, nothing writt
 | `Assembly` | `image`, `symbols`, the `listing` text, and any warnings |
 | `Image` / `Segment` | the assembled bytes by origin, plus the `END` entry point |
 | `Symbol` | name, value, reference count, and whether it is an address |
-| `Diagnostic` / `Severity` | line, message and the source line it came from |
+| `Diagnostic` / `Severity` | line, message and the source line it came from; for a line from an `INCLUDE`d file, that file's name and its own line number |
 | `out::raw` | one flat image, gaps filled with a byte you choose |
 | `out::cmd` | a `/CMD` disk command file |
 | `out::symbol_table` | the symbol listing, as `trs80 asm --symbols` prints it |

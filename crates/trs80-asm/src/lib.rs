@@ -80,6 +80,9 @@ pub struct Diagnostic {
     pub severity: Severity,
     pub message: String,
     pub source: String,
+    /// The `INCLUDE`d file the line is in, as the `INCLUDE` named it; `None` for the source
+    /// itself. [`line`](Self::line) counts within that file.
+    pub file: Option<String>,
 }
 
 impl core::fmt::Display for Diagnostic {
@@ -88,6 +91,11 @@ impl core::fmt::Display for Diagnostic {
             Severity::Error => "error",
             Severity::Warning => "warning",
         };
+        // A line from an included file says which file; one from the source itself reads
+        // as it always did.
+        if let Some(file) = &self.file {
+            write!(f, "{file} ")?;
+        }
         // 1-based for a person: `col` is an offset into a byte slice, but "column 0" is
         // not a thing anyone says about a line of text, and every other compiler counts
         // from one here.
@@ -172,7 +180,8 @@ pub struct Assembly {
 /// be a second description of the same fact, free to disagree with the first.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct LineAddr {
-    /// 1-based, matching [`Diagnostic::line`].
+    /// 1-based, matching [`Diagnostic::line`]. Always a line of the source itself: a line
+    /// from an `INCLUDE`d file has no line here to map to, so it is not listed.
     pub line: usize,
     pub pc: u16,
     /// How many bytes this line emitted. Never 0: a line that emitted none is not listed.
@@ -233,7 +242,12 @@ impl core::fmt::Debug for Options {
 
 /// One source line, lexed once and walked twice.
 struct SrcLine {
+    /// Where it is in the spliced stream, which is unique; the key for `line_pc`.
+    index: usize,
+    /// 1-based, within its own file.
     number: usize,
+    /// The `INCLUDE`d file it came from, or `None` for the source itself.
+    file: Option<String>,
     text: String,
     toks: Vec<Spanned>,
 }
@@ -382,7 +396,7 @@ pub(crate) fn is_directive(name: &str) -> bool {
 pub fn assemble(src: &str, mut opts: Options) -> Result<Assembly, Vec<Diagnostic>> {
     let mut lines = Vec::new();
     let mut errors = Vec::new();
-    flatten(src, &mut opts, &mut lines, &mut errors, 0);
+    flatten(src, &mut opts, &mut lines, &mut errors, 0, None);
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -437,9 +451,9 @@ pub fn assemble(src: &str, mut opts: Options) -> Result<Assembly, Vec<Diagnostic
         let before = pass2.pc;
         match pass2.line(l, &mut syms) {
             Ok(()) => {
-                if pass2.pc != before && pass1.line_pc.get(&l.number) == Some(&before) {
+                if pass2.pc != before && pass1.line_pc.get(&l.index) == Some(&before) {
                     // consistent
-                } else if let Some(&expected) = pass1.line_pc.get(&l.number) {
+                } else if let Some(&expected) = pass1.line_pc.get(&l.index) {
                     if expected != before {
                         errors.push(diag(
                             l,
@@ -490,7 +504,7 @@ pub fn assemble(src: &str, mut opts: Options) -> Result<Assembly, Vec<Diagnostic
         .map(|s| {
             let at = lines
                 .iter()
-                .position(|l| pass2.line_pc.get(&l.number) == Some(&s.org));
+                .position(|l| pass2.line_pc.get(&l.index) == Some(&s.org));
             (s.org, s.org as u32 + s.bytes.len() as u32, at)
         })
         .collect();
@@ -516,6 +530,7 @@ pub fn assemble(src: &str, mut opts: Options) -> Result<Assembly, Vec<Diagnostic
                     severity: Severity::Warning,
                     message,
                     source: String::new(),
+                    file: None,
                 },
             });
         }
@@ -549,6 +564,7 @@ fn diag(l: &SrcLine, severity: Severity, error: impl Into<AsmError>) -> Diagnost
         severity,
         message: error.message,
         source: l.text.clone(),
+        file: l.file.clone(),
     }
 }
 
@@ -607,12 +623,18 @@ impl UnzipOrDefault for Option<(usize, usize)> {
 }
 
 /// Lex every line, expanding `INCLUDE` as it goes.
+/// Splice every `INCLUDE` into one stream of lines, each keeping its own file and its line
+/// number within it. `file` is the `INCLUDE` name of `src`, or `None` for the source.
+///
+/// The number used to be the position in the spliced stream, so every line after an
+/// `INCLUDE` was reported, and mapped in `line_addr`, as a line further down than it is.
 fn flatten(
     src: &str,
     opts: &mut Options,
     out: &mut Vec<SrcLine>,
     errors: &mut Vec<Diagnostic>,
     depth: usize,
+    file: Option<&str>,
 ) {
     for (i, text) in src.lines().enumerate() {
         let toks = match lex::line(text) {
@@ -626,6 +648,7 @@ fn flatten(
                     severity: Severity::Error,
                     message: e.message,
                     source: text.to_string(),
+                    file: file.map(String::from),
                 });
                 continue;
             }
@@ -651,6 +674,7 @@ fn flatten(
                     severity: Severity::Error,
                     message: "INCLUDE nested too deeply".to_string(),
                     source: text.to_string(),
+                    file: file.map(String::from),
                 });
                 continue;
             }
@@ -667,12 +691,13 @@ fn flatten(
                          not an absolute or parent path"
                     ),
                     source: text.to_string(),
+                    file: file.map(String::from),
                 });
                 continue;
             }
             let body = opts.include.as_mut().and_then(|f| f(&path));
             match body {
-                Some(body) => flatten(&body, opts, out, errors, depth + 1),
+                Some(body) => flatten(&body, opts, out, errors, depth + 1, Some(&path)),
                 None => errors.push(Diagnostic {
                     line: i + 1,
                     col: at,
@@ -680,12 +705,15 @@ fn flatten(
                     severity: Severity::Error,
                     message: format!("cannot resolve INCLUDE {path:?}"),
                     source: text.to_string(),
+                    file: file.map(String::from),
                 }),
             }
             continue;
         }
         out.push(SrcLine {
-            number: out.len() + 1,
+            index: out.len(),
+            number: i + 1,
+            file: file.map(String::from),
             text: text.to_string(),
             toks,
         });
@@ -748,7 +776,7 @@ impl Pass {
             self.record(l, &[]);
             return Ok(());
         }
-        self.line_pc.insert(l.number, self.pc);
+        self.line_pc.insert(l.index, self.pc);
 
         let mut p = Parser::new(&l.toks);
         let mut label: Option<String> = None;
@@ -1137,12 +1165,12 @@ impl Pass {
         if self.lenient {
             return;
         }
-        let addr = self.line_pc.get(&l.number).copied().unwrap_or(self.pc);
+        let addr = self.line_pc.get(&l.index).copied().unwrap_or(self.pc);
         // The same address and the same count the listing is about to print, kept as
         // numbers rather than only as text. `record` is the one choke point every emitting
         // line passes through, and it runs on the second pass only — `lenient` returned
         // above — so this is pass 2's answer, in source order, with no duplicates.
-        if !bytes.is_empty() {
+        if !bytes.is_empty() && l.file.is_none() {
             self.line_addr.push(LineAddr {
                 line: l.number,
                 pc: addr,
@@ -1287,7 +1315,9 @@ mod tests {
     #[test]
     fn a_caret_does_not_depend_on_the_wording() {
         let l = SrcLine {
+            index: 0,
             number: 1,
+            file: None,
             text: "\tLD A,FOO".into(),
             toks: lex::line("\tLD A,FOO").unwrap(),
         };
@@ -1814,6 +1844,56 @@ mod tests {
         };
         let a = assemble(" INCLUDE \"lib.asm\"\n RET\n", opts).unwrap();
         assert_eq!(a.image.segments[0].bytes, vec![0x00, 0x00, 0xC9]);
+    }
+
+    /// Lines after an `INCLUDE` keep their own numbers, and a line from the included file
+    /// is reported by that file's name and its own line number.
+    ///
+    /// Lines were numbered by position in the spliced stream, so after a two-line include
+    /// on line 1, the main file's line 2 was reported as line 3, its address went into
+    /// `line_addr` against line 3, and an error inside the included file gave a line
+    /// number with no file.
+    #[test]
+    fn lines_after_an_include_keep_their_own_numbers() {
+        let with = |lib: &'static str| Options {
+            origin: 0,
+            include: Some(alloc::boxed::Box::new(move |name: &str| {
+                (name == "lib.asm").then(|| lib.to_string())
+            })),
+        };
+        let errs = assemble(" INCLUDE \"lib.asm\"\n LD A,FOO\n", with(" NOP\n NOP\n"))
+            .expect_err("FOO is not defined");
+        assert_eq!((errs[0].line, errs[0].file.as_deref()), (2, None));
+        assert!(
+            errs[0].to_string().starts_with("line 2, column 7: error:"),
+            "{}",
+            errs[0]
+        );
+
+        let a = assemble(" INCLUDE \"lib.asm\"\n LD A,5\n", with(" NOP\n NOP\n")).unwrap();
+        assert_eq!(
+            a.line_addr,
+            [LineAddr {
+                line: 2,
+                pc: 2,
+                len: 2
+            }],
+            "the included lines have no line in this source to map to"
+        );
+
+        let errs = assemble(" INCLUDE \"lib.asm\"\n RET\n", with(" NOP\n LD A,BAR\n"))
+            .expect_err("BAR is not defined");
+        assert_eq!(
+            (errs[0].line, errs[0].file.as_deref()),
+            (2, Some("lib.asm"))
+        );
+        assert!(
+            errs[0]
+                .to_string()
+                .starts_with("lib.asm line 2, column 7: error:"),
+            "{}",
+            errs[0]
+        );
     }
 
     /// A downloaded source file is data from a stranger, and every host resolves INCLUDE

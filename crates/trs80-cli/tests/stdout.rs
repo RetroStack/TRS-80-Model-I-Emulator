@@ -156,3 +156,28 @@ fn a_tape_name_outside_ascii_is_refused() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// `trs80 asm` resolves `INCLUDE` beside the source, and its errors name the line as the
+/// file has it: the source's own number after an include, and the included file's name and
+/// number for a line in it. They were numbered by position in the spliced stream, so a
+/// two-line include put every later error two lines too far down.
+#[test]
+fn errors_after_and_inside_an_include_name_the_right_line() {
+    let s = Scratch::new("include");
+    std::fs::write(s.path("lib.asm"), "        NOP\n        LD A,BAR\n").unwrap();
+    let src = s.path("main.asm");
+    std::fs::write(&src, "        INCLUDE \"lib.asm\"\n        LD A,FOO\n").unwrap();
+    let out = Command::new(binary())
+        .args(["asm", src.to_str().unwrap()])
+        .output()
+        .expect("the trs80 binary runs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(stderr.contains("lib.asm line 2, column"), "{stderr}");
+    assert!(
+        stderr
+            .lines()
+            .any(|l| l.starts_with("line 2, column") && l.contains("FOO")),
+        "{stderr}"
+    );
+}

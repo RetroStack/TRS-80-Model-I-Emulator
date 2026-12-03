@@ -68,6 +68,15 @@ import org.retrostack.trs80.ui.Trs80Theme
 import java.io.File
 
 /**
+ * Whether the file in an intent is opened: only when it is new. A recreation the manifest does
+ * not absorb (a font-scale or locale change, or the process killed and brought back) runs
+ * `onCreate` again with the intent already handled, and so does a relaunch from Recents. Opening
+ * it again copied the original in afresh and put it in drive 0 over the disk being played.
+ */
+internal fun opensFile(hasFile: Boolean, recreated: Boolean, fromRecents: Boolean): Boolean =
+    hasFile && !recreated && !fromRecents
+
+/**
  * The one activity.
  *
  * ## The lifecycle rules, which are the whole of a mobile port's difficulty
@@ -145,12 +154,19 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // A file the person opened from a file manager, if this was launched that way.
-        handleIntent(intent)
+        // A file the person opened from a file manager, if this was launched that way, and
+        // only then: see `opensFile`.
+        val fromRecents = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (opensFile(intent.data != null, savedInstanceState != null, fromRecents)) {
+            handleIntent(intent)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // Kept as the activity's intent, so a later recreation sees this one rather than the
+        // launch intent, and it is handled here, once.
+        setIntent(intent)
         handleIntent(intent)
     }
 

@@ -93,12 +93,12 @@ impl Drive {
         }
     }
 
-    /// Put a disk in.
+    /// Put a disk in. The head stays where it is, as it does when a disk is swapped in a
+    /// running drive; a new drive starts at track zero anyway.
     pub fn insert(&mut self, image: Arc<DiskImage>) {
         self.disk_id = image.id();
         self.image = Some(image);
         self.patches.clear();
-        self.head = 0;
     }
 
     pub fn eject(&mut self) {
@@ -110,7 +110,7 @@ impl Drive {
     /// Fold the patches into the mounted image, as a host does after writing the disk
     /// back to its file.
     ///
-    /// Unlike [`Drive::insert`] the head does not move: nothing has been swapped, the
+    /// As with [`Drive::insert`] the head does not move: nothing has been swapped, the
     /// same disk has simply been saved. The drive stops reporting itself dirty because it
     /// is not — the file and the image now agree.
     ///

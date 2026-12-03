@@ -1079,6 +1079,34 @@ mod tests {
         assert!(!m.hw.keyboard.is_down(Key::A));
     }
 
+    /// Swapping the disk in a drive leaves the head where it is, as the documentation says
+    /// and as a real drive does.
+    ///
+    /// `Drive::insert` put the head back on track zero, so after a swap mid-session the
+    /// track register said one track and the head sat on another: TRACK ZERO was reported
+    /// when it was not true, and the next relative step started from the wrong place.
+    #[test]
+    fn a_disk_swap_leaves_the_head_where_it_was() {
+        let mut m = Machine::new(crate::MachineConfig::ei_48k_disk(), crate::Roms::embedded())
+            .expect("a valid machine");
+        m.reset();
+        m.insert_disk(0, Arc::new(trs80_disk::jv1::blank(40)));
+        let fdc = m.hw.fdc.as_mut().expect("a floppy controller");
+        fdc.drives[0].seek_to(12);
+
+        m.insert_disk(0, Arc::new(trs80_disk::jv1::blank(40)));
+        let fdc = m.hw.fdc.as_ref().expect("a floppy controller");
+        assert_eq!(fdc.drives[0].head(), 12);
+        // After a Restore the chip shows type I status, which is where TRACK ZERO appears.
+        let drive0 = 0x01;
+        let status = fdc.status(m.cpu.cycles, drive0);
+        assert_eq!(
+            status & crate::disk::fdc::status::TRACK_ZERO,
+            0,
+            "status {status:02X}"
+        );
+    }
+
     /// Restoring a snapshot keeps the watchpoints set now, as it keeps the breakpoints.
     ///
     /// Watch ranges and the last hit live on the hardware, which a restore replaced

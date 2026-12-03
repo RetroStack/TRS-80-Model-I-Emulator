@@ -2186,6 +2186,99 @@ mod tests {
         assert_eq!(short.trim(), format!("trs80 {}", env!("CARGO_PKG_VERSION")));
     }
 
+    /// Every `trs80 …` command the README shows parses. Its example of a flag beating the
+    /// settings file was `trs80 --preset base-16k`, which the parser refuses: machine flags
+    /// belong to a subcommand.
+    #[test]
+    fn every_command_the_readme_shows_parses() {
+        use clap::error::ErrorKind;
+        let readme = include_str!("../../../README.md");
+        // Shell words, enough for the README: whitespace, and quotes that hold spaces.
+        fn words(text: &str) -> Vec<String> {
+            let (mut out, mut word, mut quote) = (Vec::new(), String::new(), None);
+            for c in text.chars() {
+                match (quote, c) {
+                    (None, '\'' | '"') => quote = Some(c),
+                    (Some(q), c) if c == q => quote = None,
+                    (None, c) if c.is_whitespace() => {
+                        if !word.is_empty() {
+                            out.push(std::mem::take(&mut word));
+                        }
+                    }
+                    _ => word.push(c),
+                }
+            }
+            if !word.is_empty() {
+                out.push(word);
+            }
+            out
+        }
+        // A command, if this text is one: from `trs80` (or a path ending in it) to the end or
+        // to a comment, and none written with an ellipsis standing for what the reader types.
+        fn command(text: &str) -> Option<Vec<String>> {
+            let text = text.split(" #").next()?.trim();
+            let text = text.strip_prefix("./target/release/").unwrap_or(text);
+            let rest = text.strip_prefix("trs80")?;
+            if !(rest.is_empty() || rest.starts_with(' ')) || text.contains('…') {
+                return None;
+            }
+            Some(words(text))
+        }
+        let mut commands = Vec::new();
+        let (mut in_block, mut prose, mut held) = (false, String::new(), String::new());
+        for line in readme.lines() {
+            if line.trim_start().starts_with("```") {
+                in_block = !in_block;
+                continue;
+            }
+            if !in_block {
+                prose.push_str(line);
+                prose.push(' ');
+                continue;
+            }
+            // A line ending in a backslash goes on to the next.
+            held.push_str(line.trim_end().trim_end_matches('\\'));
+            if line.trim_end().ends_with('\\') {
+                held.push(' ');
+                continue;
+            }
+            for part in std::mem::take(&mut held).split("&&") {
+                commands.extend(command(part).map(|c| (c, true)));
+            }
+        }
+        // In prose a command is sometimes only named (`trs80 disk new`), so there it may leave
+        // out what it needs; what it does say must still be something the parser knows.
+        for span in prose.split('`').skip(1).step_by(2) {
+            commands.extend(command(span).map(|c| (c, false)));
+        }
+        assert!(
+            commands.len() > 20,
+            "found only {} commands",
+            commands.len()
+        );
+        for (args, whole) in commands {
+            let named_only = |k: ErrorKind| {
+                !whole
+                    && matches!(
+                        k,
+                        ErrorKind::MissingRequiredArgument
+                            | ErrorKind::MissingSubcommand
+                            | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+                    )
+            };
+            match Cli::try_parse_from(&args) {
+                Ok(_) => {}
+                Err(e)
+                    if matches!(e.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion) => {}
+                Err(e) if named_only(e.kind()) => {}
+                Err(e) => panic!(
+                    "the README shows {args:?}, which does not parse: {}",
+                    e.kind()
+                ),
+            }
+        }
+    }
+
     /// The window a bare `trs80` opens is the one `trs80 gui` opens.
     ///
     /// `main` dispatches a bare command line to `gui(GuiArgs::default())`, so the derived

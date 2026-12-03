@@ -116,9 +116,10 @@ window's General tab, or press "Save settings now" beside it, and the emulator w
 picture, the sound and what was loaded. A bare `trs80` there then comes up the way you
 left it.
 
-A command-line flag always beats the file, so `trs80 --preset base-16k` is a 16K machine
+A command-line flag always beats the file, so `trs80 gui --preset base-16k` is a 16K machine
 whatever the file says. `--config FILE` names another file and `--no-config` ignores the
-lot. The `[machine]` table is the emulator's own machine description written out
+lot. Machine flags, `--config` and `--no-config` go after a subcommand (`gui`, `run`, `mcp`,
+`serve` or `tool`); a bare `trs80` takes none. The `[machine]` table is the emulator's own machine description written out
 verbatim, so it spells sizes the way the code does — `ram = "K48"`, not `"48K"` — and it
 is rewritten whole on each save, so comments added by hand do not survive. Something the
 file names that is no longer any good, such as a ROM that was moved or a misspelled speed,

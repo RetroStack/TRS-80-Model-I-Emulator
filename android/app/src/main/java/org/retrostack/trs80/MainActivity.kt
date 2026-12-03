@@ -2,9 +2,7 @@ package org.retrostack.trs80
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
-import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -176,7 +174,7 @@ class MainActivity : ComponentActivity() {
         val m = machine ?: return
         lifecycleScope.launch {
             runCatching {
-                val name = displayName(uri)
+                val name = displayName(this@MainActivity, uri)
                 val inside = copyIntoLibrary(this@MainActivity, uri, name, m) ?: return@runCatching
                 // The host's table decides, as it does in the library. Anything it does not
                 // name is tried as a program, as before.
@@ -187,14 +185,6 @@ class MainActivity : ComponentActivity() {
                 }
             }.onFailure { m.fail(it.message ?: "that file could not be opened") }
         }
-    }
-
-    private fun displayName(uri: Uri): String {
-        contentResolver.query(uri, null, null, null, null)?.use { c ->
-            val col = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (col >= 0 && c.moveToFirst()) return c.getString(col)
-        }
-        return uri.lastPathSegment?.substringAfterLast('/') ?: "file"
     }
 
     override fun onStop() {
@@ -285,8 +275,9 @@ private fun Emulator(
         // whatever was saved to it.
         scope.launch {
             runCatching {
-                val name = uri.lastPathSegment?.substringAfterLast('/') ?: "file"
-                copyIntoLibrary(context, uri, name, machine)
+                // The provider's name for it: the URI's last segment is often a document id
+                // with no extension. See `libraryName`.
+                copyIntoLibrary(context, uri, displayName(context, uri), machine)
                 files = library(machine.root)
             }.onFailure { machine.fail(it.message ?: "that file could not be added") }
         }

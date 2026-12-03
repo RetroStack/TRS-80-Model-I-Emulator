@@ -932,6 +932,29 @@ suspend fun copyIntoLibrary(
     return machine.addToLibrary(safe, bytes)
 }
 
+/**
+ * The name a file handed over by a provider goes into the library under: the provider's display
+ * name, or failing that the file part of the URI's last segment. The segment alone is often a
+ * document id (`msf:24` from Downloads, an id from Drive) with no extension, and a copy named
+ * that could not be used.
+ */
+internal fun libraryName(displayName: String?, lastSegment: String?): String =
+    displayName?.takeIf { it.isNotBlank() }
+        ?: lastSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+        ?: "file"
+
+/** What [uri]'s provider calls the file, asked off the main thread. See [libraryName]. */
+suspend fun displayName(context: Context, uri: android.net.Uri): String {
+    val shown = withContext(Dispatchers.IO) {
+        runCatching {
+            context.contentResolver
+                .query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        }.getOrNull()
+    }
+    return libraryName(shown, uri.lastPathSegment)
+}
+
 /** Everything already in the library, newest first. */
 fun library(root: File): List<File> =
     File(root, "media").listFiles()?.sortedByDescending { it.lastModified() } ?: emptyList()

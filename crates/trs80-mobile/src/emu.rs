@@ -947,19 +947,17 @@ impl Emu {
     /// Jump to an address and leave the machine running there.
     ///
     /// A jump, not a call: nothing is pushed and nothing is restored, which is what a
-    /// freshly loaded game wants.
+    /// freshly loaded game wants. One mailbox turn that wakes a halted processor, moves the
+    /// program counter and lets the machine go, as the editor's Run does. It went through
+    /// the agent's `start` with no time limit, which ran the agent's default ten emulated
+    /// seconds flat out on the calling thread, paused or not.
     pub fn start_at(&self, addr: u16) -> Result<(), String> {
-        let mut agent =
-            trs80_agent::Agent::new(self.session.clone(), &self.roms).map_err(|e| e.to_string())?;
-        agent
-            .dispatch(trs80_agent::Request::Trs80Run(Box::new(
-                trs80_agent::RunReq {
-                    start: Some(format!("0x{addr:04X}")),
-                    ..Default::default()
-                },
-            )))
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+        self.session.with(move |ctx| {
+            ctx.machine.cpu.halted = false;
+            ctx.machine.cpu.pc = addr;
+            ctx.resume();
+        });
+        Ok(())
     }
 
     pub fn save_state(&self, name: &str) -> Result<(), String> {
@@ -1888,6 +1886,43 @@ mod tests {
     fn emu(name: &str) -> Emu {
         Emu::new(MachineConfig::base_16k(), temp_root(name), Look::default())
             .expect("a machine starts")
+    }
+
+    /// Starting a program jumps there and lets the machine go, and returns at once.
+    ///
+    /// `start_at` went through the agent's `start` with no time limit, so the agent ran its
+    /// default ten emulated seconds flat out, on the calling thread (the phone's main one), even
+    /// with the machine paused: a game's first ten seconds flew by under a frozen screen, and a
+    /// paused machine stayed paused afterwards.
+    #[test]
+    fn starting_a_program_jumps_and_lets_go_at_once() {
+        let mut emu = emu("start-at");
+        emu.pause();
+        emu.poke(0x5200, vec![0x18, 0xFE]); // JR $
+        let cycles = emu.status().cycles;
+
+        let started = std::time::Instant::now();
+        emu.start_at(0x5200).expect("it starts");
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(500),
+            "start_at ran the machine on the calling thread for {:?}",
+            started.elapsed()
+        );
+        let ran = emu.status().cycles - cycles;
+        assert!(
+            ran < trs80_core::Machine::ms_to_cycles(1000.0),
+            "{ran} cycles went by inside start_at"
+        );
+        assert!(
+            !emu.session.with(|c| c.pacer.is_paused()),
+            "a started program is running"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!(
+            emu.status().pc,
+            0x5200,
+            "and running the loop it was started at"
+        );
     }
 
     /// The sandbox holds: a name that tries to walk out is refused, by this code rather

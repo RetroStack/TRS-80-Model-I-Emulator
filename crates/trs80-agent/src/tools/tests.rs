@@ -95,6 +95,20 @@ fn a_value_nobody_recognises_is_named_rather_than_defaulted() {
     a.session.shutdown();
 }
 
+/// A reply read by a person carries its body without the header line meant for a model.
+#[test]
+fn a_reply_for_a_person_leaves_the_header_out() {
+    let mut a = agent();
+    let r = a
+        .dispatch_json(r#"{"tool":"trs80_state","what":["cpu"]}"#)
+        .unwrap();
+    assert!(r.to_text().starts_with("ok t="), "{}", r.to_text());
+    let body = r.body_text();
+    assert!(!body.contains("ok t="), "{body}");
+    assert!(body.contains("PC="), "{body}");
+    a.session.shutdown();
+}
+
 /// An address above FFFF is refused wherever one is taken, not cut down to sixteen bits.
 ///
 /// The parser returns 32 bits and every caller cast the answer to 16, so `break 0x17D00`

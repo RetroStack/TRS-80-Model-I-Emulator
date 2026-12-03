@@ -390,6 +390,18 @@ impl Response {
         self.data.as_ref()?.get("entry")?.as_u64().map(|v| v as u16)
     }
 
+    /// The body alone, for a person to read.
+    ///
+    /// The header line is for a model. Shown in a one-line status bar it was all anyone saw
+    /// ("ok t=5610ms v=94 cur=14,1 idle"), hiding "loaded 412 bytes" and any warning behind it.
+    pub fn body_text(&self) -> String {
+        match &self.body {
+            Body::Text(t) => t.trim().to_string(),
+            Body::Image { mime, .. } => format!("[{mime} image]"),
+            Body::Empty => String::new(),
+        }
+    }
+
     /// Flatten to plain text, for the CLI and for clients that cannot take images.
     pub fn to_text(&self) -> String {
         match &self.body {

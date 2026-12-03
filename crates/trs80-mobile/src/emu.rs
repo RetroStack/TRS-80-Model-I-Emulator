@@ -1042,7 +1042,7 @@ impl Emu {
                 ..Default::default()
             }))
             .map_err(|e| e.to_string())?;
-        Ok((reply.to_text().trim().to_string(), reply.entry()))
+        Ok((reply.body_text(), reply.entry()))
     }
 
     /// Jump to an address and leave the machine running there.
@@ -1687,15 +1687,16 @@ impl Emu {
     /// One agent request, with its error rendered the same way as its answer.
     ///
     /// The debugger panels show whatever comes back, and a failure that arrived as an
-    /// empty string would look like a machine with no registers rather than a mistake.
+    /// empty string would look like a machine with no registers rather than a mistake. The
+    /// body alone, without the header line meant for a model; a failure is its own sentence.
     fn ask(&self, req: trs80_agent::Request) -> String {
         let mut agent = match trs80_agent::Agent::new(self.session.clone(), &self.roms) {
             Ok(a) => a,
-            Err(e) => return format!("error: {e}"),
+            Err(e) => return e.to_string(),
         };
         match agent.dispatch(req) {
-            Ok(r) => r.to_text(),
-            Err(e) => format!("error: {e}"),
+            Ok(r) => r.body_text(),
+            Err(e) => e.to_string(),
         }
     }
 
@@ -2613,10 +2614,16 @@ mod tests {
         std::thread::sleep(ANSWER + Duration::from_millis(50));
         assert!(e.status().paused);
 
-        let (_, entry) = e
+        let (said, entry) = e
             .load_program("media/go.asm")
             .expect("assembly loads while stopped");
         assert_eq!(entry, Some(0x7D00));
+        // For a person: the header line is the model's, and a one-line status bar showed only it.
+        assert!(
+            !said.starts_with("ok t="),
+            "the agent's header reached the status bar: {said}"
+        );
+        assert!(said.contains("assembled"), "{said}");
         assert_eq!(e.session.with(|c| c.machine.peek(0x7D00)), 0xC9);
 
         let refused = e.load_program("media/hello.bas").unwrap_err();

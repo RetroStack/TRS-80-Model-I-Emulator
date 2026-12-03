@@ -1163,7 +1163,9 @@ impl App {
                     self.run_from = format!("{entry:04X}");
                 }
                 self.drawn = None;
-                let mut note = reply.to_text().trim().to_string();
+                // The body alone: the header line is for a model, and in the one-line status bar
+                // it was all anyone saw.
+                let mut note = reply.body_text();
                 // A source that was just assembled into the machine is the source you are
                 // most likely to want to read next, so it goes into the editor too. Only a
                 // source: a `.cmd` has nothing to show and a `.bas` is tokenised, not text.

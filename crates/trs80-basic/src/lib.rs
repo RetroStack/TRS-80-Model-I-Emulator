@@ -80,6 +80,12 @@ pub enum BasicError {
     Truncated {
         at: usize,
     },
+    /// A character outside ASCII, which the machine has no code for. Stored as it came, its
+    /// UTF-8 bytes would be read back as keyword tokens.
+    NotInCharacterSet {
+        line: usize,
+        character: char,
+    },
 }
 
 impl core::fmt::Display for BasicError {
@@ -103,6 +109,11 @@ impl core::fmt::Display for BasicError {
             }
             BasicError::Duplicate { number } => write!(f, "line {number} appears twice"),
             BasicError::Truncated { at } => write!(f, "image is truncated at offset {at}"),
+            BasicError::NotInCharacterSet { line, character } => write!(
+                f,
+                "line {line}: {character} (U+{:04X}) is not a character the machine has",
+                *character as u32
+            ),
         }
     }
 }
@@ -276,9 +287,20 @@ pub fn tokenize(src: &str, t: &Tokens) -> Result<Program, Vec<BasicError>> {
     let mut errors = Vec::new();
     let mut previous: Option<u16> = None;
 
+    // A byte-order mark is how some editors start a file, not part of line 1.
+    let src = src.strip_prefix('\u{feff}').unwrap_or(src);
     for (n, raw) in src.lines().enumerate() {
         let line = raw.trim_end_matches(['\r', ' ']);
         if line.trim().is_empty() {
+            continue;
+        }
+        // The tokenizer works on bytes, so a character beyond ASCII would go in as the
+        // keyword tokens its UTF-8 bytes happen to be: a smart quote as COS, END and LINE.
+        if let Some(character) = line.chars().find(|c| !c.is_ascii()) {
+            errors.push(BasicError::NotInCharacterSet {
+                line: n + 1,
+                character,
+            });
             continue;
         }
         let digits = line.len() - line.trim_start().len();
@@ -460,6 +482,7 @@ impl core::error::Error for TooBig {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::string::ToString;
     use alloc::vec;
 
     fn tk() -> Tokens {
@@ -547,6 +570,34 @@ mod tests {
             tokenize_body("FOREST=1", &tk()),
             vec![0x81, b'E', b'S', b'T', 0xD5, b'1']
         );
+    }
+
+    /// A file saved with a byte-order mark tokenises, and a character the machine does not
+    /// have is refused rather than stored as keyword tokens.
+    ///
+    /// The tokenizer works on bytes. A leading U+FEFF was not trimmed, so line 1 had "no
+    /// line number"; and a smart quote never opened a string, so its three UTF-8 bytes went
+    /// in as COS, END and LINE, while `café` stored C3 A9, which BASIC lists as ERR and NAME.
+    #[test]
+    fn a_bom_is_skipped_and_characters_the_machine_lacks_are_refused() {
+        let p = tokenize("\u{feff}10 END\n", &tk()).expect("a BOM-prefixed program tokenises");
+        assert_eq!(p.lines[0].number, 10);
+
+        for (src, ch) in [
+            ("10 PRINT \u{201c}HI\u{201d}\n", '\u{201c}'),
+            ("10 PRINT \"caf\u{e9}\"\n", '\u{e9}'),
+        ] {
+            let errs = tokenize(src, &tk()).expect_err("refused");
+            assert_eq!(
+                errs,
+                vec![BasicError::NotInCharacterSet {
+                    line: 1,
+                    character: ch
+                }]
+            );
+            let said = errs[0].to_string();
+            assert!(said.starts_with("line 1:") && said.contains(ch), "{said}");
+        }
     }
 
     #[test]

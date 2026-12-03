@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
@@ -94,6 +95,12 @@ class EditorState {
      * to start, not work to keep.
      */
     var unsaved by mutableStateOf(false)
+
+    /**
+     * Where a source with no `ORG` of its own goes, in hex as typed. Empty for the assembler's
+     * default, which the field shows greyed. The desktop has had this field all along.
+     */
+    var origin by mutableStateOf("")
 
     /** Which of the panel's tabs is showing. */
     var pane by mutableStateOf(Pane.REGISTERS)
@@ -417,7 +424,8 @@ fun EditorSheet(
 
     fun build(inject: Boolean, run: Boolean) {
         val editor = view ?: return
-        val out = Build.of(machine.assemble(editor.source(), ORIGIN, inject, run))
+        val origin = state.origin.toIntOrNull(16) ?: ORIGIN
+        val out = Build.of(machine.assemble(editor.source(), origin, inject, run))
         state.report = out
         asked++
         // Worded in Rust, as every editor words it.
@@ -461,6 +469,19 @@ fun EditorSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    OutlinedTextField(
+                        value = state.origin,
+                        // Four hex digits at most, the way every address here is written.
+                        onValueChange = { typed ->
+                            state.origin = typed.uppercase()
+                                .filter { it in '0'..'9' || it in 'A'..'F' }
+                                .take(4)
+                        },
+                        label = { Text("Origin") },
+                        placeholder = { Text("%04X".format(ORIGIN)) },
+                        singleLine = true,
+                        modifier = Modifier.width(104.dp),
+                    )
                     // Nothing to assemble in an empty buffer.
                     val ready = !state.blank
                     Button(enabled = ready, onClick = { build(inject = false, run = false) }) {
@@ -796,8 +817,8 @@ data class Build(
     }
 }
 
-/** Where a source with no `ORG` of its own is assembled. */
-private const val ORIGIN = 0x7D00
+/** Where a source with no `ORG` of its own is assembled, from the assembler. */
+private val ORIGIN: Int get() = Machine.editorStart.origin
 
 /** What the template is called until it is saved under a name of its own. */
 private const val DEFAULT_NAME = "src/program.asm"
@@ -805,13 +826,8 @@ private const val DEFAULT_NAME = "src/program.asm"
 /** What an assembly source can be called, here and in the source strip. */
 private val SOURCE_EXTENSIONS = setOf("asm", "z80", "s", "mac")
 
-private val TEMPLATE = """
-	ORG	7D00h
-
-START:	RET
-
-	END	START
-""".trimIndent()
+/** What a new buffer holds: the agent's template, from Rust, as the desktop's would be. */
+private val TEMPLATE: String get() = Machine.editorStart.template
 
 /** The assembly already in the app's storage, so a file can be opened without a picker. */
 private fun sourcesIn(root: File): List<String> =

@@ -366,6 +366,12 @@ enum {
      * Static: it describes the build.
      */
     TRS80_TEXT_MEDIA = 13,
+    /**
+     * Where the editor starts, as JSON: `origin`, where a source with no ORG of its own is
+     * assembled, and `template`, the source a new buffer holds. The assembler's and the agent's
+     * own. Static: it describes the build.
+     */
+    TRS80_TEXT_EDITOR = 14,
 };
 
 /** A readout, as text. Caller frees. `addr` and `count` are only used by DISASM. */

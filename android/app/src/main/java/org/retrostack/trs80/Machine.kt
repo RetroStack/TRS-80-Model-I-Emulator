@@ -38,6 +38,18 @@ data class Status(
 data class Look(val green: Boolean = false, val scanlines: Boolean = false)
 
 /**
+ * Where the editor starts: [origin], where a source with no `ORG` of its own is assembled, and
+ * [template], what a new buffer holds. From Rust, so neither app keeps a copy of either.
+ */
+data class EditorStart(val origin: Int, val template: String) {
+    companion object {
+        fun of(json: String): EditorStart = org.json.JSONObject(json).let {
+            EditorStart(it.getInt("origin"), it.getString("template"))
+        }
+    }
+}
+
+/**
  * What a file is, and what its button says: from the host's own classifier, through
  * [Native.Text.MEDIA]. The app kept extension lists of its own, which drifted from the host's:
  * a `.z80` was "not a tape, disk or program", and a `.bas` offered "Load and start".
@@ -669,6 +681,11 @@ class Machine private constructor(
          */
         fun fittings(): JSONObject =
             JSONObject(Native.nativeText(0L, Native.Text.FITTINGS, 0, 0) ?: "{}")
+
+        /** Where the editor starts, from the assembler and the agent: read once. */
+        val editorStart: EditorStart by lazy {
+            EditorStart.of(Native.nativeText(0L, Native.Text.EDITOR, 0, 0) ?: "{}")
+        }
 
         /** The host's media table, read once: it describes the build. */
         val media: Map<String, MediaKind> by lazy {

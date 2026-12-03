@@ -105,6 +105,9 @@ enum Native {
 
         /// What each kind of file is and what its button says, by extension. Static.
         case media = 13
+
+        /// Where the editor starts: the default origin and the template. Static.
+        case editor = 14
     }
 
     /// What `trs80_chat_do` does, matching the `CHAT_` constants in `rust/src/ffi.rs`.

@@ -63,6 +63,9 @@ final class EditorModel {
     /// Whether it has changed since it was opened or saved. Not at first: the template is a place
     /// to start, not work to keep.
     var unsaved = false
+    /// Where a source with no `ORG` of its own goes, in hex as typed. Empty for the assembler's
+    /// default, which the field shows greyed. The desktop has had this field all along.
+    var origin = ""
     /// Which of the panel's tabs is showing.
     var pane = Pane.registers
     /// Whether the panel is open, rather than folded down to its tabs.
@@ -332,6 +335,17 @@ struct EditorView: View {
         VStack(alignment: .leading, spacing: 8) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack {
+                    TextField(hex4(Self.origin), text: $model.origin)
+                        .font(.readout)
+                        .textFieldStyle(.roundedBorder)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.characters)
+                        .frame(width: 64)
+                        .accessibilityLabel("Origin")
+                        .onChange(of: model.origin) { _, typed in
+                            let kept = hexOnly(typed)
+                            if kept != typed { model.origin = kept }
+                        }
                     // Nothing to assemble in an empty buffer.
                     Group {
                         Button("Compile") { assemble(inject: false, run: false) }
@@ -758,7 +772,10 @@ struct EditorView: View {
 
     private func assemble(inject: Bool, run: Bool) {
         let out = Build.of(
-            machine.assemble(model.text, origin: Self.origin, inject: inject, run: run)
+            machine.assemble(
+                model.text, origin: Int(model.origin, radix: 16) ?? Self.origin,
+                inject: inject, run: run
+            )
         )
         model.build = out
         asked += 1
@@ -786,19 +803,14 @@ struct EditorView: View {
         path.split(separator: "/").last.map(String.init) ?? path
     }
 
-    /// Where a source with no `ORG` of its own is assembled.
-    private static let origin = 0x7D00
+    /// Where a source with no `ORG` of its own is assembled, from the assembler.
+    private static var origin: Int { Machine.editorStart.origin }
 
     /// What the template is called until it is saved under a name of its own.
     static let defaultName = "src/program.asm"
 
-    static let template = """
-    \tORG\t7D00h
-
-    START:\tRET
-
-    \tEND\tSTART
-    """
+    /// What a new buffer holds: the agent's template, from Rust, as the desktop's would be.
+    static var template: String { Machine.editorStart.template }
 }
 
 /// What one assembly came back as.

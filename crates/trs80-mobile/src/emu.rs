@@ -428,6 +428,17 @@ impl Emu {
         serde_json::Value::Object(table).to_string()
     }
 
+    /// Where the editor starts: `origin`, where a source with no `ORG` of its own is
+    /// assembled, and `template`, the source a new buffer holds. The assembler's and the
+    /// agent's own, so the apps stop keeping copies of them. Static: it describes the build.
+    pub fn editor_json() -> String {
+        serde_json::json!({
+            "origin": trs80_asm::Options::default().origin,
+            "template": trs80_agent::asm::TEMPLATE,
+        })
+        .to_string()
+    }
+
     /// The drawn keyboard's layout, for the app to lay out and label.
     ///
     /// From [`crate::keys`], so both platforms draw the same keyboard and neither can
@@ -2037,6 +2048,19 @@ mod tests {
     /// Each app kept its own extension lists. They had drifted: a `.z80`, which the host loads
     /// as assembly, showed "not a tape, disk or program", and a `.bas` offered "Load and start"
     /// though BASIC only loads.
+    /// The phones' editors start where the assembler does: its default origin and the agent's
+    /// template, from here. Both apps hard-coded 0x7D00 and a copy of the template, and neither
+    /// could say where a source with no ORG would go.
+    #[test]
+    fn the_editor_starts_where_the_assembler_does() {
+        let v: serde_json::Value = serde_json::from_str(&Emu::editor_json()).unwrap();
+        assert_eq!(
+            v["origin"].as_u64(),
+            Some(u64::from(trs80_asm::Options::default().origin))
+        );
+        assert_eq!(v["template"].as_str(), Some(trs80_agent::asm::TEMPLATE));
+    }
+
     #[test]
     fn the_media_table_says_what_the_host_says() {
         let table: serde_json::Value =

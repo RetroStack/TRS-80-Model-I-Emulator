@@ -465,6 +465,9 @@ object Native {
 
         /** What each kind of file is and what its button says, by extension. Static. */
         const val MEDIA = 13
+
+        /** Where the editor starts: the default origin and the template. Static. */
+        const val EDITOR = 14
     }
 
     /** What [nativeChatDo] does, matching the `CHAT_` constants in `jni_bridge.rs`. */

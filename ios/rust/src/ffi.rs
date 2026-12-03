@@ -793,6 +793,7 @@ pub extern "C" fn trs80_text(
             TEXT_CHAT_PROVIDERS => return hand_over(Emu::chat_providers_json()),
             TEXT_FITTINGS => return hand_over(Emu::fittings_json()),
             TEXT_MEDIA => return hand_over(Emu::media_json()),
+            TEXT_EDITOR => return hand_over(Emu::editor_json()),
             _ => {
                 let emu = emu!(handle, std::ptr::null_mut());
                 match what {
@@ -841,6 +842,9 @@ pub const TEXT_FITTINGS: c_int = 12;
 /// What each kind of file is and what its button says, by extension, from the host's own
 /// classifier. Static: it describes the build.
 pub const TEXT_MEDIA: c_int = 13;
+/// Where the editor starts: the assembler's default origin and the template. Static: it
+/// describes the build.
+pub const TEXT_EDITOR: c_int = 14;
 
 // ---- the debugger ---------------------------------------------------------------------
 

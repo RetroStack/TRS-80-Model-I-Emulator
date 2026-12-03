@@ -30,6 +30,22 @@ struct Look: Equatable {
 /// with 80000000 typed into an address field, and the app crashed while drawing the sheet.
 func bridgeAddress(_ value: Int) -> Int32 { Int32(value & 0xFFFF) }
 
+/// Where the editor starts: `origin`, where a source with no `ORG` of its own is assembled, and
+/// `template`, what a new buffer holds. From Rust, so neither app keeps a copy of either.
+struct EditorStart: Equatable {
+    let origin: Int
+    let template: String
+
+    static func of(_ json: String) -> EditorStart {
+        let parsed = try? JSONSerialization.jsonObject(with: Data(json.utf8))
+        let o = parsed as? [String: Any] ?? [:]
+        return EditorStart(
+            origin: o["origin"] as? Int ?? 0,
+            template: o["template"] as? String ?? ""
+        )
+    }
+}
+
 /// What a file is, and what its button says: from the host's own classifier, through
 /// `Native.Text.media`. The app kept extension lists of its own, which drifted from the host's: a
 /// `.z80` was "not a tape, disk or program", and a `.bas` offered "Load and start".
@@ -685,6 +701,11 @@ final class Machine {
         let parsed = try? JSONSerialization.jsonObject(with: Data(text.utf8))
         return parsed as? [String: Any] ?? [:]
     }
+
+    /// Where the editor starts, from the assembler and the agent: read once.
+    static let editorStart = EditorStart.of(
+        Native.takingString(trs80_text(nil, Native.Text.editor.rawValue, 0, 0)) ?? "{}"
+    )
 
     /// The host's media table, read once: it describes the build.
     static let media: [String: MediaKind] = MediaKind.table(

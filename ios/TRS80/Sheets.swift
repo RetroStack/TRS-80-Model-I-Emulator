@@ -534,6 +534,11 @@ struct DebuggerSheet: View {
                         .font(.readout)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.characters)
+                        // Four hex digits at most, as the editor's memory pane keeps them.
+                        .onChange(of: from) { _, typed in
+                            let kept = hexOnly(typed)
+                            if kept != typed { from = kept }
+                        }
                     Text(machine.disassemble(from: disassemblyAt, lines: 16)).font(.dump)
                 }
 
@@ -542,6 +547,10 @@ struct DebuggerSheet: View {
                         .font(.readout)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.characters)
+                        .onChange(of: memoryAt) { _, typed in
+                            let kept = hexOnly(typed)
+                            if kept != typed { memoryAt = kept }
+                        }
                     Text(dump(from: memoryAddress)).font(.dump)
                 }
             }

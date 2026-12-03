@@ -24,6 +24,12 @@ struct Look: Equatable {
     var scanlines = false
 }
 
+/// An address as the bridge takes it. The machine's address space is sixteen bits and the bridge
+/// reads the low sixteen of what it is given, so masking first changes nothing it does; what it
+/// changes is that no caller can hand `Int32(_:)` a value it traps on. The Debugger sheet did,
+/// with 80000000 typed into an address field, and the app crashed while drawing the sheet.
+func bridgeAddress(_ value: Int) -> Int32 { Int32(value & 0xFFFF) }
+
 /// What a file is, and what its button says: from the host's own classifier, through
 /// `Native.Text.media`. The app kept extension lists of its own, which drifted from the host's: a
 /// `.z80` was "not a tape, disk or program", and a `.bas` offered "Load and start".
@@ -584,7 +590,7 @@ final class Machine {
         return object["entry"] as? Int
     }
 
-    func start(at address: Int) { call { trs80_start_at($0, Int32(address)) } }
+    func start(at address: Int) { call { trs80_start_at($0, bridgeAddress(address)) } }
 
     /// Write the screen out as a PNG and return where it landed.
     @discardableResult
@@ -809,8 +815,8 @@ final class Machine {
             trs80_text(
                 UnsafeMutableRawPointer(h),
                 Native.Text.disassembly.rawValue,
-                Int32(address),
-                Int32(lines)
+                bridgeAddress(address),
+                Int32(clamping: lines)
             )
         ) ?? ""
     }
@@ -819,7 +825,7 @@ final class Machine {
         guard let h = handle else { return [] }
         var out = [UInt8](repeating: 0, count: length)
         let got = out.withUnsafeMutableBufferPointer {
-            trs80_peek(UnsafeMutableRawPointer(h), Int32(address), $0.baseAddress, length)
+            trs80_peek(UnsafeMutableRawPointer(h), bridgeAddress(address), $0.baseAddress, length)
         }
         return Array(out.prefix(got))
     }
@@ -827,7 +833,7 @@ final class Machine {
     func poke(_ address: Int, _ bytes: [UInt8]) {
         call { h in
             bytes.withUnsafeBufferPointer {
-                trs80_poke(h, Int32(address), $0.baseAddress, bytes.count)
+                trs80_poke(h, bridgeAddress(address), $0.baseAddress, bytes.count)
             }
         }
     }
@@ -849,7 +855,7 @@ final class Machine {
 
     /// Watch a range for writes or reads, or stop watching it.
     func watch(_ lo: Int, _ hi: Int, write: Bool, on: Bool) {
-        call { trs80_watch($0, Int32(lo), Int32(hi), write, on) }
+        call { trs80_watch($0, bridgeAddress(lo), bridgeAddress(hi), write, on) }
     }
 
     /// What the editor draws while debugging.
@@ -867,7 +873,8 @@ final class Machine {
         guard let h = handle else { return MemoryPage() }
         let json = Native.takingString(
             trs80_memory(
-                UnsafeMutableRawPointer(h), Int32(at), Int32(rows), Int32(width), Int32(cursor)
+                UnsafeMutableRawPointer(h), bridgeAddress(at), Int32(clamping: rows),
+                Int32(clamping: width), bridgeAddress(cursor)
             )
         )
         return MemoryPage.of(json ?? "{}")
@@ -883,7 +890,7 @@ final class Machine {
     /// box has to be able to tell them apart.
     func find(_ needle: String, from: Int) -> Result<Int?, Unreadable> {
         guard let h = handle else { return .success(nil) }
-        let at = needle.withCString { trs80_find(UnsafeMutableRawPointer(h), $0, Int32(from)) }
+        let at = needle.withCString { trs80_find(UnsafeMutableRawPointer(h), $0, bridgeAddress(from)) }
         if at == -2 {
             return .failure(Unreadable(why: Native.lastError ?? "that cannot be looked for"))
         }

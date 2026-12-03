@@ -53,7 +53,7 @@ final class MemoryState {
 func hex4(_ v: Int) -> String { String(format: "%04X", v & 0xFFFF) }
 
 /// What an address field keeps of what was typed: up to four hex digits, in capitals.
-private func hexOnly(_ typed: String) -> String {
+func hexOnly(_ typed: String) -> String {
     String(typed.uppercased().filter { $0.isHexDigit }.prefix(4))
 }
 

@@ -1910,6 +1910,44 @@ mod tests {
         harness.state().session.shutdown();
     }
 
+    /// Opening another document drops the undo of the model's edits, which were to the last one.
+    ///
+    /// Undo AI edit kept the source from before the edits, and put it back into whatever was in
+    /// the editor by then: A's old text into B, which the next Save wrote over B.
+    #[test]
+    fn opening_another_document_drops_the_undo() {
+        let dir = Scratch::new("undo-other");
+        let other = dir.0.join("other.asm");
+        std::fs::write(&other, "\tNOP\n").unwrap();
+        let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
+        let saved = ready(&keys);
+        let replace = r#"{"op":"replace","old":"LD\tA,5","new":"LD\tA,6"}"#;
+        net.answer(MESSAGES, 200, &tool_use("trs80_editor", replace));
+        net.answer(MESSAGES, 200, &says("Done."));
+        let mut app = app(&keys, &net, saved);
+        app.editor.text = "\tLD\tA,5\n\tRET\n".into();
+        let mut harness = harness(app);
+        harness.run();
+        type_prompt(&mut harness, "make it six");
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+        let can_undo = |app: &App| app.chat.chat.as_ref().is_some_and(Chat::can_undo);
+        assert!(can_undo(harness.state()), "the model edited the source");
+
+        // Saved first, so the open goes ahead without asking.
+        harness.state_mut().editor.dirty = false;
+        harness.state_mut().editor.path = Some(dir.0.join("first.asm"));
+        harness.state_mut().editor_preload(&other).unwrap();
+        harness.run();
+        assert_eq!(harness.state().editor.text, "\tNOP\n");
+        assert!(
+            !can_undo(harness.state()),
+            "the undo would write the last file's text here"
+        );
+        assert!(harness.query_by_label("Undo AI edit").is_none());
+        harness.state().session.shutdown();
+    }
+
     /// Clear asks first, and says the undo goes with the conversation. One click emptied the
     /// transcript and dropped the only way back to the source as it was before the model's edits.
     #[test]

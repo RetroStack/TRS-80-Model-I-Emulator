@@ -665,10 +665,10 @@ impl App {
         }
         match waiting {
             Unsaved::Open(path) => self.editor_read(path),
-            Unsaved::New => self.editor.set_text(String::new(), None),
+            Unsaved::New => self.editor_replace(String::new(), None),
             Unsaved::Quit => {
                 // Emptied, so the close it asks for passes the check that stopped the first.
-                self.editor.set_text(String::new(), None);
+                self.editor_replace(String::new(), None);
                 self.editor.close_window = true;
             }
         }
@@ -699,7 +699,7 @@ impl App {
         if !self.editor.untouched() {
             return;
         }
-        self.editor.set_text(text, None);
+        self.editor_replace(text, None);
         self.editor.dirty = true;
         let _ = std::fs::remove_file(&path);
         self.say(
@@ -772,7 +772,7 @@ impl App {
             return Err(why);
         }
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        self.editor.set_text(text, Some(path.to_path_buf()));
+        self.editor_replace(text, Some(path.to_path_buf()));
         Ok(())
     }
 
@@ -877,13 +877,21 @@ impl App {
         self.editor_open_path(path);
     }
 
+    /// Put another document in the editor. The model's edits were to the one before, so the
+    /// chat's undo goes too: kept, Undo AI edit put the last document's old text into this one,
+    /// and the next Save wrote it over this file.
+    fn editor_replace(&mut self, text: String, path: Option<PathBuf>) {
+        self.editor.set_text(text, path);
+        self.chat.edited();
+    }
+
     /// Start an empty, untitled buffer, asking first if that would lose unsaved changes.
     ///
     /// Once a file was open the buffer stayed tied to it: a new program written over the old
     /// text went over that file at the next Save.
     pub(crate) fn editor_new(&mut self) {
         if self.editor.untouched() {
-            self.editor.set_text(String::new(), None);
+            self.editor_replace(String::new(), None);
         } else {
             self.editor.unsaved = Some(Unsaved::New);
         }
@@ -906,7 +914,7 @@ impl App {
         match std::fs::read_to_string(&path) {
             Ok(text) => {
                 let said = format!("opened {}", file_name(&path));
-                self.editor.set_text(text, Some(path));
+                self.editor_replace(text, Some(path));
                 self.editor_tell(Said {
                     text: said,
                     failed: false,

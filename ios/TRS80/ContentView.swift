@@ -66,10 +66,7 @@ struct ContentView: View {
         var id: String { rawValue }
     }
 
-    private var disksDirty: Bool {
-        let drives = (details["disk"] as? [String: Any])?["drives"] as? [[String: Any]] ?? []
-        return drives.contains { $0["dirty"] as? Bool == true }
-    }
+    private var disksDirty: Bool { Lamp.disksDirty(machine.lamps) }
 
     var body: some View {
         ZStack {
@@ -108,6 +105,16 @@ struct ContentView: View {
             while !Task.isCancelled {
                 if machine.poll() { generation &+= 1 }
                 try? await Task.sleep(for: .milliseconds(16))
+            }
+        }
+        // An open sheet's panel details, read again a few times a second, paused or not: the
+        // sheets refresh after their own actions, but not after a write the machine makes, a
+        // Write from the toolbar or the lifecycle's flush.
+        .task(id: sheet) {
+            guard sheet != nil else { return }
+            while !Task.isCancelled {
+                details = machine.details()
+                try? await Task.sleep(for: .milliseconds(250))
             }
         }
         .onChange(of: phase) { _, next in background(next) }

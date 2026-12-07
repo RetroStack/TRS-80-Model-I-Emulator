@@ -1815,9 +1815,13 @@ impl Emu {
     /// An edit makes the map stale — its line numbers may no longer describe the buffer — and a
     /// different document makes the marks meaningless, because line 40 of this file is not line 40
     /// of the last one. Only the app sees either happen, so it says so.
+    ///
+    /// A different document also ends the chat's undo: the model's edits were to the last one, and
+    /// Undo AI edit put its old text into this one, for the next Save to write over this file.
     pub fn edited(&mut self, new_document: bool) {
         if new_document {
             self.breaks.forget();
+            self.chat_edited();
         } else {
             self.breaks.edited();
         }
@@ -3410,6 +3414,28 @@ mod tests {
         let job = next_job(&mut e);
         e.chat_done(job["ticket"].as_u64().unwrap(), Ok((200, says("Done."))));
         assert_eq!(e.chat_undo().as_deref(), Some("\tLD\tA,5\n"));
+        e.shutdown();
+    }
+
+    /// Opening another document drops the undo of the model's edits, which were to the last one.
+    ///
+    /// Both apps said a different document was open, and the chat was not told: Undo AI edit put
+    /// the last document's old text into this one, and the next Save wrote it over this file.
+    #[test]
+    fn opening_another_document_drops_the_undo_of_the_models_edits() {
+        let mut e = emu("chat-other-document");
+        let input = serde_json::json!({ "op": "replace", "old": "A,5", "new": "A,6" });
+        asked(&mut e, "make it six", calls("trs80_editor", input));
+        let job = next_job(&mut e);
+        e.chat_editor(job["ticket"].as_u64().unwrap(), "\tLD\tA,5\n");
+        let job = next_job(&mut e);
+        e.chat_done(job["ticket"].as_u64().unwrap(), Ok((200, says("Done."))));
+
+        e.edited(false);
+        let state: serde_json::Value = serde_json::from_str(&e.chat_state()).unwrap();
+        assert_eq!(state["undo"], true, "an edit to the same document keeps it");
+        e.edited(true);
+        assert_eq!(e.chat_undo(), None);
         e.shutdown();
     }
 

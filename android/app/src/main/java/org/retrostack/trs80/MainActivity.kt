@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.retrostack.trs80.ui.BarRule
@@ -235,6 +236,9 @@ class MainActivity : ComponentActivity() {
  */
 private const val BARS = 92f
 
+/** How often an open sheet's panel details are read again, in milliseconds. */
+private const val DETAILS_MS = 250L
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Emulator(
@@ -312,20 +316,23 @@ private fun Emulator(
         pump(machine) { moved -> if (moved) generation++ }
     }
 
-    // Kept fresh only while a sheet that reads it is open. It is a JSON round trip, and
-    // doing it every frame would be a needless allocation sixty times a second.
-    LaunchedEffect(sheet, status.cycles / 1_000_000) {
-        if (sheet != null) details = machine.details()
+    // Kept fresh while a sheet that reads it is open, paused or not, a few times a second. It
+    // is a JSON round trip, and doing it every frame would be a needless allocation sixty
+    // times a second. Keyed on the cycle counter, as it was, a paused machine never refreshed
+    // it: an Eject left the disk listed.
+    LaunchedEffect(sheet) {
+        if (sheet == null) return@LaunchedEffect
+        while (true) {
+            details = machine.details()
+            delay(DETAILS_MS)
+        }
     }
 
     DisposableEffect(Unit) {
         onDispose { machine.clearMessage() }
     }
 
-    val disksDirty = remember(details) {
-        val drives = details.optJSONObject("disk")?.optJSONArray("drives")
-        (0 until (drives?.length() ?: 0)).any { drives!!.getJSONObject(it).optBoolean("dirty") }
-    }
+    val disksDirty = Lamp.disksDirty(lamps)
 
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
         val column = maxHeight.value

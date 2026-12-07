@@ -547,6 +547,18 @@ struct LampTests {
         #expect(!row[Lamp.sound.rawValue].flashing)
     }
 
+    /// Write is lit by the floppy lamp, which is read every frame, and by nothing else.
+    @Test("The disks are dirty when the floppy lamp says so")
+    func disksDirty() {
+        func row(_ floppy: Lamp.Level) -> [Lamp.State] {
+            Lamp.unpack([UInt8(floppy.rawValue), 1, 0, 0, 1, 0, 1])
+        }
+        #expect(Lamp.disksDirty(row(.attention)))
+        #expect(!Lamp.disksDirty(row(.live)))
+        #expect(!Lamp.disksDirty(row(.idle)))
+        #expect(!Lamp.disksDirty(Lamp.unpack([])))
+    }
+
     /// A short or empty reply still produces a full row.
     ///
     /// The emulator answers with nothing once it has been freed, and the status bar is laid

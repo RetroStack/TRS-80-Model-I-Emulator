@@ -46,6 +46,15 @@ enum class Lamp(val label: String) {
          * sides, because swapping the halves would give every lamp a plausible-looking
          * wrong state rather than an obvious failure.
          */
+        /**
+         * Whether a disk has been written and not saved, which is what the Write button is
+         * for: the floppy lamp says so, and it is read on every frame. The panel details it
+         * came from were read only while a sheet was open, so a DOS write left Write grey and a
+         * Write left it lit.
+         */
+        fun disksDirty(row: List<State>): Boolean =
+            row.getOrNull(FLOPPY.ordinal)?.level == Level.ATTENTION
+
         fun unpack(packed: ByteArray?): List<State> {
             val idle = State(Level.IDLE, false)
             if (packed == null || packed.size < entries.size) {

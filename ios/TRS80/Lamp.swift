@@ -67,6 +67,13 @@ enum Lamp: Int, CaseIterable, Identifiable {
         var flashing: Bool
     }
 
+    /// Whether a disk has been written and not saved, which is what the Write button is for:
+    /// the floppy lamp says so, and it is read on every frame. The panel details it came from
+    /// were read only after some actions, so a DOS write left Write grey and a Write left it lit.
+    static func disksDirty(_ row: [State]) -> Bool {
+        row.indices.contains(Lamp.floppy.rawValue) && row[Lamp.floppy.rawValue].level == .attention
+    }
+
     /// Unpack the bytes the emulator hands back.
     ///
     /// Level in the low two bits, flashing in bit 2 — pinned on both sides, because

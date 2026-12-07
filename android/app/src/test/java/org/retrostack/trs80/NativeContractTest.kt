@@ -389,6 +389,18 @@ class LampTest {
         assertEquals(Lamp.Level.LIVE, row[Lamp.SOUND.ordinal].level)
     }
 
+    /** Write is lit by the floppy lamp, which is read every frame, and by nothing else. */
+    @Test
+    fun `the disks are dirty when the floppy lamp says so`() {
+        fun row(floppy: Lamp.Level) = Lamp.unpack(
+            byteArrayOf(floppy.ordinal.toByte(), 1, 0, 0, 1, 0, 1),
+        )
+        assertTrue(Lamp.disksDirty(row(Lamp.Level.ATTENTION)))
+        assertEquals(false, Lamp.disksDirty(row(Lamp.Level.LIVE)))
+        assertEquals(false, Lamp.disksDirty(row(Lamp.Level.IDLE)))
+        assertEquals(false, Lamp.disksDirty(Lamp.unpack(null)))
+    }
+
     /**
      * A short or absent reply gives a full row rather than an exception.
      *

@@ -289,7 +289,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeKey(
         throw(&mut env, &format!("no input source {source}"), ());
         return;
     };
-    if let Err(e) = emu.key(code as u8, down == JNI_TRUE, source) {
+    if let Err(e) = abi::key_code(code).and_then(|code| emu.key(code, down == JNI_TRUE, source)) {
         throw(&mut env, &e, ());
     }
 }
@@ -924,14 +924,16 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatKeep(
 /// app has a button for each.
 #[no_mangle]
 pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatDo(
-    _env: JNIEnv,
+    mut env: JNIEnv,
     _class: JClass,
     handle: jlong,
     what: jint,
 ) {
     let emu = emu!(handle);
-    // An action this build does not know is ignored, as it always was here.
-    let _ = emu.chat_do(what);
+    // Refused out loud, as on iOS and as every other call here does: it was ignored here alone.
+    if let Err(e) = emu.chat_do(what) {
+        throw(&mut env, &e, ());
+    }
 }
 
 /// Check the key typed for `provider` before it is kept, or with `list`, list its models.

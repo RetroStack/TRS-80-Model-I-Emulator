@@ -344,7 +344,7 @@ pub extern "C" fn trs80_key(handle: *mut c_void, code: c_int, down: bool, source
             remember(format!("no input source {source}"));
             return;
         };
-        if let Err(e) = emu.key(code.clamp(0, 255) as u8, down, source) {
+        if let Err(e) = abi::key_code(code).and_then(|code| emu.key(code, down, source)) {
             remember(e);
         }
     })

@@ -101,6 +101,12 @@ pub fn static_readout(what: i32) -> Option<String> {
     })
 }
 
+/// A key's matrix position as an app passes one, which the machine takes as a byte. One past
+/// the matrix is refused: Android cut it down, so 256 pressed `@`, and iOS clamped it to 255.
+pub fn key_code(code: i32) -> Result<u8, String> {
+    u8::try_from(code).map_err(|_| format!("no key at matrix position {code}"))
+}
+
 /// How a request that got no answer is said: as no answer coming, with the words it came with,
 /// or as a key that could not be had. `missed` is one of the `CHAT_` reasons above; a number this
 /// build does not know is no answer.
@@ -282,6 +288,15 @@ mod tests {
         }
         assert!(e.chat_do(99).unwrap_err().contains("99"));
         e.shutdown();
+    }
+
+    /// A key code past the matrix is refused, on both phones alike: Android cut 256 down to 0,
+    /// which pressed `@`, and iOS clamped it to 255.
+    #[test]
+    fn a_key_code_past_the_matrix_is_refused() {
+        assert_eq!(key_code(55), Ok(55));
+        assert!(key_code(256).unwrap_err().contains("256"));
+        assert!(key_code(-1).is_err());
     }
 
     /// The reasons a request got no answer, each said its own way.

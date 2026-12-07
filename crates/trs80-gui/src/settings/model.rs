@@ -450,44 +450,41 @@ impl Model {
             fitted(a.config.has_ei()),
             fitted(b.config.has_ei()),
         );
-        let (ea, eb) = (
-            a.config.ei.unwrap_or_default(),
-            b.config.ei.unwrap_or_default(),
+        // A machine with no interface has none of its cards, so fitting the interface with a
+        // controller lists the controller and its drive too, and marks their rows.
+        let (ea, eb) = (cards(&a.config), cards(&b.config));
+        note(
+            Field::Rtc,
+            "Real-time clock",
+            fitted(ea.rtc),
+            fitted(eb.rtc),
         );
-        if a.config.has_ei() && b.config.has_ei() {
+        note(
+            Field::Rs232,
+            "RS-232 card",
+            fitted(ea.rs232),
+            fitted(eb.rs232),
+        );
+        note(
+            Field::Controller,
+            "Floppy controller",
+            fitted(ea.disk.fitted),
+            fitted(eb.disk.fitted),
+        );
+        note(
+            Field::Doubler,
+            "Doubler",
+            ea.disk.doubler.describe().into(),
+            eb.disk.doubler.describe().into(),
+        );
+        for (n, name) in DRIVES.into_iter().enumerate() {
+            let (da, db) = (ea.disk.drives[n], eb.disk.drives[n]);
             note(
-                Field::Rtc,
-                "Real-time clock",
-                fitted(ea.rtc),
-                fitted(eb.rtc),
+                Field::Drive(n),
+                name,
+                drive(da.present, da.tracks),
+                drive(db.present, db.tracks),
             );
-            note(
-                Field::Rs232,
-                "RS-232 card",
-                fitted(ea.rs232),
-                fitted(eb.rs232),
-            );
-            note(
-                Field::Controller,
-                "Floppy controller",
-                fitted(ea.disk.fitted),
-                fitted(eb.disk.fitted),
-            );
-            note(
-                Field::Doubler,
-                "Doubler",
-                ea.disk.doubler.describe().into(),
-                eb.disk.doubler.describe().into(),
-            );
-            for n in 0..4 {
-                let (da, db) = (ea.disk.drives[n], eb.disk.drives[n]);
-                note(
-                    Field::Drive(n),
-                    "Drive",
-                    drive(da.present, da.tracks),
-                    drive(db.present, db.tracks),
-                );
-            }
         }
         note(
             Field::Printer,
@@ -510,8 +507,8 @@ impl Model {
         note(
             Field::AllowWide,
             "Wide mode",
-            fitted(a.config.video.allow_wide),
-            fitted(b.config.video.allow_wide),
+            on(a.config.video.allow_wide),
+            on(b.config.video.allow_wide),
         );
         note(
             Field::GlyphLine,
@@ -521,7 +518,8 @@ impl Model {
         );
         note(
             Field::Chargen,
-            "Character generator jumper",
+            // As its row is labelled.
+            "Jumper JP4/JP5",
             a.config.video.chargen.name().into(),
             b.config.video.chargen.name().into(),
         );
@@ -606,6 +604,28 @@ fn printer_of(cfg: &MachineConfig) -> Printer {
 
 fn fitted(on: bool) -> String {
     String::from(if on { "fitted" } else { "absent" })
+}
+
+/// A setting, as against a card: on or off.
+fn on(on: bool) -> String {
+    String::from(if on { "on" } else { "off" })
+}
+
+/// Each drive's name in the change list, by number.
+const DRIVES: [&str; 4] = ["Drive 0", "Drive 1", "Drive 2", "Drive 3"];
+
+/// The interface's cards as the change list compares them: a machine with no interface has
+/// none of them.
+fn cards(config: &MachineConfig) -> EiConfig {
+    match config.ei {
+        Some(ei) if config.has_ei() => ei,
+        _ => EiConfig {
+            rtc: false,
+            disk: DiskConfig::NONE,
+            printer_port: false,
+            rs232: false,
+        },
+    }
 }
 
 fn drive(present: bool, tracks: u8) -> String {
@@ -864,6 +884,48 @@ mod tests {
         assert_eq!(ram.to, "48K");
         // The coerced interface is a change too — Apply will do it, so it is listed.
         assert!(m.differs(Field::Ei));
+    }
+
+    /// Fitting the interface with a controller lists the controller and its drive, by number.
+    ///
+    /// The cards were compared only when both machines had an interface, so fitting one with a
+    /// controller listed the interface alone and left the ticked rows unmarked; and every drive
+    /// read "Drive", with no number.
+    #[test]
+    fn a_new_interface_lists_its_cards_and_numbers_its_drives() {
+        let mut m = model();
+        assert!(!m.config().has_ei());
+        m.set(Edit::Controller(true));
+        let changes = m.changes();
+        let what: Vec<_> = changes.iter().map(|c| c.what).collect();
+        assert!(what.contains(&"Expansion Interface"), "{what:?}");
+        assert!(what.contains(&"Floppy controller"), "{what:?}");
+        let drive = changes
+            .iter()
+            .find(|c| c.field == Field::Drive(0))
+            .expect("drive 0 is fitted with the controller");
+        assert_eq!((drive.what, drive.from.as_str()), ("Drive 0", "absent"));
+        assert!(m.differs(Field::Controller));
+        assert!(m.differs(Field::Drive(0)));
+        assert!(!m.differs(Field::Drive(1)));
+    }
+
+    /// A setting is on or off; a card is fitted or absent.
+    #[test]
+    fn a_setting_changes_from_off_to_on() {
+        let mut m = model();
+        let was = m.config().video.allow_wide;
+        m.set(Edit::AllowWide(!was));
+        let wide = m
+            .changes()
+            .into_iter()
+            .find(|c| c.field == Field::AllowWide)
+            .expect("wide mode changed");
+        let word = |on: bool| if on { "on" } else { "off" };
+        assert_eq!(
+            (wide.from.as_str(), wide.to.as_str()),
+            (word(was), word(!was))
+        );
     }
 
     /// Revert puts everything back, coercions included.

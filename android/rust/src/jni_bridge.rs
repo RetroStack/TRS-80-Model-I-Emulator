@@ -28,7 +28,7 @@
 //! string returns `null` on failure *and* throws, so a caller that forgets to catch
 //! still gets a null rather than a plausible-looking empty answer.
 
-use crate::emu::Emu;
+use crate::emu::{Emu, KeyTrouble};
 use crate::frame::Look;
 use crate::keys;
 use jni::objects::{JByteArray, JClass, JFloatArray, JIntArray, JObject, JString};
@@ -898,7 +898,8 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatNext<'a>(
 }
 
 /// The answer to request `ticket`: its `status` and `body`, whatever the status; or with `body`
-/// null, `why` no answer came.
+/// null, `why` no answer came, and `status` which kind of none: `CHAT_NO_ANSWER`, or one of the
+/// `CHAT_` reasons the key could not be had, when the request never went.
 #[no_mangle]
 pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatDone(
     mut env: JNIEnv,
@@ -911,14 +912,34 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatDone(
 ) {
     let emu = emu!(handle);
     let answer = match body.is_null() {
-        true => Err(rust_string(&mut env, &why).unwrap_or_else(|| "the request failed".into())),
-        false => env
+        true => {
+            let why = rust_string(&mut env, &why).unwrap_or_else(|| "the request failed".into());
+            match status {
+                CHAT_NO_ANSWER => Ok(Err(why)),
+                CHAT_NO_KEY => Err(KeyTrouble::NotKept),
+                CHAT_TYPED_KEY_GONE => Err(KeyTrouble::TypedGone),
+                CHAT_KEY_UNREADABLE => Err(KeyTrouble::Unreadable(why)),
+                // A number this build does not know: no answer, in the words it came with.
+                _ => Ok(Err(why)),
+            }
+        }
+        false => Ok(env
             .convert_byte_array(&body)
             .map(|body| (status.clamp(0, u16::MAX as jint) as u16, body))
-            .map_err(|e| format!("the answer could not be read: {e}")),
+            .map_err(|e| format!("the answer could not be read: {e}"))),
     };
-    emu.chat_done(ticket as u64, answer);
+    match answer {
+        Ok(answer) => emu.chat_done(ticket as u64, answer),
+        Err(trouble) => emu.chat_unsent(ticket as u64, trouble),
+    }
 }
+
+/// Why a request got no answer, in `nativeChatDone`'s `status` when `body` is null. Must match
+/// `Native.ChatMissed` in Kotlin.
+const CHAT_NO_ANSWER: jint = 0;
+const CHAT_NO_KEY: jint = 1;
+const CHAT_TYPED_KEY_GONE: jint = 2;
+const CHAT_KEY_UNREADABLE: jint = 3;
 
 /// Answer an editor job with the source as it is. The new source, when the call changed it, or
 /// null.

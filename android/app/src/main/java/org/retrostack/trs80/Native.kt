@@ -376,7 +376,8 @@ object Native {
 
     /**
      * The answer to [ticket]: its [status] and [body] whatever the status, an error's included;
-     * or with [body] null, [why] no answer came.
+     * or with [body] null, [why] no answer came, and [status] one of [ChatMissed] saying which
+     * kind of none.
      */
     external fun nativeChatDone(handle: Long, ticket: Long, status: Int, body: ByteArray?, why: String?)
 
@@ -480,6 +481,21 @@ object Native {
         const val CLEAR = 2
         const val SKILLS_CHECK = 3
         const val SKILLS_DOWNLOAD = 4
+    }
+
+    /**
+     * Why a request got no answer, passed as [nativeChatDone]'s status with no body. Must match
+     * the `CHAT_` reasons in `rust/src/jni_bridge.rs`.
+     */
+    object ChatMissed {
+        /** It went, and nothing came back. */
+        const val NO_ANSWER = 0
+        /** It never went: no key is kept for the provider. */
+        const val NO_KEY = 1
+        /** It never went: the key typed in the settings, being checked, has gone. */
+        const val TYPED_KEY_GONE = 2
+        /** It never went: the key store would not give the key up. */
+        const val KEY_UNREADABLE = 3
     }
 
     /** Emulated dots across the screen: 64 characters of 6. */

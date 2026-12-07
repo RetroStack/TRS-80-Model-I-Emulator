@@ -555,10 +555,23 @@ char *trs80_chat_next(trs80_t *handle);
 /**
  * The answer to `ticket`. With `why` NULL, it is `status` and the `len` bytes at `body`, whatever
  * the status: an error's body says what went wrong, and an empty body is still an answer, so
- * `body` may be NULL when `len` is 0. Otherwise `why` no answer came.
+ * `body` may be NULL when `len` is 0. Otherwise `why` no answer came, and `status` is one of the
+ * TRS80_CHAT_ reasons below.
  */
 void trs80_chat_done(trs80_t *handle, uint64_t ticket, int status, const unsigned char *body,
                      size_t len, const char *why);
+
+/** Why a request got no answer, in `trs80_chat_done`'s `status`. Pinned against ffi.rs. */
+enum {
+    /** It went, and nothing came back: `why` says what the system said. */
+    TRS80_CHAT_NO_ANSWER = 0,
+    /** It never went: no key is kept for the provider. */
+    TRS80_CHAT_NO_KEY = 1,
+    /** It never went: the key typed in the settings, being checked, has gone. */
+    TRS80_CHAT_TYPED_KEY_GONE = 2,
+    /** It never went: the keychain would not give the key up, and `why` says what it said. */
+    TRS80_CHAT_KEY_UNREADABLE = 3,
+};
 
 /**
  * Answer an editor job with the source as it is. Returns the new source when the call changed

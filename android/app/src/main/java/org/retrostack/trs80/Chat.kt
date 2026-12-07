@@ -248,3 +248,9 @@ fun exchange(job: ChatJob.Fetch, key: String?): ChatReply {
 
 /** How long a connection may take to open, whatever the request's own limit. */
 private const val CONNECT_SECONDS = 30
+
+/**
+ * Why a request never went: the key it needed could not be had. [code] is one of
+ * [Native.ChatMissed], so the library says it in the same words on every front end.
+ */
+class KeyMissing(val code: Int, message: String) : Exception(message)

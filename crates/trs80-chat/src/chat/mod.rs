@@ -46,6 +46,55 @@ pub enum Key {
     Typed(Provider),
 }
 
+/// Why a request never went: the key it needed could not be had. Passed to [`Chat::not_sent`],
+/// which says so in these words on every front end, where a transport error passed to
+/// [`Chat::done`] is said as "No answer came".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeyTrouble {
+    /// None is kept for the provider.
+    NotKept,
+    /// The key typed in the settings, which was being checked, is no longer there.
+    TypedGone,
+    /// The store the keys are kept in would not give it up, and said this.
+    Unreadable(String),
+}
+
+impl std::fmt::Display for KeyTrouble {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            KeyTrouble::NotKept => {
+                f.write_str("No key is kept; add one in the settings (the gear)")
+            }
+            KeyTrouble::TypedGone => {
+                f.write_str("The key typed in the settings has gone; type it again")
+            }
+            KeyTrouble::Unreadable(why) => write!(f, "The key could not be read: {why}"),
+        }
+    }
+}
+
+/// Why a request got no answer.
+#[derive(Debug)]
+enum Missed {
+    /// It went, and nothing came back: the front end's words for why.
+    Unreachable(String),
+    /// It never went.
+    Unsent(KeyTrouble),
+}
+
+impl Missed {
+    /// As a person is told it.
+    fn said(&self) -> String {
+        match self {
+            Missed::Unreachable(why) => Failure::Unreachable(why.clone()).to_string(),
+            Missed::Unsent(trouble) => trouble.to_string(),
+        }
+    }
+}
+
+/// What a request came to: its status and body, or why there was none.
+type Answer = Result<(u16, Vec<u8>), Missed>;
+
 /// Something only the front end can do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Job {
@@ -352,12 +401,25 @@ impl Chat {
     /// A request has been carried: `Ok` with its status and body, or `Err` with why it never
     /// got an answer.
     pub fn done(&mut self, ticket: u64, answer: Result<(u16, Vec<u8>), String>) {
+        self.answered(ticket, answer.map_err(Missed::Unreachable));
+    }
+
+    /// A request could not be sent, because the key it needed could not be had.
+    pub fn not_sent(&mut self, ticket: u64, trouble: KeyTrouble) {
+        self.answered(ticket, Err(Missed::Unsent(trouble)));
+    }
+
+    fn answered(&mut self, ticket: u64, answer: Answer) {
         match self.waiting.remove(&ticket) {
             Some(Waiting::Reply {
                 generation,
                 provider,
             }) if generation == self.generation => self.reply(provider, answer),
             Some(Waiting::Skills(fetch)) => {
+                let answer = answer.map_err(|missed| match missed {
+                    Missed::Unreachable(why) => why,
+                    Missed::Unsent(trouble) => trouble.to_string(),
+                });
                 for (next, request) in self.skills.done(fetch, answer) {
                     self.fetch_for_skills(next, request);
                 }
@@ -373,12 +435,15 @@ impl Chat {
     }
 
     /// What the model sent back, read as `provider`, which it was asked of.
-    fn reply(&mut self, provider: Provider, answer: Result<(u16, Vec<u8>), String>) {
+    fn reply(&mut self, provider: Provider, answer: Answer) {
         let name = provider.name();
         let body = match answer {
             Ok((status, body)) if (200..300).contains(&status) => body,
-            Ok((status, body)) => return self.fail(format!("{name}: {}", failure(status, &body))),
-            Err(why) => return self.fail(format!("{name}: {}", Failure::Unreachable(why))),
+            Ok((status, body)) => {
+                let why = failure(status, &body, provider.keyed());
+                return self.fail(format!("{name}: {why}"));
+            }
+            Err(missed) => return self.fail(format!("{name}: {}", missed.said())),
         };
         let answer = match provider.read(&body) {
             Ok(answer) => answer,

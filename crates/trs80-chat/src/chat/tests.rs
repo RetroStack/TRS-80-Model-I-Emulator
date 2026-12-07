@@ -429,6 +429,42 @@ fn a_reply_is_read_by_the_provider_it_was_asked_of() {
     session.shutdown();
 }
 
+/// A request that never went, because its key could not be had, says so: not "No answer came",
+/// which sends people looking at their network.
+#[test]
+fn a_key_that_could_not_be_had_is_said_as_such() {
+    let session = machine(Speed::Unthrottled);
+    let mut chat = Chat::new(setup(Provider::Anthropic), factory(&session));
+    let (ticket, _, _) = ask_offline(&mut chat, "Hello.");
+    chat.not_sent(ticket, KeyTrouble::NotKept);
+    let Some(Row::Error(why)) = chat.rows().last() else {
+        panic!("{:?}", chat.rows())
+    };
+    assert_eq!(
+        why,
+        "Claude (Anthropic): No key is kept; add one in the settings (the gear)"
+    );
+    assert!(!chat.busy());
+
+    chat.check(Provider::OpenAi, "");
+    let (ticket, _, _) = fetch(job(&mut chat));
+    chat.not_sent(ticket, KeyTrouble::Unreadable("denied".into()));
+    assert_eq!(
+        chat.check_state(),
+        &Check::Failed(Provider::OpenAi, "The key could not be read: denied".into())
+    );
+
+    chat.list(Provider::OpenAi, "");
+    let (ticket, _, _) = fetch(job(&mut chat));
+    chat.not_sent(ticket, KeyTrouble::NotKept);
+    assert!(
+        matches!(chat.listing(), Listing::Failed(_, why) if why.starts_with("No key is kept")),
+        "{:?}",
+        chat.listing()
+    );
+    session.shutdown();
+}
+
 /// A failure ends the turn with the provider's own words, and the next question can go.
 #[test]
 fn a_refused_key_or_no_answer_is_said_and_ends_the_turn() {

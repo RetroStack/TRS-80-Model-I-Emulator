@@ -183,6 +183,22 @@ struct NativeContractTests {
         }
     }
 
+    /// Why a request got no answer goes as a number beside its words, and a renumbered one would
+    /// say a key was missing when the network was down, or the other way round.
+    @Test("Why a chat request got no answer has the same numbers on both sides")
+    func chatMissed() throws {
+        let ffi = try Self.source("src/ffi.rs")
+        let pairs: [(String, Native.ChatMissed)] = [
+            ("CHAT_NO_ANSWER", .noAnswer),
+            ("CHAT_NO_KEY", .noKey),
+            ("CHAT_TYPED_KEY_GONE", .typedKeyGone),
+            ("CHAT_KEY_UNREADABLE", .keyUnreadable),
+        ]
+        for (name, missed) in pairs {
+            #expect(try Self.constant(name, in: ffi) == Int(missed.rawValue), "\(name)")
+        }
+    }
+
     /// The header's numbers are the library's numbers.
     ///
     /// The Swift enums are checked against `ffi.rs` above, but the header carries a third copy of

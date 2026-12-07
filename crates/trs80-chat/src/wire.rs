@@ -94,18 +94,24 @@ impl std::fmt::Display for Failure {
     }
 }
 
-/// What an error status and its body amount to.
+/// What an error status and its body amount to, for a request that carried a key when `keyed`.
 ///
 /// Read from the status *and* the body, because a status alone is not enough: Gemini answers a
 /// bad key with `400`, where everyone else says `401`. Its native API names the reason,
 /// `API_KEY_INVALID`; its OpenAI-compatible one, which the chat uses, says so only in the message.
-pub fn failure(status: u16, body: &[u8]) -> Failure {
-    let why = said(body).unwrap_or_else(|| format!("status {status}"));
+/// A request that carried no key, to Ollama or GitHub, is refused without one being blamed.
+pub fn failure(status: u16, body: &[u8], keyed: bool) -> Failure {
+    let server = said(body);
+    let why = server.clone().unwrap_or_else(|| format!("status {status}"));
     let text = String::from_utf8_lossy(body);
     let about_the_key = text.contains("API_KEY_INVALID") || text.contains("valid API key");
     match status {
+        401 | 403 if !keyed => Failure::Other(match server {
+            Some(server) => format!("Refused (status {status}): {server}"),
+            None => format!("Refused (status {status})"),
+        }),
         401 | 403 => Failure::KeyRefused(why),
-        400 if about_the_key => Failure::KeyRefused(why),
+        400 if keyed && about_the_key => Failure::KeyRefused(why),
         429 => Failure::Busy(why),
         500..=599 => Failure::Overloaded(why),
         _ => Failure::Other(why),
@@ -163,18 +169,18 @@ mod tests {
         let anthropic =
             br#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#;
         assert_eq!(
-            failure(401, anthropic),
+            failure(401, anthropic, true),
             Failure::KeyRefused("invalid x-api-key".into())
         );
         let openai = br#"{"error":{"message":"Incorrect API key provided: sk-bad.","type":"invalid_request_error","param":null,"code":"invalid_api_key"}}"#;
         assert_eq!(
-            failure(401, openai),
+            failure(401, openai, true),
             Failure::KeyRefused("Incorrect API key provided: sk-bad.".into())
         );
         // Gemini: a 400, and an array.
         let gemini = br#"[{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"API_KEY_INVALID","domain":"googleapis.com"}]}}]"#;
         assert_eq!(
-            failure(400, gemini),
+            failure(400, gemini, true),
             Failure::KeyRefused("API key not valid. Please pass a valid API key.".into())
         );
         // And as its OpenAI-compatible endpoint says it now: no reason, and an object from the
@@ -184,29 +190,41 @@ mod tests {
             br#"[{"error":{"code":400,"message":"Please pass a valid API key","status":"INVALID_ARGUMENT"}}]"#,
         ] {
             assert_eq!(
-                failure(400, body),
+                failure(400, body, true),
                 Failure::KeyRefused("Please pass a valid API key".into())
             );
         }
         // Any other 400 is not about the key.
         let bad = br#"{"error":{"message":"max_tokens: must be at least 1"}}"#;
         assert_eq!(
-            failure(400, bad),
+            failure(400, bad, true),
             Failure::Other("max_tokens: must be at least 1".into())
         );
+    }
+
+    /// A request that carried no key cannot have had one refused: an Ollama behind a proxy that
+    /// wants a password, or GitHub, was blamed on a key that does not exist.
+    #[test]
+    fn a_refusal_of_a_request_without_a_key_does_not_blame_one() {
+        let refused = failure(401, br#"{"error":"unauthorized"}"#, false).to_string();
+        assert_eq!(refused, "Refused (status 401): unauthorized");
+        assert_eq!(failure(403, b"", false).to_string(), "Refused (status 403)");
+        // Gemini's 400 about a key is only about one when one went.
+        let gemini = br#"{"error":{"code":400,"message":"Please pass a valid API key"}}"#;
+        assert!(matches!(failure(400, gemini, false), Failure::Other(_)));
     }
 
     #[test]
     fn busy_and_overloaded_are_told_apart() {
         let limit = br#"{"type":"error","error":{"type":"rate_limit_error","message":"Number of requests has exceeded your rate limit"}}"#;
-        assert!(matches!(failure(429, limit), Failure::Busy(_)));
+        assert!(matches!(failure(429, limit, true), Failure::Busy(_)));
         let overloaded =
             br#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#;
         assert_eq!(
-            failure(529, overloaded),
+            failure(529, overloaded, true),
             Failure::Overloaded("Overloaded".into())
         );
-        assert!(matches!(failure(503, b""), Failure::Overloaded(_)));
+        assert!(matches!(failure(503, b"", true), Failure::Overloaded(_)));
     }
 
     #[test]
@@ -226,6 +244,6 @@ mod tests {
             "a page is not a sentence"
         );
         assert_eq!(said(b""), None);
-        assert_eq!(failure(404, b""), Failure::Other("status 404".into()));
+        assert_eq!(failure(404, b"", true), Failure::Other("status 404".into()));
     }
 }

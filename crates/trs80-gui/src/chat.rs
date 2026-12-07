@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex, OnceLock, PoisonError};
 use trs80_chat::providers::{ollama_host, ollama_is_local, Provider, OLLAMA_ADDRESS};
 use trs80_chat::wire::{Method, Request};
-use trs80_chat::{Chat, Check, Job, Key, Listing, Row, Setup};
+use trs80_chat::{Chat, Check, Job, Key, KeyTrouble, Listing, Row, Setup};
 use trs80_host::fetch::{self, Downloader, Http};
 use trs80_host::keychain::{self, Keychain};
 
@@ -127,6 +127,8 @@ fn curl(request: &Request, key: Option<&str>) -> Result<(u16, Vec<u8>), String> 
 enum News {
     /// A request's answer, for the ticket it was carried for.
     Answer(u64, Result<(u16, Vec<u8>), String>),
+    /// A request that never went, because the key it needed could not be had.
+    Unsent(u64, KeyTrouble),
     /// Whether a key is kept for a provider.
     Kept(Provider, Result<bool, String>),
     /// A key kept, once its check passed, or why it could not be.
@@ -175,6 +177,9 @@ pub(crate) struct ChatTab {
     pub(crate) form: Option<Form>,
     /// Whether each provider has a key kept: `None` while that is being looked up.
     kept: HashMap<Provider, Option<bool>>,
+    /// What the keychain said when it would not say whether a provider has a key, kept for the
+    /// hint while the settings, which also show it, are closed.
+    unreadable: HashMap<Provider, String>,
     transport: Transport,
     keys: Arc<dyn Keys>,
     /// Whether each answer is waited for in the frame that asked. Only tests do, so that what a
@@ -279,6 +284,7 @@ impl ChatTab {
             prompt: String::new(),
             form: None,
             kept: HashMap::new(),
+            unreadable: HashMap::new(),
             transport,
             keys,
             inline,
@@ -494,8 +500,14 @@ impl ChatTab {
                     chat.done(ticket, answer);
                 }
             }
+            News::Unsent(ticket, trouble) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.not_sent(ticket, trouble);
+                }
+            }
             News::Kept(provider, Ok(kept)) => {
                 self.kept.insert(provider, Some(kept));
+                self.unreadable.remove(&provider);
                 let shown = self.form.as_ref().map(|f| f.provider);
                 let modelless = provider == self.setup.provider && self.setup.model.is_empty();
                 if kept && (shown == Some(provider) || modelless) {
@@ -506,6 +518,7 @@ impl ChatTab {
             }
             News::Kept(provider, Err(why)) => {
                 self.kept.remove(&provider);
+                self.unreadable.insert(provider, why.clone());
                 self.say(provider, why, true);
             }
             News::Saved(provider, Ok(())) => {
@@ -699,18 +712,17 @@ impl ChatTab {
         self.background(move || {
             let key = match key {
                 Key::None => Ok(None),
-                Key::Typed(p) => typed
-                    .map(Some)
-                    .ok_or_else(|| format!("the key typed for {} has gone", p.name())),
-                Key::Kept(p) => keys.get(p).and_then(|key| {
-                    key.map(Some)
-                        .ok_or_else(|| format!("no key is kept for {}", p.name()))
-                }),
+                Key::Typed(_) => typed.map(Some).ok_or(KeyTrouble::TypedGone),
+                Key::Kept(p) => match keys.get(p) {
+                    Ok(Some(key)) => Ok(Some(key)),
+                    Ok(None) => Err(KeyTrouble::NotKept),
+                    Err(why) => Err(KeyTrouble::Unreadable(why)),
+                },
             };
-            News::Answer(
-                ticket,
-                key.and_then(|key| transport(&request, key.as_deref())),
-            )
+            match key {
+                Ok(key) => News::Answer(ticket, transport(&request, key.as_deref())),
+                Err(trouble) => News::Unsent(ticket, trouble),
+            }
         });
     }
 
@@ -729,6 +741,9 @@ impl ChatTab {
     /// What the prompt says before anything is typed: who will be asked, or what is missing.
     fn hint(&self) -> String {
         let s = &self.setup;
+        if let Some(why) = self.unreadable.get(&s.provider) {
+            return format!("{}.", KeyTrouble::Unreadable(why.clone()));
+        }
         if s.provider.keyed() && self.kept.get(&s.provider) == Some(&Some(false)) {
             return format!(
                 "Add a key for {} in the settings (the gear).",
@@ -1288,15 +1303,20 @@ mod tests {
     use std::sync::Condvar;
     use std::time::{Duration, Instant};
 
-    /// A keychain that is a map, and remembers every key it was asked to keep.
+    /// A keychain that is a map, and remembers every key it was asked to keep. With `refusal`,
+    /// it gives up none, and says that.
     #[derive(Default)]
     struct FakeKeys {
         kept: Mutex<HashMap<Provider, String>>,
         asked: Mutex<Vec<String>>,
+        refusal: Mutex<Option<String>>,
     }
 
     impl Keys for FakeKeys {
         fn get(&self, provider: Provider) -> Result<Option<String>, String> {
+            if let Some(why) = self.refusal.lock().unwrap().clone() {
+                return Err(why);
+            }
             Ok(self.kept.lock().unwrap().get(&provider).cloned())
         }
         fn set(&self, provider: Provider, key: &str) -> Result<(), String> {
@@ -1979,6 +1999,36 @@ mod tests {
         let chat = harness.state().chat.chat.as_ref().expect("begun");
         assert_eq!(chat.rows()[0], Row::You("first\nsecond".into()));
         assert_eq!(net.carried(MESSAGES).len(), 1);
+        harness.state().session.shutdown();
+    }
+
+    /// A key the keychain will not give up is said as that, not as "No answer came", which sent
+    /// people looking at their network; and nothing is sent.
+    #[test]
+    fn a_key_the_keychain_refuses_is_said_and_nothing_goes() {
+        let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
+        let saved = ready(&keys);
+        *keys.refusal.lock().unwrap() = Some("denied".into());
+        let mut harness = harness(app(&keys, &net, saved));
+        harness.run();
+        // The lookup at the start failed with the settings closed: the hint says so.
+        until(&mut harness, |app| app.chat.hint().contains("denied"));
+        assert_eq!(
+            harness.state().chat.hint(),
+            "The key could not be read: denied."
+        );
+        type_prompt(&mut harness, "hello");
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+        until(&mut harness, |app| {
+            app.chat.chat.as_ref().is_some_and(|chat| !chat.busy())
+        });
+        let chat = harness.state().chat.chat.as_ref().expect("begun");
+        let Some(Row::Error(why)) = chat.rows().last() else {
+            panic!("{:?}", chat.rows())
+        };
+        assert_eq!(why, "Claude (Anthropic): The key could not be read: denied");
+        assert!(net.carried(MESSAGES).is_empty());
         harness.state().session.shutdown();
     }
 

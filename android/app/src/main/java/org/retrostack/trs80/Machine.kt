@@ -488,11 +488,16 @@ class Machine private constructor(
     fun chatNext(): ChatJob? =
         if (closed) null else Native.nativeChatNext(handle)?.let { ChatJob.of(it) }
 
-    /** The answer to [ticket]: a status and body, whatever the status, or why none came. */
+    /**
+     * The answer to [ticket]: a status and body, whatever the status, or why none came. A
+     * [KeyMissing] says the request never went, which is said as that and not as no answer.
+     */
     fun chatDone(ticket: Long, answer: Result<ChatReply>) = guard {
         val reply = answer.getOrNull()
-        val why = answer.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
-        Native.nativeChatDone(handle, ticket, reply?.status ?: 0, reply?.body, why)
+        val failure = answer.exceptionOrNull()
+        val why = failure?.let { it.message ?: it.javaClass.simpleName }
+        val missed = (failure as? KeyMissing)?.code ?: Native.ChatMissed.NO_ANSWER
+        Native.nativeChatDone(handle, ticket, reply?.status ?: missed, reply?.body, why)
     }
 
     /** Answers an editor job with [source]; the new source when the call changed it. */

@@ -2,10 +2,10 @@
 //! provider offers. Both go out as jobs like everything else, so every front end carries them the
 //! same way, and Ollama's list, which takes a request for each model, is worked through here.
 
-use super::{Chat, Job, Key, Waiting};
+use super::{Answer, Chat, Job, Key, Waiting};
 use crate::ollama;
 use crate::providers::{Model, Provider};
-use crate::wire::{Failure, Request};
+use crate::wire::Request;
 use std::collections::VecDeque;
 
 /// Where checking a key has got.
@@ -47,6 +47,8 @@ pub(super) struct Survey {
     order: Vec<String>,
     /// Why the list is shorter than the server's, when it is.
     note: Option<String>,
+    /// Whether the list's request carried a key, which a refusal can then be blamed on.
+    keyed: bool,
 }
 
 impl Chat {
@@ -91,7 +93,8 @@ impl Chat {
             return self.touch();
         }
         let request = provider.list(address);
-        let key = if request.auth.is_some() {
+        let keyed = request.auth.is_some();
+        let key = if keyed {
             Key::Kept(provider)
         } else {
             Key::None
@@ -99,6 +102,7 @@ impl Chat {
         self.list_job(Waiting::List(provider, self.list_generation), request, key);
         self.survey = Survey {
             address: address.to_string(),
+            keyed,
             ..Survey::default()
         };
         self.listing = Listing::Listing(provider);
@@ -128,12 +132,7 @@ impl Chat {
         });
     }
 
-    pub(super) fn answer_check(
-        &mut self,
-        ticket: u64,
-        provider: Provider,
-        answer: Result<(u16, Vec<u8>), String>,
-    ) {
+    pub(super) fn answer_check(&mut self, ticket: u64, provider: Provider, answer: Answer) {
         if self.check_ticket != Some(ticket) {
             return;
         }
@@ -143,30 +142,22 @@ impl Chat {
                 Ok(()) => Check::Passed(provider),
                 Err(why) => Check::Failed(provider, why.to_string()),
             },
-            Err(why) => Check::Failed(provider, Failure::Unreachable(why).to_string()),
+            Err(missed) => Check::Failed(provider, missed.said()),
         };
         self.touch();
     }
 
-    pub(super) fn answer_list(
-        &mut self,
-        provider: Provider,
-        generation: u64,
-        answer: Result<(u16, Vec<u8>), String>,
-    ) {
+    pub(super) fn answer_list(&mut self, provider: Provider, generation: u64, answer: Answer) {
         if generation != self.list_generation {
             return;
         }
         let body = match answer {
             Ok((status, body)) if (200..300).contains(&status) => body,
             Ok((status, body)) => {
-                let why = crate::wire::failure(status, &body).to_string();
+                let why = crate::wire::failure(status, &body, self.survey.keyed).to_string();
                 return self.listed(Listing::Failed(provider, why));
             }
-            Err(why) => {
-                let why = Failure::Unreachable(why).to_string();
-                return self.listed(Listing::Failed(provider, why));
-            }
+            Err(missed) => return self.listed(Listing::Failed(provider, missed.said())),
         };
         if provider != Provider::Ollama {
             let listing = match provider.models(&body) {
@@ -208,12 +199,7 @@ impl Chat {
         self.list_job(Waiting::Show(name, generation), request, Key::None);
     }
 
-    pub(super) fn answer_show(
-        &mut self,
-        name: String,
-        generation: u64,
-        answer: Result<(u16, Vec<u8>), String>,
-    ) {
+    pub(super) fn answer_show(&mut self, name: String, generation: u64, answer: Answer) {
         if generation != self.list_generation {
             return;
         }

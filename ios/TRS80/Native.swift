@@ -125,6 +125,19 @@ enum Native {
         case skillsDownload = 4
     }
 
+    /// Why a request got no answer, passed as `trs80_chat_done`'s status with no body, matching
+    /// the `CHAT_` reasons in `rust/src/ffi.rs`.
+    enum ChatMissed: Int32 {
+        /// It went, and nothing came back.
+        case noAnswer = 0
+        /// It never went: no key is kept for the provider.
+        case noKey = 1
+        /// It never went: the key typed in the settings, being checked, has gone.
+        case typedKeyGone = 2
+        /// It never went: the keychain would not give the key up.
+        case keyUnreadable = 3
+    }
+
     // MARK: - Facts about the build
 
     /// Bytes in one frame. Asked rather than computed: it is decided in exactly one place.

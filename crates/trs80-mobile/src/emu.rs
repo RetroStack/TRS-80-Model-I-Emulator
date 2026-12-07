@@ -40,6 +40,8 @@ use trs80_agent::asm::{MapState, SourceBreaks, Start, Went};
 use trs80_agent::browse;
 use trs80_agent::inspect::{self, Names};
 use trs80_chat::providers::Provider;
+/// Why a chat request never went, which the bindings pass to [`Emu::chat_unsent`].
+pub use trs80_chat::KeyTrouble;
 use trs80_chat::{Chat, Check, Job, Key, Listing, Row, Setup};
 use trs80_core::{CellRect, CharGen, MachineConfig, Roms, TextEncoding};
 use trs80_host::{MachineView, Session, Speed};
@@ -1578,6 +1580,14 @@ impl Emu {
             chat.done(ticket, answer);
         }
         self.keep_skills();
+    }
+
+    /// A request could not be sent, because the key it needed could not be had: said as that,
+    /// not as no answer coming.
+    pub fn chat_unsent(&mut self, ticket: u64, trouble: KeyTrouble) {
+        if let Some(chat) = &mut self.chat {
+            chat.not_sent(ticket, trouble);
+        }
     }
 
     /// Answer the editor's job with the source as it is now. The new source comes back when the
@@ -3490,6 +3500,17 @@ mod tests {
             serde_json::json!([{ "id": "gpt-5", "name": "gpt-5" }])
         );
         assert_eq!(state["models"]["best"], "gpt-5");
+
+        // A list whose key could not be had says so, not that no answer came.
+        e.chat_list("openai", "").unwrap();
+        let job = next_job(&mut e);
+        e.chat_unsent(job["ticket"].as_u64().unwrap(), KeyTrouble::NotKept);
+        let state: serde_json::Value = serde_json::from_str(&e.chat_state()).unwrap();
+        assert_eq!(state["models"]["state"], "failed");
+        assert_eq!(
+            state["models"]["why"],
+            "No key is kept; add one in the settings (the gear)"
+        );
 
         let providers: serde_json::Value =
             serde_json::from_str(&Emu::chat_providers_json()).unwrap();

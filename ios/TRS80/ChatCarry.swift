@@ -7,6 +7,18 @@ struct ChatError: LocalizedError {
     init(_ text: String) { errorDescription = text }
 }
 
+/// Why a request never went: the key it needed could not be had. `missed` goes to the library,
+/// which says it in the same words on every front end.
+struct KeyMissing: LocalizedError {
+    let missed: Native.ChatMissed
+    let errorDescription: String?
+
+    init(_ missed: Native.ChatMissed, _ text: String) {
+        self.missed = missed
+        errorDescription = text
+    }
+}
+
 /// Carries one of the chat's requests over URLSession, adding the key where it says.
 ///
 /// The library links no TLS and never holds a key, so both happen here, and nothing else does:

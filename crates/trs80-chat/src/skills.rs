@@ -238,7 +238,7 @@ impl Skills {
                 "GitHub's limit on requests without an account has been reached; try again later"
                     .to_string(),
             ),
-            Ok((status, body)) => Err(failure(status, &body).to_string()),
+            Ok((status, body)) => Err(failure(status, &body, false).to_string()),
             Err(why) => Err(format!("GitHub could not be reached: {why}")),
         };
         match fetch {

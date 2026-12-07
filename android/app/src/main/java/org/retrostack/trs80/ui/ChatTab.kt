@@ -51,6 +51,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -61,7 +62,9 @@ import org.retrostack.trs80.ChatJob
 import org.retrostack.trs80.ChatKeys
 import org.retrostack.trs80.ChatProvider
 import org.retrostack.trs80.ChatState
+import org.retrostack.trs80.KeyMissing
 import org.retrostack.trs80.Machine
+import org.retrostack.trs80.Native
 import org.retrostack.trs80.carry
 
 /** Where a Save has got. */
@@ -253,10 +256,19 @@ class ChatTabState(
         val p = job.provider ?: return null
         val name = providerOf(p)?.name ?: p
         return when (job.key) {
-            "kept" -> withContext(Dispatchers.IO) { keys.get(p) }
-                ?: error("no key is kept for $name")
+            "kept" -> {
+                val kept = try {
+                    withContext(Dispatchers.IO) { keys.get(p) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val why = e.message ?: e.javaClass.simpleName
+                    throw KeyMissing(Native.ChatMissed.KEY_UNREADABLE, why)
+                }
+                kept ?: throw KeyMissing(Native.ChatMissed.NO_KEY, "no key is kept for $name")
+            }
             "typed" -> form?.takeIf { it.provider == p }?.key?.trim()
-                ?: error("the key typed for $name has gone")
+                ?: throw KeyMissing(Native.ChatMissed.TYPED_KEY_GONE, "the key typed for $name has gone")
             else -> null
         }
     }

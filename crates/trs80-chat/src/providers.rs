@@ -257,7 +257,7 @@ impl Provider {
         if (200..300).contains(&status) {
             Ok(())
         } else {
-            Err(failure(status, body))
+            Err(failure(status, body, self.keyed()))
         }
     }
 

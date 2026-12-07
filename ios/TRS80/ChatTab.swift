@@ -209,14 +209,16 @@ final class ChatModel {
         case "kept":
             return {
                 let kept = await Task.detached { ChatKeys.get(p) }.value
-                guard let kept else { throw ChatError("no key is kept for \(name)") }
+                guard let kept else { throw KeyMissing(.noKey, "no key is kept for \(name)") }
                 return kept
             }
         case "typed":
             let typed = form.flatMap { $0.provider == p ? $0.key : nil }
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             return {
-                guard let typed else { throw ChatError("the key typed for \(name) has gone") }
+                guard let typed else {
+                    throw KeyMissing(.typedKeyGone, "the key typed for \(name) has gone")
+                }
                 return typed
             }
         default:

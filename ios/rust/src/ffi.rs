@@ -30,7 +30,7 @@
 //! process with it — so a panic becomes a returned error, which the app shows on the
 //! status bar. The last message is kept so the app can ask what happened.
 
-use crate::emu::Emu;
+use crate::emu::{Emu, KeyTrouble};
 use crate::frame::{Look, FRAME_BYTES};
 use crate::keys;
 use std::ffi::{c_char, c_double, c_float, c_int, c_uchar, c_void, CStr, CString};
@@ -1197,8 +1197,9 @@ pub extern "C" fn trs80_chat_next(handle: *mut c_void) -> *mut c_char {
 
 /// The answer to request `ticket`. With `why` null, it is `status` and the `len` bytes at
 /// `body`, whatever the status: an error's body says what went wrong. Otherwise `why` no answer
-/// came. An empty body is an answer, so it is told apart by `why` rather than by a null `body`,
-/// which is what an empty buffer can arrive as.
+/// came, and `status` says which kind of none: `CHAT_NO_ANSWER`, or one of the `CHAT_` reasons
+/// the key could not be had, when the request never went. An empty body is an answer, so it is
+/// told apart by `why` rather than by a null `body`, which is what an empty buffer can arrive as.
 ///
 /// # Safety
 ///
@@ -1221,13 +1222,33 @@ pub unsafe extern "C" fn trs80_chat_done(
                     true => Vec::new(),
                     false => std::slice::from_raw_parts(body, len).to_vec(),
                 };
-                Ok((status.clamp(0, u16::MAX as c_int) as u16, body))
+                Ok(Ok((status.clamp(0, u16::MAX as c_int) as u16, body)))
             }
-            false => Err(borrow(why).unwrap_or("the request failed").to_string()),
+            false => {
+                let why = borrow(why).unwrap_or("the request failed").to_string();
+                match status {
+                    CHAT_NO_ANSWER => Ok(Err(why)),
+                    CHAT_NO_KEY => Err(KeyTrouble::NotKept),
+                    CHAT_TYPED_KEY_GONE => Err(KeyTrouble::TypedGone),
+                    CHAT_KEY_UNREADABLE => Err(KeyTrouble::Unreadable(why)),
+                    // A number this build does not know: no answer, in the words it came with.
+                    _ => Ok(Err(why)),
+                }
+            }
         };
-        emu.chat_done(ticket, answer);
+        match answer {
+            Ok(answer) => emu.chat_done(ticket, answer),
+            Err(trouble) => emu.chat_unsent(ticket, trouble),
+        }
     })
 }
+
+/// Why a request got no answer, in `trs80_chat_done`'s `status` when `why` is given. Must match
+/// trs80.h.
+pub const CHAT_NO_ANSWER: c_int = 0;
+pub const CHAT_NO_KEY: c_int = 1;
+pub const CHAT_TYPED_KEY_GONE: c_int = 2;
+pub const CHAT_KEY_UNREADABLE: c_int = 3;
 
 /// Answer an editor job with the source as it is. The new source, when the call changed it, or
 /// null. The caller frees it.
@@ -1800,6 +1821,24 @@ mod tests {
             last_row(),
             serde_json::json!({ "kind": "error", "text": unreachable })
         );
+
+        // A key that could not be had is said as that: nothing went, so nothing failed to come.
+        for (missed, why, said) in [
+            (CHAT_KEY_UNREADABLE, "denied", "The key could not be read: denied"),
+            (CHAT_NO_KEY, "", "No key is kept; add one in the settings (the gear)"),
+            (CHAT_TYPED_KEY_GONE, "", "The key typed in the settings has gone; type it again"),
+        ] {
+            trs80_chat_do(handle, CHAT_CLEAR);
+            assert!(unsafe { trs80_chat_ask(handle, hello.as_ptr()) });
+            let job = next();
+            let why = c(why);
+            unsafe { trs80_chat_done(handle, ticket(&job), missed, empty, 0, why.as_ptr()) };
+            let text = format!("Claude (Anthropic): {said}");
+            assert_eq!(
+                last_row(),
+                serde_json::json!({ "kind": "error", "text": text })
+            );
+        }
 
         // Nothing to undo, and an editor job that was never asked for changes nothing.
         assert!(trs80_chat_undo(handle).is_null());

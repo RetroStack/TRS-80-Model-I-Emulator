@@ -83,6 +83,18 @@ class NativeContractTest {
     }
 
     /**
+     * Why a request got no answer goes as a number beside its words, and a renumbered one would
+     * say a key was missing when the network was down, or the other way round.
+     */
+    @Test
+    fun `why a chat request got no answer has the same numbers on both sides`() {
+        assertEquals(rustConst("CHAT_NO_ANSWER"), Native.ChatMissed.NO_ANSWER)
+        assertEquals(rustConst("CHAT_NO_KEY"), Native.ChatMissed.NO_KEY)
+        assertEquals(rustConst("CHAT_TYPED_KEY_GONE"), Native.ChatMissed.TYPED_KEY_GONE)
+        assertEquals(rustConst("CHAT_KEY_UNREADABLE"), Native.ChatMissed.KEY_UNREADABLE)
+    }
+
+    /**
      * Every kind the classifier can report has a number below the count the app trusts.
      *
      * `nativeHighlight` hands back a kind as a bare index into the colour table, so a kind

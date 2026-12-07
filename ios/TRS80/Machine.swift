@@ -758,7 +758,7 @@ final class Machine {
     }
 
     /// Hand back what a request got: its status and its body whatever the status, or why
-    /// nothing came.
+    /// nothing came. A `KeyMissing` says the request never went, which is said as that.
     func chatDone(_ ticket: UInt64, _ answer: Result<(status: Int, body: Data), Error>) {
         call { h in
             switch answer {
@@ -770,7 +770,10 @@ final class Machine {
                     )
                 }
             case .failure(let error):
-                error.localizedDescription.withCString { trs80_chat_done(h, ticket, 0, nil, 0, $0) }
+                let missed = (error as? KeyMissing)?.missed ?? .noAnswer
+                error.localizedDescription.withCString {
+                    trs80_chat_done(h, ticket, missed.rawValue, nil, 0, $0)
+                }
             }
         }
     }

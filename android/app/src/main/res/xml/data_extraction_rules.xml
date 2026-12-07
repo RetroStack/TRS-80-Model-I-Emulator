@@ -1,15 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The same two rules, in the form Android 12 and later want. -->
+<!-- The same rules, in the form Android 12 and later want. backup_rules.xml says why. -->
 <data-extraction-rules>
     <cloud-backup>
         <include domain="file" path="media/" />
         <include domain="file" path="saves/" />
+        <include domain="file" path="src/" />
+        <include domain="sharedpref" path="trs80.xml" />
         <exclude domain="file" path="shots/" />
         <exclude domain="sharedpref" path="chat_keys.xml" />
     </cloud-backup>
     <device-transfer>
         <include domain="file" path="media/" />
         <include domain="file" path="saves/" />
+        <include domain="file" path="src/" />
+        <include domain="sharedpref" path="trs80.xml" />
         <exclude domain="file" path="shots/" />
         <exclude domain="sharedpref" path="chat_keys.xml" />
     </device-transfer>

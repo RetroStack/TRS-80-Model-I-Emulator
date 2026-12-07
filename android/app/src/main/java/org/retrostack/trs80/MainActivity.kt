@@ -586,7 +586,6 @@ private fun Emulator(
 
                 Sheet.DEBUGGER -> DebuggerSheet(
                     machine = machine,
-                    paused = status.paused,
                     onClose = { sheet = null },
                 )
 

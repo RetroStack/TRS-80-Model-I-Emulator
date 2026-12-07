@@ -1,15 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    Disks, tapes and snapshots are backed up; the screenshots are not, and neither are the
-    chat's keys or its folder: only what is listed here is.
+    Disks, tapes, snapshots, the editor's sources and the settings are backed up; the
+    screenshots are not, and neither are the chat's keys, its folder or the downloaded skills:
+    only what is listed here is.
 
-    A disk someone has written to is the only thing in here that cannot be recreated —
-    it is their work. A screenshot can be taken again, and Shot hands each one to whatever
-    app the person chooses as it is taken, which is where one worth keeping goes.
+    A disk someone has written to, and a source they typed, are the things in here that cannot
+    be recreated: they are their work. The settings (the machine, the look, the sound, the
+    chat's provider) are small and hold no secret; a machine a later build refuses is replaced
+    with the default at launch, and said so. A screenshot can be taken again, and Shot hands
+    each one to whatever app the person chooses as it is taken, which is where one worth keeping
+    goes. The skills are downloaded again on asking.
 -->
 <full-backup-content>
     <include domain="file" path="media/" />
     <include domain="file" path="saves/" />
+    <include domain="file" path="src/" />
+    <include domain="sharedpref" path="trs80.xml" />
     <exclude domain="file" path="shots/" />
     <exclude domain="file" path="cache/" />
     <!-- Sealed by a Keystore key that never leaves this phone, so of no use on another. -->

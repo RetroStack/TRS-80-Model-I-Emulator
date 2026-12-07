@@ -3,6 +3,7 @@ package org.retrostack.trs80.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
@@ -31,6 +32,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import java.io.File
 import kotlin.math.roundToInt
 import org.json.JSONObject
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.retrostack.trs80.Lamp
 import org.retrostack.trs80.Look
 import org.retrostack.trs80.Machine
@@ -757,6 +760,15 @@ internal fun human(bytes: Long): String = when {
 }
 
 /**
+ * What the debugger's reads are keyed on: the stop the machine is at, which a Step moves though
+ * the machine stays paused, or null while it runs, when they are read on a timer instead.
+ */
+internal fun debuggerKey(paused: Boolean, cycles: Long): Long? = cycles.takeIf { paused }
+
+/** How often the debugger reads the machine again while it runs, in milliseconds. */
+private const val DEBUGGER_MS = 250L
+
+/**
  * The debugger.
  *
  * Registers, a disassembly window and a memory window, refreshed while the machine runs
@@ -766,12 +778,29 @@ internal fun human(bytes: Long): String = when {
  * driver was stuck would be what stopped it.
  */
 @Composable
-fun DebuggerSheet(machine: Machine, paused: Boolean, onClose: () -> Unit) {
+fun DebuggerSheet(machine: Machine, onClose: () -> Unit) {
     var at by remember { mutableStateOf("") }
     var memAt by remember { mutableStateOf("3C00") }
-    val pc = machine.status.value.pc
-    val disasmAt = at.toIntOrNull(16) ?: pc
+    // Collected here, so the sheet follows the machine. It read the status's current value
+    // while composing, and nothing it was given changes on a Step, which leaves the machine
+    // paused: the sheet was skipped and showed the stop before.
+    val status by machine.status.collectAsStateWithLifecycle()
+    val paused = status.paused
     val memAddr = memAt.toIntOrNull(16) ?: 0x3C00
+    fun from() = at.toIntOrNull(16) ?: machine.status.value.pc
+    var debug by remember { mutableStateOf(machine.debug()) }
+    var listing by remember { mutableStateOf(machine.disassemble(from(), 16)) }
+    var page by remember { mutableStateOf(machine.memory(memAddr, 8, 16, memAddr)) }
+    // Read again at each new stop, when a field changes, and on a timer while it runs.
+    LaunchedEffect(debuggerKey(paused, status.cycles), at, memAddr) {
+        while (true) {
+            debug = machine.debug()
+            listing = machine.disassemble(from(), 16)
+            page = machine.memory(memAddr, 8, 16, memAddr)
+            if (machine.status.value.paused) break
+            delay(DEBUGGER_MS)
+        }
+    }
 
     Column(
         Modifier
@@ -790,8 +819,6 @@ fun DebuggerSheet(machine: Machine, paused: Boolean, onClose: () -> Unit) {
         }
 
         Heading("Registers")
-        // Read again on every redraw, as the readout was: the sheet redraws as the machine moves.
-        val debug = machine.debug()
         RegisterPills(debug.groups, debug.flash)
 
         Heading("Disassembly")
@@ -804,7 +831,7 @@ fun DebuggerSheet(machine: Machine, paused: Boolean, onClose: () -> Unit) {
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        Text(machine.disassemble(disasmAt, 16), style = Mono)
+        Text(listing, style = Mono)
 
         Heading("Memory")
         OutlinedTextField(
@@ -816,7 +843,6 @@ fun DebuggerSheet(machine: Machine, paused: Boolean, onClose: () -> Unit) {
         )
         // The browser's page, so the character column is the machine's own set: a graphics byte
         // shows as the shape the screen would draw rather than as a dot.
-        val page = machine.memory(memAddr, 8, 16, memAddr)
         Text(
             page.rows.joinToString("\n") { row ->
                 hex4(row.addr) + "  " +

@@ -201,6 +201,10 @@ final class Machine {
 
     private(set) var status = Status()
     private(set) var lamps: [Lamp.State] = Lamp.unpack([])
+    /// How many times every key has been let go at once: by `releaseAll`, or by a state loaded,
+    /// which lets go of what the snapshot was holding. The drawn keyboard and pad start again
+    /// from nothing when it moves, so a cap drawn down, or a SHIFT latched, is not left over.
+    private(set) var released = 0
     private(set) var look: Look
     private(set) var message: Message?
 
@@ -502,7 +506,10 @@ final class Machine {
     func key(_ code: Int32, down: Bool, source: KeySource = .keyboard) {
         call { trs80_key($0, code, down, source.rawValue) }
     }
-    func releaseAll() { call { trs80_release_all($0) } }
+    func releaseAll() {
+        call { trs80_release_all($0) }
+        released &+= 1
+    }
     func type(_ text: String) { call { h in text.withCString { trs80_type(h, $0) } } }
 
     /// `hard == false` is the RESET button, wired to the Z80's NMI: on a cassette machine
@@ -562,7 +569,10 @@ final class Machine {
     func stopRecording() { file(.stopRecording, 0, "", "recording stopped") }
     func saveTape(_ name: String) { file(.saveTape, 0, name, "saved \(name)") }
     func saveState(_ name: String) { file(.saveState, 0, name, "saved \(name)") }
-    func loadState(_ name: String) { file(.loadState, 0, name, "restored \(name)") }
+    func loadState(_ name: String) {
+        // The library lets go of every key the snapshot was holding.
+        if file(.loadState, 0, name, "restored \(name)") { released &+= 1 }
+    }
 
     /// Load a `.cmd`, `.bas` or `.asm`. Returns the entry point where the format has one.
     ///
@@ -979,10 +989,12 @@ final class Machine {
     }
 
     /// Do a file operation, and on success say `said`, worked out only then.
+    /// Answers whether it worked; most callers have nothing more to do either way.
+    @discardableResult
     private func file(
         _ op: Native.Op, _ index: Int, _ name: String, _ said: @autoclosure () -> String
-    ) {
-        guard let h = handle else { return }
+    ) -> Bool {
+        guard let h = handle else { return false }
         let ok = name.withCString {
             trs80_file(UnsafeMutableRawPointer(h), op.rawValue, Int32(index), $0)
         }
@@ -991,6 +1003,7 @@ final class Machine {
         } else {
             fail(Native.lastError ?? "that did not work")
         }
+        return ok
     }
 }
 

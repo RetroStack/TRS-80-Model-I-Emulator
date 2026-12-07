@@ -234,6 +234,15 @@ class Machine private constructor(
     private val _lamps = MutableStateFlow(Lamp.unpack(null))
     val lamps: StateFlow<List<Lamp.State>> = _lamps.asStateFlow()
 
+    /**
+     * How many times every key has been let go at once: by [releaseAll], or by a state loaded,
+     * which lets go of what the snapshot was holding. The drawn keyboard and pad start again
+     * from nothing when it moves, so a cap drawn down, or a SHIFT latched, is not left over
+     * from before.
+     */
+    private val _released = MutableStateFlow(0)
+    val released: StateFlow<Int> = _released.asStateFlow()
+
     private val _look = MutableStateFlow(Look())
     val look: StateFlow<Look> = _look.asStateFlow()
 
@@ -306,7 +315,10 @@ class Machine private constructor(
      */
     fun key(code: Int, down: Boolean, source: Int = Native.SOURCE_KEYBOARD) =
         guard { Native.nativeKey(handle, code, down, source) }
-    fun releaseAll() = guard { Native.nativeReleaseAll(handle) }
+    fun releaseAll() = guard {
+        Native.nativeReleaseAll(handle)
+        _released.value++
+    }
 
     // ---- writing assembly -------------------------------------------------------------
 
@@ -406,7 +418,11 @@ class Machine private constructor(
     fun stopRecording() = file(Native.Op.STOP_RECORDING, 0, "") { "recording stopped" }
     fun saveTape(name: String) = file(Native.Op.SAVE_TAPE, 0, name) { "saved $name" }
     fun saveState(name: String) = file(Native.Op.SAVE_STATE, 0, name) { "saved $name" }
-    fun loadState(name: String) = file(Native.Op.LOAD_STATE, 0, name) { "restored $name" }
+    fun loadState(name: String) = file(Native.Op.LOAD_STATE, 0, name) {
+        // The library let go of every key the snapshot was holding.
+        _released.value++
+        "restored $name"
+    }
 
     fun loadProgram(name: String): Int? = guardValue(null) {
         val json = JSONObject(Native.nativeLoadProgram(handle, name) ?: "{}")

@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -200,6 +201,9 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         machine?.let {
+            // The pad's own release first, which posts the key-ups for what it holds; then
+            // every plane at once.
+            it.padRelease()
             it.releaseAll()
             it.flushDisks()
             it.pause()
@@ -269,6 +273,10 @@ private fun Emulator(
     // Held here rather than inside `Keyboard`, so the game pad can clear it too — see
     // [ShiftLatch]. Keyed on the machine: a restart is a new matrix with nothing held.
     val shift = remember(machine) { ShiftLatch(machine) }
+    // Every key let go at once, on the way to the background or by a state loaded: the latch
+    // and every cap drawn down start again from nothing.
+    val released by machine.released.collectAsStateWithLifecycle()
+    LaunchedEffect(released) { shift.reset() }
     // The pad as the machine has it. Stored in Rust, which repairs anything a preference
     // store hands back that no longer makes sense, so this is always usable.
     var pad by remember(machine) { mutableStateOf(Machine.Pad.of(machine.padJson())) }
@@ -384,12 +392,14 @@ private fun Emulator(
                 }
                 // Over the screen and nothing else: a pad that covered the status bar would hide
                 // the lamps, which are how you tell what the machine is doing.
-                GamePad(machine, pad, shift)
+                key(released) { GamePad(machine, pad, shift) }
             }
 
             if (keyboardOpen) {
                 BarRule()
-                Keyboard(machine, shift, column, reserved = BARS, modifier = Modifier.fillMaxWidth())
+                key(released) {
+                    Keyboard(machine, shift, column, reserved = BARS, modifier = Modifier.fillMaxWidth())
+                }
             }
 
             BarRule()

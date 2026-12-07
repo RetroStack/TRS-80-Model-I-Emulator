@@ -60,6 +60,13 @@ final class ShiftLatch {
         on = false
         machine.key(shiftCode, down: false)
     }
+
+    /// Forget the latch, posting nothing: the machine has just let go of every key at once.
+    /// Left on, the next tap on SHIFT posted the release of a key no longer held, and the press
+    /// after it was swallowed.
+    func reset() {
+        on = false
+    }
 }
 
 // The keyboard's frame, in points: the case rim and the recess around the keys, top and bottom

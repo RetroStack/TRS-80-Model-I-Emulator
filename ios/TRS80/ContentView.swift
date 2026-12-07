@@ -118,6 +118,8 @@ struct ContentView: View {
             }
         }
         .onChange(of: phase) { _, next in background(next) }
+        // Every key let go at once, on the way to the background or by a state loaded.
+        .onChange(of: machine.released) { _, _ in shift.reset() }
         .onChange(of: green) { _, _ in applyLook() }
         .onChange(of: scanlines) { _, _ in applyLook() }
         .onChange(of: editorOpen) { _, _ in
@@ -230,7 +232,9 @@ struct ContentView: View {
                 ScreenView(machine: machine, generation: generation)
                 // Over the screen and nothing else: a pad that covered the status bar would
                 // hide the lamps, which are how you tell what the machine is doing.
+                // Drawn afresh when every key is let go at once, so nothing is left drawn held.
                 GamePadView(machine: machine, pad: pad, shift: shift)
+                    .id(machine.released)
                 if machine.status.paused {
                     Text("paused")
                         .font(.readout)
@@ -246,6 +250,7 @@ struct ContentView: View {
             if keyboardShown {
                 BarRule()
                 KeyboardView(machine: machine, shift: shift, column: columnHeight, reserved: Self.bars)
+                    .id(machine.released)
             }
 
             BarRule()
@@ -327,6 +332,9 @@ struct ContentView: View {
         case .active:
             if soundWanted { audio.start() }
         case .inactive, .background:
+            // The pad's own release first, which posts the key-ups for what it holds; then
+            // every plane at once.
+            machine.padRelease()
             machine.releaseAll()
             machine.flushDisks()
             machine.pause()

@@ -804,7 +804,7 @@ impl Emu {
     /// The app calls this when it loses focus. Without it, going to the background with a
     /// finger on a key leaves that key down for ever, and the machine comes back
     /// repeating it.
-    pub fn release_all(&self) {
+    pub fn release_all(&mut self) {
         // Every plane, not just the keyboard's. `ReleaseAll` clears the plane it is posted to
         // and leaves the others alone, so releasing only the keyboard's would bring the app
         // back from the background with the game pad still holding whatever it was holding.
@@ -815,6 +815,10 @@ impl Emu {
                     .post_input(plane, trs80_core::InputKind::ReleaseAll)
             });
         }
+        // And what the pad remembers holding: left set, the same direction or button pressed
+        // again changed nothing, so it posted nothing.
+        self.stick_held = 0;
+        self.buttons_held = 0;
     }
 
     /// Type a string, with the key-down and key-up timings the ROM expects.
@@ -1128,7 +1132,7 @@ impl Emu {
         trs80_host::files::replace(&path, &bytes).map_err(|e| format!("{name}: {e}"))
     }
 
-    pub fn load_state(&self, name: &str) -> Result<(), String> {
+    pub fn load_state(&mut self, name: &str) -> Result<(), String> {
         let path = self.resolve(name)?;
         let bytes = std::fs::read(&path).map_err(|e| format!("{name}: {e}"))?;
         let snap: trs80_core::Snapshot =
@@ -1141,6 +1145,9 @@ impl Emu {
             .map_err(|e| format!("{name}: {e}"))?;
         // The restore rewound the clock; what is queued is from a timeline that no longer exists.
         self.port.ring().flush();
+        // A snapshot keeps the keyboard as it was, so a state saved with a key down came back
+        // with it held, and nothing drawn pressed to let it go.
+        self.release_all();
         Ok(())
     }
 
@@ -3414,6 +3421,37 @@ mod tests {
         let job = next_job(&mut e);
         e.chat_done(job["ticket"].as_u64().unwrap(), Ok((200, says("Done."))));
         assert_eq!(e.chat_undo().as_deref(), Some("\tLD\tA,5\n"));
+        e.shutdown();
+    }
+
+    /// Letting go of everything lets go of the pad too, so the same press works again; and Load
+    /// State lets go of whatever the snapshot was holding.
+    ///
+    /// `release_all` cleared the matrix's planes but not what the pad remembered holding, so the
+    /// same direction or button afterwards changed nothing and posted nothing. And a snapshot
+    /// keeps the keyboard as it was, so a state saved with a key down came back with it held,
+    /// with nothing drawn pressed to let it go.
+    #[test]
+    fn letting_go_lets_go_of_the_pad_and_a_loaded_state_holds_nothing() {
+        const SPACE: u8 = 55;
+        let mut e = emu("let-go");
+        let space_held = |e: &Emu| e.session.with(|c| c.machine.peek(0x3840) & 0x80 != 0);
+        e.pad_button(0, true);
+        assert_ne!(e.pad_lit(), 0);
+        e.release_all();
+        assert_eq!(e.pad_lit(), 0, "the pad still thinks it is held");
+        e.pad_button(0, true);
+        assert_ne!(e.pad_lit(), 0, "and the same press works again");
+        e.release_all();
+
+        e.key(SPACE, true, keys::Source::Keyboard).unwrap();
+        e.session.with(|c| c.machine.run_cycles(20_000));
+        assert!(space_held(&e));
+        e.save_state("held.snap").unwrap();
+        e.key(SPACE, false, keys::Source::Keyboard).unwrap();
+        e.load_state("held.snap").unwrap();
+        e.session.with(|c| c.machine.run_cycles(20_000));
+        assert!(!space_held(&e), "the snapshot's key is still down");
         e.shutdown();
     }
 

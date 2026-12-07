@@ -1590,7 +1590,12 @@ impl App {
             machine: view.config.clone(),
             charset: self.model.running().charset.clone(),
             charset_b: self.model.running().charset_b.clone(),
-            speed: view.speed,
+            // The speed chosen, not the one running: a pause, a breakpoint or an agent's turbo
+            // run is not a speed to start at next time.
+            speed: self
+                .session
+                .try_with(|c| c.chosen_speed())
+                .unwrap_or(view.speed),
             audio: view.cassette.audio_on,
             green: self.green,
             scanlines: self.scanlines,
@@ -3087,6 +3092,19 @@ mod tests {
             .set(Edit::CharSet(CharSource::File(dir.0.join("missing.bin"))));
         let err = app.rebuild_roms().expect_err("no file at all");
         assert!(err.contains("missing.bin"), "names the file: {err}");
+    }
+
+    /// Quitting while paused saves the speed chosen, not "pause".
+    ///
+    /// The settings took the speed running at that moment, which a pause, a breakpoint and an
+    /// agent's turbo run all change: the next start began paused, at the authentic speed.
+    #[test]
+    fn a_pause_is_not_saved_as_the_speed() {
+        let app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Unthrottled);
+        app.session.set_speed(Speed::Ratio(4.0));
+        app.session.pause();
+        assert_eq!(app.snapshot().speed, Speed::Ratio(4.0));
+        app.session.shutdown();
     }
 
     /// "Load and start" starts only a program that names where to start.

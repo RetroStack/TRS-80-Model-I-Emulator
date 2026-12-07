@@ -292,6 +292,18 @@ impl Ctx {
         self.pacer.speed()
     }
 
+    /// The speed the person chose, which is what a front end should save: through a pause, a
+    /// stop or a turbo run's override, the speed the machine goes back to, where
+    /// [`speed`](Self::speed) is the one running now.
+    pub fn chosen_speed(&self) -> Speed {
+        match self.overriding {
+            Some(setting) if setting != Speed::Paused => setting,
+            Some(_) => self.resume_speed,
+            None if self.pacer.speed() == Speed::Paused => self.resume_speed,
+            None => self.pacer.speed(),
+        }
+    }
+
     pub fn set_speed(&mut self, s: Speed) {
         // A turbo run in progress keeps the machine flat out; a speed chosen meanwhile is
         // where it goes when the run ends. A pause is not deferred: it ends the run.
@@ -1448,5 +1460,37 @@ mod tests {
             "and Resume goes to the speed chosen during the run, not flat out"
         );
         s.shutdown();
+    }
+    /// The speed the person chose shows through a pause and a turbo run, which is what a front
+    /// end saves: saving the speed running at that moment wrote "pause" or "max" to the settings
+    /// file, and the next start lost the ratio chosen.
+    #[test]
+    fn the_chosen_speed_outlasts_a_pause_and_a_turbo_run() {
+        let s = session(Speed::Ratio(4.0));
+        assert_eq!(s.with(|c| c.chosen_speed()), Speed::Ratio(4.0));
+        s.pause();
+        assert_eq!(s.with(|c| c.chosen_speed()), Speed::Ratio(4.0), "paused");
+        s.resume();
+        let run = running(&s, Pace::Turbo);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!(
+            s.with(|c| (c.pacer.speed(), c.chosen_speed())),
+            (Speed::Unthrottled, Speed::Ratio(4.0)),
+            "under a turbo run"
+        );
+        s.pause();
+        run.join().unwrap();
+        assert_eq!(
+            s.with(|c| c.chosen_speed()),
+            Speed::Ratio(4.0),
+            "a pause ends it"
+        );
+
+        // A machine started paused has chosen nothing but to wait, and resumes at the
+        // authentic speed, so that is what it chose.
+        let s2 = session(Speed::Paused);
+        assert_eq!(s2.with(|c| c.chosen_speed()), Speed::AUTHENTIC);
+        s.shutdown();
+        s2.shutdown();
     }
 }

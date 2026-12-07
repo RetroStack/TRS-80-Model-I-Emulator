@@ -52,6 +52,20 @@ use request::{
     TIMEOUT_NOTE,
 };
 
+/// How long a run, call or key wait may take when the request names no limit, in emulated
+/// milliseconds. Nothing may wedge the machine thread.
+const DEFAULT_TIMEOUT_MS: f64 = 10_000.0;
+
+/// The budget for a run or call: the tighter of `ms` and `timeout_ms`, either alone, or the
+/// default. `timeout_ms` is documented as always applied, so `ms` never lifts it.
+fn budget_ms(ms: Option<f64>, timeout_ms: Option<f64>) -> f64 {
+    match (ms, timeout_ms) {
+        (Some(a), Some(b)) => a.min(b),
+        (Some(a), None) | (None, Some(a)) => a,
+        (None, None) => DEFAULT_TIMEOUT_MS,
+    }
+}
+
 // ---------------------------------------------------------------------------
 // The agent
 // ---------------------------------------------------------------------------
@@ -343,11 +357,7 @@ impl Agent {
         // for 3000. `call` used the opposite precedence for the same pair, so the same
         // request meant two different things depending on an unrelated field.
         // A run with no explicit budget still gets one: nothing may wedge the thread.
-        let ms = match (r.ms, r.timeout_ms) {
-            (Some(a), Some(b)) => a.min(b),
-            (Some(a), None) | (None, Some(a)) => a,
-            (None, None) => 10_000.0,
-        };
+        let ms = budget_ms(r.ms, r.timeout_ms);
         let cut_short = r.ms.is_some_and(|want| ms < want);
         let mut req = RunRequest::until(stops, Machine::ms_to_cycles(ms));
         if r.watch {
@@ -438,7 +448,9 @@ impl Agent {
         let finish = Arc::clone(&state);
 
         let stops = StopSet::new().with(Stop::Pc(CALL_RETURN));
-        let ms = r.timeout_ms.or(r.ms).unwrap_or(10_000.0);
+        // The same rule as `run`: it used `timeout_ms.or(ms)`, so `{ms:1, timeout_ms:10000}`
+        // ran ten seconds here and one millisecond there.
+        let ms = budget_ms(r.ms, r.timeout_ms);
         let mut req = RunRequest::until(stops, Machine::ms_to_cycles(ms));
         if r.watch {
             req.pace = Pace::AsConfigured;
@@ -636,7 +648,7 @@ impl Agent {
             duration = duration.max(timing.hold);
         }
 
-        let timeout = Machine::ms_to_cycles(r.timeout_ms.unwrap_or(10_000.0));
+        let timeout = Machine::ms_to_cycles(r.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
         // Schedule the keystrokes and run for them in a single mailbox turn, so no
         // slice can execute in between and the run provably covers the window the
         // schedule just claimed.

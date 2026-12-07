@@ -1808,3 +1808,52 @@ fn saved_assembly_reassembles_above_9fff_and_across_rom_symbols() {
     assert_eq!(reassembled(&body), rom, "{body}");
     a.session.shutdown();
 }
+
+/// A disk put in a machine with no floppy controller is refused, not reported as loaded.
+///
+/// `DiskHost::insert` kept the image, but with no controller it reached no drive, and the
+/// reply fell back to a bare "loaded". On `base-16k`, the default for `serve` and `mcp`, a
+/// disk "loaded" and nothing could ever read it.
+#[test]
+fn a_disk_is_refused_by_a_machine_with_no_controller() {
+    let path = blank_disk("nocontroller.dmk");
+    let mut a = agent();
+    let refused = a
+        .dispatch(file("load", "disk", 0, Some(path.clone().into())))
+        .map(|r| r.to_text())
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("floppy controller"), "{refused}");
+
+    let mut fitted = disk_agent();
+    let loaded = call(
+        &mut fitted,
+        file("load", "disk", 0, Some(path.clone().into())),
+    );
+    assert!(loaded.contains("drive0 loaded"), "{loaded}");
+    let _ = std::fs::remove_file(tmp(&path));
+}
+
+/// `call` takes the tighter of `ms` and `timeout_ms`, as `run` does.
+///
+/// `run` was changed to use both; `call` still used `timeout_ms.or(ms)`, so
+/// `{call, ms:1, timeout_ms:10000}` ran a looping routine for ten seconds of emulated time
+/// where the same pair on `run` stopped after one millisecond.
+#[test]
+fn a_call_takes_the_tighter_of_ms_and_timeout_ms() {
+    let mut a = booted();
+    // JR $ — a routine that never returns.
+    a.session
+        .with(|ctx| ctx.machine.write_bytes(0x7D00, &[0x18, 0xFE]));
+    let said = call(
+        &mut a,
+        Request::Trs80Run(Box::new(RunReq {
+            call: Some("0x7D00".into()),
+            ms: Some(1.0),
+            timeout_ms: Some(10_000.0),
+            ..Default::default()
+        })),
+    );
+    assert!(said.contains("within 1ms"), "{said}");
+    a.session.shutdown();
+}

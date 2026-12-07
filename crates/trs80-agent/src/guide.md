@@ -224,7 +224,8 @@ prints them.
 
 `trs80_file` with `kind:"disk"` and `drive:` 0-3 puts a disk in, takes it out, or
 saves it somewhere else. Loading works out the container from the file's contents
-— JV1, JV3 and DMK all travel as `.dsk` — and saving goes by the extension.
+— JV1, JV3 and DMK all travel as `.dsk` — and saving goes by the extension. A machine
+with no floppy controller refuses a disk: start one that has, such as `ei-48k-disk`.
 
 What the machine writes stays in memory until the disk is ejected, so a checkpoint
 taken with `trs80_file op:"save" kind:"checkpoint"` really does undo disk writes as

@@ -125,7 +125,8 @@ pub struct RunReq {
     /// guess, because guessing wrong here costs the caller their program.
     #[serde(default)]
     pub reset: Option<String>,
-    /// Advance this many milliseconds of emulated time.
+    /// Advance this many milliseconds of emulated time. With `timeout_ms` as well, on a
+    /// run or a `call`, the tighter of the two applies.
     #[serde(default)]
     pub ms: Option<f64>,
     /// `"change"`, `"idle"`, `"halt"`, `"input"` or `"pc"`.
@@ -177,7 +178,8 @@ pub struct RunReq {
     /// Stack pointer for `call` or `start`. Defaults to whatever the machine is using.
     #[serde(default)]
     pub sp: Option<String>,
-    /// Ceiling in emulated milliseconds. Always applied; defaults to 10 seconds.
+    /// Ceiling in emulated milliseconds. Always applied, and `ms` never lifts it; defaults
+    /// to 10 seconds.
     #[serde(default)]
     pub timeout_ms: Option<f64>,
     /// `"realtime"`, `"max"`, or a multiplier such as `"0.5"`.

@@ -542,6 +542,22 @@ impl Agent {
             ("load", "disk") => {
                 let path = super::request::need_path(&r, "load disk")?;
                 let drive = check_drive(r.drive)?;
+                // With no controller the image is kept and reaches no drive, and the reply
+                // used to say "loaded" all the same.
+                let fitted = self
+                    .session
+                    .view()
+                    .config
+                    .ei
+                    .as_ref()
+                    .is_some_and(|ei| ei.disk.fitted);
+                if !fitted {
+                    return Err(bad(
+                        "this machine has no floppy controller, so no drive could read the \
+                         disk; start one that has, such as preset ei-48k-disk or --disk0, or \
+                         fit a controller on the window's Machine tab",
+                    ));
+                }
                 self.session
                     .with(move |ctx| {
                         let m = &mut ctx.machine;
@@ -559,7 +575,11 @@ impl Agent {
                             ""
                         }
                     ),
-                    None => "loaded".into(),
+                    // A controller with no drive of that number on its cable.
+                    None => format!(
+                        "drive{drive} took the image, but this machine has no drive {drive} \
+                         on its cable to read it"
+                    ),
                 }
             }
             ("save", "disk") => {

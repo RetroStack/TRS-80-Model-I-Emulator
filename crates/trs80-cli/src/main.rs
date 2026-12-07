@@ -465,13 +465,15 @@ impl MachineArgs {
         if let Some(d) = &self.media_dir {
             out.folders.media_dir = Some(d.clone());
         }
-        if let Some(p) = &self.rom {
-            if let [a, b] = p.as_slice() {
-                out.roms.system = Some([a.clone(), b.clone()]);
-            }
-        }
-        if let Some(p) = &self.rom_image {
-            out.roms.system_image = Some(p.clone());
+        // The two ROM spellings answer the same question, as the charset pairs below do, so a
+        // flag naming one clears what the file said about the other. Saving both let the
+        // pair, which `roms` reads first, win against the image typed last time.
+        if self.rom.is_some() || self.rom_image.is_some() {
+            out.roms.system = match self.rom.as_deref() {
+                Some([a, b]) => Some([a.clone(), b.clone()]),
+                _ => None,
+            };
+            out.roms.system_image = self.rom_image.clone();
         }
         // A file and a built-in set answer the same question, so a flag naming one clears
         // whatever the file said about the other.
@@ -635,39 +637,44 @@ impl MachineArgs {
                 })
         };
 
-        // A flag first, then whatever was saved. Each pair is resolved together so a
-        // saved file path is not half-overridden by a flag naming a built-in set. A saved
-        // file that has gone is passed over: `vetted` has said so, once.
+        // Flags or whatever was saved, a pair at a time: a flag naming either half of a pair
+        // sets the whole pair, so a typed `--charset-set` is not beaten by a saved charset
+        // file, nor a typed `--rom-image` by a saved ROM pair. Falling back half by half, as
+        // this did, let the saved file half win against the typed half. A saved file that has
+        // gone is passed over: `vetted` has said so, once.
         let saved = self.saved().map(|c| &c.roms);
         let there = |p: &Option<PathBuf>| p.clone().filter(|p| p.exists());
-        let charset_file = self
-            .charset
-            .clone()
-            .or_else(|| saved.and_then(|r| there(&r.charset)));
-        let charset_named = self
-            .charset_set
-            .clone()
-            .or_else(|| saved.and_then(|r| r.charset_set.clone()));
-        let rom_pair = self.rom.clone().or_else(|| {
-            saved.and_then(|r| {
-                r.system
-                    .as_ref()
-                    .filter(|pair| pair.iter().all(|p| p.exists()))
-                    .map(|p| p.to_vec())
-            })
-        });
-        let rom_image = self
-            .rom_image
-            .clone()
-            .or_else(|| saved.and_then(|r| there(&r.system_image)));
-        let charset_b_file = self
-            .charset_b
-            .clone()
-            .or_else(|| saved.and_then(|r| there(&r.charset_b)));
-        let charset_b_named = self
-            .charset_b_set
-            .clone()
-            .or_else(|| saved.and_then(|r| r.charset_b_set.clone()));
+        let (charset_file, charset_named) = if self.charset.is_some() || self.charset_set.is_some()
+        {
+            (self.charset.clone(), self.charset_set.clone())
+        } else {
+            (
+                saved.and_then(|r| there(&r.charset)),
+                saved.and_then(|r| r.charset_set.clone()),
+            )
+        };
+        let (rom_pair, rom_image) = if self.rom.is_some() || self.rom_image.is_some() {
+            (self.rom.clone(), self.rom_image.clone())
+        } else {
+            (
+                saved.and_then(|r| {
+                    r.system
+                        .as_ref()
+                        .filter(|pair| pair.iter().all(|p| p.exists()))
+                        .map(|p| p.to_vec())
+                }),
+                saved.and_then(|r| there(&r.system_image)),
+            )
+        };
+        let (charset_b_file, charset_b_named) =
+            if self.charset_b.is_some() || self.charset_b_set.is_some() {
+                (self.charset_b.clone(), self.charset_b_set.clone())
+            } else {
+                (
+                    saved.and_then(|r| there(&r.charset_b)),
+                    saved.and_then(|r| r.charset_b_set.clone()),
+                )
+            };
 
         let charset = match (&charset_file, &charset_named) {
             (Some(p), _) => read(p)?,
@@ -1288,8 +1295,21 @@ fn main() -> Result<()> {
             a.machine.load_settings(discover)?;
             serve(a)
         }
-        Some(Command::Asm(a)) => asm::asm(a),
-        Some(Command::Basic(a)) => basic::basic(a),
+        // These take the machine flags when they boot a machine, so a settings file named
+        // with `--config` is read; neither goes looking for one on its own. They ran the
+        // default machine, and a named file that was not there went unnoticed.
+        Some(Command::Asm(mut a)) => {
+            if a.run {
+                a.machine.load_settings(false)?;
+            }
+            asm::asm(a)
+        }
+        Some(Command::Basic(mut a)) => {
+            if let basic::BasicOp::Run(r) = &mut a.op {
+                r.machine.load_settings(false)?;
+            }
+            basic::basic(a)
+        }
         Some(Command::Tape(a)) => tape::tape(a),
         Some(Command::Disk(a)) => disk::disk(a),
         Some(Command::Dos(a)) => dos::dos(a),
@@ -2559,6 +2579,56 @@ mod tests {
         assert!(!discovers_settings(&mcp), "an agent surface must not");
         assert!(!discovers_settings(&serve));
         assert!(!discovers_settings(&tool));
+    }
+
+    /// A flag naming either half of a ROM or character-set pair beats the whole saved pair.
+    ///
+    /// Each half fell back to the saved value on its own, and then the file half won: a saved
+    /// `roms.charset` beat a typed `--charset-set`, and a saved ROM pair a typed `--rom-image`.
+    #[test]
+    fn a_typed_rom_or_charset_flag_beats_the_saved_pair() {
+        let dir = std::env::temp_dir().join(format!("trs80-pairs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let old_charset = dir.join("old-charset.bin");
+        std::fs::write(&old_charset, CharSet::parse("2").unwrap().bytes()).unwrap();
+        let v13: &[u8] = include_bytes!("../../../roms/system/level2-v1.3.bin");
+        let (a, b) = (dir.join("a.bin"), dir.join("b.bin"));
+        std::fs::write(&a, &v13[..8192]).unwrap();
+        std::fs::write(&b, &v13[8192..]).unwrap();
+        let config = dir.join("trs80.toml");
+        std::fs::write(
+            &config,
+            format!(
+                "[roms]\ncharset = {:?}\nsystem = [{:?}, {:?}]\n",
+                old_charset, a, b
+            ),
+        )
+        .unwrap();
+
+        let v10 = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../roms/system/level2-v1.0.bin");
+        let mut args = MachineArgs {
+            config_file: Some(config.clone()),
+            charset_set: Some("4".into()),
+            rom_image: Some(v10.clone()),
+            ..Default::default()
+        };
+        args.load_settings(false).unwrap();
+        let roms = args.roms().unwrap();
+        assert!(
+            roms.charset == CharSet::parse("4").unwrap().bytes(),
+            "the saved file won"
+        );
+        assert!(
+            roms.system[..] == std::fs::read(&v10).unwrap()[..],
+            "the saved pair won"
+        );
+
+        // And what is saved afterwards is the flags' pair, not a mixture.
+        let saved = args.effective_settings();
+        assert_eq!(saved.roms.system, None, "{:?}", saved.roms);
+        assert_eq!(saved.roms.system_image.as_deref(), Some(v10.as_path()));
+        assert_eq!(saved.roms.charset, None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// `--no-config` wins, and a named file is read even where discovery is off.

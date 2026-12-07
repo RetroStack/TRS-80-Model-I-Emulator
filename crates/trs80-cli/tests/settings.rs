@@ -375,3 +375,44 @@ fn a_named_config_works_on_a_surface_that_does_not_discover() {
     assert!(ok, "{out}");
     assert!(out.contains("48K"), "--config must be honoured here: {out}");
 }
+
+/// `basic run` and `asm --run` read a settings file they are told about, and only then.
+///
+/// Both take the machine flags, `--config` among them, and its help says naming a file works
+/// for every subcommand. But neither read it: the default 16K machine ran, and a named file
+/// that was not there was not even noticed.
+#[test]
+fn a_named_config_is_honoured_by_basic_run_and_asm_run() {
+    let home = Dir::new("named-run");
+    // Found in the working directory, it is not read: these do not go looking.
+    home.settings(EI_48K);
+    let named = home.path().join("trs80.toml");
+    std::fs::write(home.path().join("p.bas"), "10 PRINT MEM\n").unwrap();
+
+    let (out, ok) = run_in(home.path(), &["basic", "run", "p.bas"]);
+    assert!(ok, "{out}");
+    assert!(free_memory(&out) < 20_000, "a found file was read: {out}");
+
+    let (out, ok) = run_in(
+        home.path(),
+        &["basic", "run", "p.bas", "--config", named.to_str().unwrap()],
+    );
+    assert!(ok, "{out}");
+    assert!(
+        free_memory(&out) > 40_000,
+        "--config was not honoured: {out}"
+    );
+
+    // Named by hand and missing is a mistake worth stopping for, in both.
+    let (out, ok) = run_in(
+        home.path(),
+        &["basic", "run", "p.bas", "--config", "/nowhere/at/all.toml"],
+    );
+    assert!(!ok, "a named file that is not there must fail: {out}");
+    std::fs::write(home.path().join("p.asm"), "        RET\n").unwrap();
+    let (out, ok) = run_in(
+        home.path(),
+        &["asm", "p.asm", "--run", "--config", "/nowhere/at/all.toml"],
+    );
+    assert!(!ok, "a named file that is not there must fail: {out}");
+}

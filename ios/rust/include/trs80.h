@@ -19,10 +19,12 @@
  * - Every `char *` returned here must go back to `trs80_string_free`. Swift cannot free a
  *   Rust allocation — different allocators, and `free()` on one of ours is undefined
  *   behaviour that usually appears to work.
- * - A function that can fail says so by its return value and leaves a sentence in
- *   `trs80_last_error`, which takes it. Errors are prose because they come from six
- *   crates with six error types, and nothing above would do anything with a code except
- *   look up the same sentence.
+ * - A function that can fail leaves a sentence in `trs80_last_error`, which takes it. One
+ *   that returns a value says so by it; one that returns nothing (a key, typing, sound, a
+ *   start address, a chat action) cannot, so ask after every such call. Each call clears
+ *   what the one before it left on its thread, so ask straight after. Errors are prose
+ *   because they come from six crates with six error types, and nothing above would do
+ *   anything with a code except look up the same sentence.
  * - Nothing here blocks. The machine runs on a thread of its own and these read what it
  *   last published.
  */
@@ -141,7 +143,8 @@ void trs80_set_look(trs80_t *handle, bool green, bool scanlines);
  * TRS80_SOURCE_PAD for the game pad over the screen. The two reach different planes of the
  * matrix and are wire-OR'd together, exactly as two parallel switches on one key would be —
  * so a thumb lifting off the pad's SPACE cannot release the space bar the other hand is
- * holding. An unknown source is refused and recorded rather than silently treated as one.
+ * holding. An unknown source, or a code past the matrix, is refused, with the reason left in
+ * trs80_last_error rather than the key silently treated as another.
  */
 void trs80_key(trs80_t *handle, int code, bool down, int source);
 

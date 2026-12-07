@@ -435,7 +435,7 @@ final class Machine {
         let text = name.withCString {
             Native.takingString(trs80_read_source(h, $0))
         }
-        if text == nil { fail(Native.lastError ?? "that file could not be read") }
+        if text == nil { failed("that file could not be read") }
         return text
     }
 
@@ -448,7 +448,7 @@ final class Machine {
                 trs80_write_source(h, n, t)
             }
         }
-        if !ok { fail(Native.lastError ?? "that file could not be written") }
+        if !ok { failed("that file could not be written") }
         return ok
     }
 
@@ -597,7 +597,7 @@ final class Machine {
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let path = object["path"] as? String
         else {
-            fail(Native.lastError ?? "\(name) could not be added")
+            failed("\(name) could not be added")
             return nil
         }
         say(object["said"] as? String ?? "added \(name)")
@@ -613,7 +613,7 @@ final class Machine {
               let data = json.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else {
-            fail(Native.lastError ?? "that program could not be loaded")
+            failed("that program could not be loaded")
             return nil
         }
         say(object["said"] as? String ?? "loaded \(name)")
@@ -631,7 +631,7 @@ final class Machine {
             Native.takingString(trs80_screenshot(h, $0))
         }
         guard let path else {
-            fail(Native.lastError ?? "the screenshot could not be written")
+            failed("the screenshot could not be written")
             return nil
         }
         say("screenshot saved")
@@ -739,7 +739,7 @@ final class Machine {
                 address.withCString { a in trs80_chat_setup(h, p, m, a) }
             }
         }
-        if !ok { fail(Native.lastError ?? "the chat could not begin") }
+        if !ok { failed("the chat could not begin") }
         return ok
     }
 
@@ -830,7 +830,7 @@ final class Machine {
         let ok = provider.withCString { p in
             address.withCString { a in trs80_chat_ask_provider(h, p, a, list) }
         }
-        if !ok { fail(Native.lastError ?? "that provider is not known") }
+        if !ok { failed("that provider is not known") }
     }
 
     // MARK: - Panels
@@ -940,7 +940,7 @@ final class Machine {
         guard let h = handle else { return false }
         let said = config.withCString { trs80_reconfigure(h, $0) }
         guard let text = Native.takingString(said) else {
-            fail(Native.lastError ?? "that machine could not be built")
+            failed("that machine could not be built")
             return false
         }
         say(text)
@@ -958,9 +958,19 @@ final class Machine {
 
     // MARK: - Plumbing
 
+    /// A call that answers nothing. Whatever reason it left in the library is shown, as
+    /// Android's `guard` shows the exception the same call throws there: a key past the matrix,
+    /// a start address refused, sound that would not switch, a chat action unknown, or a panic.
+    /// They were dropped, and the reason turned up later against an unrelated failure.
     private func call(_ body: (UnsafeMutableRawPointer) -> Void) {
         guard let h = handle else { return }
         body(h)
+        if let why = Native.lastError { fail(why) }
+    }
+
+    /// Show why the call just made failed: the library's reason, or `fallback` when it left none.
+    private func failed(_ fallback: String) {
+        fail(Native.lastError ?? fallback)
     }
 
     /// Run a call that names a title and answers with what to tell the person, and tell them.
@@ -971,7 +981,7 @@ final class Machine {
         guard let h = handle else { return false }
         let said = id.withCString { Native.takingString(body(h, $0)) }
         guard let said else {
-            fail(Native.lastError ?? "that did not work")
+            failed("that did not work")
             return false
         }
         say(said)
@@ -998,7 +1008,7 @@ final class Machine {
         if ok {
             say(said())
         } else {
-            fail(Native.lastError ?? "that did not work")
+            failed("that did not work")
         }
         return ok
     }

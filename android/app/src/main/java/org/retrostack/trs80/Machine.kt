@@ -596,8 +596,17 @@ class Machine private constructor(
      * The two are different answers and a search box has to be able to tell them apart.
      */
     fun find(needle: String, from: Int): Result<Int?> =
-        if (closed) Result.success(null)
-        else runCatching { Native.nativeFind(handle, needle, from).takeIf { it >= 0 } }
+        if (closed) {
+            Result.success(null)
+        } else {
+            // The refusal the library throws, as `guard` catches it, and nothing else: an Error
+            // is not a needle that could not be read, and is left to end the app as any would.
+            try {
+                Result.success(Native.nativeFind(handle, needle, from).takeIf { it >= 0 })
+            } catch (e: RuntimeException) {
+                Result.failure(e)
+            }
+        }
 
     /**
      * Power-cycles with a different machine.

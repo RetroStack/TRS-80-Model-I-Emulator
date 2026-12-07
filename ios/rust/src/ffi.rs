@@ -37,30 +37,40 @@ use crate::emu::Emu;
 use crate::frame::{Look, FRAME_BYTES};
 use crate::keys;
 use crate::panics;
+use std::cell::RefCell;
 use std::ffi::{c_char, c_double, c_float, c_int, c_uchar, c_void, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-/// What went wrong last, for [`trs80_last_error`].
-///
-/// A `Mutex` rather than a thread-local, because the audio render block is a different
-/// thread from the one that would ask — and an error raised there that the app could not
-/// read would be invisible.
-static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
-
-fn remember(message: impl Into<String>) {
-    if let Ok(mut slot) = LAST_ERROR.lock() {
-        *slot = Some(message.into());
-    }
+thread_local! {
+    /// Why the last call on this thread failed, for [`trs80_last_error`].
+    ///
+    /// The thread's own, and cleared as every call starts, so it is always the reason for the
+    /// call just made. It was one global slot that only reading emptied: a reason the app did
+    /// not read, from a call that answers nothing, stayed there and was shown later against an
+    /// unrelated failure. The app makes its calls and reads the reason on its main thread; the
+    /// audio render block, the one other thread, records nothing.
+    static LAST_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-/// Run something, turning a panic into a recorded error and the fallback value.
+fn remember(message: impl Into<String>) {
+    LAST_ERROR.with_borrow_mut(|slot| *slot = Some(message.into()));
+}
+
+/// Run an entry point, starting with no reason left over, and turning a panic into a recorded
+/// error and the fallback value.
 ///
 /// The error is the one sentence both phones say. The panic's thread, place and message are
 /// kept by the hook [`trs80_new`] installs, for [`trs80_panic_detail`]: reading them out of
 /// the payload here would miss every panic on a thread that is not an entry point's.
 fn guarded<T>(fallback: T, body: impl FnOnce() -> T) -> T {
+    LAST_ERROR.with_borrow_mut(|slot| *slot = None);
+    keeping(fallback, body)
+}
+
+/// [`guarded`] without clearing the reason, for the two calls that read what the last one left.
+fn keeping<T>(fallback: T, body: impl FnOnce() -> T) -> T {
     match catch_unwind(AssertUnwindSafe(body)) {
         Ok(v) => v,
         Err(_) => {
@@ -124,14 +134,14 @@ pub unsafe extern "C" fn trs80_string_free(p: *mut c_char) {
     }
 }
 
-/// What went wrong last, or null. The caller frees it.
+/// Why the last call on this thread failed, or null. Takes it, and the next call clears it
+/// anyway. The caller frees it.
 #[no_mangle]
 pub extern "C" fn trs80_last_error() -> *mut c_char {
-    guarded(std::ptr::null_mut(), || {
-        match LAST_ERROR.lock().ok().and_then(|mut s| s.take()) {
-            Some(message) => hand_over(message),
-            None => std::ptr::null_mut(),
-        }
+    keeping(std::ptr::null_mut(), || {
+        LAST_ERROR
+            .with_borrow_mut(Option::take)
+            .map_or(std::ptr::null_mut(), hand_over)
     })
 }
 
@@ -140,7 +150,7 @@ pub extern "C" fn trs80_last_error() -> *mut c_char {
 /// [`trs80_last_error`].
 #[no_mangle]
 pub extern "C" fn trs80_panic_detail() -> *mut c_char {
-    guarded(std::ptr::null_mut(), || {
+    keeping(std::ptr::null_mut(), || {
         panics::take().map_or(std::ptr::null_mut(), hand_over)
     })
 }
@@ -1600,11 +1610,47 @@ mod tests {
         unsafe { trs80_free(handle) };
     }
 
+    /// The panic detail is one slot for the process, and tests run side by side: the two that
+    /// read it take turns, or one takes the other's.
+    static PANIC_SLOT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Every call starts with no reason left over. A reason the app did not read stayed in the
+    /// one global slot and was shown later, against an unrelated failure, while a call that
+    /// answers nothing had its own reason dropped.
+    #[test]
+    fn a_reason_lasts_until_the_next_call() {
+        let _turn = PANIC_SLOT.lock().unwrap_or_else(|e| e.into_inner());
+        let root = root("reason");
+        let handle = unsafe { trs80_new(root.as_ptr(), std::ptr::null(), false, false) };
+        assert!(!handle.is_null());
+        let (mut longs, mut doubles) = ([0u64; 8], [0f64; 3]);
+
+        trs80_key(handle, 0, true, 99);
+        assert!(unsafe { trs80_status(handle, longs.as_mut_ptr(), doubles.as_mut_ptr()) });
+        assert!(
+            trs80_last_error().is_null(),
+            "the next call cleared the reason nobody read"
+        );
+
+        trs80_key(handle, 0, true, 99);
+        assert!(
+            trs80_panic_detail().is_null(),
+            "asking for a panic first, as Swift does"
+        );
+        let why = trs80_last_error();
+        assert!(!why.is_null(), "a void call's reason waits to be read");
+        let text = unsafe { CStr::from_ptr(why) }.to_str().unwrap().to_string();
+        unsafe { trs80_string_free(why) };
+        assert_eq!(text, "no input source 99");
+        unsafe { trs80_free(handle) };
+    }
+
     /// A panic inside an entry point says the one sentence, and leaves its place and message to
     /// be read: it was the sentence alone, and the default hook wrote the rest to a stderr a
     /// phone does not keep.
     #[test]
     fn a_panic_leaves_its_sentence_and_its_detail() {
+        let _turn = PANIC_SLOT.lock().unwrap_or_else(|e| e.into_inner());
         let root = root("panic");
         let handle = unsafe { trs80_new(root.as_ptr(), std::ptr::null(), false, false) };
         assert!(!handle.is_null(), "starting a machine installs the hook");

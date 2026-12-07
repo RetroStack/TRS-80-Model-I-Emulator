@@ -305,6 +305,19 @@ struct Status {
     at: std::time::Instant,
 }
 
+/// A file's folder and its name, for rooting an agent at the folder and passing it the name. A
+/// bare name is in the working folder, `.`: its parent is "", which cannot be opened.
+pub(crate) fn dir_and_name(path: &std::path::Path) -> Option<(&std::path::Path, &std::ffi::OsStr)> {
+    let file = path.file_name()?;
+    let dir = path.parent()?;
+    let dir = if dir.as_os_str().is_empty() {
+        std::path::Path::new(".")
+    } else {
+        dir
+    };
+    Some((dir, file))
+}
+
 /// How long a message stays up. Long enough to read, short enough not to become part of
 /// the furniture.
 const STATUS_LIFETIME: std::time::Duration = std::time::Duration::from_secs(8);
@@ -1009,7 +1022,7 @@ impl App {
     /// rather than reaching for `postcard` here keeps the wire format — and the version
     /// peek that reads it back — in one place.
     fn state_file(&mut self, path: &std::path::Path, op: &str) -> Result<String, String> {
-        let (Some(dir), Some(file)) = (path.parent(), path.file_name()) else {
+        let Some((dir, file)) = dir_and_name(path) else {
             return Err(format!("{}: no directory to write to", path.display()));
         };
         let root =
@@ -1129,13 +1142,16 @@ impl App {
     /// neighbours it `INCLUDE`s — `Options::include` is only wired up when a path was
     /// given, so reading the file here and passing `source` would have failed on an
     /// include with a missing-symbol error rather than a missing file.
-    pub(crate) fn load_program(&mut self, path: &std::path::Path) {
+    ///
+    /// Answers where this program starts, when it loaded and names one.
+    pub(crate) fn load_program(&mut self, path: &std::path::Path) -> Option<u16> {
         let Some(kind) = trs80_host::media::program_kind(path) else {
-            return self.fail(format!(
+            self.fail(format!(
                 "{}: not a program this machine can load. Source is .asm or .bas; a \
                  built program is .cmd",
                 path.display()
             ));
+            return None;
         };
         // Only a `.bas` needs the machine running: it is typed in through the keyboard, so a
         // paused machine would swallow every keystroke. An `.asm` or a `.cmd` is written
@@ -1143,19 +1159,27 @@ impl App {
         // breakpoint parks the machine — refusing everything would mean hitting a breakpoint
         // silently broke the media library, with a message about something nobody did.
         if kind == "bas" && self.session.view().paused {
-            return self.fail("a BASIC program is typed in, so the machine has to be running");
+            self.fail("a BASIC program is typed in, so the machine has to be running");
+            return None;
         }
-        let (Some(dir), Some(file)) = (path.parent(), path.file_name()) else {
-            return self.fail(format!("{}: no directory to load from", path.display()));
+        let Some((dir, file)) = dir_and_name(path) else {
+            self.fail(format!("{}: no directory to load from", path.display()));
+            return None;
         };
         let root = match trs80_agent::root::Root::new(dir) {
             Ok(r) => r,
-            Err(e) => return self.fail(format!("{}: {e}", dir.display())),
+            Err(e) => {
+                self.fail(format!("{}: {e}", dir.display()));
+                return None;
+            }
         };
         let mut agent = match trs80_agent::Agent::with_root(self.session.clone(), &self.roms, root)
         {
             Ok(a) => a,
-            Err(e) => return self.fail(e.to_string()),
+            Err(e) => {
+                self.fail(e.to_string());
+                return None;
+            }
         };
         let outcome = agent.dispatch(trs80_agent::Request::Trs80File(trs80_agent::FileReq {
             op: "load".into(),
@@ -1167,7 +1191,8 @@ impl App {
             Ok(reply) => {
                 // A `.asm` or a `/CMD` reports where to start, which is the next thing
                 // anyone wants; a `.bas` does not, because `RUN` is how you start one.
-                if let Some(entry) = reply.entry() {
+                let entry = reply.entry();
+                if let Some(entry) = entry {
                     self.run_from = format!("{entry:04X}");
                 }
                 self.drawn = None;
@@ -1184,8 +1209,12 @@ impl App {
                     }
                 }
                 self.say(note);
+                entry
             }
-            Err(e) => self.fail(e.to_string()),
+            Err(e) => {
+                self.fail(e.to_string());
+                None
+            }
         }
     }
 
@@ -1372,15 +1401,24 @@ impl App {
                     (_, _, false, Err(e)) => self.fail(e.to_string()),
                 }
             }
-            Media::Program(_) => {
-                self.load_program(&path);
+            Media::Program(kind) => {
+                let entry = self.load_program(&path);
                 // `load_program` fills in the entry point and stops. From a library
                 // button there is no Program tab in view to notice that it did, so the
-                // one thing anyone wants next has to happen here.
+                // one thing anyone wants next has to happen here: from this program's own
+                // entry, never one left over from the program before it.
                 if start && !self.status.as_ref().is_some_and(|s| s.failed) {
-                    let addr = self.run_from.clone();
-                    if !addr.is_empty() {
-                        self.run_from_address(&format!("0x{addr}"));
+                    match entry {
+                        Some(entry) => self.run_from_address(&format!("0x{entry:04X}")),
+                        None => {
+                            let loaded = self.status.as_ref().map_or("", |s| &s.text);
+                            let next = if kind == "bas" {
+                                "type RUN to start it"
+                            } else {
+                                "not started: it names no entry point"
+                            };
+                            self.say(format!("{loaded} - {next}"));
+                        }
                     }
                 }
             }
@@ -3049,6 +3087,42 @@ mod tests {
             .set(Edit::CharSet(CharSource::File(dir.0.join("missing.bin"))));
         let err = app.rebuild_roms().expect_err("no file at all");
         assert!(err.contains("missing.bin"), "names the file: {err}");
+    }
+
+    /// "Load and start" starts only a program that names where to start.
+    ///
+    /// The entry point was kept from whatever loaded last, so a source with no `END <addr>`
+    /// loaded and then jumped into the program before it, saying "started at" its address.
+    #[test]
+    fn load_and_start_does_not_start_at_the_last_programs_entry() {
+        let dir = Scratch::new("load-and-start");
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Unthrottled);
+        let first = dir.0.join("first.asm");
+        std::fs::write(&first, "\tORG\t7D00h\nstart:\tJR\tstart\n\tEND\tstart\n").unwrap();
+        app.accept_file(first, true);
+        assert!(said(&app).contains("started at 0x7D00"), "{}", said(&app));
+
+        let second = dir.0.join("second.asm");
+        std::fs::write(&second, "\tORG\t7000h\n\tLD\tA,2\n\tRET\n").unwrap();
+        app.accept_file(second, true);
+        let msg = said(&app);
+        assert!(!msg.contains("started at"), "{msg}");
+        assert!(msg.contains("not started"), "and says why: {msg}");
+        app.session.shutdown();
+    }
+
+    /// A bare file name is in the folder the window was started in: its parent is "", which
+    /// cannot be opened as a folder, so Load, Save to file and Load file all failed.
+    #[test]
+    fn a_bare_file_name_is_in_the_working_folder() {
+        use std::path::Path;
+        let parts =
+            |p: &str| dir_and_name(Path::new(p)).map(|(d, f)| (d.to_path_buf(), f.to_owned()));
+        assert_eq!(parts("game.bas"), Some((".".into(), "game.bas".into())));
+        assert_eq!(parts("a/b.state"), Some(("a".into(), "b.state".into())));
+        assert_eq!(parts("/x/y"), Some(("/x".into(), "y".into())));
+        assert_eq!(parts("/"), None);
+        assert_eq!(parts(""), None);
     }
 
     /// Picking a second tape replaces the first, rather than refusing.

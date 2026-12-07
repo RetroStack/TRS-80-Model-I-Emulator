@@ -81,6 +81,40 @@ internal fun opensFile(hasFile: Boolean, recreated: Boolean, fromRecents: Boolea
     hasFile && !recreated && !fromRecents
 
 /**
+ * Why a file handed in by an intent with [action] at a [scheme] address is not taken, or null
+ * when it is.
+ *
+ * The activity is exported, and an explicit intent reaches it whatever its filters say. It took
+ * any intent's address, and `openInputStream` reads `file:` paths too, so another app on the
+ * phone could have it copy this app's own private files into the library, and run a program
+ * among them. What a file manager hands over is a VIEW of a `content:` address, and only that is
+ * taken.
+ */
+internal fun intentRefusal(action: String?, scheme: String?): String? = when {
+    action != VIEW -> "nothing opened: only a file another app opens here is taken"
+    !scheme.equals("content", ignoreCase = true) ->
+        "nothing opened: \"${scheme ?: ""}\" addresses are not taken, only files another app hands over"
+    else -> null
+}
+
+/**
+ * Why the file called [name], which the host's table calls [kind], is not opened from an intent,
+ * or null when it is: a tape, a disk or a program. Anything else was tried as a program, which
+ * only ever failed, after it had been copied into the library.
+ */
+internal fun fileRefusal(name: String, kind: MediaKind?): String? = when {
+    kind?.kind in OPENED -> null
+    kind?.whyNot != null -> "nothing opened: $name: ${kind.whyNot}"
+    else -> "nothing opened: $name is not a tape, disk or program"
+}
+
+/** The intent action a file manager opens a file with. */
+private const val VIEW = "android.intent.action.VIEW"
+
+/** What an opened file may be, in the host's table's words. */
+private val OPENED = setOf("disk", "tape", "program")
+
+/**
  * The one activity.
  *
  * ## The lifecycle rules, which are the whole of a mobile port's difficulty
@@ -179,17 +213,28 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
     }
 
-    /** Copy what a file manager handed us into the library, then put it where it goes. */
+    /**
+     * Copy what a file manager handed us into the library, then put it where it goes. Only a
+     * VIEW of a `content:` address, and only a tape, a disk or a program: see [intentRefusal].
+     */
     private fun handleIntent(intent: Intent?) {
         val uri = intent?.data ?: return
         val m = machine ?: return
+        intentRefusal(intent.action, uri.scheme)?.let {
+            m.fail(it)
+            return
+        }
         lifecycleScope.launch {
             runCatching {
                 val name = displayName(this@MainActivity, uri)
+                // The host's table decides, as it does in the library.
+                val kind = MediaKind.of(Machine.media, name)
+                fileRefusal(name, kind)?.let {
+                    m.fail(it)
+                    return@runCatching
+                }
                 val inside = copyIntoLibrary(this@MainActivity, uri, name, m) ?: return@runCatching
-                // The host's table decides, as it does in the library. Anything it does not
-                // name is tried as a program, as before.
-                when (MediaKind.of(Machine.media, name)?.kind) {
+                when (kind?.kind) {
                     "disk" -> m.insertDisk(0, inside)
                     "tape" -> m.insertTape(0, inside)
                     else -> m.loadProgram(inside)?.let { m.startAt(it) }

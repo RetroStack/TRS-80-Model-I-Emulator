@@ -28,7 +28,10 @@ and a Compose app.
 | Debugger | Registers, disassembly and a memory window, live while the machine runs |
 
 Files open from a file manager as well as from the app: tapping a `.dsk` anywhere on the
-device offers this app, and it goes into drive 0.
+device offers this app, and it goes into drive 0. Only what a file manager hands over is taken,
+a tape, a disk or a program behind a `content:` address; another app pointing the activity at a
+`file:` path, or at anything else, is refused with a message, so it cannot have the app copy
+its own private files into the library.
 
 Files leave the app the same way they arrive, one at a time and only when asked. Each library
 row has Share, which hands the file to an app you choose, Export…, which copies it to a place

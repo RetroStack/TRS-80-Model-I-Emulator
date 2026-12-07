@@ -78,7 +78,7 @@ pub fn body(c: &Conversation) -> Value {
             Turn::Results(outcomes) => messages.extend(
                 outcomes
                     .iter()
-                    .map(|o| json!({"role": "tool", "tool_name": o.name, "content": o.text})),
+                    .map(|o| json!({"role": "tool", "tool_name": o.name, "content": o.marked()})),
             ),
         }
     }
@@ -302,6 +302,32 @@ mod tests {
         assert!(r.cleartext);
         assert!(r.auth.is_none());
         assert_eq!(r.timeout, 600);
+    }
+
+    /// Ollama has no flag for a failed call either, so the result says it failed.
+    #[test]
+    fn a_failed_call_is_marked_as_one() {
+        let outcome = |error| Outcome {
+            id: "call_0".into(),
+            name: "trs80_screen".into(),
+            text: "no such region".into(),
+            error,
+        };
+        for (error, said) in [(false, "no such region"), (true, "Error: no such region")] {
+            let turns = vec![
+                Turn::User("Read the screen.".into()),
+                Turn::Results(vec![outcome(error)]),
+            ];
+            let c = Conversation {
+                model: "qwen3:4b",
+                system: "rules",
+                tools: &[],
+                turns: &turns,
+                max_tokens: 8192,
+                to: "ollama",
+            };
+            assert_eq!(body(&c)["messages"][2]["content"], said);
+        }
     }
 
     #[test]

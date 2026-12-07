@@ -237,6 +237,21 @@ pub fn editor(call: &Call, buffer: &str, seen: &mut Seen) -> (Outcome, Option<St
             if old.is_empty() {
                 return (failed(call, "old is empty; give the text to find"), None);
             }
+            // `read` shows a CRLF source without its CRs, so the model's text has bare line
+            // feeds: matched as written first, then with CRLF, and new text takes the source's
+            // endings either way.
+            let crlf = buffer.contains("\r\n");
+            let (old, new) = if crlf {
+                let wanted = if buffer.contains(old) {
+                    old.to_string()
+                } else {
+                    to_crlf(old)
+                };
+                (wanted, to_crlf(new))
+            } else {
+                (old.to_string(), new.to_string())
+            };
+            let (old, new) = (old.as_str(), new.as_str());
             match buffer.matches(old).count() {
                 1 => {
                     let at = buffer.find(old).unwrap_or(0);
@@ -336,6 +351,11 @@ pub fn failed(call: &Call, why: &str) -> Outcome {
 }
 
 /// A call's arguments as an object, or `None` if they are anything else.
+/// `text` with every line ending a CRLF, whichever it had.
+fn to_crlf(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\n', "\r\n")
+}
+
 fn arguments(call: &Call) -> Option<Value> {
     match &call.input {
         Value::Object(_) => Some(call.input.clone()),
@@ -568,6 +588,44 @@ mod tests {
             o.text.contains(&footer),
             "{footer} in {}",
             &o.text[o.text.len() - 80..]
+        );
+    }
+
+    /// `read` shows a CRLF source as lines without their CR, so the model copies text with bare
+    /// line feeds; a replace of two lines matched nothing, and new text with line feeds mixed
+    /// the endings.
+    #[test]
+    fn a_multi_line_replace_matches_in_a_crlf_source() {
+        let source = "start:\r\n\tLD\tA,1\r\n\tLD\tB,2\r\n\tRET\r\n";
+        let mut seen = Seen::default();
+        let (o, changed) = editor(
+            &call(
+                EDITOR,
+                json!({"op": "replace", "old": "\tLD\tA,1\n\tLD\tB,2", "new": "\tLD\tA,3\n\tLD\tB,4\n\tNOP"}),
+            ),
+            source,
+            &mut seen,
+        );
+        assert!(!o.error, "{}", o.text);
+        assert_eq!(o.text, "replaced, at lines 2-4");
+        assert_eq!(
+            changed.unwrap(),
+            "start:\r\n\tLD\tA,3\r\n\tLD\tB,4\r\n\tNOP\r\n\tRET\r\n"
+        );
+
+        // A one-line replace in the same source keeps its endings too.
+        let (o, changed) = editor(
+            &call(
+                EDITOR,
+                json!({"op": "replace", "old": "\tRET", "new": "\tNOP\n\tRET"}),
+            ),
+            source,
+            &mut seen,
+        );
+        assert!(!o.error, "{}", o.text);
+        assert_eq!(
+            changed.unwrap(),
+            "start:\r\n\tLD\tA,1\r\n\tLD\tB,2\r\n\tNOP\r\n\tRET\r\n"
         );
     }
 

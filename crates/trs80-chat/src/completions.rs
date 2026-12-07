@@ -27,7 +27,7 @@ pub fn body(c: &Conversation, tokens: &str) -> Value {
             Turn::Results(outcomes) => messages.extend(
                 outcomes
                     .iter()
-                    .map(|o| json!({"role": "tool", "tool_call_id": o.id, "content": o.text})),
+                    .map(|o| json!({"role": "tool", "tool_call_id": o.id, "content": o.marked()})),
             ),
         }
     }
@@ -184,6 +184,25 @@ mod tests {
                 error: false,
             }]),
         ]
+    }
+
+    /// Only Anthropic's format has a flag for a failed call, and the others dropped it, so a
+    /// refused call reached the model exactly as a result would.
+    #[test]
+    fn a_failed_call_is_marked_as_one() {
+        let mut turns = a_round();
+        let tools = tools();
+        let b = body(&conversation(&turns, &tools, "openai"), "max_tokens");
+        assert_eq!(b["messages"][3]["content"], "3C00: 20");
+        if let Some(Turn::Results(outcomes)) = turns.last_mut() {
+            outcomes[0].error = true;
+            outcomes[0].text = "addr needs a hex address".into();
+        }
+        let b = body(&conversation(&turns, &tools, "openai"), "max_tokens");
+        assert_eq!(
+            b["messages"][3]["content"],
+            "Error: addr needs a hex address"
+        );
     }
 
     #[test]

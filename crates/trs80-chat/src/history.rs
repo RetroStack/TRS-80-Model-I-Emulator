@@ -38,6 +38,18 @@ pub struct Outcome {
     pub error: bool,
 }
 
+impl Outcome {
+    /// The result as a format with no flag for a failed call sends it: said to have failed
+    /// when it did, so the model never takes a refusal for a result.
+    pub(crate) fn marked(&self) -> String {
+        if self.error {
+            format!("Error: {}", self.text)
+        } else {
+            self.text.clone()
+        }
+    }
+}
+
 /// A reply exactly as a provider sent it, to send back to that provider.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sent {

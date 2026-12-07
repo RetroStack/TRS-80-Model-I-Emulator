@@ -90,28 +90,48 @@ impl UploadDir {
         Self::wrap(path, false)
     }
 
-    /// A fresh directory under the system temp dir, named for this process.
+    /// A fresh directory under the system temp dir, made new for this run.
     ///
     /// The default, because an upload is a thing you are doing now rather than a thing
     /// you are collecting, and a folder that quietly accumulates other people's files
     /// between runs is a surprise.
     ///
-    /// It is emptied **when a run starts**, which is the guarantee that actually holds:
-    /// `Drop` removes it too, but a server is normally ended with a signal and `Drop`
-    /// does not run for one. What is promised is that a run never begins with someone
-    /// else's files in it, and that what is left behind is under the directory the
-    /// system already cleans.
+    /// Its name has a random part and it is made new, readable only by this user, so no
+    /// one can have made it first. Named for the process id and taken over if it was
+    /// already there, it could be made in advance on a shared `/tmp` by another user, who
+    /// could then read the uploads and plant files the media picker offers. Each run
+    /// starts in an empty folder of its own; `Drop` removes it, but a server ended with a
+    /// signal never runs `Drop`, and what is left is under the directory the system cleans.
     pub fn scratch() -> std::io::Result<UploadDir> {
-        let mut path = std::env::temp_dir();
-        path.push(format!("trs80-uploads-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700));
+        let base = std::env::temp_dir();
+        for _ in 0..100 {
+            let mut random = [0u8; 8];
+            getrandom::fill(&mut random).map_err(|e| std::io::Error::other(e.to_string()))?;
+            let suffix: String = random.iter().map(|b| format!("{b:02x}")).collect();
+            let path = base.join(format!("trs80-uploads-{suffix}"));
+            let mut made = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                made.mode(0o700);
+            }
+            match made.create(&path) {
+                Ok(()) => {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))?;
+                    }
+                    return Self::wrap(path, true);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
         }
-        Self::wrap(path, true)
+        Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "no free name for an upload folder",
+        ))
     }
 
     fn wrap(path: PathBuf, temporary: bool) -> std::io::Result<UploadDir> {
@@ -182,48 +202,78 @@ impl UploadDir {
         if len > MAX_UPLOAD {
             return Err(UploadError::TooBig);
         }
-        if self.used.load(Ordering::Relaxed) + len as u64 > BUDGET {
-            return Err(UploadError::TooBig);
+        // Reserved before a byte is written, and given back if the upload fails. Checked
+        // before the copy and charged after it, the budget let every upload in flight at
+        // once through.
+        let claim = len as u64;
+        self.used
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
+                (used + claim <= BUDGET).then_some(used + claim)
+            })
+            .map_err(|_| UploadError::TooBig)?;
+        let stored = self.store(asked, len, body);
+        if stored.is_err() {
+            self.used.fetch_sub(claim, Ordering::SeqCst);
         }
-        let name = self.plan(asked)?;
-        // `Root::resolve` rather than `self.path.join`: it refuses a symlink, which is
-        // the hole a name check cannot close on its own.
-        let path = self
-            .root
-            .resolve(Path::new(&name))
-            .map_err(|_| UploadError::Name("that name cannot be written here"))?;
-
-        // `create_new`, so an upload never lands on top of something already here.
-        let mut file = match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                return Err(UploadError::Exists)
-            }
-            Err(e) => return Err(UploadError::Io(e)),
-        };
-
-        let mut left = len;
-        let mut buf = [0u8; 64 << 10];
-        while left > 0 {
-            let want = buf.len().min(left);
-            let got = body.read(&mut buf[..want]).map_err(UploadError::Io)?;
-            if got == 0 {
-                // The peer promised more than it sent. Do not leave a short file behind
-                // looking like a complete one.
-                let _ = std::fs::remove_file(&path);
-                return Err(UploadError::Name("the body was shorter than it claimed"));
-            }
-            file.write_all(&buf[..got]).map_err(UploadError::Io)?;
-            left -= got;
-        }
-        file.flush().map_err(UploadError::Io)?;
-        self.used.fetch_add(len as u64, Ordering::Relaxed);
-        Ok(path)
+        stored
     }
+
+    /// Write one upload under a name of its own, leaving nothing behind if it fails.
+    fn store(&self, asked: &str, len: usize, body: &mut impl Read) -> Result<PathBuf, UploadError> {
+        // `create_new`, so an upload never lands on top of something already here. A name
+        // that is taken — a folder kept from an earlier run, whose counter started again at
+        // zero — takes the next number rather than refusing the upload.
+        let mut taken = 0;
+        let (path, mut file) = loop {
+            let name = self.plan(asked)?;
+            // `Root::resolve` rather than `self.path.join`: it refuses a symlink, which is
+            // the hole a name check cannot close on its own.
+            let path = self
+                .root
+                .resolve(Path::new(&name))
+                .map_err(|_| UploadError::Name("that name cannot be written here"))?;
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(f) => break (path, f),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && taken < 1000 => {
+                    taken += 1;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    return Err(UploadError::Exists)
+                }
+                Err(e) => return Err(UploadError::Io(e)),
+            }
+        };
+        // Every way the copy can fail removes the file. Only a body that ran out did; a read
+        // that failed (the socket's timeout, a closed tab) or a write that did left a
+        // partial file the media picker then offered.
+        let written = copy(&mut file, len, body);
+        if written.is_err() {
+            drop(file);
+            let _ = std::fs::remove_file(&path);
+        }
+        written.map(|()| path)
+    }
+}
+
+/// Copy `len` bytes of `body` into `file` in fixed chunks.
+fn copy(file: &mut std::fs::File, len: usize, body: &mut impl Read) -> Result<(), UploadError> {
+    let mut left = len;
+    let mut buf = [0u8; 64 << 10];
+    while left > 0 {
+        let want = buf.len().min(left);
+        let got = body.read(&mut buf[..want]).map_err(UploadError::Io)?;
+        if got == 0 {
+            // The peer promised more than it sent; a short file must not look complete.
+            return Err(UploadError::Name("the body was shorter than it claimed"));
+        }
+        file.write_all(&buf[..got]).map_err(UploadError::Io)?;
+        left -= got;
+    }
+    file.flush().map_err(UploadError::Io)
 }
 
 impl Drop for UploadDir {
@@ -345,11 +395,107 @@ mod tests {
         };
         assert!(!path.exists());
 
-        // And a fresh one under the same name starts empty, which is the guarantee that
-        // survives a server that was killed rather than closed.
+        // And a fresh one starts empty, which is the guarantee that survives a server that
+        // was killed rather than closed: each run makes a folder of its own.
         let d = UploadDir::scratch().unwrap();
         std::fs::write(d.path().join("left-over.cas"), b"x").unwrap();
         let again = UploadDir::scratch().unwrap();
         assert_eq!(std::fs::read_dir(again.path()).unwrap().count(), 0);
+    }
+
+    /// A body whose read fails part way leaves no file behind.
+    ///
+    /// Only a body that ran out was cleaned up. A read that failed — the socket's timeout, or
+    /// the tab closing — returned through `?` and left a partial file, loadable and offered
+    /// by the media picker, and never charged to the budget.
+    #[test]
+    fn a_body_that_fails_part_way_leaves_no_file() {
+        struct Breaks(usize);
+        impl Read for Breaks {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.0 == 0 {
+                    return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "gone"));
+                }
+                let n = buf.len().min(self.0);
+                buf[..n].fill(0);
+                self.0 -= n;
+                Ok(n)
+            }
+        }
+        let d = dir();
+        assert!(d.accept("game.cas", 5000, &mut Breaks(100)).is_err());
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0);
+    }
+
+    /// Uploads arriving together cannot together pass the run's budget.
+    ///
+    /// The budget was checked before the copy and charged after it, so uploads in flight at
+    /// once all passed the check.
+    #[test]
+    fn uploads_at_once_stay_within_the_budget() {
+        let d = std::sync::Arc::new(dir());
+        let start = std::sync::Arc::new(std::sync::Barrier::new(16));
+        let threads: Vec<_> = (0..16)
+            .map(|i| {
+                let (d, start) = (std::sync::Arc::clone(&d), std::sync::Arc::clone(&start));
+                std::thread::spawn(move || {
+                    let mut body = std::io::repeat(0u8).take(MAX_UPLOAD as u64);
+                    start.wait();
+                    d.accept(&format!("g{i}.cas"), MAX_UPLOAD, &mut body)
+                        .is_ok()
+                })
+            })
+            .collect();
+        let taken = threads
+            .into_iter()
+            .map(|t| t.join().unwrap())
+            .filter(|ok| *ok)
+            .count();
+        let stored: u64 = std::fs::read_dir(d.path())
+            .unwrap()
+            .map(|e| e.unwrap().metadata().unwrap().len())
+            .sum();
+        assert!(
+            stored <= BUDGET,
+            "{stored} bytes stored from {taken} uploads"
+        );
+        assert_eq!(taken as u64, BUDGET / MAX_UPLOAD as u64);
+    }
+
+    /// A folder named again on a later run does not refuse the first upload of a name it has.
+    ///
+    /// The counter starts at zero every run, so re-sending `game.cas` after a restart met
+    /// `000-game.cas` and was refused as a name already taken.
+    #[test]
+    fn a_reused_folder_takes_a_name_it_already_has() {
+        let d = dir();
+        let old = d.path().join("000-game.cas");
+        std::fs::write(&old, b"old").unwrap();
+        let again = UploadDir::at(d.path()).unwrap();
+        let mut body = std::io::Cursor::new(b"new".to_vec());
+        let path = again.accept("game.cas", 3, &mut body).unwrap();
+        assert_ne!(path, old.canonicalize().unwrap());
+        assert_eq!(std::fs::read(&old).unwrap(), b"old");
+    }
+
+    /// The scratch folder is not one another user could have made first.
+    ///
+    /// It was named for the process id, and an existing folder of that name was taken over,
+    /// so on a shared `/tmp` another user could make it first, read the uploads and plant
+    /// files the media picker would offer.
+    #[test]
+    fn the_scratch_folder_is_not_a_guessable_name() {
+        let mut predicted = std::env::temp_dir();
+        predicted.push(format!("trs80-uploads-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&predicted);
+        let d = UploadDir::scratch().unwrap();
+        assert_ne!(d.path(), predicted.canonicalize().unwrap());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(d.path()).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+        let _ = std::fs::remove_dir_all(&predicted);
     }
 }

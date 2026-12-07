@@ -437,6 +437,10 @@ impl Server {
         // well as in what we read: a peer that never sends a blank line would otherwise
         // keep this thread reading for as long as it cared to.
         let mut len = 0usize;
+        // Absent and unreadable are told apart from zero: read as 0, either made an empty
+        // file of an upload and reported success, and gave `/tool` an empty body.
+        let mut has_len = false;
+        let mut bad_len = false;
         let mut origin = String::new();
         let mut host = String::new();
         let mut token = String::new();
@@ -449,7 +453,13 @@ impl Server {
             }
             let lower = h.to_ascii_lowercase();
             if let Some(v) = lower.strip_prefix("content-length:") {
-                len = v.trim().parse().unwrap_or(0);
+                match v.trim().parse() {
+                    Ok(n) => {
+                        len = n;
+                        has_len = true;
+                    }
+                    Err(_) => bad_len = true,
+                }
             } else if let Some(v) = lower.strip_prefix("origin:") {
                 origin = v.trim().to_string();
             } else if let Some(v) = lower.strip_prefix("host:") {
@@ -473,6 +483,12 @@ impl Server {
             token = query_token(query);
         }
 
+        // A length that cannot be read leaves no way to tell where the body ends, so nothing
+        // is read: refused, and the connection closed.
+        if bad_len {
+            return refuse(&mut stream, 400, b"Content-Length is not a number");
+        }
+
         // An over-large claim is refused before anything reads it, and before the access
         // gate below, which would otherwise have to drain it in order to answer. The cap
         // is per route rather than global: an upload carries a disk image, and `/tool`
@@ -494,6 +510,10 @@ impl Server {
                 411,
                 b"send a Content-Length; chunked is not read here",
             );
+        }
+        // And an upload with no length at all would write an empty file the same way.
+        if method == "POST" && path == "/upload" && !has_len {
+            return refuse(&mut stream, 411, b"an upload needs a Content-Length");
         }
 
         // Before the route: every one of these reveals or drives the machine.
@@ -688,8 +708,10 @@ fn reply(stream: &mut TcpStream, status: u16, mime: &str, body: &[u8]) -> std::i
     // that something had gone wrong, not whether it was refused, too big, or broken.
     let reason = match status {
         200 => "OK",
+        400 => "Bad Request",
         403 => "Forbidden",
         404 => "Not Found",
+        411 => "Length Required",
         413 => "Payload Too Large",
         500 => "Internal Server Error",
         _ => "Error",
@@ -1303,5 +1325,50 @@ mod tests {
             &mut seen,
             std::io::ErrorKind::ConnectionAborted
         ));
+    }
+
+    /// An upload with no length is refused with 411, and a length that is not a number with
+    /// 400, and neither leaves a file.
+    ///
+    /// A missing or unreadable `Content-Length` was read as 0, so an upload made an empty
+    /// file and reported success, and `/tool` answered about an empty body.
+    #[test]
+    fn an_upload_needs_a_length_that_is_a_number() {
+        let session = Session::spawn(
+            MachineConfig::base_16k(),
+            Roms::embedded(),
+            Speed::Unthrottled,
+        )
+        .unwrap();
+        let mut folder = std::env::temp_dir();
+        folder.push(format!("trs80-len-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let server = Server::new(session.clone(), &Roms::embedded())
+            .unwrap()
+            .with_uploads(UploadDir::at(&folder).unwrap(), false);
+        let token = server.token().to_string();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || server.serve(listener));
+
+        let send = |length: &str| -> String {
+            let mut s = TcpStream::connect(addr).unwrap();
+            write!(
+                s,
+                "POST /upload HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Trs80-Token: {token}\r\n\
+                 X-Trs80-Filename: game.cas\r\n{length}\r\n"
+            )
+            .unwrap();
+            let mut out = String::new();
+            let _ = s.read_to_string(&mut out);
+            out
+        };
+        let missing = send("");
+        assert!(missing.starts_with("HTTP/1.1 411"), "{missing}");
+        let garbled = send("Content-Length: x\r\n");
+        assert!(garbled.starts_with("HTTP/1.1 400"), "{garbled}");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&folder);
+        session.shutdown();
     }
 }

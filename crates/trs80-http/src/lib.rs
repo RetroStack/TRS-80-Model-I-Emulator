@@ -473,9 +473,8 @@ impl Server {
                 chunked = v.trim().eq_ignore_ascii_case("chunked");
             }
         }
-        // The head is in; a body is read against the plain per-read timeout.
-        reader.get_mut().until = None;
-        reader.get_ref().stream.set_read_timeout(Some(IO_TIME))?;
+        // The head's deadline stands until a route lets the request in (`allowed`), so a
+        // refused body drained below is bounded by it too.
 
         // A header if the caller can set one, the query string if it cannot. The header
         // wins so that a page carrying both is not weakened by a stale URL.
@@ -564,6 +563,7 @@ impl Server {
                     let _ = (&mut reader).take(len as u64).read_to_end(&mut sink);
                     return refuse(&mut stream, 403, why.as_bytes());
                 }
+                allowed(&mut reader)?;
                 let mut body = vec![0u8; len];
                 reader.read_exact(&mut body)?;
                 let text = String::from_utf8_lossy(&body).to_string();
@@ -635,6 +635,7 @@ impl Server {
                         "uploads from off loopback need `trs80 serve --allow-upload`",
                     );
                 }
+                allowed(&mut reader)?;
                 let mut body = (&mut reader).take(len as u64);
                 match uploads.accept(&filename, len, &mut body) {
                     Ok(path) => {
@@ -674,6 +675,18 @@ impl Server {
             _ => reply(&mut stream, 404, "text/plain", b"not found"),
         }
     }
+}
+
+/// Let a request that passed every check send its body at its own pace: only the per-read
+/// timeout from here on.
+///
+/// Until then the head's deadline stands, over the drain of a refused body as well. A refusal
+/// drains first, so the explanation is not lost to a reset, and under the per-read timeout a
+/// peer refused at the door could trickle a claimed body and keep a connection as long as it
+/// liked — enough of them used up the connection cap for everyone.
+fn allowed(reader: &mut BufReader<Timed>) -> std::io::Result<()> {
+    reader.get_mut().until = None;
+    reader.get_ref().stream.set_read_timeout(Some(IO_TIME))
 }
 
 /// `token` from a query string, if it is there.
@@ -1369,6 +1382,40 @@ mod tests {
         assert!(garbled.starts_with("HTTP/1.1 400"), "{garbled}");
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&folder);
+        session.shutdown();
+    }
+
+    /// A refused request cannot hold its connection by sending its body slowly.
+    ///
+    /// A refusal drains the body first, so the explanation is not lost to a reset. That drain
+    /// ran on the thirty-second per-read timeout, so a peer refused at the door could trickle
+    /// a claimed body a byte at a time and keep one of the connections for as long as it
+    /// liked; enough of them used up the cap for everyone. The head's deadline now stands
+    /// until a request is allowed in.
+    #[test]
+    fn a_refused_request_cannot_trickle_its_body() {
+        let (session, addr) = served(|s| s.with_head_time(std::time::Duration::from_millis(300)));
+        let mut s = TcpStream::connect(addr).unwrap();
+        write!(
+            s,
+            "POST /tool HTTP/1.1\r\nHost: attacker.example\r\nContent-Length: 1000\r\n\r\n"
+        )
+        .unwrap();
+        let mut w = s.try_clone().unwrap();
+        std::thread::spawn(move || {
+            for _ in 0..100 {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                if w.write_all(b"x").is_err() {
+                    break;
+                }
+            }
+        });
+        s.set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .unwrap();
+        assert!(
+            closed_by_server(&mut s),
+            "a refused request held its connection"
+        );
         session.shutdown();
     }
 }

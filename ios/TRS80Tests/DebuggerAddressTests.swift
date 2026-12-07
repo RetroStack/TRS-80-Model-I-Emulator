@@ -20,4 +20,11 @@ struct DebuggerAddressTests {
         #expect(hexOnly("80000000") == "8000")
         #expect(hexOnly("3c 0g") == "3C0")
     }
+
+    /// A marked address keeps its digits: a pasted `0x7D00` kept `07D0`.
+    @Test func aMarkedAddressKeepsItsDigits() {
+        for typed in ["0x7D00", "0X7d00", "$7D00", "&H7D00", "7D00h", " 7D00 "] {
+            #expect(hexOnly(typed) == "7D00", "\(typed)")
+        }
+    }
 }

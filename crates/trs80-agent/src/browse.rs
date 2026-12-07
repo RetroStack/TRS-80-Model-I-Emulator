@@ -145,12 +145,7 @@ impl Needle {
             // `=7D00` found 7D00h, because it is not decimal, while `=1234` quietly looked for
             // 04D2h. The marked spellings (`0x1234`, `$1234`, `1234h`) still work, through
             // `parse_addr`. More than sixteen bits is refused rather than cut down to some.
-            let rest = rest.trim();
-            return u32::from_str_radix(rest, 16)
-                .ok()
-                .or_else(|| crate::encode::parse_addr(rest))
-                .filter(|&v| v <= 0xFFFF)
-                .map(|v| Needle::Word(v as u16));
+            return parse_hex_addr(rest).map(Needle::Word);
         }
         crate::encode::parse_hex(s)
             .filter(|b| !b.is_empty())
@@ -279,11 +274,52 @@ pub fn find_next(needle: &Needle, from: u16, peek: impl Fn(u16) -> u8) -> Option
     }
 }
 
+/// An address as a person debugging types one, beside readouts that are all bare hex: bare hex,
+/// because that is what anybody copying one back will type, or marked `0x`, `$`, `&H` or `h`.
+/// [`parse_addr`](crate::encode::parse_addr) is the model's rule, and reads a bare `1234` as
+/// decimal. More than sixteen bits is refused rather than cut down to some.
+///
+/// Every address field a person types into uses this: the desktop's debugger, memory browser
+/// and Run from, and a memory search's `=` word.
+pub fn parse_hex_addr(s: &str) -> Option<u16> {
+    let s = s.trim();
+    let lower = s.to_ascii_lowercase();
+    let digits = lower
+        .strip_prefix("0x")
+        .or_else(|| lower.strip_prefix("&h"))
+        .or_else(|| lower.strip_prefix('$'))
+        .or_else(|| lower.strip_suffix('h'))
+        .unwrap_or(&lower);
+    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    u16::from_str_radix(digits, 16).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const K16: u16 = 0x7FFF;
+
+    /// An address typed by a person is hex, however it is spelled.
+    ///
+    /// Bare hex is the case that matters: every address the windows show is bare hex, so it is
+    /// what anybody copying one back will type.
+    #[test]
+    fn an_address_typed_here_is_hex_however_it_is_spelled() {
+        for typed in [
+            "7D00", "7d00", "0x7D00", "0X7D00", "$7D00", "7D00h", "7D00H", "&H7D00",
+        ] {
+            assert_eq!(parse_hex_addr(typed), Some(0x7D00), "{typed}");
+        }
+        assert_eq!(parse_hex_addr(" 3C00 "), Some(0x3C00));
+        assert_eq!(parse_hex_addr(""), None);
+        assert_eq!(parse_hex_addr("0x"), None);
+        assert_eq!(parse_hex_addr("10000"), None, "past the top of the space");
+        assert_eq!(parse_hex_addr("zz"), None);
+        assert_eq!(parse_hex_addr("+7D00"), None, "only digits");
+    }
 
     /// A machine's worth of memory that a test can write to and a closure can read.
     fn memory() -> Vec<u8> {

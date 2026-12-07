@@ -117,21 +117,7 @@ impl App {
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.label("Disassemble at");
-                    if self.disasm_text.is_empty() {
-                        self.disasm_text = format!("{:04X}", self.disasm_at);
-                    }
-                    let edit = ui.text_edit_singleline(&mut self.disasm_text);
-                    if edit.changed() {
-                        // Anything that does not parse is left as typed rather than
-                        // snapped back, so a half-finished entry survives the next
-                        // repaint. The view keeps showing the last address that did.
-                        if let Ok(v) = u16::from_str_radix(self.disasm_text.trim(), 16) {
-                            self.disasm_at = v;
-                        }
-                    }
-                    if u16::from_str_radix(self.disasm_text.trim(), 16).is_err() {
-                        ui.colored_label(crate::WARN, "?");
-                    }
+                    crate::addr::addr_field(ui, &mut self.disasm_text, &mut self.disasm_at, 80.0);
                 });
                 let at = self.disasm_at;
                 // ROM names only: the window has no assembler of its own, so there are
@@ -148,21 +134,7 @@ impl App {
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.label("Memory at");
-                    if self.mem_text.is_empty() {
-                        self.mem_text = format!("{:04X}", self.mem_at);
-                    }
-                    let edit = ui.text_edit_singleline(&mut self.mem_text);
-                    if edit.changed() {
-                        // Anything that does not parse is left as typed rather than
-                        // snapped back, so a half-finished entry survives the next
-                        // repaint. The view keeps showing the last address that did.
-                        if let Ok(v) = u16::from_str_radix(self.mem_text.trim(), 16) {
-                            self.mem_at = v;
-                        }
-                    }
-                    if u16::from_str_radix(self.mem_text.trim(), 16).is_err() {
-                        ui.colored_label(crate::WARN, "?");
-                    }
+                    crate::addr::addr_field(ui, &mut self.mem_text, &mut self.mem_at, 80.0);
                 });
                 let at = self.mem_at;
                 let dump = self.session.with(move |c| {
@@ -174,5 +146,36 @@ impl App {
                     .show(ui, |ui| ui.monospace(dump));
             });
         self.show_debugger = open;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::testkit;
+    use egui_kittest::Harness;
+    use trs80_host::Speed;
+
+    /// An emptied address field stays empty. The window refilled it every frame, so select-all
+    /// and Backspace put the old address back under the caret, and typing over it made
+    /// `7D000000`.
+    #[test]
+    fn an_emptied_address_field_stays_empty() {
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        app.show_debugger = true;
+        assert_eq!(
+            (app.disasm_text.as_str(), app.mem_text.as_str()),
+            ("0000", "3C00")
+        );
+        app.disasm_text.clear();
+        app.mem_text.clear();
+        let view = (**app.session.view()).clone();
+        let mut harness = Harness::new_state(
+            move |ctx, app: &mut crate::App| app.debugger_window(ctx, &view),
+            app,
+        );
+        harness.run();
+        assert_eq!(harness.state().disasm_text, "");
+        assert_eq!(harness.state().mem_text, "");
+        harness.state().session.shutdown();
     }
 }

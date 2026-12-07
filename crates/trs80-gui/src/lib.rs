@@ -5,6 +5,7 @@
 //! same handle an agent holds, which is what lets a person type into the window while
 //! an agent is working.
 
+mod addr;
 mod browser;
 mod chat;
 mod debugger;
@@ -535,8 +536,10 @@ impl App {
             held: Default::default(),
             recovery: None,
             confirm_restart: false,
-            disasm_text: String::new(),
-            mem_text: String::new(),
+            // Filled in once, here: the window refilled an emptied field every frame, so
+            // select-all and Backspace put the old address back under the caret.
+            disasm_text: "0000".into(),
+            mem_text: "3C00".into(),
             disasm_at: 0,
             mem_at: 0x3C00,
             media,
@@ -3664,6 +3667,7 @@ mod tests {
     /// folders it is drawn from.
     const GLYPH_SOURCES: &[(&str, &str)] = &[
         own!("lib.rs"),
+        own!("addr.rs"),
         own!("browser.rs"),
         own!("chat.rs"),
         own!("debugger.rs"),

@@ -499,6 +499,7 @@ impl App {
                     .desired_width(80.0)
                     .hint_text("7D00"),
             );
+            crate::addr::unread_mark(ui, &self.run_from);
             let addr = self.run_from.trim().to_string();
             if ui
                 .add_enabled(!addr.is_empty(), egui::Button::new("Go"))
@@ -508,12 +509,10 @@ impl App {
                 )
                 .clicked()
             {
-                let addr = if addr.starts_with("0x") || addr.starts_with("0X") {
-                    addr
-                } else {
-                    format!("0x{addr}")
-                };
-                self.run_from_address(&addr);
+                match crate::addr::run_from(&addr) {
+                    Ok(addr) => self.run_from_address(&addr),
+                    Err(why) => self.fail(why),
+                }
             }
             if view.halted {
                 ui.colored_label(WARN, "halted");

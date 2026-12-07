@@ -797,7 +797,9 @@ fun DebuggerSheet(machine: Machine, paused: Boolean, onClose: () -> Unit) {
         Heading("Disassembly")
         OutlinedTextField(
             value = at,
-            onValueChange = { at = it.filter { c -> c.isLetterOrDigit() }.take(4) },
+            // Hex digits only, as the memory pane keeps them: any letter got in, and a field
+            // that did not read as hex silently showed PC instead.
+            onValueChange = { at = hexOnly(it) },
             label = { Text("From (hex, blank for PC)") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
@@ -807,7 +809,7 @@ fun DebuggerSheet(machine: Machine, paused: Boolean, onClose: () -> Unit) {
         Heading("Memory")
         OutlinedTextField(
             value = memAt,
-            onValueChange = { memAt = it.filter { c -> c.isLetterOrDigit() }.take(4) },
+            onValueChange = { memAt = hexOnly(it) },
             label = { Text("At (hex)") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),

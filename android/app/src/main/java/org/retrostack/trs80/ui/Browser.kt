@@ -350,6 +350,13 @@ fun WatchPane(machine: Machine, memory: MemoryState, debug: Debug, onChanged: ()
 /** Four hex digits, the way every address here is written. */
 fun hex4(v: Int): String = (v and 0xFFFF).toString(16).uppercase().padStart(4, '0')
 
-/** What an address field keeps of what was typed: up to four hex digits, in capitals. */
-private fun hexOnly(typed: String): String =
-    typed.filter { it.isDigit() || it.uppercaseChar() in 'A'..'F' }.take(4).uppercase()
+/**
+ * What an address field keeps of what was typed: up to four hex digits, in capitals. A pasted
+ * `0x7D00` keeps its digits: filtered as it came, its `0` stayed and it kept `07D0`. The other
+ * markers, `$`, `&H` and a trailing `h`, are not hex digits, so filtering drops them.
+ */
+internal fun hexOnly(typed: String): String {
+    val t = typed.trim()
+    val bare = if (t.startsWith("0x", ignoreCase = true)) t.substring(2) else t
+    return bare.filter { it.isDigit() || it.uppercaseChar() in 'A'..'F' }.take(4).uppercase()
+}

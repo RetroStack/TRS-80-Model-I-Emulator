@@ -52,9 +52,13 @@ final class MemoryState {
 /// Four hex digits, the way every address here is written.
 func hex4(_ v: Int) -> String { String(format: "%04X", v & 0xFFFF) }
 
-/// What an address field keeps of what was typed: up to four hex digits, in capitals.
+/// What an address field keeps of what was typed: up to four hex digits, in capitals. A pasted
+/// `0x7D00` keeps its digits: filtered as it came, its `0` stayed and it kept `07D0`. The other
+/// markers, `$`, `&H` and a trailing `h`, are not hex digits, so filtering drops them.
 func hexOnly(_ typed: String) -> String {
-    String(typed.uppercased().filter { $0.isHexDigit }.prefix(4))
+    let t = typed.trimmingCharacters(in: .whitespaces).uppercased()
+    let bare = t.hasPrefix("0X") ? String(t.dropFirst(2)) : t
+    return String(bare.filter { $0.isHexDigit }.prefix(4))
 }
 
 /// A page of memory, the cursor's readings, and Find.

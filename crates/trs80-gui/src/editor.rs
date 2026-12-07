@@ -564,7 +564,19 @@ impl App {
                     .font(egui::TextStyle::Monospace)
                     .hint_text(default_origin()),
             )
-            .on_hover_text("where a source with no ORG of its own is assembled");
+            .on_hover_text(
+                "where a source with no ORG of its own is assembled: hex with a marker, as in \
+                 7D00h or 0x7D00, or decimal",
+            );
+            match crate::addr::origin_note(&self.editor.origin) {
+                Some((why, true)) => {
+                    ui.colored_label(WARN, "?").on_hover_text(why);
+                }
+                Some((read, false)) => {
+                    ui.small(read);
+                }
+                None => {}
+            }
             ui.separator();
             // Three buttons, not one with a tick box: what to do with it is a decision made at
             // the moment of pressing, and a mode you have to check first is a mode you get

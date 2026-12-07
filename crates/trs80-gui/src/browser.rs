@@ -133,18 +133,9 @@ impl App {
         ui.horizontal(|ui| {
             ui.label("At");
             let m = &mut self.editor.memory;
-            let edit = ui.add(
-                egui::TextEdit::singleline(&mut m.at_text)
-                    .desired_width(60.0)
-                    .font(egui::TextStyle::Monospace),
-            );
-            if edit.changed() {
-                if let Some(v) = parse_hex_addr(&m.at_text) {
-                    jump_to = Some(v);
-                }
-            }
-            if parse_hex_addr(&m.at_text).is_none() {
-                ui.colored_label(WARN, "?");
+            let mut at = m.at;
+            if crate::addr::addr_field(ui, &mut m.at_text, &mut at, 60.0).changed() && at != m.at {
+                jump_to = Some(at);
             }
             if ui.button("<").on_hover_text("the page before").clicked() {
                 jump_to = Some(m.at.wrapping_sub(WIDTH * ROWS));
@@ -346,12 +337,12 @@ impl App {
                     .font(egui::TextStyle::Monospace)
                     .hint_text("same"),
             );
-            let lo = parse_hex_addr(&m.watch_lo);
+            let lo = trs80_agent::browse::parse_hex_addr(&m.watch_lo);
             // An empty "to" watches the one address, which is the common case.
             let hi = if m.watch_hi.trim().is_empty() {
                 lo
             } else {
-                parse_hex_addr(&m.watch_hi)
+                trs80_agent::browse::parse_hex_addr(&m.watch_hi)
             };
             let ok = matches!((lo, hi), (Some(l), Some(h)) if l <= h);
             // Not a range that is already watched the same way: the machine would hold two copies,
@@ -380,7 +371,7 @@ impl App {
                 add = lo.zip(hi).map(|(l, h)| (l, h, false));
             }
             if !ok && !m.watch_lo.trim().is_empty() {
-                ui.colored_label(WARN, "?");
+                ui.colored_label(WARN, "?").on_hover_text(why(true));
             }
         });
         if let Some((lo, hi, write)) = add {
@@ -433,41 +424,4 @@ fn end_button(ui: &mut egui::Ui, icon: Icon, label: &str, tip: &str) -> egui::Re
     }
     crate::tip(ui, &response, tip);
     response
-}
-
-/// An address as a person debugging types one: bare hex, because that is what every readout in this
-/// window shows. The agent's `parse_addr` would read a bare `7D00` as decimal and fail.
-fn parse_hex_addr(s: &str) -> Option<u16> {
-    let s = s.trim();
-    let s = s
-        .strip_prefix("0x")
-        .or_else(|| s.strip_prefix('$'))
-        .unwrap_or(s);
-    let s = s.strip_suffix(['h', 'H']).unwrap_or(s);
-    if s.is_empty() {
-        return None;
-    }
-    u16::from_str_radix(s, 16).ok()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// An address typed into this window is hex, however it is spelled.
-    ///
-    /// Bare hex is the case that matters: every address this window shows is bare hex, so it is
-    /// what anybody copying one back will type.
-    #[test]
-    fn an_address_typed_here_is_hex_however_it_is_spelled() {
-        assert_eq!(parse_hex_addr("7D00"), Some(0x7D00));
-        assert_eq!(parse_hex_addr("7d00"), Some(0x7D00));
-        assert_eq!(parse_hex_addr("0x7D00"), Some(0x7D00));
-        assert_eq!(parse_hex_addr("$7D00"), Some(0x7D00));
-        assert_eq!(parse_hex_addr("7D00h"), Some(0x7D00));
-        assert_eq!(parse_hex_addr(" 3C00 "), Some(0x3C00));
-        assert_eq!(parse_hex_addr(""), None);
-        assert_eq!(parse_hex_addr("10000"), None, "past the top of the space");
-        assert_eq!(parse_hex_addr("zz"), None);
-    }
 }

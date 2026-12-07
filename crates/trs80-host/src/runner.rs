@@ -60,7 +60,7 @@ pub(crate) fn run(
         },
         overriding: None,
         last_stop: None,
-        once: None,
+        once: Vec::new(),
     };
     // Before the first slice, not merely before the first message: anything that has
     // to be true at power-on cannot be posted through the mailbox.
@@ -200,7 +200,7 @@ pub(crate) fn run(
             // front end following the program counter shows the line. Saying "stopped at
             // breakpoint" for a breakpoint the reader never placed would be a small lie.
             let stepped_over = matches!(cause, trs80_core::debug::Cause::Breakpoint)
-                && matches!(ctx.once, Some((o, false)) if o == at);
+                && ctx.once.iter().any(|&(o, was)| o == at && !was);
             // A step over's breakpoint has done its one job whether it was reached or something
             // else stopped the machine first — a breakpoint inside the subroutine, say. Either way
             // it goes, unless somebody had one there already; leaving it would stop a later

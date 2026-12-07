@@ -1857,3 +1857,58 @@ fn a_call_takes_the_tighter_of_ms_and_timeout_ms() {
     assert!(said.contains("within 1ms"), "{said}");
     a.session.shutdown();
 }
+
+/// Step over runs a repeating block instruction to its end, as the window's does.
+///
+/// The agent's `over` only ran to a return address for text starting `CALL` or `RST`, so
+/// `LDIR` was stepped one byte at a time while the desktop debugger, which reads the opcode,
+/// completed it.
+#[test]
+fn step_over_completes_a_block_copy() {
+    let mut a = booted();
+    // Held still: an unthrottled session runs on between calls.
+    a.session.pause();
+    a.session.with(|ctx| {
+        ctx.machine.write_bytes(0x7D00, &[0xED, 0xB0, 0x00]); // LDIR; NOP
+        ctx.machine.cpu.pc = 0x7D00;
+        ctx.machine.cpu.set_hl(0x7E00);
+        ctx.machine.cpu.set_de(0x7F00);
+        ctx.machine.cpu.set_bc(5);
+    });
+    let said = call(
+        &mut a,
+        Request::Trs80Debug(trs80_agent::DebugReq {
+            op: "over".into(),
+            ..Default::default()
+        }),
+    );
+    assert!(said.contains("stepped over to 7D02"), "{said}");
+    assert_eq!(a.session.with(|ctx| ctx.machine.cpu.bc()), 0);
+    a.session.shutdown();
+}
+
+/// Step over `RST 08h` comes back after the byte Level II puts behind it.
+///
+/// SYNCHR returns past its inline byte; the stop was set one byte on, which nothing returns
+/// to, and the step "ran out of time".
+#[test]
+fn step_over_rst_08_returns_after_the_inline_byte() {
+    let mut a = booted();
+    // Held still: an unthrottled session runs on between calls.
+    a.session.pause();
+    a.session.with(|ctx| {
+        // The relay SYNCHR goes through, replaced by one that only skips the byte.
+        ctx.machine.write_bytes(0x4000, &[0xE3, 0x23, 0xE3, 0xC9]);
+        ctx.machine.write_bytes(0x7D00, &[0xCF, 0x41, 0x00]); // RST 08h; DEFB 'A'; NOP
+        ctx.machine.cpu.pc = 0x7D00;
+    });
+    let said = call(
+        &mut a,
+        Request::Trs80Debug(trs80_agent::DebugReq {
+            op: "over".into(),
+            ..Default::default()
+        }),
+    );
+    assert!(said.contains("stepped over to 7D02"), "{said}");
+    a.session.shutdown();
+}

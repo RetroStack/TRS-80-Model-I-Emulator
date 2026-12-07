@@ -1352,33 +1352,38 @@ impl Agent {
                 })
             }
             "over" => {
-                // Step one instruction, but if it is a CALL, run to the return
-                // address instead of descending into the subroutine.
+                // Step one instruction, but run a call, a restart or a repeating block
+                // instruction through to where it comes back, by the same rule as the
+                // window's step over: matching the text `CALL` or `RST` left LDIR to be
+                // stepped one byte at a time, and sent `RST 08h` to a byte it skips.
                 // The step and the program counter it produced come back together. Two
                 // turns would let the machine run between them, and this reply is
                 // entirely about where the machine now is.
-                let (target, stepped_to) = self.session.with(|ctx| {
+                let (targets, stepped_to) = self.session.with(|ctx| {
                     let pc = ctx.machine.cpu.pc;
-                    let insn = trs80_core::disasm::disassemble(pc, |a| ctx.machine.peek(a));
-                    if insn.text.starts_with("CALL") || insn.text.starts_with("RST") {
-                        (Some(pc.wrapping_add(insn.len as u16)), pc)
-                    } else {
-                        ctx.machine.step();
-                        (None, ctx.machine.cpu.pc)
+                    match trs80_host::step_over_returns(&ctx.machine, pc) {
+                        Some(backs) => (Some(backs), pc),
+                        None => {
+                            ctx.machine.step();
+                            (None, ctx.machine.cpu.pc)
+                        }
                     }
                 });
-                match target {
-                    Some(t) => {
+                match targets {
+                    Some(backs) => {
+                        let t = backs[0];
                         // The outcome was discarded, so a run that hit its deadline — or
                         // a breakpoint sitting on the very PC being stepped from — still
                         // reported "stepped over to", naming an address never reached.
-                        let out = self.session.run(RunRequest::until(
-                            StopSet::new().with(Stop::Pc(t)),
-                            Machine::ms_to_cycles(5_000.0),
-                        ))?;
+                        let stops = backs
+                            .iter()
+                            .fold(StopSet::new(), |set, &b| set.with(Stop::Pc(b)));
+                        let out = self
+                            .session
+                            .run(RunRequest::until(stops, Machine::ms_to_cycles(5_000.0)))?;
                         let now = self.session.with(|ctx| ctx.machine.cpu.pc);
                         match out.reason {
-                            StopReason::Condition(_) => format!("stepped over to {t:04X}"),
+                            StopReason::Condition(_) => format!("stepped over to {now:04X}"),
                             StopReason::Breakpoint(a) => {
                                 format!("did not step over {t:04X}: stopped at breakpoint {a:04X}")
                             }

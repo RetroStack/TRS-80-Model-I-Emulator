@@ -281,9 +281,10 @@ pub struct Ctx {
     /// it there would erase the news as it arrived. The rule is: a stop is news until the
     /// machine is let go again.
     pub(crate) last_stop: Option<trs80_core::debug::Stopped>,
-    /// A breakpoint armed for one hit by a step over: its address, and whether somebody had
-    /// already put one there — so taking it away afterwards does not take theirs.
-    pub(crate) once: Option<(u16, bool)>,
+    /// The breakpoints armed for one hit by a step over: each address, and whether somebody had
+    /// already put one there — so taking it away afterwards does not take theirs. Usually one;
+    /// two for an `RST 08h`, which can come back to either.
+    pub(crate) once: Vec<(u16, bool)>,
 }
 
 impl Ctx {
@@ -320,9 +321,9 @@ impl Ctx {
         }
     }
 
-    /// Take back a step-over's one-shot breakpoint, unless somebody had already put one there.
+    /// Take back a step-over's one-shot breakpoints, except where somebody had already put one.
     pub(crate) fn cancel_once(&mut self) {
-        if let Some((at, was)) = self.once.take() {
+        for (at, was) in std::mem::take(&mut self.once) {
             if !was {
                 self.machine.breakpoints.remove(at);
             }
@@ -662,11 +663,12 @@ impl Session {
             ctx.last_stop = None;
             ctx.cancel_once();
             let pc = ctx.machine.cpu.pc;
-            match over_length(&ctx.machine, pc) {
-                Some(len) => {
-                    let back = pc.wrapping_add(len);
-                    let was = !ctx.machine.breakpoints.add(back);
-                    ctx.once = Some((back, was));
+            match step_over_returns(&ctx.machine, pc) {
+                Some(backs) => {
+                    for back in backs {
+                        let was = !ctx.machine.breakpoints.add(back);
+                        ctx.once.push((back, was));
+                    }
                     // Resume, and the runner's own step-off handles the case where the call is
                     // itself sitting on a breakpoint.
                     ctx.resume();
@@ -721,20 +723,28 @@ impl Session {
     }
 }
 
-/// How long the instruction at `pc` is, if a step over should run it to completion.
+/// Where a step over the instruction at `pc` comes back to, or `None` when it is one plain step.
 ///
-/// A call or a restart, which go somewhere and come back; and the repeating block instructions,
-/// which run until a counter reaches zero and would otherwise take one step per byte moved. Decided
-/// from the opcode bytes alone, through `peek`, which touches no hardware.
-fn over_length(m: &trs80_core::Machine, pc: u16) -> Option<u16> {
+/// A call or a restart goes somewhere and comes back; a repeating block instruction runs until
+/// a counter reaches zero and would otherwise take one step per byte moved. Decided from the
+/// opcode bytes alone, through `peek`, which touches no hardware.
+///
+/// Two places for `RST 08h`: Level II's SYNCHR checks the next character of a statement
+/// against the byte behind the restart and returns past that byte, so it comes back two bytes
+/// on, where any other restart comes back one. The window's step over and the agent's both ask
+/// here, so they step the same code the same way.
+pub fn step_over_returns(m: &trs80_core::Machine, pc: u16) -> Option<Vec<u16>> {
+    let on = |n: u16| pc.wrapping_add(n);
     match m.peek(pc) {
         // CALL nn, and CALL cc,nn for every condition.
-        0xCD | 0xC4 | 0xCC | 0xD4 | 0xDC | 0xE4 | 0xEC | 0xF4 | 0xFC => Some(3),
-        // RST n.
-        0xC7 | 0xCF | 0xD7 | 0xDF | 0xE7 | 0xEF | 0xF7 | 0xFF => Some(1),
+        0xCD | 0xC4 | 0xCC | 0xD4 | 0xDC | 0xE4 | 0xEC | 0xF4 | 0xFC => Some(vec![on(3)]),
+        // RST 08h, which may skip the byte behind it.
+        0xCF => Some(vec![on(1), on(2)]),
+        // Every other RST n.
+        0xC7 | 0xD7 | 0xDF | 0xE7 | 0xEF | 0xF7 | 0xFF => Some(vec![on(1)]),
         // LDIR LDDR CPIR CPDR INIR INDR OTIR OTDR.
-        0xED => match m.peek(pc.wrapping_add(1)) {
-            0xB0 | 0xB8 | 0xB1 | 0xB9 | 0xB2 | 0xBA | 0xB3 | 0xBB => Some(2),
+        0xED => match m.peek(on(1)) {
+            0xB0 | 0xB8 | 0xB1 | 0xB9 | 0xB2 | 0xBA | 0xB3 | 0xBB => Some(vec![on(2)]),
             _ => None,
         },
         _ => None,
@@ -907,6 +917,34 @@ mod tests {
         assert!(
             !s.with(|c| c.machine.breakpoints.contains(0x7D03)),
             "the one-shot is gone once it has done its job"
+        );
+    }
+
+    /// Step over `RST 08h` comes back after the byte Level II puts behind it.
+    ///
+    /// The ROM's `RST 08h` (SYNCHR) checks the next character of a statement against the byte
+    /// that follows the restart and returns past that byte. The one-shot went one byte on,
+    /// where nothing ever returns, so the machine ran on past the step.
+    #[test]
+    fn step_over_rst_08_stops_after_the_inline_byte() {
+        let s = session(Speed::Paused);
+        s.with(|c| {
+            // 0008 is `JP 4000h`; the relay there skips the byte behind the restart and
+            // returns, as SYNCHR does when the character matches.
+            c.machine.write_bytes(0x4000, &[0xE3, 0x23, 0xE3, 0xC9]); // EX (SP),HL; INC HL; EX (SP),HL; RET
+            c.machine.write_bytes(0x7D00, &[0xCF, 0x41, 0x00, 0x00]); // RST 08h; DEFB 'A'; NOP; NOP
+            c.machine.cpu.pc = 0x7D00;
+            c.machine.cpu.sp = 0x7F00;
+        });
+        s.step_over();
+        settle(&s);
+        let v = s.view();
+        assert!(v.paused, "the step came to rest");
+        assert_eq!(v.pc, 0x7D02, "after the inline byte");
+        assert!(
+            !s.with(|c| c.machine.breakpoints.contains(0x7D01)
+                || c.machine.breakpoints.contains(0x7D02)),
+            "both one-shots are gone"
         );
     }
 

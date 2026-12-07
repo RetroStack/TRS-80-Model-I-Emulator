@@ -7,8 +7,9 @@ import TRS80Core
 /// The boundary between Swift and Rust, checked against the Rust source rather than
 /// against a copy of it.
 ///
-/// Every number and every name exists twice — once in Swift, once in `rust/src/ffi.rs` —
-/// and nothing in either toolchain checks that the two agree. A wrong *name* is at least a
+/// Every number and every name exists twice — once in Swift, once in Rust, the names in
+/// `rust/src/ffi.rs` and the numbers in the mobile crate's `abi.rs`, which both bindings take
+/// them from — and nothing in either toolchain checks that the two agree. A wrong *name* is at least a
 /// link error. A **renumbered constant is worse**: `trs80_file` would quietly eject a disk
 /// where it was asked to insert a tape, with no error anywhere, and nothing about the app
 /// would look wrong until somebody lost a disk.
@@ -50,15 +51,16 @@ struct NativeContractTests {
         return try String(contentsOf: url, encoding: .utf8)
     }
 
-    /// `pub const NAME: c_int = 7;`
+    /// `pub const NAME: i32 = 7;`, in the mobile crate's `abi.rs`, where both bindings take their
+    /// numbers from.
     static func constant(_ name: String, in source: String) throws -> Int {
-        let pattern = "const\\s+\(name)\\s*:\\s*c_int\\s*=\\s*(\\d+)\\s*;"
+        let pattern = "const\\s+\(name)\\s*:\\s*i32\\s*=\\s*(\\d+)\\s*;"
         let regex = try Regex(pattern)
         guard let match = try regex.firstMatch(in: source),
               let range = match[1].range,
               let value = Int(source[range])
         else {
-            Issue.record("\(name) is not declared in ffi.rs")
+            Issue.record("\(name) is not declared in abi.rs")
             return -1
         }
         return value
@@ -66,7 +68,7 @@ struct NativeContractTests {
 
     @Test("File operations have the same numbers on both sides")
     func fileOperations() throws {
-        let ffi = try Self.source("src/ffi.rs")
+        let abi = try Self.shared("src/abi.rs")
         let pairs: [(String, Native.Op)] = [
             ("OP_INSERT_DISK", .insertDisk),
             ("OP_EJECT_DISK", .ejectDisk),
@@ -80,7 +82,7 @@ struct NativeContractTests {
             ("OP_LOAD_STATE", .loadState),
         ]
         for (name, op) in pairs {
-            #expect(try Self.constant(name, in: ffi) == Int(op.rawValue), "\(name)")
+            #expect(try Self.constant(name, in: abi) == Int(op.rawValue), "\(name)")
         }
     }
 
@@ -144,7 +146,7 @@ struct NativeContractTests {
 
     @Test("Text readouts have the same numbers on both sides")
     func textReadouts() throws {
-        let ffi = try Self.source("src/ffi.rs")
+        let abi = try Self.shared("src/abi.rs")
         let pairs: [(String, Native.Text)] = [
             ("TEXT_DETAILS", .details),
             ("TEXT_CONFIG", .config),
@@ -162,7 +164,7 @@ struct NativeContractTests {
             ("TEXT_TAPE_HINT", .tapeHint),
         ]
         for (name, text) in pairs {
-            #expect(try Self.constant(name, in: ffi) == Int(text.rawValue), "\(name)")
+            #expect(try Self.constant(name, in: abi) == Int(text.rawValue), "\(name)")
         }
     }
 
@@ -170,7 +172,7 @@ struct NativeContractTests {
     /// another: Stop would clear the conversation.
     @Test("The chat's actions have the same numbers on both sides")
     func chatActions() throws {
-        let ffi = try Self.source("src/ffi.rs")
+        let abi = try Self.shared("src/abi.rs")
         let pairs: [(String, Native.ChatDo)] = [
             ("CHAT_EDITED", .edited),
             ("CHAT_STOP", .stop),
@@ -179,7 +181,7 @@ struct NativeContractTests {
             ("CHAT_SKILLS_DOWNLOAD", .skillsDownload),
         ]
         for (name, what) in pairs {
-            #expect(try Self.constant(name, in: ffi) == Int(what.rawValue), "\(name)")
+            #expect(try Self.constant(name, in: abi) == Int(what.rawValue), "\(name)")
         }
     }
 
@@ -187,7 +189,7 @@ struct NativeContractTests {
     /// say a key was missing when the network was down, or the other way round.
     @Test("Why a chat request got no answer has the same numbers on both sides")
     func chatMissed() throws {
-        let ffi = try Self.source("src/ffi.rs")
+        let abi = try Self.shared("src/abi.rs")
         let pairs: [(String, Native.ChatMissed)] = [
             ("CHAT_NO_ANSWER", .noAnswer),
             ("CHAT_NO_KEY", .noKey),
@@ -195,27 +197,27 @@ struct NativeContractTests {
             ("CHAT_KEY_UNREADABLE", .keyUnreadable),
         ]
         for (name, missed) in pairs {
-            #expect(try Self.constant(name, in: ffi) == Int(missed.rawValue), "\(name)")
+            #expect(try Self.constant(name, in: abi) == Int(missed.rawValue), "\(name)")
         }
     }
 
     /// The header's numbers are the library's numbers.
     ///
-    /// The Swift enums are checked against `ffi.rs` above, but the header carries a third copy of
+    /// The Swift enums are checked against `abi.rs` above, but the header carries a third copy of
     /// every readout and operation — `TRS80_TEXT_*` and `TRS80_OP_*` — which the header's own
     /// comment says is pinned and which nothing compared. Renumbering one there passed every other
     /// test here, and anything written against the header's names would have asked for the wrong
     /// readout. The chat's actions, `TRS80_CHAT_*`, likewise.
     @Test("The header numbers its readouts and operations as the library does")
     func headerConstants() throws {
-        let ffi = try Self.source("src/ffi.rs")
+        let abi = try Self.shared("src/abi.rs")
         let header = try Self.source("include/trs80.h")
 
         let pairs = try Regex(#"TRS80_((?:TEXT|OP|CHAT)_\w+)\s*=\s*(\d+)"#)
             .matchesAsPairs(in: header)
         #expect(pairs.count >= 25, "the header's readouts and operations were not found")
         for (name, value) in pairs {
-            #expect(try Self.constant(name, in: ffi) == value, "TRS80_\(name)")
+            #expect(try Self.constant(name, in: abi) == value, "TRS80_\(name)")
         }
     }
 
@@ -246,8 +248,8 @@ struct NativeContractTests {
     /// The pad's readout is static like the keyboard's, and numbered the same on both sides.
     @Test("The pad's key list has the same number on both sides")
     func padKeyReadout() throws {
-        let ffi = try Self.source("src/ffi.rs")
-        #expect(try Self.constant("TEXT_PAD_KEYS", in: ffi) == Int(Native.Text.padKeys.rawValue))
+        let abi = try Self.shared("src/abi.rs")
+        #expect(try Self.constant("TEXT_PAD_KEYS", in: abi) == Int(Native.Text.padKeys.rawValue))
     }
 
     /// The colour table is asked for by the same number, and holds every kind.
@@ -258,8 +260,8 @@ struct NativeContractTests {
     /// two can be compared without running the library.
     @Test("The syntax readout is numbered the same, and every kind has a place in it")
     func syntaxReadout() throws {
-        let ffi = try Self.source("src/ffi.rs")
-        #expect(try Self.constant("TEXT_SYNTAX", in: ffi) == Int(Native.Text.syntax.rawValue))
+        let abi = try Self.shared("src/abi.rs")
+        #expect(try Self.constant("TEXT_SYNTAX", in: abi) == Int(Native.Text.syntax.rawValue))
 
         let syntax = try Self.shared("src/syntax.rs")
         guard let count = try Regex(#"pub const KINDS: usize = (\d+);"#)

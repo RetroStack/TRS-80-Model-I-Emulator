@@ -48,7 +48,7 @@ enum Native {
 
     // MARK: - The numbers both sides agree on
 
-    /// File operations, matching the `OP_` constants in `rust/src/ffi.rs`.
+    /// File operations, matching the `OP_` constants in the mobile crate's `abi.rs`.
     ///
     /// Integers rather than strings because this is a boundary crossing and parsing a
     /// string on the far side of one buys nothing. `NativeContractTests` reads the Rust
@@ -66,7 +66,7 @@ enum Native {
         case loadState = 9
     }
 
-    /// Text readouts, matching the `TEXT_` constants in `rust/src/ffi.rs`.
+    /// Text readouts, matching the `TEXT_` constants in the mobile crate's `abi.rs`.
     enum Text: Int32 {
         case details = 0
         case config = 1
@@ -113,7 +113,7 @@ enum Native {
         case tapeHint = 15
     }
 
-    /// What `trs80_chat_do` does, matching the `CHAT_` constants in `rust/src/ffi.rs`.
+    /// What `trs80_chat_do` does, matching the `CHAT_` constants in the mobile crate's `abi.rs`.
     enum ChatDo: Int32 {
         /// The person typed in the source, so the model's edits before it are theirs now.
         case edited = 0
@@ -126,7 +126,7 @@ enum Native {
     }
 
     /// Why a request got no answer, passed as `trs80_chat_done`'s status with no body, matching
-    /// the `CHAT_` reasons in `rust/src/ffi.rs`.
+    /// the `CHAT_` reasons in the mobile crate's `abi.rs`.
     enum ChatMissed: Int32 {
         /// It went, and nothing came back.
         case noAnswer = 0

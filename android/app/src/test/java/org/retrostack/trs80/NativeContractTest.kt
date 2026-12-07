@@ -8,8 +8,9 @@ import java.io.File
 /**
  * The JNI boundary, checked against the Rust source rather than against a copy of it.
  *
- * Every number and every name here exists twice — once in Kotlin and once in
- * `rust/src/jni_bridge.rs` — and nothing in either toolchain checks that the two agree.
+ * Every number and every name here exists twice — once in Kotlin and once in Rust, the names in
+ * `rust/src/jni_bridge.rs` and the numbers in the mobile crate's `abi.rs`, which both bindings
+ * take them from — and nothing in either toolchain checks that the two agree.
  * A renamed method is an `UnsatisfiedLinkError` on the first call, which at least fails
  * loudly. A **renumbered constant is worse**: `nativeFile` would quietly eject a disk
  * where it was asked to insert a tape, with no error anywhere.
@@ -32,10 +33,13 @@ class NativeContractTest {
     private val lib: String by lazy { File("../rust/src/lib.rs").readText() }
     private val keys: String by lazy { File("../../crates/trs80-mobile/src/keys.rs").readText() }
 
-    /** `const NAME: jint = 7;` */
+    /** The numbers both bindings take from the mobile crate. */
+    private val abi: String by lazy { File("../../crates/trs80-mobile/src/abi.rs").readText() }
+
+    /** `pub const NAME: i32 = 7;`, in the mobile crate's `abi.rs`. */
     private fun rustConst(name: String): Int {
-        val m = Regex("""const\s+$name\s*:\s*jint\s*=\s*(\d+)\s*;""").find(bridge)
-        assertTrue("$name is not declared in jni_bridge.rs", m != null)
+        val m = Regex("""const\s+$name\s*:\s*i32\s*=\s*(\d+)\s*;""").find(abi)
+        assertTrue("$name is not declared in abi.rs", m != null)
         return m!!.groupValues[1].toInt()
     }
 

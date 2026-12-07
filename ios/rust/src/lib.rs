@@ -18,6 +18,7 @@
 //! framework to embed, nothing extra to sign, and no dynamic library for App Review to
 //! ask about. It also means the linker can drop what the app does not call.
 
+pub use trs80_mobile::abi;
 pub use trs80_mobile::audio;
 pub use trs80_mobile::emu;
 pub mod ffi;

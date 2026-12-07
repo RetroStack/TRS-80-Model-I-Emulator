@@ -1,0 +1,309 @@
+//! The numbers the apps pass across the bridges, and what each one does, in one place.
+//!
+//! Both bindings, JNI for Android and C for iOS, dispatched on the same numbers in tables of their
+//! own: a file operation, a readout, a chat action, the machine an app hands over, and the order
+//! of the status the app reads every frame. Each table had to agree with the other, with Kotlin's
+//! and Swift's enums and with `trs80.h`, and they had begun to drift. The bindings now convert
+//! types and call these. The apps' contract tests read the numbers from this file.
+
+use crate::emu::{Emu, KeyTrouble};
+use trs80_core::MachineConfig;
+
+// ---- file operations, for `trs80_file` and `nativeFile` -----------------------------------
+
+pub const OP_INSERT_DISK: i32 = 0;
+pub const OP_EJECT_DISK: i32 = 1;
+pub const OP_FLUSH_DISKS: i32 = 2;
+pub const OP_INSERT_TAPE: i32 = 3;
+pub const OP_EJECT_TAPE: i32 = 4;
+pub const OP_RECORD: i32 = 5;
+pub const OP_STOP_RECORDING: i32 = 6;
+pub const OP_SAVE_TAPE: i32 = 7;
+pub const OP_SAVE_STATE: i32 = 8;
+pub const OP_LOAD_STATE: i32 = 9;
+
+// ---- readouts, for `trs80_text` and `nativeText` -------------------------------------------
+
+pub const TEXT_DETAILS: i32 = 0;
+pub const TEXT_CONFIG: i32 = 1;
+pub const TEXT_SCREEN: i32 = 2;
+pub const TEXT_REGISTERS: i32 = 3;
+pub const TEXT_DISASM: i32 = 4;
+pub const TEXT_PRESETS: i32 = 5;
+pub const TEXT_KEYBOARD: i32 = 6;
+/// Every key a game-pad control can be given. Static, like the keyboard: it describes the
+/// machine, not a running one.
+pub const TEXT_PAD_KEYS: i32 = 7;
+/// The two syntax palettes. Static: it describes the language, not a machine.
+pub const TEXT_SYNTAX: i32 = 8;
+/// What the editor draws while debugging: its breakpoints, the line the processor is on, why it
+/// stopped or where it is in words, which stop this is, the registers and the watches.
+pub const TEXT_DEBUG: i32 = 9;
+/// Every provider the chat can talk to, with what each is sent. Static: it describes the build.
+pub const TEXT_CHAT_PROVIDERS: i32 = 10;
+/// What the Chat tab and its settings show: the transcript, whether an answer is coming, and
+/// where a key check and a list of models have got.
+pub const TEXT_CHAT: i32 = 11;
+/// What Setup inserts when the Expansion Interface or the floppy controller is switched on: a
+/// bare interface, and the drives of a two-drive system. Static: it describes the build.
+pub const TEXT_FITTINGS: i32 = 12;
+/// What each kind of file is and what its button says, by extension, from the host's own
+/// classifier. Static: it describes the build.
+pub const TEXT_MEDIA: i32 = 13;
+/// Where the editor starts: the assembler's default origin and the template. Static: it
+/// describes the build.
+pub const TEXT_EDITOR: i32 = 14;
+/// How the machine loads the tape in the deck named by the first argument: CLOAD or SYSTEM and
+/// its name, from the tape itself. Empty for an empty deck.
+pub const TEXT_TAPE_HINT: i32 = 15;
+
+// ---- the chat ------------------------------------------------------------------------------
+
+/// What `trs80_chat_do` and `nativeChatDo` do.
+pub const CHAT_EDITED: i32 = 0;
+pub const CHAT_STOP: i32 = 1;
+pub const CHAT_CLEAR: i32 = 2;
+pub const CHAT_SKILLS_CHECK: i32 = 3;
+pub const CHAT_SKILLS_DOWNLOAD: i32 = 4;
+
+/// Why a request got no answer, in `chat_done`'s status when no body came.
+pub const CHAT_NO_ANSWER: i32 = 0;
+pub const CHAT_NO_KEY: i32 = 1;
+pub const CHAT_TYPED_KEY_GONE: i32 = 2;
+pub const CHAT_KEY_UNREADABLE: i32 = 3;
+
+/// A machine as an app hands one over: empty for the default, a whole machine as JSON (a machine
+/// is always an object, and no preset's name starts with a brace), or a preset's name. A machine
+/// the app `saved`, handed back at launch, is read as [`Emu::stored_config`] reads it, and may come
+/// with a note for the person; one from Apply is read strictly.
+pub fn config_of_spec(spec: &str, saved: bool) -> Result<(MachineConfig, Option<String>), String> {
+    match spec.trim() {
+        "" => Ok((MachineConfig::base_16k(), None)),
+        s if s.starts_with('{') && saved => Emu::stored_config(s),
+        s if s.starts_with('{') => Emu::config_of_json(s).map(|c| (c, None)),
+        name => Emu::preset(name).map(|c| (c, None)),
+    }
+}
+
+/// A readout that describes the build rather than a machine, answered with no machine at all:
+/// what lets a first-run screen offer a choice before starting one. `None` for the rest.
+pub fn static_readout(what: i32) -> Option<String> {
+    Some(match what {
+        TEXT_PRESETS => Emu::presets_json(),
+        TEXT_KEYBOARD => Emu::keyboard_json(),
+        TEXT_PAD_KEYS => crate::pad::assignable_json(),
+        TEXT_SYNTAX => crate::syntax::palette_json(),
+        TEXT_CHAT_PROVIDERS => Emu::chat_providers_json(),
+        TEXT_FITTINGS => Emu::fittings_json(),
+        TEXT_MEDIA => Emu::media_json(),
+        TEXT_EDITOR => Emu::editor_json(),
+        _ => return None,
+    })
+}
+
+/// How a request that got no answer is said: as no answer coming, with the words it came with,
+/// or as a key that could not be had. `missed` is one of the `CHAT_` reasons above; a number this
+/// build does not know is no answer.
+pub fn missed(missed: i32, why: String) -> Result<String, KeyTrouble> {
+    match missed {
+        CHAT_NO_KEY => Err(KeyTrouble::NotKept),
+        CHAT_TYPED_KEY_GONE => Err(KeyTrouble::TypedGone),
+        CHAT_KEY_UNREADABLE => Err(KeyTrouble::Unreadable(why)),
+        _ => Ok(why),
+    }
+}
+
+impl Emu {
+    /// Every operation that takes a slot and a name and answers nothing, by its `OP_` number.
+    pub fn file_op(&mut self, op: i32, index: i32, name: &str) -> Result<(), String> {
+        let slot = index.max(0) as usize;
+        match op {
+            OP_INSERT_DISK => self.insert_disk(slot, name).map(|_| ()),
+            OP_EJECT_DISK => self.eject_disk(slot).map(|_| ()),
+            OP_FLUSH_DISKS => self.flush_disks().map(|_| ()),
+            OP_INSERT_TAPE => self.insert_tape(slot, name),
+            OP_EJECT_TAPE => {
+                self.eject_tape(slot);
+                Ok(())
+            }
+            OP_RECORD => {
+                self.record(slot);
+                Ok(())
+            }
+            OP_STOP_RECORDING => {
+                self.stop_recording();
+                Ok(())
+            }
+            OP_SAVE_TAPE => self.save_tape(name).map(|_| ()),
+            OP_SAVE_STATE => self.save_state(name),
+            OP_LOAD_STATE => self.load_state(name),
+            other => Err(format!("no file operation numbered {other}")),
+        }
+    }
+
+    /// Every readout that comes back as text, by its `TEXT_` number, the static ones included.
+    /// `addr` and `count` are the disassembly's, and `addr` the tape hint's deck.
+    pub fn readout(&mut self, what: i32, addr: i32, count: i32) -> Result<String, String> {
+        if let Some(text) = static_readout(what) {
+            return Ok(text);
+        }
+        Ok(match what {
+            TEXT_DETAILS => self.details(),
+            TEXT_CONFIG => self.config_json(),
+            TEXT_SCREEN => self.screen_text(),
+            TEXT_REGISTERS => self.registers(),
+            TEXT_DISASM => self.disassemble(addr as u16, count.max(1) as usize),
+            TEXT_DEBUG => self.debug_json(),
+            TEXT_CHAT => self.chat_state(),
+            TEXT_TAPE_HINT => self.tape_hint(addr.max(0) as usize),
+            other => return Err(format!("no readout numbered {other}")),
+        })
+    }
+
+    /// One of the chat's actions, by its `CHAT_` number.
+    pub fn chat_do(&mut self, what: i32) -> Result<(), String> {
+        match what {
+            CHAT_EDITED => self.chat_edited(),
+            CHAT_STOP => self.chat_stop(),
+            CHAT_CLEAR => self.chat_clear(),
+            CHAT_SKILLS_CHECK => self.chat_skills_check(),
+            CHAT_SKILLS_DOWNLOAD => self.chat_skills_download(),
+            other => return Err(format!("no chat action numbered {other}")),
+        }
+        Ok(())
+    }
+
+    /// The numbers the app reads every frame, in the order both apps unpack them: cycles, PC,
+    /// SP, halted, paused, wide, the screen's version and audio frames dropped; then emulated
+    /// milliseconds, measured MHz and the speed asked for (0.0 meaning Max).
+    pub fn status_packed(&self) -> ([u64; 8], [f64; 3]) {
+        let s = self.status();
+        (
+            [
+                s.cycles,
+                s.pc as u64,
+                s.sp as u64,
+                s.halted as u64,
+                s.paused as u64,
+                s.wide as u64,
+                s.vram_version,
+                self.audio_dropped(),
+            ],
+            [s.millis, s.measured_mhz, s.speed],
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frame::Look;
+
+    fn emu(name: &str) -> Emu {
+        let root = std::env::temp_dir().join(format!("trs80-abi-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        Emu::new(MachineConfig::base_16k(), root, Look::default()).expect("a machine starts")
+    }
+
+    /// Each form of a machine an app hands over.
+    #[test]
+    fn a_machine_is_named_given_whole_or_left_to_the_default() {
+        let (cfg, note) = config_of_spec("", false).unwrap();
+        assert_eq!((cfg, note), (MachineConfig::base_16k(), None));
+        let (cfg, _) = config_of_spec(" ei-48k ", false).unwrap();
+        assert_eq!(cfg, MachineConfig::preset("ei-48k").unwrap());
+        let whole = serde_json::to_string(&MachineConfig::ei_32k()).unwrap();
+        assert_eq!(
+            config_of_spec(&whole, false).unwrap().0,
+            MachineConfig::ei_32k()
+        );
+        assert!(config_of_spec("nobody", false).is_err());
+
+        // A saved machine missing a field starts; Apply refuses it.
+        let mut short = serde_json::to_value(MachineConfig::ei_32k()).unwrap();
+        short.as_object_mut().unwrap().remove("video");
+        let short = short.to_string();
+        assert!(config_of_spec(&short, false).is_err());
+        let (cfg, note) = config_of_spec(&short, true).unwrap();
+        assert_eq!(cfg.ram, MachineConfig::ei_32k().ram);
+        assert!(note.is_some_and(|n| n.contains("video")));
+    }
+
+    /// Every readout answers, the static ones with no machine, and an unknown number is refused.
+    #[test]
+    fn every_readout_answers() {
+        for what in [
+            TEXT_PRESETS,
+            TEXT_KEYBOARD,
+            TEXT_PAD_KEYS,
+            TEXT_SYNTAX,
+            TEXT_CHAT_PROVIDERS,
+            TEXT_FITTINGS,
+            TEXT_MEDIA,
+            TEXT_EDITOR,
+        ] {
+            assert!(
+                static_readout(what).is_some_and(|t| !t.is_empty()),
+                "{what}"
+            );
+        }
+        let mut e = emu("readouts");
+        for what in [
+            TEXT_DETAILS,
+            TEXT_CONFIG,
+            TEXT_SCREEN,
+            TEXT_REGISTERS,
+            TEXT_DISASM,
+            TEXT_DEBUG,
+            TEXT_CHAT,
+            TEXT_TAPE_HINT,
+        ] {
+            assert!(static_readout(what).is_none(), "{what} needs a machine");
+            assert!(e.readout(what, 0, 4).is_ok(), "{what}");
+        }
+        assert!(e.readout(99, 0, 0).unwrap_err().contains("99"));
+        e.shutdown();
+    }
+
+    /// Every file operation and chat action is answered, and an unknown number is refused.
+    #[test]
+    fn every_operation_and_action_is_known() {
+        let mut e = emu("ops");
+        assert!(e.file_op(OP_FLUSH_DISKS, 0, "").is_ok());
+        assert!(e.file_op(OP_EJECT_TAPE, 0, "").is_ok());
+        assert!(e.file_op(OP_STOP_RECORDING, 0, "").is_ok());
+        assert!(e.file_op(OP_SAVE_STATE, 0, "a.snap").is_ok());
+        assert!(e.file_op(OP_LOAD_STATE, 0, "a.snap").is_ok());
+        assert!(e.file_op(OP_INSERT_DISK, 0, "missing.dsk").is_err());
+        assert!(e.file_op(99, 0, "").unwrap_err().contains("99"));
+        for what in [CHAT_EDITED, CHAT_STOP, CHAT_CLEAR] {
+            assert!(e.chat_do(what).is_ok(), "{what}");
+        }
+        assert!(e.chat_do(99).unwrap_err().contains("99"));
+        e.shutdown();
+    }
+
+    /// The reasons a request got no answer, each said its own way.
+    #[test]
+    fn a_missed_answer_is_said_by_its_reason() {
+        assert_eq!(
+            missed(CHAT_NO_ANSWER, "offline".into()),
+            Ok("offline".into())
+        );
+        assert_eq!(missed(CHAT_NO_KEY, String::new()), Err(KeyTrouble::NotKept));
+        assert_eq!(
+            missed(CHAT_TYPED_KEY_GONE, String::new()),
+            Err(KeyTrouble::TypedGone)
+        );
+        assert_eq!(
+            missed(CHAT_KEY_UNREADABLE, "denied".into()),
+            Err(KeyTrouble::Unreadable("denied".into()))
+        );
+        assert_eq!(
+            missed(42, "odd".into()),
+            Ok("odd".into()),
+            "unknown is no answer"
+        );
+    }
+}

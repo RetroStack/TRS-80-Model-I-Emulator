@@ -11,6 +11,7 @@
 //! ring on the host; what is left to go wrong on a device is the type conversion, which is
 //! the part a compiler checks.
 
+pub use trs80_mobile::abi;
 pub use trs80_mobile::audio;
 pub use trs80_mobile::emu;
 pub use trs80_mobile::frame;

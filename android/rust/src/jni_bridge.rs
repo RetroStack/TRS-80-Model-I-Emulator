@@ -28,8 +28,9 @@
 //! string returns `null` on failure *and* throws, so a caller that forgets to catch
 //! still gets a null rather than a plausible-looking empty answer.
 
+use crate::abi;
 use crate::audio::AudioPort;
-use crate::emu::{Emu, KeyTrouble};
+use crate::emu::Emu;
 use crate::frame::Look;
 use crate::keys;
 use jni::objects::{JByteArray, JClass, JFloatArray, JIntArray, JObject, JString};
@@ -101,20 +102,11 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeNew(
         return throw(&mut env, "no storage directory was given", 0);
     };
     let spec = rust_string(&mut env, &config).unwrap_or_default();
-    let (cfg, note) = match spec.trim() {
-        "" => (trs80_core::MachineConfig::base_16k(), None),
-        // A name or a document. The distinction is the first character, because a
-        // machine is always an object and a preset never starts with a brace. A saved machine
-        // is read leniently: one from an earlier build may lack fields this one has, which are
-        // filled in from the default, and the app is told so once.
-        s if s.starts_with('{') => match Emu::stored_config(s) {
-            Ok(c) => c,
-            Err(e) => return throw(&mut env, &e, 0),
-        },
-        name => match Emu::preset(name) {
-            Ok(c) => (c, None),
-            Err(e) => return throw(&mut env, &e, 0),
-        },
+    // A saved machine is read leniently: one from an earlier build may lack fields this one
+    // has, which are filled in from the default, and the app is told so once.
+    let (cfg, note) = match abi::config_of_spec(&spec, true) {
+        Ok(c) => c,
+        Err(e) => return throw(&mut env, &e, 0),
     };
     let look = Look {
         green: green == JNI_TRUE,
@@ -167,10 +159,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeReconfigure<'a>(
             JString::from(JObject::null()),
         );
     };
-    let cfg = match text.trim() {
-        s if s.starts_with('{') => Emu::config_of_json(s),
-        name => Emu::preset(name),
-    };
+    let cfg = abi::config_of_spec(&text, false).map(|(c, _)| c);
     // What to tell the person: that it was rebuilt, what went back in and what did not.
     match cfg.and_then(|c| emu.reconfigure(c)) {
         Ok(said) => java_string(&mut env, &said),
@@ -237,20 +226,10 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeStatus(
     doubles: JObject,
 ) -> jboolean {
     let emu = emu!(handle, JNI_FALSE);
-    let s = emu.status();
+    let (l, d) = emu.status_packed();
     let longs = jni::objects::JLongArray::from(longs);
     let doubles = jni::objects::JDoubleArray::from(doubles);
-    let l: [jlong; 8] = [
-        s.cycles as jlong,
-        s.pc as jlong,
-        s.sp as jlong,
-        s.halted as jlong,
-        s.paused as jlong,
-        s.wide as jlong,
-        s.vram_version as jlong,
-        emu.audio_dropped() as jlong,
-    ];
-    let d: [jdouble; 3] = [s.millis, s.measured_mhz, s.speed];
+    let l: [jlong; 8] = l.map(|n| n as jlong);
     if env.set_long_array_region(&longs, 0, &l).is_err()
         || env.set_double_array_region(&doubles, 0, &d).is_err()
     {
@@ -642,47 +621,11 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeFile(
 ) -> jboolean {
     let emu = emu!(handle, JNI_FALSE);
     let name = rust_string(&mut env, &name).unwrap_or_default();
-    let slot = index.max(0) as usize;
-    let done = match op {
-        OP_INSERT_DISK => emu.insert_disk(slot, &name).map(|_| ()),
-        OP_EJECT_DISK => emu.eject_disk(slot).map(|_| ()),
-        OP_FLUSH_DISKS => emu.flush_disks().map(|_| ()),
-        OP_INSERT_TAPE => emu.insert_tape(slot, &name),
-        OP_EJECT_TAPE => {
-            emu.eject_tape(slot);
-            Ok(())
-        }
-        OP_RECORD => {
-            emu.record(slot);
-            Ok(())
-        }
-        OP_STOP_RECORDING => {
-            emu.stop_recording();
-            Ok(())
-        }
-        OP_SAVE_TAPE => emu.save_tape(&name).map(|_| ()),
-        OP_SAVE_STATE => emu.save_state(&name),
-        OP_LOAD_STATE => emu.load_state(&name),
-        other => Err(format!("no file operation numbered {other}")),
-    };
-    match done {
+    match emu.file_op(op, index, &name) {
         Ok(()) => JNI_TRUE,
         Err(e) => throw(&mut env, &e, JNI_FALSE),
     }
 }
-
-/// Must match `Native.Op` in Kotlin. Checked by a test on the Kotlin side rather than
-/// here, because here they are only numbers.
-const OP_INSERT_DISK: jint = 0;
-const OP_EJECT_DISK: jint = 1;
-const OP_FLUSH_DISKS: jint = 2;
-const OP_INSERT_TAPE: jint = 3;
-const OP_EJECT_TAPE: jint = 4;
-const OP_RECORD: jint = 5;
-const OP_STOP_RECORDING: jint = 6;
-const OP_SAVE_TAPE: jint = 7;
-const OP_SAVE_STATE: jint = 8;
-const OP_LOAD_STATE: jint = 9;
 
 /// Load a `.cmd`, `.bas` or `.asm`. Returns JSON: what happened, and where to start.
 #[no_mangle]
@@ -810,74 +753,17 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeText<'a>(
     addr: jint,
     count: jint,
 ) -> JString<'a> {
-    // The two that are static: they describe the build rather than a machine, so they
-    // answer with no handle at all and the app can ask before it starts one.
-    let text = match what {
-        TEXT_PRESETS => return java_string(&mut env, &Emu::presets_json()),
-        TEXT_KEYBOARD => return java_string(&mut env, &Emu::keyboard_json()),
-        TEXT_PAD_KEYS => return java_string(&mut env, &crate::pad::assignable_json()),
-        TEXT_SYNTAX => return java_string(&mut env, &crate::syntax::palette_json()),
-        TEXT_CHAT_PROVIDERS => return java_string(&mut env, &Emu::chat_providers_json()),
-        TEXT_FITTINGS => return java_string(&mut env, &Emu::fittings_json()),
-        TEXT_MEDIA => return java_string(&mut env, &Emu::media_json()),
-        TEXT_EDITOR => return java_string(&mut env, &Emu::editor_json()),
-        _ => {
-            let emu = emu!(handle, JString::from(JObject::null()));
-            match what {
-                TEXT_DETAILS => emu.details(),
-                TEXT_CONFIG => emu.config_json(),
-                TEXT_SCREEN => emu.screen_text(),
-                TEXT_REGISTERS => emu.registers(),
-                TEXT_DISASM => emu.disassemble(addr as u16, count.max(1) as usize),
-                TEXT_DEBUG => emu.debug_json(),
-                TEXT_CHAT => emu.chat_state(),
-                TEXT_TAPE_HINT => emu.tape_hint(addr.max(0) as usize),
-                other => {
-                    return throw(
-                        &mut env,
-                        &format!("no readout numbered {other}"),
-                        JString::from(JObject::null()),
-                    )
-                }
-            }
-        }
-    };
-    java_string(&mut env, &text)
+    // Those that are static describe the build rather than a machine, so they answer with no
+    // handle at all and the app can ask before it starts one.
+    if let Some(text) = abi::static_readout(what) {
+        return java_string(&mut env, &text);
+    }
+    let emu = emu!(handle, JString::from(JObject::null()));
+    match emu.readout(what, addr, count) {
+        Ok(text) => java_string(&mut env, &text),
+        Err(e) => throw(&mut env, &e, JString::from(JObject::null())),
+    }
 }
-
-/// Must match `Native.Text` in Kotlin.
-const TEXT_DETAILS: jint = 0;
-const TEXT_CONFIG: jint = 1;
-const TEXT_SCREEN: jint = 2;
-const TEXT_REGISTERS: jint = 3;
-const TEXT_DISASM: jint = 4;
-const TEXT_PRESETS: jint = 5;
-const TEXT_KEYBOARD: jint = 6;
-/// Every key a game-pad control can be given. Static, like the keyboard: it describes the
-/// machine, not a running one.
-const TEXT_PAD_KEYS: jint = 7;
-/// The two syntax palettes. Static: it describes the language, not a machine.
-const TEXT_SYNTAX: jint = 8;
-/// What the editor draws while debugging: its breakpoints, the line the processor is on, why it
-/// stopped or where it is in words, which stop this is, the registers and the watches.
-const TEXT_DEBUG: jint = 9;
-/// Every provider the chat can talk to, with what each is sent. Static: it describes the build.
-const TEXT_CHAT_PROVIDERS: jint = 10;
-/// What the Chat tab and its settings show: the transcript, whether an answer is coming, and
-/// where a key check and a list of models have got.
-const TEXT_CHAT: jint = 11;
-/// What Setup inserts when the Expansion Interface or the floppy controller is switched on: a
-/// bare interface, and the drives of a two-drive system. Static: it describes the build.
-const TEXT_FITTINGS: jint = 12;
-/// What each kind of file is and what its button says, by extension, from the host's own
-/// classifier. Static: it describes the build.
-const TEXT_MEDIA: jint = 13;
-/// Where the editor starts: the assembler's default origin and the template. Static: it
-/// describes the build.
-const TEXT_EDITOR: jint = 14;
-/// How the machine loads the tape in the deck named by the first argument: CLOAD or SYSTEM and
-/// its name, from the tape itself. Empty for an empty deck.
-const TEXT_TAPE_HINT: jint = 15;
 
 // ---- the chat -------------------------------------------------------------------------
 
@@ -959,14 +845,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatDone(
     let answer = match body.is_null() {
         true => {
             let why = rust_string(&mut env, &why).unwrap_or_else(|| "the request failed".into());
-            match status {
-                CHAT_NO_ANSWER => Ok(Err(why)),
-                CHAT_NO_KEY => Err(KeyTrouble::NotKept),
-                CHAT_TYPED_KEY_GONE => Err(KeyTrouble::TypedGone),
-                CHAT_KEY_UNREADABLE => Err(KeyTrouble::Unreadable(why)),
-                // A number this build does not know: no answer, in the words it came with.
-                _ => Ok(Err(why)),
-            }
+            abi::missed(status, why).map(Err)
         }
         false => Ok(env
             .convert_byte_array(&body)
@@ -978,13 +857,6 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatDone(
         Err(trouble) => emu.chat_unsent(ticket as u64, trouble),
     }
 }
-
-/// Why a request got no answer, in `nativeChatDone`'s `status` when `body` is null. Must match
-/// `Native.ChatMissed` in Kotlin.
-const CHAT_NO_ANSWER: jint = 0;
-const CHAT_NO_KEY: jint = 1;
-const CHAT_TYPED_KEY_GONE: jint = 2;
-const CHAT_KEY_UNREADABLE: jint = 3;
 
 /// Answer an editor job with the source as it is. The new source, when the call changed it, or
 /// null.
@@ -1058,22 +930,9 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatDo(
     what: jint,
 ) {
     let emu = emu!(handle);
-    match what {
-        CHAT_EDITED => emu.chat_edited(),
-        CHAT_STOP => emu.chat_stop(),
-        CHAT_CLEAR => emu.chat_clear(),
-        CHAT_SKILLS_CHECK => emu.chat_skills_check(),
-        CHAT_SKILLS_DOWNLOAD => emu.chat_skills_download(),
-        _ => {}
-    }
+    // An action this build does not know is ignored, as it always was here.
+    let _ = emu.chat_do(what);
 }
-
-/// Must match `Native.ChatDo` in Kotlin.
-const CHAT_EDITED: jint = 0;
-const CHAT_STOP: jint = 1;
-const CHAT_CLEAR: jint = 2;
-const CHAT_SKILLS_CHECK: jint = 3;
-const CHAT_SKILLS_DOWNLOAD: jint = 4;
 
 /// Check the key typed for `provider` before it is kept, or with `list`, list its models.
 #[no_mangle]

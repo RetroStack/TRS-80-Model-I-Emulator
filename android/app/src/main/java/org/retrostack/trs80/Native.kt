@@ -415,7 +415,7 @@ object Native {
     // ---- the numbers both sides agree on ------------------------------------------
 
     /**
-     * File operations, matching the `OP_` constants in `jni_bridge.rs`.
+     * File operations, matching the `OP_` constants in the mobile crate's `abi.rs`.
      *
      * Integers rather than strings because this is a boundary crossing and parsing a
      * string on the far side of one buys nothing. `NativeContractTest` pins the values;
@@ -435,7 +435,7 @@ object Native {
         const val LOAD_STATE = 9
     }
 
-    /** Text readouts, matching the `TEXT_` constants in `jni_bridge.rs`. */
+    /** Text readouts, matching the `TEXT_` constants in the mobile crate's `abi.rs`. */
     object Text {
         const val DETAILS = 0
         const val CONFIG = 1
@@ -490,7 +490,7 @@ object Native {
         const val TAPE_HINT = 15
     }
 
-    /** What [nativeChatDo] does, matching the `CHAT_` constants in `jni_bridge.rs`. */
+    /** What [nativeChatDo] does, matching the `CHAT_` constants in the mobile crate's `abi.rs`. */
     object ChatDo {
         const val EDITED = 0
         const val STOP = 1
@@ -501,7 +501,7 @@ object Native {
 
     /**
      * Why a request got no answer, passed as [nativeChatDone]'s status with no body. Must match
-     * the `CHAT_` reasons in `rust/src/jni_bridge.rs`.
+     * the `CHAT_` reasons in the mobile crate's `abi.rs`.
      */
     object ChatMissed {
         /** It went, and nothing came back. */

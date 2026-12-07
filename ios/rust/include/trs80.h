@@ -6,8 +6,8 @@
  * sitting — which matters, because it is the only description of the boundary that the
  * Swift compiler actually sees.
  *
- * Everything here is pinned against `rust/src/ffi.rs` by `NativeContractTests`, which
- * reads both files. That is not belt and braces: a C header that disagrees with the
+ * Everything here is pinned against `rust/src/ffi.rs`, and its numbers against the mobile
+ * crate's `abi.rs`, by `NativeContractTests`, which reads the files. That is not belt and braces: a C header that disagrees with the
  * library it describes is not a compile error, it is a wrong call at run time.
  *
  * ## Rules
@@ -290,7 +290,7 @@ void trs80_audio_port_free(void *port);
 
 /* ---- files ------------------------------------------------------------------------------ */
 
-/** Operations for `trs80_file`. Pinned against ffi.rs by NativeContractTests. */
+/** Operations for `trs80_file`. Pinned against the mobile crate's abi.rs by NativeContractTests. */
 enum {
     TRS80_OP_INSERT_DISK = 0,
     TRS80_OP_EJECT_DISK = 1,
@@ -331,7 +331,7 @@ void trs80_start_at(trs80_t *handle, int addr);
 /** Write the screen as a PNG and return its path. Caller frees. */
 char *trs80_screenshot(trs80_t *handle, const char *name);
 
-/** Readouts for `trs80_text`. Pinned against ffi.rs by NativeContractTests. */
+/** Readouts for `trs80_text`. Pinned against the mobile crate's abi.rs by NativeContractTests. */
 enum {
     TRS80_TEXT_DETAILS = 0,
     TRS80_TEXT_CONFIG = 1,
@@ -572,7 +572,7 @@ char *trs80_chat_next(trs80_t *handle);
 void trs80_chat_done(trs80_t *handle, uint64_t ticket, int status, const unsigned char *body,
                      size_t len, const char *why);
 
-/** Why a request got no answer, in `trs80_chat_done`'s `status`. Pinned against ffi.rs. */
+/** Why a request got no answer, in `trs80_chat_done`'s `status`. Pinned against abi.rs. */
 enum {
     /** It went, and nothing came back: `why` says what the system said. */
     TRS80_CHAT_NO_ANSWER = 0,
@@ -600,7 +600,7 @@ char *trs80_chat_undo(trs80_t *handle);
  */
 char *trs80_take_note(trs80_t *handle);
 
-/** What `trs80_chat_do` does. Pinned against ffi.rs by NativeContractTests. */
+/** What `trs80_chat_do` does. Pinned against the mobile crate's abi.rs by NativeContractTests. */
 enum {
     /** The person typed in the source, so the model's edits before it are theirs now. */
     TRS80_CHAT_EDITED = 0,

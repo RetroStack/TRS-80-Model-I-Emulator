@@ -30,8 +30,9 @@
 //! process with it — so a panic becomes a returned error, which the app shows on the
 //! status bar. The last message is kept so the app can ask what happened.
 
+use crate::abi;
 use crate::audio::AudioPort;
-use crate::emu::{Emu, KeyTrouble};
+use crate::emu::Emu;
 use crate::frame::{Look, FRAME_BYTES};
 use crate::keys;
 use std::ffi::{c_char, c_double, c_float, c_int, c_uchar, c_void, CStr, CString};
@@ -157,12 +158,7 @@ pub unsafe extern "C" fn trs80_new(
         // is always an object and no preset starts with a brace.
         // A saved machine is read leniently: one from an earlier build may lack fields this
         // one has, which are filled in from the default, and the app is told so once.
-        let cfg = match spec {
-            "" => Ok((trs80_core::MachineConfig::base_16k(), None)),
-            s if s.starts_with('{') => Emu::stored_config(s),
-            name => Emu::preset(name).map(|c| (c, None)),
-        };
-        let (cfg, note) = match cfg {
+        let (cfg, note) = match abi::config_of_spec(spec, true) {
             Ok(c) => c,
             Err(e) => {
                 remember(e);
@@ -221,10 +217,7 @@ pub unsafe extern "C" fn trs80_reconfigure(
             remember("no machine was given");
             return std::ptr::null_mut();
         };
-        let cfg = match text.trim() {
-            s if s.starts_with('{') => Emu::config_of_json(s),
-            name => Emu::preset(name),
-        };
+        let cfg = abi::config_of_spec(text, false).map(|(c, _)| c);
         // What to tell the person: that it was rebuilt, what went back in and what did not.
         match cfg.and_then(|c| emu.reconfigure(c)) {
             Ok(said) => hand_over(said),
@@ -301,18 +294,7 @@ pub unsafe extern "C" fn trs80_status(
         if longs.is_null() || doubles.is_null() {
             return false;
         }
-        let s = emu.status();
-        let l: [u64; 8] = [
-            s.cycles,
-            s.pc as u64,
-            s.sp as u64,
-            s.halted as u64,
-            s.paused as u64,
-            s.wide as u64,
-            s.vram_version,
-            emu.audio_dropped(),
-        ];
-        let d: [c_double; 3] = [s.millis, s.measured_mhz, s.speed];
+        let (l, d) = emu.status_packed();
         std::ptr::copy_nonoverlapping(l.as_ptr(), longs, l.len());
         std::ptr::copy_nonoverlapping(d.as_ptr(), doubles, d.len());
         true
@@ -669,30 +651,7 @@ pub unsafe extern "C" fn trs80_file(
     guarded(false, || {
         let emu = emu!(handle, false);
         let name = borrow(name).unwrap_or("");
-        let slot = index.max(0) as usize;
-        let done = match op {
-            OP_INSERT_DISK => emu.insert_disk(slot, name).map(|_| ()),
-            OP_EJECT_DISK => emu.eject_disk(slot).map(|_| ()),
-            OP_FLUSH_DISKS => emu.flush_disks().map(|_| ()),
-            OP_INSERT_TAPE => emu.insert_tape(slot, name),
-            OP_EJECT_TAPE => {
-                emu.eject_tape(slot);
-                Ok(())
-            }
-            OP_RECORD => {
-                emu.record(slot);
-                Ok(())
-            }
-            OP_STOP_RECORDING => {
-                emu.stop_recording();
-                Ok(())
-            }
-            OP_SAVE_TAPE => emu.save_tape(name).map(|_| ()),
-            OP_SAVE_STATE => emu.save_state(name),
-            OP_LOAD_STATE => emu.load_state(name),
-            other => Err(format!("no file operation numbered {other}")),
-        };
-        match done {
+        match emu.file_op(op, index, name) {
             Ok(()) => true,
             Err(e) => {
                 remember(e);
@@ -702,17 +661,6 @@ pub unsafe extern "C" fn trs80_file(
     })
 }
 
-/// Must match `Native.Op` in Swift. Pinned by a test that reads this file.
-pub const OP_INSERT_DISK: c_int = 0;
-pub const OP_EJECT_DISK: c_int = 1;
-pub const OP_FLUSH_DISKS: c_int = 2;
-pub const OP_INSERT_TAPE: c_int = 3;
-pub const OP_EJECT_TAPE: c_int = 4;
-pub const OP_RECORD: c_int = 5;
-pub const OP_STOP_RECORDING: c_int = 6;
-pub const OP_SAVE_TAPE: c_int = 7;
-pub const OP_SAVE_STATE: c_int = 8;
-pub const OP_LOAD_STATE: c_int = 9;
 
 /// Load a `.cmd`, `.bas` or `.asm`. Returns JSON — `{"said": "...", "entry": 32512}` — or
 /// null. The caller frees it.
@@ -822,72 +770,21 @@ pub extern "C" fn trs80_text(
     count: c_int,
 ) -> *mut c_char {
     guarded(std::ptr::null_mut(), || {
-        // The two that describe the build rather than a machine answer with no handle at
-        // all, which is what lets a first-run screen offer a choice before starting one.
-        let text = match what {
-            TEXT_PRESETS => return hand_over(Emu::presets_json()),
-            TEXT_KEYBOARD => return hand_over(Emu::keyboard_json()),
-            TEXT_PAD_KEYS => return hand_over(crate::pad::assignable_json()),
-            TEXT_SYNTAX => return hand_over(crate::syntax::palette_json()),
-            TEXT_CHAT_PROVIDERS => return hand_over(Emu::chat_providers_json()),
-            TEXT_FITTINGS => return hand_over(Emu::fittings_json()),
-            TEXT_MEDIA => return hand_over(Emu::media_json()),
-            TEXT_EDITOR => return hand_over(Emu::editor_json()),
-            _ => {
-                let emu = emu!(handle, std::ptr::null_mut());
-                match what {
-                    TEXT_DETAILS => emu.details(),
-                    TEXT_CONFIG => emu.config_json(),
-                    TEXT_SCREEN => emu.screen_text(),
-                    TEXT_REGISTERS => emu.registers(),
-                    TEXT_DISASM => emu.disassemble(addr as u16, count.max(1) as usize),
-                    TEXT_DEBUG => emu.debug_json(),
-                    TEXT_CHAT => emu.chat_state(),
-                    TEXT_TAPE_HINT => emu.tape_hint(addr.max(0) as usize),
-                    other => {
-                        remember(format!("no readout numbered {other}"));
-                        return std::ptr::null_mut();
-                    }
-                }
+        // Those that describe the build rather than a machine answer with no handle at all,
+        // which is what lets a first-run screen offer a choice before starting one.
+        if let Some(text) = abi::static_readout(what) {
+            return hand_over(text);
+        }
+        let emu = emu!(handle, std::ptr::null_mut());
+        match emu.readout(what, addr, count) {
+            Ok(text) => hand_over(text),
+            Err(e) => {
+                remember(e);
+                std::ptr::null_mut()
             }
-        };
-        hand_over(text)
+        }
     })
 }
-
-/// Must match `Native.Text` in Swift.
-pub const TEXT_DETAILS: c_int = 0;
-pub const TEXT_CONFIG: c_int = 1;
-pub const TEXT_SCREEN: c_int = 2;
-pub const TEXT_REGISTERS: c_int = 3;
-pub const TEXT_DISASM: c_int = 4;
-pub const TEXT_PRESETS: c_int = 5;
-pub const TEXT_KEYBOARD: c_int = 6;
-/// Every key a game-pad control can be given. Static, like the keyboard: it describes the
-/// machine, not a running one.
-pub const TEXT_PAD_KEYS: c_int = 7;
-/// The two syntax palettes. Static: it describes the language, not a machine.
-pub const TEXT_SYNTAX: c_int = 8;
-/// What the editor draws while debugging: its breakpoints, the line the processor is on, why it
-/// stopped or where it is in words, which stop this is, the registers and the watches.
-pub const TEXT_DEBUG: c_int = 9;
-/// Every provider the chat can talk to, with what each is sent. Static: it describes the build.
-pub const TEXT_CHAT_PROVIDERS: c_int = 10;
-/// What the Chat tab and its settings draw, as JSON: the transcript, whether it is busy, whether
-/// there is an edit to undo, the skills, and where a key check and a list of models have got.
-pub const TEXT_CHAT: c_int = 11;
-/// What Setup inserts when the Expansion Interface or the floppy controller is switched on: a
-/// bare interface, and the drives of a two-drive system. Static: it describes the build.
-pub const TEXT_FITTINGS: c_int = 12;
-/// What each kind of file is and what its button says, by extension, from the host's own
-/// classifier. Static: it describes the build.
-pub const TEXT_MEDIA: c_int = 13;
-/// Where the editor starts: the assembler's default origin and the template. Static: it
-/// describes the build.
-pub const TEXT_EDITOR: c_int = 14;
-/// How the machine loads the tape in the deck named by the first argument: CLOAD or SYSTEM and
-/// its name, from the tape itself. Empty for an empty deck.
-pub const TEXT_TAPE_HINT: c_int = 15;
 
 // ---- the debugger ---------------------------------------------------------------------
 
@@ -1265,14 +1162,7 @@ pub unsafe extern "C" fn trs80_chat_done(
             }
             false => {
                 let why = borrow(why).unwrap_or("the request failed").to_string();
-                match status {
-                    CHAT_NO_ANSWER => Ok(Err(why)),
-                    CHAT_NO_KEY => Err(KeyTrouble::NotKept),
-                    CHAT_TYPED_KEY_GONE => Err(KeyTrouble::TypedGone),
-                    CHAT_KEY_UNREADABLE => Err(KeyTrouble::Unreadable(why)),
-                    // A number this build does not know: no answer, in the words it came with.
-                    _ => Ok(Err(why)),
-                }
+                abi::missed(status, why).map(Err)
             }
         };
         match answer {
@@ -1281,13 +1171,6 @@ pub unsafe extern "C" fn trs80_chat_done(
         }
     })
 }
-
-/// Why a request got no answer, in `trs80_chat_done`'s `status` when `why` is given. Must match
-/// trs80.h.
-pub const CHAT_NO_ANSWER: c_int = 0;
-pub const CHAT_NO_KEY: c_int = 1;
-pub const CHAT_TYPED_KEY_GONE: c_int = 2;
-pub const CHAT_KEY_UNREADABLE: c_int = 3;
 
 /// Answer an editor job with the source as it is. The new source, when the call changed it, or
 /// null. The caller frees it.
@@ -1351,23 +1234,12 @@ pub unsafe extern "C" fn trs80_chat_keep(handle: *mut c_void, path: *const c_cha
 pub extern "C" fn trs80_chat_do(handle: *mut c_void, what: c_int) {
     guarded((), || {
         let emu = emu!(handle);
-        match what {
-            CHAT_EDITED => emu.chat_edited(),
-            CHAT_STOP => emu.chat_stop(),
-            CHAT_CLEAR => emu.chat_clear(),
-            CHAT_SKILLS_CHECK => emu.chat_skills_check(),
-            CHAT_SKILLS_DOWNLOAD => emu.chat_skills_download(),
-            other => remember(format!("no chat action numbered {other}")),
+        if let Err(e) = emu.chat_do(what) {
+            remember(e);
         }
     })
 }
 
-/// Must match `Native.ChatDo` in Swift.
-pub const CHAT_EDITED: c_int = 0;
-pub const CHAT_STOP: c_int = 1;
-pub const CHAT_CLEAR: c_int = 2;
-pub const CHAT_SKILLS_CHECK: c_int = 3;
-pub const CHAT_SKILLS_DOWNLOAD: c_int = 4;
 
 /// Check the key typed for `provider` before it is kept, or with `list`, list its models. False,
 /// with the reason in [`trs80_last_error`], for a provider there is no such thing as.
@@ -1409,6 +1281,7 @@ fn told(done: Result<(), String>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::abi::*;
     use std::ffi::CString;
 
     fn root(name: &str) -> CString {

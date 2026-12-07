@@ -11,6 +11,7 @@
 //! member of the root workspace, so it builds and tests with everything else. The bridges
 //! depend on it by path and re-export its modules, so their own code reads as it did.
 
+pub mod abi;
 pub mod audio;
 pub mod emu;
 pub mod frame;

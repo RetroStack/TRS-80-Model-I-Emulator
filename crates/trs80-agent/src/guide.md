@@ -36,7 +36,7 @@ After the state, a note says how the call ended, when there is something to say:
 | note | meaning |
 |---|---|
 | `matched` | the run's condition was met: its `until_text` appeared, or its `until` happened |
-| `timeout` | the run reached its time limit without meeting its condition; raise `timeout_ms` or look at the screen |
+| `timeout` | the run reached its time limit without meeting its condition — for `trs80_key`, its `until_text` never showed or the machine never went idle; raise `timeout_ms` or look at the screen |
 | `started=7D00` | `start` left a program running from there; reaching the time limit is the point, not a timeout |
 | `breakpoint=7D03`, `watch=3C00` | the run stopped there, on a breakpoint or a watched address |
 | `halted` | the run ended because the processor halted |

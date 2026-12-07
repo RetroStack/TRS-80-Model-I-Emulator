@@ -352,11 +352,19 @@ impl Agent {
                 // A source file may INCLUDE its neighbours; a `source` string has no
                 // directory to resolve against, so INCLUDE is only available when a
                 // path was given. The crate never names a filesystem itself.
+                //
+                // Each name goes through the root, as the source's own path did. The
+                // assembler refuses an absolute name or one with `..`, but a link inside
+                // the root pointing out of it passed both, and the error lines then
+                // echoed what it led to. Refused here, the reply says it cannot resolve
+                // the INCLUDE.
                 let dir = r
                     .path
                     .as_ref()
                     .and_then(|p| p.parent())
+                    .and_then(|p| p.strip_prefix(self.root.path()).ok())
                     .map(|p| p.to_path_buf());
+                let root = self.root.clone();
                 let origin = match &r.name {
                     Some(s) => encode::addr("origin", s)?,
                     None => trs80_asm::Options::default().origin,
@@ -367,7 +375,10 @@ impl Agent {
                     origin,
                     ram_top,
                     dir.map(|d| -> trs80_asm::IncludeResolver {
-                        Box::new(move |name: &str| std::fs::read_to_string(d.join(name)).ok())
+                        Box::new(move |name: &str| {
+                            let path = root.resolve(&d.join(name)).ok()?;
+                            super::request::read_text(&path).ok()
+                        })
                     }),
                 );
 

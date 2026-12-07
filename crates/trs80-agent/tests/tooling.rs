@@ -1660,3 +1660,69 @@ fn a_watchpoint_stops_a_call_that_reaches_it() {
     );
     assert!(out.contains("stopped on the watchpoint at 7E00"), "{out}");
 }
+
+/// An INCLUDE resolves through the file root, so a link inside it cannot lead out.
+///
+/// `load asm` with a path read each INCLUDE as `parent.join(name)` straight off the disk.
+/// The assembler refuses an absolute name or one with `..`, but a link inside the root
+/// pointing out of it passed both checks, and up to twenty error lines then echoed what
+/// it led to: a way to read files the root exists to keep out of reach.
+#[cfg(unix)]
+#[test]
+fn an_include_cannot_follow_a_link_out_of_the_root() {
+    let base = std::env::temp_dir().join(format!("trs80-include-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(base.join("secret.txt"), "TOPSECRET LINE\n").unwrap();
+    std::os::unix::fs::symlink("..", root.join("up")).unwrap();
+    std::fs::write(root.join("x.asm"), "        INCLUDE \"up/secret.txt\"\n").unwrap();
+
+    let s = Session::spawn(
+        MachineConfig::base_16k(),
+        Roms::embedded(),
+        Speed::Unthrottled,
+    )
+    .unwrap();
+    let mut a = Agent::with_root(s, &Roms::embedded(), Root::new(&root).unwrap()).unwrap();
+    let said = match a.dispatch(Request::Trs80File(FileReq {
+        op: "load".into(),
+        kind: Some("asm".into()),
+        path: Some("x.asm".into()),
+        ..Default::default()
+    })) {
+        Ok(r) => r.to_text(),
+        Err(e) => e.to_string(),
+    };
+    let _ = std::fs::remove_dir_all(&base);
+    assert!(said.contains("cannot resolve INCLUDE"), "{said}");
+    assert!(!said.contains("TOPSECRET"), "{said}");
+}
+
+/// `trs80_key` says when what it was told to wait for never came.
+///
+/// The guide's main recipe is `RUN` with `until_text "READY"`. The idle settle returned
+/// the same way whether the text arrived or its budget ran out, and the text settle's
+/// outcome was thrown away, so a program that never finished looked exactly like one that
+/// did. The header now carries the same `timeout` note `trs80_run` gives.
+#[test]
+fn a_key_wait_that_never_matches_says_timeout() {
+    let mut a = booted();
+    let wait = |a: &mut Agent, settle: &str, needle: &str| {
+        a.dispatch(Request::Trs80Key(KeyReq {
+            text: Some("\n".into()),
+            settle: Some(settle.into()),
+            until_text: Some(needle.into()),
+            timeout_ms: Some(50.0),
+            echo: Some("none".into()),
+            ..Default::default()
+        }))
+        .unwrap_or_else(|e| panic!("{e}"))
+    };
+    for settle in ["idle", "text"] {
+        let never = wait(&mut a, settle, "NEVER");
+        assert!(never.timed_out(), "{settle}: {}", never.to_text());
+        let ready = wait(&mut a, settle, "READY");
+        assert!(!ready.timed_out(), "{settle}: {}", ready.to_text());
+    }
+}

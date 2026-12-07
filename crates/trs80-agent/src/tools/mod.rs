@@ -652,9 +652,11 @@ impl Agent {
             RunRequest::for_cycles(duration + CYCLES_PER_FRAME),
         )?;
 
-        // ...then wait for the machine to react, if asked.
-        match r.settle.as_deref().unwrap_or("idle") {
-            "none" => {}
+        // ...then wait for the machine to react, if asked. A wait that ran out of time
+        // says so in the header, as `trs80_run`'s does: it used to come back the same way
+        // as one that found what it was waiting for.
+        let satisfied = match r.settle.as_deref().unwrap_or("idle") {
+            "none" => true,
             // The literal reading: stop the moment the text is anywhere on screen.
             // Rarely what you want after typing, because the text you are waiting for
             // is usually already up there from last time.
@@ -663,13 +665,14 @@ impl Agent {
                     .until_text
                     .clone()
                     .ok_or_else(|| bad("settle:\"text\" needs until_text"))?;
-                self.session.run(RunRequest::until(
+                let out = self.session.run(RunRequest::until(
                     StopSet::new().with(Stop::ScreenContains {
                         rect: CellRect::FULL,
                         needle,
                     }),
                     timeout,
                 ))?;
+                !matches!(out.reason, StopReason::Deadline)
             }
             // The default: wait until the machine is back at its input loop, and if
             // `until_text` was given, until the text is showing *as well*.
@@ -678,20 +681,18 @@ impl Agent {
             // until_text "READY" is the motivating case: BASIC's sign-on READY is
             // still on screen from the boot, so an OR would match instantly and
             // report a program that had barely started.
-            "idle" => {
-                self.settle_idle(r.until_text.as_deref(), timeout)?;
-            }
+            "idle" => self.settle_idle(r.until_text.as_deref(), timeout)?,
             other => {
                 return Err(bad(format!(
                     "unknown settle {other:?}; use \"none\", \"idle\" or \"text\""
                 )))
             }
-        }
+        };
 
         let body = self.echo(r.echo.as_deref().unwrap_or("tail"))?;
         Ok(Response {
             data: None,
-            header: self.header(""),
+            header: self.header(if satisfied { "" } else { TIMEOUT_NOTE }),
             body,
         })
     }
@@ -699,14 +700,18 @@ impl Agent {
     /// Run until the machine is idle, and — if a needle was given — until that text
     /// is on screen too. Retries because "idle" can be reached more than once: BASIC
     /// pauses at the input loop between the lines of a multi-statement command.
-    fn settle_idle(&mut self, needle: Option<&str>, timeout: u64) -> Result<(), ToolError> {
+    ///
+    /// Says whether it got there, or ran out of `timeout` first.
+    fn settle_idle(&mut self, needle: Option<&str>, timeout: u64) -> Result<bool, ToolError> {
         let idle = StopSet::new().with(Stop::Idle {
             quiet_cycles: CYCLES_PER_FRAME * 6,
         });
         let mut budget = timeout;
         loop {
             let out = self.session.run(RunRequest::until(idle.clone(), budget))?;
-            let Some(text) = needle else { return Ok(()) };
+            let Some(text) = needle else {
+                return Ok(!matches!(out.reason, StopReason::Deadline));
+            };
             let found = self.session.with({
                 let text = text.to_string();
                 move |ctx| {
@@ -716,11 +721,11 @@ impl Agent {
                 }
             });
             if found {
-                return Ok(());
+                return Ok(true);
             }
             budget = budget.saturating_sub(out.cycles_run.max(1));
             if budget == 0 {
-                return Ok(());
+                return Ok(false);
             }
         }
     }
@@ -1217,8 +1222,8 @@ impl Agent {
             )
         });
         // Did `NEW` actually run? It is typed above with `settle:"idle"`, and
-        // `settle_idle` returns `Ok(())` when its budget runs out as readily as when
-        // the machine goes quiet — so on a machine that is *running* a program the
+        // `settle_idle` returned when its budget ran out as readily as when the
+        // machine went quiet — so on a machine that is *running* a program the
         // keystrokes are swallowed, the settle times out, and everything below used to
         // carry on: writing a tokenised program over the running one's text area and
         // moving VARTAB, ARYTAB and STREND underneath the interpreter. `prepare` only

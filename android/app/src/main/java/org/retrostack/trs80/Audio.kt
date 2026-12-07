@@ -4,7 +4,30 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.os.Handler
+import android.os.Looper
 import kotlin.concurrent.thread
+
+/**
+ * The pump's loop: pull, then write, until [running] says stop or a write fails. Returns the
+ * failed write's code, or null when it was told to stop.
+ *
+ * It left on a failed write without a word, `running` still true, so the sound lamp said Live
+ * over silence and the next Start did nothing. Saying which write failed is what lets the pump
+ * stop properly and tell the person.
+ */
+internal fun pumpLoop(running: () -> Boolean, pull: () -> Unit, write: () -> Int): Int? {
+    while (running()) {
+        pull()
+        val wrote = write()
+        if (wrote < 0) return wrote
+    }
+    return null
+}
+
+/** What the person is told when the device's output stops taking sound, with its code. */
+internal fun pumpFailed(code: Int): String =
+    "sound stopped: the audio output went away (error $code); tap the sound lamp to start it again"
 
 /**
  * Plays what the cassette port does.
@@ -113,13 +136,23 @@ class Audio(private val machine: Machine) {
         val chunk = (frames / 4).coerceAtLeast(64)
         val buf = FloatArray(chunk)
         pump = thread(name = "trs80-audio", isDaemon = true, priority = Thread.MAX_PRIORITY) {
-            while (running) {
-                Native.nativeAudioPull(from, buf, chunk)
+            val failed = pumpLoop(
+                running = { running },
+                pull = { Native.nativeAudioPull(from, buf, chunk) },
                 // Blocking, which is what paces this loop: the call returns when the
                 // device has taken the samples, so nothing here has to know how fast
                 // that is.
-                val wrote = built.write(buf, 0, chunk, AudioTrack.WRITE_BLOCKING)
-                if (wrote < 0) break
+                write = { built.write(buf, 0, chunk, AudioTrack.WRITE_BLOCKING) },
+            ) ?: return@thread
+            Diag.warn("the audio output stopped taking sound: AudioTrack.write returned $failed")
+            // Stopped from the main thread, as every other start and stop is: this thread
+            // cannot join itself. Only if this pump is still the one playing.
+            val me = Thread.currentThread()
+            Handler(Looper.getMainLooper()).post {
+                if (pump === me) {
+                    stop()
+                    machine.fail(pumpFailed(failed))
+                }
             }
         }
     }
@@ -143,6 +176,9 @@ class Audio(private val machine: Machine) {
         runCatching { t?.pause() }
         val p = pump
         p?.join(500)
+        if (p != null && p !== Thread.currentThread() && p.isAlive) {
+            Diag.warn("the audio thread had not stopped after 500 ms; its sound port is kept")
+        }
         pump = null
         runCatching {
             t?.flush()

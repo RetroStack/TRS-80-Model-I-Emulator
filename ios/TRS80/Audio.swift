@@ -26,10 +26,32 @@ import TRS80Core
 /// The ring hands back fewer frames than asked for whenever the machine is behind, and the
 /// rest is silence — never a repeat of what was there before. A repeat is a burst of
 /// whatever the game last played, at full volume, every time the machine is paused.
+///
+/// ## When the system stops the engine
+///
+/// A phone call, a new output (headphones in or out, a speaker connected) or the media
+/// services being reset stops the engine behind the app's back. Nothing watched for that: `on`
+/// stayed true, so the lamp said Live over silence and Start returned early. Now the sound
+/// starts again when the interruption ends or the configuration changes, the engine is built
+/// afresh after a reset, and if it will not start, the sound is switched off and the person
+/// told, so the lamp says what is true.
 final class Audio {
 
+    /// What a notice from the system means for the sound.
+    enum Recovery: Equatable {
+        /// Start the engine again: an interruption ended, or the configuration changed.
+        case restart
+        /// Build a new engine: the media services were reset, and the old one is dead.
+        case rebuild
+        /// Nothing yet: an interruption began, and the system has paused the engine.
+        case wait
+    }
+
     private let machine: Machine
-    private let engine = AVAudioEngine()
+    /// Replaced whole after the media services are reset. Internal for the tests, which stop it
+    /// as the system does.
+    private(set) var engine = AVAudioEngine()
+    private var watching: [NSObjectProtocol] = []
     private var source: AVAudioSourceNode?
     /// What the render block pulls from: the machine's sound port, not the machine, which a
     /// rebuild replaces whole while the block runs. Taken in `start`, freed in `stop` once the
@@ -48,6 +70,71 @@ final class Audio {
 
     init(machine: Machine) {
         self.machine = machine
+        let center = NotificationCenter.default
+        // The engine's notice comes from whichever engine is current, so it is matched in
+        // `handle` rather than here, where it would be tied to the first.
+        for name in [
+            AVAudioSession.interruptionNotification,
+            AVAudioSession.mediaServicesWereResetNotification,
+            .AVAudioEngineConfigurationChange,
+        ] {
+            watching.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                self?.handle(note)
+            })
+        }
+    }
+
+    deinit {
+        watching.forEach(NotificationCenter.default.removeObserver)
+    }
+
+    /// What `note` means for the sound.
+    static func recovery(for note: Notification) -> Recovery {
+        switch note.name {
+        case AVAudioSession.interruptionNotification:
+            let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt)
+                .flatMap(AVAudioSession.InterruptionType.init(rawValue:))
+            return type == .ended ? .restart : .wait
+        case .AVAudioEngineConfigurationChange:
+            return .restart
+        case AVAudioSession.mediaServicesWereResetNotification:
+            return .rebuild
+        default:
+            return .wait
+        }
+    }
+
+    /// Act on a notice from the system, while the sound is on.
+    func handle(_ note: Notification) {
+        if note.name == .AVAudioEngineConfigurationChange, (note.object as AnyObject?) !== engine {
+            return
+        }
+        guard on else { return }
+        switch Self.recovery(for: note) {
+        case .wait:
+            Diag.warn("sound: interrupted by the system; it starts again when the interruption ends")
+        case .restart:
+            Diag.warn("sound: \(note.name.rawValue); starting the engine again")
+            // The source's connection is made again for a new output's format; the mixer
+            // converts from the machine's 44.1 kHz.
+            if let node = source {
+                engine.connect(node, to: engine.mainMixerNode, format: format)
+            }
+            do {
+                try AVAudioSession.sharedInstance().setActive(true)
+                try engine.start()
+            } catch {
+                Diag.warn("sound: the engine would not start again: \(error.localizedDescription)")
+                stop()
+                machine.fail("sound stopped: the audio output would not start again; tap the sound lamp to try")
+            }
+        case .rebuild:
+            Diag.warn("sound: the media services were reset; building the engine again")
+            stop()
+            engine = AVAudioEngine()
+            // Says so itself when it cannot, and leaves the sound off.
+            start()
+        }
     }
 
     func start() {

@@ -59,8 +59,8 @@ struct SettingsSheet: View {
 
     private var ei: [String: Any]? { config["ei"] as? [String: Any] }
     private var disk: [String: Any]? { ei?["disk"] as? [String: Any] }
-    private var edited: String { jsonString(config) }
-    private var dirty: Bool { edited != original }
+    private var edited: String { machineJSON(config) }
+    private var dirty: Bool { machineChanged(config, from: original) }
 
     var body: some View {
         NavigationStack {
@@ -160,7 +160,7 @@ struct SettingsSheet: View {
         .onChange(of: look) { _, next in machine.setLook(next) }
         .task {
             original = machine.configJSON()
-            config = decode(original)
+            config = machineObject(original)
             presets = Native.presets()
         }
     }
@@ -223,22 +223,33 @@ struct SettingsSheet: View {
         )
     }
 
-    private func decode(_ text: String) -> [String: Any] {
-        guard let data = text.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return [:] }
-        return object
-    }
+}
 
-    private func jsonString(_ object: [String: Any]) -> String {
-        // Sorted, so that two identical machines compare equal as text. Without it the
-        // "no changes" test would be a coin toss on dictionary ordering.
-        guard let data = try? JSONSerialization.data(
-            withJSONObject: object,
-            options: [.sortedKeys]
-        ) else { return "{}" }
-        return String(decoding: data, as: UTF8.self)
-    }
+/// A machine's JSON as the dictionary Setup edits, or an empty one.
+func machineObject(_ text: String) -> [String: Any] {
+    guard let data = text.data(using: .utf8),
+          let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    else { return [:] }
+    return object
+}
+
+/// One spelling for a machine, whoever wrote it: keys sorted, so two identical machines are the
+/// same text. Without it the "no changes" test would be a coin toss on dictionary ordering.
+func machineJSON(_ object: [String: Any]) -> String {
+    guard let data = try? JSONSerialization.data(
+        withJSONObject: object,
+        options: [.sortedKeys]
+    ) else { return "{}" }
+    return String(decoding: data, as: UTF8.self)
+}
+
+/// Whether Setup's machine differs from the one it opened on, as the library wrote it.
+///
+/// The library writes its fields in their own order. The sheet compared that text with its
+/// edits in sorted order, which never matched, so it always offered "Apply and restart", and
+/// the button power-cycled the machine for nothing. Both sides now take the one spelling.
+func machineChanged(_ edited: [String: Any], from opened: String) -> Bool {
+    machineJSON(edited) != machineJSON(machineObject(opened))
 }
 
 // MARK: - Media

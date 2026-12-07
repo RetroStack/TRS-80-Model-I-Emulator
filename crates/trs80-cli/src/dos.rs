@@ -8,7 +8,7 @@ use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
 use std::path::PathBuf;
 use trs80_core::Dos;
-use trs80_host::DosLibrary;
+use trs80_host::{files, DosLibrary};
 
 #[derive(Args)]
 pub struct DosArgs {
@@ -158,23 +158,15 @@ fn add(lib: &DosLibrary, a: AddArgs) -> Result<()> {
     };
     // Read it first: an image that does not parse is not one `--dos` could have booted,
     // and finding that out now beats finding it out at a blank screen.
-    let bytes =
-        std::fs::read(&a.image).with_context(|| format!("reading {}", a.image.display()))?;
+    // The bytes are copied as they are, so they are read here rather than decoded and
+    // re-encoded; the size limit and the wording are `DiskHost::read`'s.
+    let bytes = files::read_at_most(&a.image, files::DISK_MOST)
+        .with_context(|| format!("reading {}", a.image.display()))?;
     let (format, image) = trs80_disk::detect::parse(&bytes)
         .map_err(|e| anyhow::anyhow!("{}: {e}", a.image.display()))?;
 
     let target = lib.destination(dos);
-    if !a.force && target.exists() {
-        bail!(
-            "{} already exists; pass --force to replace it",
-            target.display()
-        );
-    }
-    if let Some(parent) = target.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("creating {}", parent.display()))?;
-    }
-    std::fs::copy(&a.image, &target).with_context(|| format!("copying to {}", target.display()))?;
+    crate::disk::write_image(&target, &bytes, a.force, "replace")?;
 
     println!(
         "{} is now {} ({}, {} tracks)",
@@ -206,11 +198,9 @@ fn fetch(lib: &DosLibrary, a: FetchArgs) -> Result<()> {
     };
     let spec = fetchable(dos);
     let target = lib.destination(dos);
-    if !a.force && target.exists() {
-        bail!(
-            "{} already exists; pass --force to replace it",
-            target.display()
-        );
+    // Asked before the download as well as at the write, so nothing is fetched for nothing.
+    if !files::may_write(&target, a.force) {
+        bail!("{}", files::already_there(&target, "--force", "replace"));
     }
 
     let Some(tool) = trs80_host::fetch::downloader() else {
@@ -275,11 +265,7 @@ fn fetch(lib: &DosLibrary, a: FetchArgs) -> Result<()> {
         );
     }
 
-    if let Some(parent) = target.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("creating {}", parent.display()))?;
-    }
-    std::fs::write(&target, &image).with_context(|| format!("writing {}", target.display()))?;
+    crate::disk::write_image(&target, &image, a.force, "replace")?;
     println!("{} is now {}", dos.title(), target.display());
     println!("Run: trs80 run --dos {}", dos.name());
     Ok(())

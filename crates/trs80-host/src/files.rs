@@ -20,6 +20,36 @@ pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     written
 }
 
+/// Whether a new file may go at `path`: wherever nothing is yet, or anywhere when told to.
+///
+/// There is no copy of an image this program did not make, so writing over one is silent
+/// and unrecoverable. The window, the agent and the command line ask this one question and
+/// answer it in their own words, with [`already_there`].
+pub fn may_write(path: &Path, force: bool) -> bool {
+    force || !path.exists()
+}
+
+/// The refusal when [`may_write`] says no. `flag` is how the reader says "do it anyway"
+/// (`--force` on a command line, `force` to an agent) and `verb` what that would do.
+pub fn already_there(path: &Path, flag: &str, verb: &str) -> String {
+    format!(
+        "{} already exists; pass {flag} to {verb} it",
+        path.display()
+    )
+}
+
+/// Make the folder a new file at `path` is going into, if it is not there yet.
+///
+/// A plausible path into a folder not made yet came back as a bare `os error 2`, naming
+/// neither the file nor the folder; this error names the folder.
+pub fn make_room(path: &Path) -> io::Result<()> {
+    let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) else {
+        return Ok(());
+    };
+    std::fs::create_dir_all(parent)
+        .map_err(|e| io::Error::new(e.kind(), format!("creating {}: {e}", parent.display())))
+}
+
 /// Write `bytes` to a file made new at `path`, and wait until they are on the disk.
 ///
 /// Whatever is at `path` already goes first. A link planted there is removed, not followed, so

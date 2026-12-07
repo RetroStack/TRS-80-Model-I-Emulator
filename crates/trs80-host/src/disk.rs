@@ -39,11 +39,9 @@ impl std::fmt::Display for DiskError {
             DiskError::ReadOnlyFile(p) => {
                 write!(f, "{} cannot be written back to", p.display())
             }
-            DiskError::Exists(p) => write!(
-                f,
-                "{} already exists; pass force to overwrite it",
-                p.display()
-            ),
+            DiskError::Exists(p) => {
+                f.write_str(&crate::files::already_there(p, "force", "overwrite"))
+            }
         }
     }
 }
@@ -94,7 +92,7 @@ pub struct DiskHost {
 /// Not the same job as [`replace_file`], which is about a write that fails half way. A
 /// rename over an existing file is exactly what that function is for.
 fn may_write(path: &Path, force: bool) -> Result<(), DiskError> {
-    if !force && path.exists() {
+    if !crate::files::may_write(path, force) {
         return Err(DiskError::Exists(path.to_path_buf()));
     }
     Ok(())
@@ -105,11 +103,7 @@ fn may_write(path: &Path, force: bool) -> Result<(), DiskError> {
 /// A plausible path into a directory that is not there came back as a bare
 /// `os error 2`, which names neither the file nor the directory.
 fn make_room(path: &Path) -> Result<(), DiskError> {
-    let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) else {
-        return Ok(());
-    };
-    std::fs::create_dir_all(parent)
-        .map_err(|e| DiskError::Named(format!("creating {}: {e}", parent.display())))
+    crate::files::make_room(path).map_err(|e| DiskError::Named(e.to_string()))
 }
 
 /// Replace a file's contents without truncating it if the write fails part way.

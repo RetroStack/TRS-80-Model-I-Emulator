@@ -190,3 +190,47 @@ fn disk_new_says_what_a_blank_disk_cannot_do() {
     assert!(out.contains("FORMAT"), "{out}");
     let _ = std::fs::remove_file(&disk);
 }
+
+/// `disk new` makes the folder the new image goes into, as the window's blank disk does.
+///
+/// It wrote with `std::fs::write`, which does not, so a plausible path into a folder not
+/// made yet came back as `os error 2`.
+#[test]
+fn disk_new_makes_the_folder_it_is_going_into() {
+    let mut root = std::env::temp_dir();
+    root.push(format!("trs80-blank-{}-room", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let disk = root.join("a").join("b").join("x.dsk");
+
+    let out = trs80(&["disk", "new", disk.to_str().unwrap()]);
+    assert!(disk.is_file(), "{out}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// `--force` replaces what is at the path; it does not write through a link to elsewhere.
+///
+/// `std::fs::write` opens and truncates whatever the name leads to, so a link left where
+/// the image goes sent a blank surface over the file it pointed at — and a write that
+/// failed half way left a truncated image. The write now goes through
+/// `trs80_host::files::replace`, as the host's own image writes do.
+#[cfg(unix)]
+#[test]
+fn disk_new_force_replaces_a_link_instead_of_writing_through_it() {
+    let mut root = std::env::temp_dir();
+    root.push(format!("trs80-blank-{}-link", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let victim = root.join("victim.txt");
+    std::fs::write(&victim, "keep").unwrap();
+    let disk = root.join("x.dsk");
+    std::os::unix::fs::symlink(&victim, &disk).unwrap();
+
+    let out = trs80(&["disk", "new", disk.to_str().unwrap(), "--force"]);
+    assert_eq!(std::fs::read(&victim).unwrap(), b"keep", "{out}");
+    let meta = std::fs::symlink_metadata(&disk).unwrap();
+    assert!(
+        meta.is_file(),
+        "the link was not replaced by the image: {out}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -3,7 +3,8 @@
 use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
 use std::path::{Path, PathBuf};
-use trs80_disk::{detect, Density, DiskImage, Format, Layout};
+use trs80_disk::{Density, DiskImage, Format, Layout};
+use trs80_host::files;
 
 #[derive(Args)]
 pub struct DiskArgs {
@@ -81,20 +82,21 @@ pub struct NewArgs {
     pub force: bool,
 }
 
-/// Refuse to write over a disk that is already there.
+/// Put a new image at `path`.
 ///
-/// `disk new` reports success either way, so overwriting someone's work with a blank
-/// image would be silent as well as unrecoverable — there is no copy of an image this
-/// tool did not make. Naming the flag in the message is what turns the refusal into an
-/// instruction.
-fn may_write(path: &Path, force: bool) -> Result<()> {
-    if !force && path.exists() {
-        bail!(
-            "{} already exists; pass --force to overwrite it",
-            path.display()
-        );
+/// Refused over one already there unless `--force` is given: `disk new` reports success
+/// either way, so overwriting someone's work with a blank image would be silent as well
+/// as unrecoverable, and naming the flag is what turns the refusal into an instruction.
+/// The folder is made if it is not there yet, and the write goes through
+/// `files::replace`, so a write cut short leaves the old file and a link left where the
+/// image goes is replaced rather than written through. The same rules as the window's
+/// and the agent's image writes, from the same place.
+pub(crate) fn write_image(path: &Path, bytes: &[u8], force: bool, verb: &str) -> Result<()> {
+    if !files::may_write(path, force) {
+        bail!("{}", files::already_there(path, "--force", verb));
     }
-    Ok(())
+    files::make_room(path)?;
+    files::replace(path, bytes).with_context(|| format!("writing {}", path.display()))
 }
 
 pub fn disk(args: DiskArgs) -> Result<()> {
@@ -106,9 +108,7 @@ pub fn disk(args: DiskArgs) -> Result<()> {
 }
 
 fn read(path: &Path) -> Result<(Format, DiskImage)> {
-    let bytes = trs80_host::files::read_at_most(path, trs80_host::files::DISK_MOST)
-        .with_context(|| format!("reading {}", path.display()))?;
-    detect::parse(&bytes).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))
+    Ok(trs80_host::DiskHost::read(path)?)
 }
 
 /// Containers are chosen by extension here — unlike *reading*, where the format is
@@ -210,8 +210,7 @@ fn convert(a: ConvertArgs) -> Result<()> {
     let bytes = to
         .write(&image)
         .map_err(|e| anyhow::anyhow!("cannot write {}: {e}", to.name()))?;
-    may_write(&a.output, a.force)?;
-    std::fs::write(&a.output, &bytes).with_context(|| format!("writing {}", a.output.display()))?;
+    write_image(&a.output, &bytes, a.force, "overwrite")?;
     println!(
         "{} ({}) -> {} ({}), {} bytes",
         a.input.display(),
@@ -265,8 +264,7 @@ fn new(a: NewArgs) -> Result<()> {
     let bytes = format
         .write(&image)
         .map_err(|e| anyhow::anyhow!("cannot write {}: {e}", format.name()))?;
-    may_write(&a.output, a.force)?;
-    std::fs::write(&a.output, &bytes).with_context(|| format!("writing {}", a.output.display()))?;
+    write_image(&a.output, &bytes, a.force, "overwrite")?;
     println!(
         "{}: {} tracks{} of {} {} sectors, {} ({} bytes)",
         a.output.display(),

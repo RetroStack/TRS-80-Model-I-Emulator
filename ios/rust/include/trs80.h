@@ -49,6 +49,13 @@ void trs80_string_free(char *s);
 /** What went wrong last, or NULL. Takes it: a second call returns NULL. Caller frees. */
 char *trs80_last_error(void);
 
+/**
+ * The last panic's thread, place and message, from any thread, once a machine has been started,
+ * or NULL. For the log: a panic inside a call leaves only one sentence in trs80_last_error.
+ * Takes it, as trs80_last_error does. Caller frees.
+ */
+char *trs80_panic_detail(void);
+
 /* ---- lifetime ---------------------------------------------------------------------- */
 
 /**

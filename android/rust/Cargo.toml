@@ -44,8 +44,8 @@ jni = "0.21"
 trs80-icon = { path = "../../crates/trs80-icon" }
 
 [target.'cfg(target_os = "android")'.dependencies]
-# Only these two are genuinely Android: the log bridge that puts a Rust panic into
-# logcat, where a crash report can find it.
+# Only these two are genuinely Android: the log bridge that puts a Rust panic's thread, place
+# and message into logcat, where a bug report can find it.
 android_logger = "0.14"
 log = "0.4"
 
@@ -64,6 +64,8 @@ opt-level = 3
 [profile.release]
 lto = "thin"
 codegen-units = 1
-panic = "abort"
+# Not `panic = "abort"`, which it was: a panic anywhere in the shared code then killed the app
+# without writing its disks back, where iOS shows a sentence. Every JNI entry catches a panic
+# and throws it to Kotlin as a RuntimeException, and the chat worker's own catch works.
 # The emulator is a tight interpreter loop; size is not the constraint here.
 opt-level = 3

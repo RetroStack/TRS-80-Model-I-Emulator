@@ -42,8 +42,15 @@ enum Native {
     }
 
     /// What went wrong last, if anything. Reading it clears it.
+    ///
+    /// A panic in the library leaves only one sentence here, the same on both phones; its
+    /// thread, place and message go to the log, as a fault, the first time an error is read
+    /// after it.
     static var lastError: String? {
-        takingString(trs80_last_error())
+        if let panic = takingString(trs80_panic_detail()) {
+            Diag.fault(panic)
+        }
+        return takingString(trs80_last_error())
     }
 
     // MARK: - The numbers both sides agree on

@@ -77,17 +77,20 @@ fn throw<T>(env: &mut JNIEnv, message: &str, fallback: T) -> T {
 /// as every entry of the C binding does.
 ///
 /// Unwinding across the JNI boundary is undefined behaviour, so no panic may leave an entry
-/// point. Every one runs inside this. While the release profile aborts on a panic it catches
-/// nothing there, and is in place for the profile to unwind.
+/// point, and every one runs inside this. The release profile aborted on a panic, so one in the
+/// shared code took the app down without writing its disks back; now Kotlin's `guard` shows the
+/// sentence, and the panic's thread, place and message are in logcat from the hook.
 fn guarded<'l, T: Default>(env: &mut JNIEnv<'l>, body: impl FnOnce(&mut JNIEnv<'l>) -> T) -> T {
-    match catch_unwind(AssertUnwindSafe(|| body(env))) {
+    match caught(|| body(env)) {
         Ok(v) => v,
-        Err(_) => throw(
-            env,
-            "the emulator hit an internal error; the machine may need a restart",
-            T::default(),
-        ),
+        Err(said) => throw(env, said, T::default()),
     }
+}
+
+/// A body's answer, or for a panic, what to throw. Apart from [`guarded`] so it can be tested
+/// with no JVM.
+fn caught<T>(body: impl FnOnce() -> T) -> Result<T, &'static str> {
+    catch_unwind(AssertUnwindSafe(body)).map_err(|_| crate::panics::SAID)
 }
 
 fn rust_string(env: &mut JNIEnv, s: &JString) -> Option<String> {
@@ -1380,6 +1383,34 @@ fn said<'a>(env: &mut JNIEnv<'a>, done: Result<String, String>) -> JString<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A panic inside an entry's body is caught and said with the one sentence both phones use,
+    /// and the machine it was holding still answers. The release profile aborted, so the same
+    /// panic took the app down, where iOS showed the sentence.
+    #[test]
+    fn a_panic_in_a_body_is_said_and_the_machine_still_answers() {
+        let root = std::env::temp_dir().join(format!("trs80-android-panic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let emu = Emu::new(Default::default(), root.clone(), Look::default()).unwrap();
+        let answer = caught(|| -> jint {
+            let _ = emu.status();
+            panic!("an internal mistake, on purpose")
+        });
+        assert_eq!(answer, Err(crate::panics::SAID));
+        assert_eq!(
+            emu.find("F3 AF", 0),
+            Ok(Some(0)),
+            "it still answers: the ROM opens with DI, XOR A"
+        );
+        assert_eq!(
+            caught(|| 5),
+            Ok(5),
+            "a body that does not panic answers as it is"
+        );
+        drop(emu);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     /// A pull through a closed port is silence over the whole buffer, as the C binding gives:
     /// it returned before touching the array, so the pump played whatever its last pull left

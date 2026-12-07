@@ -18,6 +18,7 @@ pub mod frame;
 pub mod keys;
 pub mod lamps;
 pub mod pad;
+pub mod panics;
 pub mod syntax;
 
 pub use emu::{Emu, Status};

@@ -23,6 +23,7 @@ own Cargo workspace, so CI built neither copy. Here it is a member of the root w
 | `syntax` | one line of assembly as coloured runs, from the assembler's own reading of each word, flat so it can cross JNI and a C ABI |
 | `frame` | the screen as RGBA bytes: the phosphor colour, the scanline gaps and the cache that skips a frame nothing changed |
 | `audio` | the lock-free ring between the machine thread and the platform's real-time audio callback, and the port the audio thread pulls from without touching the machine |
+| `panics` | the sentence both phones say when the emulator panics inside a call, and the hook that keeps the panic's thread, place and message, from any thread, for the app's log |
 | `abi` | the numbers the apps pass across both bindings (file operations, readouts, chat actions, why a request got no answer) and the one table each dispatches through, with the rule for a machine handed over and the order of the per-frame status; the apps' contract tests read the numbers here |
 | `emu` | `Emu`, the whole app as one object with a plain-Rust surface: the machine and its session, media and the library, the editor and debugger, the RetroStore, the chat and the game pad, every decision a button stands for, and every message the app shows |
 

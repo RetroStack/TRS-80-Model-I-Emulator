@@ -28,13 +28,15 @@
 //! Every entry point is wrapped in `catch_unwind`. Unwinding across an FFI boundary is
 //! undefined behaviour, and a `staticlib` linked into a Swift binary would take the whole
 //! process with it — so a panic becomes a returned error, which the app shows on the
-//! status bar. The last message is kept so the app can ask what happened.
+//! status bar. The last message is kept so the app can ask what happened, and the panic's own
+//! thread, place and message are kept apart from it, for the app's log.
 
 use crate::abi;
 use crate::audio::AudioPort;
 use crate::emu::Emu;
 use crate::frame::{Look, FRAME_BYTES};
 use crate::keys;
+use crate::panics;
 use std::ffi::{c_char, c_double, c_float, c_int, c_uchar, c_void, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
@@ -54,13 +56,15 @@ fn remember(message: impl Into<String>) {
 }
 
 /// Run something, turning a panic into a recorded error and the fallback value.
+///
+/// The error is the one sentence both phones say. The panic's thread, place and message are
+/// kept by the hook [`trs80_new`] installs, for [`trs80_panic_detail`]: reading them out of
+/// the payload here would miss every panic on a thread that is not an entry point's.
 fn guarded<T>(fallback: T, body: impl FnOnce() -> T) -> T {
     match catch_unwind(AssertUnwindSafe(body)) {
         Ok(v) => v,
         Err(_) => {
-            // The payload is almost always a `&str` or a `String`, but relying on that
-            // would be one more thing to be wrong inside an error path.
-            remember("the emulator hit an internal error; the machine may need a restart");
+            remember(panics::SAID);
             fallback
         }
     }
@@ -131,6 +135,16 @@ pub extern "C" fn trs80_last_error() -> *mut c_char {
     })
 }
 
+/// The last panic's thread, place and message, from any thread, or null. Takes it: a second call
+/// returns null. The caller frees it. The app logs it; what a person is shown is the sentence in
+/// [`trs80_last_error`].
+#[no_mangle]
+pub extern "C" fn trs80_panic_detail() -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        panics::take().map_or(std::ptr::null_mut(), hand_over)
+    })
+}
+
 // ---- lifetime -----------------------------------------------------------------------
 
 /// Start a machine.
@@ -148,6 +162,9 @@ pub unsafe extern "C" fn trs80_new(
     green: bool,
     scanlines: bool,
 ) -> *mut c_void {
+    // The first machine installs the hook that keeps a panic's detail. Nothing is written
+    // anywhere by it: the app asks.
+    panics::install(|_| {});
     guarded(std::ptr::null_mut(), || {
         let Some(root) = borrow(root) else {
             remember("no storage directory was given");
@@ -1580,6 +1597,43 @@ mod tests {
         assert!(!why.is_null(), "an unreadable search leaves its reason");
         unsafe { trs80_string_free(why) };
 
+        unsafe { trs80_free(handle) };
+    }
+
+    /// A panic inside an entry point says the one sentence, and leaves its place and message to
+    /// be read: it was the sentence alone, and the default hook wrote the rest to a stderr a
+    /// phone does not keep.
+    #[test]
+    fn a_panic_leaves_its_sentence_and_its_detail() {
+        let root = root("panic");
+        let handle = unsafe { trs80_new(root.as_ptr(), std::ptr::null(), false, false) };
+        assert!(!handle.is_null(), "starting a machine installs the hook");
+        let answer = guarded(7, || -> i32 { panic!("an internal mistake, on purpose") });
+        assert_eq!(answer, 7, "the fallback comes back");
+        let said = trs80_last_error();
+        assert_eq!(
+            unsafe { CStr::from_ptr(said) }.to_str().unwrap(),
+            crate::panics::SAID
+        );
+        unsafe { trs80_string_free(said) };
+        let detail = trs80_panic_detail();
+        assert!(!detail.is_null(), "the detail was kept");
+        let text = unsafe { CStr::from_ptr(detail) }
+            .to_str()
+            .unwrap()
+            .to_string();
+        unsafe { trs80_string_free(detail) };
+        assert!(text.contains("ffi.rs:"), "it names the place: {text}");
+        assert!(
+            text.ends_with(": an internal mistake, on purpose"),
+            "{text}"
+        );
+        assert!(trs80_panic_detail().is_null(), "reading it took it");
+        let (mut longs, mut doubles) = ([0u64; 8], [0f64; 3]);
+        assert!(
+            unsafe { trs80_status(handle, longs.as_mut_ptr(), doubles.as_mut_ptr()) },
+            "the machine still answers"
+        );
         unsafe { trs80_free(handle) };
     }
 

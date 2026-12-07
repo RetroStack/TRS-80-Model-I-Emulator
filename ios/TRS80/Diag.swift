@@ -19,6 +19,11 @@ enum Diag {
         log.warning("\(message, privacy: .public)")
     }
 
+    /// A panic in the library: its thread, place and message, which the status bar never shows.
+    static func fault(_ message: String) {
+        log.fault("\(message, privacy: .public)")
+    }
+
     static func debug(_ message: @autoclosure () -> String) {
         let text = message()
         log.debug("\(text, privacy: .public)")

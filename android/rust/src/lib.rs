@@ -18,6 +18,7 @@ pub use trs80_mobile::frame;
 pub use trs80_mobile::keys;
 pub use trs80_mobile::lamps;
 pub use trs80_mobile::pad;
+pub use trs80_mobile::panics;
 pub use trs80_mobile::syntax;
 
 pub use emu::{Emu, Status};
@@ -28,9 +29,10 @@ mod jni_bridge;
 /// Send Rust panics to logcat.
 ///
 /// Called once from `Native`'s static initialiser, straight after `System.loadLibrary`.
-/// Without it a panic in the bridge aborts the process with nothing in the log but a
-/// SIGABRT and a native stack, which is unreadable in a store crash report — the message
-/// that would have explained it goes to stderr, and Android does not collect that.
+/// A panic inside an entry point reaches Kotlin as a `RuntimeException` with one sentence,
+/// the same as on iOS; its thread, place and message would otherwise go to stderr, which
+/// Android does not collect. The hook is the mobile crate's, which keeps the same line for
+/// the app to read; here it is written to logcat as well, from whichever thread panicked.
 ///
 /// `debug` is the app's `Diag.verbose`, which `adb shell setprop log.tag.trs80 DEBUG` turns
 /// on: the same switch for both languages. The panic line names the thread, because the
@@ -42,21 +44,18 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeInstallLogging(
     _class: jni::objects::JClass,
     debug: jni::sys::jboolean,
 ) {
-    let level = if debug != 0 {
-        log::LevelFilter::Debug
-    } else {
-        log::LevelFilter::Info
-    };
-    android_logger::init_once(
-        android_logger::Config::default()
-            .with_max_level(level)
-            .with_tag("trs80"),
-    );
-    std::panic::set_hook(Box::new(|info| {
-        let thread = std::thread::current();
-        log::error!(
-            "panic on thread {}: {info}",
-            thread.name().unwrap_or("unnamed")
+    // Like every entry point, no panic may leave this one; there is nowhere to say one yet.
+    let _ = std::panic::catch_unwind(|| {
+        let level = if debug != 0 {
+            log::LevelFilter::Debug
+        } else {
+            log::LevelFilter::Info
+        };
+        android_logger::init_once(
+            android_logger::Config::default()
+                .with_max_level(level)
+                .with_tag("trs80"),
         );
-    }));
+        panics::install(|line| log::error!("{line}"));
+    });
 }

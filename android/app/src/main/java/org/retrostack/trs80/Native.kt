@@ -30,8 +30,10 @@ object Native {
     }
 
     /**
-     * Sends Rust panics to logcat, so a crash report has a message rather than a stack, and
-     * the Rust side's own lines at debug level when [Diag.verbose] says they were asked for.
+     * Sends a Rust panic's thread, place and message to logcat, and the Rust side's own lines
+     * at debug level when [Diag.verbose] says they were asked for. The panic itself reaches
+     * the call that hit it as a RuntimeException saying the emulator hit an internal error,
+     * which [Machine]'s `guard` shows, as iOS does; the app is not taken down.
      */
     private external fun nativeInstallLogging(debug: Boolean)
 

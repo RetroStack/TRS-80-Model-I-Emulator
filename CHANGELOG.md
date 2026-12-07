@@ -199,3 +199,131 @@ changes here are fixes of what was broken or the completion of what was half bui
 **To check on a device:** the toolbar and keyboard on a phone on its side and upright; the
 keyboard toggle surviving a relaunch; Share, Export and Delete, and Shot's share sheet; a file
 opened from Files surviving a font-size change on Android; Apply over a written disk.
+
+### Phase 3 — correctness and hardening
+
+The medium-priority bugs and hardening, each bug fix test-first. Behaviour changes here are fixes
+of what was broken.
+
+**The machine and its codecs**
+
+- **Snapshots** that do not hang together (a register file, a drive, a queue out of range) are
+  refused rather than run into a panic or a hang, and a snapshot only restores onto a machine
+  with the same doubler, drives and printer.
+- **The core:** a reset lets go of keys still being typed, and a restore keeps the watchpoints
+  set before it; swapping a disk leaves the head where it was; Read and Write Sector find only a
+  sector on the track the register names, as the FD1771 does; a drive not on the cable, or
+  empty, sends no index pulses and no track-zero; a tape pulse holds the cassette latch while it
+  is on the wire, so CLOAD works on Level II v1.0 to v1.2, from a `.CAS` too, and its pinned
+  failing test now passes; the 32-column screen reads once per character.
+- **The assembler:** local labels scope from the top in pass two; a bare `JR` and an operand an
+  instruction does not take are refused, not dropped; a division or alignment by a symbol
+  defined further down works; errors after an `INCLUDE` name the right line and the file.
+- **BASIC** skips a byte-order mark and refuses characters the machine lacks rather than storing
+  them as tokens.
+- **Disks and tapes:** a mixed-density track reads back from JV3 without false CRC errors, and
+  DMK refuses one it would garble; the JV3 writer refuses a sector its directory would move; the
+  WAV chunk walk cannot wrap on a 32-bit phone, and tapes are parsed as the ROM reads them (a new
+  CI job runs the tape and disk tests on 32-bit); loaders refuse a file too large to be what it
+  claims before reading it.
+
+**The host, the CLI and the agent**
+
+- **Files:** a disk write-back keeps the image's permissions and is synced to disk; a settings
+  path that is not UTF-8 is an error, not a panic; downloads write only into private files of
+  their own, and curl ignores `~/.curlrc`; why a file cannot load is said one way everywhere.
+- **Runs:** a breakpoint inside an agent `call` no longer leaves the machine parked; every run
+  stops on an armed watchpoint, and a hit is never left over for a later one.
+- **The CLI:** a typed ROM or character-set flag beats the saved pair; `asm --run` and `basic
+  run` read `--config`; a relative `--load` means the working directory for every kind;
+  `--lowercase`, `--printer` and `--ei` can be said either way; disk images are written through
+  the host's helpers.
+- **The agent:** an `INCLUDE` cannot follow a link out of the file root; `trs80_key` says when
+  its wait ran out; a disassembly decodes its last instruction whole, and saved assembly
+  reassembles above 9FFFh; a machine with no floppy controller refuses a disk; `call` takes the
+  tighter of `ms` and `timeout_ms`; step over runs an LDIR-family instruction whole, as the
+  window's does, and `RST 08h` comes back after its inline byte.
+- **MCP** answers every line it cannot read, and refuses what JSON-RPC calls invalid.
+
+**The browser view and the chat**
+
+- **The HTTP server** caps its connections, bounds a request head and a refused request's body
+  by a deadline, and survives a panic or a failed spawn; a failed upload leaves no file, the
+  upload budget holds under parallel uploads, an upload needs a real length (411), and a reused
+  upload folder carries on numbering. 400, 409 and 411 have their own reason phrases.
+- **The page** keeps an error on screen until the next message, and a failed request never
+  leaves a control stuck.
+- **The chat:** Stop and Clear end the machine call under way and skip the queued ones, and one
+  reply's calls are capped at 32; Ollama's models are asked about six at a time and at most 200,
+  saying so when cut; a reply is read by the provider it was asked of; the editor's replace works
+  in a CRLF source; a failed tool call is marked as one to every provider; a key that could not
+  be had is said as that, not "No answer came".
+
+**The desktop window**
+
+- Library "Load and start" starts only from the program's own entry; a bare file name loads from
+  the working folder; quitting saves the speed chosen, not a pause, a stop or a turbo run; "as
+  started" is the character set it started with; the window keeps `--record` and
+  `--serial-log` on its way out; every address field reads hex one way, a cleared field stays
+  cleared, and Origin says what it read; the chat's Save keeps the provider and model in the
+  settings file at once; Setup's change list numbers the drives and names every card a new
+  interface brings; a long status message leaves the lamps on the window; positional mode can
+  type `@`, and Cmd and Ctrl shortcuts stay off the machine.
+
+**The phones**
+
+- **Sound:** the audio thread pulls from a port of its own, which a machine rebuild leaves in
+  place (two threads shared the machine); Android's pull reuses one buffer and plays silence
+  for a closed port; after an interruption, a new output or a media reset the sound comes back,
+  or switches off and says so, on both phones.
+- **State:** the Write button follows the floppy lamp; an open sheet stays current; opening
+  another document drops the chat's undo; going to the background or loading a state lets go of
+  every key, the pad and the SHIFT latch; a machine saved under an earlier version still starts,
+  filled in from the default, and says so once.
+- **Bindings:** both take their numbers and dispatch from one `abi` module in the mobile crate;
+  a key code past the matrix and an unknown chat action are refused on both; an empty store
+  answer is an answer; every JNI entry catches a panic, and Android's release build unwinds, so
+  a panic shows a sentence instead of taking the app down; both keep the panic's thread, place
+  and message for the log (`trs80_panic_detail` on iOS).
+- **Android:** only a tape, disk or program handed over by another app as a `content:` address
+  is opened; a font size, language or other setting change no longer restarts the machine, and
+  unsaved source survives the app being killed in the background; the debugger follows a Step
+  and a running machine; backups carry `src/` and the settings.
+- **iOS:** Setup offers Apply only when something changed; a call that answers nothing shows why
+  it failed, and a reason nobody read no longer turns up later.
+- **CI:** workflow tokens are read-only except where a release is published, and no checkout
+  keeps the token.
+
+**Not done as the cards had it**
+
+- Following a symlinked disk image on write-back (BUG-25): a link planted in a downloaded folder
+  could redirect it (decision 6). The fsync half is done.
+- Refusing a disk for an absent drive is C8.14's (BUG-92); here an absent drive only stops
+  sending index pulses.
+- A per-peer connection limit, or slots kept for loopback, in the HTTP server: a held connection
+  now costs its holder a reconnect every ten seconds, which the cap absorbs.
+- Key codes past the matrix are refused on both phones, not clamped as the card said: Android cut
+  them down and iOS clamped them, and both pressed a key nobody asked for.
+- A saved machine from an earlier version takes array fields such as the drives whole from what
+  was saved, not merged entry by entry.
+- The desktop chat's Save writes the `[chat]` table to the settings file at once (INC-27 left the
+  choice open).
+- SUP-45's abort message and last-crash file: a panic no longer kills the Android app.
+- STR-06's `with(fallback, body)` around every iOS call: the one-line `guard let h = handle` is
+  Swift's own form of it, and the handle's type change removed the conversions that made it
+  noisy. iOS keeps a specific fallback sentence at each site rather than Android's one.
+- The panic's own text stays out of `trs80_last_error`, which keeps the one sentence a person can
+  act on; it is in `trs80_panic_detail` and the log.
+- The audio port was not run under ThreadSanitizer, which needs a nightly toolchain.
+- actionlint and zizmor were not available to check the workflow change; the Windows, Linux and
+  32-bit jobs, and the token change, are confirmed only by a CI run.
+
+**To check on a device:** sound after headphones go in and out and after a call, on both phones;
+a font-size change on Android with a typed BASIC program, which stays; unsaved source after
+`adb shell am kill` in the background; the Android debugger following Step and Run; an `am
+start` of a `file:` address refused; a forced panic in an Android release build leaving the app
+running; the iOS Setup button saying "No changes" when nothing changed; a backup and restore
+bringing back `src/`.
+
+**For the owner:** set the repository's default workflow token to read-only (Settings, Actions,
+General).

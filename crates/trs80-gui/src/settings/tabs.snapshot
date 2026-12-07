@@ -184,6 +184,8 @@
   Label left arrow, which the ROM treats as a destructive backspace
   Label Tab
   Label left alone, so it can still move focus
+  Label `
+  Label @, in positional mode, which has no key there otherwise
   Label F1 – F4
   Label quarter speed, authentic, four times, unthrottled
   Label F5

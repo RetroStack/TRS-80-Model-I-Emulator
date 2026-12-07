@@ -933,6 +933,10 @@ impl App {
                     ),
                     ("Tab", "left alone, so it can still move focus"),
                     (
+                        "`",
+                        "@, in positional mode, which has no key there otherwise",
+                    ),
+                    (
                         "F1 – F4",
                         "quarter speed, authentic, four times, unthrottled",
                     ),

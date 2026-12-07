@@ -2173,8 +2173,16 @@ impl App {
             // tooltip.
             let text = egui::RichText::new(&s.text);
             let text = if s.failed { text.color(WARN) } else { text };
-            ui.add(egui::Label::new(text).truncate())
-                .on_hover_text(&s.text);
+            // Cut to the room the lamps leave, not the room left on the row: a label
+            // truncates at whatever width it is offered, and offered the rest of the row it
+            // took all of it and drew the lamps past the edge.
+            let spacing = ui.spacing().item_spacing.x;
+            let room = ui.available_width() - lamps::row_width(spacing) - spacing;
+            let size = egui::vec2(room.max(0.0), ui.available_height());
+            ui.allocate_ui(size, |ui| {
+                ui.add(egui::Label::new(text).truncate())
+                    .on_hover_text(&s.text);
+            });
         }
         // The lamps are held against the right-hand edge, under the toolbar's own
         // right-hand group, so they keep one position while the readouts beside
@@ -2778,6 +2786,12 @@ fn keyboard_posts(
                 modifiers,
                 ..
             } => {
+                // With Cmd, Ctrl or Alt held, a key is the window's shortcut, not the
+                // machine's: Cmd+Q pressed Q and Cmd+Left the ROM's backspace. Only the
+                // press is held back, so a key that went down alone still comes up.
+                if *pressed && (modifiers.command || modifiers.ctrl || modifiers.alt) {
+                    continue;
+                }
                 // Function keys drive the emulator, not the machine.
                 if matches!(
                     key,
@@ -3133,6 +3147,89 @@ mod tests {
         );
         let posts = keyboard_posts(&[], KeyMode::Positional, false, true, &mut held);
         assert_eq!(posts, vec![Post::ReleaseAll], "focus moved to a widget");
+    }
+
+    /// A key pressed with Cmd, Ctrl or Alt is the window's shortcut, not the machine's key.
+    ///
+    /// Every special key, and in positional mode every letter, went to the machine whatever was
+    /// held with it, so Cmd+Q pressed Q, Cmd+V V, and Cmd+Left the left arrow, the ROM's
+    /// backspace. Shift still passes; and a key that went down alone still comes up.
+    #[test]
+    fn a_shortcut_does_not_reach_the_machine() {
+        let key = |key, pressed, modifiers| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers,
+        };
+        for held_with in [
+            egui::Modifiers::COMMAND,
+            egui::Modifiers::CTRL,
+            egui::Modifiers::ALT,
+        ] {
+            for mode in [KeyMode::Symbolic, KeyMode::Positional] {
+                let mut held = std::collections::HashSet::new();
+                let posts = keyboard_posts(
+                    &[
+                        key(egui::Key::Q, true, held_with),
+                        key(egui::Key::ArrowLeft, true, held_with),
+                    ],
+                    mode,
+                    false,
+                    false,
+                    &mut held,
+                );
+                assert!(posts.is_empty(), "{held_with:?} {mode:?}: {posts:?}");
+            }
+        }
+        let mut held = std::collections::HashSet::new();
+        let shifted = keyboard_posts(
+            &[key(egui::Key::Q, true, egui::Modifiers::SHIFT)],
+            KeyMode::Positional,
+            false,
+            false,
+            &mut held,
+        );
+        assert!(shifted.contains(&Post::Key(Key::Q, true)), "{shifted:?}");
+        let up = keyboard_posts(
+            &[key(egui::Key::Q, false, egui::Modifiers::COMMAND)],
+            KeyMode::Positional,
+            false,
+            false,
+            &mut held,
+        );
+        assert!(up.contains(&Post::Key(Key::Q, false)), "{up:?}");
+    }
+
+    /// A long message leaves the lamps inside the window.
+    ///
+    /// The message was cut to the room left on the row, which was all of it, so a disk error
+    /// naming its path took the row and the lamps were drawn past the right-hand edge.
+    #[test]
+    fn a_long_message_leaves_the_lamps_in_the_window() {
+        use egui_kittest::kittest::Queryable;
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        app.fail(format!(
+            "drive 0: {}/game.dsk could not be read",
+            "/a/long/folder".repeat(20)
+        ));
+        let view = (**app.session.view()).clone();
+        let width = 800.0;
+        {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(width, 40.0))
+                .build_ui(|ui| {
+                    let ctx = ui.ctx().clone();
+                    app.status_row(&ctx, ui, &view);
+                });
+            harness.run();
+            for which in lamps::Which::ALL {
+                let right = harness.get_by_label(which.name()).rect().right();
+                assert!(right <= width, "the {} lamp ends at {right}", which.name());
+            }
+        }
+        app.session.shutdown();
     }
 
     /// A restart forgets the media it did not put back.

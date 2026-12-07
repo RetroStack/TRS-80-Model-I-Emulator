@@ -103,6 +103,9 @@ pub fn positional(key: EKey) -> Option<Key> {
         Slash => Key::Slash,
         Semicolon => Key::Semicolon,
         Colon => Key::Colon,
+        // The machine's `@` has no key of its own on a modern keyboard; the backtick, at the
+        // top left, is the one nothing else here uses.
+        Backtick => Key::At,
         _ => return None,
     })
 }
@@ -110,6 +113,12 @@ pub fn positional(key: EKey) -> Option<Key> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `@` had no key in positional mode, so `PRINT @` could not be typed.
+    #[test]
+    fn positional_mode_has_an_at_key() {
+        assert_eq!(positional(EKey::Backtick), Some(Key::At));
+    }
 
     #[test]
     fn escape_stops_a_running_program() {

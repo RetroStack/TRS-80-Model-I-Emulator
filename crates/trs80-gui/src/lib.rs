@@ -2090,6 +2090,115 @@ impl App {
         }
     }
 
+    /// The status bar's one row: what a drop would do, the readouts, the latest message and the
+    /// lamps.
+    fn status_row(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, view: &MachineView) {
+        // Whether the keyboard reaches the machine or a widget. Nothing showed this, and
+        // the printed legend ("Esc = BREAK") is wrong while a field has focus, because
+        // egui consumes Escape to clear focus rather than passing it on. The cue that
+        // did exist — a focus ring on a small widget — can be scrolled out of the side
+        // panel or hidden behind the debugger window.
+        let typing_into_widget = ctx.wants_keyboard_input();
+
+        ui.horizontal(|ui| {
+        // What a drop would do, while the file is still over the window.
+        let hovering: Vec<String> = ctx.input(|i| {
+            i.raw
+                .hovered_files
+                .iter()
+                .filter_map(|f| f.path.as_ref())
+                .map(|p| Media::of_path(p).describe())
+                .collect()
+        });
+        if !hovering.is_empty() {
+            ui.colored_label(WARN, format!("drop: {}", hovering.join(", ")));
+            ui.separator();
+        }
+        // Only when it has something to say. It used to render a permanent
+        // "⌨ machine", which is the state the window is in essentially always
+        // — the settings moved to a window of their own, so the main window has
+        // almost nothing focusable left — so the indicator spent its life
+        // reporting that nothing was wrong, in the first slot on the bar, next
+        // to an icon nobody could place. An indicator that is always lit is not
+        // an indicator.
+        if typing_into_widget {
+            // The keyboard glyph this used to open with was `⌨`, which lives
+            // only in `emoji-icon-font` — the font this crate has a report of not
+            // rendering at all on the machine it was written for. The sentence
+            // never needed it.
+            ui.colored_label(WARN, "keys go to the panel")
+                .on_hover_text("a field has keyboard focus, so the machine is not seeing these keys; click the screen to type into the machine again");
+            ui.separator();
+        }
+        // What the speed setting on the toolbar actually produces: the rate the
+        // machine is managing, and the clock that rate drives. The setting is up
+        // there and the measurement is down here, which is the right way round —
+        // one is a control and the other is a reading — and the toolbar's
+        // readout names the toolbar's setting so the pair can still be compared.
+        //
+        // Both are padded: the emulated clock reprints ten times a second and
+        // grows a column at every power of ten, so unpadded it shoved everything
+        // to its right a few pixels sideways, continuously, for as long as the
+        // window was open. The number is right-aligned so the decimal point
+        // holds still and only the space in front of it shrinks.
+        ui.monospace(format!("{:>5.2} MHz", view.measured_mhz))
+            .on_hover_text("what the machine is really managing, against the speed set on the toolbar");
+        ui.monospace(format!("{:>7.1}s emulated", view.millis / 1000.0))
+            .on_hover_text("time as the machine experiences it, which runs at the speed set on the toolbar rather than at the clock on the wall");
+        ui.separator();
+        ui.monospace(format!("PC {:04X}", view.pc));
+        // Without this a halted machine is indistinguishable from a running
+        // one: the PC stops moving, but so does an idle ROM loop, and
+        // `measured_mhz` keeps reporting a healthy clock because a halted CPU
+        // still runs M1 cycles. The agent's header has always said "halted";
+        // the window did not.
+        if view.halted {
+            ui.colored_label(WARN, "HALTED");
+        }
+        ui.separator();
+        ui.monospace(format!(
+            "{} {}",
+            view.config.ram.label(),
+            if view.config.has_ei() { "+EI" } else { "" }
+        ));
+        if view.running_job {
+            ui.separator();
+            ui.colored_label(Color32::from_rgb(0x60, 0xC0, 0xFF), "agent running");
+        }
+        if let Some(s) = &self.status {
+            ui.separator();
+            // Truncated, because this is the one thing on the bar with no bound
+            // on its length: an error naming four drives would otherwise push the
+            // lamps off the edge of the window. The whole of it is in the
+            // tooltip.
+            let text = egui::RichText::new(&s.text);
+            let text = if s.failed { text.color(WARN) } else { text };
+            ui.add(egui::Label::new(text).truncate())
+                .on_hover_text(&s.text);
+        }
+        // The lamps are held against the right-hand edge, under the toolbar's own
+        // right-hand group, so they keep one position while the readouts beside
+        // them change width — the emulated clock alone grows a column at every
+        // power of ten.
+        //
+        // Last, and inside a layout of its own: `right_to_left` claims what is
+        // left of the row and fills it from that edge. Putting the lamps first
+        // and the readouts inside a nested layout also right-aligns them, on
+        // paper — in practice it took the panel's whole height with it and the
+        // status bar grew until the screen was squeezed out of the window.
+        // Pushed to the right-hand edge by a gap of everything that is left,
+        // rather than by a right-to-left layout: the row inside `lamp_row` takes
+        // the whole rect it is offered and draws from *its* left, so aligning the
+        // group to the right left the lamps exactly where they started. The width
+        // of the six is known, so the gap can be.
+        let pad = ui.available_width() - lamps::row_width(ui.spacing().item_spacing.x);
+        if pad > 0.0 {
+            ui.add_space(pad);
+        }
+        self.lamp_row(ui, view);
+    });
+    }
+
     fn lamp_row(&mut self, ui: &mut egui::Ui, view: &MachineView) {
         // Where a click goes, resolved after the loop: the closure below borrows `ui`,
         // and `self.tab` cannot be assigned from inside it.
@@ -2507,13 +2616,6 @@ impl eframe::App for App {
         self.handle_input(ctx, &view);
         self.refresh_texture(ctx, &view);
 
-        // Whether the keyboard reaches the machine or a widget. Nothing showed this, and
-        // the printed legend ("Esc = BREAK") is wrong while a field has focus, because
-        // egui consumes Escape to clear focus rather than passing it on. The cue that
-        // did exist — a focus ring on a small widget — can be scrolled out of the side
-        // panel or hidden behind the debugger window.
-        let typing_into_widget = ctx.wants_keyboard_input();
-
         // What you press is up here; what you read is at the bottom. They used to be one
         // strip of small text along the bottom edge, in the order they were added.
         //
@@ -2537,103 +2639,7 @@ impl eframe::App for App {
             // *current* row, which is nothing, so the lamps could not be held to the
             // edge. What made wrapping necessary was the status message, which has no
             // bound on its length; that is truncated below instead.
-            ui.horizontal(|ui| {
-                // What a drop would do, while the file is still over the window.
-                let hovering: Vec<String> = ctx.input(|i| {
-                    i.raw
-                        .hovered_files
-                        .iter()
-                        .filter_map(|f| f.path.as_ref())
-                        .map(|p| Media::of_path(p).describe())
-                        .collect()
-                });
-                if !hovering.is_empty() {
-                    ui.colored_label(WARN, format!("drop: {}", hovering.join(", ")));
-                    ui.separator();
-                }
-                // Only when it has something to say. It used to render a permanent
-                // "⌨ machine", which is the state the window is in essentially always
-                // — the settings moved to a window of their own, so the main window has
-                // almost nothing focusable left — so the indicator spent its life
-                // reporting that nothing was wrong, in the first slot on the bar, next
-                // to an icon nobody could place. An indicator that is always lit is not
-                // an indicator.
-                if typing_into_widget {
-                    // The keyboard glyph this used to open with was `⌨`, which lives
-                    // only in `emoji-icon-font` — the font this crate has a report of not
-                    // rendering at all on the machine it was written for. The sentence
-                    // never needed it.
-                    ui.colored_label(WARN, "keys go to the panel")
-                        .on_hover_text("a field has keyboard focus, so the machine is not seeing these keys; click the screen to type into the machine again");
-                    ui.separator();
-                }
-                // What the speed setting on the toolbar actually produces: the rate the
-                // machine is managing, and the clock that rate drives. The setting is up
-                // there and the measurement is down here, which is the right way round —
-                // one is a control and the other is a reading — and the toolbar's
-                // readout names the toolbar's setting so the pair can still be compared.
-                //
-                // Both are padded: the emulated clock reprints ten times a second and
-                // grows a column at every power of ten, so unpadded it shoved everything
-                // to its right a few pixels sideways, continuously, for as long as the
-                // window was open. The number is right-aligned so the decimal point
-                // holds still and only the space in front of it shrinks.
-                ui.monospace(format!("{:>5.2} MHz", view.measured_mhz))
-                    .on_hover_text("what the machine is really managing, against the speed set on the toolbar");
-                ui.monospace(format!("{:>7.1}s emulated", view.millis / 1000.0))
-                    .on_hover_text("time as the machine experiences it, which runs at the speed set on the toolbar rather than at the clock on the wall");
-                ui.separator();
-                ui.monospace(format!("PC {:04X}", view.pc));
-                // Without this a halted machine is indistinguishable from a running
-                // one: the PC stops moving, but so does an idle ROM loop, and
-                // `measured_mhz` keeps reporting a healthy clock because a halted CPU
-                // still runs M1 cycles. The agent's header has always said "halted";
-                // the window did not.
-                if view.halted {
-                    ui.colored_label(WARN, "HALTED");
-                }
-                ui.separator();
-                ui.monospace(format!(
-                    "{} {}",
-                    view.config.ram.label(),
-                    if view.config.has_ei() { "+EI" } else { "" }
-                ));
-                if view.running_job {
-                    ui.separator();
-                    ui.colored_label(Color32::from_rgb(0x60, 0xC0, 0xFF), "agent running");
-                }
-                if let Some(s) = &self.status {
-                    ui.separator();
-                    // Truncated, because this is the one thing on the bar with no bound
-                    // on its length: an error naming four drives would otherwise push the
-                    // lamps off the edge of the window. The whole of it is in the
-                    // tooltip.
-                    let text = egui::RichText::new(&s.text);
-                    let text = if s.failed { text.color(WARN) } else { text };
-                    ui.add(egui::Label::new(text).truncate())
-                        .on_hover_text(&s.text);
-                }
-                // The lamps are held against the right-hand edge, under the toolbar's own
-                // right-hand group, so they keep one position while the readouts beside
-                // them change width — the emulated clock alone grows a column at every
-                // power of ten.
-                //
-                // Last, and inside a layout of its own: `right_to_left` claims what is
-                // left of the row and fills it from that edge. Putting the lamps first
-                // and the readouts inside a nested layout also right-aligns them, on
-                // paper — in practice it took the panel's whole height with it and the
-                // status bar grew until the screen was squeezed out of the window.
-                // Pushed to the right-hand edge by a gap of everything that is left,
-                // rather than by a right-to-left layout: the row inside `lamp_row` takes
-                // the whole rect it is offered and draws from *its* left, so aligning the
-                // group to the right left the lamps exactly where they started. The width
-                // of the six is known, so the gap can be.
-                let pad = ui.available_width() - lamps::row_width(ui.spacing().item_spacing.x);
-                if pad > 0.0 {
-                    ui.add_space(pad);
-                }
-                self.lamp_row(ui, &view);
-            });
+            self.status_row(ctx, ui, &view);
         });
 
         egui::CentralPanel::default()

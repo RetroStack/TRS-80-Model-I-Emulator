@@ -696,6 +696,8 @@ class Machine private constructor(
             val handle = Native.nativeNew(root.absolutePath, config, look.green, look.scanlines)
             val machine = Machine(handle, root)
             machine._look.value = look
+            // A saved machine from an earlier version starts, filled in; said once.
+            Native.nativeTakeNote(handle)?.let { machine.say(it) }
             return machine
         }
 

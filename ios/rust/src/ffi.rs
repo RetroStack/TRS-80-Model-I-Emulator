@@ -155,12 +155,14 @@ pub unsafe extern "C" fn trs80_new(
         let spec = borrow(config).unwrap_or("").trim();
         // A name or a document: the first character tells them apart, because a machine
         // is always an object and no preset starts with a brace.
+        // A saved machine is read leniently: one from an earlier build may lack fields this
+        // one has, which are filled in from the default, and the app is told so once.
         let cfg = match spec {
-            "" => Ok(trs80_core::MachineConfig::base_16k()),
-            s if s.starts_with('{') => Emu::config_of_json(s),
-            name => Emu::preset(name),
+            "" => Ok((trs80_core::MachineConfig::base_16k(), None)),
+            s if s.starts_with('{') => Emu::stored_config(s),
+            name => Emu::preset(name).map(|c| (c, None)),
         };
-        let cfg = match cfg {
+        let (cfg, note) = match cfg {
             Ok(c) => c,
             Err(e) => {
                 remember(e);
@@ -168,7 +170,10 @@ pub unsafe extern "C" fn trs80_new(
             }
         };
         match Emu::new(cfg, PathBuf::from(root), Look { green, scanlines }) {
-            Ok(e) => Box::into_raw(Box::new(e)) as *mut c_void,
+            Ok(mut e) => {
+                e.note(note);
+                Box::into_raw(Box::new(e)) as *mut c_void
+            }
             Err(e) => {
                 remember(e);
                 std::ptr::null_mut()
@@ -1310,6 +1315,16 @@ pub extern "C" fn trs80_chat_undo(handle: *mut c_void) -> *mut c_char {
     guarded(std::ptr::null_mut(), || {
         let emu = emu!(handle, std::ptr::null_mut());
         emu.chat_undo().map_or(std::ptr::null_mut(), hand_over)
+    })
+}
+
+/// What there is to tell the person once the app is up, once, or null: that the machine it
+/// saved came from an earlier version and was filled in.
+#[no_mangle]
+pub extern "C" fn trs80_take_note(handle: *mut c_void) -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        let emu = emu!(handle, std::ptr::null_mut());
+        emu.take_note().map_or(std::ptr::null_mut(), hand_over)
     })
 }
 

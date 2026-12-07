@@ -262,6 +262,8 @@ final class Machine {
         // was a double free, which aborted the app on a saved machine the build refuses.
         guard let started else { return nil }
         self.handle = OpaquePointer(started)
+        // A saved machine from an earlier version starts, filled in; said once.
+        if let note = Native.takingString(trs80_take_note(started)) { say(note) }
     }
 
     deinit {

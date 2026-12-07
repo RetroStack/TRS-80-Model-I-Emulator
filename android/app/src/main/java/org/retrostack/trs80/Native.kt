@@ -397,6 +397,12 @@ object Native {
     /** The source as it was before the model's edits, or null when there is nothing to undo. */
     external fun nativeChatUndo(handle: Long): String?
 
+    /**
+     * What there is to tell the person once the app is up, once, or null: that the machine it
+     * saved came from an earlier version and which of its fields took the default.
+     */
+    external fun nativeTakeNote(handle: Long): String?
+
     /** One of [ChatDo]: the person typed in the editor, Stop, Clear, or the skills' buttons. */
     external fun nativeChatDo(handle: Long, what: Int)
 

@@ -101,16 +101,18 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeNew(
         return throw(&mut env, "no storage directory was given", 0);
     };
     let spec = rust_string(&mut env, &config).unwrap_or_default();
-    let cfg = match spec.trim() {
-        "" => trs80_core::MachineConfig::base_16k(),
+    let (cfg, note) = match spec.trim() {
+        "" => (trs80_core::MachineConfig::base_16k(), None),
         // A name or a document. The distinction is the first character, because a
-        // machine is always an object and a preset never starts with a brace.
-        s if s.starts_with('{') => match Emu::config_of_json(s) {
+        // machine is always an object and a preset never starts with a brace. A saved machine
+        // is read leniently: one from an earlier build may lack fields this one has, which are
+        // filled in from the default, and the app is told so once.
+        s if s.starts_with('{') => match Emu::stored_config(s) {
             Ok(c) => c,
             Err(e) => return throw(&mut env, &e, 0),
         },
         name => match Emu::preset(name) {
-            Ok(c) => c,
+            Ok(c) => (c, None),
             Err(e) => return throw(&mut env, &e, 0),
         },
     };
@@ -119,7 +121,10 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeNew(
         scanlines: scanlines == JNI_TRUE,
     };
     match Emu::new(cfg, PathBuf::from(root), look) {
-        Ok(e) => Box::into_raw(Box::new(e)) as jlong,
+        Ok(mut e) => {
+            e.note(note);
+            Box::into_raw(Box::new(e)) as jlong
+        }
         Err(e) => throw(&mut env, &e, 0),
     }
 }
@@ -1008,6 +1013,21 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatUndo<'a>(
 ) -> JString<'a> {
     let emu = emu!(handle, JString::from(JObject::null()));
     match emu.chat_undo() {
+        Some(text) => java_string(&mut env, &text),
+        None => JString::from(JObject::null()),
+    }
+}
+
+/// What there is to tell the person once the app is up, once, or null: that the machine it saved
+/// came from an earlier version and was filled in.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeTakeNote<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass,
+    handle: jlong,
+) -> JString<'a> {
+    let emu = emu!(handle, JString::from(JObject::null()));
+    match emu.take_note() {
         Some(text) => java_string(&mut env, &text),
         None => JString::from(JObject::null()),
     }

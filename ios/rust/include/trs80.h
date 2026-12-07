@@ -593,6 +593,13 @@ char *trs80_chat_editor(trs80_t *handle, uint64_t ticket, const char *source);
 /** The source as it was before the model's edits, or NULL when there is none. Caller frees. */
 char *trs80_chat_undo(trs80_t *handle);
 
+/**
+ * What there is to tell the person once the app is up, or NULL; answered once. Today: that the
+ * machine the app saved came from an earlier version, and which of its fields took the default.
+ * Caller frees.
+ */
+char *trs80_take_note(trs80_t *handle);
+
 /** What `trs80_chat_do` does. Pinned against ffi.rs by NativeContractTests. */
 enum {
     /** The person typed in the source, so the model's edits before it are theirs now. */

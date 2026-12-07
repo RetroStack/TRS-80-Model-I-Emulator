@@ -102,6 +102,9 @@ pub struct Emu {
     /// The sound's way out, which the audio thread holds a share of and pulls from without
     /// touching this. The same one through every rebuild; see [`AudioPort`].
     port: Arc<AudioPort>,
+    /// Something to tell the person once the app is up: that the machine it saved was filled
+    /// in. See [`Emu::stored_config`].
+    note: Option<String>,
     /// Where files the app hands us are allowed to come from: the app's own storage, its
     /// files directory on Android and its Documents directory on iOS. A phone has no
     /// `--media-dir`, and a path that escaped it would be refused by the operating system
@@ -232,6 +235,7 @@ impl Emu {
             look,
             drawn: None,
             port: AudioPort::new(44_100),
+            note: None,
             root,
             speed: 1.0,
             paused: false,
@@ -358,6 +362,51 @@ impl Emu {
             serde_json::from_str(text).map_err(|e| format!("not a machine: {e}"))?;
         cfg.validate().map_err(|e| e.to_string())?;
         Ok(cfg)
+    }
+
+    /// Parse the machine an app saved, from an earlier build if need be, for starting with.
+    /// Answers the machine and, when it was not all there, what was filled in.
+    ///
+    /// The apps save the whole machine and hand it back at the next launch, and the core's
+    /// machine has no defaults of its own, so the first build that adds a field turned every
+    /// saved machine into "not a machine: missing field". Here what the saved one has is laid
+    /// over the default machine, so a field it lacks comes from the default and everything it
+    /// has is kept; then it is checked as [`config_of_json`](Self::config_of_json) checks. Only
+    /// for starting: Apply keeps the strict reading, since what it is handed is the sheet's
+    /// own, written by this build.
+    pub fn stored_config(text: &str) -> Result<(MachineConfig, Option<String>), String> {
+        let stored: serde_json::Value =
+            serde_json::from_str(text).map_err(|e| format!("not a machine: {e}"))?;
+        let mut whole = serde_json::to_value(MachineConfig::base_16k())
+            .map_err(|e| format!("the default machine: {e}"))?;
+        // The default machine has no Expansion Interface, so a saved one is laid over the
+        // interface's own defaults, and a field the interface gains is filled in too.
+        if stored["ei"].is_object() {
+            whole["ei"] = serde_json::to_value(trs80_core::EiConfig::default())
+                .map_err(|e| format!("the default interface: {e}"))?;
+        }
+        let mut filled = Vec::new();
+        lay_over(&mut whole, stored, "", &mut filled);
+        let cfg: MachineConfig =
+            serde_json::from_value(whole).map_err(|e| format!("not a machine: {e}"))?;
+        cfg.validate().map_err(|e| e.to_string())?;
+        let note = (!filled.is_empty()).then(|| {
+            format!(
+                "the saved machine came from an earlier version; {} took the default",
+                filled.join(", ")
+            )
+        });
+        Ok((cfg, note))
+    }
+
+    /// Keep something to tell the person once the app is up.
+    pub fn note(&mut self, note: Option<String>) {
+        self.note = note;
+    }
+
+    /// What there is to tell the person, once.
+    pub fn take_note(&mut self) -> Option<String> {
+        self.note.take()
     }
 
     /// One of the named machines, for the app's preset list.
@@ -2022,6 +2071,36 @@ fn utf16_len(s: &str) -> usize {
     s.chars().map(char::len_utf16).sum()
 }
 
+/// Lay `over` onto `base`, object into object: what `over` has replaces what `base` has, and
+/// what it lacks is kept from `base` and named in `filled`, by its path.
+fn lay_over(
+    base: &mut serde_json::Value,
+    over: serde_json::Value,
+    at: &str,
+    filled: &mut Vec<String>,
+) {
+    use serde_json::Value;
+    match (base, over) {
+        (Value::Object(base), Value::Object(mut over)) => {
+            for (key, value) in base.iter_mut() {
+                let path = if at.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{at}.{key}")
+                };
+                match over.remove(key) {
+                    Some(given) => lay_over(value, given, &path, filled),
+                    None => filled.push(path),
+                }
+            }
+            // A field this build does not know is kept, so the machine is refused for it by
+            // name rather than quietly losing it.
+            base.extend(over);
+        }
+        (base, over) => *base = over,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3421,6 +3500,47 @@ mod tests {
         let job = next_job(&mut e);
         e.chat_done(job["ticket"].as_u64().unwrap(), Ok((200, says("Done."))));
         assert_eq!(e.chat_undo().as_deref(), Some("\tLD\tA,5\n"));
+        e.shutdown();
+    }
+
+    /// A machine saved by an earlier build, lacking fields this one has, still starts, with what
+    /// it had kept and the rest from the default; and the app is told once.
+    ///
+    /// The core's machine has no defaults of its own, so the first build that added a field
+    /// turned every saved machine into "not a machine: missing field": iOS threw the person's
+    /// machine away, and Android would not start.
+    #[test]
+    fn a_machine_saved_by_an_earlier_build_starts_with_what_it_had() {
+        let mut saved =
+            serde_json::to_value(MachineConfig::preset("ei-48k-disk").unwrap()).unwrap();
+        saved.as_object_mut().unwrap().remove("printer");
+        saved.as_object_mut().unwrap().remove("video");
+        saved["ei"].as_object_mut().unwrap().remove("rs232");
+        let text = saved.to_string();
+        assert!(Emu::config_of_json(&text).is_err(), "Apply stays strict");
+
+        let (cfg, note) = Emu::stored_config(&text).unwrap();
+        assert_eq!(cfg.ram, MachineConfig::preset("ei-48k-disk").unwrap().ram);
+        assert!(
+            cfg.ei.is_some_and(|ei| ei.disk.fitted),
+            "what it had is kept"
+        );
+        let note = note.expect("the app is told");
+        for field in ["printer", "video", "ei.rs232"] {
+            assert!(note.contains(field), "{field} in {note}");
+        }
+        let current = serde_json::to_string(&MachineConfig::base_16k()).unwrap();
+        assert_eq!(
+            Emu::stored_config(&current).unwrap().1,
+            None,
+            "nothing to say"
+        );
+        assert!(Emu::stored_config("{not json").is_err());
+
+        let mut e = Emu::new(cfg, temp_root("stored-config"), Look::default()).unwrap();
+        e.note(Some(note.clone()));
+        assert_eq!(e.take_note(), Some(note));
+        assert_eq!(e.take_note(), None, "once");
         e.shutdown();
     }
 

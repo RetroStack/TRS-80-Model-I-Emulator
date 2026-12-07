@@ -218,7 +218,7 @@ final class Machine {
     /// Where every file this machine reads or writes lives.
     let root: URL
 
-    @ObservationIgnored private var handle: OpaquePointer?
+    @ObservationIgnored private var handle: UnsafeMutableRawPointer?
 
     /// The picture, allocated once and reused for ever.
     ///
@@ -261,7 +261,7 @@ final class Machine {
         // for this failed initialiser, and `deinit` frees the buffer. Freeing it here as well
         // was a double free, which aborted the app on a saved machine the build refuses.
         guard let started else { return nil }
-        self.handle = OpaquePointer(started)
+        self.handle = started
         // A saved machine from an earlier version starts, filled in; said once.
         if let note = Native.takingString(trs80_take_note(started)) { say(note) }
     }
@@ -281,7 +281,7 @@ final class Machine {
     func close() {
         guard let h = handle else { return }
         handle = nil
-        trs80_free(UnsafeMutableRawPointer(h))
+        trs80_free(h)
     }
 
     // MARK: - The frame loop
@@ -298,7 +298,7 @@ final class Machine {
         let was = status
         longs.withUnsafeMutableBufferPointer { l in
             doubles.withUnsafeMutableBufferPointer { d in
-                _ = trs80_status(UnsafeMutableRawPointer(h), l.baseAddress, d.baseAddress)
+                _ = trs80_status(h, l.baseAddress, d.baseAddress)
             }
         }
         status = Status(
@@ -315,7 +315,7 @@ final class Machine {
             speed: doubles[2]
         )
         lampBytes.withUnsafeMutableBufferPointer { out in
-            _ = trs80_lamps(UnsafeMutableRawPointer(h), out.baseAddress)
+            _ = trs80_lamps(h, out.baseAddress)
         }
         lamps = Lamp.unpack(lampBytes)
 
@@ -330,7 +330,7 @@ final class Machine {
     /// The current picture, as RGBA rows. Valid until the next call.
     func frame() -> UnsafeBufferPointer<UInt8> {
         if let h = handle {
-            _ = trs80_frame(UnsafeMutableRawPointer(h), pixels.baseAddress, pixels.count)
+            _ = trs80_frame(h, pixels.baseAddress, pixels.count)
         }
         return UnsafeBufferPointer(pixels)
     }
@@ -424,7 +424,7 @@ final class Machine {
         guard let h = handle else { return "{}" }
         return src.withCString {
             Native.takingString(
-                trs80_assemble(UnsafeMutableRawPointer(h), $0, Int32(origin), inject, run)
+                trs80_assemble(h, $0, Int32(origin), inject, run)
             )
         } ?? "{}"
     }
@@ -433,7 +433,7 @@ final class Machine {
     func readSource(_ name: String) -> String? {
         guard let h = handle else { return nil }
         let text = name.withCString {
-            Native.takingString(trs80_read_source(UnsafeMutableRawPointer(h), $0))
+            Native.takingString(trs80_read_source(h, $0))
         }
         if text == nil { fail(Native.lastError ?? "that file could not be read") }
         return text
@@ -445,7 +445,7 @@ final class Machine {
         guard let h = handle else { return false }
         let ok = name.withCString { n in
             text.withCString { t in
-                trs80_write_source(UnsafeMutableRawPointer(h), n, t)
+                trs80_write_source(h, n, t)
             }
         }
         if !ok { fail(Native.lastError ?? "that file could not be written") }
@@ -475,14 +475,14 @@ final class Machine {
     func setPad(_ json: String) -> String {
         guard let h = handle else { return "" }
         return json.withCString {
-            Native.takingString(trs80_set_pad(UnsafeMutableRawPointer(h), $0))
+            Native.takingString(trs80_set_pad(h, $0))
         } ?? ""
     }
 
     /// How the pad is configured now.
     func padJSON() -> String {
         guard let h = handle else { return "{}" }
-        return Native.takingString(trs80_pad_json(UnsafeMutableRawPointer(h))) ?? "{}"
+        return Native.takingString(trs80_pad_json(h)) ?? "{}"
     }
 
     /// Where the thumb is on the stick, as a fraction of its radius. `dy` is negative up.
@@ -502,7 +502,7 @@ final class Machine {
     /// including the second key of a diagonal, which no gesture handler would know about.
     func padLit() -> UInt64 {
         guard let h = handle else { return 0 }
-        return trs80_pad_lit(UnsafeMutableRawPointer(h))
+        return trs80_pad_lit(h)
     }
 
     func key(_ code: Int32, down: Bool, source: KeySource = .keyboard) {
@@ -542,7 +542,7 @@ final class Machine {
     /// and outlives the handle.
     func audioPort() -> UnsafeMutableRawPointer? {
         guard let h = handle else { return nil }
-        return trs80_audio_port(UnsafeMutableRawPointer(h))
+        return trs80_audio_port(h)
     }
 
     // MARK: - Media
@@ -587,7 +587,7 @@ final class Machine {
         let json = name.withCString { cname in
             bytes.withUnsafeBytes { raw in
                 Native.takingString(trs80_add_to_library(
-                    UnsafeMutableRawPointer(h), cname,
+                    h, cname,
                     raw.bindMemory(to: UInt8.self).baseAddress, bytes.count
                 ))
             }
@@ -607,7 +607,7 @@ final class Machine {
     func loadProgram(_ name: String) -> Int? {
         guard let h = handle else { return nil }
         let json = name.withCString {
-            Native.takingString(trs80_load_program(UnsafeMutableRawPointer(h), $0))
+            Native.takingString(trs80_load_program(h, $0))
         }
         guard let json,
               let data = json.data(using: .utf8),
@@ -628,7 +628,7 @@ final class Machine {
         guard let h = handle else { return nil }
         let name = "shots/trs80-\(Int(Date().timeIntervalSince1970)).png"
         let path = name.withCString {
-            Native.takingString(trs80_screenshot(UnsafeMutableRawPointer(h), $0))
+            Native.takingString(trs80_screenshot(h, $0))
         }
         guard let path else {
             fail(Native.lastError ?? "the screenshot could not be written")
@@ -646,7 +646,7 @@ final class Machine {
     /// The next request the store wants made, or nil while there is none.
     func storeNext() -> StoreFetch? {
         guard let h = handle else { return nil }
-        return Native.takingString(trs80_store_next(UnsafeMutableRawPointer(h)))
+        return Native.takingString(trs80_store_next(h))
             .flatMap(StoreFetch.of)
     }
 
@@ -671,7 +671,7 @@ final class Machine {
     /// What the store's tab shows.
     func storeRows() -> StoreRows {
         guard let h = handle else { return StoreRows() }
-        return StoreRows.of(Native.takingString(trs80_store_rows(UnsafeMutableRawPointer(h))) ?? "{}")
+        return StoreRows.of(Native.takingString(trs80_store_rows(h)) ?? "{}")
     }
 
     /// A title's picture, as PNG bytes, once it has come. Asked for by size first, so the
@@ -679,12 +679,12 @@ final class Machine {
     func storePicture(_ id: String) -> Data? {
         guard let h = handle else { return nil }
         return id.withCString { name -> Data? in
-            let size = trs80_store_picture(UnsafeMutableRawPointer(h), name, nil, 0)
+            let size = trs80_store_picture(h, name, nil, 0)
             guard size > 0 else { return nil }
             var png = Data(count: size)
             let got = png.withUnsafeMutableBytes {
                 trs80_store_picture(
-                    UnsafeMutableRawPointer(h), name, $0.bindMemory(to: UInt8.self).baseAddress, size
+                    h, name, $0.bindMemory(to: UInt8.self).baseAddress, size
                 )
             }
             return got == size ? png : nil
@@ -736,7 +736,7 @@ final class Machine {
         guard let h = handle else { return false }
         let ok = provider.withCString { p in
             model.withCString { m in
-                address.withCString { a in trs80_chat_setup(UnsafeMutableRawPointer(h), p, m, a) }
+                address.withCString { a in trs80_chat_setup(h, p, m, a) }
             }
         }
         if !ok { fail(Native.lastError ?? "the chat could not begin") }
@@ -746,7 +746,7 @@ final class Machine {
     /// Moves on whenever anything the Chat tab shows changes.
     func chatVersion() -> UInt64 {
         guard let h = handle else { return 0 }
-        return trs80_chat_version(UnsafeMutableRawPointer(h))
+        return trs80_chat_version(h)
     }
 
     /// What the Chat tab and its settings show.
@@ -755,13 +755,13 @@ final class Machine {
     /// Ask the model. `false` while a question is being answered.
     func chatAsk(_ prompt: String) -> Bool {
         guard let h = handle else { return false }
-        return prompt.withCString { trs80_chat_ask(UnsafeMutableRawPointer(h), $0) }
+        return prompt.withCString { trs80_chat_ask(h, $0) }
     }
 
     /// The next thing the chat needs done, or nil while there is nothing.
     func chatNext() -> ChatJob? {
         guard let h = handle else { return nil }
-        return Native.takingString(trs80_chat_next(UnsafeMutableRawPointer(h))).flatMap(ChatJob.of)
+        return Native.takingString(trs80_chat_next(h)).flatMap(ChatJob.of)
     }
 
     /// Hand back what a request got: its status and its body whatever the status, or why
@@ -789,14 +789,14 @@ final class Machine {
     func chatEditor(_ ticket: UInt64, _ source: String) -> String? {
         guard let h = handle else { return nil }
         return source.withCString {
-            Native.takingString(trs80_chat_editor(UnsafeMutableRawPointer(h), ticket, $0))
+            Native.takingString(trs80_chat_editor(h, ticket, $0))
         }
     }
 
     /// The source as it was before the model's edits, or nil when there is none.
     func chatUndo() -> String? {
         guard let h = handle else { return nil }
-        return Native.takingString(trs80_chat_undo(UnsafeMutableRawPointer(h)))
+        return Native.takingString(trs80_chat_undo(h))
     }
 
     /// The person typed in the source, so the model's edits before it are theirs now.
@@ -828,7 +828,7 @@ final class Machine {
     private func askProvider(_ provider: String, _ address: String, list: Bool) {
         guard let h = handle else { return }
         let ok = provider.withCString { p in
-            address.withCString { a in trs80_chat_ask_provider(UnsafeMutableRawPointer(h), p, a, list) }
+            address.withCString { a in trs80_chat_ask_provider(h, p, a, list) }
         }
         if !ok { fail(Native.lastError ?? "that provider is not known") }
     }
@@ -846,7 +846,7 @@ final class Machine {
         guard let h = handle else { return "" }
         return Native.takingString(
             trs80_text(
-                UnsafeMutableRawPointer(h),
+                h,
                 Native.Text.disassembly.rawValue,
                 bridgeAddress(address),
                 Int32(clamping: lines)
@@ -858,7 +858,7 @@ final class Machine {
         guard let h = handle else { return [] }
         var out = [UInt8](repeating: 0, count: length)
         let got = out.withUnsafeMutableBufferPointer {
-            trs80_peek(UnsafeMutableRawPointer(h), bridgeAddress(address), $0.baseAddress, length)
+            trs80_peek(h, bridgeAddress(address), $0.baseAddress, length)
         }
         return Array(out.prefix(got))
     }
@@ -883,7 +883,7 @@ final class Machine {
     @discardableResult
     func toggleBreak(_ line: Int) -> Int {
         guard let h = handle else { return 0 }
-        return Int(trs80_toggle_break(UnsafeMutableRawPointer(h), Int32(line)))
+        return Int(trs80_toggle_break(h, Int32(line)))
     }
 
     /// Watch a range for writes or reads, or stop watching it.
@@ -898,7 +898,7 @@ final class Machine {
     /// the last build — or nil. Places are UTF-16 units both ways, as `NSString` counts them.
     func inspect(_ source: String, at: Int) -> Tip? {
         guard let h = handle else { return nil }
-        return Tip.of(Native.takingString(trs80_inspect(UnsafeMutableRawPointer(h), source, Int32(at))))
+        return Tip.of(Native.takingString(trs80_inspect(h, source, Int32(at))))
     }
 
     /// A page of memory, with what the bytes at `cursor` read as.
@@ -906,7 +906,7 @@ final class Machine {
         guard let h = handle else { return MemoryPage() }
         let json = Native.takingString(
             trs80_memory(
-                UnsafeMutableRawPointer(h), bridgeAddress(at), Int32(clamping: rows),
+                h, bridgeAddress(at), Int32(clamping: rows),
                 Int32(clamping: width), bridgeAddress(cursor)
             )
         )
@@ -923,7 +923,7 @@ final class Machine {
     /// box has to be able to tell them apart.
     func find(_ needle: String, from: Int) -> Result<Int?, Unreadable> {
         guard let h = handle else { return .success(nil) }
-        let at = needle.withCString { trs80_find(UnsafeMutableRawPointer(h), $0, bridgeAddress(from)) }
+        let at = needle.withCString { trs80_find(h, $0, bridgeAddress(from)) }
         if at == -2 {
             return .failure(Unreadable(why: Native.lastError ?? "that cannot be looked for"))
         }
@@ -938,7 +938,7 @@ final class Machine {
     @discardableResult
     func reconfigure(_ config: String) -> Bool {
         guard let h = handle else { return false }
-        let said = config.withCString { trs80_reconfigure(UnsafeMutableRawPointer(h), $0) }
+        let said = config.withCString { trs80_reconfigure(h, $0) }
         guard let text = Native.takingString(said) else {
             fail(Native.lastError ?? "that machine could not be built")
             return false
@@ -960,7 +960,7 @@ final class Machine {
 
     private func call(_ body: (UnsafeMutableRawPointer) -> Void) {
         guard let h = handle else { return }
-        body(UnsafeMutableRawPointer(h))
+        body(h)
     }
 
     /// Run a call that names a title and answers with what to tell the person, and tell them.
@@ -969,7 +969,7 @@ final class Machine {
         _ body: (UnsafeMutableRawPointer, UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
     ) -> Bool {
         guard let h = handle else { return false }
-        let said = id.withCString { Native.takingString(body(UnsafeMutableRawPointer(h), $0)) }
+        let said = id.withCString { Native.takingString(body(h, $0)) }
         guard let said else {
             fail(Native.lastError ?? "that did not work")
             return false
@@ -981,7 +981,7 @@ final class Machine {
     private func text(_ what: Native.Text, _ arg: Int = 0) -> String? {
         guard let h = handle else { return nil }
         return Native.takingString(
-            trs80_text(UnsafeMutableRawPointer(h), what.rawValue, Int32(arg), 0)
+            trs80_text(h, what.rawValue, Int32(arg), 0)
         )
     }
 
@@ -993,7 +993,7 @@ final class Machine {
     ) -> Bool {
         guard let h = handle else { return false }
         let ok = name.withCString {
-            trs80_file(UnsafeMutableRawPointer(h), op.rawValue, Int32(index), $0)
+            trs80_file(h, op.rawValue, Int32(index), $0)
         }
         if ok {
             say(said())

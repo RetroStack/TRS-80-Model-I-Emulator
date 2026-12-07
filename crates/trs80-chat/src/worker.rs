@@ -8,7 +8,8 @@
 
 use crate::history::{Call, Outcome};
 use crate::tools::{self, failed};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use trs80_agent::Agent;
 
 /// Makes the agent the calls are made with, for the machine as it is now. Called on the worker's
@@ -37,6 +38,16 @@ enum Order {
 pub struct Worker {
     orders: mpsc::Sender<Order>,
     answered: mpsc::Receiver<Answered>,
+    /// What the worker is told not to bother with. See [`Worker::void`].
+    stop: Arc<Stopping>,
+}
+
+/// Shared with the worker's thread: the oldest generation still worth a call, and how to cut
+/// short the call under way, if one is.
+#[derive(Default)]
+struct Stopping {
+    from: AtomicU64,
+    under_way: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
 impl Worker {
@@ -44,11 +55,35 @@ impl Worker {
     pub fn spawn(factory: Factory) -> Worker {
         let (orders, inbox) = mpsc::channel::<Order>();
         let (outbox, answered) = mpsc::channel::<Answered>();
+        let stop = Arc::new(Stopping::default());
+        let theirs = Arc::clone(&stop);
         std::thread::Builder::new()
             .name("trs80-chat".into())
-            .spawn(move || work(factory, inbox, outbox))
+            .spawn(move || work(factory, inbox, outbox, theirs))
             .expect("spawn the chat's worker");
-        Worker { orders, answered }
+        Worker {
+            orders,
+            answered,
+            stop,
+        }
+    }
+
+    /// Drop every call made under a generation before `generation`: those still queued are not
+    /// made, and the one under way, if it is one of them, is cut short on its machine.
+    ///
+    /// A front end's Stop or Clear only moved its own generation, so the worker went on making
+    /// every call of the round, each driving the machine after the person had asked it to
+    /// stop, and a call such as a paced hour-long run could not be ended at all.
+    pub fn void(&self, generation: u64) {
+        self.stop.from.fetch_max(generation, Ordering::SeqCst);
+        let under_way = self
+            .stop
+            .under_way
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(cancel) = under_way.as_ref() {
+            cancel();
+        }
     }
 
     /// Make `call`, after those already asked for. Its outcome comes back from
@@ -93,7 +128,12 @@ impl Worker {
     }
 }
 
-fn work(mut factory: Factory, inbox: mpsc::Receiver<Order>, outbox: mpsc::Sender<Answered>) {
+fn work(
+    mut factory: Factory,
+    inbox: mpsc::Receiver<Order>,
+    outbox: mpsc::Sender<Answered>,
+    stop: Arc<Stopping>,
+) {
     let mut agent: Option<Agent> = None;
     // Whether anyone still takes the outcomes. Once nobody does, the calls left are not made, but
     // a machine handed over to be retired is still shut down: the conversation going away, as when
@@ -102,6 +142,8 @@ fn work(mut factory: Factory, inbox: mpsc::Receiver<Order>, outbox: mpsc::Sender
     for order in inbox {
         match order {
             Order::Call { .. } if !heard => {}
+            // Voided while it waited: not made, and not answered, since nobody waits for it.
+            Order::Call { generation, .. } if generation < stop.from.load(Ordering::SeqCst) => {}
             Order::Call {
                 generation,
                 ticket,
@@ -119,11 +161,16 @@ fn work(mut factory: Factory, inbox: mpsc::Receiver<Order>, outbox: mpsc::Sender
                     }
                 }
                 let Some(a) = agent.as_mut() else { continue };
+                // Held while the call runs, so a `void` can cut it short on its machine.
+                let session = a.session.clone();
+                *stop.under_way.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some(Box::new(move || session.cancel_run()));
                 // A machine that dies under a call takes the agent with it; the next call makes
                 // a new one, rather than the conversation losing its worker.
                 let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     tools::machine(a, &call)
                 }));
+                *stop.under_way.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 let outcome = run.unwrap_or_else(|_| {
                     agent = None;
                     failed(&call, "the machine stopped during that call")

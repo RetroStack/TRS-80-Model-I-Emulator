@@ -586,6 +586,21 @@ impl Session {
         )
     }
 
+    /// End the run under way, if there is one, without waiting for anything.
+    ///
+    /// A run supersedes the one before it, so this posts an empty one: whoever was waiting on
+    /// the cut-short run gets its outcome back as though its deadline had come, after its
+    /// teardown has run. For a conversation the person stopped, whose call on the machine
+    /// could otherwise run on for as long as it had asked.
+    pub fn cancel_run(&self) {
+        let (tx, _unheard) = bounded(1);
+        let _ = self.tx.send(Envelope::Run(
+            Around::default(),
+            RunRequest::for_cycles(0),
+            tx,
+        ));
+    }
+
     fn run_with_inner(&self, jobs: Around, req: RunRequest) -> Result<RunOutcome, HostError> {
         let (tx, rx) = bounded(1);
         self.tx

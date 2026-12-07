@@ -345,6 +345,60 @@ fn stop_during_a_machine_call_ends_the_turn_and_drops_the_late_result() {
     session.shutdown();
 }
 
+/// Stop ends the machine call under way and skips the ones queued behind it.
+///
+/// Stop only moved the front end's generation: the worker went on making every call of the
+/// round, one after another, each driving the machine after the person had asked it to stop,
+/// and the next question's calls waited behind them all.
+#[test]
+fn stop_cancels_the_call_under_way_and_skips_the_queued_ones() {
+    let session = machine(Speed::AUTHENTIC);
+    let mut chat = Chat::new(setup(Provider::Anthropic), factory(&session));
+    let (ticket, _, _) = ask_offline(&mut chat, "Run it, ten times.");
+    let slow: Vec<_> = (0..10)
+        .map(|_| ("trs80_run", json!({"ms": 1000, "watch": true})))
+        .collect();
+    chat.done(ticket, Ok((200, calling(Provider::Anthropic, &slow))));
+    std::thread::sleep(Duration::from_millis(200));
+    chat.stop();
+
+    let started = Instant::now();
+    let (ticket, _, _) = ask_offline(&mut chat, "Where is it now?");
+    let look = [("trs80_state", json!({"what": ["cpu"]}))];
+    chat.done(ticket, Ok((200, calling(Provider::Anthropic, &look))));
+    let (_, request, _) = reply_job(&mut chat);
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "the next call waited {:?} behind the stopped ones",
+        started.elapsed()
+    );
+    // The history carries the stopped round's ten answers, then this call's.
+    let seen = results(Provider::Anthropic, &request);
+    assert!(seen.last().unwrap().contains("PC="), "{seen:?}");
+    session.shutdown();
+}
+
+/// One reply's calls are capped; the rest are answered as not run.
+///
+/// Every call of a round was handed to the worker at once with no limit, so one reply could
+/// queue hundreds of calls on the machine.
+#[test]
+fn a_round_runs_at_most_the_cap_of_calls() {
+    let session = machine(Speed::Unthrottled);
+    let mut chat = Chat::new(setup(Provider::Anthropic), factory(&session));
+    let (ticket, _, _) = ask_offline(&mut chat, "Read the guide, a lot.");
+    let many: Vec<_> = (0..MAX_CALLS + 8)
+        .map(|_| ("trs80_guide", json!({})))
+        .collect();
+    chat.done(ticket, Ok((200, calling(Provider::Anthropic, &many))));
+    let (_, request, _) = reply_job(&mut chat);
+    let seen = results(Provider::Anthropic, &request);
+    assert_eq!(seen.len(), MAX_CALLS + 8, "every call is answered");
+    let refused = seen.iter().filter(|r| r.contains("not run")).count();
+    assert_eq!(refused, 8, "{seen:?}");
+    session.shutdown();
+}
+
 /// A failure ends the turn with the provider's own words, and the next question can go.
 #[test]
 fn a_refused_key_or_no_answer_is_said_and_ends_the_turn() {

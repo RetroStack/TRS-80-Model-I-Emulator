@@ -22,6 +22,10 @@ use std::collections::{HashMap, VecDeque};
 /// How many rounds of calls one question may take before the chat stops and says so.
 pub const ROUNDS: u32 = 24;
 
+/// The most calls one reply may have made; the rest are answered as not run. Every call of a
+/// round went to the worker at once, so one reply could queue hundreds on the machine.
+pub const MAX_CALLS: usize = 32;
+
 /// Which provider, which model, and where Ollama is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Setup {
@@ -404,6 +408,12 @@ impl Chat {
                 self.answer(index, failed(call, CUT_OFF));
                 continue;
             }
+            // Answered, so the history stays one every provider accepts.
+            if index >= MAX_CALLS {
+                let why = format!("not run: one reply may make at most {MAX_CALLS} calls");
+                self.answer(index, failed(call, &why));
+                continue;
+            }
             self.dispatch(index, call);
         }
         self.touch();
@@ -482,6 +492,7 @@ impl Chat {
     /// out is void, and the machine's calls are made with a fresh agent. The skills stay.
     pub fn clear(&mut self) {
         self.generation += 1;
+        self.worker.void(self.generation);
         self.drop_jobs();
         self.turns.clear();
         self.rows.clear();
@@ -534,6 +545,7 @@ impl Chat {
             return;
         }
         self.generation += 1;
+        self.worker.void(self.generation);
         if let Some(round) = self.round.take() {
             let outcomes = round
                 .calls

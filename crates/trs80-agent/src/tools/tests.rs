@@ -579,3 +579,17 @@ fn a_bad_request_is_an_error_not_a_panic() {
     assert!(a.dispatch_json(r#"{"tool":"trs80_key"}"#).is_err());
     a.session.shutdown();
 }
+
+/// A saved listing labels a branch target with its symbol only when the assembler can read
+/// that symbol back as a name.
+///
+/// `SET/RESET/POINT` (0150h) has no space in it, so it passed the old filter and would
+/// have been written out as a label that does not assemble.
+#[test]
+fn a_saved_label_is_a_name_the_assembler_reads() {
+    use super::file::label_for;
+    assert_eq!(label_for(Some("SET/RESET/POINT"), 0x0150), "L0150");
+    assert_eq!(label_for(Some("RST08 → RAM relay 4000h"), 0x0008), "L0008");
+    assert_eq!(label_for(Some("KBSCAN"), 0x002B), "KBSCAN");
+    assert_eq!(label_for(None, 0xC005), "LC005");
+}

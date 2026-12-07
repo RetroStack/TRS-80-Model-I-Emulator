@@ -901,7 +901,12 @@ impl Agent {
                 })
                 .collect(),
             "disasm" | "dis" => {
-                let d = data.clone();
+                // Three bytes past the range as well: an instruction that starts inside
+                // it can run to four bytes, and decoding its last operands from zeros
+                // turned `JP 0674h` into a plausible, wrong `JP 0074h`.
+                let d = self
+                    .session
+                    .with(move |ctx| ctx.machine.read_bytes(addr, len as usize + 3));
                 encode::disassemble(
                     addr,
                     len,

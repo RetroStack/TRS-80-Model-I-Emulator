@@ -1726,3 +1726,85 @@ fn a_key_wait_that_never_matches_says_timeout() {
         assert!(!ready.timed_out(), "{settle}: {}", ready.to_text());
     }
 }
+
+/// A disassembly decodes its last instruction from the bytes really there.
+///
+/// `trs80_mem` read exactly `len` bytes and fed zeros past them, so an instruction that
+/// started inside the range and ended after it was decoded with made-up operands:
+/// `addr 0 len 4` showed `JP 0074h` where the ROM holds `JP 0674h`. Plausible, and wrong.
+#[test]
+fn a_disassembly_reads_its_last_instruction_whole() {
+    let mut a = booted();
+    let dis = call(
+        &mut a,
+        Request::Trs80Mem(trs80_agent::MemReq {
+            addr: "0".into(),
+            len: Some(4),
+            format: Some("disasm".into()),
+            ..Default::default()
+        }),
+    );
+    // The header names the routine and its jump, so look at the instruction's own line.
+    let jump = dis
+        .lines()
+        .find(|l| l.starts_with("0002"))
+        .unwrap_or_else(|| panic!("no line at 0002: {dis}"));
+    assert!(jump.contains("JP") && jump.contains("0674h"), "{dis}");
+    a.session.shutdown();
+}
+
+/// `save asm` writes source that assembles back to the same bytes, wherever it came from.
+///
+/// It wrote `ORG C000h`, which the assembler reads as a name, not a number, and used ROM
+/// symbol names such as `SET/RESET/POINT` as labels, which are not names at all.
+#[test]
+fn saved_assembly_reassembles_above_9fff_and_across_rom_symbols() {
+    let s = Session::spawn(
+        MachineConfig::preset("ei-48k").unwrap(),
+        Roms::embedded(),
+        Speed::Unthrottled,
+    )
+    .unwrap();
+    let mut a = rooted(s);
+    let save = |a: &mut Agent, at: &str, len: u16| -> String {
+        let text = call(
+            a,
+            Request::Trs80File(FileReq {
+                op: "save".into(),
+                kind: Some("asm".into()),
+                name: Some(at.into()),
+                len: Some(len),
+                ..Default::default()
+            }),
+        );
+        text.split_once('\n')
+            .map(|(_, b)| b.to_string())
+            .unwrap_or(text)
+    };
+    let bytes_at = |a: &mut Agent, at: u16, n: usize| -> Vec<u8> {
+        a.session.with(move |ctx| ctx.machine.read_bytes(at, n))
+    };
+    let reassembled = |body: &str| -> Vec<u8> {
+        trs80_asm::assemble(body, trs80_asm::Options::default())
+            .unwrap_or_else(|e| panic!("the saved source did not assemble: {e:?}\n{body}"))
+            .image
+            .segments
+            .iter()
+            .flat_map(|s| s.bytes.clone())
+            .collect()
+    };
+
+    // LD HL,3C00h / LD B,40h / here: LD (HL),A / INC HL / DJNZ here / RET, at C000h.
+    let code = [0x21, 0x00, 0x3C, 0x06, 0x40, 0x77, 0x23, 0x10, 0xFC, 0xC9];
+    a.session
+        .with(move |ctx| ctx.machine.write_bytes(0xC000, &code));
+    let body = save(&mut a, "0xC000", code.len() as u16);
+    assert!(body.contains("ORG 0C000h"), "{body}");
+    assert_eq!(reassembled(&body), code, "{body}");
+
+    // The ROM around SET/RESET/POINT, which branches into it.
+    let body = save(&mut a, "0x0100", 0x80);
+    let rom = bytes_at(&mut a, 0x0100, reassembled(&body).len());
+    assert_eq!(reassembled(&body), rom, "{body}");
+    a.session.shutdown();
+}

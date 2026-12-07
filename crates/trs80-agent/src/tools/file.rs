@@ -505,18 +505,16 @@ impl Agent {
                     .iter()
                     .filter_map(|(_, _, t)| *t)
                     .filter(|t| starts.contains(t))
-                    .map(|t| {
-                        let name = self
-                            .symbols
-                            .lookup(t)
-                            .filter(|n| !n.contains(' '))
-                            .map(|n| n.to_string())
-                            .unwrap_or_else(|| format!("L{t:04X}"));
-                        (t, name)
-                    })
+                    .map(|t| (t, label_for(self.symbols.lookup(t), t)))
                     .collect();
 
-                let mut text = format!("        ORG {addr:04X}h\n");
+                // With the leading zero an assembler needs when the first digit is a
+                // letter: `ORG C000h` reads as a name.
+                let mut text = if addr >= 0xA000 {
+                    format!("        ORG 0{addr:04X}h\n")
+                } else {
+                    format!("        ORG {addr:04X}h\n")
+                };
                 for (pc, insn, target) in &insns {
                     if let Some(name) = labels.get(pc) {
                         text.push_str(&format!("{name}:\n"));
@@ -710,6 +708,17 @@ impl Agent {
 /// bounded for the reason the assembler bounds it: assembling a file that is not assembly
 /// would otherwise quote its contents back, which turns this tool into a way of reading a
 /// file it was never asked to read.
+/// The label a saved listing puts on a branch target: its symbol when the assembler reads
+/// that as a name, or `L` and the address. A ROM symbol is often a description
+/// (`RST08 → RAM relay 4000h`) or not a name at all (`SET/RESET/POINT`), and either written
+/// out as a label makes the listing fail to assemble.
+pub(super) fn label_for(symbol: Option<&str>, at: u16) -> String {
+    symbol
+        .filter(|n| trs80_asm::lex::is_identifier(n))
+        .map(|n| n.to_string())
+        .unwrap_or_else(|| format!("L{at:04X}"))
+}
+
 fn problem_line(p: &crate::asm::Problem) -> String {
     let what = match p.severity {
         crate::asm::Severity::Error => "error",

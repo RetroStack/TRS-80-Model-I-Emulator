@@ -69,6 +69,12 @@ fn err(col: usize, message: &str) -> LexError {
     }
 }
 
+/// Whether `s` is a name this assembler reads as one: a label, an `EQU` or a symbol.
+pub fn is_identifier(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.first().is_some_and(|&c| is_ident_start(c)) && b[1..].iter().all(|&c| is_ident_body(c))
+}
+
 fn is_ident_start(c: u8) -> bool {
     c.is_ascii_alphabetic() || matches!(c, b'_' | b'.' | b'@' | b'?')
 }

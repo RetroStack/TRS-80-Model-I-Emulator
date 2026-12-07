@@ -194,9 +194,13 @@ pub(crate) struct App {
     /// Draw the raster at a whole number of host pixels per dot.
     pub(crate) integer_scale: bool,
     pub(crate) chargen: CharGen,
-    /// The images this window was started with, so "restart machine" rebuilds the
-    /// machine it was actually asked for rather than the built-in set.
+    /// The images the machine is running now, which a restart with other character
+    /// generators replaces.
     pub(crate) roms: Roms,
+    /// The images this window was started with, never replaced: what "as started" means, and
+    /// the system ROM every restart uses, so "restart machine" rebuilds the machine it was
+    /// actually asked for rather than the built-in set.
+    started_roms: Roms,
     texture: Option<TextureHandle>,
     /// Screen version and generator the texture was built from, so it is only rebuilt
     /// on a change. The generator has to be part of it: switching fonts repaints every
@@ -215,6 +219,12 @@ pub(crate) struct App {
     /// Where a recording is written, edited in the cassette panel. The window has no
     /// file dialog, so it takes a path the way the debugger takes an address.
     record_to: String,
+    /// What the command line asked to keep when the session ends, which the window writes
+    /// itself on the way out. See [`Keep`].
+    keep: Keep,
+    /// Where the window says what it kept on the way out, for [`run`]'s caller, so that its
+    /// own teardown does not write the same files again.
+    exit_kept: std::rc::Rc<std::cell::Cell<Kept>>,
     /// The Printer group's copy of the printout; see [`printout::Printout`].
     printout: printout::Printout,
     /// The path each drive's Insert button reads, and the New button writes. Per drive,
@@ -489,6 +499,7 @@ impl App {
         let mut app = App {
             chargen: CharGen::new(roms).expect("character ROM is 1024 bytes"),
             roms: roms.clone(),
+            started_roms: roms.clone(),
             session,
             texture: None,
             drawn: None,
@@ -512,6 +523,8 @@ impl App {
             green,
             status: None,
             record_to: "recording.cas".into(),
+            keep: Keep::default(),
+            exit_kept: Default::default(),
             printout: printout::Printout::default(),
             disk_path: Default::default(),
             pending_dos: Dos::default(),
@@ -925,10 +938,10 @@ impl App {
         let charset = match &self.model.pending().charset {
             CharSource::Builtin(c) => c.bytes().to_vec(),
             CharSource::File(p) => read_chargen(p)?,
-            CharSource::AsStarted | CharSource::Empty => self.roms.charset.clone(),
+            CharSource::AsStarted | CharSource::Empty => self.started_roms.charset.clone(),
         };
         let mut roms = Roms {
-            system: self.roms.system.clone(),
+            system: self.started_roms.system.clone(),
             charset,
             charset_alt: None,
         };
@@ -937,7 +950,7 @@ impl App {
             CharSource::Builtin(c) => Some(c.bytes().to_vec()),
             CharSource::File(p) => Some(read_chargen(p)?),
             CharSource::Empty => None,
-            CharSource::AsStarted => self.roms.charset_alt.clone(),
+            CharSource::AsStarted => self.started_roms.charset_alt.clone(),
         };
         if let Some(bytes) = alt {
             roms = roms.with_alt_charset(&bytes);
@@ -1504,8 +1517,9 @@ impl App {
         let tapes: Vec<(usize, PathBuf)> = plan.remount_tapes.clone();
 
         let cfg = self.model.config().clone();
-        self.roms = roms.clone();
-        self.chargen = CharGen::new(&roms).expect("character ROM is 1024 bytes");
+        // Taken up as the running set only once the machine is built from them: a restart
+        // that fails leaves the old machine, and with it the old images, running.
+        let running = roms.clone();
 
         // One closure, because the ROM probes the controller for a boot sector about
         // 151,000 T-states in and an unthrottled machine is past that in well under a
@@ -1538,6 +1552,8 @@ impl App {
 
         match outcome {
             Ok((back, lost)) => {
+                self.chargen = CharGen::new(&running).expect("character ROM is 1024 bytes");
+                self.roms = running;
                 // What was pending is what is running now, so Setup has nothing left to list
                 // as a change. Without this, every restart left its edits on show, and
                 // pressing Apply again restarted the machine a second time for nothing.
@@ -1615,6 +1631,52 @@ impl App {
     ///
     /// Quitting is the wrong moment to raise anything, and a settings file that could not
     /// be saved has cost the user nothing they had before.
+    /// Take what the command line asked to keep when the session ends. Save starts from the
+    /// `--record` path, so the cassette panel's field names the file the take will go to.
+    pub(crate) fn keep(&mut self, keep: Keep) {
+        if let Some(path) = &keep.record {
+            self.record_to = path.display().to_string();
+        }
+        self.keep = keep;
+    }
+
+    /// Write what `--record` and `--serial-log` asked for, as the command line's teardown
+    /// does, and say so on stderr in its words: the window is going, so there is nowhere else
+    /// to say it. Answers which were dealt with, written or tried and said why not, so the
+    /// teardown does not do them twice. `try_with`, as on the rest of the way out.
+    fn keep_on_exit(&mut self) -> Kept {
+        let mut kept = Kept::default();
+        if let Some(path) = self.keep.record.clone() {
+            let shown = path.display().to_string();
+            if let Ok(saved) = self
+                .session
+                .try_with(move |ctx| ctx.tape.save(&path).map_err(|e| e.to_string()))
+            {
+                match saved {
+                    Ok(n) => eprintln!("trs80: wrote {n} bytes to {shown}"),
+                    Err(e) => eprintln!("trs80: nothing recorded: {e}"),
+                }
+                kept.recording = true;
+            }
+        }
+        if let Some(path) = self.keep.serial_log.clone() {
+            if let Ok((saved, dropped)) = self.session.try_with(move |ctx| {
+                let saved = ctx.serial.save(&path).map_err(|e| e.to_string());
+                (saved, ctx.serial.dropped())
+            }) {
+                match saved {
+                    Ok(n) if dropped > 0 => eprintln!(
+                        "wrote {n} bytes of transcript; {dropped} earlier bytes had rolled off"
+                    ),
+                    Ok(n) => eprintln!("wrote {n} bytes of transcript"),
+                    Err(e) => eprintln!("trs80: {e}"),
+                }
+                kept.serial_log = true;
+            }
+        }
+        kept
+    }
+
     /// Write the settings file, or say why not. The error names the file.
     pub(crate) fn save_settings(&mut self) -> Result<(), String> {
         let Some(path) = self.save_to.clone() else {
@@ -2351,6 +2413,8 @@ impl eframe::App for App {
         // First, so the caller hears the answer even if something below goes wrong.
         self.exit_write_back.set(self.write_back_on_exit);
         self.keep_unsaved_source();
+        let kept = self.keep_on_exit();
+        self.exit_kept.set(kept);
         // Before the disk write-back, because that clears the drives' dirty marks and
         // this wants to record what was mounted while the machine still says so.
         // On stderr: the window is going, so there is nowhere else left to say it.
@@ -2403,7 +2467,7 @@ impl eframe::App for App {
         // An armed recording is the same loss in another container: the capture buffer
         // is memory, and the Save button beside the arm is the only thing that empties
         // it into a file.
-        if view.cassette.recording.is_some() {
+        if view.cassette.recording.is_some() && !kept.recording {
             eprintln!(
                 "trs80: a recording is still armed and has not been saved; \
                  Save writes the capture to {}",
@@ -2600,9 +2664,12 @@ pub fn run(
     media: trs80_host::MediaLibrary,
     started: trs80_host::Settings,
     save_to: Option<std::path::PathBuf>,
+    keep: Keep,
 ) -> eframe::Result<Closed> {
     let save_disks = std::rc::Rc::new(std::cell::Cell::new(started.save_disks_on_exit));
     let report = std::rc::Rc::clone(&save_disks);
+    let kept = std::rc::Rc::new(std::cell::Cell::new(Kept::default()));
+    let kept_report = std::rc::Rc::clone(&kept);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             // The `+ 280` was the side panel's allowance, and there is no side panel
@@ -2629,13 +2696,18 @@ pub fn run(
         Box::new(move |_cc| {
             let mut app = App::new(session, &roms, media, started, save_to);
             app.exit_write_back = report;
+            app.exit_kept = kept_report;
+            app.keep(keep);
             app.recovery = trs80_host::files::user_dir().map(|d| d.join("unsaved.asm"));
             app.recover_editor();
             Ok(Box::new(app))
         }),
     )?;
+    let kept = kept.get();
     Ok(Closed {
         save_disks: save_disks.get(),
+        recording_kept: kept.recording,
+        serial_log_kept: kept.serial_log,
     })
 }
 
@@ -2776,6 +2848,32 @@ pub struct Closed {
     /// from `started.save_disks_on_exit`, and a caller that writes disks back after the
     /// window must go by this rather than by its own flag, or unticking it does nothing.
     pub save_disks: bool,
+    /// Whether the window has already dealt with [`Keep::record`] on its way out, so the
+    /// caller's teardown should not write it again.
+    pub recording_kept: bool,
+    /// The same for [`Keep::serial_log`].
+    pub serial_log_kept: bool,
+}
+
+/// What the command line asked to keep when the session ends, handed to [`run`]. Never saved
+/// to the settings file.
+///
+/// The window writes these itself on its way out, because on macOS Cmd-Q ends the process
+/// from inside the window and the command line's own teardown never runs. Only these two:
+/// the disks have the window's own "Write modified disks back" tick.
+#[derive(Clone, Debug, Default)]
+pub struct Keep {
+    /// `--record`: where the cassette capture goes.
+    pub record: Option<std::path::PathBuf>,
+    /// `--serial-log`: where the serial transcript goes.
+    pub serial_log: Option<std::path::PathBuf>,
+}
+
+/// Which of [`Keep`] the window dealt with on its way out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Kept {
+    recording: bool,
+    serial_log: bool,
 }
 
 /// The icon the window, the Dock and the taskbar show: the machine on a desk, from
@@ -3092,6 +3190,80 @@ mod tests {
             .set(Edit::CharSet(CharSource::File(dir.0.join("missing.bin"))));
         let err = app.rebuild_roms().expect_err("no file at all");
         assert!(err.contains("missing.bin"), "names the file: {err}");
+    }
+
+    /// "As started" is the character set the window started with, however many restarts
+    /// there have been since.
+    ///
+    /// The window's record of its starting images was overwritten by every restart, so after
+    /// one into CG0, choosing "as started" kept CG0, while the settings file wrote the original.
+    #[test]
+    fn as_started_is_the_set_the_window_started_with() {
+        use settings::model::{CharSource, Edit};
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Unthrottled);
+        let embedded = Roms::embedded().charset;
+        app.model
+            .set(Edit::CharSet(CharSource::Builtin(trs80_core::CharSet::Cg0)));
+        app.apply_pending(false);
+        assert_eq!(app.roms.charset, trs80_core::CharSet::Cg0.bytes());
+
+        app.model.set(Edit::CharSet(CharSource::AsStarted));
+        app.apply_pending(false);
+        assert_eq!(app.roms.charset, embedded);
+        app.session.shutdown();
+    }
+
+    /// What `--record` and `--serial-log` asked for is written by the window on its way out.
+    ///
+    /// On macOS, Cmd-Q ends the process from inside the window, so the command line's own
+    /// teardown never runs, and the window knew neither path: both were lost.
+    #[test]
+    fn the_window_keeps_the_recording_and_the_serial_log_on_the_way_out() {
+        let dir = Scratch::new("exit-keep");
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        let (tape, log) = (dir.0.join("take.cas"), dir.0.join("serial.txt"));
+        app.keep(Keep {
+            record: Some(tape.clone()),
+            serial_log: Some(log.clone()),
+        });
+        assert_eq!(
+            app.record_to,
+            tape.display().to_string(),
+            "Save starts there too"
+        );
+        let events = cassette_levels(&[0x00, 0x00, 0xA5, 0x55, 0x00]);
+        app.session.with(move |ctx| {
+            ctx.tape.arm(0, 0);
+            ctx.tape.feed(&events, 0);
+        });
+
+        let kept = app.keep_on_exit();
+        assert!(kept.recording && kept.serial_log, "{kept:?}");
+        trs80_host::TapeHost::read(&tape).expect("the recording reads back as a tape");
+        assert!(log.exists(), "and the transcript is there");
+        app.session.shutdown();
+    }
+
+    /// The cassette port's levels around each pulse of `bytes` at 500 baud, as the machine
+    /// writes them.
+    fn cassette_levels(bytes: &[u8]) -> Vec<trs80_core::CasEvent> {
+        use trs80_core::CasEvent;
+        let g = trs80_tape::Geometry::BAUD_500;
+        let pulses = trs80_tape::pulse::encode_bytes(bytes, &g, 10_000);
+        let mut out = Vec::new();
+        for &t in &pulses.instants {
+            let half = g.pulse_width / 2;
+            out.push(CasEvent::Level {
+                cycle: t - half,
+                level: 1,
+            });
+            out.push(CasEvent::Level { cycle: t, level: 2 });
+            out.push(CasEvent::Level {
+                cycle: t + half,
+                level: 0,
+            });
+        }
+        out
     }
 
     /// Quitting while paused saves the speed chosen, not "pause".

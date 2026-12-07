@@ -56,6 +56,7 @@ audio = ["dep:trs80-audio"]
 # test needs two real images to swap between.
 [dev-dependencies]
 trs80-disk = { workspace = true }
+trs80-tape = { workspace = true }
 # Renders the setup window's tabs in a test and reports what each one holds. Without its
 # `wgpu` feature it needs no GPU — it reads the accessibility tree instead of comparing
 # pictures, which is what lets the tab test run on a headless runner.

@@ -1662,14 +1662,15 @@ fn gui(args: GuiArgs) -> Result<()> {
     let media = args.machine.media_library();
     let started = args.machine.effective_settings();
     let save_to = args.machine.settings_path.clone();
-    let out = trs80_gui::run(session, roms, media, started, save_to).map_err(|e| {
-        // Without a display — over SSH, or in a container built with the feature on —
-        // eframe's error is a toolkit string that says nothing about what to do next.
-        anyhow::anyhow!(
-            "{e}\ncould not open a window. Without a display, use `trs80 mcp` for an \
+    let out =
+        trs80_gui::run(session, roms, media, started, save_to, kept(&args.machine)).map_err(|e| {
+            // Without a display — over SSH, or in a container built with the feature on —
+            // eframe's error is a toolkit string that says nothing about what to do next.
+            anyhow::anyhow!(
+                "{e}\ncould not open a window. Without a display, use `trs80 mcp` for an \
              agent, `trs80 serve` for a browser view, or `trs80 run` for one-shot output"
-        )
-    });
+            )
+        });
     end_session(&as_closed(&args.machine, &out), &keep);
     out.map(|_| ())
 }
@@ -1679,13 +1680,32 @@ fn gui(args: GuiArgs) -> Result<()> {
 /// `--save-disks` is only where the window's "Write modified disks back" tick starts.
 /// Teardown went by the flag as typed, so unticking it in the window and closing still
 /// wrote every modified disk back.
+///
+/// What the window already kept on its way out, the recording and the serial log, is not
+/// written a second time.
 #[cfg(feature = "gui")]
 fn as_closed(m: &MachineArgs, closed: &Result<trs80_gui::Closed>) -> MachineArgs {
     let mut m = m.clone();
     if let Ok(closed) = closed {
         m.save_disks = Some(closed.save_disks);
+        if closed.recording_kept {
+            m.record = None;
+        }
+        if closed.serial_log_kept {
+            m.serial_log = None;
+        }
     }
     m
+}
+
+/// What the window is to keep on its way out: on macOS, Cmd-Q ends the process from inside
+/// it, and the teardown after [`trs80_gui::run`] never runs.
+#[cfg(feature = "gui")]
+fn kept(m: &MachineArgs) -> trs80_gui::Keep {
+    trs80_gui::Keep {
+        record: m.record.clone(),
+        serial_log: m.serial_log.clone(),
+    }
 }
 
 #[cfg(not(feature = "gui"))]
@@ -1733,7 +1753,7 @@ fn mcp(args: McpArgs) -> Result<()> {
             // The window takes the session, so keep a handle for ending it: without
             // one, `--record` and `--serial-log` were lost when the window closed.
             let keep = session.clone();
-            let out = trs80_gui::run(session, roms, media, started, None)
+            let out = trs80_gui::run(session, roms, media, started, None, kept(&args.machine))
                 .map_err(|e| anyhow::anyhow!("{e}"));
             end_session(&as_closed(&args.machine, &out), &keep);
             return out.map(|_| ());
@@ -2469,12 +2489,31 @@ mod tests {
             save_disks: Some(true),
             ..Default::default()
         };
-        let unticked = Ok(trs80_gui::Closed { save_disks: false });
+        let unticked = Ok(trs80_gui::Closed {
+            save_disks: false,
+            recording_kept: false,
+            serial_log_kept: false,
+        });
         assert!(!as_closed(&typed, &unticked).saves_disks());
 
         // A window that never opened changed nothing, so the flag stands.
         let failed: Result<trs80_gui::Closed> = Err(anyhow::anyhow!("no display"));
         assert!(as_closed(&typed, &failed).saves_disks());
+
+        // What the window kept on its way out is not written a second time.
+        let both = MachineArgs {
+            record: Some("take.cas".into()),
+            serial_log: Some("serial.txt".into()),
+            ..Default::default()
+        };
+        let recorded = Ok(trs80_gui::Closed {
+            save_disks: false,
+            recording_kept: true,
+            serial_log_kept: false,
+        });
+        let after = as_closed(&both, &recorded);
+        assert_eq!(after.record, None);
+        assert_eq!(after.serial_log, Some("serial.txt".into()));
     }
 
     /// The saved speed, audio and write-back are defaults, not overrides.

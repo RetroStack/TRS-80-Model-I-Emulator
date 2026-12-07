@@ -134,8 +134,8 @@ data class ChatState(
 
     /**
      * Where a key check or a list of models has got, for [provider]: `idle`, `checking` or
-     * `listing`, `passed` or `listed`, or `failed` with [why]. A list has its [models], and the
-     * [best] of them to start with.
+     * `listing`, `passed` or `listed`, or `failed` with [why]. A list has its [models], the
+     * [best] of them to start with, and in [why] the reason it is short when it is.
      */
     @Immutable
     data class Progress(

@@ -6,6 +6,7 @@ use super::{Chat, Job, Key, Waiting};
 use crate::ollama;
 use crate::providers::{Model, Provider};
 use crate::wire::{Failure, Request};
+use std::collections::VecDeque;
 
 /// Where checking a key has got.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,13 +29,24 @@ pub enum Listing {
     Failed(Provider, String),
 }
 
-/// How far a list of Ollama's models has got: the ones asked about, and those that take tools.
+/// The most of Ollama's models asked what they can do. A server listing more has the rest left
+/// out, and the listing says so.
+pub(super) const SURVEY_CAP: usize = 200;
+
+/// The most of those questions out at once; the next goes as each is answered.
+pub(super) const SURVEY_IN_FLIGHT: usize = 6;
+
+/// How far a list of Ollama's models has got: the ones still to ask about, how many questions
+/// are out, and those that take tools.
 #[derive(Debug, Default)]
 pub(super) struct Survey {
     address: String,
-    asking: usize,
+    left: VecDeque<String>,
+    out: usize,
     capable: Vec<String>,
     order: Vec<String>,
+    /// Why the list is shorter than the server's, when it is.
+    note: Option<String>,
 }
 
 impl Chat {
@@ -95,6 +107,15 @@ impl Chat {
 
     pub fn listing(&self) -> &Listing {
         &self.listing
+    }
+
+    /// Why the models listed are not all the provider has, when that is so: Ollama is asked
+    /// about the first 200 of its models only.
+    pub fn listing_note(&self) -> Option<&str> {
+        match self.listing {
+            Listing::Listed(Provider::Ollama, _) => self.survey.note.as_deref(),
+            _ => None,
+        }
     }
 
     fn list_job(&mut self, waiting: Waiting, request: Request, key: Key) {
@@ -162,14 +183,29 @@ impl Chat {
         if names.is_empty() {
             return self.listed(Listing::Listed(provider, Vec::new()));
         }
-        let address = self.survey.address.clone();
-        self.survey.asking = names.len();
-        self.survey.order = names.clone();
-        for name in names {
-            let request = ollama::show(&address, &name);
-            let waiting = Waiting::Show(name, generation);
-            self.list_job(waiting, request, Key::None);
+        let mut names = names;
+        if names.len() > SURVEY_CAP {
+            self.survey.note = Some(format!(
+                "only the first {SURVEY_CAP} of its {} models were asked",
+                names.len()
+            ));
+            names.truncate(SURVEY_CAP);
         }
+        self.survey.order = names.clone();
+        self.survey.left = names.into();
+        for _ in 0..SURVEY_IN_FLIGHT {
+            self.ask_next(generation);
+        }
+    }
+
+    /// Ask the next of Ollama's models what it can do, if any is left.
+    fn ask_next(&mut self, generation: u64) {
+        let Some(name) = self.survey.left.pop_front() else {
+            return;
+        };
+        let request = ollama::show(&self.survey.address, &name);
+        self.survey.out += 1;
+        self.list_job(Waiting::Show(name, generation), request, Key::None);
     }
 
     pub(super) fn answer_show(
@@ -186,8 +222,9 @@ impl Chat {
                 self.survey.capable.push(name);
             }
         }
-        self.survey.asking = self.survey.asking.saturating_sub(1);
-        if self.survey.asking == 0 {
+        self.survey.out = self.survey.out.saturating_sub(1);
+        self.ask_next(generation);
+        if self.survey.out == 0 {
             let order = std::mem::take(&mut self.survey.order);
             let capable = std::mem::take(&mut self.survey.capable);
             let models = order
@@ -324,6 +361,52 @@ mod tests {
         assert!(
             matches!(chat.check_state(), Check::Failed(_, why) if why.contains("not an address"))
         );
+        session.shutdown();
+    }
+
+    /// A server listing a great many models is asked about a few at a time, and only about the
+    /// first [`SURVEY_CAP`] of them, and the listing says it was cut.
+    ///
+    /// Every name /api/tags returned was asked about at once, so a server listing ten thousand
+    /// models started ten thousand requests, each a curl process on the desktop.
+    #[test]
+    fn a_long_ollama_list_is_asked_a_few_at_a_time_and_cut() {
+        let session = machine(Speed::Unthrottled);
+        let mut chat = Chat::new(setup(Provider::Ollama), factory(&session));
+        chat.list(Provider::Ollama, crate::providers::OLLAMA_ADDRESS);
+        let (ticket, _, _) = fetch(job(&mut chat));
+        let names: Vec<_> = (0..1000)
+            .map(|n| serde_json::json!({ "name": format!("m{n}") }))
+            .collect();
+        let tags = serde_json::json!({ "models": names }).to_string();
+        chat.done(ticket, Ok((200, tags.into_bytes())));
+
+        let mut out = Vec::new();
+        let mut asked = 0;
+        loop {
+            while let Some(job) = chat.next_job() {
+                out.push(fetch(job));
+                asked += 1;
+            }
+            assert!(out.len() <= SURVEY_IN_FLIGHT, "{} in flight", out.len());
+            let Some((ticket, request, _)) = out.pop() else {
+                break;
+            };
+            let body: serde_json::Value = serde_json::from_slice(&request.body.unwrap()).unwrap();
+            let n: usize = body["model"].as_str().unwrap()[1..].parse().unwrap();
+            let capabilities = if n % 10 == 0 { "tools" } else { "completion" };
+            let answer = format!("{{\"capabilities\":[\"{capabilities}\"]}}");
+            chat.done(ticket, Ok((200, answer.into_bytes())));
+        }
+        assert_eq!(asked, SURVEY_CAP);
+        let Listing::Listed(Provider::Ollama, models) = chat.listing() else {
+            panic!("{:?}", chat.listing())
+        };
+        let ids: Vec<_> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids.len(), SURVEY_CAP / 10);
+        assert_eq!(&ids[..3], ["m0", "m10", "m20"], "in the server's order");
+        let note = chat.listing_note().expect("the cut is said");
+        assert!(note.contains("200") && note.contains("1000"), "{note}");
         session.shutdown();
     }
 }

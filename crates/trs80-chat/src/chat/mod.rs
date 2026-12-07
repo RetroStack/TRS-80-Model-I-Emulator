@@ -62,8 +62,9 @@ pub enum Job {
 /// What a ticket is waiting for.
 #[derive(Debug)]
 enum Waiting {
-    /// The model's next reply.
-    Reply { generation: u64 },
+    /// The model's next reply, from the provider it was asked of, which the settings may have
+    /// changed since.
+    Reply { generation: u64, provider: Provider },
     /// A call of the current round, answered by the worker or the editor.
     Call { generation: u64, index: usize },
     /// A fetch for the skills.
@@ -320,6 +321,7 @@ impl Chat {
             ticket,
             Waiting::Reply {
                 generation: self.generation,
+                provider,
             },
         );
         let key = if provider.keyed() {
@@ -351,9 +353,10 @@ impl Chat {
     /// got an answer.
     pub fn done(&mut self, ticket: u64, answer: Result<(u16, Vec<u8>), String>) {
         match self.waiting.remove(&ticket) {
-            Some(Waiting::Reply { generation }) if generation == self.generation => {
-                self.reply(answer)
-            }
+            Some(Waiting::Reply {
+                generation,
+                provider,
+            }) if generation == self.generation => self.reply(provider, answer),
             Some(Waiting::Skills(fetch)) => {
                 for (next, request) in self.skills.done(fetch, answer) {
                     self.fetch_for_skills(next, request);
@@ -369,9 +372,8 @@ impl Chat {
         }
     }
 
-    /// What the model sent back.
-    fn reply(&mut self, answer: Result<(u16, Vec<u8>), String>) {
-        let provider = self.setup.provider;
+    /// What the model sent back, read as `provider`, which it was asked of.
+    fn reply(&mut self, provider: Provider, answer: Result<(u16, Vec<u8>), String>) {
         let name = provider.name();
         let body = match answer {
             Ok((status, body)) if (200..300).contains(&status) => body,

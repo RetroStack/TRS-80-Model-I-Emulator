@@ -399,6 +399,36 @@ fn a_round_runs_at_most_the_cap_of_calls() {
     session.shutdown();
 }
 
+/// A reply is read by the provider it was asked of, even when the settings change while it is
+/// on its way.
+///
+/// The reply was parsed with whichever provider was chosen when it arrived, so switching from
+/// Anthropic to OpenAI mid-turn lost the model's calls ("the reply had no message"), and a switch
+/// between two providers of one format labelled the reply with the wrong sender.
+#[test]
+fn a_reply_is_read_by_the_provider_it_was_asked_of() {
+    let session = machine(Speed::Unthrottled);
+    let mut chat = Chat::new(setup(Provider::Anthropic), factory(&session));
+    let (ticket, _, _) = ask_offline(&mut chat, "Read the guide.");
+    chat.set_setup(setup(Provider::OpenAi));
+    let reply = calling(Provider::Anthropic, &[("trs80_guide", json!({}))]);
+    chat.done(ticket, Ok((200, reply)));
+    assert!(
+        !chat.rows().iter().any(|r| matches!(r, Row::Error(_))),
+        "{:?}",
+        chat.rows()
+    );
+    let Some(Turn::Model { calls, sent, .. }) = chat.turns().get(1) else {
+        panic!("{:?}", chat.turns())
+    };
+    assert_eq!(calls.len(), 1, "the call was read");
+    assert_eq!(sent.as_ref().map(|s| s.from.as_str()), Some("anthropic"));
+    // The round's results go to the provider chosen now.
+    let (_, request, _) = reply_job(&mut chat);
+    assert!(request.url.contains("openai"), "{}", request.url);
+    session.shutdown();
+}
+
 /// A failure ends the turn with the provider's own words, and the next question can go.
 #[test]
 fn a_refused_key_or_no_answer_is_said_and_ends_the_turn() {

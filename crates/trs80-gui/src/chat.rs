@@ -970,7 +970,9 @@ impl ChatTab {
                         }
                         ui.end_row();
                         ui.label("Model");
-                        ui.horizontal(|ui| again = model_picker(ui, form, chat.listing()));
+                        ui.horizontal(|ui| {
+                            again = model_picker(ui, form, chat.listing(), chat.listing_note())
+                        });
                         ui.end_row();
                     });
                 ui.add_space(4.0);
@@ -1096,9 +1098,9 @@ fn kept_note(kept: Option<bool>, store: Option<&str>) -> String {
     }
 }
 
-/// The model: chosen from the provider's list once it is in, typed otherwise. Answers whether
-/// the list is asked for again.
-fn model_picker(ui: &mut egui::Ui, form: &mut Form, listing: &Listing) -> bool {
+/// The model: chosen from the provider's list once it is in, typed otherwise, with the `note`
+/// saying why the list is short when it is. Answers whether the list is asked for again.
+fn model_picker(ui: &mut egui::Ui, form: &mut Form, listing: &Listing, note: Option<&str>) -> bool {
     if let Listing::Listed(p, models) = listing {
         if *p == form.provider && !models.is_empty() {
             let shown = if form.model.is_empty() {
@@ -1114,6 +1116,9 @@ fn model_picker(ui: &mut egui::Ui, form: &mut Form, listing: &Listing) -> bool {
                     }
                 });
             named(&picked.response, "Model", &shown);
+            if let Some(note) = note {
+                ui.small(note);
+            }
             return false;
         }
     }
@@ -1130,6 +1135,9 @@ fn model_picker(ui: &mut egui::Ui, form: &mut Form, listing: &Listing) -> bool {
         }
         Listing::Listed(p, _) if *p == form.provider => {
             ui.small("none of its models can call tools");
+            if let Some(note) = note {
+                ui.small(note);
+            }
         }
         Listing::Failed(p, why) if *p == form.provider => {
             ui.colored_label(WARN, why);

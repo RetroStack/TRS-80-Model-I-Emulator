@@ -1488,6 +1488,7 @@ impl Emu {
                 "provider": p.id(),
                 "models": models.iter().map(|m| json!({ "id": m.id, "name": m.name })).collect::<Vec<_>>(),
                 "best": p.default_model(models),
+                "why": chat.listing_note().unwrap_or(""),
             }),
             Listing::Failed(p, why) => json!({ "state": "failed", "provider": p.id(), "why": why }),
         };

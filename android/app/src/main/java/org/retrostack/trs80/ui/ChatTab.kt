@@ -677,6 +677,7 @@ private fun ModelPicker(chat: ChatTabState, form: ChatForm) {
             choices = list.models.map { it.id to it.name },
             onPick = { form.model = it },
         )
+        if (list.why.isNotEmpty()) Text(list.why, fontSize = 12.sp)
         return
     }
     OutlinedTextField(
@@ -689,7 +690,10 @@ private fun ModelPicker(chat: ChatTabState, form: ChatForm) {
     )
     when (list?.state) {
         "listing" -> Busy("listing the models")
-        "listed" -> Text("None of its models can call tools.", fontSize = 12.sp)
+        "listed" -> {
+            Text("None of its models can call tools.", fontSize = 12.sp)
+            if (list.why.isNotEmpty()) Text(list.why, fontSize = 12.sp)
+        }
         "failed" -> {
             Text(list.why, color = colors.error, fontSize = 12.sp)
             TextButton(onClick = chat::listAgain) { Text("Try again") }

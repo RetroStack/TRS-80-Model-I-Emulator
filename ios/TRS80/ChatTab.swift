@@ -634,6 +634,7 @@ private struct ModelPicker: View {
                 if form.model.isEmpty { Text("choose one").tag("") }
                 ForEach(list.models, id: \.id) { Text($0.name).tag($0.id) }
             }
+            if !list.why.isEmpty { Text(list.why).font(.footnote) }
         } else {
             TextField("a model's id", text: $form.model)
                 .textInputAutocapitalization(.never)
@@ -644,6 +645,7 @@ private struct ModelPicker: View {
                 Busy(what: "listing the models")
             case "listed"?:
                 Text("None of its models can call tools.").font(.footnote)
+                if let why = list?.why, !why.isEmpty { Text(why).font(.footnote) }
             case "failed"?:
                 Text(list?.why ?? "").font(.footnote).foregroundStyle(.red)
                 Button("Try again") { chat.listAgain() }

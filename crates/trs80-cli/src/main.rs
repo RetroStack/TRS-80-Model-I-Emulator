@@ -1719,7 +1719,12 @@ fn mcp(args: McpArgs) -> Result<()> {
             std::thread::spawn(move || {
                 let stdin = std::io::stdin();
                 let stdout = std::io::stdout();
-                let _ = trs80_mcp::serve(&mut agent, stdin.lock(), stdout.lock());
+                // The window stays open after the client goes, so say why the protocol
+                // side stopped rather than dropping the reason.
+                match trs80_mcp::serve(&mut agent, stdin.lock(), stdout.lock()) {
+                    Ok(()) => trs80_host::diag::warn("the MCP client disconnected"),
+                    Err(e) => trs80_host::diag::warn(format!("mcp: {e}")),
+                }
             });
             // Seeded, but `None` for where to save: this window is a courtesy view onto
             // a process serving a model, and such a process has no business writing a

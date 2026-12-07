@@ -198,16 +198,34 @@ fn resources() -> Value {
 /// Serve MCP on the given streams until end of input.
 pub fn serve(
     agent: &mut Agent,
-    input: impl BufRead,
+    mut input: impl BufRead,
     mut output: impl Write,
 ) -> std::io::Result<()> {
-    for line in input.lines() {
-        let line = line?;
+    // Read as bytes: `lines()` fails on a line that is not UTF-8, and that error ended the
+    // server. A line that cannot be read is answered and the next one is read.
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        if input.read_until(b'\n', &mut buf)? == 0 {
+            break;
+        }
+        let Ok(line) = std::str::from_utf8(&buf) else {
+            diag::warn("mcp: answered a line that is not UTF-8");
+            parse_error(&mut output, "the line is not UTF-8")?;
+            continue;
+        };
         if line.trim().is_empty() {
             continue;
         }
-        let Ok(msg) = serde_json::from_str::<Value>(&line) else {
-            continue;
+        // A line that is not JSON gets JSON-RPC's parse error with a null id. Skipping it in
+        // silence left a client with a framing bug waiting for an answer that never came.
+        let msg = match serde_json::from_str::<Value>(line) {
+            Ok(msg) => msg,
+            Err(e) => {
+                diag::warn("mcp: answered a line that is not JSON");
+                parse_error(&mut output, &format!("not JSON: {e}"))?;
+                continue;
+            }
         };
         // A JSON-RPC batch is a top-level array and so has no `id`, which meant it fell
         // into the notification case below and was dropped without a word. 2025-06-18
@@ -235,7 +253,18 @@ pub fn serve(
         let Some(id) = msg.get("id").cloned() else {
             continue;
         };
-        let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+        // A request with no method is not one JSON-RPC can dispatch; it was answered
+        // "unknown method " with an empty name.
+        let Some(method) = msg.get("method").and_then(Value::as_str) else {
+            let reply = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": {"code": -32600, "message": "request has no method"}
+            });
+            writeln!(output, "{reply}")?;
+            output.flush()?;
+            continue;
+        };
         let params = msg.get("params").cloned().unwrap_or(json!({}));
         // The tool's name and nothing of its arguments, which carry the model's source code.
         let tool = params
@@ -267,6 +296,18 @@ pub fn serve(
         output.flush()?;
     }
     Ok(())
+}
+
+/// Answer a line that could not be read as a request: JSON-RPC's parse error, with a null id
+/// because no id could be read from it.
+fn parse_error(output: &mut impl Write, message: &str) -> std::io::Result<()> {
+    let reply = json!({
+        "jsonrpc": "2.0",
+        "id": Value::Null,
+        "error": {"code": -32700, "message": message}
+    });
+    writeln!(output, "{reply}")?;
+    output.flush()
 }
 
 /// Settle on a protocol revision with the client.
@@ -320,6 +361,13 @@ pub fn handle(agent: &mut Agent, method: &str, params: Value) -> Result<Value, (
                 .get("name")
                 .and_then(Value::as_str)
                 .ok_or((-32602, "missing tool name".to_string()))?;
+            // A tool that does not exist is a protocol error in MCP, not a tool result.
+            let known = tool_schemas()
+                .as_array()
+                .is_some_and(|tools| tools.iter().any(|t| t["name"] == name));
+            if !known {
+                return Err((-32602, format!("unknown tool {name}")));
+            }
             let mut args = params.get("arguments").cloned().unwrap_or(json!({}));
             // Indexing a Value by &str panics unless it is an object or null, and this
             // one comes straight off the wire — `"arguments": "x"` would have taken the
@@ -868,6 +916,82 @@ mod tests {
         )
         .unwrap();
         assert!(out.is_empty(), "{}", String::from_utf8_lossy(&out));
+        a.session.shutdown();
+    }
+
+    /// Feed `input` to `serve` and parse every reply line; every line must be JSON.
+    fn replies(a: &mut Agent, input: &[u8]) -> Vec<Value> {
+        let mut out = Vec::new();
+        serve(a, std::io::Cursor::new(input.to_vec()), &mut out).unwrap();
+        String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).expect("stdout carries only JSON-RPC"))
+            .collect()
+    }
+
+    /// A line that is not JSON gets a parse error with a null id, and serving goes on.
+    ///
+    /// It was skipped in silence, so a client with a framing bug waited forever for an
+    /// answer — the silence the batch case below was changed to avoid. JSON-RPC's answer is
+    /// -32700 with a null id.
+    #[test]
+    fn a_line_that_is_not_json_is_answered_and_serving_goes_on() {
+        let mut a = agent();
+        let got = replies(
+            &mut a,
+            b"not json\n{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}\n",
+        );
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(got[0]["error"]["code"], -32700);
+        assert!(got[0]["id"].is_null());
+        assert_eq!(got[1]["id"], 7, "the next request is still answered");
+        a.session.shutdown();
+    }
+
+    /// A line that is not UTF-8 does not end the server.
+    ///
+    /// `lines()` returns an error for it, and `line?` ended `serve` — and `trs80 mcp` with
+    /// it — though the README said such a line was skipped.
+    #[test]
+    fn a_line_that_is_not_utf8_does_not_end_the_server() {
+        let mut a = agent();
+        let got = replies(
+            &mut a,
+            b"\xFF\xFE\n{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"ping\"}\n",
+        );
+        assert_eq!(got.last().unwrap()["id"], 8, "{got:?}");
+        assert_eq!(got[0]["error"]["code"], -32700, "{got:?}");
+        a.session.shutdown();
+    }
+
+    /// A request with no method, and a call to a tool that does not exist, are protocol
+    /// errors, as JSON-RPC and MCP define them.
+    ///
+    /// The first was answered "unknown method " with an empty name; the second came back as a
+    /// tool result with `isError`, where MCP specifies -32602.
+    #[test]
+    fn a_request_without_a_method_or_for_no_such_tool_is_a_protocol_error() {
+        let mut a = agent();
+        let got = replies(
+            &mut a,
+            concat!(
+                r#"{"jsonrpc":"2.0","id":1}"#,
+                "\n",
+                r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"trs80_nothing"}}"#,
+                "\n",
+            )
+            .as_bytes(),
+        );
+        assert_eq!(got[0]["error"]["code"], -32600, "{got:?}");
+        assert!(
+            got[0]["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("no method"),
+            "{got:?}"
+        );
+        assert_eq!(got[1]["error"]["code"], -32602, "{got:?}");
         a.session.shutdown();
     }
 }

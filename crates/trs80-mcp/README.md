@@ -35,7 +35,7 @@ metadata, when the build named one (`TRS80_BUILD_COMMIT`, set by CI and the rele
 
 | | |
 |---|---|
-| `serve` | the loop: line-delimited JSON in, one reply per request out. A notification — a message with no `id` — correctly gets no reply, an unparseable line is skipped rather than fatal, and a JSON-RPC batch is refused with a null-id error rather than dropped |
+| `serve` | the loop: line-delimited JSON in, one reply per request out. A notification — a message with no `id` — correctly gets no reply; a line that is not JSON or not UTF-8 is answered with a null-id parse error (-32700) and serving goes on; a request with no method is refused (-32600), and so is a call to a tool that does not exist (-32602); a JSON-RPC batch is refused with a null-id error rather than dropped |
 | `handle` | one method, for a caller that owns its own transport |
 | `tool_schemas` | the seven tool schemas, hand-written and deliberately terse. `trs80_file` also carries an `outputSchema`, and is the only tool that answers with `structuredContent` |
 | `PROTOCOL_VERSION` | `2025-06-18`, the revision preferred |

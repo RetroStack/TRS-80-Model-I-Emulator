@@ -2683,11 +2683,15 @@ mod tests {
             "the saved pair won"
         );
 
-        // And what is saved afterwards is the flags' pair, not a mixture.
-        let saved = args.effective_settings();
-        assert_eq!(saved.roms.system, None, "{:?}", saved.roms);
-        assert_eq!(saved.roms.system_image.as_deref(), Some(v10.as_path()));
-        assert_eq!(saved.roms.charset, None);
+        // And what is saved afterwards is the flags' pair, not a mixture. Only the window saves,
+        // so a build without it has nothing here to check.
+        #[cfg(feature = "gui")]
+        {
+            let saved = args.effective_settings();
+            assert_eq!(saved.roms.system, None, "{:?}", saved.roms);
+            assert_eq!(saved.roms.system_image.as_deref(), Some(v10.as_path()));
+            assert_eq!(saved.roms.charset, None);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

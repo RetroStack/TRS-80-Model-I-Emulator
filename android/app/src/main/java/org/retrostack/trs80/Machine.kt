@@ -213,7 +213,8 @@ data class MemoryPage(
  *
  * * The machine runs on a thread Rust owns. Nothing here blocks waiting for it.
  * * [poll] runs on the UI's frame clock and only reads what the machine last published.
- * * The audio pump runs on its own thread and calls [pullAudio] and nothing else.
+ * * The audio pump runs on its own thread and never touches this class: it pulls from a
+ *   port of its own, from [audioPort], which a rebuild of the machine leaves in place.
  * * [close] must not overlap either, which is why it is called from `onDestroy` after
  *   the audio pump has been stopped and joined.
  *
@@ -370,9 +371,11 @@ class Machine private constructor(
 
     fun setAudio(on: Boolean) = guard { Native.nativeSetAudio(handle, on) }
 
-    /** Called only by the audio pump, on its own thread. */
-    fun pullAudio(out: FloatArray, frames: Int): Int =
-        if (closed) 0 else Native.nativePullAudio(handle, out, frames)
+    /**
+     * A share of the sound port for the audio pump, which pulls from it on its own thread and
+     * never through this, or 0 once closed. See [Native.nativeAudioPort].
+     */
+    fun audioPort(): Long = if (closed) 0L else Native.nativeAudioPort(handle)
 
     // ---- media -------------------------------------------------------------------
 

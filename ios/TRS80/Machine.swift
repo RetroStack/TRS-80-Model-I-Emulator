@@ -188,7 +188,8 @@ struct MemoryPage: Equatable {
 ///
 /// * The machine runs on a thread Rust owns. Nothing here blocks waiting for it.
 /// * ``poll()`` runs on the display link and only reads what was last published.
-/// * The audio render block calls ``pullAudio(into:frames:)`` and nothing else.
+/// * The audio render block never touches this class: it pulls from a port of its own, from
+///   ``audioPort()``, which a rebuild of the machine leaves in place.
 /// * ``close()`` must not overlap either, which is why it runs after the audio engine has
 ///   been stopped.
 ///
@@ -523,17 +524,16 @@ final class Machine {
 
     func setAudio(_ on: Bool) { call { trs80_set_audio($0, on) } }
 
-    /// Called only from the audio render block, on Core Audio's thread.
+    /// A share of the machine's sound port, for the audio render block to pull from with
+    /// `trs80_audio_pull`, or nil once closed. Free it with `trs80_audio_port_free` after the
+    /// engine has stopped.
     ///
-    /// Nothing else in this class may be touched from there: it does not block, allocate
-    /// or take a lock, and adding one would be a priority inversion against a thread the
-    /// scheduler has promised the CPU to.
-    nonisolated func pullAudio(into out: UnsafeMutablePointer<Float>, frames: Int) -> Int {
-        guard let h = handle else {
-            out.update(repeating: 0, count: frames)
-            return 0
-        }
-        return trs80_pull_audio(UnsafeMutableRawPointer(h), out, frames)
+    /// The render block pulled through this class's handle, and a rebuild replaces the machine
+    /// behind it whole while the block runs. The port is the same one through every rebuild,
+    /// and outlives the handle.
+    func audioPort() -> UnsafeMutableRawPointer? {
+        guard let h = handle else { return nil }
+        return trs80_audio_port(UnsafeMutableRawPointer(h))
     }
 
     // MARK: - Media

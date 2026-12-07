@@ -30,13 +30,14 @@
 //! process with it — so a panic becomes a returned error, which the app shows on the
 //! status bar. The last message is kept so the app can ask what happened.
 
+use crate::audio::AudioPort;
 use crate::emu::{Emu, KeyTrouble};
 use crate::frame::{Look, FRAME_BYTES};
 use crate::keys;
 use std::ffi::{c_char, c_double, c_float, c_int, c_uchar, c_void, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// What went wrong last, for [`trs80_last_error`].
 ///
@@ -65,6 +66,10 @@ fn guarded<T>(fallback: T, body: impl FnOnce() -> T) -> T {
 }
 
 /// Borrow the machine behind a handle, or return the fallback.
+///
+/// What this hands out is a `&mut Emu`, so only one thread may be in here with a handle at a
+/// time: the app's own. A rebuild replaces the machine behind it whole. The audio render block
+/// pulls from a port of its own instead, from `trs80_audio_port`, and never comes through here.
 macro_rules! emu {
     ($handle:expr) => {
         match unsafe { ($handle as *mut Emu).as_mut() } {
@@ -576,13 +581,28 @@ pub extern "C" fn trs80_set_audio(handle: *mut c_void, on: bool) {
     })
 }
 
-/// Fill an audio render block's buffer. Returns how many frames were real.
+/// A share of the machine's sound port, for the audio render block to pull from with
+/// `trs80_audio_pull`. Null for a null handle. Taken on the app's thread when sound starts, and
+/// let go with `trs80_audio_port_free` once the engine has stopped.
 ///
-/// **Called on Core Audio's real-time thread.** It must not block, must not allocate and
-/// must not take a lock — which is why the ring behind it is lock-free and why this does
-/// nothing but copy. Whatever is not filled is silence, never a repeat of the last
-/// frames: a repeat is a burst of whatever the game last played, at full volume, on every
-/// underrun.
+/// The render block pulled through the machine's handle, and the app's thread replaces the
+/// machine whole on a rebuild: two threads on one machine, and the old ring dropped under a
+/// pull in flight. The port is the same one through every rebuild, and lives until both the
+/// machine and the app have let it go.
+///
+/// # Safety
+///
+/// `handle` must be null or a live handle.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_audio_port(handle: *mut c_void) -> *mut c_void {
+    guarded(std::ptr::null_mut(), || {
+        let emu = emu!(handle, std::ptr::null_mut());
+        Arc::into_raw(emu.audio_port()) as *mut c_void
+    })
+}
+
+/// Fill a render block's buffer from a port. Returns how many frames were real; the rest is
+/// silence, as is all of it for a null port or while sound is off.
 ///
 /// Deliberately *not* wrapped in `catch_unwind`, unlike everything else here. The
 /// wrapping itself is cheap, but recording an error takes a mutex, and a lock on the
@@ -592,25 +612,39 @@ pub extern "C" fn trs80_set_audio(handle: *mut c_void, on: bool) {
 ///
 /// # Safety
 ///
-/// `out` must be writable for `frames` floats.
+/// `port` must be null or a port from `trs80_audio_port` not yet freed, and `out` writable
+/// for `frames` floats.
 #[no_mangle]
-pub unsafe extern "C" fn trs80_pull_audio(
-    handle: *mut c_void,
+pub unsafe extern "C" fn trs80_audio_pull(
+    port: *const c_void,
     out: *mut c_float,
     frames: usize,
 ) -> usize {
-    let Some(emu) = (handle as *mut Emu).as_mut() else {
-        // Silence rather than whatever was in the buffer: a caller that got a stale
-        // buffer back would play the last thing the game produced, on a loop.
-        if !out.is_null() {
-            std::ptr::write_bytes(out, 0, frames);
-        }
-        return 0;
-    };
     if out.is_null() {
         return 0;
     }
-    emu.pull_audio(std::slice::from_raw_parts_mut(out, frames))
+    let out = std::slice::from_raw_parts_mut(out, frames);
+    match (port as *const AudioPort).as_ref() {
+        Some(port) => port.pull(out),
+        None => {
+            // Silence rather than whatever was in the buffer: a caller that got a stale
+            // buffer back would play the last thing the game produced, on a loop.
+            out.fill(0.0);
+            0
+        }
+    }
+}
+
+/// Let go of a port from `trs80_audio_port`. Null is ignored.
+///
+/// # Safety
+///
+/// `port` must be null or a port from `trs80_audio_port`, freed once, after the last pull.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_audio_port_free(port: *mut c_void) {
+    if !port.is_null() {
+        drop(Arc::from_raw(port as *const AudioPort));
+    }
 }
 
 // ---- files --------------------------------------------------------------------------
@@ -1453,9 +1487,27 @@ mod tests {
     #[test]
     fn a_freed_machine_plays_silence() {
         let mut buf = [0.75f32; 64];
-        let got = unsafe { trs80_pull_audio(std::ptr::null_mut(), buf.as_mut_ptr(), buf.len()) };
+        let got = unsafe { trs80_audio_pull(std::ptr::null(), buf.as_mut_ptr(), buf.len()) };
         assert_eq!(got, 0);
         assert_eq!(buf, [0.0; 64], "a dead machine handed back stale audio");
+        assert!(unsafe { trs80_audio_port(std::ptr::null_mut()) }.is_null());
+        unsafe { trs80_audio_port_free(std::ptr::null_mut()) };
+    }
+
+    /// The render block's port outlives the machine it came from: freeing the machine first
+    /// leaves a port that plays silence, not freed memory.
+    #[test]
+    fn an_audio_port_outlives_its_machine() {
+        let root = root("audio-port");
+        let handle = unsafe { trs80_new(root.as_ptr(), std::ptr::null(), false, false) };
+        assert!(!handle.is_null());
+        let port = unsafe { trs80_audio_port(handle) };
+        assert!(!port.is_null());
+        unsafe { trs80_free(handle) };
+        let mut buf = [0.75f32; 32];
+        assert_eq!(unsafe { trs80_audio_pull(port, buf.as_mut_ptr(), buf.len()) }, 0);
+        assert_eq!(buf, [0.0; 32]);
+        unsafe { trs80_audio_port_free(port) };
     }
 
     /// A machine starts, draws, and frees.

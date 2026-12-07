@@ -647,8 +647,9 @@ struct LibraryTests {
         #expect(!drew)
 
         var audio = [Float](repeating: 0.75, count: 32)
+        #expect(trs80_audio_port(nil) == nil)
         let got = audio.withUnsafeMutableBufferPointer {
-            trs80_pull_audio(nil, $0.baseAddress, $0.count)
+            trs80_audio_pull(nil, $0.baseAddress, $0.count)
         }
         #expect(got == 0)
         // Silence, not whatever was in the buffer: a caller handed back a stale buffer

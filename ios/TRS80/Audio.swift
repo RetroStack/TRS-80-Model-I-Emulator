@@ -1,4 +1,5 @@
 import AVFoundation
+import TRS80Core
 
 /// Plays what the cassette port does.
 ///
@@ -30,6 +31,10 @@ final class Audio {
     private let machine: Machine
     private let engine = AVAudioEngine()
     private var source: AVAudioSourceNode?
+    /// What the render block pulls from: the machine's sound port, not the machine, which a
+    /// rebuild replaces whole while the block runs. Taken in `start`, freed in `stop` once the
+    /// engine has stopped. See `Machine.audioPort()`.
+    private var port: UnsafeMutableRawPointer?
 
     private(set) var on = false
 
@@ -66,10 +71,12 @@ final class Audio {
             return
         }
 
-        // Captured unowned: the render block must not retain the machine, because a
-        // release from a real-time thread can free an object and take a lock doing it.
-        // The app guarantees the machine outlives the engine by stopping this first.
-        let machine = self.machine
+        // A plain pointer, not the machine: the render block must retain nothing, because a
+        // release from a real-time thread can free an object and take a lock doing it, and it
+        // must not touch the machine, which a rebuild replaces while the block runs. The port
+        // outlives both the machine and the engine: `stop` frees it after the engine stops.
+        guard let port = machine.audioPort() else { return }
+        self.port = port
         let node = AVAudioSourceNode(format: format) { _, _, frameCount, audioBufferList in
             let buffers = UnsafeMutableAudioBufferListPointer(audioBufferList)
             let frames = Int(frameCount)
@@ -78,7 +85,7 @@ final class Audio {
             }
             // The Rust side fills what it has and silences the rest, so there is nothing
             // to zero here and nothing to branch on.
-            _ = machine.pullAudio(into: channel, frames: frames)
+            _ = trs80_audio_pull(port, channel, frames)
             return noErr
         }
 
@@ -91,6 +98,8 @@ final class Audio {
         } catch {
             engine.detach(node)
             source = nil
+            trs80_audio_port_free(port)
+            self.port = nil
             machine.fail("the audio engine would not start")
             return
         }
@@ -113,6 +122,9 @@ final class Audio {
             source = nil
         }
         machine.setAudio(false)
+        // After the engine has stopped, so no render block is pulling from it.
+        trs80_audio_port_free(port)
+        port = nil
         // Deactivating tells the system this app has stopped making noise, which is what
         // lets another app's audio come back to full volume. Failing is not worth
         // reporting — the app is on its way out, or the sound has simply been switched off.

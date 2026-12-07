@@ -34,6 +34,13 @@ class Audio(private val machine: Machine) {
     private var track: AudioTrack? = null
     private var pump: Thread? = null
 
+    /**
+     * What the pump pulls from: the machine's sound port, not the machine, which a rebuild
+     * replaces whole while the pump runs. Taken in [start], let go in [stop] after the pump has
+     * finished. See [Native.nativeAudioPort].
+     */
+    private var port = 0L
+
     @Volatile
     private var running = false
 
@@ -89,8 +96,14 @@ class Audio(private val machine: Machine) {
             machine.fail("this device would not open an audio output")
             return
         }
+        val from = machine.audioPort()
+        if (from == 0L) {
+            built.release()
+            return
+        }
 
         track = built
+        port = from
         machine.setAudio(true)
         built.play()
         running = true
@@ -101,7 +114,7 @@ class Audio(private val machine: Machine) {
         val buf = FloatArray(chunk)
         pump = thread(name = "trs80-audio", isDaemon = true, priority = Thread.MAX_PRIORITY) {
             while (running) {
-                machine.pullAudio(buf, chunk)
+                Native.nativeAudioPull(from, buf, chunk)
                 // Blocking, which is what paces this loop: the call returns when the
                 // device has taken the samples, so nothing here has to know how fast
                 // that is.
@@ -128,7 +141,8 @@ class Audio(private val machine: Machine) {
         // Pause before the join: a blocking `write` returns as soon as the track stops
         // consuming, so this is what lets the pump notice that `running` went false.
         runCatching { t?.pause() }
-        pump?.join(500)
+        val p = pump
+        p?.join(500)
         pump = null
         runCatching {
             t?.flush()
@@ -136,6 +150,12 @@ class Audio(private val machine: Machine) {
         }
         t?.release()
         machine.setAudio(false)
+        // Only once the pump has stopped: it pulls from this. A pump stuck past the join's
+        // timeout keeps a port that is never freed, which is a leak of one ring, not a crash.
+        if (p?.isAlive != true) {
+            Native.nativeAudioPortFree(port)
+        }
+        port = 0L
     }
 
     val on: Boolean get() = running

@@ -213,13 +213,23 @@ object Native {
     external fun nativeSetAudio(handle: Long, on: Boolean)
 
     /**
-     * Fills [out] with up to [frames] mono samples and returns how many were real.
+     * A share of the machine's sound port, for the audio pump, or 0 for a closed machine. The
+     * same port through every rebuild, so the pump never touches the machine, which a rebuild
+     * replaces whole. Let it go with [nativeAudioPortFree] once the pump has stopped.
+     */
+    external fun nativeAudioPort(handle: Long): Long
+
+    /**
+     * Fills [out] with up to [frames] mono samples from [port] and returns how many were real.
      *
      * Called from the AudioTrack writer thread. Whatever is not filled is silence, never
      * a repeat: a repeat is a burst of whatever the game last played, at full volume, on
      * every underrun.
      */
-    external fun nativePullAudio(handle: Long, out: FloatArray, frames: Int): Int
+    external fun nativeAudioPull(port: Long, out: FloatArray, frames: Int): Int
+
+    /** Lets go of a port from [nativeAudioPort], after the pump's last pull. 0 is ignored. */
+    external fun nativeAudioPortFree(port: Long)
 
     // ---- files --------------------------------------------------------------------
 

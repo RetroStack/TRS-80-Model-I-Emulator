@@ -265,8 +265,16 @@ void trs80_set_speed(trs80_t *handle, double ratio);
 void trs80_set_audio(trs80_t *handle, bool on);
 
 /**
- * Fill a render block's buffer with mono frames. Returns how many were real; the rest is
- * silence.
+ * A share of the machine's sound port, for the audio render block to pull from. NULL for a
+ * NULL handle. Take it when sound starts, and let it go with trs80_audio_port_free once the
+ * engine has stopped. The port is the same one through every rebuild of the machine, and
+ * outlives the handle, so the render block never touches the machine itself.
+ */
+void *trs80_audio_port(trs80_t *handle);
+
+/**
+ * Fill a render block's buffer with mono frames from a port. Returns how many were real; the
+ * rest is silence, as is all of it for a NULL port or while sound is off.
  *
  * **Call this only from the audio render block.** It does not block, allocate or take a
  * lock — a lock there is a priority inversion against a thread the scheduler has promised
@@ -275,7 +283,10 @@ void trs80_set_audio(trs80_t *handle, bool on);
  * Silence rather than a repeat on an underrun: a repeat is a burst of whatever the game
  * last played, at full volume, every time the machine is paused.
  */
-size_t trs80_pull_audio(trs80_t *handle, float *out, size_t frames);
+size_t trs80_audio_pull(const void *port, float *out, size_t frames);
+
+/** Let go of a port from trs80_audio_port, after the last pull. NULL is ignored. */
+void trs80_audio_port_free(void *port);
 
 /* ---- files ------------------------------------------------------------------------------ */
 

@@ -242,8 +242,10 @@ sound that category exists for.
 
 **The render block takes no lock.** It runs on a thread the scheduler has promised the CPU
 to, and a lock there is a priority inversion whose symptom is a dropout. The ring behind it
-is lock-free for that reason, and `trs80_pull_audio` is the one entry point deliberately
-*not* wrapped in a panic guard — recording an error would take a mutex.
+is lock-free for that reason, and `trs80_audio_pull` is the one entry point deliberately
+*not* wrapped in a panic guard — recording an error would take a mutex. It pulls from a port
+taken with `trs80_audio_port`, not from the machine, which a rebuild (Apply, a preset, a store
+switch) replaces whole while the block runs; the port is the same one throughout.
 
 **The machine pauses when the app leaves the screen,** and the disks are written back at
 the same moment. iOS suspends a backgrounded app within seconds and terminates one that

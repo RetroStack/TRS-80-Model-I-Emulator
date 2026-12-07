@@ -30,7 +30,7 @@
 //! [`RingSink::free`] and resamples to match, so a steady overrun corrects itself within
 //! a fraction of a second, and the counter is there to say whether it ever did not.
 
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use trs80_host::AudioSink;
 
@@ -148,6 +148,56 @@ impl AudioSink for RingSink {
             ring.dropped
                 .fetch_add((frames.len() - take) as u64, Ordering::Relaxed);
         }
+    }
+}
+
+/// The audio thread's own handle on the machine's sound: one ring for the machine's whole life,
+/// and whether sound is on.
+///
+/// The audio thread pulled through the machine itself, and the app's thread replaces the
+/// machine whole on a rebuild (Apply, a preset, a store switch) and dropped the old ring: two
+/// threads on one `&mut`, with a use-after-free in the gap. The port is shared instead. The app
+/// takes one when sound starts and pulls only from it; a rebuild hands the same port to the new
+/// machine; and it lives until the last holder lets it go, machine or app.
+pub struct AudioPort {
+    ring: Arc<Ring>,
+    on: AtomicBool,
+}
+
+impl AudioPort {
+    pub fn new(rate: u32) -> Arc<AudioPort> {
+        Arc::new(AudioPort {
+            ring: Ring::new(rate),
+            on: AtomicBool::new(false),
+        })
+    }
+
+    /// Fill a callback's buffer, as [`Ring::pull`], and silence the rest: all of it while sound
+    /// is off. Returns how many frames were real.
+    ///
+    /// Silence rather than the last frames repeated: an underrun is a gap, and a consumer that
+    /// looped its buffer would play a burst of whatever the game last produced, at full volume,
+    /// every time the machine was paused.
+    pub fn pull(&self, out: &mut [f32]) -> usize {
+        let n = if self.on.load(Ordering::Acquire) {
+            self.ring.pull(out)
+        } else {
+            0
+        };
+        out[n..].fill(0.0);
+        n
+    }
+
+    pub fn on(&self) -> bool {
+        self.on.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn set_on(&self, on: bool) {
+        self.on.store(on, Ordering::Release);
+    }
+
+    pub(crate) fn ring(&self) -> &Arc<Ring> {
+        &self.ring
     }
 }
 

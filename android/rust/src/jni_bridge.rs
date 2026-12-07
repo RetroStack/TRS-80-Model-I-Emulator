@@ -28,6 +28,7 @@
 //! string returns `null` on failure *and* throws, so a caller that forgets to catch
 //! still gets a null rather than a plausible-looking empty answer.
 
+use crate::audio::AudioPort;
 use crate::emu::{Emu, KeyTrouble};
 use crate::frame::Look;
 use crate::keys;
@@ -35,11 +36,16 @@ use jni::objects::{JByteArray, JClass, JFloatArray, JIntArray, JObject, JString}
 use jni::sys::{jboolean, jbyte, jdouble, jfloat, jint, jlong, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// Borrow the machine behind a handle, or do nothing.
 ///
 /// A macro rather than a function because the "do nothing" value differs per entry point
 /// and a closure would have to be generic over it anyway.
+///
+/// What this hands out is a `&mut Emu`, so only one thread may be in here with a handle at a
+/// time: the app's own. A rebuild replaces the machine behind it whole. The audio pump pulls
+/// from a port of its own instead, from `nativeAudioPort`, and never comes through here.
 macro_rules! emu {
     // The `void` entry points, which need a bare `return` rather than `return ()`.
     ($handle:expr) => {
@@ -554,24 +560,58 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeSetAudio(
     }
 }
 
-/// Fill an audio callback's buffer. Returns how many frames were real.
+/// A share of the machine's sound port, for the audio pump to pull from with
+/// `nativeAudioPull`, or 0 for a closed handle. Let it go with `nativeAudioPortFree` once the
+/// pump has stopped.
+///
+/// The pump pulled through the machine's handle, and the UI thread replaces the machine whole
+/// on a rebuild: two threads on one machine, and the old ring dropped under a pull in flight.
+/// The port is the same one through every rebuild, and lives until both the machine and the
+/// app have let it go.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeAudioPort(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jlong {
+    let emu = emu!(handle, 0);
+    Arc::into_raw(emu.audio_port()) as jlong
+}
+
+/// Let go of a port from `nativeAudioPort`. 0 is ignored.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeAudioPortFree(
+    _env: JNIEnv,
+    _class: JClass,
+    port: jlong,
+) {
+    if port != 0 {
+        // SAFETY: a port from `nativeAudioPort`, which the app frees once, after its last pull.
+        drop(unsafe { Arc::from_raw(port as *const AudioPort) });
+    }
+}
+
+/// Fill an audio callback's buffer from a port. Returns how many frames were real.
 ///
 /// Called from `AudioTrack`'s writer thread, not the UI thread, and it must not block or
 /// allocate — which is why the ring behind it is lock-free and why this does nothing but
 /// copy. Whatever is not filled is silence, never a repeat of the last frames: a repeat
 /// is a burst of whatever the game last played, at full volume, on every underrun.
 #[no_mangle]
-pub extern "system" fn Java_org_retrostack_trs80_Native_nativePullAudio(
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeAudioPull(
     env: JNIEnv,
     _class: JClass,
-    handle: jlong,
+    port: jlong,
     out: JFloatArray,
     frames: jint,
 ) -> jint {
-    let emu = emu!(handle, 0);
+    // SAFETY: 0 or a port from `nativeAudioPort` not yet freed.
+    let Some(port) = (unsafe { (port as *const AudioPort).as_ref() }) else {
+        return 0;
+    };
     let want = frames.max(0) as usize;
     let mut buf = vec![0.0f32; want];
-    let got = emu.pull_audio(&mut buf);
+    let got = port.pull(&mut buf);
     let floats: Vec<jfloat> = buf.into_iter().map(|f| f as jfloat).collect();
     match env.set_float_array_region(&out, 0, &floats) {
         Ok(()) => got as jint,

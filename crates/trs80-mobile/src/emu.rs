@@ -28,7 +28,7 @@
 //! enums, and nothing on either platform would do anything with a code except look up
 //! the same sentence.
 
-use crate::audio::{Ring, RingSink};
+use crate::audio::{AudioPort, RingSink};
 use crate::frame::{self, Look, FRAME_BYTES};
 use crate::keys;
 use crate::lamps;
@@ -99,7 +99,9 @@ pub struct Emu {
     look: Look,
     /// What `pixels` currently holds, so a redraw with nothing changed costs nothing.
     drawn: Option<(u64, bool, bool, Look)>,
-    audio: Option<Arc<Ring>>,
+    /// The sound's way out, which the audio thread holds a share of and pulls from without
+    /// touching this. The same one through every rebuild; see [`AudioPort`].
+    port: Arc<AudioPort>,
     /// Where files the app hands us are allowed to come from: the app's own storage, its
     /// files directory on Android and its Documents directory on iOS. A phone has no
     /// `--media-dir`, and a path that escaped it would be refused by the operating system
@@ -229,7 +231,7 @@ impl Emu {
             pixels: vec![0u8; FRAME_BYTES],
             look,
             drawn: None,
-            audio: None,
+            port: AudioPort::new(44_100),
             root,
             speed: 1.0,
             paused: false,
@@ -278,7 +280,7 @@ impl Emu {
                 )
             }
         });
-        let audio_was = self.audio.is_some();
+        let audio_was = self.audio_on();
         let (mut next, unread) = Emu::build(
             cfg,
             self.root.clone(),
@@ -286,8 +288,12 @@ impl Emu {
             plan.remount_disks.clone(),
             plan.remount_tapes.clone(),
         )?;
+        // The same port, so the audio thread pulling from it carries on through the rebuild and
+        // never sees the machine being replaced. What is queued is the old machine's.
+        next.port = Arc::clone(&self.port);
+        self.port.ring().flush();
         if audio_was {
-            next.set_audio(true)?;
+            next.plug_audio();
         }
         next.set_speed(self.speed);
         if self.status().paused {
@@ -521,7 +527,7 @@ impl Emu {
     }
 
     pub fn lamps(&self) -> [u8; 7] {
-        lamps::row(&self.view(), self.audio.is_some())
+        lamps::row(&self.view(), self.audio_on())
     }
 
     pub fn look(&self) -> Look {
@@ -854,18 +860,14 @@ impl Emu {
     /// wedged.
     pub fn reset(&self, hard: bool) {
         self.session.reset(hard);
-        if let Some(ring) = &self.audio {
-            // Whatever was queued belongs to the machine that just went away.
-            ring.flush();
-        }
+        // Whatever was queued belongs to the machine that just went away.
+        self.port.ring().flush();
     }
 
     pub fn pause(&mut self) {
         self.asked(true);
         self.session.pause();
-        if let Some(ring) = &self.audio {
-            ring.flush();
-        }
+        self.port.ring().flush();
     }
 
     pub fn resume(&mut self) {
@@ -897,44 +899,39 @@ impl Emu {
     /// The cassette-port *capture* runs either way, so a recording still works and the
     /// app can still say what was played with the sound off.
     pub fn set_audio(&mut self, on: bool) -> Result<(), String> {
-        match (on, &self.audio) {
-            (true, None) => {
-                let ring = Ring::new(44_100);
-                let sink = RingSink(Arc::clone(&ring));
-                self.session.with(|c| c.set_audio(Some(Box::new(sink))));
-                self.audio = Some(ring);
-            }
-            (false, Some(_)) => {
-                self.session.with(|c| c.set_audio(None));
-                self.audio = None;
-            }
-            _ => {}
+        if on == self.audio_on() {
+            return Ok(());
         }
+        if on {
+            self.port.ring().flush();
+            self.plug_audio();
+        } else {
+            self.session.with(|c| c.set_audio(None));
+        }
+        self.port.set_on(on);
         Ok(())
     }
 
-    pub fn audio_on(&self) -> bool {
-        self.audio.is_some()
+    /// Give the machine the port's ring to play into.
+    fn plug_audio(&self) {
+        let sink = RingSink(Arc::clone(self.port.ring()));
+        self.session.with(|c| c.set_audio(Some(Box::new(sink))));
     }
 
-    /// Fill an audio callback's buffer. Returns how many frames were real; the caller
-    /// silences the rest.
-    ///
-    /// Silence rather than the last frames repeated: an underrun is a gap, and a
-    /// consumer that looped its buffer would play a burst of whatever the game last
-    /// produced, at full volume, every time the machine was paused.
+    pub fn audio_on(&self) -> bool {
+        self.port.on()
+    }
+
+    /// A share of the port the audio thread pulls from, for the app to take when sound starts.
+    /// The audio thread pulls only through this, never through the machine: see [`AudioPort`].
+    pub fn audio_port(&self) -> Arc<AudioPort> {
+        Arc::clone(&self.port)
+    }
+
+    /// Fill an audio callback's buffer, as [`AudioPort::pull`]. For tests and the app's own
+    /// thread; the audio thread pulls through [`audio_port`](Self::audio_port).
     pub fn pull_audio(&self, out: &mut [f32]) -> usize {
-        match &self.audio {
-            Some(ring) => {
-                let n = ring.pull(out);
-                out[n..].fill(0.0);
-                n
-            }
-            None => {
-                out.fill(0.0);
-                0
-            }
-        }
+        self.port.pull(out)
     }
 
     /// Frames the machine produced faster than the device could take them.
@@ -943,7 +940,11 @@ impl Emu {
     /// and the bridge's drift servo resamples to match within a fraction of a second.
     /// Worth showing only if it keeps climbing at 1x, which means the device is starved.
     pub fn audio_dropped(&self) -> u64 {
-        self.audio.as_ref().map_or(0, |r| r.dropped())
+        if self.audio_on() {
+            self.port.ring().dropped()
+        } else {
+            0
+        }
     }
 
     // ---- files ----------------------------------------------------------------------
@@ -1138,11 +1139,8 @@ impl Emu {
         self.session
             .with(move |c| c.machine.restore(&snap))
             .map_err(|e| format!("{name}: {e}"))?;
-        if let Some(ring) = &self.audio {
-            // The restore rewound the clock; what is queued is from a timeline that no
-            // longer exists.
-            ring.flush();
-        }
+        // The restore rewound the clock; what is queued is from a timeline that no longer exists.
+        self.port.ring().flush();
         Ok(())
     }
 
@@ -2302,6 +2300,47 @@ mod tests {
         let mut buf = [1.0f32; 16];
         assert_eq!(e.pull_audio(&mut buf), 0);
         assert_eq!(buf, [0.0; 16]);
+    }
+
+    /// The audio thread's port is the same one through rebuilds, and pulling from it while the
+    /// machine is replaced is safe.
+    ///
+    /// The audio thread pulled through the machine itself, which a rebuild replaces whole while
+    /// it runs: two threads on one `&mut`, and the old ring dropped under a pull in flight.
+    #[test]
+    fn the_audio_port_outlives_a_rebuild() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let mut e = emu("audio-port");
+        e.set_audio(true).unwrap();
+        let port = e.audio_port();
+        let stop = Arc::new(AtomicBool::new(false));
+        let pulling = {
+            let (port, stop) = (Arc::clone(&port), Arc::clone(&stop));
+            std::thread::spawn(move || {
+                let mut buf = [0.0f32; 256];
+                let mut pulls = 0u64;
+                while !stop.load(Ordering::Relaxed) {
+                    port.pull(&mut buf);
+                    pulls += 1;
+                }
+                pulls
+            })
+        };
+        for _ in 0..20 {
+            e.reconfigure(MachineConfig::base_16k()).unwrap();
+        }
+        stop.store(true, Ordering::Relaxed);
+        assert!(pulling.join().unwrap() > 0);
+        assert!(
+            Arc::ptr_eq(&port, &e.audio_port()),
+            "a new port after a rebuild"
+        );
+        assert!(port.on() && e.audio_on(), "and sound still on");
+
+        e.set_audio(false).unwrap();
+        let mut buf = [1.0f32; 16];
+        assert_eq!(port.pull(&mut buf), 0);
+        assert_eq!(buf, [0.0; 16], "silence once sound is off");
     }
 
     /// **Compile changes nothing in the machine.** That is what makes it the button you can

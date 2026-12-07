@@ -273,7 +273,20 @@ pub fn serve(
             .map(str::to_owned);
         let started = std::time::Instant::now();
 
-        let answer = handle(agent, method, params);
+        // A call that panics — every call that reads the machine does, once its thread has
+        // gone — is answered as an internal error. Nothing caught it, so `trs80 mcp` exited
+        // and the client simply lost its server. The panic itself is on stderr.
+        let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            handle(agent, method, params)
+        }))
+        .unwrap_or_else(|_| {
+            Err((
+                -32603,
+                "internal error: the emulated machine stopped; restart the server (details \
+                 on stderr)"
+                    .to_string(),
+            ))
+        });
         trs80_host::diag::debug(|| {
             // Both came from the client, so neither may start a line of its own.
             let what = match &tool {
@@ -993,5 +1006,31 @@ mod tests {
         );
         assert_eq!(got[1]["error"]["code"], -32602, "{got:?}");
         a.session.shutdown();
+    }
+
+    /// A tool call on a machine that has stopped gets an internal error, and the server lives.
+    ///
+    /// The agent's reply reads the machine, which panics once its thread is gone, and
+    /// nothing here caught it: `trs80 mcp` exited and the client simply lost its server.
+    #[test]
+    fn a_stopped_machine_is_an_internal_error_not_a_crash() {
+        let mut a = agent();
+        a.session.shutdown();
+        let call = concat!(
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"trs80_state","arguments":{"what":["cpu"]}}}"#,
+            "\n"
+        );
+        let got = replies(&mut a, format!("{call}{call}").as_bytes());
+        assert_eq!(got.len(), 2, "{got:?}");
+        for r in &got {
+            assert_eq!(r["error"]["code"], -32603, "{got:?}");
+            assert!(
+                r["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("machine stopped"),
+                "{got:?}"
+            );
+        }
     }
 }

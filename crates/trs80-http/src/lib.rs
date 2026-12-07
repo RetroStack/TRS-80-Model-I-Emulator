@@ -14,8 +14,9 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 use trs80_agent::{encode, Agent, Body};
 use trs80_core::{CellRect, Roms, TextEncoding};
 use trs80_host::{diag, Session};
@@ -31,6 +32,19 @@ const MAX_HEADERS: usize = 100;
 /// abort that takes the machine thread with it. Measured before the cap: a single 150 MB
 /// header line took this process from 4.6 MB resident to 157 MB, before any auth check.
 const MAX_LINE: u64 = 8 << 10;
+/// The most connections answered at once. Each takes a thread before anything checks who it
+/// is from, so with no limit anyone who could reach the port could open threads until the
+/// process could make no more. The bundled page holds two or three; a script, a few more.
+const MAX_CONNECTIONS: usize = 64;
+/// How long a request's head — its request line and headers — may take to arrive, all told.
+/// The read timeout below is per read, and a peer sending a line now and then never trips it.
+const HEAD_TIME: Duration = Duration::from_secs(10);
+/// How long any one read or write may wait once the head is in.
+const IO_TIME: Duration = Duration::from_secs(30);
+/// What a request that panicked is told. The panic itself is on stderr; the usual cause is the
+/// machine thread having gone, after which every call that reads the machine panics.
+const STOPPED: &str =
+    "internal error: the emulated machine stopped; restart the server (details on stderr)";
 
 pub mod upload;
 pub use upload::{UploadDir, MAX_UPLOAD};
@@ -103,6 +117,63 @@ pub struct Server {
     remote_uploads: bool,
     /// Set by a [`Stop`] to end [`Server::serve`].
     stopping: Arc<AtomicBool>,
+    /// Connections being answered now, against [`MAX_CONNECTIONS`].
+    open: Arc<AtomicUsize>,
+    /// How long a request's head may take; [`HEAD_TIME`] but for tests.
+    head_time: Duration,
+}
+
+/// One of the [`MAX_CONNECTIONS`] places, given back when the connection's thread ends.
+struct Slot(Arc<AtomicUsize>);
+
+impl Slot {
+    fn take(open: &Arc<AtomicUsize>) -> Option<Slot> {
+        if open.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+            open.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
+        Some(Slot(Arc::clone(open)))
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// The socket a request is read from, with the time by which its head must be in.
+///
+/// Each read is given only what is left of that time, so a head trickling in a byte or a
+/// line at a time is cut off when the time is up, not thirty seconds after the last byte.
+struct Timed {
+    stream: TcpStream,
+    until: Option<Instant>,
+}
+
+impl Read for Timed {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if let Some(until) = self.until {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "the request head took too long",
+                ));
+            }
+            self.stream.set_read_timeout(Some(left))?;
+        }
+        self.stream.read(buf)
+    }
+}
+
+/// Whether this is the first accept failure of its kind, which is the one worth reporting:
+/// out of file descriptors, `accept` fails at once and again on every turn of the loop.
+fn first_of_its_kind(
+    seen: &mut std::collections::HashSet<std::io::ErrorKind>,
+    kind: std::io::ErrorKind,
+) -> bool {
+    seen.insert(kind)
 }
 
 /// Ends a running [`Server::serve`] from another thread, such as a signal handler.
@@ -156,7 +227,22 @@ impl Server {
             uploads: None,
             remote_uploads: false,
             stopping: Arc::new(AtomicBool::new(false)),
+            open: Arc::new(AtomicUsize::new(0)),
+            head_time: HEAD_TIME,
         }
+    }
+
+    /// A shorter time for a request's head, so a test need not wait ten seconds.
+    #[cfg(test)]
+    fn with_head_time(mut self, head_time: Duration) -> Self {
+        self.head_time = head_time;
+        self
+    }
+
+    /// The agent, even after a request panicked while holding it. Every later request used
+    /// to panic on the poisoned lock and close without a reply.
+    fn agent(&self) -> MutexGuard<'_, Agent> {
+        self.agent.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// A handle that ends [`Server::serve`] on `listener` when told to.
@@ -249,30 +335,81 @@ impl Server {
     }
 
     /// Serve until the listener is closed or a [`Stop`] says so. One thread per
-    /// connection.
+    /// connection, at most 64 of them.
+    ///
+    /// A tool call holds the agent for as long as it runs — ten seconds of emulated time by
+    /// default, longer if the call asks — and every other request that needs the agent,
+    /// screen reads included, waits for it.
     pub fn serve(self, listener: TcpListener) -> std::io::Result<()> {
         let me = Arc::new(self);
+        let mut seen = std::collections::HashSet::new();
         for stream in listener.incoming() {
             // Before anything else: the connection that woke this loop is the stop's own,
             // not a client to answer.
             if me.stopping.load(Ordering::SeqCst) {
                 break;
             }
-            let Ok(stream) = stream else { continue };
+            let stream = match stream {
+                Ok(stream) => stream,
+                Err(e) => {
+                    // Retried at once, a failure that repeats — no file descriptors left —
+                    // spun a core with nothing said. Said once, and slowed down.
+                    if first_of_its_kind(&mut seen, e.kind()) {
+                        diag::warn(format!("serve: cannot accept a connection: {e}"));
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                    continue;
+                }
+            };
+            // Over the cap, closed unanswered: dropping it is the close.
+            let Some(slot) = Slot::take(&me.open) else {
+                diag::debug(|| "http connection closed: too many open at once");
+                continue;
+            };
             // A connection that opens and then says nothing would otherwise hold its
             // thread for as long as it liked. The thread-per-connection shape is
             // deliberate (see the module header); an idle one costing nothing is not.
-            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(30)));
+            let _ = stream.set_read_timeout(Some(IO_TIME));
+            let _ = stream.set_write_timeout(Some(IO_TIME));
             let me = Arc::clone(&me);
-            std::thread::spawn(move || {
-                let _ = me.handle(stream);
-            });
+            // `thread::spawn` panics when no thread can be made, which ended `serve` and
+            // skipped everything after it, disk write-back included. A connection that
+            // cannot have a thread is closed instead: the failed spawn drops it.
+            let spawned = std::thread::Builder::new()
+                .name("trs80-http".into())
+                .spawn(move || {
+                    let _slot = slot;
+                    me.answer(stream);
+                });
+            if let Err(e) = spawned {
+                diag::warn(format!(
+                    "serve: cannot start a thread for a connection: {e}"
+                ));
+            }
         }
         Ok(())
     }
 
+    /// Answer one connection, and say so with a 500 if answering it panicked.
+    fn answer(&self, stream: TcpStream) {
+        let spare = stream.try_clone().ok();
+        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.handle(stream)));
+        match ran {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => diag::debug(|| format!("http connection ended: {e}")),
+            Err(_) => {
+                if let Some(mut s) = spare {
+                    let _ = reply(&mut s, 500, "text/plain; charset=utf-8", STOPPED.as_bytes());
+                }
+            }
+        }
+    }
+
     fn handle(&self, mut stream: TcpStream) -> std::io::Result<()> {
-        let mut reader = BufReader::new(stream.try_clone()?);
+        let mut reader = BufReader::new(Timed {
+            stream: stream.try_clone()?,
+            until: Some(Instant::now() + self.head_time),
+        });
         let mut line = String::new();
         (&mut reader).take(MAX_LINE).read_line(&mut line)?;
         let mut parts = line.split_whitespace();
@@ -326,6 +463,9 @@ impl Server {
                 chunked = v.trim().eq_ignore_ascii_case("chunked");
             }
         }
+        // The head is in; a body is read against the plain per-read timeout.
+        reader.get_mut().until = None;
+        reader.get_ref().stream.set_read_timeout(Some(IO_TIME))?;
 
         // A header if the caller can set one, the query string if it cannot. The header
         // wins so that a page carrying both is not weakened by a stale URL.
@@ -372,11 +512,10 @@ impl Server {
             ),
             ("GET", "/favicon.ico") => reply(&mut stream, 404, "text/plain", b"not found"),
             ("GET", "/screen.txt") => {
-                let text = self.agent.lock().unwrap().session.screen_text(
-                    CellRect::FULL,
-                    TextEncoding::Unicode,
-                    false,
-                );
+                let text =
+                    self.agent()
+                        .session
+                        .screen_text(CellRect::FULL, TextEncoding::Unicode, false);
                 reply(
                     &mut stream,
                     200,
@@ -385,7 +524,7 @@ impl Server {
                 )
             }
             ("GET", "/screen.png") => {
-                let bmp = self.agent.lock().unwrap().screen_bitmap(CellRect::FULL);
+                let bmp = self.agent().screen_bitmap(CellRect::FULL);
                 match encode::png(&bmp, 2) {
                     Ok(png) => reply(&mut stream, 200, "image/png", &png),
                     Err(e) => reply(&mut stream, 500, "text/plain", e.to_string().as_bytes()),
@@ -409,7 +548,7 @@ impl Server {
                 reader.read_exact(&mut body)?;
                 let text = String::from_utf8_lossy(&body).to_string();
                 let out = {
-                    let mut agent = self.agent.lock().unwrap();
+                    let mut agent = self.agent();
                     match agent.dispatch_json(&text) {
                         Ok(r) => {
                             let body = match &r.body {
@@ -439,7 +578,7 @@ impl Server {
             }
             ("POST", "/upload") => {
                 let drain =
-                    |stream: &mut TcpStream, reader: &mut BufReader<TcpStream>, code, why: &str| {
+                    |stream: &mut TcpStream, reader: &mut BufReader<Timed>, code, why: &str| {
                         let mut sink = Vec::new();
                         let _ = reader.take(len as u64).read_to_end(&mut sink);
                         refuse(stream, code, why.as_bytes())
@@ -479,6 +618,12 @@ impl Server {
                 let mut body = (&mut reader).take(len as u64);
                 match uploads.accept(&filename, len, &mut body) {
                     Ok(path) => {
+                        // Always said: it is the one thing this server writes to disk.
+                        let from = peer.map(|ip| ip.to_string()).unwrap_or_default();
+                        diag::warn(format!(
+                            "serve: saved {} ({len} bytes) from {from}",
+                            path.display()
+                        ));
                         let name = path
                             .file_name()
                             .and_then(|n| n.to_str())
@@ -1027,5 +1172,136 @@ mod tests {
         ] {
             assert!(!is_loopback(no), "{no} should not be loopback");
         }
+    }
+
+    /// A served machine on a loopback port, with `adjust` applied to the server first.
+    fn served(adjust: impl FnOnce(Server) -> Server) -> (Session, std::net::SocketAddr) {
+        let session = Session::spawn(
+            MachineConfig::base_16k(),
+            Roms::embedded(),
+            Speed::Unthrottled,
+        )
+        .unwrap();
+        let server = adjust(Server::new(session.clone(), &Roms::embedded()).unwrap());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || server.serve(listener));
+        (session, addr)
+    }
+
+    fn get_text(addr: std::net::SocketAddr, path: &str) -> String {
+        let mut s = TcpStream::connect(addr).unwrap();
+        let _ = write!(s, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        let mut out = Vec::new();
+        let _ = s.read_to_end(&mut out);
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    /// Whether the server closed `s`, rather than leaving it waiting, within its timeout.
+    fn closed_by_server(s: &mut TcpStream) -> bool {
+        let mut out = Vec::new();
+        match s.read_to_end(&mut out) {
+            Ok(_) => true,
+            Err(e) => !matches!(
+                e.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+            ),
+        }
+    }
+
+    /// A connection beyond the cap is closed at once, and the server serves on.
+    ///
+    /// Every connection took a thread of its own before anything checked who it was from,
+    /// with no limit, so anyone who could reach the port could open threads until the
+    /// process could make no more.
+    #[test]
+    fn connections_beyond_the_cap_are_closed_and_the_server_lives_on() {
+        let (session, addr) = served(|s| s);
+        let idle: Vec<TcpStream> = (0..MAX_CONNECTIONS)
+            .map(|_| TcpStream::connect(addr).unwrap())
+            .collect();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let mut extra = TcpStream::connect(addr).unwrap();
+        extra
+            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .unwrap();
+        assert!(
+            closed_by_server(&mut extra),
+            "the connection over the cap was kept waiting"
+        );
+
+        drop(idle);
+        let answered = (0..50).any(|_| {
+            let ok = get_text(addr, "/screen.txt").contains("200 OK");
+            if !ok {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            ok
+        });
+        assert!(answered, "the server stopped serving");
+        session.shutdown();
+    }
+
+    /// A request head that arrives a line at a time is cut off after a fixed time.
+    ///
+    /// The thirty-second timeout applied to each read, so a peer sending a header line now
+    /// and then held its thread for as long as it cared to.
+    #[test]
+    fn a_head_that_trickles_in_is_cut_off() {
+        let (session, addr) = served(|s| s.with_head_time(std::time::Duration::from_millis(300)));
+        let mut s = TcpStream::connect(addr).unwrap();
+        let mut w = s.try_clone().unwrap();
+        std::thread::spawn(move || {
+            let _ = w.write_all(b"GET /screen.txt HTTP/1.1\r\n");
+            for _ in 0..60 {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                if w.write_all(b"X-Slow: 1\r\n").is_err() {
+                    break;
+                }
+            }
+        });
+        s.set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .unwrap();
+        assert!(
+            closed_by_server(&mut s),
+            "the trickling head was waited for"
+        );
+        session.shutdown();
+    }
+
+    /// A tool call on a machine that has stopped gets a 500 that says so, every time.
+    ///
+    /// The call panicked on the connection's thread, which poisoned the agent's lock, and
+    /// every later request panicked on `lock().unwrap()` and closed without a reply.
+    #[test]
+    fn a_stopped_machine_answers_500_and_the_server_goes_on() {
+        let (session, addr) = served(|s| s);
+        session.shutdown();
+        for _ in 0..2 {
+            let mut s = TcpStream::connect(addr).unwrap();
+            let body = r#"{"tool":"trs80_state","what":["cpu"]}"#;
+            write!(
+                s,
+                "POST /tool HTTP/1.1\r\nHost: {addr}\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            let mut out = String::new();
+            let _ = s.read_to_string(&mut out);
+            assert!(out.contains("500"), "{out}");
+            assert!(out.contains("machine stopped"), "{out}");
+        }
+    }
+
+    /// An accept that fails is reported once for each kind of failure, not once a turn.
+    #[test]
+    fn an_accept_error_is_reported_once_per_kind() {
+        let mut seen = std::collections::HashSet::new();
+        assert!(first_of_its_kind(&mut seen, std::io::ErrorKind::Other));
+        assert!(!first_of_its_kind(&mut seen, std::io::ErrorKind::Other));
+        assert!(first_of_its_kind(
+            &mut seen,
+            std::io::ErrorKind::ConnectionAborted
+        ));
     }
 }

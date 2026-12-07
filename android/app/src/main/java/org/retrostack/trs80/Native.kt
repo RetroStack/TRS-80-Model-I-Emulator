@@ -329,7 +329,10 @@ object Native {
      */
     external fun nativeStoreNext(handle: Long): String?
 
-    /** The answer to [ticket]: what came back, or with [bytes] null, [why] nothing did. */
+    /**
+     * The answer to [ticket]: with [why] null, what came back, a null [bytes] read as empty.
+     * Otherwise [why] nothing did.
+     */
     external fun nativeStoreDone(handle: Long, ticket: Long, bytes: ByteArray?, why: String?)
 
     /**

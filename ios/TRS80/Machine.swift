@@ -654,11 +654,6 @@ final class Machine {
     func storeDone(_ ticket: UInt64, _ answer: Result<Data, Error>) {
         call { h in
             switch answer {
-            case .success(let data) where data.isEmpty:
-                // Never a null pointer for an answer that came back empty: null means "no
-                // answer", and the library would read it as a failure.
-                var nothing: UInt8 = 0
-                trs80_store_done(h, ticket, &nothing, 0, nil)
             case .success(let data):
                 data.withUnsafeBytes { raw in
                     trs80_store_done(

@@ -465,7 +465,7 @@ char *trs80_memory(trs80_t *handle, int at, int rows, int width, int cursor);
 /**
  * Where `needle` next appears at or after `from`, wrapping once. `3E 05` is bytes, `"SCORE"`
  * in quotes is text as the machine draws it, `=7D00` is a 16-bit word. -1 for nowhere; -2 when
- * the needle cannot be read, with the reason in trs80_last_error.
+ * the needle cannot be read, with the reason in trs80_last_error (Android's binding throws it).
  */
 int trs80_find(trs80_t *handle, const char *needle, int from);
 
@@ -490,7 +490,10 @@ void trs80_store_open(trs80_t *handle, bool again);
  */
 char *trs80_store_next(trs80_t *handle);
 
-/** The answer to `ticket`: `len` bytes at `bytes`, or with `bytes` NULL, `why` there are none. */
+/**
+ * The answer to `ticket`. With `why` NULL, it is the `len` bytes at `bytes`, and an empty answer
+ * is still an answer, so `bytes` may be NULL when `len` is 0. Otherwise `why` none came.
+ */
 void trs80_store_done(trs80_t *handle, uint64_t ticket, const unsigned char *bytes, size_t len,
                       const char *why);
 

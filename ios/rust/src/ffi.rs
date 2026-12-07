@@ -661,7 +661,6 @@ pub unsafe extern "C" fn trs80_file(
     })
 }
 
-
 /// Load a `.cmd`, `.bas` or `.asm`. Returns JSON — `{"said": "...", "entry": 32512}` — or
 /// null. The caller frees it.
 ///
@@ -916,7 +915,8 @@ pub extern "C" fn trs80_memory(
 /// Where `needle` next appears at or after `from`.
 ///
 /// -1 for nowhere. -2 when the needle cannot be read, with the reason — which says how to write
-/// one — in `trs80_last_error`.
+/// one — in `trs80_last_error`. Android's binding throws the reason instead, so it has no -2:
+/// the two differ only in how the refusal reaches the app.
 ///
 /// # Safety
 ///
@@ -968,8 +968,10 @@ pub extern "C" fn trs80_store_next(handle: *mut c_void) -> *mut c_char {
     })
 }
 
-/// The answer to request `ticket`: `len` bytes at `bytes`, or with `bytes` null, `why` there
-/// are none.
+/// The answer to request `ticket`. With `why` null, it is the `len` bytes at `bytes`, which may
+/// be null when `len` is 0. Otherwise `why` none came. As with [`trs80_chat_done`], an empty
+/// answer is told apart by `why` rather than by a null `bytes`, which is what an empty buffer
+/// can arrive as.
 ///
 /// # Safety
 ///
@@ -985,9 +987,10 @@ pub unsafe extern "C" fn trs80_store_done(
 ) {
     guarded((), || {
         let emu = emu!(handle);
-        let answer = match bytes.is_null() {
-            true => Err(borrow(why).unwrap_or("the request failed").to_string()),
-            false => Ok(std::slice::from_raw_parts(bytes, len).to_vec()),
+        let answer = match (why.is_null(), bytes.is_null()) {
+            (false, _) => Err(borrow(why).unwrap_or("the request failed").to_string()),
+            (true, true) => Ok(Vec::new()),
+            (true, false) => Ok(std::slice::from_raw_parts(bytes, len).to_vec()),
         };
         emu.store_done(ticket, answer);
     })
@@ -1240,7 +1243,6 @@ pub extern "C" fn trs80_chat_do(handle: *mut c_void, what: c_int) {
     })
 }
 
-
 /// Check the key typed for `provider` before it is kept, or with `list`, list its models. False,
 /// with the reason in [`trs80_last_error`], for a provider there is no such thing as.
 ///
@@ -1393,7 +1395,10 @@ mod tests {
         assert!(!port.is_null());
         unsafe { trs80_free(handle) };
         let mut buf = [0.75f32; 32];
-        assert_eq!(unsafe { trs80_audio_pull(port, buf.as_mut_ptr(), buf.len()) }, 0);
+        assert_eq!(
+            unsafe { trs80_audio_pull(port, buf.as_mut_ptr(), buf.len()) },
+            0
+        );
         assert_eq!(buf, [0.0; 32]);
         unsafe { trs80_audio_port_free(port) };
     }
@@ -1575,6 +1580,39 @@ mod tests {
         assert!(!why.is_null(), "an unreadable search leaves its reason");
         unsafe { trs80_string_free(why) };
 
+        unsafe { trs80_free(handle) };
+    }
+
+    /// An answer that came back empty is still an answer. It was told from a failure by a null
+    /// pointer, which is what an empty buffer can cross as, so Swift had to make up a byte to
+    /// point at; now, as with the chat, only a reason means nothing came.
+    #[test]
+    fn an_empty_store_answer_is_an_answer() {
+        let root = root("store-empty");
+        let handle = unsafe { trs80_new(root.as_ptr(), std::ptr::null(), false, false) };
+        assert!(!handle.is_null());
+        trs80_store_open(handle, false);
+        let next = trs80_store_next(handle);
+        assert!(!next.is_null(), "the catalogue is asked for");
+        let text = unsafe { CStr::from_ptr(next) }
+            .to_str()
+            .unwrap()
+            .to_string();
+        unsafe { trs80_string_free(next) };
+        let ticket = serde_json::from_str::<serde_json::Value>(&text).unwrap()["ticket"]
+            .as_u64()
+            .unwrap();
+        unsafe { trs80_store_done(handle, ticket, std::ptr::null(), 0, std::ptr::null()) };
+        let rows = trs80_store_rows(handle);
+        let text = unsafe { CStr::from_ptr(rows) }
+            .to_str()
+            .unwrap()
+            .to_string();
+        unsafe { trs80_string_free(rows) };
+        assert!(
+            !text.contains("could not be reached"),
+            "an empty answer is not a failure: {text}"
+        );
         unsafe { trs80_free(handle) };
     }
 
@@ -1764,9 +1802,21 @@ mod tests {
 
         // A key that could not be had is said as that: nothing went, so nothing failed to come.
         for (missed, why, said) in [
-            (CHAT_KEY_UNREADABLE, "denied", "The key could not be read: denied"),
-            (CHAT_NO_KEY, "", "No key is kept; add one in the settings (the gear)"),
-            (CHAT_TYPED_KEY_GONE, "", "The key typed in the settings has gone; type it again"),
+            (
+                CHAT_KEY_UNREADABLE,
+                "denied",
+                "The key could not be read: denied",
+            ),
+            (
+                CHAT_NO_KEY,
+                "",
+                "No key is kept; add one in the settings (the gear)",
+            ),
+            (
+                CHAT_TYPED_KEY_GONE,
+                "",
+                "The key typed in the settings has gone; type it again",
+            ),
         ] {
             trs80_chat_do(handle, CHAT_CLEAR);
             assert!(unsafe { trs80_chat_ask(handle, hello.as_ptr()) });

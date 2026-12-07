@@ -36,6 +36,7 @@ use crate::keys;
 use jni::objects::{JByteArray, JClass, JFloatArray, JIntArray, JObject, JString};
 use jni::sys::{jboolean, jbyte, jdouble, jfloat, jint, jlong, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -575,12 +576,33 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeAudioPortFree(
     }
 }
 
+thread_local! {
+    /// The audio pump's buffer, kept between pulls. The pump asks for the same number of
+    /// frames every time, so only its first pull allocates.
+    static PULLED: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
+}
+
+/// `want` frames from `port` into `buf`, silence where nothing came and all of it for a dead
+/// port. Returns how many frames were real. `buf` only grows, so a steady pump reuses it.
+fn pull_into(port: Option<&AudioPort>, buf: &mut Vec<f32>, want: usize) -> usize {
+    buf.resize(want, 0.0);
+    match port {
+        Some(port) => port.pull(buf),
+        None => {
+            buf.fill(0.0);
+            0
+        }
+    }
+}
+
 /// Fill an audio callback's buffer from a port. Returns how many frames were real.
 ///
 /// Called from `AudioTrack`'s writer thread, not the UI thread, and it must not block or
 /// allocate — which is why the ring behind it is lock-free and why this does nothing but
-/// copy. Whatever is not filled is silence, never a repeat of the last frames: a repeat
-/// is a burst of whatever the game last played, at full volume, on every underrun.
+/// copy, through a buffer kept from one pull to the next (`jfloat` is `f32`, so it goes over
+/// as it is). Whatever is not filled is silence, never a repeat of the last frames: a repeat
+/// is a burst of whatever the game last played, at full volume, on every underrun. That holds
+/// for a dead port too, as it does for the C binding: the array is zeroed, not left as it was.
 #[no_mangle]
 pub extern "system" fn Java_org_retrostack_trs80_Native_nativeAudioPull(
     env: JNIEnv,
@@ -590,17 +612,19 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeAudioPull(
     frames: jint,
 ) -> jint {
     // SAFETY: 0 or a port from `nativeAudioPort` not yet freed.
-    let Some(port) = (unsafe { (port as *const AudioPort).as_ref() }) else {
-        return 0;
-    };
-    let want = frames.max(0) as usize;
-    let mut buf = vec![0.0f32; want];
-    let got = port.pull(&mut buf);
-    let floats: Vec<jfloat> = buf.into_iter().map(|f| f as jfloat).collect();
-    match env.set_float_array_region(&out, 0, &floats) {
-        Ok(()) => got as jint,
-        Err(_) => 0,
-    }
+    let port = unsafe { (port as *const AudioPort).as_ref() };
+    // No more than the array holds: writing past its end would leave an exception pending on
+    // the pump's thread.
+    let room = env.get_array_length(&out).unwrap_or(0).max(0) as usize;
+    let want = (frames.max(0) as usize).min(room);
+    PULLED.with_borrow_mut(|buf| {
+        let got = pull_into(port, buf, want);
+        let floats: &[jfloat] = &buf[..want];
+        match env.set_float_array_region(&out, 0, floats) {
+            Ok(()) => got as jint,
+            Err(_) => 0,
+        }
+    })
 }
 
 // ---- media, files and panels --------------------------------------------------------
@@ -1085,7 +1109,8 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeMemory<'a>(
 }
 
 /// Where `needle` next appears at or after `from`, or -1 for nowhere. Throws when the needle
-/// cannot be read, with the reason — which says how to write one.
+/// cannot be read, with the reason — which says how to write one. The C binding returns -2 with
+/// the reason left to be read instead; the two differ only in how the refusal reaches the app.
 #[no_mangle]
 pub extern "system" fn Java_org_retrostack_trs80_Native_nativeFind(
     mut env: JNIEnv,
@@ -1136,7 +1161,8 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeStoreNext<'a>(
     }
 }
 
-/// The answer to request `ticket`: its bytes, or with `bytes` null, `why` there are none.
+/// The answer to request `ticket`. With `why` null, it is `bytes`, null read as empty. Otherwise
+/// `why` none came. As with the chat, a reason is what says nothing came, never a null array.
 #[no_mangle]
 pub extern "system" fn Java_org_retrostack_trs80_Native_nativeStoreDone(
     mut env: JNIEnv,
@@ -1147,9 +1173,12 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeStoreDone(
     why: JString,
 ) {
     let emu = emu!(handle);
-    let answer = match bytes.is_null() {
-        true => Err(rust_string(&mut env, &why).unwrap_or_else(|| "the request failed".into())),
-        false => env
+    let answer = match (why.is_null(), bytes.is_null()) {
+        (false, _) => {
+            Err(rust_string(&mut env, &why).unwrap_or_else(|| "the request failed".into()))
+        }
+        (true, true) => Ok(Vec::new()),
+        (true, false) => env
             .convert_byte_array(&bytes)
             .map_err(|e| format!("the answer could not be read: {e}")),
     };
@@ -1220,5 +1249,41 @@ fn said<'a>(env: &mut JNIEnv<'a>, done: Result<String, String>) -> JString<'a> {
     match done {
         Ok(said) => java_string(env, &said),
         Err(e) => throw(env, &e, JString::from(JObject::null())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A pull through a closed port is silence over the whole buffer, as the C binding gives:
+    /// it returned before touching the array, so the pump played whatever its last pull left
+    /// there, on a loop.
+    #[test]
+    fn a_dead_port_pulls_silence() {
+        let mut buf = vec![0.5f32; 8];
+        assert_eq!(pull_into(None, &mut buf, 8), 0);
+        assert_eq!(buf, [0.0; 8]);
+    }
+
+    /// The pump's buffer is made once: every pull of the same size reuses it, where each pull
+    /// made two new vectors on the audio thread.
+    #[test]
+    fn a_steady_pump_reuses_its_buffer() {
+        let port = AudioPort::new(44_100);
+        let mut buf = Vec::new();
+        assert_eq!(pull_into(Some(&port), &mut buf, 256), 0, "sound is off");
+        assert_eq!(buf, [0.0; 256]);
+        let made = buf.as_ptr();
+        buf[0] = 1.0;
+        pull_into(Some(&port), &mut buf, 256);
+        assert_eq!(buf.as_ptr(), made, "no new buffer");
+        assert_eq!(buf[0], 0.0, "and what nothing filled is silence");
+        pull_into(Some(&port), &mut buf, 128);
+        assert_eq!(
+            (buf.len(), buf.as_ptr()),
+            (128, made),
+            "a shorter pull keeps it too"
+        );
     }
 }

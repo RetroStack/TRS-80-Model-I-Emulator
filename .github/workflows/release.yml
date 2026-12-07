@@ -5,8 +5,10 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+# Read only for the builds, which run every dependency's build scripts; only the publish job,
+# which uploads the archives to the release, can write.
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -49,6 +51,10 @@ jobs:
             os: windows-2022
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        # The token is not left in .git/config: the build runs the build scripts and
+        # proc-macros of every crate in the lockfile, and none of them needs to push.
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
         with:
           toolchain: stable
@@ -126,8 +132,14 @@ jobs:
     needs: build
     runs-on: ubuntu-22.04
     if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        # The token is not left in .git/config: the build runs the build scripts and
+        # proc-macros of every crate in the lockfile, and none of them needs to push.
+        with:
+          persist-credentials: false
 
       # Nothing else ties the tag to what the binaries will report. Tagging v0.2.0
       # with Cargo.toml left at 0.1.0 would publish archives named for one version

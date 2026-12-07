@@ -8,8 +8,8 @@
 //! Undo AI edit puts back what was there before them.
 //!
 //! The provider, the model and Ollama's address are saved in the `[chat]` table of the settings
-//! file, and a key only in the keychain, under [`trs80_host::keychain::SERVICE`] and the provider's
-//! id.
+//! file when the chat's Save is pressed, whether or not the window's other settings are saved,
+//! and a key only in the keychain, under [`trs80_host::keychain::SERVICE`] and the provider's id.
 //!
 //! Nothing is fetched and no key is read until the tab is first shown.
 
@@ -202,6 +202,8 @@ pub(crate) struct ChatTab {
     addresses_file: Option<PathBuf>,
     /// Clear or Forget key pressed, waiting for a yes: asked inline, as the disk panel asks.
     asking: Option<Ask>,
+    /// Save has just put new settings in use, for the window to keep in its settings file.
+    applied: bool,
 }
 
 /// The file the confirmed Ollama addresses are kept in, one a line, in this user's own folder.
@@ -296,6 +298,7 @@ impl ChatTab {
             confirmed: Vec::new(),
             addresses_file: None,
             asking: None,
+            applied: false,
         }
     }
 
@@ -620,9 +623,15 @@ impl ChatTab {
         if let Some(chat) = &mut self.chat {
             chat.set_setup(self.setup.clone());
         }
+        self.applied = true;
         if self.setup.model.is_empty() {
             self.list(self.setup.provider);
         }
+    }
+
+    /// Whether Save has put new settings in use since this was last asked.
+    pub(crate) fn take_applied(&mut self) -> bool {
+        std::mem::take(&mut self.applied)
     }
 
     fn forget(&mut self) {
@@ -803,6 +812,36 @@ impl App {
             self.editor.dirty = true;
             self.editor.breaks.edited();
         }
+        if self.chat.take_applied() {
+            self.keep_chat_settings();
+        }
+    }
+
+    /// Write the chat's provider, model and address into the settings file as Save is pressed,
+    /// as the phones do, and not only with the window's other settings: those are written on the
+    /// way out only when asked, while the key goes to the keychain at once, so the next start
+    /// had the key, the default provider and no model.
+    ///
+    /// Only the `[chat]` table changes, in the file as it is now, and only when this window
+    /// keeps a settings file. A file not written yet gets the table alone.
+    fn keep_chat_settings(&mut self) {
+        let Some(path) = self.save_to.clone() else {
+            return;
+        };
+        let chat = self.chat.saved();
+        let mut file = if path.exists() {
+            match trs80_host::Settings::read(&path) {
+                Ok(file) => file,
+                Err(e) => return self.fail(format!("the chat settings were not kept: {e}")),
+            }
+        } else {
+            trs80_host::Settings::default()
+        };
+        file.chat = chat.clone();
+        if let Err(e) = file.write(&path) {
+            return self.fail(format!("the chat settings were not kept: {e}"));
+        }
+        self.started.chat = chat;
     }
 
     /// The Chat tab: the transcript, or the settings while they are open, over the prompt.
@@ -1999,6 +2038,37 @@ mod tests {
         let chat = harness.state().chat.chat.as_ref().expect("begun");
         assert_eq!(chat.rows()[0], Row::You("first\nsecond".into()));
         assert_eq!(net.carried(MESSAGES).len(), 1);
+        harness.state().session.shutdown();
+    }
+
+    /// The chat's Save keeps the provider and model in the settings file then, as the phones do.
+    ///
+    /// They went into the file only with the window's other settings, which are written on the
+    /// way out only when asked: the key went to the keychain at once, so the next start had the
+    /// key, the default provider and no model.
+    #[test]
+    fn save_keeps_the_provider_and_model_in_the_settings_file() {
+        let dir = Scratch::new("chat-save");
+        let file = dir.0.join("trs80.toml");
+        let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
+        let saved = ready(&keys);
+        let mut app = app(&keys, &net, saved);
+        app.save_to = Some(file.clone());
+        assert!(
+            !app.save_on_exit,
+            "the window's own settings are not saved on the way out"
+        );
+        let mut harness = harness(app);
+        harness.run();
+        harness.state_mut().chat.open_settings();
+        harness.state_mut().chat.form.as_mut().unwrap().model = "claude-next".into();
+        harness.run();
+        harness.get_by_label("Save").click();
+        until(&mut harness, |app| app.chat.form.is_none());
+        harness.run();
+        let kept = trs80_host::Settings::read(&file).expect("the file was written");
+        assert_eq!(kept.chat.provider.as_deref(), Some("anthropic"));
+        assert_eq!(kept.chat.model.as_deref(), Some("claude-next"));
         harness.state().session.shutdown();
     }
 

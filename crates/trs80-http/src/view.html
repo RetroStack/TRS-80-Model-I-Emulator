@@ -45,6 +45,9 @@
   footer { display: grid; gap: 6px; justify-items: center; letter-spacing: .04em }
   #pill { color: #6f9a6f }
   #note { color: #b0a06a; min-height: 1em }
+  /* An error looks like one, and says so in words too, for readers who cannot tell the
+     colours apart. */
+  #note.error { color: #ff9a7a }
   /* Announced but not drawn: see the two status regions below. */
   .sr-only {
     position: absolute; width: 1px; height: 1px; overflow: hidden;
@@ -132,6 +135,8 @@
 </html>
 <script>
   const TOKEN = '{{TOKEN}}';
+  // The server's own cap, so a file too large to take is caught before it is sent.
+  const MAX_UPLOAD = Number('{{MAX_UPLOAD}}');
   const img = document.getElementById('screen');
   const kbd = document.getElementById('kbd');
   const frame = document.getElementById('frame');
@@ -274,29 +279,42 @@
   file.addEventListener('change', async () => {
     const f = file.files[0];
     if (!f) return;
-    // Header values must be ASCII, and the server refuses anything but these characters
-    // anyway — so say so here rather than sending something that cannot succeed.
-    if (!/^[A-Za-z0-9._-]{1,64}$/.test(f.name) || f.name.startsWith('.')) {
-      return say('rename it first: letters, digits, dot, dash and underscore only');
-    }
-    say('sending ' + f.name + '…');
-    const r = await fetch('/upload', {
-      method: 'POST',
-      headers: { 'X-TRS80-Token': TOKEN, 'X-TRS80-Filename': f.name },
-      body: f
-    });
-    const text = await r.text();
-    file.value = '';
-    if (!r.ok) return say(text);
-    say('sent — it is in the list now');
-    await loadLibrary();
-    // Picked, so the next press of the button loads what was just sent.
-    let stored = '';
-    try { stored = JSON.parse(text).name || ''; } catch (_) {}
-    const at = items.findIndex(item => item.name === stored);
-    if (at >= 0) {
-      lib.selectedIndex = at;
-      refreshAction();
+    // Whatever happens, the picker is left ready for the next file. A request that failed
+    // outright — the server gone, or a refusal arriving as a reset — said nothing at all.
+    try {
+      // Header values must be ASCII, and the server refuses anything but these characters
+      // anyway — so say so here rather than sending something that cannot succeed.
+      if (!/^[A-Za-z0-9._-]{1,64}$/.test(f.name) || f.name.startsWith('.')) {
+        return say('rename it first: letters, digits, dot, dash and underscore only', 'error');
+      }
+      // Too large is answered by a refusal the browser often sees as a reset, so it is
+      // caught here, where it can be said plainly.
+      if (f.size > MAX_UPLOAD) {
+        return say(f.name + ' is too large: an upload can be at most ' +
+          (MAX_UPLOAD >> 20) + ' MB', 'error');
+      }
+      say('sending ' + f.name + '…');
+      const r = await fetch('/upload', {
+        method: 'POST',
+        headers: { 'X-TRS80-Token': TOKEN, 'X-TRS80-Filename': f.name },
+        body: f
+      });
+      const text = await r.text();
+      if (!r.ok) return say(text, 'error');
+      say('sent — it is in the list now');
+      await loadLibrary();
+      // Picked, so the next press of the button loads what was just sent.
+      let stored = '';
+      try { stored = JSON.parse(text).name || ''; } catch (_) {}
+      const at = items.findIndex(item => item.name === stored);
+      if (at >= 0) {
+        lib.selectedIndex = at;
+        refreshAction();
+      }
+    } catch (_) {
+      say('could not reach the emulator', 'error');
+    } finally {
+      file.value = '';
     }
   });
 
@@ -305,27 +323,40 @@
     const item = items[lib.selectedIndex];
     if (!item) return;
     loadBtn.disabled = true;
-    const r = await tool({ tool: 'trs80_file', op: 'load', kind: 'media', name: item.name });
-    loadBtn.disabled = false;
-    if (r.error) return say(r.error);
-    say((r.body && r.body.text) || 'loaded');
-    bump();
-    if (!action(item).start) return;
-    if (!r.data || r.data.entry == null) {
-      return say('loaded, but it names no entry point, so nothing was started');
+    // The button comes back however the request ends. A request that failed outright left
+    // it disabled for good, with nothing said.
+    try {
+      const r = await tool({ tool: 'trs80_file', op: 'load', kind: 'media', name: item.name });
+      if (r.error) return say(r.error, 'error');
+      say((r.body && r.body.text) || 'loaded');
+      bump();
+      if (!action(item).start) return;
+      if (!r.data || r.data.entry == null) {
+        return say('loaded, but it names no entry point, so nothing was started');
+      }
+      // A string, as every address in a tool call is. The entry went as a JSON number, the
+      // agent refused it, and the program sat loaded and stopped without a word.
+      const s = await tool({ tool: 'trs80_run', start: '0x' + r.data.entry.toString(16), ms: 0 });
+      if (s.error) say(s.error, 'error');
+    } catch (_) {
+      say('could not reach the emulator', 'error');
+    } finally {
+      refreshAction();
     }
-    // A string, as every address in a tool call is. The entry went as a JSON number, the
-    // agent refused it, and the program sat loaded and stopped without a word.
-    const s = await tool({ tool: 'trs80_run', start: '0x' + r.data.entry.toString(16), ms: 0 });
-    if (s.error) say(s.error);
   });
 
+  // A notice clears itself after four seconds; an error stays until the next message, so a
+  // long refusal is not gone before it is read. Both go to the screen reader's region.
   let noteTimer = 0;
-  function say(text) {
-    note.textContent = text;
-    typing.textContent = text;
+  function say(text, kind) {
+    const error = kind === 'error';
+    note.textContent = error ? 'Error: ' + text : text;
+    note.classList.toggle('error', error);
+    typing.textContent = note.textContent;
     clearTimeout(noteTimer);
-    noteTimer = setTimeout(() => { note.textContent = ''; }, 4000);
+    if (!error) {
+      noteTimer = setTimeout(() => { note.textContent = ''; }, 4000);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -392,7 +423,7 @@
           // The keystroke still lands: the call schedules it and runs past it in one
           // turn before returning. `echo:"none"` because the poll shows the result.
           const j = await tool({ tool: 'trs80_key', settle: 'none', echo: 'none', ...item });
-          if (j.error) say(j.error);
+          if (j.error) say(j.error, 'error');
           else if (j.header) show(j.header);
           announce(!j.error, 'the emulator returned an error');
         } catch (e) {
@@ -557,7 +588,14 @@
     try {
       const j = await tool({ tool: 'trs80_state', what: ['cpu', 'config'] });
       show(j.header ?? j.error ?? '');
+      // Back after a break: the library and the upload route are asked again, since the
+      // server that answers may be a new one, started with other folders or flags.
+      const back = connected === false;
       announce(!j.error, 'the emulator returned an error');
+      if (back) {
+        loadLibrary().catch(() => {});
+        probeUpload().catch(() => {});
+      }
     } catch (e) {
       status.textContent = 'disconnected';
       status.title = '';
@@ -572,8 +610,8 @@
   (async function loop() {
     // Once, at startup: the folder does not change under a running server, and a Rescan
     // button would be a control for a case that does not arise here.
-    loadLibrary();
-    probeUpload();
+    loadLibrary().catch(() => {});
+    probeUpload().catch(() => {});
     for (;;) {
       await tick();
       await new Promise(r => setTimeout(r, Date.now() < fastUntil ? 80 : 200));

@@ -527,7 +527,9 @@ impl Server {
                 &mut stream,
                 200,
                 "text/html; charset=utf-8",
-                PAGE.replace("{{TOKEN}}", &self.token).as_bytes(),
+                PAGE.replace("{{TOKEN}}", &self.token)
+                    .replace("{{MAX_UPLOAD}}", &MAX_UPLOAD.to_string())
+                    .as_bytes(),
             ),
             ("GET", "/favicon.ico") => reply(&mut stream, 404, "text/plain", b"not found"),
             ("GET", "/screen.txt") => {
@@ -926,9 +928,11 @@ mod tests {
         // And the page carries it, or the browser view could never call anything.
         let page = String::from_utf8_lossy(&get("/")).into_owned();
         assert!(page.contains(&token), "the served page has no token in it");
+        assert!(!page.contains("{{"), "a placeholder was not substituted");
+        // The page's size check uses the server's own cap, not a copy of it.
         assert!(
-            !page.contains("{{TOKEN}}"),
-            "the placeholder was not substituted"
+            page.contains(&format!("Number('{MAX_UPLOAD}')")),
+            "the page does not carry the upload cap"
         );
         session.shutdown();
     }

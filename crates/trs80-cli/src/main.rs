@@ -117,12 +117,13 @@ struct MachineArgs {
     /// Override the RAM size: 4k, 16k, 32k or 48k.
     #[arg(long)]
     ram: Option<String>,
-    /// Force the Expansion Interface on or off.
-    #[arg(long)]
+    /// Force the Expansion Interface on or off. A bare `--ei` means on.
+    #[arg(long, num_args = 0..=1, default_missing_value = "true")]
     ei: Option<bool>,
-    /// Fit the lowercase modification.
-    #[arg(long)]
-    lowercase: bool,
+    /// Fit the lowercase modification. `--lowercase false` takes out one the machine or
+    /// a settings file already has.
+    #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+    lowercase: Option<bool>,
     /// Initial speed: `1x` (authentic), `max`, or any multiplier. Default: 1x.
     #[arg(long)]
     speed: Option<String>,
@@ -246,8 +247,9 @@ struct MachineArgs {
     /// `trs80_state what:["events"]`, and in the window on the Storage tab's Printer group.
     /// Without it the status port never reports ready and
     /// `LPRINT` hangs, exactly as on a real machine with nothing plugged in.
-    #[arg(long)]
-    printer: bool,
+    /// `--printer false` unplugs one a settings file attached, leaving the card fitted.
+    #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+    printer: Option<bool>,
     /// Read saved settings from this file instead of looking for ./trs80.toml.
     ///
     /// Naming a file is an explicit act, so this works for every subcommand — including
@@ -555,13 +557,13 @@ impl MachineArgs {
                 (true, _) => Some("--disk0..3"),
                 (_, Some(_)) => Some("--serial"),
                 _ if self.doubler()?.is_some_and(|d| d != Doubler::None) => Some("--doubler"),
-                _ if self.printer => Some("--printer"),
+                _ if self.printer == Some(true) => Some("--printer"),
                 _ => None,
             };
             if let Some(flag) = wants {
                 bail!("{flag} needs an Expansion Interface to fit it to, and --ei false says there is none");
             }
-            return finish(cfg, self.lowercase);
+            return finish(cfg, self.lowercase, false);
         }
         // A larger RAM size implies the Expansion Interface, since that is where the
         // memory physically lives.
@@ -570,10 +572,15 @@ impl MachineArgs {
         }
         // Fitting the card and doing something with the bytes are two settings; the
         // flag means both, since nobody asks for a printer in order to have LPRINT hang.
-        if self.printer {
-            let ei = cfg.ei.get_or_insert_with(Default::default);
-            ei.printer_port = true;
-            cfg.printer = trs80_core::PrinterConfig::Capture;
+        // `false` unplugs the printer and leaves the card, which is the machine's.
+        match self.printer {
+            Some(true) => {
+                let ei = cfg.ei.get_or_insert_with(Default::default);
+                ei.printer_port = true;
+                cfg.printer = trs80_core::PrinterConfig::Capture;
+            }
+            Some(false) => cfg.printer = trs80_core::PrinterConfig::Off,
+            None => {}
         }
         // These run for every preset, not only for one that already has an interface.
         // Both fit an Expansion Interface when they need one, which is what makes
@@ -587,11 +594,8 @@ impl MachineArgs {
         // modification is the one that shows: without it LDOS renders its own copyright
         // line as mojibake, which is what a real machine does and not what someone who
         // typed a name was asking about.
-        let lowercase = match self.dos()? {
-            Some((dos, _)) => self.lowercase || dos.lowercase(),
-            None => self.lowercase,
-        };
-        finish(cfg, lowercase)
+        let dos_wants = self.dos()?.is_some_and(|(dos, _)| dos.lowercase());
+        finish(cfg, self.lowercase, dos_wants)
     }
 
     /// Fit a controller when the command line implies one.
@@ -1127,8 +1131,13 @@ fn type_timeout(a: &RunArgs) -> Option<f64> {
         .or(if waiting { Some(RUN_WAIT_MS) } else { None })
 }
 
-fn finish(mut cfg: MachineConfig, lowercase: bool) -> Result<MachineConfig> {
-    cfg.lowercase_mod = cfg.lowercase_mod || lowercase;
+/// Settle the lowercase modification last: a typed `--lowercase` decides it either way;
+/// untyped, the machine keeps its own and a named DOS that needs one adds it.
+fn finish(mut cfg: MachineConfig, typed: Option<bool>, wanted: bool) -> Result<MachineConfig> {
+    match typed {
+        Some(on) => cfg.lowercase_mod = on,
+        None => cfg.lowercase_mod |= wanted,
+    }
     Ok(cfg)
 }
 
@@ -1459,6 +1468,19 @@ fn load_file(
         Some(k) => k,
         None => load_kind(path)?,
     };
+    // A path typed on the command line means what the shell meant by it, whatever its
+    // kind: relative to the working directory, `..` included. Sent to the agent as typed,
+    // it was looked up under `--file-root` and refused for climbing out of it, while the
+    // `.asm` beside it was read from here.
+    let typed;
+    let path = if path.is_absolute() {
+        path
+    } else {
+        typed = std::env::current_dir()
+            .context("finding the working directory")?
+            .join(path);
+        typed.as_path()
+    };
     let mut req = trs80_agent::FileReq {
         op: "load".into(),
         kind: Some(kind.into()),
@@ -1479,16 +1501,10 @@ fn load_file(
     // `--file-root` named that very directory. A file the user typed on their own
     // command line is not a sandbox escape: `--file-root` is there to confine what the
     // *model* can reach, and the window already takes this position for its own file
-    // dialog. So an absolute path is loaded through an agent rooted at the file's own
-    // parent, which is the trick `App::load_program` uses for the same reason.
-    let (dir, name) = match (path.parent(), path.file_name()) {
-        (Some(dir), Some(name)) if path.is_absolute() => (dir, name),
-        // A relative path already means what the shell meant by it.
-        _ => {
-            req.path = Some(path.to_path_buf());
-            let out = agent.dispatch(trs80_agent::Request::Trs80File(req))?;
-            return Ok((out.to_text(), out.entry()));
-        }
+    // dialog. So the path, made absolute above, is loaded through an agent rooted at the
+    // file's own parent, which is the trick `App::load_program` uses for the same reason.
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        bail!("{} does not name a file", path.display());
     };
     req.path = Some(PathBuf::from(name));
     let root = Root::new(dir).with_context(|| format!("opening {}", dir.display()))?;
@@ -1976,7 +1992,7 @@ mod tests {
     fn the_lowercase_flag_replaces_the_preset_it_retired() {
         let modded = MachineArgs {
             preset: Some("ei-48k".into()),
-            lowercase: true,
+            lowercase: Some(true),
             ..Default::default()
         };
         let cfg = modded.config().unwrap();
@@ -1987,7 +2003,7 @@ mod tests {
         // And on a machine the preset could never describe.
         let small = MachineArgs {
             preset: Some("base-16k".into()),
-            lowercase: true,
+            lowercase: Some(true),
             ..Default::default()
         };
         assert!(small.config().unwrap().lowercase_mod);
@@ -2664,13 +2680,17 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
-    /// `--audio` and `--save-disks` can be settled either way.
+    /// `--audio`, `--save-disks`, `--ei`, `--lowercase` and `--printer` can be settled
+    /// either way.
     ///
     /// Bare they mean on, which is what they have always meant. The value form exists so
     /// a settings file that turned one on can be turned off again — without it, one tick
     /// of "write disks back" would rewrite images on every later run with no way out.
+    /// `--lowercase` and `--printer` were plain switches, so a saved lowercase
+    /// modification or printer could not be taken out from a command line, and a bare
+    /// `--ei` did not parse at all, though two help texts held it up as the model.
     #[test]
-    fn the_two_on_off_flags_can_be_turned_back_off() {
+    fn the_on_off_flags_can_be_turned_back_off() {
         let parse = |argv: &[&str]| -> MachineArgs {
             match Cli::try_parse_from(argv).expect("should parse").command {
                 Some(Command::Run(a)) => a.machine,
@@ -2691,8 +2711,63 @@ mod tests {
             parse(&["trs80", "run", "--save-disks", "false"]).save_disks,
             Some(false)
         );
+        for flag in ["--ei", "--lowercase", "--printer"] {
+            let read = |a: &MachineArgs| match flag {
+                "--ei" => a.ei,
+                "--lowercase" => a.lowercase,
+                _ => a.printer,
+            };
+            assert_eq!(read(&parse(&["trs80", "run"])), None, "{flag}");
+            assert_eq!(read(&parse(&["trs80", "run", flag])), Some(true), "{flag}");
+            assert_eq!(
+                read(&parse(&["trs80", "run", flag, "false"])),
+                Some(false),
+                "{flag}"
+            );
+        }
         // And the accessors keep "nothing said" meaning off.
         assert!(!parse(&["trs80", "run"]).audio_on());
         assert!(!parse(&["trs80", "run"]).saves_disks());
+    }
+
+    /// `--lowercase false` and `--printer false` take out what a settings file put in.
+    ///
+    /// The printer card stays fitted: the flag is about what is plugged into it, so
+    /// `false` leaves nothing there, and `LPRINT` waits as it would on a real machine.
+    #[test]
+    fn a_saved_lowercase_mod_or_printer_can_be_taken_out() {
+        let mut core = MachineConfig::preset("ei-48k").unwrap();
+        core.lowercase_mod = true;
+        core.ei.as_mut().unwrap().printer_port = true;
+        core.printer = trs80_core::PrinterConfig::Capture;
+        let saved = || trs80_host::Settings {
+            machine: (&core).into(),
+            ..Default::default()
+        };
+
+        let kept = MachineArgs {
+            settings: Some(saved()),
+            ..Default::default()
+        }
+        .config()
+        .unwrap();
+        assert!(kept.lowercase_mod, "nothing typed keeps the saved mod");
+        assert_eq!(kept.printer, trs80_core::PrinterConfig::Capture);
+
+        let off = MachineArgs {
+            settings: Some(saved()),
+            lowercase: Some(false),
+            printer: Some(false),
+            ..Default::default()
+        }
+        .config()
+        .unwrap();
+        assert!(!off.lowercase_mod, "--lowercase false");
+        assert_eq!(
+            off.printer,
+            trs80_core::PrinterConfig::Off,
+            "--printer false"
+        );
+        assert!(off.ei.unwrap().printer_port, "the card stays fitted");
     }
 }

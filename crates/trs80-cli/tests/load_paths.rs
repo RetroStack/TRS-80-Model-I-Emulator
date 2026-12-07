@@ -169,6 +169,61 @@ fn a_relative_path_still_resolves_against_the_working_directory() {
     assert!(text.contains("loaded"), "{text}");
 }
 
+/// A relative path means the working directory whatever `--file-root` says.
+///
+/// `.asm` and `.bas` are read here, against the working directory, but the other kinds
+/// went to the agent as they were typed and were looked up under `--file-root`. So with
+/// a file root set, `prog.asm` and `prog.cmd` side by side were found in two different
+/// places. `--file-root` is the model's reach; what the shell typed is the shell's.
+#[test]
+fn a_relative_path_ignores_the_file_root() {
+    let scratch = Scratch::new("cmd-rel-root");
+    let elsewhere = scratch.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::write(
+        scratch.path().join("prog.cmd"),
+        cmd_file(0x7000, &[0xC9], 0x7000),
+    )
+    .unwrap();
+
+    let (text, ok) = run(
+        Some(scratch.path()),
+        &[
+            "run",
+            "--file-root",
+            elsewhere.to_str().unwrap(),
+            "--load",
+            "prog.cmd",
+            "--no-screen",
+        ],
+    );
+    assert!(ok, "{text}");
+    assert!(text.contains("loaded"), "{text}");
+}
+
+/// And `..` is the shell's to use too.
+///
+/// It reached the agent's `Root`, which refuses any path that climbs out of it, so
+/// `--load ../game.cas` failed while `--tape ../game.cas` worked.
+#[test]
+fn a_relative_path_may_climb_out_of_the_working_directory() {
+    let scratch = Scratch::new("cmd-rel-up");
+    let below = scratch.path().join("below");
+    std::fs::create_dir_all(&below).unwrap();
+    std::fs::write(
+        scratch.path().join("prog.cmd"),
+        cmd_file(0x7000, &[0xC9], 0x7000),
+    )
+    .unwrap();
+
+    let (text, ok) = run(
+        Some(&below),
+        &["run", "--load", "../prog.cmd", "--no-screen"],
+    );
+    assert!(ok, "{text}");
+    assert!(text.contains("loaded"), "{text}");
+}
+
 /// The agent's own confinement is untouched: `trs80_file` still refuses a path outside
 /// the root, because that is the model's reach and this changed only what the command
 /// line can name.

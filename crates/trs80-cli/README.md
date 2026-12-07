@@ -66,6 +66,12 @@ will assemble a `.asm`, tokenise a `.bas` or put a tape in deck 0 as appropriate
 image is the exception: JV1, JV3 and DMK all travel as `.dsk`, so a disk being *read* is
 identified by its contents and only a disk being *written* goes by its name.
 
+The on/off flags — `--ei`, `--lowercase`, `--printer`, `--audio` and `--save-disks` — take
+an optional value: bare they mean on, and `false` takes out what a preset or a settings file
+put in (`--printer false` unplugs the printer and leaves its card fitted). A path given to
+`--load` means what the shell meant by it, relative to the working directory and `..`
+included, whatever `--file-root` says: that flag confines the agent, not you.
+
 `--dos <name>` puts a catalogued operating system in drive 0 and fits the hardware it
 expects, instead of you finding the file: see `trs80 dos list`. The images are not
 shipped with this emulator; `trs80 dos fetch` downloads one and `trs80 dos add` takes one

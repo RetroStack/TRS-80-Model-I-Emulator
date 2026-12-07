@@ -281,6 +281,9 @@ fn a_segment_with_no_ram_under_it_is_reported() {
     img.extend_from_slice(&[0x01, 5, 0x00, 0x90, 0x11, 0x22, 0x33]);
     img.extend_from_slice(&[0x02, 0x02, 0x00, 0x70]);
     s.write("split.cmd", &img);
+    // By its full path: a relative `--load` means the working directory, not the file root.
+    let split = s.path().join("split.cmd");
+    let split = split.to_str().unwrap();
 
     let (text, ok) = trs80(
         Some(s.path()),
@@ -289,7 +292,7 @@ fn a_segment_with_no_ram_under_it_is_reported() {
             "--file-root",
             s.path().to_str().unwrap(),
             "--load",
-            "split.cmd",
+            split,
             "--no-screen",
         ],
     );
@@ -307,7 +310,7 @@ fn a_segment_with_no_ram_under_it_is_reported() {
             "--file-root",
             s.path().to_str().unwrap(),
             "--load",
-            "split.cmd",
+            split,
             "--no-screen",
         ],
     );

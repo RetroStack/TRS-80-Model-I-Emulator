@@ -61,7 +61,7 @@
             android:supportsPictureInPicture="false"
             android:theme="@style/Theme.Trs80"
             tools:ignore="DiscouragedApi"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density">
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|fontWeightAdjustment|locale|layoutDirection|colorMode|mcc|mnc">
 
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

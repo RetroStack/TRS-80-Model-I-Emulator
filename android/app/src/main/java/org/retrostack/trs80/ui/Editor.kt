@@ -59,6 +59,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 import org.retrostack.trs80.Debug
+import org.retrostack.trs80.Diag
 import org.retrostack.trs80.Machine
 import org.retrostack.trs80.Status
 import java.io.File
@@ -116,6 +117,73 @@ class EditorState {
      * typed. Null while it is closed, when [text] is the buffer.
      */
     var live: CodeEditText? = null
+
+    /** The buffer to keep while the app is away, or null when there is nothing unsaved. */
+    internal fun draft(): Draft? =
+        if (unsaved) Draft(name, named, origin, live?.source() ?: text) else null
+
+    /** Put back a buffer kept while the app was away, still unsaved, and say so. */
+    internal fun restore(draft: Draft) {
+        name = draft.name
+        named = draft.named
+        origin = draft.origin
+        text = draft.text
+        blank = draft.text.isBlank()
+        unsaved = true
+        note = "${draft.name.substringAfterLast('/')}: put back as it was left, not yet saved"
+        failed = false
+    }
+}
+
+/**
+ * An unsaved buffer, kept in a file while the app is away.
+ *
+ * The buffer was only ever in memory. A font-scale or locale change the manifest did not absorb
+ * destroyed the activity, and Android kills a process in the background when it likes; either
+ * way unsaved source was gone. The activity keeps it at `onStop` and puts it back at the next
+ * start. Lines rather than JSON, so the JVM tests can read it: the name and the origin cannot
+ * hold a line break, and the text comes last, whole.
+ */
+internal data class Draft(val name: String, val named: Boolean, val origin: String, val text: String) {
+    fun encode(): String = "$name\n${if (named) 1 else 0}\n$origin\n$text"
+
+    companion object {
+        fun decode(kept: String): Draft? {
+            val parts = kept.split('\n', limit = 4)
+            if (parts.size < 4 || parts[0].isEmpty()) return null
+            return Draft(parts[0], parts[1] == "1", parts[2], parts[3])
+        }
+    }
+}
+
+/**
+ * Whether a draft written at [draftAt] goes back over the source saved at [savedAt], which is
+ * null for a source never saved: only when it is the newer of the two.
+ */
+internal fun restoresDraft(draftAt: Long, savedAt: Long?): Boolean = savedAt == null || draftAt > savedAt
+
+/** Keep [draft] in [file], or with nothing unsaved, remove the one kept before. */
+internal fun keepDraft(file: File, draft: Draft?) {
+    if (draft == null) {
+        file.delete()
+        return
+    }
+    runCatching { file.writeText(draft.encode()) }
+        .onFailure { Diag.warn("the unsaved source could not be kept", it) }
+}
+
+/**
+ * The draft in [file] to put back, its source found under [root], or null. Taken either way:
+ * one older than its source, saved since, is dropped, and one put back is unsaved work again,
+ * which the next `onStop` keeps afresh.
+ */
+internal fun takeDraft(file: File, root: File): Draft? {
+    if (!file.exists()) return null
+    val draft = runCatching { Draft.decode(file.readText()) }.getOrNull()
+    val saved = draft?.let { File(root, it.name) }?.takeIf { it.exists() }?.lastModified()
+    val back = draft?.takeIf { restoresDraft(file.lastModified(), saved) }
+    file.delete()
+    return back
 }
 
 /** What to do with unsaved work that opening another source would replace. */

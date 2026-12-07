@@ -25,8 +25,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import org.retrostack.trs80.ui.keepDraft
 import org.retrostack.trs80.ui.startsWithKeyboard
 import org.retrostack.trs80.ui.share
+import org.retrostack.trs80.ui.takeDraft
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.DisposableEffect
@@ -53,6 +55,7 @@ import org.json.JSONObject
 import org.retrostack.trs80.ui.BarRule
 import org.retrostack.trs80.ui.ChatTabState
 import org.retrostack.trs80.ui.DebuggerSheet
+import org.retrostack.trs80.ui.Draft
 import org.retrostack.trs80.ui.EditorHandle
 import org.retrostack.trs80.ui.EditorSheet
 import org.retrostack.trs80.ui.EditorState
@@ -128,13 +131,23 @@ private val OPENED = setOf("disk", "tape", "program")
  * * **`onStop` releases every key.** Leaving one down means coming back to a machine
  *   repeating it, which looks like the emulator has hung.
  * * **The machine survives a configuration change.** `android:configChanges` keeps the
- *   activity through a rotation and a keyboard being attached, so a thread with a
- *   1.77 MHz machine on it is not torn down and rebuilt because someone turned the phone.
+ *   activity through a rotation, a keyboard being attached, a font size or weight, a language,
+ *   a layout direction, a colour mode and a new SIM's country or network, so a thread with a
+ *   1.77 MHz machine on it is not torn down and rebuilt because someone turned the phone or
+ *   changed a setting. A font-scale or locale change used to restart it, losing RAM, a typed
+ *   BASIC program and the chat.
+ * * **Unsaved source outlives the activity.** What the process cannot survive, being killed in
+ *   the background, the editor's buffer can: `onStop` keeps it in a draft, put back at the next
+ *   start when it is newer than the source it was typed over.
  */
 class MainActivity : ComponentActivity() {
 
     private var machine: Machine? = null
     private var audio: Audio? = null
+    private var editor: EditorState? = null
+
+    /** Where an unsaved editor buffer is kept while the app is away: see [Draft]. */
+    private val draftFile get() = File(filesDir, "editor.draft")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -174,6 +187,9 @@ class MainActivity : ComponentActivity() {
         // deliberate: an emulator that made noise the moment it opened would be the wrong
         // greeting, and the sound lamp says plainly that it is off.
         if (prefs.getBoolean("sound", false)) pump.start()
+        // The editor's buffer as it was left, if it was unsaved when the app last went away.
+        val kept = EditorState().also { e -> takeDraft(draftFile, filesDir)?.let { e.restore(it) } }
+        editor = kept
 
         setContent {
             Trs80Theme {
@@ -181,6 +197,7 @@ class MainActivity : ComponentActivity() {
                     Emulator(
                         machine = started,
                         audio = audio!!,
+                        editor = kept,
                         onLookChanged = {
                             prefs.edit()
                                 .putBoolean("green", it.green)
@@ -253,6 +270,8 @@ class MainActivity : ComponentActivity() {
             it.flushDisks()
             it.pause()
         }
+        // Unsaved source outlives the activity and the process: see [Draft].
+        editor?.let { keepDraft(draftFile, it.draft()) }
         audio?.stop()
     }
 
@@ -293,6 +312,7 @@ private const val DETAILS_MS = 250L
 private fun Emulator(
     machine: Machine,
     audio: Audio,
+    editor: EditorState,
     onLookChanged: (Look) -> Unit,
     onConfigChanged: (String) -> Unit,
     onSoundChanged: (Boolean) -> Unit,
@@ -327,8 +347,8 @@ private fun Emulator(
     var pad by remember(machine) { mutableStateOf(Machine.Pad.of(machine.padJson())) }
     var files by remember { mutableStateOf(library(machine.root)) }
     var details by remember { mutableStateOf(JSONObject()) }
-    // Out here rather than in the sheet, which is composed from nothing each time it opens.
-    val editor = remember(machine) { EditorState() }
+    // The editor's state is the activity's rather than the sheet's, which is composed from
+    // nothing each time it opens, so `onStop` can keep an unsaved buffer.
 
     // Tied to this composition, not a `MainScope()` — one of those is never cancelled,
     // so a copy still running when the sheet closes would keep the activity alive.

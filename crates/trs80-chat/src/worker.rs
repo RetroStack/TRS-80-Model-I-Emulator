@@ -17,7 +17,10 @@ use trs80_agent::Agent;
 pub type Factory = Box<dyn FnMut() -> Result<Agent, String> + Send>;
 
 /// A call's outcome, with the generation and ticket it was made under.
-pub type Answered = (u64, u64, Outcome);
+///
+/// The fourth is for the person, set only when the worker itself failed (no agent could be made,
+/// or the machine panicked under the call), since an ordinary refusal is the model's to read.
+pub type Answered = (u64, u64, Outcome, Option<String>);
 
 enum Order {
     Call {
@@ -153,8 +156,9 @@ fn work(
                     match factory() {
                         Ok(a) => agent = Some(a),
                         Err(why) => {
+                            let said = trouble(&call, "could not run", &why);
                             heard = outbox
-                                .send((generation, ticket, failed(&call, &why)))
+                                .send((generation, ticket, failed(&call, &why), Some(said)))
                                 .is_ok();
                             continue;
                         }
@@ -171,11 +175,19 @@ fn work(
                     tools::machine(a, &call)
                 }));
                 *stop.under_way.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                let outcome = run.unwrap_or_else(|_| {
-                    agent = None;
-                    failed(&call, "the machine stopped during that call")
-                });
-                heard = outbox.send((generation, ticket, outcome)).is_ok();
+                let (outcome, said) = match run {
+                    Ok(outcome) => (outcome, None),
+                    Err(payload) => {
+                        agent = None;
+                        let why = format!(
+                            "the machine stopped during that call ({})",
+                            panic_text(&*payload)
+                        );
+                        let said = trouble(&call, "did not finish", &why);
+                        (failed(&call, &why), Some(said))
+                    }
+                };
+                heard = outbox.send((generation, ticket, outcome, said)).is_ok();
             }
             Order::Retire(shutdown) => shutdown(),
             Order::Tools(f) => {
@@ -184,6 +196,27 @@ fn work(
             }
             Order::Fresh => agent = None,
         }
+    }
+}
+
+/// What a panic said, for the call's failure and the transcript: the payload `panic!` carries,
+/// which was thrown away for a fixed sentence.
+fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "a panic with no message".to_string())
+}
+
+/// The transcript's note for a call the worker itself could not make: the tool, what happened
+/// and the first line of why, cut near 120 characters to sit on one line.
+fn trouble(call: &Call, what: &str, why: &str) -> String {
+    let first = why.lines().next().unwrap_or("");
+    let said = format!("{} {what}: {first}", call.name);
+    match said.char_indices().nth(120) {
+        Some((at, _)) => format!("{}…", &said[..at]),
+        None => said,
     }
 }
 
@@ -228,6 +261,28 @@ mod tests {
         got
     }
 
+    /// A panic under a call is said with what it said, which was thrown away for "the machine
+    /// stopped during that call" and left only in stderr, which an app has nowhere to show.
+    #[test]
+    fn a_panic_is_said_with_its_own_words() {
+        let hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+        let text = std::panic::catch_unwind(|| panic!("boom at 7D00")).unwrap_err();
+        let owned =
+            std::panic::catch_unwind(|| panic!("{} at {:04X}", "boom", 0x7D00)).unwrap_err();
+        std::panic::set_hook(hook);
+        assert_eq!(panic_text(&*text), "boom at 7D00");
+        assert_eq!(panic_text(&*owned), "boom at 7D00");
+        let call = call("trs80_run", json!({}));
+        let long = "x".repeat(400);
+        let said = trouble(&call, "did not finish", &format!("{long}\nsecond line"));
+        assert!(said.starts_with("trs80_run did not finish: xxx"), "{said}");
+        assert!(
+            said.chars().count() <= 121 && !said.contains("second"),
+            "{said}"
+        );
+    }
+
     #[test]
     fn calls_are_made_in_order_on_one_agent() {
         let session = machine(Speed::Unthrottled);
@@ -244,7 +299,7 @@ mod tests {
             .call(2, 12, call("trs80_state", json!({"what": ["cpu"]})))
             .unwrap();
         let got = wait(&worker, 3);
-        let order: Vec<(u64, u64)> = got.iter().map(|(g, t, _)| (*g, *t)).collect();
+        let order: Vec<(u64, u64)> = got.iter().map(|(g, t, _, _)| (*g, *t)).collect();
         assert_eq!(order, [(1, 10), (1, 11), (2, 12)]);
         assert!(got[2].2.text.contains("PC="), "{}", got[2].2.text);
         session.shutdown();

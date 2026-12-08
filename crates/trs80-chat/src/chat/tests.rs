@@ -193,6 +193,33 @@ fn a_question_runs_a_machine_call_and_sends_back_what_it_saw_in_each_format() {
     }
 }
 
+/// A machine call the worker could not make at all says so in the transcript, as well as to the
+/// model: an agent that could not be made (the chat's folder, say) showed the person only
+/// "> trs80_state {…}" and then whatever the model made of the refusal.
+#[test]
+fn a_call_the_worker_could_not_make_is_noted_in_the_transcript() {
+    let none: Factory = Box::new(|| Err("the chat's folder /x: no such folder".to_string()));
+    let provider = Provider::Anthropic;
+    let mut chat = Chat::new(setup(provider), none);
+    let (ticket, _, _) = ask_offline(&mut chat, "Where is PC?");
+    chat.done(
+        ticket,
+        Ok((
+            200,
+            calling(provider, &[("trs80_state", json!({"what": ["cpu"]}))]),
+        )),
+    );
+    let (_, request, _) = reply_job(&mut chat);
+    assert!(results(provider, &request)[0].contains("no such folder"));
+    assert!(
+        chat.rows().iter().any(
+            |r| matches!(r, Row::Note(n) if n.contains("trs80_state") && n.contains("no such folder"))
+        ),
+        "{:?}",
+        chat.rows()
+    );
+}
+
 /// A download, from canned answers, of a plugin of one skill with a file it names.
 fn skills_ready(chat: &mut Chat) {
     let commit = "0123456789abcdef0123456789abcdef01234567";

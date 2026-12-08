@@ -321,9 +321,14 @@ impl Chat {
     /// Also where machine calls that have finished are taken in, so a front end calls this often
     /// while [`Chat::busy`].
     pub fn next_job(&mut self) -> Option<Job> {
-        for (generation, ticket, outcome) in self.worker.answered() {
+        for (generation, ticket, outcome, trouble) in self.worker.answered() {
             if let Some(Waiting::Call { index, .. }) = self.waiting.remove(&ticket) {
                 if generation == self.generation {
+                    // The worker's own failure is the person's to see too: the model reads the
+                    // refusal, and the transcript showed only the call.
+                    if let Some(said) = trouble {
+                        self.rows.push(Row::Note(said));
+                    }
                     self.answer(index, outcome);
                 }
             }

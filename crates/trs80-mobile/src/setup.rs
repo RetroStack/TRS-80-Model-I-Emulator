@@ -9,7 +9,7 @@
 
 use serde_json::{json, Value};
 use trs80_core::{Doubler, MachineConfig, RamFill};
-use trs80_host::setup::{Build, Edit, Model, Printer};
+use trs80_host::setup::{changes_between, Build, Edit, Model, Printer};
 
 /// The switches Setup captions: the controls' own names, plus `drive0` and `drive` for the drive
 /// on the cable that boots and the ones that do not.
@@ -112,6 +112,8 @@ struct Asked {
     field: String,
     value: Value,
     drive: usize,
+    /// The machine that is running, when the sheet sends it: what the change count is against.
+    from: Option<MachineConfig>,
 }
 
 impl Asked {
@@ -123,6 +125,7 @@ impl Asked {
             drive: v["drive"]
                 .as_u64()
                 .map_or(0, |n| usize::try_from(n).unwrap_or(usize::MAX)),
+            from: serde_json::from_value(v["from"].clone()).ok(),
         })
     }
 }
@@ -181,6 +184,9 @@ fn edit_of(asked: &Asked) -> Result<Option<Edit>, String> {
 /// a sentence for anything else that moved with it, why it could not be built if it cannot,
 /// and the printer as the sheet shows it. `edit` may be `{"field":"none"}`, which changes
 /// nothing and answers the rest, for a sheet that has just opened.
+///
+/// It also names the preset the machine is, if it is one, so the sheet can mark it; and, given
+/// the running machine as `from`, how many changes Apply would make, so its button can say so.
 pub fn edit_config(config: &str, edit: &str) -> Result<String, String> {
     let config: MachineConfig =
         serde_json::from_str(config).map_err(|e| format!("not a machine: {e}"))?;
@@ -197,11 +203,20 @@ pub fn edit_config(config: &str, edit: &str) -> Result<String, String> {
         .iter()
         .map(|c| format!("{} — {}", c.what, c.why))
         .collect();
+    let changes = asked.from.map_or(0, |from| {
+        let running = Build {
+            config: from,
+            ..Build::default()
+        };
+        changes_between(&running, model.pending()).len()
+    });
     Ok(json!({
         "config": model.config(),
         "notes": notes,
         "problem": model.can_apply().err().map(|e| e.to_string()),
         "printer": printer_id(model.printer()),
+        "preset": model.matched_preset(),
+        "changes": changes,
     })
     .to_string())
 }
@@ -227,6 +242,34 @@ mod tests {
         assert_eq!(out["config"]["ei"]["disk"]["fitted"], true);
         assert_eq!(out["config"]["ei"]["disk"]["drives"][0]["present"], true);
         assert!(!out["notes"].as_array().unwrap().is_empty(), "{out}");
+    }
+
+    /// The answer names the preset the machine is, so the sheet can mark it, and counts the
+    /// changes from the running machine, so Apply can say how many. Neither app marked the
+    /// preset, and Apply never said how many changes were waiting.
+    #[test]
+    fn an_edit_names_the_preset_and_counts_the_changes() {
+        let running = MachineConfig::base_16k();
+        let out = edited(&running, json!({ "field": "none", "from": running }));
+        assert_eq!(out["preset"], "base-16k");
+        assert_eq!(out["changes"], 0);
+        let out = edited(
+            &running,
+            json!({ "field": "ram", "value": "K48", "from": running }),
+        );
+        assert!(
+            out["changes"].as_u64().unwrap() >= 2,
+            "RAM and the interface: {out}"
+        );
+        let lower = edited(
+            &running,
+            json!({ "field": "lowercase", "value": true, "from": running }),
+        );
+        // A modification keeps the preset, as the desktop's picker does.
+        assert_eq!(lower["preset"], "base-16k", "{lower}");
+        assert_eq!(lower["changes"], 1);
+        // Without `from`, nothing to count against.
+        assert_eq!(edited(&running, json!({ "field": "none" }))["changes"], 0);
     }
 
     /// 48K on a bare machine fits the interface it lives on, rather than being refused at

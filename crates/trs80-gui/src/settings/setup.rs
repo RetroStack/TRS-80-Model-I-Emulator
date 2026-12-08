@@ -97,7 +97,10 @@ impl App {
                 egui::Window::new("Machine setup")
                     .open(&mut open)
                     .default_width(560.0)
-                    .show(ctx, |ui| self.setup_ui(ui, view));
+                    .show(ctx, |ui| {
+                        self.status_line(ui);
+                        self.setup_ui(ui, view)
+                    });
                 self.show_setup = open;
             } else {
                 egui::TopBottomPanel::bottom("setup-footer").show(ctx, |ui| self.setup_footer(ui));
@@ -996,8 +999,12 @@ impl App {
         );
     }
 
-    /// What Apply will do, and the buttons that do it.
+    /// What the last action said, then what Apply will do, and the buttons that do it.
     fn setup_footer(&mut self, ui: &mut egui::Ui) {
+        // This window sits over the main one's status bar, where every action here reported,
+        // so a Go that failed said nothing where it was pressed. The library and the store
+        // repeat the status the same way.
+        self.status_line(ui);
         let changes = self.model.changes();
         for c in self.model.coercions() {
             ui.colored_label(WARN, format!("{} — {}", c.what, c.why));
@@ -1162,6 +1169,33 @@ mod tests {
         }
         app.session.shutdown();
         out
+    }
+
+    /// What an action in Setup says is shown in Setup. Load, Go, a slot, Eject, Save settings
+    /// now: each reported only in the main window's status bar, behind this window, and gone
+    /// in eight seconds, so a Go that failed said nothing where it was pressed.
+    #[test]
+    fn what_a_setup_action_says_is_shown_in_setup() {
+        let mut app = crate::testkit::app(MachineConfig::base_16k(), Speed::Paused);
+        app.fail("unknown address \"zz\"");
+        let said = {
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(700.0, 300.0))
+                .build_ui(|ui| app.setup_footer(ui));
+            harness.run();
+            crate::testkit::text(&harness, crate::testkit::any)
+        };
+        assert!(said.contains("unknown address"), "{said}");
+        app.say("settings saved to ./trs80.toml");
+        let said = {
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(700.0, 300.0))
+                .build_ui(|ui| app.setup_footer(ui));
+            harness.run();
+            crate::testkit::text(&harness, crate::testkit::any)
+        };
+        assert!(said.contains("settings saved to"), "{said}");
+        app.session.shutdown();
     }
 
     /// A RAM change pending over a saved checkpoint says, before Apply, that the checkpoint

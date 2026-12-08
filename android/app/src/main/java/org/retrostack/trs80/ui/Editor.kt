@@ -690,24 +690,17 @@ fun EditorSheet(
 }
 
 /**
- * Continue, pause, step, step over, and Show PC.
+ * Resume, Pause, Step, Over and At PC: [DebugControls], which the debug sheet draws too.
  *
- * The same five the desktop's editor has, drawn the way this app draws its toolbar. Continue
- * goes through Resume, which steps off a breakpoint the machine is sitting on — so it makes
- * progress even when the stop was on the very instruction it is at.
- *
- * Each is greyed while it could do nothing useful. Step and Over wait for a stopped machine:
- * stepping a running one stops it wherever it happens to be, which is Pause's job. Show PC waits
- * for a line, and the status bar says why there is none.
+ * Resume steps off a breakpoint the machine is sitting on, so it makes progress even when the
+ * stop was on the very instruction it is at. At PC waits for a line, and the status bar says why
+ * there is none.
  */
 @Composable
 private fun DebugStrip(machine: Machine, debug: Debug, onShowPc: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton(Icon.PLAY, "Continue", { machine.resume() }, enabled = debug.paused)
-        IconButton(Icon.PAUSE, "Pause", { machine.pause() }, enabled = !debug.paused)
-        IconButton(Icon.STEP, "Step", { machine.step() }, enabled = debug.paused)
-        IconButton(Icon.OVER, "Over", { machine.stepOver() }, enabled = debug.paused)
-        IconButton(Icon.AT_PC, "Show PC", onShowPc, enabled = debug.line != null)
+        // The debug sheet draws the same five.
+        DebugControls(machine, debug.paused, atPc = debug.line != null, onAtPc = onShowPc)
     }
 }
 

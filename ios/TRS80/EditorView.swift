@@ -675,30 +675,15 @@ struct EditorView: View {
         .padding(.horizontal)
     }
 
-    /// Continue, pause, step, step over, and Show PC.
+    /// Resume, Pause, Step, Over and At PC: `DebugControls`, which the debug sheet draws too.
     ///
-    /// The same five the desktop's editor has, drawn the way this app draws its toolbar. Continue
-    /// goes through Resume, which steps off a breakpoint the machine is sitting on — so it makes
-    /// progress even when the stop was on the very instruction it is at.
-    ///
-    /// Each is greyed while it could do nothing useful. Step and Over wait for a stopped machine:
-    /// stepping a running one stops it wherever it happens to be, which is Pause's job. Show PC
-    /// waits for a line, and the status bar says why there is none.
+    /// Resume steps off a breakpoint the machine is sitting on, so it makes progress even when the
+    /// stop was on the very instruction it is at. At PC waits for a line, and the status bar says
+    /// why there is none.
     private var strip: some View {
         HStack(spacing: 2) {
-            IconButton(icon: .play, caption: "Continue", enabled: debug.paused) {
-                machine.resume()
-            }
-            IconButton(icon: .pause, caption: "Pause", enabled: !debug.paused) {
-                machine.pause()
-            }
-            IconButton(icon: .step, caption: "Step", enabled: debug.paused) {
-                machine.step()
-            }
-            IconButton(icon: .over, caption: "Over", enabled: debug.paused) {
-                machine.stepOver()
-            }
-            IconButton(icon: .atPC, caption: "Show PC", enabled: debug.line != nil) {
+            // The debug sheet draws the same five.
+            DebugControls(machine: machine, paused: debug.paused, atPC: debug.line != nil) {
                 show = debug.line
             }
         }

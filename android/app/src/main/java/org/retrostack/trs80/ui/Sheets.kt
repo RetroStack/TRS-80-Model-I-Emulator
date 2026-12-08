@@ -1107,10 +1107,8 @@ fun DebuggerSheet(machine: Machine, onClose: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Debugger", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.weight(1f))
-            IconButton(Icon.STEP, "Step", { machine.step() }, enabled = paused)
-            IconButton(Icon.PLAY, "Run", { machine.resume() }, enabled = paused)
-            IconButton(Icon.PAUSE, "Pause", { machine.pause() }, enabled = !paused)
-            IconButton(Icon.AT_PC, "At PC", { at = "" })
+            // The editor's strip draws the same five.
+            DebugControls(machine, paused, atPc = true, onAtPc = { at = "" })
         }
 
         Heading("Registers")

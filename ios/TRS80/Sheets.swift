@@ -814,16 +814,8 @@ struct DebuggerSheet: View {
             List {
                 Section {
                     HStack(spacing: 4) {
-                        IconButton(icon: .step, caption: "Step", enabled: paused) {
-                            machine.step()
-                        }
-                        IconButton(icon: .play, caption: "Run", enabled: paused) {
-                            machine.resume()
-                        }
-                        IconButton(icon: .pause, caption: "Pause", enabled: !paused) {
-                            machine.pause()
-                        }
-                        IconButton(icon: .atPC, caption: "At PC") { from = "" }
+                        // The editor's strip draws the same five.
+                        DebugControls(machine: machine, paused: paused, atPC: true) { from = "" }
                         Spacer()
                     }
                 }

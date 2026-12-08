@@ -37,6 +37,7 @@ use crate::emu::Emu;
 use crate::frame::{Look, FRAME_BYTES};
 use crate::keys;
 use crate::panics;
+use crate::said;
 use std::cell::RefCell;
 use std::ffi::{c_char, c_double, c_float, c_int, c_uchar, c_void, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -177,7 +178,7 @@ pub unsafe extern "C" fn trs80_new(
     panics::install(|_| {});
     guarded(std::ptr::null_mut(), || {
         let Some(root) = borrow(root) else {
-            remember("no storage directory was given");
+            remember(said::NO_STORAGE);
             return std::ptr::null_mut();
         };
         let spec = borrow(config).unwrap_or("").trim();
@@ -241,7 +242,7 @@ pub unsafe extern "C" fn trs80_reconfigure(
     guarded(std::ptr::null_mut(), || {
         let emu = emu!(handle, std::ptr::null_mut());
         let Some(text) = borrow(config) else {
-            remember("no machine was given");
+            remember(said::NO_MACHINE);
             return std::ptr::null_mut();
         };
         let cfg = abi::config_of_spec(text, false).map(|(c, _)| c);
@@ -440,7 +441,7 @@ pub unsafe extern "C" fn trs80_read_source(
     guarded(std::ptr::null_mut(), || {
         let emu = emu!(handle, std::ptr::null_mut());
         let Some(name) = borrow(name) else {
-            remember("no file was named");
+            remember(said::NO_FILE);
             return std::ptr::null_mut();
         };
         match emu.read_source(name) {
@@ -467,7 +468,7 @@ pub unsafe extern "C" fn trs80_write_source(
     guarded(false, || {
         let emu = emu!(handle, false);
         let (Some(name), Some(text)) = (borrow(name), borrow(text)) else {
-            remember("a name and some text are both needed");
+            remember(said::NAME_AND_TEXT);
             return false;
         };
         match emu.write_source(name, text) {
@@ -551,7 +552,7 @@ pub unsafe extern "C" fn trs80_type(handle: *mut c_void, text: *const c_char) ->
     guarded(std::ptr::null_mut(), || {
         let emu = emu!(handle, std::ptr::null_mut());
         let Some(text) = borrow(text) else {
-            remember("no text was given");
+            remember(said::NO_TEXT);
             return std::ptr::null_mut();
         };
         match emu.type_text(text) {
@@ -711,7 +712,7 @@ pub unsafe extern "C" fn trs80_load_program(
     guarded(std::ptr::null_mut(), || {
         let emu = emu!(handle, std::ptr::null_mut());
         let Some(name) = borrow(name) else {
-            remember("no program was named");
+            remember(said::NO_PROGRAM);
             return std::ptr::null_mut();
         };
         match emu.load_program(name) {
@@ -744,7 +745,7 @@ pub unsafe extern "C" fn trs80_add_to_library(
     guarded(std::ptr::null_mut(), || {
         let emu = emu!(handle, std::ptr::null_mut());
         let Some(name) = borrow(name) else {
-            remember("no file was named");
+            remember(said::NO_FILE);
             return std::ptr::null_mut();
         };
         let bytes = match bytes.is_null() {
@@ -809,7 +810,7 @@ pub unsafe extern "C" fn trs80_screenshot(handle: *mut c_void, name: *const c_ch
     guarded(std::ptr::null_mut(), || {
         let emu = emu!(handle, std::ptr::null_mut());
         let Some(name) = borrow(name) else {
-            remember("no file was named");
+            remember(said::NO_FILE);
             return std::ptr::null_mut();
         };
         match emu.screenshot(name) {
@@ -992,7 +993,7 @@ pub unsafe extern "C" fn trs80_find(
     guarded(-1, || {
         let emu = emu!(handle, -1);
         let Some(needle) = borrow(needle) else {
-            remember("nothing to look for");
+            remember(said::NOTHING_TO_FIND);
             return -2;
         };
         match emu.find(needle, from as u16) {
@@ -1129,7 +1130,7 @@ unsafe fn said(
     guarded(std::ptr::null_mut(), || {
         let emu = emu!(handle, std::ptr::null_mut());
         let Some(id) = borrow(id) else {
-            remember("no title was named");
+            remember(said::NO_TITLE);
             return std::ptr::null_mut();
         };
         match act(emu, id) {

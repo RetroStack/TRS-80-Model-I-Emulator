@@ -385,7 +385,9 @@ impl Emu {
     /// added there appears here with nothing to keep in step, and the alternative was a
     /// second description of the same machine that would silently fall behind it.
     pub fn config_json(&self) -> String {
-        serde_json::to_string(&self.config()).unwrap_or_else(|e| format!("{{\"error\":\"{e}\"}}"))
+        // Built as JSON, so an error with a quote in it is still JSON.
+        serde_json::to_string(&self.config())
+            .unwrap_or_else(|e| serde_json::json!({ "error": e.to_string() }).to_string())
     }
 
     /// Parse a machine from JSON, refusing one that cannot exist.
@@ -1641,8 +1643,8 @@ impl Emu {
     /// Talk to `provider` (its id), with `model`, and find Ollama at `address`. The first call
     /// starts the conversation.
     pub fn chat_setup(&mut self, provider: &str, model: &str, address: &str) -> Result<(), String> {
-        let provider = Provider::from_id(provider)
-            .ok_or_else(|| format!("there is no provider {provider:?}"))?;
+        let provider =
+            Provider::from_id(provider).ok_or_else(|| crate::said::no_provider(provider))?;
         let setup = Setup {
             provider,
             model: model.trim().to_string(),
@@ -1907,8 +1909,7 @@ impl Emu {
     /// Check the key just typed for `provider`, before it is kept; for Ollama, that it answers at
     /// `address`.
     pub fn chat_check(&mut self, provider: &str, address: &str) -> Result<(), String> {
-        let p = Provider::from_id(provider)
-            .ok_or_else(|| format!("there is no provider {provider:?}"))?;
+        let p = Provider::from_id(provider).ok_or_else(|| crate::said::no_provider(provider))?;
         let chat = self.chat.as_mut().ok_or("the chat has not begun")?;
         chat.check(p, address.trim());
         Ok(())
@@ -1916,8 +1917,7 @@ impl Emu {
 
     /// List the models `provider` offers that can call tools.
     pub fn chat_list(&mut self, provider: &str, address: &str) -> Result<(), String> {
-        let p = Provider::from_id(provider)
-            .ok_or_else(|| format!("there is no provider {provider:?}"))?;
+        let p = Provider::from_id(provider).ok_or_else(|| crate::said::no_provider(provider))?;
         let chat = self.chat.as_mut().ok_or("the chat has not begun")?;
         chat.list(p, address.trim());
         Ok(())
@@ -2255,7 +2255,8 @@ impl Emu {
             page.values = browse::values(cursor, ram_top, |a| c.machine.peek(a));
             page
         });
-        serde_json::to_string(&page).unwrap_or_else(|e| format!("{{\"error\":\"{e}\"}}"))
+        serde_json::to_string(&page)
+            .unwrap_or_else(|e| serde_json::json!({ "error": e.to_string() }).to_string())
     }
 
     /// The next place `needle` appears at or after `from`, wrapping once. `None` when nowhere.

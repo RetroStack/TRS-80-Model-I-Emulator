@@ -33,6 +33,7 @@ use crate::audio::AudioPort;
 use crate::emu::Emu;
 use crate::frame::Look;
 use crate::keys;
+use crate::said;
 use jni::objects::{JByteArray, JClass, JFloatArray, JIntArray, JObject, JString};
 use jni::sys::{jboolean, jbyte, jdouble, jfloat, jint, jlong, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
@@ -122,7 +123,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeNew(
 ) -> jlong {
     guarded(&mut env, |env| {
         let Some(root) = rust_string(env, &root) else {
-            return throw(env, "no storage directory was given", 0);
+            return throw(env, said::NO_STORAGE, 0);
         };
         let spec = rust_string(env, &config).unwrap_or_default();
         // A saved machine is read leniently: one from an earlier build may lack fields this one
@@ -180,7 +181,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeReconfigure<'a>(
     guarded(&mut env, |env| {
         let emu = emu!(handle, JString::from(JObject::null()));
         let Some(text) = rust_string(env, &config) else {
-            return throw(env, "no machine was given", JString::from(JObject::null()));
+            return throw(env, said::NO_MACHINE, JString::from(JObject::null()));
         };
         let cfg = abi::config_of_spec(&text, false).map(|(c, _)| c);
         // What to tell the person: that it was rebuilt, what went back in and what did not.
@@ -399,7 +400,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeReadSource<'a>(
     guarded(&mut env, |env| {
         let name = match env.get_string(&name) {
             Ok(s) => String::from(s),
-            Err(_) => return JString::from(JObject::null()),
+            Err(_) => return throw(env, said::NO_FILE, JString::from(JObject::null())),
         };
         let emu = emu!(handle, JString::from(JObject::null()));
         match emu.read_source(&name) {
@@ -420,7 +421,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeWriteSource(
 ) {
     guarded(&mut env, |env| {
         let (Ok(name), Ok(text)) = (env.get_string(&name), env.get_string(&text)) else {
-            throw(env, "a name and some text are both needed", ());
+            throw(env, said::NAME_AND_TEXT, ());
             return;
         };
         let emu = emu!(handle);
@@ -537,7 +538,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeType<'a>(
     guarded(&mut env, |env| {
         let emu = emu!(handle, JString::from(JObject::null()));
         let Some(text) = rust_string(env, &text) else {
-            return throw(env, "no text was given", JString::from(JObject::null()));
+            return throw(env, said::NO_TEXT, JString::from(JObject::null()));
         };
         match emu.type_text(&text) {
             Ok(said) => java_string(env, &said),
@@ -739,7 +740,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeLoadProgram<'a>(
         let null = JString::from(JObject::null());
         let emu = emu!(handle, null);
         let Some(name) = rust_string(env, &name) else {
-            return throw(env, "no program was named", JString::from(JObject::null()));
+            return throw(env, said::NO_PROGRAM, JString::from(JObject::null()));
         };
         match emu.load_program(&name) {
             Ok((said, entry)) => {
@@ -765,7 +766,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeAddToLibrary<'a>(
         let null = JString::from(JObject::null());
         let emu = emu!(handle, null);
         let Some(name) = rust_string(env, &name) else {
-            return throw(env, "no file was named", JString::from(JObject::null()));
+            return throw(env, said::NO_FILE, JString::from(JObject::null()));
         };
         let bytes = match env.convert_byte_array(&bytes) {
             Ok(bytes) => bytes,
@@ -836,7 +837,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeScreenshot<'a>(
         let null = JString::from(JObject::null());
         let emu = emu!(handle, null);
         let Some(name) = rust_string(env, &name) else {
-            return throw(env, "no file was named", JString::from(JObject::null()));
+            return throw(env, said::NO_FILE, JString::from(JObject::null()));
         };
         match emu.screenshot(&name) {
             Ok(p) => java_string(env, &p.display().to_string()),
@@ -1260,7 +1261,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeFind(
 ) -> jint {
     guarded(&mut env, |env| {
         let Some(needle) = rust_string(env, &needle) else {
-            return throw(env, "nothing to look for", -1);
+            return throw(env, said::NOTHING_TO_FIND, -1);
         };
         let emu = emu!(handle, -1);
         match emu.find(&needle, from as u16) {

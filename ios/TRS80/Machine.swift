@@ -967,6 +967,9 @@ final class Machine {
 
     func configJSON() -> String { text(.config) ?? "{}" }
 
+    /// What a hardware keyboard's keys press on this machine, or nil if it could not be read.
+    func hostKeys() -> HostKeys? { text(.keys).flatMap(HostKeys.parse) }
+
     /// What Copy diagnostics carries after the app's own lines, built in Rust.
     func diagnostics() -> String { text(.diagnostics) ?? "" }
     func screenText() -> String { text(.screen) ?? "" }

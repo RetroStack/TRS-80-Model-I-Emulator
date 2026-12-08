@@ -346,14 +346,19 @@ struct EditorView: View {
                             let kept = hexOnly(typed)
                             if kept != typed { model.origin = kept }
                         }
-                    // Nothing to assemble in an empty buffer.
+                    // Nothing to assemble in an empty buffer. The desktop's keys, from a hardware
+                    // keyboard; a greyed button's key does nothing.
                     Group {
                         Button("Compile") { assemble(inject: false, run: false) }
+                            .keyboardShortcut("b", modifiers: .command)
                         Button("Load") { assemble(inject: true, run: false) }
+                            .keyboardShortcut("l", modifiers: .command)
                         Button("Compile & run") { assemble(inject: true, run: true) }
+                            .keyboardShortcut("r", modifiers: .command)
                     }
                     .disabled(model.blank)
                     Button("Save") { save() }
+                    .keyboardShortcut("s", modifiers: .command)
                     .buttonStyle(.bordered)
                     .disabled(!model.unsaved)
                     Button("Save as") {

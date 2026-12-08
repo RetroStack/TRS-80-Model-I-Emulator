@@ -191,12 +191,14 @@ class Controller(
     private val button: (index: Int, down: Boolean) -> Unit,
 ) {
     private val dpad = HashSet<Int>()
+    private val held = sortedSetOf<Int>()
     private var axes = 0f to 0f
     private var sent = 0f to 0f
 
     /** A controller key. True when it is the D-pad or a face button. */
     fun key(keyCode: Int, down: Boolean): Boolean {
         padButtonOf(keyCode)?.let {
+            if (down) held += it else held -= it
             button(it, down)
             return true
         }
@@ -214,6 +216,10 @@ class Controller(
 
     /** Back to the middle with nothing pressed: the window lost the controller. */
     fun release() {
+        held.toList().forEach {
+            held -= it
+            button(it, false)
+        }
         dpad.clear()
         axes = 0f to 0f
         update()

@@ -158,11 +158,12 @@ class HardwareKeysTest {
     }
 
     @Test
-    fun `face buttons are the pad's buttons, A at the bottom`() {
+    fun `face buttons are the pad's buttons, and a lost window lets them go`() {
         assertTrue(controller.key(KeyEvent.KEYCODE_BUTTON_A, true))
         assertTrue(controller.key(KeyEvent.KEYCODE_BUTTON_B, true))
         assertTrue(controller.key(KeyEvent.KEYCODE_BUTTON_A, false))
         assertFalse("not the pad's", controller.key(KeyEvent.KEYCODE_BUTTON_START, true))
-        assertEquals(listOf(0 to true, 1 to true, 0 to false), buttons)
+        controller.release()
+        assertEquals(listOf(0 to true, 1 to true, 0 to false, 1 to false), buttons)
     }
 }

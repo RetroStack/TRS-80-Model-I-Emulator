@@ -49,6 +49,8 @@ struct ContentView: View {
     /// Whether the recent messages are open, from a tap on the status bar's message.
     @State private var messagesOpen = false
     @State private var editorOpen = false
+    /// A hardware keyboard and any game controller, while the screen has them: see `HardwareInput`.
+    @State private var hardware: HardwareInput
 
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -59,6 +61,7 @@ struct ContentView: View {
         self.machine = machine
         self.audio = audio
         _shift = State(initialValue: ShiftLatch(machine: machine))
+        _hardware = State(initialValue: HardwareInput(machine: machine))
         _pad = State(initialValue: Machine.Pad.of(machine.padJSON()))
         _store = State(initialValue: StoreModel(machine: machine))
         let editor = EditorModel()
@@ -72,6 +75,12 @@ struct ContentView: View {
     }
 
     private var disksDirty: Bool { Lamp.disksDirty(machine.lamps) }
+
+    /// Whether the screen has the hardware keyboard and the controllers: nothing is over it.
+    /// Every sheet and the editor have text fields of their own.
+    private var keysActive: Bool {
+        sheet == nil && !editorOpen && !messagesOpen && shot == nil && !picking
+    }
 
     /// Whether there is a quick save to load: Load waits for one.
     @State private var quickSaved: Bool? = nil
@@ -141,6 +150,8 @@ struct ContentView: View {
         .onChange(of: machine.message) { _, said in
             if let said { UIAccessibility.post(notification: .announcement, argument: said.shown) }
         }
+        // The lowercase modification changes what a typed letter presses.
+        .onChange(of: savedConfig) { _, _ in hardware.machineChanged() }
         .onChange(of: green) { _, _ in applyLook() }
         .onChange(of: scanlines) { _, _ in applyLook() }
         .onChange(of: editorOpen) { _, _ in
@@ -214,6 +225,7 @@ struct ContentView: View {
             files = library(in: machine.root)
             refreshPanels()
             if soundWanted { audio.start() }
+            hardware.onShortcut = { shortcut($0) }
         }
     }
 
@@ -306,6 +318,9 @@ struct ContentView: View {
             )
         }
         .ignoresSafeArea(.keyboard)
+        // Holds the hardware keyboard's focus while nothing is over the screen. Typing on an
+        // iPad's keyboard did nothing.
+        .background(KeyCatcher(input: hardware, active: keysActive).allowsHitTesting(false))
         .background(Color(.systemBackground))
         .onGeometryChange(for: Double.self) { $0.size.height } action: { columnHeight = $0 }
     }
@@ -315,6 +330,27 @@ struct ContentView: View {
     private static let bars = 90.0
 
     // MARK: - Actions
+
+    /// A function key or ⌘P from a hardware keyboard, doing what the toolbar's button does, by the
+    /// desktop's keys.
+    private func shortcut(_ key: Shortcut) {
+        switch key {
+        case .quarterSpeed: machine.setSpeed(0.25)
+        case .authenticSpeed: machine.setSpeed(1)
+        case .fourTimes: machine.setSpeed(4)
+        case .maxSpeed: machine.setSpeed(0)
+        case .reset: machine.reset(hard: false)
+        case .quickSave: if machine.saveState("saves/quick.snap") { quickSaved = true }
+        // The toolbar's Load waits for a save; the key says why it did nothing.
+        case .quickLoad:
+            if hasQuickSave {
+                machine.loadState("saves/quick.snap")
+            } else {
+                machine.fail("nothing has been saved to load yet: F6 saves")
+            }
+        case .pauseResume: machine.status.paused ? machine.resume() : machine.pause()
+        }
+    }
 
     private func tapped(_ lamp: Lamp) {
         // The sound lamp *is* the switch, rather than a link to one. "Why can I not hear

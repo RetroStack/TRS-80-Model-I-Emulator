@@ -528,19 +528,20 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeReleaseAll(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_org_retrostack_trs80_Native_nativeType(
-    mut env: JNIEnv,
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeType<'a>(
+    mut env: JNIEnv<'a>,
     _class: JClass,
     handle: jlong,
     text: JString,
-) {
+) -> JString<'a> {
     guarded(&mut env, |env| {
-        let emu = emu!(handle);
+        let emu = emu!(handle, JString::from(JObject::null()));
         let Some(text) = rust_string(env, &text) else {
-            return;
+            return throw(env, "no text was given", JString::from(JObject::null()));
         };
-        if let Err(e) = emu.type_text(&text) {
-            throw(env, &e, ());
+        match emu.type_text(&text) {
+            Ok(said) => java_string(env, &said),
+            Err(e) => throw(env, &e, JString::from(JObject::null())),
         }
     })
 }

@@ -382,7 +382,8 @@ class Machine private constructor(
 
     /** What the pad is holding, as a mask of matrix positions, for drawing. */
     fun padLit(): Long = guardValue(0L) { Native.nativePadLit(handle) }
-    fun type(text: String) = guard { Native.nativeType(handle, text) }
+    /** Type [text] into the machine at the ROM's pace, for a paste, and say what was typed. */
+    fun type(text: String) = guard { Native.nativeType(handle, text)?.let { say(it) } }
 
     fun reset(hard: Boolean) = guard {
         Native.nativeReset(handle, hard)

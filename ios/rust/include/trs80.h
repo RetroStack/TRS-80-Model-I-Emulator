@@ -251,8 +251,12 @@ uint64_t trs80_pad_lit(trs80_t *handle);
  */
 void trs80_release_all(trs80_t *handle);
 
-/** Type a string with the ROM's own key timings. For paste, not for the drawn keys. */
-void trs80_type(trs80_t *handle, const char *text);
+/**
+ * Type a string with the ROM's own key timings. For paste, not for the drawn keys. What has
+ * no key on a Model I is left out and counted. Answers what to tell the person, or NULL with
+ * trs80_last_error when nothing in it can be typed. Caller frees.
+ */
+char *trs80_type(trs80_t *handle, const char *text);
 
 /* ---- running -------------------------------------------------------------------------- */
 

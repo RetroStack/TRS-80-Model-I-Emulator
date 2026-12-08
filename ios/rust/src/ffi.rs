@@ -547,12 +547,19 @@ pub extern "C" fn trs80_release_all(handle: *mut c_void) {
 ///
 /// `text` must be null or a valid NUL-terminated string.
 #[no_mangle]
-pub unsafe extern "C" fn trs80_type(handle: *mut c_void, text: *const c_char) {
-    guarded((), || {
-        let emu = emu!(handle);
-        let Some(text) = borrow(text) else { return };
-        if let Err(e) = emu.type_text(text) {
-            remember(e);
+pub unsafe extern "C" fn trs80_type(handle: *mut c_void, text: *const c_char) -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        let emu = emu!(handle, std::ptr::null_mut());
+        let Some(text) = borrow(text) else {
+            remember("no text was given");
+            return std::ptr::null_mut();
+        };
+        match emu.type_text(text) {
+            Ok(said) => hand_over(said),
+            Err(e) => {
+                remember(e);
+                std::ptr::null_mut()
+            }
         }
     })
 }

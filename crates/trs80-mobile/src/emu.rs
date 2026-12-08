@@ -907,17 +907,19 @@ impl Emu {
         self.buttons_held = 0;
     }
 
-    /// Type a string, with the key-down and key-up timings the ROM expects.
+    /// Type a string, with the key-down and key-up timings the ROM expects, and say what was
+    /// typed.
     ///
     /// For paste, and for the app's own shortcuts. Unlike [`Emu::key`] this *is*
     /// synthesised, because nobody is holding anything: the timings come from the core so
-    /// that a paste is read the same way the command line's `--type` is.
-    pub fn type_text(&self, text: &str) -> Result<(), String> {
-        if text.is_empty() {
-            return Ok(());
-        }
+    /// that a paste is read the same way the command line's `--type` is. What has no key on
+    /// a Model I is left out and counted, in the words the desktop uses
+    /// ([`trs80_host::paste`]); nothing typeable at all is an error.
+    pub fn type_text(&self, text: &str) -> Result<String, String> {
         let lowercase = self.view().config.lowercase_mod;
-        let text = text.to_string();
+        let typed = trs80_host::paste::typeable(text, lowercase);
+        let said = typed.said()?;
+        let text = typed.text;
         // Expanded on the machine thread rather than here, because the timings are
         // cycle-stamped from *now* and "now" is a number only that thread can read
         // without racing. Doing it here and adding the cycle count afterwards would
@@ -938,7 +940,7 @@ impl Emu {
                 });
             }
         });
-        Ok(())
+        Ok(said)
     }
 
     /// The RESET button, or the power switch.
@@ -2656,6 +2658,19 @@ mod tests {
         let d = details(&bare);
         assert_eq!(d["cassette"]["targets"].as_array().unwrap().len(), 1);
         assert_eq!(d["cassette"]["decks"][1]["usable"], false);
+    }
+
+    /// A paste says what it typed and what it left out, in the desktop's words, and nothing
+    /// typeable is refused rather than doing nothing without a word.
+    #[test]
+    fn a_paste_says_what_it_typed() {
+        let e = emu("paste");
+        assert_eq!(e.type_text("PRINT 1\r\n").unwrap(), "typing 8 characters");
+        assert!(e
+            .type_text("PRINT \u{20AC}")
+            .unwrap()
+            .contains("1 character has no key"));
+        assert!(e.type_text("\u{20AC}").is_err());
     }
 
     /// The details blob names the things a panel has to show.

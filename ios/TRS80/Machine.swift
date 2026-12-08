@@ -512,7 +512,15 @@ final class Machine {
         call { trs80_release_all($0) }
         released &+= 1
     }
-    func type(_ text: String) { call { h in text.withCString { trs80_type(h, $0) } } }
+    /// Type `text` into the machine at the ROM's pace, for a paste, and say what was typed.
+    func type(_ text: String) {
+        guard let h = handle else { return }
+        if let said = text.withCString({ Native.takingString(trs80_type(h, $0)) }) {
+            say(said)
+        } else {
+            failed("nothing was typed")
+        }
+    }
 
     /// `hard == false` is the RESET button, wired to the Z80's NMI: on a cassette machine
     /// it warm-starts BASIC with the program still in memory. `true` is the power switch,

@@ -45,6 +45,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -446,8 +451,32 @@ private fun Emulator(
             )
             BarRule()
 
+            // A long press on the screen offers Paste: what was copied is typed into the machine
+            // at the ROM's pace. The bridge could always type, and nothing called it.
+            var pasting by remember { mutableStateOf(false) }
+            val clipboard = LocalClipboardManager.current
             Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black)) {
-                Screen(machine, Modifier.fillMaxSize(), generation)
+                Screen(
+                    machine,
+                    Modifier.fillMaxSize().pointerInput(Unit) {
+                        detectTapGestures(onLongPress = { pasting = true })
+                    },
+                    generation,
+                )
+                DropdownMenu(expanded = pasting, onDismissRequest = { pasting = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Paste into the machine") },
+                        onClick = {
+                            pasting = false
+                            val text = clipboard.getText()?.text
+                            if (text.isNullOrEmpty()) {
+                                machine.fail("nothing has been copied to paste")
+                            } else {
+                                machine.type(text)
+                            }
+                        },
+                    )
+                }
                 if (status.paused) {
                     Text(
                         "paused",

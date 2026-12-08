@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 /// The emulator, assembled.
@@ -230,6 +231,17 @@ struct ContentView: View {
 
             ZStack(alignment: .topTrailing) {
                 ScreenView(machine: machine, generation: generation)
+                    // A long press offers Paste: what was copied is typed into the machine at
+                    // the ROM's pace. The bridge could always type, and nothing called it.
+                    .contextMenu {
+                        Button("Paste into the machine") {
+                            if let text = UIPasteboard.general.string, !text.isEmpty {
+                                machine.type(text)
+                            } else {
+                                machine.fail("nothing has been copied to paste")
+                            }
+                        }
+                    }
                 // Over the screen and nothing else: a pad that covered the status bar would
                 // hide the lamps, which are how you tell what the machine is doing.
                 // Drawn afresh when every key is let go at once, so nothing is left drawn held.

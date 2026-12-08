@@ -193,7 +193,7 @@ object Native {
     external fun nativeReleaseAll(handle: Long)
 
     /** Types a string with the ROM's own key timings — for paste, not for the drawn keys. */
-    external fun nativeType(handle: Long, text: String)
+    external fun nativeType(handle: Long, text: String): String?
 
     // ---- running ------------------------------------------------------------------
 

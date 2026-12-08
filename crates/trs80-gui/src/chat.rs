@@ -180,6 +180,10 @@ pub(crate) struct ChatTab {
     /// What the keychain said when it would not say whether a provider has a key, kept for the
     /// hint while the settings, which also show it, are closed.
     unreadable: HashMap<Provider, String>,
+    /// What the keychain said when keeping or forgetting a key failed while the settings were
+    /// closed or showing another provider: said in the hint, and in the settings when they next
+    /// open on that provider. It was said only to an open form, so it was usually thrown away.
+    key_trouble: HashMap<Provider, String>,
     transport: Transport,
     keys: Arc<dyn Keys>,
     /// Whether each answer is waited for in the frame that asked. Only tests do, so that what a
@@ -287,6 +291,7 @@ impl ChatTab {
             form: None,
             kept: HashMap::new(),
             unreadable: HashMap::new(),
+            key_trouble: HashMap::new(),
             transport,
             keys,
             inline,
@@ -439,7 +444,7 @@ impl ChatTab {
             address: s.address.clone(),
             model: s.model.clone(),
             saving: Saving::Idle,
-            said: None,
+            said: self.key_trouble.remove(&s.provider).map(|why| (why, true)),
         });
         self.showing(s.provider);
     }
@@ -511,6 +516,7 @@ impl ChatTab {
             News::Kept(provider, Ok(kept)) => {
                 self.kept.insert(provider, Some(kept));
                 self.unreadable.remove(&provider);
+                self.key_trouble.remove(&provider);
                 let shown = self.form.as_ref().map(|f| f.provider);
                 let modelless = provider == self.setup.provider && self.setup.model.is_empty();
                 if kept && (shown == Some(provider) || modelless) {
@@ -526,6 +532,7 @@ impl ChatTab {
             }
             News::Saved(provider, Ok(())) => {
                 self.kept.insert(provider, Some(true));
+                self.key_trouble.remove(&provider);
                 if self.form.as_ref().is_some_and(|f| f.provider == provider) {
                     self.apply();
                 }
@@ -535,6 +542,7 @@ impl ChatTab {
                 let said = match done {
                     Ok(()) => {
                         self.kept.insert(provider, Some(false));
+                        self.key_trouble.remove(&provider);
                         ("The key is forgotten.".to_string(), false)
                     }
                     Err(why) => (why, true),
@@ -544,11 +552,18 @@ impl ChatTab {
         }
     }
 
-    /// Put `text` under the settings, if they are showing `provider`, and end any Save.
+    /// Put `text` under the settings, if they are showing `provider`, and end any Save. A failure
+    /// they are not there to show is kept for the hint and for when they next open.
     fn say(&mut self, provider: Provider, text: String, failed: bool) {
-        if let Some(form) = self.form.as_mut().filter(|f| f.provider == provider) {
-            form.said = Some((text, failed));
-            form.saving = Saving::Idle;
+        match self.form.as_mut().filter(|f| f.provider == provider) {
+            Some(form) => {
+                form.said = Some((text, failed));
+                form.saving = Saving::Idle;
+            }
+            None if failed => {
+                self.key_trouble.insert(provider, text);
+            }
+            None => {}
         }
     }
 
@@ -752,6 +767,9 @@ impl ChatTab {
         let s = &self.setup;
         if let Some(why) = self.unreadable.get(&s.provider) {
             return format!("{}.", KeyTrouble::Unreadable(why.clone()));
+        }
+        if let Some(why) = self.key_trouble.get(&s.provider) {
+            return format!("The keychain would not change the key: {why}.");
         }
         if s.provider.keyed() && self.kept.get(&s.provider) == Some(&Some(false)) {
             return format!(
@@ -2146,6 +2164,26 @@ mod tests {
         assert_eq!(kept.chat.provider.as_deref(), Some("anthropic"));
         assert_eq!(kept.chat.model.as_deref(), Some("claude-next"));
         harness.state().session.shutdown();
+    }
+
+    /// A keychain that will not keep a key, answering after the settings have closed, is said in
+    /// the hint and in the settings when they open again. It was said only to an open form.
+    #[test]
+    fn a_keychain_failure_with_the_settings_closed_is_kept_for_the_hint() {
+        let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
+        let mut app = app(&keys, &net, ready(&keys));
+        assert!(app.chat.form.is_none());
+        let provider = app.chat.setup.provider;
+        app.chat
+            .hear(News::Saved(provider, Err("keychain locked".into())));
+        let hint = app.chat.hint();
+        assert!(hint.contains("keychain locked"), "{hint}");
+        app.chat.open_settings();
+        let said = app.chat.form.as_ref().and_then(|f| f.said.clone());
+        assert_eq!(said, Some(("keychain locked".to_string(), true)));
+        app.chat.hear(News::Saved(provider, Ok(())));
+        assert!(!app.chat.hint().contains("keychain locked"));
+        app.session.shutdown();
     }
 
     /// A key the keychain will not give up is said as that, not as "No answer came", which sent

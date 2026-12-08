@@ -666,7 +666,25 @@ impl Said {
 /// One wording for every editor. Each used to say it its own way, which nobody noticed while the
 /// sentences sat in different places; in a status bar they sit side by side. ASCII, because a
 /// desktop window draws it.
+///
+/// A build with warnings says how many after the rest: one that assembled with a warning said
+/// only "assembled N bytes", and the warning sat unseen in a tab nobody had open.
 pub fn said(report: &Report, went: Went<'_>) -> Said {
+    let mut said = sentence(report, went);
+    let warnings = report
+        .problems
+        .iter()
+        .filter(|p| p.severity == Severity::Warning)
+        .count();
+    if warnings > 0 {
+        let s = if warnings == 1 { "" } else { "s" };
+        said.text.push_str(&format!(", {warnings} warning{s}"));
+    }
+    said
+}
+
+/// [`said`] before the warnings are counted.
+fn sentence(report: &Report, went: Went<'_>) -> Said {
     let fine = Said::ok;
     let wrong = Said::failed;
     if !report.ok {
@@ -1931,6 +1949,16 @@ mod tests {
             said_it.failed && said_it.text == "3C00-3C02 did not store",
             "{said_it:?}"
         );
+
+        // A build with a warning says how many, after the rest.
+        let warned = built(
+            "\tORG\t7D00h\n\tDEFB\t1,2,3,4\n\tORG\t7D02h\n\tDEFB\t9\n",
+            0x7D00,
+            K16,
+        );
+        let said_it = said(&warned.report, Went::Compiled);
+        assert!(!said_it.failed, "{said_it:?}");
+        assert!(said_it.text.ends_with(", 1 warning"), "{said_it:?}");
 
         // The words this adds are ASCII. A refusal quotes the segment's own note, which is the
         // region's description and may carry a dash the font has; that is the note's business.

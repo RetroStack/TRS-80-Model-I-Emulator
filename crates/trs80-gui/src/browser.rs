@@ -93,7 +93,13 @@ impl App {
     /// gear.
     pub(crate) fn editor_pane_tabs(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
+            let problems = self.editor.problems();
             for (pane, name) in Pane::ALL {
+                // The Errors tab says how many, so a build with a warning is not silent.
+                let name = match pane {
+                    Pane::Errors if problems > 0 => format!("{name} ({problems})"),
+                    _ => name.to_owned(),
+                };
                 // `Sense::CLICK`, never a button's default, which can take the keyboard focus: a
                 // tab holding the focus leaves the machine deaf with nothing on screen to say why.
                 let tab = ui.add(

@@ -384,6 +384,15 @@ pub(crate) fn colour(v: &egui::Visuals, kind: Kind) -> egui::Color32 {
 /// The smallest the assembler window may be made.
 pub(crate) const MIN_EDITOR: egui::Vec2 = egui::vec2(560.0, 400.0);
 
+impl Editor {
+    /// How many problems the last build found, listed or not: the count on the Errors tab.
+    pub(crate) fn problems(&self) -> usize {
+        self.built
+            .as_ref()
+            .map_or(0, |b| b.report.problems.len() + b.report.truncated as usize)
+    }
+}
+
 /// How tall the assembler's bottom panel opens, for every pane but the chat.
 const PANEL_HEIGHT: f32 = 190.0;
 
@@ -1205,6 +1214,8 @@ impl App {
         let mut jump = None;
         for p in &report.problems {
             let error = p.severity == trs80_agent::asm::Severity::Error;
+            // In words as well as colour, which was all that told an error from a warning.
+            let word = if error { "error" } else { "warning" };
             let at = match p.col {
                 Some(c) => format!("{}:{}", p.line, c + 1),
                 None => format!("{}", p.line),
@@ -1213,7 +1224,7 @@ impl App {
             // wants to do with one.
             let row = ui.selectable_label(
                 false,
-                egui::RichText::new(format!("{at:>9}  {}", p.message))
+                egui::RichText::new(format!("{word:<7} {at:>9}  {}", p.message))
                     .monospace()
                     .size(FONT - 1.0)
                     .color(if error {
@@ -2749,6 +2760,38 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         assert!(stepped, "Cmd+T steps the paused machine from {before:04X}");
+        app.session.shutdown();
+    }
+
+    /// A build's problems are counted on the Errors tab, and each row says whether it is an
+    /// error or a warning. The tab said "Errors" whatever it held, and only colour told the two
+    /// apart.
+    #[test]
+    fn the_errors_tab_counts_and_each_row_says_what_it_is() {
+        use egui_kittest::kittest::Queryable;
+        let mut app = app();
+        app.editor.set_text(
+            "\tORG\t7D00h\n\tDEFB\t1,2,3,4\n\tORG\t7D02h\n\tDEFB\t9\n".to_owned(),
+            None,
+        );
+        app.editor_compile(None);
+        assert_eq!(app.editor.problems(), 1);
+        app.editor.pane = crate::browser::Pane::Errors;
+        app.editor.panel_open = true;
+        let view = (**app.session.view()).clone();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(860.0, 620.0))
+            .build_ui(|ui| {
+                let _ = app.editor_layout(ui, &view);
+            });
+        harness.run();
+        harness.get_by_label("Errors (1)");
+        let rows = crate::testkit::text(&harness, crate::testkit::any);
+        assert!(
+            rows.lines().any(|l| l.starts_with("warning ")),
+            "no row starts with warning:\n{rows}"
+        );
+        drop(harness);
         app.session.shutdown();
     }
 

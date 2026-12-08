@@ -69,6 +69,9 @@ impl Tab {
 /// its own value through [`track_label`], it simply is not one of the offered options.
 const TRACK_CHOICES: [u8; 4] = [35, 40, 77, 80];
 
+/// The smallest the Setup window may be made.
+pub(crate) const MIN_SETUP: egui::Vec2 = egui::vec2(480.0, 360.0);
+
 fn track_label(tracks: u8) -> String {
     let what = match tracks {
         35 => " — what TRSDOS formats",
@@ -88,7 +91,9 @@ impl App {
         let id = egui::ViewportId::from_hash_of("trs80-setup");
         let builder = egui::ViewportBuilder::default()
             .with_title("TRS-80 — machine setup")
-            .with_inner_size([640.0, 520.0]);
+            .with_inner_size([640.0, 520.0])
+            // The tabs wrap below this, and the footer's buttons still fit on their row.
+            .with_min_inner_size(MIN_SETUP);
         ctx.show_viewport_immediate(id, builder, |ctx, class| {
             if class == egui::ViewportClass::Embedded {
                 // No multi-window backend. A floating window is worse — it covers the
@@ -113,7 +118,8 @@ impl App {
     }
 
     fn setup_ui(&mut self, ui: &mut egui::Ui, view: &MachineView) {
-        ui.horizontal(|ui| {
+        // Wrapped, so a narrow window moves tabs to a second row rather than clipping them.
+        ui.horizontal_wrapped(|ui| {
             for tab in Tab::ALL {
                 if ui.selectable_label(self.tab == tab, tab.title()).clicked() {
                     self.tab = tab;
@@ -1198,6 +1204,41 @@ mod tests {
             crate::testkit::text(&harness, crate::testkit::any)
         };
         assert!(said.contains("settings saved to"), "{said}");
+        app.session.shutdown();
+    }
+
+    /// At the smallest the Setup window can be made, every tab and every footer button is
+    /// inside it. The tabs were a plain row, which clips whatever runs past the edge.
+    #[test]
+    fn setup_fits_its_smallest_window() {
+        use egui_kittest::kittest::NodeT as _;
+        let mut app = crate::testkit::app(MachineConfig::ei_48k(), Speed::Paused);
+        let view = (**app.session.view()).clone();
+        let width = MIN_SETUP.x;
+        let inside = |rect: egui::Rect| rect.left() >= -0.5 && rect.right() <= width + 0.5;
+        {
+            let mut harness = Harness::builder()
+                .with_size(MIN_SETUP)
+                .build_ui(|ui| app.setup_ui(ui, &view));
+            harness.run();
+            use egui_kittest::kittest::Queryable;
+            for tab in Tab::ALL {
+                let rect = harness.get_by_label(tab.title()).rect();
+                assert!(inside(rect), "the {} tab at {rect:?}", tab.title());
+            }
+        }
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(width, 120.0))
+            .build_ui(|ui| app.setup_footer(ui));
+        harness.run();
+        for node in harness.root().children_recursive() {
+            if node.accesskit_node().role() == Role::Button {
+                let rect = node.rect();
+                let label = node.accesskit_node().label().unwrap_or_default();
+                assert!(inside(rect), "{label} at {rect:?}");
+            }
+        }
+        drop(harness);
         app.session.shutdown();
     }
 

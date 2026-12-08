@@ -380,6 +380,9 @@ pub(crate) fn colour(v: &egui::Visuals, kind: Kind) -> egui::Color32 {
     }
 }
 
+/// The smallest the assembler window may be made.
+pub(crate) const MIN_EDITOR: egui::Vec2 = egui::vec2(560.0, 400.0);
+
 impl App {
     pub(crate) fn editor_window(&mut self, ctx: &egui::Context, view: &MachineView) {
         if !self.show_editor {
@@ -388,7 +391,10 @@ impl App {
         let id = egui::ViewportId::from_hash_of("trs80-editor");
         let builder = egui::ViewportBuilder::default()
             .with_title(self.editor.title())
-            .with_inner_size([760.0, 620.0]);
+            .with_inner_size([760.0, 620.0])
+            // Narrow enough for a small screen. The bar and the debug strip wrap below it,
+            // and the pane tabs, the widest fixed row, still fit.
+            .with_min_inner_size(MIN_EDITOR);
         // Collected from whichever branch drew, and acted on after it: toggling a breakpoint
         // touches the session, which the drawing closures cannot do while they hold `self.editor`.
         let mut toggled = None;
@@ -524,9 +530,10 @@ impl App {
         self.editor.said = Some(said);
     }
 
-    /// Open, Save, and where the bytes will go.
+    /// Open, Save, and where the bytes will go. Wrapped, so a narrow window moves buttons
+    /// onto a second row rather than clipping them.
     fn editor_bar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             // Greyed only when there is nothing to start again from: an empty, untitled buffer.
             let fresh = self.editor.path.is_none() && self.editor.text.trim().is_empty();
             if ui
@@ -981,7 +988,8 @@ impl App {
             Here::Running => "it is running - pause it to see where it is".to_owned(),
             _ => here.note(view.pc, view.stopped.as_ref()),
         };
-        ui.horizontal(|ui| {
+        // Wrapped, as the bar above it is.
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = crate::toolbar::ITEM_GAP;
             let mut pressed = None;
             for (action, enabled, tip) in [
@@ -2604,6 +2612,47 @@ mod tests {
             );
             assert!(step.bottom() <= tab.top(), "the controls stay at the top");
         }
+    }
+
+    /// At the smallest the assembler window can be made, every button is inside it and none
+    /// is drawn over another. The bar and the debug strip were plain rows, which clip
+    /// whatever runs past the edge.
+    #[test]
+    fn the_assembler_fits_its_smallest_window() {
+        use egui_kittest::kittest::NodeT as _;
+        let mut app = app();
+        app.editor
+            .set_text("\tORG\t7D00h\n\tLD\tA,5\n\tEND\t7D00h\n".to_owned(), None);
+        app.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
+        let view = view_at(&app, 0x7D00);
+        let rects: Vec<(String, egui::Rect)> = {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(MIN_EDITOR)
+                .build_ui(|ui| {
+                    let _ = app.editor_layout(ui, &view);
+                });
+            harness.run();
+            harness
+                .root()
+                .children_recursive()
+                .filter(|n| n.accesskit_node().role() == egui::accesskit::Role::Button)
+                .map(|n| (n.accesskit_node().label().unwrap_or_default(), n.rect()))
+                .collect()
+        };
+        assert!(rects.iter().any(|(l, _)| l == "Chat"), "{rects:?}");
+        for (i, (a, ra)) in rects.iter().enumerate() {
+            assert!(
+                ra.left() >= -0.5 && ra.right() <= MIN_EDITOR.x + 0.5,
+                "{a} at {ra:?} is outside the window"
+            );
+            for (b, rb) in &rects[i + 1..] {
+                assert!(
+                    !ra.shrink(0.5).intersects(rb.shrink(0.5)),
+                    "{a} {ra:?} over {b} {rb:?}"
+                );
+            }
+        }
+        app.session.shutdown();
     }
 
     /// What the editor did is said in its own status bar, and still in the main window's.

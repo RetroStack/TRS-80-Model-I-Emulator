@@ -51,6 +51,12 @@ pub(crate) const SPEED_W: f32 = 175.0;
 #[cfg(test)]
 pub(crate) const BUDGET: f32 = 782.0;
 
+/// How wide a run of `n` buttons is, with the bar's gap between each. The right-hand group is
+/// laid out from its own end, so the bar has to know before drawing it whether it fits.
+pub(crate) fn run_width(n: usize) -> f32 {
+    n as f32 * BUTTON.x + n.saturating_sub(1) as f32 * ITEM_GAP
+}
+
 /// The surface a row of these buttons is drawn on.
 ///
 /// The same fill the buttons use, so the bar and the buttons on it are one surface. They

@@ -58,6 +58,35 @@ const STATUS_H: f32 = 40.0;
 /// What the toolbar takes along the top: a button, the panel's frame, and its rule.
 const TOOLBAR_H: f32 = toolbar::BUTTON.y + 10.0;
 
+/// The smallest the main window may be made. The toolbar wraps below its one-row width, and
+/// the status bar's readouts and lamps still fit on their row.
+const MIN_WINDOW: egui::Vec2 = egui::vec2(580.0, 400.0);
+
+/// What the desktop takes from a monitor around a window: its title bar, a menu bar, a dock.
+/// egui reports only the monitor's whole size, not the part a window can use.
+const DESKTOP_MARGIN: f32 = 64.0;
+
+/// The main window's inner size with the screen at `scale`, and `extra_width` beside it.
+fn window_at(scale: f32, extra_width: f32) -> egui::Vec2 {
+    egui::vec2(
+        SCREEN_W as f32 * PIXEL_ASPECT * scale + extra_width,
+        SCREEN_H as f32 * scale + STATUS_H + TOOLBAR_H,
+    )
+}
+
+/// The scale the window first opens at on `monitor`: 4x, or the largest whole scale below it
+/// whose window fits with room for the desktop around it. It opened at 4x on every monitor,
+/// 864 points tall, which runs off the bottom of a 768- or 900-point screen.
+fn first_scale(monitor: egui::Vec2, extra_width: f32) -> f32 {
+    [4.0, 3.0, 2.0]
+        .into_iter()
+        .find(|&s| {
+            let w = window_at(s, extra_width);
+            w.x + DESKTOP_MARGIN <= monitor.x && w.y + DESKTOP_MARGIN <= monitor.y
+        })
+        .unwrap_or(1.0)
+}
+
 /// The visible phosphor colour. A P4 white-ish tube, warmed very slightly.
 const PHOSPHOR: Color32 = Color32::from_rgb(0xE8, 0xEC, 0xE4);
 
@@ -223,6 +252,8 @@ pub(crate) struct App {
     pub(crate) status: Option<Status>,
     /// Every status the bar has shown, for the Recent messages window.
     pub(crate) messages: messages::Messages,
+    /// Whether the window has been checked against its monitor, which is done once.
+    fitted: bool,
     pub(crate) disasm_at: u16,
     pub(crate) mem_at: u16,
     /// Where a recording is written, edited in the cassette panel: typed, or chosen with
@@ -585,6 +616,7 @@ impl App {
             green,
             status: None,
             messages: Default::default(),
+            fitted: false,
             record_to: "recording.cas".into(),
             keep: Keep::default(),
             exit_kept: Default::default(),
@@ -1075,6 +1107,26 @@ impl App {
         };
         self.messages.push(status.clone());
         self.status = Some(status);
+    }
+
+    /// Once the monitor is known, shrink a window that does not fit on it to the largest whole
+    /// scale that does. Only a window that does not fit: one the user has sized is left alone.
+    fn fit_to_monitor(&mut self, ctx: &egui::Context) {
+        if self.fitted {
+            return;
+        }
+        let (monitor, inner) = ctx.input(|i| {
+            let v = i.viewport();
+            (v.monitor_size, v.inner_rect.map(|r| r.size()))
+        });
+        let (Some(monitor), Some(inner)) = (monitor, inner) else {
+            return;
+        };
+        self.fitted = true;
+        if inner.x + DESKTOP_MARGIN > monitor.x || inner.y + DESKTOP_MARGIN > monitor.y {
+            let size = window_at(first_scale(monitor, 0.0), 0.0);
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+        }
     }
 
     /// Take a success or a warning down once it has been up for [`STATUS_LIFETIME`]. A
@@ -2204,17 +2256,36 @@ impl App {
             let mut tail: Vec<toolbar::Item> = Vec::new();
             let mut past_spring = false;
 
+            // A new row before anything that does not fit what is left of this one. The row
+            // cannot wrap these itself: each is drawn in a child `Ui` (`add_enabled_ui`, the
+            // speed group's own layout), placed where the cursor is, so below the one-row
+            // width they ran past the edge of the window and over the group beside them.
+            let fit = |ui: &mut egui::Ui, width: f32| {
+                if ui.available_size_before_wrap().x < width {
+                    ui.end_row();
+                }
+            };
             for slot in toolbar::slots(bar) {
                 match slot {
                     toolbar::Slot::Spring => past_spring = true,
                     toolbar::Slot::Gap(w) => ui.add_space(w),
-                    toolbar::Slot::Speed => self.speed_group(ui, view),
+                    toolbar::Slot::Speed => {
+                        fit(ui, toolbar::SPEED_W);
+                        self.speed_group(ui, view);
+                    }
                     toolbar::Slot::Button(item) if past_spring => tail.push(item),
-                    toolbar::Slot::Button(item) => press(ui, item, &mut fired),
+                    toolbar::Slot::Button(item) => {
+                        fit(ui, toolbar::BUTTON.x);
+                        press(ui, item, &mut fired);
+                    }
                 }
             }
 
             if !tail.is_empty() {
+                // On a row of its own when what is left of this one cannot hold it. Laid out
+                // from the right in too little room, it ran back over Shot and Full: between
+                // about 650 and 790 points the two groups were drawn over each other.
+                fit(ui, toolbar::run_width(tail.len()) + toolbar::ITEM_GAP);
                 // `right_to_left` claims what is left of the row and fills it from the
                 // right, so the last button ends at the window's edge however wide the
                 // window is. Measuring the gap by hand instead does not survive: the
@@ -2928,6 +2999,7 @@ impl eframe::App for App {
         // A message names something the user just did. Left up, it sits beside live
         // readouts and reads as current.
         self.expire_status(std::time::Instant::now());
+        self.fit_to_monitor(ctx);
         // Closing over unsaved source asks first, in the assembler, as Open does there.
         if ctx.input(|i| i.viewport().close_requested()) && self.editor_holds_the_close() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -3021,10 +3093,9 @@ pub fn run(
             // when "Crisp scaling" is on — so a toolbar taking 56 points out of a window
             // sized for exactly 4x drops the picture to 3x, a quarter smaller, from a
             // change nobody would connect to it.
-            .with_inner_size([
-                SCREEN_W as f32 * PIXEL_ASPECT * 4.0,
-                SCREEN_H as f32 * 4.0 + STATUS_H + TOOLBAR_H,
-            ])
+            .with_inner_size(window_at(4.0, 0.0))
+            // Small enough for a small screen; the toolbar wraps rather than clipping.
+            .with_min_inner_size(MIN_WINDOW)
             .with_title("TRS-80 Model I")
             // The windows the app opens later take this one's icon.
             .with_icon(app_icon()),
@@ -3847,6 +3918,109 @@ mod tests {
         app.load_slot("never-saved");
         assert!(app.status.as_ref().expect("said").failed());
         app.session.shutdown();
+    }
+
+    /// The rectangle of every button a harness drew, by its label.
+    fn button_rects<S>(harness: &egui_kittest::Harness<'_, S>) -> Vec<(String, egui::Rect)> {
+        use egui_kittest::kittest::NodeT as _;
+        harness
+            .root()
+            .children_recursive()
+            .filter(|n| testkit::button(&n.accesskit_node()))
+            .map(|n| (n.accesskit_node().label().unwrap_or_default(), n.rect()))
+            .collect()
+    }
+
+    /// Every button inside `width`, and no two drawn over each other.
+    fn assert_laid_out(rects: &[(String, egui::Rect)], width: f32, what: &str) {
+        assert!(!rects.is_empty(), "{what}: no buttons drawn");
+        for (i, (a, ra)) in rects.iter().enumerate() {
+            assert!(
+                ra.left() >= -0.5 && ra.right() <= width + 0.5,
+                "{what} at {width}: {a} at {ra:?} is outside the window"
+            );
+            for (b, rb) in &rects[i + 1..] {
+                assert!(
+                    !ra.shrink(0.5).intersects(rb.shrink(0.5)),
+                    "{what} at {width}: {a} {ra:?} is drawn over {b} {rb:?}"
+                );
+            }
+        }
+    }
+
+    /// The toolbar never draws one button over another, however wide the window. Its
+    /// right-hand group was laid out from the right in whatever room the row had left, and
+    /// between about 650 and 790 points that ran it back over Shot and Full.
+    #[test]
+    fn the_toolbar_never_draws_one_button_over_another() {
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        let view = (**app.session.view()).clone();
+        for width in [MIN_WINDOW.x, 600.0, 660.0, 720.0, 780.0, 800.0] {
+            let rects = {
+                let mut harness = egui_kittest::Harness::builder()
+                    .with_size(egui::vec2(width, 200.0))
+                    .build_ui(|ui| app.toolbar_ui(ui, &view));
+                harness.run();
+                button_rects(&harness)
+            };
+            assert_laid_out(&rects, width, "toolbar");
+        }
+        app.session.shutdown();
+    }
+
+    /// The status bar's readouts and lamps fit the smallest the window can be made.
+    #[test]
+    fn the_status_bar_fits_the_smallest_window() {
+        use egui_kittest::kittest::NodeT as _;
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        app.fail("a message long enough to need cutting short, naming drive 0 and drive 1");
+        let view = (**app.session.view()).clone();
+        let rects = {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(MIN_WINDOW.x, 40.0))
+                .build_ui(|ui| {
+                    let ctx = ui.ctx().clone();
+                    app.status_row(&ctx, ui, &view);
+                });
+            harness.run();
+            harness
+                .root()
+                .children_recursive()
+                .map(|n| (n.accesskit_node().label().unwrap_or_default(), n.rect()))
+                .filter(|(_, r)| r.width() > 0.0)
+                .collect::<Vec<_>>()
+        };
+        for (label, rect) in &rects {
+            assert!(
+                rect.right() <= MIN_WINDOW.x + 0.5,
+                "{label:?} at {rect:?} is past the edge of a {} point window",
+                MIN_WINDOW.x
+            );
+        }
+        app.session.shutdown();
+    }
+
+    /// The window first opens at the largest whole scale that fits the monitor, with room for
+    /// the desktop around it. It opened at 4x everywhere: 864 points tall, which runs off the
+    /// bottom of a 768- or 900-point screen.
+    #[test]
+    fn the_window_opens_at_a_scale_that_fits_the_monitor() {
+        assert_eq!(first_scale(egui::vec2(1366.0, 768.0), 0.0), 3.0);
+        assert_eq!(first_scale(egui::vec2(1440.0, 900.0), 0.0), 3.0);
+        assert_eq!(first_scale(egui::vec2(1920.0, 1080.0), 0.0), 4.0);
+        assert_eq!(first_scale(egui::vec2(1024.0, 600.0), 0.0), 2.0);
+        assert_eq!(first_scale(egui::vec2(400.0, 300.0), 0.0), 1.0);
+        // Something beside the screen counts against the width.
+        assert_eq!(first_scale(egui::vec2(1100.0, 1200.0), 0.0), 4.0);
+        assert_eq!(first_scale(egui::vec2(1100.0, 1200.0), 300.0), 3.0);
+        // What it opens at fits.
+        for monitor in [egui::vec2(1366.0, 768.0), egui::vec2(1440.0, 900.0)] {
+            let size = window_at(first_scale(monitor, 0.0), 0.0);
+            assert!(
+                size.y + DESKTOP_MARGIN <= monitor.y,
+                "{size:?} on {monitor:?}"
+            );
+        }
     }
 
     /// A failure in the status bar says so in words as well as in colour, for a reader who

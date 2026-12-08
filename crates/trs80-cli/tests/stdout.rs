@@ -157,6 +157,29 @@ fn a_tape_name_outside_ascii_is_refused() {
     );
 }
 
+/// An `INCLUDE` that is not there says where `trs80 asm` looked and what the system said. Every
+/// failure (missing, unreadable, a folder, not UTF-8) was one "cannot resolve INCLUDE".
+#[test]
+fn a_missing_include_says_where_it_looked_and_why() {
+    let s = Scratch::new("include-missing");
+    let src = s.path("main.asm");
+    std::fs::write(&src, "        INCLUDE \"gone.asm\"\n").unwrap();
+    let out = Command::new(binary())
+        .args(["asm", src.to_str().unwrap()])
+        .output()
+        .expect("the trs80 binary runs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("cannot resolve INCLUDE \"gone.asm\""),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(&s.path("gone.asm").display().to_string()),
+        "{stderr}"
+    );
+}
+
 /// `trs80 asm` resolves `INCLUDE` beside the source, and its errors name the line as the
 /// file has it: the source's own number after an include, and the included file's name and
 /// number for a line in it. They were numbered by position in the spliced stream, so a

@@ -67,7 +67,8 @@ pub fn asm(args: AsmArgs) -> Result<()> {
         .unwrap_or_else(|| std::path::Path::new("."))
         .to_path_buf();
     opts.include = Some(Box::new(move |name: &str| {
-        std::fs::read_to_string(dir.join(name)).ok()
+        let path = dir.join(name);
+        std::fs::read_to_string(&path).map_err(|e| format!("reading {}: {e}", path.display()))
     }));
 
     // Printed here rather than returned, so anyhow does not add its own `Error:` in

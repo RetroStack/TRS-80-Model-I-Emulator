@@ -188,9 +188,13 @@ pub struct LineAddr {
     pub len: u16,
 }
 
-/// Resolves an `INCLUDE` name to source text. Supplied by the caller so this crate
-/// never has to name a filesystem.
-pub type IncludeResolver = alloc::boxed::Box<dyn FnMut(&str) -> Option<String>>;
+/// Resolves an `INCLUDE` name to source text, or says why it could not: in the host's own
+/// words, typically the path it tried and what the system said, which the diagnostic
+/// carries. Supplied by the caller so this crate never has to name a filesystem.
+pub type IncludeResolver = alloc::boxed::Box<dyn FnMut(&str) -> Result<String, String>>;
+
+/// How deep one `INCLUDE` may sit inside another before the chain is refused.
+const MAX_INCLUDE_DEPTH: usize = 8;
 
 /// Whether an `INCLUDE` name is one a host may safely resolve.
 ///
@@ -666,13 +670,13 @@ fn flatten(
             // an INCLUDE it is the last thing on the line, so `len: 0` — underline to the
             // end — covers it exactly.
             let at = toks.get(pos + 1).map(|s| s.col);
-            if depth > 8 {
+            if depth > MAX_INCLUDE_DEPTH {
                 errors.push(Diagnostic {
                     line: i + 1,
                     col: at,
                     len: 0,
                     severity: Severity::Error,
-                    message: "INCLUDE nested too deeply".to_string(),
+                    message: format!("INCLUDE nested more than {MAX_INCLUDE_DEPTH} deep"),
                     source: text.to_string(),
                     file: file.map(String::from),
                 });
@@ -687,7 +691,7 @@ fn flatten(
                     len: 0,
                     severity: Severity::Error,
                     message: format!(
-                        "INCLUDE {path:?} must name a file beside the source, \
+                        "INCLUDE \"{path}\" must name a file beside the source, \
                          not an absolute or parent path"
                     ),
                     source: text.to_string(),
@@ -695,15 +699,21 @@ fn flatten(
                 });
                 continue;
             }
-            let body = opts.include.as_mut().and_then(|f| f(&path));
+            let body = match opts.include.as_mut() {
+                Some(f) => f(&path),
+                None => Err(
+                    "this assembler cannot read other files; paste its contents instead"
+                        .to_string(),
+                ),
+            };
             match body {
-                Some(body) => flatten(&body, opts, out, errors, depth + 1, Some(&path)),
-                None => errors.push(Diagnostic {
+                Ok(body) => flatten(&body, opts, out, errors, depth + 1, Some(&path)),
+                Err(why) => errors.push(Diagnostic {
                     line: i + 1,
                     col: at,
                     len: 0,
                     severity: Severity::Error,
-                    message: format!("cannot resolve INCLUDE {path:?}"),
+                    message: format!("cannot resolve INCLUDE \"{path}\": {why}"),
                     source: text.to_string(),
                     file: file.map(String::from),
                 }),
@@ -1011,6 +1021,12 @@ impl Pass {
                 let _ = l;
                 Ok(Vec::new())
             }
+            // A quoted name is spliced in before any line reaches here, so this is one
+            // without quotes, which would otherwise read as an unknown directive.
+            "INCLUDE" => Err(AsmError::about(
+                "INCLUDE",
+                "INCLUDE needs a quoted file name, e.g. INCLUDE \"lib.asm\"",
+            )),
             other => Err(AsmError::about(other, format!("unknown directive {other}"))),
         }
     }
@@ -1834,12 +1850,56 @@ mod tests {
         assert!(a.listing.contains("4003  C9"), "{}", a.listing);
     }
 
+    /// An `INCLUDE` that is not read says why: an unquoted name fell through to "unknown
+    /// directive"; a host that reads no files (the window's editor, the agent's source, both
+    /// phones) read as a missing file; a host's own reason was dropped; and the depth limit
+    /// was not named.
+    #[test]
+    fn an_include_that_is_not_read_says_why() {
+        let unquoted = err(" INCLUDE lib.asm\n");
+        assert!(unquoted.contains("quoted file name"), "{unquoted}");
+        assert!(!unquoted.contains("unknown directive"), "{unquoted}");
+
+        let no_host = err(" INCLUDE \"lib.asm\"\n");
+        assert!(
+            no_host.contains("cannot resolve INCLUDE \"lib.asm\""),
+            "{no_host}"
+        );
+        assert!(no_host.contains("cannot read other files"), "{no_host}");
+
+        let refused = Options {
+            origin: 0,
+            include: Some(alloc::boxed::Box::new(|_: &str| {
+                Err("reading /src/lib.asm: No such file".to_string())
+            })),
+        };
+        let why = format!(
+            "{}",
+            assemble(" INCLUDE \"lib.asm\"\n", refused).unwrap_err()[0]
+        );
+        assert!(why.contains("reading /src/lib.asm: No such file"), "{why}");
+
+        let itself = Options {
+            origin: 0,
+            include: Some(alloc::boxed::Box::new(|_: &str| {
+                Ok(" INCLUDE \"lib.asm\"\n".to_string())
+            })),
+        };
+        let deep = format!(
+            "{}",
+            assemble(" INCLUDE \"lib.asm\"\n", itself).unwrap_err()[0]
+        );
+        assert!(deep.contains("more than 8 deep"), "{deep}");
+    }
+
     #[test]
     fn include_goes_through_the_resolver() {
         let opts = Options {
             origin: 0,
             include: Some(alloc::boxed::Box::new(|name: &str| {
-                (name == "lib.asm").then(|| " NOP\n NOP\n".to_string())
+                (name == "lib.asm")
+                    .then(|| " NOP\n NOP\n".to_string())
+                    .ok_or_else(|| format!("no {name}"))
             })),
         };
         let a = assemble(" INCLUDE \"lib.asm\"\n RET\n", opts).unwrap();
@@ -1858,7 +1918,9 @@ mod tests {
         let with = |lib: &'static str| Options {
             origin: 0,
             include: Some(alloc::boxed::Box::new(move |name: &str| {
-                (name == "lib.asm").then(|| lib.to_string())
+                (name == "lib.asm")
+                    .then(|| lib.to_string())
+                    .ok_or_else(|| format!("no {name}"))
             })),
         };
         let errs = assemble(" INCLUDE \"lib.asm\"\n LD A,FOO\n", with(" NOP\n NOP\n"))
@@ -1917,7 +1979,7 @@ mod tests {
                 origin: 0,
                 include: Some(alloc::boxed::Box::new(move |n: &str| {
                     seen.borrow_mut().push(n.to_string());
-                    Some(" NOP\n".to_string())
+                    Ok(" NOP\n".to_string())
                 })),
             };
             let src = alloc::format!(" INCLUDE \"{name}\"\n RET\n");

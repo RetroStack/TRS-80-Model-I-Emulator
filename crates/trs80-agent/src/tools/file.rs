@@ -376,8 +376,8 @@ impl Agent {
                     ram_top,
                     dir.map(|d| -> trs80_asm::IncludeResolver {
                         Box::new(move |name: &str| {
-                            let path = root.resolve(&d.join(name)).ok()?;
-                            super::request::read_text(&path).ok()
+                            let path = root.resolve(&d.join(name)).map_err(|e| e.to_string())?;
+                            super::request::read_text(&path).map_err(|e| e.to_string())
                         })
                     }),
                 );

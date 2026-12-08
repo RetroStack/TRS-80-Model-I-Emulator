@@ -113,8 +113,10 @@ where` prints that path and what it found in each.
 **Settings that stick.** Tick "Save these settings when the window closes" on the setup
 window's General tab, or press "Save settings now" beside it, and the emulator writes
 `trs80.toml` in the directory it was started from — the machine, the folders below, the
-picture, the sound and what was loaded. A bare `trs80` there then comes up the way you
-left it.
+picture, the sound, what was loaded and what the RS-232 card was plugged into. A bare
+`trs80` there then comes up the way you left it. A `tcp:` endpoint on another computer is
+kept but not dialled from the file, which could be one nobody vetted; it says so, and
+`--serial` or the setup window plugs it in.
 
 A command-line flag always beats the file, so `trs80 gui --preset base-16k` is a 16K machine
 whatever the file says. `--config FILE` names another file and `--no-config` ignores the

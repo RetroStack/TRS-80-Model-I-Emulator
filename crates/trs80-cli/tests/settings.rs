@@ -227,6 +227,43 @@ fn a_tape_remembered_in_deck_one_comes_back() {
     );
 }
 
+/// The endpoint the window plugged the RS-232 card into comes back at start, as long as
+/// nothing was typed: `--serial none` beats it, as every flag beats the file. It was
+/// command-line only, so a saved machine with the card came back plugged into nothing.
+#[test]
+fn a_remembered_serial_endpoint_is_plugged_back_in() {
+    let dir = Dir::new("serial");
+    let state = r#"{"tool":"trs80_state","what":["serial"]}"#;
+    let with_card = EI_48K.replace("rs232 = false", "rs232 = true");
+    dir.settings(&format!("{with_card}\n[serial]\nendpoint = \"loopback\"\n"));
+    let config = dir.path().join("trs80.toml");
+    let config = config.to_str().unwrap();
+
+    let (out, ok) = run_in(dir.path(), &["tool", "--config", config, state]);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("serial loopback"),
+        "not plugged back in: {out}"
+    );
+
+    let (out, ok) = run_in(
+        dir.path(),
+        &["tool", "--config", config, "--serial", "none", state],
+    );
+    assert!(ok, "{out}");
+    assert!(out.contains("serial none"), "the flag did not win: {out}");
+
+    // A socket on another computer is not dialled because a file said so; it says why.
+    dir.settings(&format!(
+        "{with_card}\n[serial]\nendpoint = \"tcp:192.0.2.1:23\"\n"
+    ));
+    let (out, ok) = run_in(dir.path(), &["tool", "--config", config, state]);
+    assert!(ok, "{out}");
+    assert!(out.contains("serial none"), "{out}");
+    assert!(out.contains("tcp:192.0.2.1:23"), "{out}");
+    assert!(out.contains("another computer"), "{out}");
+}
+
 /// A remembered ROM or character set that has gone does not stop the emulator either.
 ///
 /// They were read through a plain `?`, so a ROM file moved since the window saved it gave

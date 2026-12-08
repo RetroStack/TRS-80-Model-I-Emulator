@@ -237,7 +237,8 @@ struct MachineArgs {
     #[arg(long, value_name = "PERCOM|TANDY")]
     doubler: Option<String>,
     /// Fit the RS-232 card and plug it into something: `loopback`, `tcp:HOST:PORT`,
-    /// `listen:PORT`, or `none` for a card with nothing on the other end.
+    /// `listen:PORT`, or `none` for a card with nothing on the other end. Beats the
+    /// endpoint the settings file remembers.
     #[arg(long, value_name = "ENDPOINT")]
     serial: Option<String>,
     /// Write everything the machine sent over the serial line to a file when it stops.
@@ -885,10 +886,37 @@ impl MachineArgs {
             .unwrap_or_else(|| self.saved().is_some_and(|c| c.save_disks_on_exit))
     }
 
+    /// The endpoint the window remembered, when nothing was typed and the machine has the
+    /// card to plug it into. One on another computer is not dialled from a file, and says so.
+    fn remembered_serial(&self, has_card: bool) -> Option<String> {
+        if self.serial.is_some() || !has_card {
+            return None;
+        }
+        let spec = self.saved()?.serial.endpoint.clone()?;
+        if !trs80_host::serial::stays_local(&spec) {
+            eprintln!(
+                "trs80: {} remembers the serial endpoint {spec}, which is on another computer, \
+                 so it was not dialled from the file; connect it on the setup window's Storage \
+                 tab, or pass --serial",
+                self.settings_shown()
+            );
+            return None;
+        }
+        Some(spec)
+    }
+
+    /// The settings file in use, for a message.
+    fn settings_shown(&self) -> String {
+        self.settings_path
+            .as_ref()
+            .map_or_else(|| "the settings".to_string(), |p| p.display().to_string())
+    }
+
     fn session(&self) -> Result<Session> {
         let cfg = self.config()?;
         cfg.validate()?;
         let has_ei = cfg.ei.is_some();
+        let remembered_serial = self.remembered_serial(cfg.ei.is_some_and(|e| e.rs232));
         // Disks go in before the machine executes anything. The ROM probes the
         // controller about 151,000 T-states in, which is under a millisecond of wall
         // clock unthrottled, so posting them afterwards is a race.
@@ -925,6 +953,19 @@ impl MachineArgs {
             }
             Ok(())
         })?;
+
+        // A remembered endpoint that cannot be plugged in is said and passed over, as a
+        // remembered disk that has gone is: the file wrote it down, the user did not type it.
+        if let Some(spec) = remembered_serial {
+            let shown = spec.clone();
+            if let Err(e) = session.with(move |ctx| ctx.serial.connect(&spec)) {
+                eprintln!(
+                    "trs80: the serial endpoint {shown} from {} could not be plugged in ({e}); \
+                     the card has nothing on the other end",
+                    self.settings_shown()
+                );
+            }
+        }
 
         if self.audio_on() {
             // A missing sound card is not a reason to refuse to run, and neither is a

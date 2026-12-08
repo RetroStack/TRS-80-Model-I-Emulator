@@ -76,6 +76,53 @@ pub enum Endpoint {
     Closed,
 }
 
+/// Which of the [`Endpoint`]s the card is plugged into, without the socket: what a published
+/// view can carry, and what a lamp needs to know.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EndpointKind {
+    #[default]
+    None,
+    Loopback,
+    Tcp,
+    Listening,
+    Closed,
+}
+
+impl EndpointKind {
+    /// One word for it, as `trs80_state serial` reports it.
+    pub fn label(self) -> &'static str {
+        match self {
+            EndpointKind::None => "none",
+            EndpointKind::Loopback => "loopback",
+            EndpointKind::Tcp => "tcp",
+            EndpointKind::Listening => "listening",
+            EndpointKind::Closed => "closed",
+        }
+    }
+}
+
+/// Whether an endpoint spelling stays on this computer: nothing, a loopback plug, a listener
+/// (which binds 127.0.0.1 only), or a socket dialled to a loopback address.
+///
+/// Decided from the spelling, never by resolving a name: looking a host up is itself a trip
+/// off this computer. So `tcp:localhost:23` is local, and a name that merely resolves to
+/// 127.0.0.1 is not.
+pub fn stays_local(spec: &str) -> bool {
+    let s = spec.trim();
+    let Some(addr) = s.strip_prefix("tcp:") else {
+        return true;
+    };
+    let host = match addr.rsplit_once(':') {
+        Some((host, _port)) => host,
+        None => addr,
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
 /// A connected socket and what goes with it.
 #[derive(Debug)]
 pub struct Link {
@@ -177,12 +224,41 @@ impl Endpoint {
     }
 
     pub fn label(&self) -> &'static str {
+        self.kind().label()
+    }
+
+    pub fn kind(&self) -> EndpointKind {
         match self {
-            Endpoint::None => "none",
-            Endpoint::Loopback => "loopback",
-            Endpoint::Tcp(_) => "tcp",
-            Endpoint::Listening(_) => "listening",
-            Endpoint::Closed => "closed",
+            Endpoint::None => EndpointKind::None,
+            Endpoint::Loopback => EndpointKind::Loopback,
+            Endpoint::Tcp(_) => EndpointKind::Tcp,
+            Endpoint::Listening(_) => EndpointKind::Listening,
+            Endpoint::Closed => EndpointKind::Closed,
+        }
+    }
+
+    /// What it is, in a sentence for a person: who is on the other end, or who is awaited.
+    pub fn describe(&self) -> String {
+        let port = |l: &TcpListener| {
+            l.local_addr()
+                .map_or_else(|_| "a port".to_string(), |a| a.to_string())
+        };
+        match self {
+            Endpoint::None => "nothing: what the machine sends goes nowhere".into(),
+            Endpoint::Loopback => "a loopback plug: what the machine sends comes back".into(),
+            Endpoint::Tcp(link) => {
+                let who = SerialHost::who(link.peer);
+                match &link.listener {
+                    Some(l) => format!("{who}, who connected to {}", port(l)),
+                    None => format!("{who}, dialled"),
+                }
+            }
+            Endpoint::Listening(l) => format!("listening on {}, nobody connected yet", port(l)),
+            Endpoint::Closed => {
+                "a dialled peer that hung up: the line is dead until another endpoint is \
+                 plugged in"
+                    .into()
+            }
         }
     }
 }
@@ -203,6 +279,10 @@ pub struct SerialHost {
     /// Bytes the machine sent that no peer got: written after one hung up, or left unsent
     /// when it did.
     lost: u64,
+    /// The spelling the card was last plugged in with, `none` for nothing, and `None` if
+    /// nothing has plugged it in this run. A window saving its settings keeps it, so the
+    /// card comes back plugged into the same thing.
+    spec: Option<String>,
     /// What was said about peers coming and going, for the tests to count.
     #[cfg(test)]
     said: Vec<String>,
@@ -211,8 +291,18 @@ pub struct SerialHost {
 impl SerialHost {
     pub fn connect(&mut self, spec: &str) -> Result<(), SerialError> {
         self.endpoint = Endpoint::parse(spec)?;
+        self.spec = Some(match self.endpoint {
+            Endpoint::None => "none".to_string(),
+            _ => spec.trim().to_string(),
+        });
         crate::diag::debug(|| format!("serial: plugged into {}", crate::diag::clean(spec)));
         Ok(())
+    }
+
+    /// The spelling the card was last plugged in with: `none` for nothing, and `None` when
+    /// nothing has plugged it in this run.
+    pub fn spec(&self) -> Option<&str> {
+        self.spec.as_deref()
     }
 
     /// Move whatever is waiting in each direction. Called once a slice.
@@ -339,12 +429,12 @@ impl SerialHost {
         self.lost
     }
 
-    /// Everything the machine has sent.
     /// What the machine is plugged into.
     pub fn endpoint(&self) -> &Endpoint {
         &self.endpoint
     }
 
+    /// Everything the machine has sent.
     pub fn transcript(&self) -> &[u8] {
         &self.transcript
     }
@@ -651,6 +741,48 @@ mod tests {
         assert_eq!(host.received().len(), TRANSCRIPT_MAX);
         assert!(host.received().ends_with(b"end"));
         assert_eq!(host.received_dropped(), 13);
+    }
+
+    /// The window saves what the card was plugged in with, so it can plug it back in. `none`
+    /// is said as `none`, whatever spelling meant it; nothing at all is `None`, which a save
+    /// reads as "leave what the file had".
+    #[test]
+    fn the_host_remembers_what_it_was_plugged_into() {
+        let mut host = SerialHost::default();
+        assert_eq!(host.spec(), None);
+        host.connect(" loopback ").unwrap();
+        assert_eq!(host.spec(), Some("loopback"));
+        assert_eq!(host.endpoint().kind(), EndpointKind::Loopback);
+        host.connect("").unwrap();
+        assert_eq!(host.spec(), Some("none"));
+        assert!(host.connect("modem").is_err());
+        assert_eq!(
+            host.spec(),
+            Some("none"),
+            "a refused spelling changes nothing"
+        );
+    }
+
+    /// Only the spelling decides, so nothing is looked up to decide it.
+    #[test]
+    fn an_endpoint_stays_local_only_by_its_spelling() {
+        for spec in [
+            "none",
+            "loopback",
+            "listen:2323",
+            "tcp:127.0.0.1:23",
+            "tcp:localhost:23",
+            "tcp:[::1]:23",
+        ] {
+            assert!(stays_local(spec), "{spec}");
+        }
+        for spec in [
+            "tcp:192.0.2.1:23",
+            "tcp:bbs.example:23",
+            "tcp:10.0.0.5:2323",
+        ] {
+            assert!(!stays_local(spec), "{spec}");
+        }
     }
 
     /// An endpoint that cannot be reached, and a log that cannot be written, are named. The

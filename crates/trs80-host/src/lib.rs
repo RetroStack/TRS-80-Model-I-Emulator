@@ -52,7 +52,7 @@ pub use media::{Crawl, Media, MediaItem, MediaLibrary, Scan};
 pub use settings::{Settings, SettingsError, SETTINGS_FILE};
 // The window needs to name a container and a layout to make a blank disk, and does not
 // depend on `trs80-disk`. Re-exported here for the same reason `TapeFormat` is.
-pub use serial::{Endpoint, SerialError, SerialHost};
+pub use serial::{Endpoint, EndpointKind, SerialError, SerialHost};
 pub use trs80_disk::{Format as DiskFormat, Layout as DiskLayout};
 
 pub use pacer::{Pacer, Speed};
@@ -162,6 +162,8 @@ pub struct MachineView {
     /// How much printout the host is holding. The bytes themselves are read through the
     /// mailbox, from [`Ctx::printer`]: a megabyte is too much to copy into every view.
     pub printer: PrinterView,
+    /// What the RS-232 card is plugged into, and how much has gone each way.
+    pub serial: SerialView,
     /// When the CPU last touched each device, for an activity lamp.
     ///
     /// Stamps rather than flags, and that is the reason they can travel through this view
@@ -179,6 +181,17 @@ pub struct PrinterView {
     pub held: usize,
     /// Bytes that fell off the front of what is held.
     pub dropped: u64,
+}
+
+/// What the RS-232 card is plugged into, counted. The bytes themselves are read through the
+/// mailbox, from [`Ctx::serial`], as the printout is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SerialView {
+    pub endpoint: serial::EndpointKind,
+    /// Every byte the machine has sent, including those that rolled off the transcript.
+    pub sent: u64,
+    /// Every byte that came back from a socket, likewise.
+    pub received: u64,
 }
 
 /// What is in each drive, for a front-end that wants to show a head position.

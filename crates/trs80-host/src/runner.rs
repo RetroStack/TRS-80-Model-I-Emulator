@@ -346,6 +346,11 @@ fn publish(ctx: &Ctx, view: &ArcSwap<MachineView>, running_job: bool) {
         held: ctx.printer.transcript().len(),
         dropped: ctx.printer.dropped(),
     };
+    v.serial = crate::SerialView {
+        endpoint: ctx.serial.endpoint().kind(),
+        sent: ctx.serial.transcript().len() as u64 + ctx.serial.dropped(),
+        received: ctx.serial.received().len() as u64 + ctx.serial.received_dropped(),
+    };
     view.store(Arc::new(v));
 }
 
@@ -440,6 +445,7 @@ pub(crate) fn build_view(
         cassette: CassetteView::default(),
         disk: DiskView::default(),
         printer: crate::PrinterView::default(),
+        serial: crate::SerialView::default(),
         // Copied wholesale rather than reduced to booleans here. Deciding *how long* a
         // lamp stays lit is the front-end's business — it knows its own repaint rate —
         // and `cycles` above is the other half of every one of these comparisons.

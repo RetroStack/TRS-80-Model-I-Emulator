@@ -96,6 +96,7 @@ pub struct Settings {
     pub sound: Sound,
     pub loaded: Loaded,
     pub chat: Chat,
+    pub serial: Serial,
 }
 
 /// The machine, in a shape TOML can hold.
@@ -251,6 +252,20 @@ pub struct Chat {
     pub ollama_address: Option<String>,
 }
 
+/// What the RS-232 card was plugged into.
+///
+/// Applied at start when the machine has the card and no `--serial` was typed. A `tcp:`
+/// endpoint on another computer is kept here but not dialled from the file: a settings file
+/// can be one nobody vetted, and it is not for a file found in a folder to make this
+/// program reach out to a host on its own. See `trs80_host::serial::stays_local`.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Serial {
+    /// As `--serial` takes it: `loopback`, `tcp:HOST:PORT` or `listen:PORT`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
+}
+
 /// What was in the machine when the settings were saved.
 ///
 /// Every one of these is a path that may not be there next time — a disk on a drive that
@@ -350,6 +365,7 @@ impl Default for Settings {
             sound: Sound::default(),
             loaded: Loaded::default(),
             chat: Chat::default(),
+            serial: Serial::default(),
         }
     }
 }
@@ -478,6 +494,25 @@ mod tests {
         p.push(format!("trs80-config-{}-{name}.toml", std::process::id()));
         let _ = std::fs::remove_file(&p);
         p
+    }
+
+    /// The serial endpoint is a key of its own, written and read back, and absent when
+    /// there is none.
+    #[test]
+    fn the_serial_endpoint_round_trips() {
+        let path = scratch("serial");
+        let mut s = Settings::default();
+        s.write(&path).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("endpoint"));
+        s.serial.endpoint = Some("listen:2323".into());
+        s.write(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("[serial]\nendpoint = \"listen:2323\""),
+            "{text}"
+        );
+        assert_eq!(Settings::read(&path).unwrap(), s);
+        let _ = std::fs::remove_file(&path);
     }
 
     /// A link planted where the temp file goes is not written through.

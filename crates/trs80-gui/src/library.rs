@@ -177,13 +177,19 @@ impl App {
     pub(crate) fn status_line(&self, ui: &mut egui::Ui) {
         if let Some(status) = &self.status {
             // In words as well as colour, as the status bar says it.
-            if status.failed {
-                ui.colored_label(
-                    crate::theme::error(ui.visuals()),
-                    format!("Error: {}", status.text),
-                );
-            } else {
-                ui.label(&status.text);
+            match status.level {
+                crate::Severity::Fail => {
+                    ui.colored_label(
+                        crate::theme::error(ui.visuals()),
+                        format!("Error: {}", status.text),
+                    );
+                }
+                crate::Severity::Warn => {
+                    ui.colored_label(crate::theme::warn(ui.visuals()), &status.text);
+                }
+                crate::Severity::Ok => {
+                    ui.label(&status.text);
+                }
             }
         }
     }

@@ -2637,7 +2637,7 @@ mod tests {
         let said = app.editor.said.clone().expect("the editor says something");
         assert!(said.failed && said.text == "1 error", "{said:?}");
         let main = app.status.as_ref().expect("the main window says it too");
-        assert!(main.failed && main.text == "1 error", "{}", main.text);
+        assert!(main.failed() && main.text == "1 error", "{}", main.text);
         let view = (**app.session.view()).clone();
         assert!(status_text(&mut app, &view).contains("1 error"));
 
@@ -3313,7 +3313,7 @@ mod tests {
         );
         assert_eq!(app.session.with(|c| c.machine.cpu.pc), 0, "and not started");
         let status = app.status.as_ref().expect("it should have said something");
-        assert!(status.failed, "{}", status.text);
+        assert!(status.failed(), "{}", status.text);
         assert!(status.text.contains("not loaded"), "{}", status.text);
 
         let text = report_text(&mut app);
@@ -3357,7 +3357,7 @@ mod tests {
         app.editor_compile(None);
 
         let status = app.status.as_ref().expect("it should have said something");
-        assert!(status.failed, "{}", status.text);
+        assert!(status.failed(), "{}", status.text);
         assert!(
             status.text.contains("hex needs a marker"),
             "{}",

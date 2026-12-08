@@ -339,8 +339,25 @@ pub(crate) struct App {
 /// ejected" and the error it might have been are not interchangeable.
 struct Status {
     text: String,
-    failed: bool,
+    level: Severity,
     at: std::time::Instant,
+}
+
+/// How a status is drawn. A warning is something that worked with a caveat: a restore whose
+/// disks have changed since. There were only two levels, so it went out as a failure, and code
+/// that read the status to decide what to do next took it for one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Severity {
+    Ok,
+    Warn,
+    Fail,
+}
+
+impl Status {
+    /// Whether this one says something failed.
+    fn failed(&self) -> bool {
+        self.level == Severity::Fail
+    }
 }
 
 /// A file's folder and its name, for rooting an agent at the folder and passing it the name. A
@@ -1017,18 +1034,24 @@ impl App {
 
     /// Report something that worked.
     pub(crate) fn say(&mut self, text: impl Into<String>) {
-        self.status = Some(Status {
-            text: text.into(),
-            failed: false,
-            at: std::time::Instant::now(),
-        });
+        self.tell(text, Severity::Ok);
+    }
+
+    /// Report something that worked, with something to look at: drawn as a warning, never
+    /// taken for a failure.
+    pub(crate) fn warn(&mut self, text: impl Into<String>) {
+        self.tell(text, Severity::Warn);
     }
 
     /// Report something that did not, which is styled differently and matters more.
     pub(crate) fn fail(&mut self, text: impl Into<String>) {
+        self.tell(text, Severity::Fail);
+    }
+
+    fn tell(&mut self, text: impl Into<String>, level: Severity) {
         self.status = Some(Status {
             text: text.into(),
-            failed: true,
+            level,
             at: std::time::Instant::now(),
         });
     }
@@ -1243,7 +1266,7 @@ impl App {
         } else {
             // Not a failure — the machine restored. But the write overlay for a disk
             // that has been swapped out is gone, and nothing else would have said so.
-            self.fail(format!("{what}, but {}", notes.join("; ")));
+            self.warn(format!("{what}, but {}", notes.join("; ")));
         }
     }
 
@@ -1522,7 +1545,7 @@ impl App {
                 // button there is no Program tab in view to notice that it did, so the
                 // one thing anyone wants next has to happen here: from this program's own
                 // entry, never one left over from the program before it.
-                if start && !self.status.as_ref().is_some_and(|s| s.failed) {
+                if start && !self.status.as_ref().is_some_and(|s| s.failed()) {
                     match entry {
                         Some(entry) => self.run_from_address(&format!("0x{entry:04X}")),
                         None => {
@@ -2275,16 +2298,16 @@ impl App {
             // tooltip.
             // A failure says so in words as well as colour, for a reader who cannot tell them
             // apart.
-            let shown = if s.failed {
+            let shown = if s.failed() {
                 format!("Error: {}", s.text)
             } else {
                 s.text.clone()
             };
             let text = egui::RichText::new(&shown);
-            let text = if s.failed {
-                text.color(crate::theme::error(ui.visuals()))
-            } else {
-                text
+            let text = match s.level {
+                Severity::Fail => text.color(crate::theme::error(ui.visuals())),
+                Severity::Warn => text.color(crate::theme::warn(ui.visuals())),
+                Severity::Ok => text,
             };
             // Cut to the room the lamps leave, not the room left on the row: a label
             // truncates at whatever width it is offered, and offered the rest of the row it
@@ -3494,7 +3517,7 @@ mod tests {
         app.apply_pending(false);
 
         let status = app.status.as_ref().expect("a word about the restart");
-        assert!(status.failed, "{}", status.text);
+        assert!(status.failed(), "{}", status.text);
         assert!(status.text.contains("drive 0"), "{}", status.text);
         assert!(status.text.contains("moved.dsk"), "{}", status.text);
         app.session.shutdown();
@@ -3599,6 +3622,22 @@ mod tests {
         assert!(kept.recording && kept.serial_log, "{kept:?}");
         trs80_host::TapeHost::read(&tape).expect("the recording reads back as a tape");
         assert!(log.exists(), "and the transcript is there");
+        app.session.shutdown();
+    }
+
+    /// A restore that worked, with something to point out, is a warning, not a failure. It
+    /// went through `fail`, so it was drawn as an error, and a library "Load and start" that
+    /// read the status to decide whether to start would have taken it for one. A restore that
+    /// did not happen is still a failure.
+    #[test]
+    fn a_restore_with_a_caveat_is_a_warning_not_a_failure() {
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        app.after_restore("restored state \"a\"".into(), "a", true);
+        let status = app.status.as_ref().expect("said");
+        assert_eq!(status.level, Severity::Warn, "{}", status.text);
+        assert!(!status.failed());
+        app.load_slot("never-saved");
+        assert!(app.status.as_ref().expect("said").failed());
         app.session.shutdown();
     }
 
@@ -4136,7 +4175,7 @@ mod tests {
         );
         app.save_settings_now();
         let status = app.status.as_ref().expect("it should have said something");
-        assert!(status.failed, "{}", status.text);
+        assert!(status.failed(), "{}", status.text);
         assert!(status.text.contains("no-such-folder"), "{}", status.text);
         app.session.shutdown();
     }

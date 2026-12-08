@@ -640,13 +640,14 @@ impl App {
                 "nothing to save yet",
             );
             ui.separator();
-            ui.label("Origin");
+            let label = ui.label("Origin");
             ui.add(
                 egui::TextEdit::singleline(&mut self.editor.origin)
                     .desired_width(70.0)
                     .font(egui::TextStyle::Monospace)
                     .hint_text(default_origin()),
             )
+            .labelled_by(label.id)
             .on_hover_text(
                 "where a source with no ORG of its own is assembled: hex with a marker, as in \
                  7D00h or 0x7D00, or decimal",

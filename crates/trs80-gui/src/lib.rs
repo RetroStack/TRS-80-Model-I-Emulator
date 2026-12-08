@@ -564,6 +564,25 @@ fn shaded_rgb(bmp: &Bitmap, fg: Color32, scanlines: bool) -> (usize, usize, Vec<
 ///
 /// Both states are offered because a disabled button's tip is the one that says why it is
 /// disabled; each is gated on the button's own state, so at most one ever opens.
+/// Give a picker the name of its row and the choice it shows, which egui's leaves out: without
+/// them a screen reader finds a button that says nothing.
+pub(crate) fn named(picker: &egui::Response, name: &str, choice: &str) {
+    picker.widget_info(|| {
+        let mut info =
+            egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, picker.enabled(), name);
+        info.current_text_value = Some(choice.to_string());
+        info
+    });
+}
+
+/// Give a tick box its row's name with its caption: "Drive 2 on the cable", where a screen
+/// reader heard "on the cable" four times over and "fitted" four more.
+pub(crate) fn ticked(tick: &egui::Response, on: bool, name: &str) {
+    tick.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, tick.enabled(), on, name)
+    });
+}
+
 pub(crate) fn tip(ui: &egui::Ui, response: &egui::Response, text: &str) {
     let frame = egui::Frame::popup(ui.style()).fill(ui.visuals().widgets.inactive.weak_bg_fill);
     for tooltip in [
@@ -2862,7 +2881,8 @@ impl App {
             }
         };
         ui.horizontal(|ui| {
-            egui::ComboBox::from_id_salt("dos")
+            let shown = self.pending_dos.name();
+            let picked = egui::ComboBox::from_id_salt("dos")
                 .selected_text(self.pending_dos.name())
                 .show_ui(ui, |ui| {
                     for dos in Dos::ALL {
@@ -2876,6 +2896,7 @@ impl App {
                         );
                     }
                 });
+            named(&picked.response, "Operating system", shown);
             let dos = self.pending_dos;
             let found = library.find(dos);
             let button = ui.add_enabled(found.is_some(), egui::Button::new("Mount in 0"));

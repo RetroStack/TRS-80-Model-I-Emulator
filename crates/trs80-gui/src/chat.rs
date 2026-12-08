@@ -1002,7 +1002,7 @@ impl ChatTab {
                                     ui.selectable_value(&mut form.provider, p, p.name());
                                 }
                             });
-                        named(&picked.response, "Provider", form.provider.name());
+                        crate::named(&picked.response, "Provider", form.provider.name());
                         ui.end_row();
                         if form.provider.keyed() {
                             let label = ui.label("Key");
@@ -1166,7 +1166,7 @@ fn model_picker(ui: &mut egui::Ui, form: &mut Form, listing: &Listing, note: Opt
                         ui.selectable_value(&mut form.model, m.id.clone(), &m.name);
                     }
                 });
-            named(&picked.response, "Model", &shown);
+            crate::named(&picked.response, "Model", &shown);
             if let Some(note) = note {
                 ui.small(note);
             }
@@ -1197,17 +1197,6 @@ fn model_picker(ui: &mut egui::Ui, form: &mut Form, listing: &Listing, note: Opt
         _ => {}
     }
     false
-}
-
-/// Give a picker the name of its row and the choice it shows, which egui's leaves out: without
-/// them a screen reader finds a button that says nothing.
-fn named(picker: &egui::Response, name: &str, choice: &str) {
-    picker.widget_info(|| {
-        let mut info =
-            egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, picker.enabled(), name);
-        info.current_text_value = Some(choice.to_string());
-        info
-    });
 }
 
 /// A button that never takes the keyboard, with its tip.

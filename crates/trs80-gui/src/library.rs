@@ -197,13 +197,14 @@ impl App {
     /// The folder, a filter, and every file with its own button.
     fn media_folder(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.label("Folder");
+            let label = ui.label("Folder");
             let edited = ui
                 .add(
                     egui::TextEdit::singleline(&mut self.media_dir)
                         .desired_width(300.0)
                         .hint_text(MEDIA_FOLDERS),
                 )
+                .labelled_by(label.id)
                 .lost_focus();
             if ui.small_button("Browse…").clicked() {
                 if let Some(dir) = rfd::FileDialog::new()

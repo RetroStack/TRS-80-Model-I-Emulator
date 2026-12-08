@@ -34,9 +34,11 @@
   Button Input
   Label The machine
   Label Start from
+  ComboBox Start from: ei-48k-disk
   Label RAM
+  ComboBox RAM: 48K
   Label Lowercase modification
-  CheckBox fitted
+  CheckBox Lowercase modification fitted
   Label Memory at power-on
   Label RAM at power-on
   RadioButton zeroed
@@ -44,27 +46,30 @@
   RadioButton random
   Label Expansion Interface
   Label Expansion Interface
-  CheckBox fitted
+  CheckBox Expansion Interface fitted
   Label Real-time clock
-  CheckBox 40 Hz interrupt
+  CheckBox Real-time clock 40 Hz interrupt
   Label Parallel printer
   RadioButton no printer card
   RadioButton card fitted, nothing listening (LPRINT waits for ever)
   RadioButton card fitted, bytes captured
   Label RS-232 card
-  CheckBox fitted
+  CheckBox RS-232 card fitted
   Label Floppy controller
-  CheckBox fitted
+  CheckBox Floppy controller fitted
   Label Doubler
+  ComboBox Doubler: none
   Label Drives
   Label Drive 0
-  CheckBox on the cable
+  CheckBox Drive 0 on the cable
+  ComboBox Drive 0 tracks: 40 tracks — most Model I drives
   Label Drive 1
-  CheckBox on the cable
+  CheckBox Drive 1 on the cable
+  ComboBox Drive 1 tracks: 40 tracks — most Model I drives
   Label Drive 2
-  CheckBox on the cable
+  CheckBox Drive 2 on the cable
   Label Drive 3
-  CheckBox on the cable
+  CheckBox Drive 3 on the cable
   Label a disk system with no system disk in drive 0 hangs at power-on, exactly as the real one does
 == Video ==
   Button General
@@ -79,11 +84,14 @@
   Label Set with --rom A B or --rom-image on the command line.
   Label Character generators
   Label Character generator
+  ComboBox Character generator: as started
   Label Second generator
+  ComboBox Second generator: as started
   Label Jumper JP4/JP5
+  ComboBox Jumper JP4/JP5: a
   Label Timing
   Label Wide mode
-  CheckBox honour port FF bit 3
+  CheckBox Wide mode: honour port FF bit 3
   Label Glyph first line
   SpinButton 0
 == Storage ==
@@ -97,6 +105,7 @@
   Label Disk
   Label no disk in any drive
   Label The ROM waits for a boot sector for ever with drive 0 empty — that is what the real machine does. Mount something in drive 0 below, then press F5 to reset. Apply and restart works too, and now puts the disks back, but it is a whole new machine for the sake of a reset.
+  ComboBox Operating system: ldos
   Button Mount in 0
   Label 0. (empty)
   Button Browse…
@@ -144,11 +153,12 @@
   Button Load
   Label A .bas is tokenised and injected, which needs the machine at READY and costs no typing time. A .asm is assembled, and can INCLUDE its neighbours. A .cmd is the container the assembler writes, loaded at the addresses it carries.
   Label Run from
+  TextInput Run from
   Button Go
   Label Filled in for you by a .asm or .cmd that carries an entry point. A BASIC program is started by typing RUN.
   Label Saved states
   Label Slot
-  TextInput quick
+  TextInput Slot
   Button Save State
   Button Load State
   Label No states saved yet. A slot is the undo you take before trying something.

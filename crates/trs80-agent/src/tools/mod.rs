@@ -1119,24 +1119,29 @@ impl Agent {
                 let (rx, tx) = card.baud();
                 let sent = ctx.serial.transcript();
                 let got = ctx.serial.received();
-                let dropped = ctx.serial.dropped();
                 let lost = ctx.serial.lost();
-                format!(
-                    "serial {} {rx}/{tx} baud, sent {} byte(s){}, received {} byte(s){}\n",
+                let off = |n: u64| match n {
+                    0 => String::new(),
+                    n => format!(" (+{n} dropped off the front)"),
+                };
+                let mut said = format!(
+                    "serial {} {rx}/{tx} baud, sent {} byte(s){}, received {} byte(s){}{}\n",
                     ctx.serial.endpoint().label(),
                     sent.len(),
-                    if dropped > 0 {
-                        format!(" (+{dropped} dropped off the front)")
-                    } else {
-                        String::new()
-                    },
+                    off(ctx.serial.dropped()),
                     got.len(),
+                    off(ctx.serial.received_dropped()),
                     if lost > 0 {
                         format!(", {lost} byte(s) no peer got")
                     } else {
                         String::new()
                     },
-                )
+                );
+                // The bytes themselves, the last few of each way, quoted as printer output is:
+                // the counts alone could not say what went over a socket.
+                said.push_str(&serial_tail("sent", sent));
+                said.push_str(&serial_tail("got", got));
+                said
             });
             out.push_str(&line);
         }
@@ -1477,6 +1482,25 @@ impl Agent {
     }
 
     // ---- trs80_file ---------------------------------------------------------
+}
+
+/// How many of the last bytes each way `trs80_state` serial shows.
+const SERIAL_TAIL: usize = 256;
+
+/// `sent "HELLO"`, or `sent (the last 256) "..."` for a longer conversation: the tail of one
+/// direction, quoted as printer output is. Nothing when nothing went that way.
+fn serial_tail(what: &str, bytes: &[u8]) -> String {
+    if bytes.is_empty() {
+        return String::new();
+    }
+    let from = bytes.len().saturating_sub(SERIAL_TAIL);
+    let text: String = bytes[from..].iter().map(|&b| b as char).collect();
+    let cut = if from > 0 {
+        format!(" (the last {SERIAL_TAIL})")
+    } else {
+        String::new()
+    };
+    format!("{what}{cut} {text:?}\n")
 }
 
 #[cfg(test)]

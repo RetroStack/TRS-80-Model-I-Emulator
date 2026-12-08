@@ -99,6 +99,17 @@ impl Link {
     }
 }
 
+/// Add `bytes` to a rolling window of [`TRANSCRIPT_MAX`] bytes, counting what falls off the
+/// front in `dropped`.
+fn keep(window: &mut Vec<u8>, dropped: &mut u64, bytes: &[u8]) {
+    window.extend_from_slice(bytes);
+    if window.len() > TRANSCRIPT_MAX {
+        let excess = window.len() - TRANSCRIPT_MAX;
+        window.drain(..excess);
+        *dropped += excess as u64;
+    }
+}
+
 /// A peer on the line: carrier and data set ready, and clear to send following the card's
 /// request, as a modem's would. TCP left all three deasserted, so software that checks for
 /// carrier never saw any.
@@ -184,8 +195,11 @@ pub struct SerialHost {
     transcript: Vec<u8>,
     /// Bytes that fell off the front of the transcript.
     dropped: u64,
-    /// Bytes received from the endpoint, for a front-end that wants to show them.
+    /// Bytes received from the endpoint, for a front-end that wants to show them. A rolling
+    /// window, as the transcript is.
     received: Vec<u8>,
+    /// Bytes that fell off the front of `received`.
+    received_dropped: u64,
     /// Bytes the machine sent that no peer got: written after one hung up, or left unsent
     /// when it did.
     lost: u64,
@@ -208,14 +222,7 @@ impl SerialHost {
         };
         let cycle = m.cpu.cycles;
         let sent = card.take_sent();
-        if !sent.is_empty() {
-            self.transcript.extend_from_slice(&sent);
-            if self.transcript.len() > TRANSCRIPT_MAX {
-                let excess = self.transcript.len() - TRANSCRIPT_MAX;
-                self.transcript.drain(..excess);
-                self.dropped += excess as u64;
-            }
-        }
+        keep(&mut self.transcript, &mut self.dropped, &sent);
 
         match &mut self.endpoint {
             Endpoint::None => {}
@@ -258,7 +265,7 @@ impl SerialHost {
                             for &b in &buf[..n] {
                                 card.receive(b, cycle);
                             }
-                            self.received.extend_from_slice(&buf[..n]);
+                            keep(&mut self.received, &mut self.received_dropped, &buf[..n]);
                         }
                         Err(e) if e.kind() == ErrorKind::WouldBlock => break,
                         Err(e) if e.kind() == ErrorKind::Interrupted => {}
@@ -350,6 +357,17 @@ impl SerialHost {
     /// Bytes lost off the front of the transcript.
     pub fn dropped(&self) -> u64 {
         self.dropped
+    }
+
+    /// Bytes lost off the front of what came back.
+    pub fn received_dropped(&self) -> u64 {
+        self.received_dropped
+    }
+
+    /// Keep bytes that came back, in their rolling window.
+    #[cfg(test)]
+    fn keep_received(&mut self, bytes: &[u8]) {
+        keep(&mut self.received, &mut self.received_dropped, bytes);
     }
 
     /// Write the transcript out, whole or not at all.
@@ -621,6 +639,18 @@ mod tests {
         slow.1 = 10;
         assert!(write_pending(&mut slow, &mut pending).is_ok());
         assert_eq!((slow.0.as_slice(), pending.len()), (&b"HELLO"[..], 0));
+    }
+
+    /// What came back is kept in a rolling window, as what was sent is. It grew without a
+    /// bound, so a peer left talking for an hour grew it for an hour.
+    #[test]
+    fn what_came_back_is_bounded() {
+        let mut host = SerialHost::default();
+        host.keep_received(&vec![b'x'; TRANSCRIPT_MAX + 10]);
+        host.keep_received(b"end");
+        assert_eq!(host.received().len(), TRANSCRIPT_MAX);
+        assert!(host.received().ends_with(b"end"));
+        assert_eq!(host.received_dropped(), 13);
     }
 
     /// An endpoint that cannot be reached, and a log that cannot be written, are named. The

@@ -71,7 +71,7 @@ tokens of segmented tones, because an agent cannot listen to a waveform.
 The eleven selectors are `all`, `cpu`, `basic`, `screen`, `kbd`, `config`, `audio`,
 `tape`, `disk`, `serial` and `events`. The last two are the ones with no other way in:
 bytes the machine sends over `--serial tcp:…` have left the emulator, so `serial`
-reports the host's transcript of them, and `events` *drains* what the machine has
+reports the host's transcript of them (the last 256 bytes each way, quoted), and `events` *drains* what the machine has
 reported since the previous call — printer output above all — which makes it a report
 on the interval rather than on the whole run.
 

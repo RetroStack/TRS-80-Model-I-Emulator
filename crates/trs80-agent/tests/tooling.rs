@@ -938,6 +938,52 @@ fn start_wakes_a_halted_cpu() {
 // Floppy disks
 // ---------------------------------------------------------------------------
 
+/// The serial reply carries what was sent, not just how much. The guide called it the only
+/// way to see what went over a socket, and it gave only byte counts.
+#[test]
+fn the_serial_reply_shows_what_was_sent() {
+    use trs80_core::serial::{format, status};
+    let cfg = MachineConfig {
+        ei: Some(trs80_core::EiConfig {
+            rs232: true,
+            ..trs80_core::EiConfig::default()
+        }),
+        ..MachineConfig::ei_48k()
+    };
+    let s = Session::spawn(cfg, Roms::embedded(), Speed::Unthrottled).unwrap();
+    s.with(|ctx| ctx.serial.connect("loopback")).unwrap();
+    let mut a = rooted(s);
+    let source = format!(
+        " ORG 7D00H\n\
+         LD A,0EEH\n OUT (0E9H),A\n\
+         LD A,0{:02X}H\n OUT (0EAH),A\n\
+         LD HL,MSG\n\
+         NEXT LD A,(HL)\n OR A\n RET Z\n LD B,A\n\
+         WAIT IN A,(0EAH)\n AND 0{:02X}H\n JR Z,WAIT\n\
+         LD A,B\n OUT (0EBH),A\n INC HL\n JR NEXT\n\
+         MSG DB 'HELLO',0\n END 7D00H\n",
+        format::WORD_LEN | format::PARITY_INHIBIT,
+        status::TX_BUFFER_EMPTY
+    );
+    load_asm(&mut a, &source);
+    call_at(
+        &mut a,
+        RunReq {
+            call: Some("0x7D00".into()),
+            ..Default::default()
+        },
+    );
+    let out = call(
+        &mut a,
+        Request::Trs80State(StateReq {
+            what: Some(vec!["serial".into()]),
+            ..Default::default()
+        }),
+    );
+    assert!(out.contains("sent 5 byte(s)"), "{out}");
+    assert!(out.contains("sent \"HELLO\""), "{out}");
+}
+
 fn disk_agent() -> Agent {
     let cfg = MachineConfig::preset("ei-48k-disk").unwrap();
     let s = Session::spawn(cfg, Roms::embedded(), Speed::Unthrottled).unwrap();

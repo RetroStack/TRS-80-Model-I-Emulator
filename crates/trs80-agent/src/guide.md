@@ -264,17 +264,20 @@ Both are optional cards, and both report through `trs80_state` rather than by
 handing you a stream to read.
 
 `trs80_state what:["serial"]` says what the RS-232-C card is plugged into, the two
-baud rates (they are set independently, so they can differ), and how many bytes have
-gone each way:
+baud rates (they are set independently, so they can differ), how many bytes have gone each
+way, and the last of them, quoted as printer output is:
 
 ```
-serial loopback 50/50 baud, sent 0 byte(s), received 0 byte(s)
+serial tcp 9600/9600 baud, sent 5 byte(s), received 2 byte(s)
+sent "HELLO"
+got "OK"
 ```
 
-Without a card fitted it says so instead. The count is of a transcript the host keeps,
+Without a card fitted it says so instead. The bytes come from transcripts the host keeps,
 which matters when the other end is a socket: bytes the machine sent over
 `--serial tcp:HOST:PORT` have left the emulator, and this is the only way to see what
-they were. The transcript is bounded, and says how many it dropped off the front.
+they were. Each direction shows its last 256 bytes, marked `(the last 256)` when there were
+more; both transcripts are bounded, and say how many they dropped off the front.
 
 The first word after `serial` is the line's state: `none`, `loopback`, `listening` (a
 `listen:` endpoint with nobody connected), `tcp` (a peer on the line, with carrier up) or

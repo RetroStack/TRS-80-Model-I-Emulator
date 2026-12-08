@@ -410,3 +410,95 @@ the feature was built instead.
 data disk in drive 1; three drives at 40 tracks from Setup; paste from a long press; Files and a
 file manager offering the app for `GAME.JV1`, a `.wav` and a `.bas`; Copy diagnostics pasted
 into a note.
+
+### Phase 5 — messages, logging and supportability
+
+What the emulator says when something goes wrong: the file, the drive and the reason named, in
+words for whoever reads them (a person in the window or on a phone, a model through the agent),
+each sentence written once.
+
+**The machine and its codecs**
+
+- **Machine settings the core refuses** say what triggered the refusal and what to change,
+  without a Rust field path: a printer with no port, an alternate character ROM of the wrong
+  size, a doubler with no controller to fit.
+- **INCLUDE:** an assembler with nowhere to read from says so rather than "not found"; an
+  unquoted name is said as such, not as an unknown directive; a file that cannot be read gives
+  the host's reason.
+- **BASIC:** errors tell the source line from the BASIC line number ("line 3: BASIC line 70000
+  …"), and a number too large is quoted as typed, never as 4294967295.
+- **Disk images:** a file no format recognises, a DMK pointer outside its track and a JV3 track
+  with more sectors than it holds each say so, with the track and side.
+
+**The host, the CLI and the agent**
+
+- **Causes said once:** a settings, download or keyring error no longer repeats its cause under
+  "Caused by".
+- **Recordings and transcripts:** saving says how much went where or why it could not, with the
+  file, the same from the CLI and the window; "nothing recorded" only for an empty take. A
+  machine thread that had stopped no longer leaves a recording or a disk unsaved without a word.
+  Teardown spells drives "drive 0".
+- **Closing the window:** the window and the CLI after it no longer both warn about one disk, and
+  a disk written back on the way out is not then named as unsaved.
+- **The CLI's refusals** build their lists from the catalogues: the operating systems, the
+  character sets, and `disk new --format`, which now reads "unknown container …; use one of dmk,
+  jv3, jv1".
+- **Saved states:** read by their version first everywhere, so one from another build says older
+  or newer (and to update), a tape or a file of zeros is "not a saved state this build can read",
+  and a machine mismatch lists what has to match.
+- **The agent** lists every word a field takes when it refuses one, from the same constants the
+  MCP schema offers; the screen's modes now include `raw`.
+- **Refusals for people:** what the agent tells a model (pass `type:true`, a checkpoint) is
+  worded for a person in the window and on the phones.
+
+**The chat**
+
+- **Ollama:** a survey of models in which every question failed says how many and why, and offers
+  to try again, instead of saying no model can call tools.
+- **One sentence each** for the chat's repeated text, and one Ollama address sentence, the one
+  that says what to type.
+
+**The desktop window**
+
+- **Settings:** the General tab says why nothing is being saved (`--no-config`, the window beside
+  `trs80 mcp`, or the file here not being used and why). A file refused for a key this build
+  does not know says it may be from a newer version, not that it is not valid TOML.
+- **Restart** names each disk or tape it could not put back, and why.
+- **Debug buttons** are typed actions with one caption each: the assembler's strip says Resume
+  and At PC, as the debugger and the toolbar do.
+- **Guidance** points at controls that are there: the Storage tab's Write all disks back, the
+  Media library (F8), the "Saving disks" heading. The controller readout and the no-controller
+  advice are written once for the lamps and the Storage tab.
+
+**The phones**
+
+- **File operations** come back from the bridge as the sentence to show: "nothing to write back"
+  or how many disks were, "ejected, changes written back", the bare file name. The flush on the
+  way to the background says nothing unless it fails, so it no longer covers an unread error.
+- **Chat keys:** a kept key that can no longer be opened (a keystore reset, a restore onto
+  another phone) says so and asks for it again, rather than reading as no key.
+- **Setup:** every switch has the same caption on both phones, served by the mobile crate;
+  "Presets" and "Done" on both.
+- **The bindings** take their boundary sentences from the mobile crate; two error readouts are
+  valid JSON whatever the error says.
+
+**The project**
+
+- **The installers** tell a network failure from a missing release, resolve "latest" once, and
+  refuse a download they cannot check unless `TRS80_ALLOW_UNVERIFIED=1`. v0.1.0 publishes no
+  `SHA256SUMS`, so installing it now needs that variable.
+- **The READMEs** say what each build needs, what the commonest failures mean and what a report
+  should carry; the CLI README lists `dos`, `--config` and `--no-config`.
+- **`.mcp.json`** starts `scripts/trs80`, which runs a source build or an installed one.
+
+**Not done as the cards had it**
+
+- The window's other startup warnings (media dropped, no sound) stay on stderr; the status
+  history in C6.16 is where they belong (SUP-04).
+- Titles for presets on the phones (MSG-35): the desktop shows the ids too, beside the core's
+  description.
+- The PowerShell installer is unrun: there is no PowerShell on this machine.
+
+**To check on a device:** a chat key after a keystore reset (Android) or a Keychain refusal
+(iOS); the background flush staying silent; the captions under iOS Setup's switches. On
+Windows: `scripts/install-binary.ps1`.

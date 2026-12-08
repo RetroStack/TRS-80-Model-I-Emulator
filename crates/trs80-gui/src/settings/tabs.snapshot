@@ -118,6 +118,7 @@
   Label Save to
   TextInput recording.cas
   Button Save
+  Button Save as…
   Label Sound
   CheckBox Speaker (games use the tape port for sound)
   Label Printer
@@ -147,6 +148,7 @@
   Label No states saved yet. A slot is the undo you take before trying something.
   Button Browse…
   Button Save to file
+  Button Save as…
   Button Load file
   Label A file outlives the run. It records the machine it was taken on, so it will not load into a different one — changing RAM, the Expansion Interface or a ROM makes an old state unusable.
 == Display ==

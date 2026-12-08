@@ -218,8 +218,8 @@ pub(crate) struct App {
     pub(crate) status: Option<Status>,
     pub(crate) disasm_at: u16,
     pub(crate) mem_at: u16,
-    /// Where a recording is written, edited in the cassette panel. The window has no
-    /// file dialog, so it takes a path the way the debugger takes an address.
+    /// Where a recording is written, edited in the cassette panel: typed, or chosen with
+    /// its Save as… dialog.
     record_to: String,
     /// What the command line asked to keep when the session ends, which the window writes
     /// itself on the way out. See [`Keep`].
@@ -893,8 +893,9 @@ impl App {
         }
         // Arming a capture with no way to write it out left the recording reachable only
         // from outside this window: eject discards it, and the warning above described a
-        // failure the user could not act on. The window has no file dialog, so the path
-        // is typed, as the debugger's addresses are.
+        // failure the user could not act on. The path can be typed, or chosen with Save as…,
+        // which is the one way to put it somewhere other than the folder the program was
+        // started in: a launch from an icon does not choose that folder.
         ui.horizontal(|ui| {
             ui.label("Save to");
             ui.add(
@@ -902,18 +903,28 @@ impl App {
                     .desired_width(160.0)
                     .hint_text("recording.cas"),
             );
-            // The window has no file dialog, so the path is typed — which makes an
-            // accidental overwrite easy and silent. Say so before the click rather than
-            // after it; there is nothing to undo afterwards.
+            // A typed path makes an accidental overwrite easy and silent. Say so before the
+            // click rather than after it; there is nothing to undo afterwards.
             let exists = std::path::Path::new(&self.record_to).exists();
             if exists {
                 ui.colored_label(WARN, "that file exists and will be overwritten");
             }
             if ui.small_button("Save").clicked() {
-                let path = std::path::PathBuf::from(self.record_to.clone());
-                match self.session.with(move |ctx| ctx.tape.save(&path)) {
-                    Ok(n) => self.say(format!("wrote {n} bytes to {}", self.record_to)),
-                    Err(e) => self.fail(e.to_string()),
+                self.save_recording(std::path::PathBuf::from(self.record_to.trim()));
+            }
+            if ui
+                .small_button("Save as…")
+                .on_hover_text("choose where the recording goes: .cas, .cpt or .wav")
+                .clicked()
+            {
+                let name = std::path::Path::new(self.record_to.trim())
+                    .file_name()
+                    .map_or("recording.cas".into(), |n| n.to_string_lossy().into_owned());
+                if let Some(path) =
+                    App::browse_new("Save the recording", "Tape", &["cas", "cpt", "wav"], &name)
+                {
+                    self.record_to = path.display().to_string();
+                    self.save_recording(path);
                 }
             }
         });
@@ -929,6 +940,21 @@ impl App {
             .changed()
         {
             self.set_audio(on);
+        }
+    }
+
+    /// Write the recording to `path` and say where, whole: a bare `recording.cas` said
+    /// nothing about which folder it had gone to.
+    pub(crate) fn save_recording(&mut self, path: PathBuf) {
+        let to = path.clone();
+        match self.session.with(move |ctx| ctx.tape.save(&to)) {
+            Ok(n) => {
+                let whole = std::fs::canonicalize(&path)
+                    .or_else(|_| std::path::absolute(&path))
+                    .unwrap_or(path);
+                self.say(format!("wrote {n} bytes to {}", whole.display()));
+            }
+            Err(e) => self.fail(e.to_string()),
         }
     }
 
@@ -3379,6 +3405,32 @@ mod tests {
         assert!(kept.recording && kept.serial_log, "{kept:?}");
         trs80_host::TapeHost::read(&tape).expect("the recording reads back as a tape");
         assert!(log.exists(), "and the transcript is there");
+        app.session.shutdown();
+    }
+
+    /// A recording saved to a typed relative path is reported by its whole path. It said
+    /// "wrote N bytes to recording.cas", which named no folder, and the folder was the one the
+    /// program happened to be started in.
+    #[test]
+    fn a_saved_recording_is_reported_by_its_whole_path() {
+        let dir = Scratch::new("record-whole");
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        let events = cassette_levels(&[0x00, 0x00, 0xA5, 0x55, 0x00]);
+        app.session.with(move |ctx| {
+            ctx.tape.arm(0, 0);
+            ctx.tape.feed(&events, 0);
+        });
+        // The same file, spelled relative to wherever the test runs.
+        let here = std::env::current_dir().unwrap();
+        let up = "../".repeat(here.components().count() - 1);
+        let target = dir.0.join("take.cas");
+        let relative = PathBuf::from(up).join(target.strip_prefix("/").unwrap());
+        assert!(relative.is_relative());
+
+        app.save_recording(relative);
+        let whole = std::fs::canonicalize(&target).unwrap();
+        let said = testkit::said(&app);
+        assert!(said.contains(&format!("to {}", whole.display())), "{said}");
         app.session.shutdown();
     }
 

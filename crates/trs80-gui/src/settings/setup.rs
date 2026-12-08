@@ -584,6 +584,23 @@ impl App {
             {
                 self.save_state_file(&path);
             }
+            // Browse… offers only files that already exist, which is right for Load and no use
+            // for naming a new one.
+            if ui
+                .small_button("Save as…")
+                .on_hover_text("choose a new file to write the machine's state to")
+                .clicked()
+            {
+                if let Some(p) = App::browse_new(
+                    "Save the machine's state",
+                    "state",
+                    &["state"],
+                    "machine.state",
+                ) {
+                    self.state_path = p.display().to_string();
+                    self.save_state_file(&p);
+                }
+            }
             if ui
                 .add_enabled(path.is_file(), egui::Button::new("Load file"))
                 .clicked()

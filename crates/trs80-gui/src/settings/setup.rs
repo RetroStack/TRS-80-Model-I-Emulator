@@ -418,7 +418,8 @@ impl App {
 
         // These two sat between the Disk and Cassette headings under no heading of
         // their own, which made them read as a tail of the drive list.
-        Self::group(ui, "Saving and finding images");
+        // The tick that used to share this group is on the General tab now.
+        Self::group(ui, "Saving disks");
         ui.horizontal(|ui| {
             // `flush_all` writes every drive back to the file it came from. It existed
             // and nothing in this window called it: the only way to save a disk was to
@@ -882,8 +883,8 @@ impl App {
             ui,
             "Media",
             &mut self.media_dir,
-            "$TRS80_MEDIA_DIR, then ./media",
-            "the tapes, disks and programs the Media dropdown offers — `--media-dir`",
+            crate::library::MEDIA_FOLDERS,
+            "the tapes, disks and programs the Media library (F8) lists — `--media-dir`",
         );
 
         Self::group(ui, "Saved settings");

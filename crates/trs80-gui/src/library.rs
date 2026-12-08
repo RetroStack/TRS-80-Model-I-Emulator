@@ -40,6 +40,10 @@ impl MediaTab {
     }
 }
 
+/// Where the media library looks when its folder field is empty, in order. The General tab's
+/// folder field said one thing and this window's another.
+pub(crate) const MEDIA_FOLDERS: &str = "--media-dir, then $TRS80_MEDIA_DIR, then ./media";
+
 impl App {
     /// The library's own search path: the folder typed in the window, then whatever the
     /// command line and the environment named.
@@ -192,7 +196,7 @@ impl App {
                 .add(
                     egui::TextEdit::singleline(&mut self.media_dir)
                         .desired_width(300.0)
-                        .hint_text("--media-dir, then $TRS80_MEDIA_DIR, then ./media"),
+                        .hint_text(MEDIA_FOLDERS),
                 )
                 .lost_focus();
             if ui.small_button("Browse…").clicked() {

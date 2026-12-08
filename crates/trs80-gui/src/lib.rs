@@ -2676,7 +2676,7 @@ impl eframe::App for App {
             wrong.push(format!(
                 "{} was written to and has not been saved; \
                  tick \"Write modified disks back\" on the General tab, \
-                 or press Write all disks back beside it",
+                 or press Write all disks back on the Storage tab, or Write on the toolbar",
                 dirty.join(", ")
             ));
         }

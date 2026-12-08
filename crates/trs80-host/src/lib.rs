@@ -29,6 +29,7 @@ pub mod audio;
 pub mod cassette;
 pub mod diag;
 pub mod disk;
+pub mod doctor;
 pub mod dos;
 pub mod fetch;
 pub mod files;

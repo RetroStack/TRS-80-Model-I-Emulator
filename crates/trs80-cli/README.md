@@ -21,6 +21,7 @@ trs80 asm demo.asm --run                # assemble into memory, call it, show re
 trs80 basic run prog.bas                # tokenise into memory and RUN
 trs80 tape info game.cas                # what is on it, and whether the signal is sound
 trs80 presets
+trs80 doctor
 ```
 
 Every subcommand prints something a person can read rather than a blob — `tape info`
@@ -52,6 +53,7 @@ breakout.cas — Cas, 2447 bytes on disk
 | `tape` | `convert`, `info`, `extract` — `trs80-tape` |
 | `disk` | `info`, `convert`, `new` — `trs80-disk` |
 | `presets` | the named machines and the six character generators |
+| `doctor` | what this computer gives the emulator: the settings file found and where saving goes, the disk and media folders, the user's own folder, the downloader, the keyring, the sound output and the ROM; reads only, writes and sends nothing |
 | `media` | `list`, `where` — the folder of tapes, disks and programs `--media-dir` names |
 
 The machine flags are shared by every subcommand that boots one: `--preset`, `--ram`,

@@ -288,7 +288,10 @@ memory map, or the full recipe for checking code it wrote. For a packaged, cross
 setup rather than a source checkout, use
 [RetroStack/TRS-80-Model-I-Claude](https://github.com/RetroStack/TRS-80-Model-I-Claude).
 
-**When something goes wrong**, set `TRS80_LOG=1` and run it again. Every MCP request, every
+**When something goes wrong**, `trs80 doctor` says what this computer gives the emulator:
+the settings file it found (or why it could not read it), the folders it looks in, the
+downloader, the keyring, the sound output and the ROM. It reads only, and writes and sends
+nothing. Then set `TRS80_LOG=1` and run it again. Every MCP request, every
 request to the browser view, every download or web API call and every serial connection is
 then named on stderr, with its status and how long it took. Never on stdout, so `trs80 mcp`
 and `trs80 tool` work exactly as before, and never with a header, a body, a key or a query

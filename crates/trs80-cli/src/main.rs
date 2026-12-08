@@ -104,6 +104,10 @@ enum Command {
     Media(media::MediaArgs),
     /// List the machine presets.
     Presets,
+    /// Report what this computer gives the emulator: the settings file, the folders, the
+    /// downloader, the keyring, the sound output and the ROM. Reads only; writes and sends
+    /// nothing.
+    Doctor(DoctorArgs),
 }
 
 #[derive(Args, Clone, Default)]
@@ -632,6 +636,34 @@ impl MachineArgs {
         Ok(())
     }
 
+    /// The system ROM files a run would read: a pair, an image, or neither for the built-in
+    /// one. Flags beat the saved pair, a pair at a time, and a saved file that has gone is
+    /// passed over.
+    fn system_rom_files(&self) -> (Option<Vec<PathBuf>>, Option<PathBuf>) {
+        if self.rom.is_some() || self.rom_image.is_some() {
+            return (self.rom.clone(), self.rom_image.clone());
+        }
+        let saved = self.saved().map(|c| &c.roms);
+        (
+            saved.and_then(|r| {
+                r.system
+                    .as_ref()
+                    .filter(|pair| pair.iter().all(|p| p.exists()))
+                    .map(|p| p.to_vec())
+            }),
+            saved.and_then(|r| r.system_image.clone().filter(|p| p.exists())),
+        )
+    }
+
+    /// Where the system ROM comes from, in words, for `trs80 doctor`.
+    fn rom_source(&self) -> String {
+        match self.system_rom_files() {
+            (Some(pair), _) => format!("{} and {}", pair[0].display(), pair[1].display()),
+            (None, Some(image)) => image.display().to_string(),
+            (None, None) => "built in: Level II BASIC v1.3".to_string(),
+        }
+    }
+
     fn roms(&self) -> Result<Roms> {
         let read = |p: &PathBuf| std::fs::read(p).with_context(|| format!("reading {p:?}"));
         let named = |s: &String| {
@@ -658,19 +690,7 @@ impl MachineArgs {
                 saved.and_then(|r| r.charset_set.clone()),
             )
         };
-        let (rom_pair, rom_image) = if self.rom.is_some() || self.rom_image.is_some() {
-            (self.rom.clone(), self.rom_image.clone())
-        } else {
-            (
-                saved.and_then(|r| {
-                    r.system
-                        .as_ref()
-                        .filter(|pair| pair.iter().all(|p| p.exists()))
-                        .map(|p| p.to_vec())
-                }),
-                saved.and_then(|r| there(&r.system_image)),
-            )
-        };
+        let (rom_pair, rom_image) = self.system_rom_files();
         let (charset_b_file, charset_b_named) =
             if self.charset_b.is_some() || self.charset_b_set.is_some() {
                 (self.charset_b.clone(), self.charset_b_set.clone())
@@ -949,6 +969,73 @@ impl MachineArgs {
             });
         }
         Ok(session)
+    }
+}
+
+#[derive(Args, Default)]
+pub struct DoctorArgs {
+    #[command(flatten)]
+    machine: MachineArgs,
+}
+
+/// `trs80 doctor`: gather what a run would use, and report it.
+///
+/// The settings file is read here rather than through `load_settings`, so a file that does
+/// not read is a finding in the report rather than a line on stderr; a run passes it over,
+/// and so does the rest of this.
+fn doctor(mut a: MachineArgs) -> Result<()> {
+    let settings = if a.no_config {
+        Ok(None)
+    } else if let Some(path) = a.config_file.clone() {
+        match trs80_host::Settings::read(&path) {
+            Ok(_) => Ok(Some(path)),
+            Err(e) => Err((path, e.to_string())),
+        }
+    } else {
+        match trs80_host::Settings::discover() {
+            Ok(found) => Ok(found.map(|(path, _)| path)),
+            Err(e) => Err((trs80_host::Settings::default_path(), e.to_string())),
+        }
+    };
+    if settings.is_ok() {
+        // What a run would take from it; a value it refuses is said on stderr, as a run
+        // says it.
+        let _ = a.load_settings(true);
+    }
+    let disks = a.dos_library();
+    // The window's search path where there is a window; a headless build has only the one
+    // agents are shown.
+    #[cfg(feature = "gui")]
+    let media = a.media_library();
+    #[cfg(not(feature = "gui"))]
+    let media = a
+        .agent_media_library()
+        .unwrap_or_else(|| trs80_host::MediaLibrary::from_dirs(Vec::new()));
+    let facts = trs80_host::doctor::Facts {
+        version: long_version(),
+        settings,
+        save_to: a.settings_path.clone(),
+        disk_dirs: disks.dirs(),
+        media_dirs: media.dirs(),
+        user_dir: trs80_host::files::user_dir(),
+        sound: sound_check(),
+        rom: a.rom_source(),
+    };
+    print!("{}", trs80_host::doctor::report(&facts));
+    Ok(())
+}
+
+/// Whether the default output device opens: briefly, then closed again.
+fn sound_check() -> std::result::Result<String, String> {
+    #[cfg(feature = "audio")]
+    {
+        trs80_audio::open()
+            .map(|_| "the default output device opened".to_string())
+            .map_err(|e| format!("no sound: {e}"))
+    }
+    #[cfg(not(feature = "audio"))]
+    {
+        Err("built without sound".to_string())
     }
 }
 
@@ -1347,6 +1434,7 @@ fn main() -> Result<()> {
         Some(Command::Disk(a)) => disk::disk(a),
         Some(Command::Dos(a)) => dos::dos(a),
         Some(Command::Media(a)) => media::media(a),
+        Some(Command::Doctor(a)) => doctor(a.machine),
         Some(Command::Presets) => {
             println!("Character generators (--charset-set):");
             for c in CharSet::ALL {

@@ -3895,10 +3895,12 @@ mod tests {
         own!("testkit.rs"),
         own!("toolbar.rs"),
         own!("settings/mod.rs"),
-        own!("settings/model.rs"),
         own!("settings/saved.rs"),
         own!("settings/setup.rs"),
         own!("settings/state.rs"),
+        // The Machine tab's change list and coercion notes are the setup model's words, which
+        // live in the host so a phone can use them too.
+        theirs!("trs80-host", "setup.rs"),
         // The Chat tab draws the chat's own words, its notes and errors, the providers'
         // names and what each is sent, word for word.
         theirs!("trs80-chat", "lib.rs"),

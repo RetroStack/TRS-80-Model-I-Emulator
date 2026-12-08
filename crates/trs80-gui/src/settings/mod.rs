@@ -41,7 +41,8 @@
 //! test with the new text printed ready to read — so a deliberate move is one paste, and
 //! an accidental one is not silent.
 
-pub mod model;
+/// The machine being edited and its rules, kept in `trs80-host` so a phone can use them too.
+pub use trs80_host::setup as model;
 pub mod saved;
 pub mod setup;
 pub mod state;

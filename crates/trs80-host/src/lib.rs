@@ -41,6 +41,7 @@ pub mod restart;
 mod runner;
 pub mod serial;
 pub mod settings;
+pub mod setup;
 
 pub use runner::{cassette_view, disk_view};
 

@@ -11,6 +11,7 @@ import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.ViewGroup
@@ -19,7 +20,9 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import org.retrostack.trs80.EditorKey
 import org.retrostack.trs80.Tip
+import org.retrostack.trs80.editorKeyOf
 import kotlin.math.abs
 
 /**
@@ -71,6 +74,13 @@ class CodeEditText(context: Context) : FrameLayout(context) {
      * source is not being typed in, or when a mouse rests on one.
      */
     var onInspect: (String, Int) -> Tip? = { _, _ -> null }
+
+    /**
+     * A hardware keyboard's Ctrl or Meta shortcut while the source has the focus: true when the
+     * editor acted on it. Ctrl+S, B, L and R are the assembler's, as on the desktop; every other
+     * key is the text's.
+     */
+    var onShortcut: (EditorKey) -> Boolean = { false }
 
     /** The lines holding a breakpoint mark, 1-based. */
     var breaks: Set<Int> = emptySet()
@@ -420,6 +430,15 @@ class CodeEditText(context: Context) : FrameLayout(context) {
      * every question. A second tap on that word, or any tap while typing, is a tap on text as it
      * always was. Any touch at all takes the bubble away.
      */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            val command = event.isCtrlPressed || event.isMetaPressed
+            val key = editorKeyOf(event.keyCode, command, event.isShiftPressed)
+            if (key != null && onShortcut(key)) return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {

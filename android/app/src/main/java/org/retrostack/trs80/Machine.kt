@@ -671,6 +671,9 @@ class Machine private constructor(
     fun details(): JSONObject = JSONObject(text(Native.Text.DETAILS) ?: "{}")
     fun configJson(): String = text(Native.Text.CONFIG) ?: "{}"
 
+    /** What a hardware keyboard's keys press on this machine, or null if it could not be read. */
+    fun hostKeys(): HostKeys? = text(Native.Text.KEYS)?.let(HostKeys::parse)
+
     /** What Copy diagnostics carries after the app's own lines, built in Rust. */
     fun diagnostics(): String = text(Native.Text.DIAGNOSTICS) ?: ""
     fun screenText(): String = text(Native.Text.SCREEN) ?: ""

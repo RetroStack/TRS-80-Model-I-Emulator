@@ -3,6 +3,8 @@ package org.retrostack.trs80
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.view.KeyEvent
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -56,6 +58,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.retrostack.trs80.ui.BarRule
@@ -159,6 +163,21 @@ class MainActivity : ComponentActivity() {
     /** Where an unsaved editor buffer is kept while the app is away: see [Draft]. */
     private val draftFile get() = File(filesDir, "editor.draft")
 
+    /** What a hardware keyboard holds down in the machine: see [HardwareKeyboard]. */
+    private val keyboard = HardwareKeyboard { code, down -> machine?.key(code, down) }
+
+    /** A game controller, as the drawn game pad: see [Controller]. */
+    private val controller = Controller(
+        stick = { dx, dy -> machine?.padStick(dx, dy) },
+        button = { index, down -> machine?.padButton(index, down) },
+    )
+
+    /** What each key presses, asked of the machine once and again after it changes. */
+    private var hostKeys: HostKeys? = null
+
+    /** A function key or Ctrl shortcut, done by the screen as its toolbar button does it. */
+    private val shortcuts = MutableSharedFlow<Shortcut>(extraBufferCapacity = 8)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -214,13 +233,18 @@ class MainActivity : ComponentActivity() {
                                 .putBoolean("scanlines", it.scanlines)
                                 .apply()
                         },
-                        onConfigChanged = { prefs.edit().putString("config", it).apply() },
+                        onConfigChanged = {
+                            prefs.edit().putString("config", it).apply()
+                            // The lowercase modification changes what a letter presses.
+                            hostKeys = null
+                        },
                         onSoundChanged = { prefs.edit().putBoolean("sound", it).apply() },
                         onPadChanged = { prefs.edit().putString("pad", it).apply() },
                         keyboardSaved = keyboardSaved,
                         onKeyboardChanged = { prefs.edit().putBoolean("keyboard", it).apply() },
                         tipSaved = prefs.getBoolean("tip_seen", false),
                         onTipSeen = { prefs.edit().putBoolean("tip_seen", true).apply() },
+                        shortcuts = shortcuts,
                     )
                 }
             }
@@ -269,6 +293,65 @@ class MainActivity : ComponentActivity() {
                     else -> m.loadProgram(inside)?.let { m.startAt(it) }
                 }
             }.onFailure { m.fail(it.message ?: "that file could not be opened") }
+        }
+    }
+
+    /**
+     * A hardware keyboard's or a controller's key, while the screen has them: no sheet is open,
+     * because each sheet is a window of its own with its own text fields. Typing on a tablet's
+     * keyboard did nothing.
+     *
+     * A Ctrl or Meta key is never the machine's, as on the desktop: it is a shortcut or it is the
+     * system's.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val m = machine
+        if (m != null && route(event, m)) return true
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun route(event: KeyEvent, m: Machine): Boolean {
+        val down = when (event.action) {
+            KeyEvent.ACTION_DOWN -> true
+            KeyEvent.ACTION_UP -> false
+            else -> return false
+        }
+        if (fromController(event.source) && controller.key(event.keyCode, down)) return true
+        if (!down) return keyboard.up(event.keyCode)
+        val command = event.isCtrlPressed || event.isMetaPressed
+        shortcutOf(event.keyCode, command, event.isShiftPressed)?.let {
+            if (event.repeatCount == 0) shortcuts.tryEmit(it)
+            return true
+        }
+        if (command) return false
+        val keys = hostKeys ?: m.hostKeys()?.also { hostKeys = it } ?: return false
+        val typed = event.getUnicodeChar(event.metaState)
+        return keyboard.down(keys, event.keyCode, if (typed in 0x20..0x7E) typed.toChar() else null)
+    }
+
+    /** A controller's hat and left stick, as the pad's stick. */
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (machine != null && fromController(event.source) && event.action == MotionEvent.ACTION_MOVE) {
+            controller.motion(
+                event.getAxisValue(MotionEvent.AXIS_HAT_X),
+                event.getAxisValue(MotionEvent.AXIS_HAT_Y),
+                event.getAxisValue(MotionEvent.AXIS_X),
+                event.getAxisValue(MotionEvent.AXIS_Y),
+            )
+            return true
+        }
+        return super.dispatchGenericMotionEvent(event)
+    }
+
+    /**
+     * A sheet, a menu or another app took the keyboard. No key-up comes for what was held, so it
+     * is let go here, as the desktop does when its window loses focus.
+     */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) {
+            keyboard.releaseAll()
+            controller.release()
         }
     }
 
@@ -333,6 +416,7 @@ private fun Emulator(
     onKeyboardChanged: (Boolean) -> Unit,
     tipSaved: Boolean,
     onTipSeen: () -> Unit,
+    shortcuts: Flow<Shortcut>,
 ) {
     val context = LocalContext.current
     // Shown on the first launch until it is dismissed, then never again.
@@ -444,6 +528,29 @@ private fun Emulator(
     // Whether there is a quick save to load: Load waits for one.
     var quickSaved by remember(machine) {
         mutableStateOf(File(machine.root, "saves/quick.snap").exists())
+    }
+
+    // A hardware keyboard's function keys and Ctrl+P, doing what the toolbar's buttons do, by
+    // the desktop's keys.
+    LaunchedEffect(machine) {
+        shortcuts.collect { key ->
+            when (key) {
+                Shortcut.QUARTER_SPEED -> machine.setSpeed(0.25)
+                Shortcut.AUTHENTIC_SPEED -> machine.setSpeed(1.0)
+                Shortcut.FOUR_TIMES -> machine.setSpeed(4.0)
+                Shortcut.MAX_SPEED -> machine.setSpeed(0.0)
+                Shortcut.RESET -> machine.reset(hard = false)
+                Shortcut.QUICK_SAVE -> if (machine.saveState("saves/quick.snap")) quickSaved = true
+                // The toolbar's Load waits for a save; the key says why it did nothing.
+                Shortcut.QUICK_LOAD -> if (quickSaved) {
+                    machine.loadState("saves/quick.snap")
+                } else {
+                    machine.fail("nothing has been saved to load yet: F6 saves")
+                }
+                Shortcut.PAUSE_RESUME ->
+                    if (machine.status.value.paused) machine.resume() else machine.pause()
+            }
+        }
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {

@@ -43,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -60,6 +61,8 @@ import kotlinx.coroutines.delay
 import org.json.JSONObject
 import org.retrostack.trs80.Debug
 import org.retrostack.trs80.Diag
+import org.retrostack.trs80.EditorKey
+import org.retrostack.trs80.editorKeyOf
 import org.retrostack.trs80.Machine
 import org.retrostack.trs80.Status
 import java.io.File
@@ -506,6 +509,19 @@ fun EditorSheet(
         }
     }
 
+    // Ctrl+S, B, L and R from a hardware keyboard, the desktop's keys. A key whose button is
+    // greyed does nothing, as the button would.
+    fun shortcut(key: EditorKey): Boolean {
+        val ready = !state.blank
+        when (key) {
+            EditorKey.SAVE -> if (state.unsaved) save()
+            EditorKey.COMPILE -> if (ready) build(inject = false, run = false)
+            EditorKey.LOAD -> if (ready) build(inject = true, run = false)
+            EditorKey.RUN -> if (ready) build(inject = true, run = true)
+        }
+        return true
+    }
+
     val dark = isSystemInDarkTheme()
     val chatShows = state.pane == Pane.CHAT && state.panelOpen
     EditorLayout(
@@ -516,7 +532,19 @@ fun EditorSheet(
         typing = focused && WindowInsets.isImeVisible,
         chat = chatShows,
         chatting = chatShows && prompting && WindowInsets.isImeVisible,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            // The same keys while the origin or the chat's prompt has the focus. The source's own
+            // text view takes them itself: see `CodeEditText.onShortcut`.
+            .onPreviewKeyEvent { e ->
+                val n = e.nativeKeyEvent
+                if (n.action != android.view.KeyEvent.ACTION_DOWN || n.repeatCount != 0) {
+                    return@onPreviewKeyEvent false
+                }
+                editorKeyOf(n.keyCode, n.isCtrlPressed || n.isMetaPressed, n.isShiftPressed)
+                    ?.let(::shortcut) ?: false
+            },
         top = {
             Column(Modifier.padding(top = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -625,6 +653,7 @@ fun EditorSheet(
                         it.breaks = debug.breaks.toSet()
                         it.live = debug.live
                         it.current = debug.line
+                        it.onShortcut = ::shortcut
                     },
                     modifier = Modifier.fillMaxWidth().weight(1f),
                 )

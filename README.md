@@ -294,7 +294,10 @@ then named on stderr, with its status and how long it took. Never on stdout, so 
 and `trs80 tool` work exactly as before, and never with a header, a body, a key or a query
 string, so the log can be pasted into a bug report. Put `trs80 --version` beside it: that
 names the commit the binary was built from (a release build says; a source build says
-`unknown`), the features it has and the platform.
+`unknown`), the features it has and the platform. If it panics, it says the same on stderr,
+with where to report it, and keeps the whole report as `crash-<time>.txt` in the same folder
+as the skills; nothing is sent anywhere. A panic on the machine thread is also named in the
+"emulator thread has stopped" message the next request gets.
 
 ## Phones and tablets
 

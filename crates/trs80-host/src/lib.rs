@@ -74,12 +74,28 @@ pub enum HostError {
     // which is what a wrapper that adds no words of its own should do.
     #[error(transparent)]
     Config(ConfigError),
-    #[error("the emulator thread has stopped")]
-    Disconnected,
+    /// The machine thread has ended: shut down, or panicked, when this carries what the panic
+    /// said.
+    #[error("the emulator thread has stopped{}", why_suffix(.0))]
+    Disconnected(Option<String>),
     #[error(transparent)]
     Disk(#[from] crate::disk::DiskError),
     #[error(transparent)]
     Serial(#[from] crate::serial::SerialError),
+}
+
+fn why_suffix(why: &Option<String>) -> String {
+    why.as_deref().map(|w| format!(": {w}")).unwrap_or_default()
+}
+
+/// What a panic said, from its payload: a `&str` or a `String` unless something panicked with
+/// a value of its own, which nothing here does.
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "a panic with no message".to_string())
 }
 
 impl From<ConfigError> for HostError {
@@ -441,6 +457,8 @@ pub struct Session {
     tx: Sender<Envelope>,
     view: Arc<ArcSwap<MachineView>>,
     join: Arc<Mutex<Option<JoinHandle<()>>>>,
+    /// What the machine thread's panic said, once it has panicked.
+    why: Arc<Mutex<Option<String>>>,
 }
 
 impl Session {
@@ -482,15 +500,27 @@ impl Session {
         let first: Box<dyn FnOnce(&mut Ctx) + Send> = Box::new(move |ctx| {
             let _ = done_tx.send(setup(ctx));
         });
+        // A panic on the machine thread ends it, and its channels with it. What the panic said
+        // is kept, so the next caller is told why rather than only that it stopped.
+        let why = Arc::new(Mutex::new(None));
+        let why2 = Arc::clone(&why);
         let join = std::thread::Builder::new()
             .name("trs80-machine".into())
-            .spawn(move || runner::run(machine, speed, rx, view2, Some(first)))
+            .spawn(move || {
+                let run = || runner::run(machine, speed, rx, view2, Some(first));
+                if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
+                    if let Ok(mut slot) = why2.lock() {
+                        *slot = Some(panic_message(payload.as_ref()));
+                    }
+                }
+            })
             .expect("spawn emulator thread");
 
         let session = Session {
             tx,
             view,
             join: Arc::new(Mutex::new(Some(join))),
+            why,
         };
         match done_rx.recv() {
             Ok(Ok(())) => Ok(session),
@@ -498,8 +528,30 @@ impl Session {
                 session.shutdown();
                 Err(e)
             }
-            Err(_) => Err(HostError::Disconnected),
+            Err(_) => Err(session.ended()),
         }
+    }
+
+    /// The error for a machine thread that has ended, with what its panic said if it panicked.
+    ///
+    /// A caller learns the thread has gone when its channels drop, which is while it is still
+    /// unwinding, before it has kept its reason; so this waits for the thread to finish, for at
+    /// most half a second, first.
+    fn ended(&self) -> HostError {
+        let finished = || {
+            self.join
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().map(JoinHandle::is_finished))
+                .unwrap_or(true)
+        };
+        for _ in 0..50 {
+            if finished() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        HostError::Disconnected(self.why.lock().ok().and_then(|w| w.clone()))
     }
 
     /// Read the most recently published view. Lock-free; never blocks the machine.
@@ -517,7 +569,7 @@ impl Session {
         F: FnOnce(&mut Ctx) -> R + Send + 'static,
         R: Send + 'static,
     {
-        self.try_with(f).expect("emulator thread stopped")
+        self.try_with(f).unwrap_or_else(|e| panic!("{e}"))
     }
 
     pub fn try_with<R, F>(&self, f: F) -> Result<R, HostError>
@@ -530,8 +582,8 @@ impl Session {
             .send(Envelope::Job(Box::new(move |ctx| {
                 let _ = tx.send(f(ctx));
             })))
-            .map_err(|_| HostError::Disconnected)?;
-        rx.recv().map_err(|_| HostError::Disconnected)
+            .map_err(|_| self.ended())?;
+        rx.recv().map_err(|_| self.ended())
     }
 
     /// Fire-and-forget variant, for input events that must not block the caller.
@@ -617,8 +669,8 @@ impl Session {
         let (tx, rx) = bounded(1);
         self.tx
             .send(Envelope::Run(jobs, req, tx))
-            .map_err(|_| HostError::Disconnected)?;
-        rx.recv().map_err(|_| HostError::Disconnected)
+            .map_err(|_| self.ended())?;
+        rx.recv().map_err(|_| self.ended())
     }
 
     pub fn set_speed(&self, s: Speed) {
@@ -793,6 +845,25 @@ mod tests {
     /// This is what lets a front end draw a register panel and a gutter full of breakpoint marks
     /// without a mailbox round trip per frame. The desktop debugger window made three of those
     /// per frame before, each blocking the window until the machine thread finished its slice.
+    /// A machine thread that panics says why when the session is next used. Its channels
+    /// dropped, and every caller got "the emulator thread has stopped" with no cause; the join
+    /// at shutdown threw the panic away.
+    #[test]
+    fn a_machine_thread_that_panics_says_why_it_stopped() {
+        let s = Session::spawn(MachineConfig::base_16k(), Roms::embedded(), Speed::Paused).unwrap();
+        let first = s
+            .try_with(|_| -> u8 { panic!("a mistake, on purpose") })
+            .unwrap_err()
+            .to_string();
+        assert!(first.contains("a mistake, on purpose"), "{first}");
+        let later = s.try_with(|_| 1).unwrap_err().to_string();
+        assert!(
+            later.starts_with("the emulator thread has stopped"),
+            "{later}"
+        );
+        assert!(later.contains("a mistake, on purpose"), "{later}");
+    }
+
     #[test]
     fn the_view_carries_enough_to_draw_a_debugger() {
         let s = session(Speed::Paused);

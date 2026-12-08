@@ -19,6 +19,7 @@ use trs80_host::{Ctx, RunRequest, Session, Speed};
 mod asm;
 mod basic;
 mod container;
+mod crash;
 mod disk;
 mod dos;
 mod media;
@@ -1271,6 +1272,7 @@ struct ToolArgs {
 }
 
 fn main() -> Result<()> {
+    crash::install(long_version());
     let command = Cli::parse().command;
     // Resolved once, here, so every machine-bearing subcommand gets the same answer and
     // the "does this one go looking?" rule lives in one place.

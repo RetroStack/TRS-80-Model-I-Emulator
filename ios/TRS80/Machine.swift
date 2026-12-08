@@ -207,12 +207,34 @@ final class Machine {
     private(set) var released = 0
     private(set) var look: Look
     private(set) var message: Message?
+    /// The last `Message.kept` messages, oldest first: the bar shows one line of the newest.
+    private(set) var history: [Message] = []
 
     /// Something to tell the person, and whether it went wrong.
     struct Message: Equatable {
         var text: String
         var failed: Bool
         var at = Date()
+
+        /// How many messages are kept for the messages sheet.
+        static let kept = 20
+        /// How long a success stays on the bar: long enough to read.
+        static let lifetime: TimeInterval = 8
+
+        /// How long this one has left on the bar at `now`, or nil for a failure, which stays
+        /// until something replaces it or it is opened. Nothing ever cleared the bar, so "drive 0
+        /// ejected" sat beside the live readouts for the rest of the session.
+        func remaining(at now: Date = Date()) -> TimeInterval? {
+            failed ? nil : max(0, at.addingTimeInterval(Self.lifetime).timeIntervalSince(now))
+        }
+
+        /// As the bar, the sheet and VoiceOver say it: a failure in words as well as colour.
+        var shown: String { failed ? "Error: \(text)" : text }
+
+        /// `history` with `message` added, keeping the newest `kept`.
+        static func keeping(_ history: [Message], _ message: Message) -> [Message] {
+            Array((history + [message]).suffix(kept))
+        }
     }
 
     /// What Undo would put back, offered for as long as the library takes it back.
@@ -1053,12 +1075,25 @@ final class Machine {
 
     // MARK: - Messages
 
-    func say(_ text: String) { message = Message(text: text, failed: false) }
+    func say(_ text: String) { tell(Message(text: text, failed: false)) }
     func fail(_ text: String) {
         Diag.warn(text)
-        message = Message(text: text, failed: true)
+        tell(Message(text: text, failed: true))
     }
-    func clearMessage() { message = nil }
+
+    private func tell(_ said: Message) {
+        message = said
+        history = Message.keeping(history, said)
+        guard let left = said.remaining() else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + left) { [weak self] in
+            self?.clearMessage(only: said)
+        }
+    }
+
+    /// Take the message down: any message, or only `only` if it is still the one showing.
+    func clearMessage(only: Message? = nil) {
+        if only == nil || message == only { message = nil }
+    }
 
     // MARK: - Plumbing
 

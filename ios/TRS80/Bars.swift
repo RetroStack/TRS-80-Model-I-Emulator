@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// The bar of things that do something.
 ///
@@ -323,6 +324,7 @@ struct StatusBarView: View {
     let message: Machine.Message?
     var undo: String? = nil
     var onUndo: () -> Void = {}
+    var onMessage: () -> Void = {}
     let onLamp: (Lamp) -> Void
 
     @Environment(\.colorScheme) private var scheme
@@ -345,12 +347,17 @@ struct StatusBarView: View {
             }
 
             if let message {
-                // The one variable-length thing on the bar, so the one that has to give.
-                Text(message.text)
+                // The one variable-length thing on the bar, so the one that has to give. A tap
+                // opens the recent messages, where the whole of it can be read and copied.
+                Text(message.shown)
                     .font(.readout)
                     .foregroundStyle(message.failed ? Color.red : Color.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onMessage)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityHint("Shows recent messages")
             }
 
             Spacer(minLength: 8)
@@ -359,6 +366,56 @@ struct StatusBarView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 4)
         .background(Color(.systemBackground))
+    }
+}
+
+/// How long ago, in the largest unit that is at least one.
+func ago(_ seconds: TimeInterval) -> String {
+    let s = Int(max(0, seconds))
+    switch s {
+    case 0: return "just now"
+    case ..<60: return "\(s) s ago"
+    case ..<3600: return "\(s / 60) min ago"
+    default: return "\(s / 3600) h ago"
+    }
+}
+
+/// Every message as plain text, newest first, each saying how long ago it was.
+func messagesText(_ history: [Machine.Message], now: Date = Date()) -> String {
+    history.reversed()
+        .map { "\($0.shown) (\(ago(now.timeIntervalSince($0.at))))" }
+        .joined(separator: "\n")
+}
+
+/// The recent messages, newest first, each in full, with Copy for a bug report. The bar holds
+/// one line of the newest, and each one replaced the last without a trace.
+struct MessagesSheet: View {
+    let history: [Machine.Message]
+
+    var body: some View {
+        let now = Date()
+        NavigationStack {
+            List {
+                if history.isEmpty {
+                    Text("Nothing has been said yet.").foregroundStyle(.secondary)
+                }
+                ForEach(Array(history.enumerated().reversed()), id: \.offset) { _, m in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(ago(now.timeIntervalSince(m.at)))
+                            .font(.caption).foregroundStyle(.secondary)
+                        Text(m.shown)
+                            .foregroundStyle(m.failed ? Color.red : Color.primary)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+            .navigationTitle("Recent messages")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                Button("Copy") { UIPasteboard.general.string = messagesText(history, now: now) }
+                    .disabled(history.isEmpty)
+            }
+        }
     }
 }
 

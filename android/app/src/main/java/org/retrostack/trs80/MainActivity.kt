@@ -68,6 +68,7 @@ import org.retrostack.trs80.ui.GamePad
 import org.retrostack.trs80.ui.Keyboard
 import org.retrostack.trs80.ui.MediaSheet
 import org.retrostack.trs80.ui.MediaTab
+import org.retrostack.trs80.ui.MessagesDialog
 import org.retrostack.trs80.ui.PadSheet
 import org.retrostack.trs80.ui.Screen
 import org.retrostack.trs80.ui.ShiftLatch
@@ -330,6 +331,15 @@ private fun Emulator(
     val lamps by machine.lamps.collectAsStateWithLifecycle()
     val look by machine.look.collectAsStateWithLifecycle()
     val message by machine.message.collectAsStateWithLifecycle()
+    val history by machine.history.collectAsStateWithLifecycle()
+    var messagesOpen by remember { mutableStateOf(false) }
+    // A success goes after a few seconds; a failure stays until it is replaced or opened.
+    LaunchedEffect(message) {
+        val shown = message ?: return@LaunchedEffect
+        val left = shown.remaining(System.nanoTime()) ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(left)
+        machine.clearMessage(shown)
+    }
     // Undo after Power or a load, taken away when its time is up.
     val undo by machine.undo.collectAsStateWithLifecycle()
     LaunchedEffect(undo) {
@@ -516,6 +526,11 @@ private fun Emulator(
                 failed = message?.failed == true,
                 undo = undo?.what,
                 onUndo = { machine.undo() },
+                // The dialog shows the failure in full, so the bar can let it go.
+                onMessage = {
+                    messagesOpen = true
+                    message?.takeIf { it.failed }?.let { machine.clearMessage(it) }
+                },
                 onLamp = { lamp ->
                     // The sound lamp *is* the switch, rather than a link to one. "Why can I
                     // not hear anything" is the question this lamp exists to answer, and the
@@ -541,6 +556,10 @@ private fun Emulator(
                 },
             )
         }
+    }
+
+    if (messagesOpen) {
+        MessagesDialog(history) { messagesOpen = false }
     }
 
     if (sheet != null) {

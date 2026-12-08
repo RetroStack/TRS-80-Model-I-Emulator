@@ -1,17 +1,25 @@
 package org.retrostack.trs80.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -19,13 +27,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.retrostack.trs80.Lamp
+import org.retrostack.trs80.Machine
 import org.retrostack.trs80.Status
 
 /**
@@ -49,6 +61,7 @@ fun StatusBar(
     modifier: Modifier = Modifier,
     undo: String? = null,
     onUndo: () -> Unit = {},
+    onMessage: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     Row(
@@ -85,22 +98,95 @@ fun StatusBar(
 
         // Whatever happened last, truncated rather than allowed to push the lamps off the
         // edge. It is the one variable-length thing on the bar, so it is the one that has
-        // to give.
+        // to give. It takes all the room the lamps leave: it shared it with the gap beside the
+        // lamps, which left it about 24 characters. A tap opens the recent messages, where the
+        // whole of it can be read and copied, and TalkBack reads each new one as it arrives.
         if (message != null) {
             Spacer(Modifier.width(8.dp))
             Text(
-                message,
+                shown(message, failed),
                 style = Mono,
                 color = if (failed) colors.error else colors.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(onClickLabel = "show recent messages", onClick = onMessage)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
             )
+        } else {
+            Spacer(Modifier.weight(1f))
         }
-
-        Spacer(Modifier.weight(1f))
         LampRow(lamps, onLamp)
     }
+}
+
+/**
+ * A message as the bar and the messages dialog show it: a failure says so in words as well as
+ * in colour, for a reader who cannot tell the colours apart, and on the clipboard.
+ */
+internal fun shown(text: String, failed: Boolean): String = if (failed) "Error: $text" else text
+
+/** How long ago, from a span of [System.nanoTime], in the largest unit that is at least one. */
+internal fun ago(nanos: Long): String {
+    val s = maxOf(0L, nanos) / 1_000_000_000L
+    return when {
+        s == 0L -> "just now"
+        s < 60 -> "$s s ago"
+        s < 3600 -> "${s / 60} min ago"
+        else -> "${s / 3600} h ago"
+    }
+}
+
+/** Every message as plain text, newest first, each saying how long ago it was. */
+internal fun messagesText(history: List<Machine.Message>, now: Long): String =
+    history.asReversed().joinToString("\n") { "${shown(it.text, it.failed)} (${ago(now - it.at)})" }
+
+/**
+ * The recent messages, newest first, each in full, with Copy for a bug report. The bar holds
+ * one line of the newest, and each one replaced the last without a trace.
+ */
+@Composable
+fun MessagesDialog(history: List<Machine.Message>, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val now = System.nanoTime()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        dismissButton = {
+            TextButton(
+                onClick = {
+                    val board = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    board?.setPrimaryClip(ClipData.newPlainText("TRS-80 messages", messagesText(history, now)))
+                },
+                enabled = history.isNotEmpty(),
+            ) { Text("Copy") }
+        },
+        title = { Text("Recent messages") },
+        text = {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                if (history.isEmpty()) Text("Nothing has been said yet.")
+                history.asReversed().forEach { m ->
+                    Text(
+                        ago(now - m.at),
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                    Text(
+                        shown(m.text, m.failed),
+                        color = if (m.failed) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        },
+    )
 }
 
 /** The seven lamps, in the order of the machine they describe. */

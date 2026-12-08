@@ -44,6 +44,8 @@ struct ContentView: View {
     @State private var mediaTab = MediaTab.library
     /// A screenshot just taken, offered to another app through the share sheet.
     @State private var shot: SharedFile?
+    /// Whether the recent messages are open, from a tap on the status bar's message.
+    @State private var messagesOpen = false
     @State private var editorOpen = false
 
     @Environment(\.scenePhase) private var phase
@@ -128,6 +130,11 @@ struct ContentView: View {
         .onChange(of: phase) { _, next in background(next) }
         // Every key let go at once, on the way to the background or by a state loaded.
         .onChange(of: machine.released) { _, _ in shift.reset() }
+        // Each new message is read out, as the bar shows it: nothing announced them, so a
+        // VoiceOver user heard nothing of a load that failed.
+        .onChange(of: machine.message) { _, said in
+            if let said { UIAccessibility.post(notification: .announcement, argument: said.shown) }
+        }
         .onChange(of: green) { _, _ in applyLook() }
         .onChange(of: scanlines) { _, _ in applyLook() }
         .onChange(of: editorOpen) { _, _ in
@@ -194,6 +201,9 @@ struct ContentView: View {
         // A file opened from Files, or shared from another app.
         .onOpenURL { url in open(url) }
         .sheet(item: $shot) { file in ShareSheet(items: [file.url]) }
+        .sheet(isPresented: $messagesOpen) {
+            MessagesSheet(history: machine.history).presentationDetents([.medium, .large])
+        }
         .task {
             files = library(in: machine.root)
             refreshPanels()
@@ -280,6 +290,11 @@ struct ContentView: View {
                 message: machine.message,
                 undo: machine.undo?.what,
                 onUndo: { machine.undoLast() },
+                // The sheet shows the failure in full, so the bar can let it go.
+                onMessage: {
+                    messagesOpen = true
+                    if let shown = machine.message, shown.failed { machine.clearMessage(only: shown) }
+                },
                 onLamp: tapped
             )
         }

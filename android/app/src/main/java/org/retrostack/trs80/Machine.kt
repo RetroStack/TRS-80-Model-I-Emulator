@@ -267,9 +267,33 @@ class Machine private constructor(
     private val _message = MutableStateFlow<Message?>(null)
     val message: StateFlow<Message?> = _message.asStateFlow()
 
-    /** Something to tell the person, and whether it went wrong. */
+    private val _history = MutableStateFlow<List<Message>>(emptyList())
+    /** The last [Message.KEPT] messages, oldest first: the bar shows one line of the newest. */
+    val history: StateFlow<List<Message>> = _history.asStateFlow()
+
+    /** Something to tell the person, and whether it went wrong. [at] is [System.nanoTime]. */
     @Immutable
-    data class Message(val text: String, val failed: Boolean, val at: Long = System.nanoTime())
+    data class Message(val text: String, val failed: Boolean, val at: Long = System.nanoTime()) {
+        /**
+         * How many milliseconds this one has left on the bar at [now], or null for a failure,
+         * which stays until something replaces it or it is opened. Nothing ever cleared the bar,
+         * so "drive 0 ejected" sat beside the live readouts for the rest of the session.
+         */
+        fun remaining(now: Long): Long? =
+            if (failed) null else maxOf(0L, (at + LIFETIME_NANOS - now) / 1_000_000L)
+
+        companion object {
+            /** How many messages are kept for the messages dialog. */
+            const val KEPT = 20
+
+            /** How long a success stays on the bar: long enough to read. */
+            const val LIFETIME_NANOS = 8_000_000_000L
+
+            /** [history] with [message] added, keeping the newest [KEPT]. */
+            fun keeping(history: List<Message>, message: Message): List<Message> =
+                (history + message).takeLast(KEPT)
+        }
+    }
 
     /** What Undo would put back, offered until [until] (uptime milliseconds). */
     data class Undoable(val what: String, val until: Long) {
@@ -704,23 +728,29 @@ class Machine private constructor(
     // ---- messages and failure ----------------------------------------------------
 
     fun say(text: String) {
-        _message.value = Message(text, failed = false)
+        tell(Message(text, failed = false))
     }
 
     fun fail(text: String) {
         Diag.warn(text)
-        _message.value = Message(text, failed = true)
+        tell(Message(text, failed = true))
     }
 
     /** [fail] for a native call that threw, keeping the exception in the log. */
     private fun failed(e: RuntimeException) {
         val text = e.message ?: "something went wrong"
         Diag.warn(text, e)
-        _message.value = Message(text, failed = true)
+        tell(Message(text, failed = true))
     }
 
-    fun clearMessage() {
-        _message.value = null
+    private fun tell(message: Message) {
+        _message.value = message
+        _history.value = Message.keeping(_history.value, message)
+    }
+
+    /** Take the message down: any message, or only [only] if it is still the one showing. */
+    fun clearMessage(only: Message? = null) {
+        if (only == null) _message.value = null else _message.compareAndSet(only, null)
     }
 
     /**

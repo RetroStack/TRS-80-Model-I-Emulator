@@ -59,6 +59,46 @@ const STATUS_H: f32 = 40.0;
 /// What the toolbar takes along the top: a button, the panel's frame, and its rule.
 const TOOLBAR_H: f32 = toolbar::BUTTON.y + 10.0;
 
+/// Where Open… sends a file.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Opens {
+    /// An assembly source, to edit.
+    Assembler,
+    /// Everything else: a disk, a tape or a program, or a file the machine names a reason to
+    /// refuse.
+    Machine,
+}
+
+/// Where Open… sends `path`. A source goes to the assembler rather than straight into memory,
+/// as Open… in a program with an editor does; the media library's Load still loads one.
+fn opens_in(path: &std::path::Path) -> Opens {
+    match Media::of_path(path) {
+        Media::Program("asm") => Opens::Assembler,
+        _ => Opens::Machine,
+    }
+}
+
+/// The first time the window opens anywhere, it says how to start. Remembered by a file in the
+/// user's folder, `marker`, so it is said once; with no folder to remember in, it is not said.
+fn first_run(marker: Option<&std::path::Path>) -> bool {
+    let Some(marker) = marker else { return false };
+    if marker.exists() {
+        return false;
+    }
+    trs80_host::files::replace(marker, b"").is_ok()
+}
+
+/// What the window says the first time it opens: the machine asks MEM SIZE? and waits, and
+/// nothing said what to press or where software comes from.
+fn welcome() -> String {
+    let open =
+        shortcuts::of(shortcuts::Command::Open).map_or(String::new(), |s| s.text(shortcuts::MAC));
+    format!(
+        "Welcome: press ENTER at MEM SIZE? to start BASIC, or drop a disk, tape or program on \
+         the window ({open} opens one, F8 shows the media library)"
+    )
+}
+
 /// The smallest the main window may be made. The toolbar wraps below its one-row width, and
 /// the status bar's readouts and lamps still fit on their row.
 const MIN_WINDOW: egui::Vec2 = egui::vec2(580.0, 400.0);
@@ -837,6 +877,29 @@ impl App {
             shortcuts::Command::Bar(action) => self.toolbar_action(action, view, ctx),
             shortcuts::Command::Debug(action) => action.act(&self.session),
             shortcuts::Command::Editor(command) => self.editor_command(command),
+            shortcuts::Command::Open => self.open_any(),
+        }
+    }
+
+    /// Open… : any file the machine reads, chosen in one dialog and sent where it belongs.
+    /// There was no Open at all: Browse… in the media window picks a folder, and dropping a
+    /// file on the window was mentioned only while one was being dragged over it.
+    pub(crate) fn open_any(&mut self) {
+        let kinds = "disks, tapes, programs and sources";
+        if let Some(path) = Self::browse("Open", kinds, trs80_host::media::EXTENSIONS) {
+            self.open_path(path);
+        }
+    }
+
+    /// Send a file where it belongs: a source to the assembler, anything else to the machine,
+    /// which says why when it cannot take it.
+    pub(crate) fn open_path(&mut self, path: PathBuf) {
+        match opens_in(&path) {
+            Opens::Assembler => {
+                self.show_editor = true;
+                self.editor_open_path(path);
+            }
+            Opens::Machine => self.accept_file(path, false),
         }
     }
 
@@ -3181,6 +3244,10 @@ pub fn run(
             app.recover_editor();
             app.last_exit = trs80_host::files::user_dir().map(|d| d.join(last_exit::LAST_EXIT));
             app.recall_last_exit();
+            let marker = trs80_host::files::user_dir().map(|d| d.join("welcomed"));
+            if first_run(marker.as_deref()) {
+                app.say(welcome());
+            }
             Ok(Box::new(app))
         }),
     )?;
@@ -4338,6 +4405,43 @@ mod tests {
         app.speed_to(Speed::Unthrottled, None);
         assert!(app.status.is_none(), "{}", said(&app));
         app.session.shutdown();
+    }
+
+    /// Open… sends a source to the assembler and everything else to the machine, and its dialog
+    /// offers every kind of file the machine reads.
+    #[test]
+    fn open_sends_each_file_where_it_belongs() {
+        use std::path::Path;
+        for name in ["game.asm", "GAME.Z80"] {
+            assert_eq!(opens_in(Path::new(name)), Opens::Assembler, "{name}");
+        }
+        for name in [
+            "prog.bas", "prog.cmd", "boot.dsk", "boot.dmk", "game.cas", "game.wav",
+        ] {
+            assert_eq!(opens_in(Path::new(name)), Opens::Machine, "{name}");
+        }
+        for ext in trs80_host::media::EXTENSIONS {
+            let media = Media::of_path(Path::new(&format!("x.{ext}")));
+            assert!(
+                !matches!(media, Media::Unknown(_)),
+                ".{ext} is offered but not read"
+            );
+        }
+    }
+
+    /// The welcome is said the first time the window opens, and not again.
+    #[test]
+    fn the_welcome_is_said_once() {
+        let dir = Scratch::new("welcome");
+        let marker = dir.0.join("welcomed");
+        assert!(first_run(Some(&marker)));
+        assert!(!first_run(Some(&marker)));
+        assert!(
+            !first_run(None),
+            "with nowhere to remember it, it is never said"
+        );
+        assert!(welcome().contains("MEM SIZE"));
+        assert!(welcome().contains("F8"));
     }
 
     /// Cmd+P (Ctrl+P off macOS) pauses the machine and types nothing into it. Pausing had no

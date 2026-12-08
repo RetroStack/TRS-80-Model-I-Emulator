@@ -216,6 +216,8 @@
   Label step one instruction, pausing first
   Label Cmd+E / Ctrl+E
   Label save a screenshot
+  Label Cmd+O / Ctrl+O
+  Label open a disk, tape or program, or a source for the assembler
   Label Cmd+N / Ctrl+N
   Label in the assembler: a new, untitled source
   Label Cmd+O / Ctrl+O

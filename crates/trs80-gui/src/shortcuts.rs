@@ -21,6 +21,8 @@ pub(crate) enum Command {
     Bar(Action),
     Debug(DebugAction),
     Editor(EditorCommand),
+    /// Open any file the machine reads, each going where it belongs.
+    Open,
 }
 
 /// The assembler bar's buttons, and closing its window.
@@ -104,7 +106,7 @@ const fn editor(c: EditorCommand, modifiers: Modifiers, key: Key, does: &'static
 
 /// Every shortcut, a more specific one before one it contains. egui matches a shortcut whether
 /// or not Shift is also held, so Cmd+T would take Shift+Cmd+T if it came first.
-pub(crate) const SHORTCUTS: [Shortcut; 14] = [
+pub(crate) const SHORTCUTS: [Shortcut; 15] = [
     both(
         Command::Bar(Action::PauseResume),
         Window::Both,
@@ -132,6 +134,13 @@ pub(crate) const SHORTCUTS: [Shortcut; 14] = [
         CMD,
         Key::E,
         "save a screenshot",
+    ),
+    both(
+        Command::Open,
+        Window::Main,
+        CMD,
+        Key::O,
+        "open a disk, tape or program, or a source for the assembler",
     ),
     editor(
         EditorCommand::New,

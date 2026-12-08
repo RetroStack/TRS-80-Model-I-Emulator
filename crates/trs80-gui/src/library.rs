@@ -217,6 +217,15 @@ impl App {
             if ui.small_button("Rescan").clicked() || edited {
                 self.media_rescan();
             }
+            // A file anywhere, not only in the folder: Browse… beside it picks a folder.
+            let open = crate::shortcuts::tip(
+                crate::shortcuts::Command::Open,
+                "open one file from anywhere: a disk, tape or program, or a source",
+                crate::shortcuts::MAC,
+            );
+            if ui.small_button("Open…").on_hover_text(open).clicked() {
+                self.open_any();
+            }
         });
 
         ui.horizontal(|ui| {

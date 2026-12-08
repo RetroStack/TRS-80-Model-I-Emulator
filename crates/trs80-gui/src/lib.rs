@@ -22,6 +22,7 @@ mod printout;
 mod retrostore;
 mod rs232;
 mod settings;
+mod shortcuts;
 #[cfg(test)]
 mod testkit;
 mod text;
@@ -818,7 +819,29 @@ impl App {
         }
     }
 
-    fn hotkeys(&mut self, ctx: &egui::Context) {
+    /// Carry out a shortcut, as the toolbar or debugger button it stands for would.
+    fn shortcut(&mut self, command: shortcuts::Command, view: &MachineView, ctx: &egui::Context) {
+        match command {
+            // The button is off with nothing to write. The key says so, rather than saying
+            // "disks written back" about none.
+            shortcuts::Command::Bar(toolbar::Action::WriteDisks)
+                if !view.disk.drives.iter().flatten().any(|d| d.dirty) =>
+            {
+                self.say("no disk has changes to write back");
+            }
+            shortcuts::Command::Bar(action) => self.toolbar_action(action, view, ctx),
+            shortcuts::Command::Debug(action) => action.act(&self.session),
+        }
+    }
+
+    fn hotkeys(&mut self, ctx: &egui::Context, view: &MachineView) {
+        // Consumed, so nothing after this sees them.
+        for s in &shortcuts::SHORTCUTS {
+            let keys = s.keys(shortcuts::MAC);
+            if ctx.input_mut(|i| i.consume_shortcut(&keys)) {
+                self.shortcut(s.command, view, ctx);
+            }
+        }
         let pressed = |k: egui::Key| ctx.input(|i| i.key_pressed(k));
         if pressed(egui::Key::F1) {
             self.speed_to(Speed::Ratio(0.25), Some("quarter speed"));
@@ -2254,8 +2277,14 @@ impl App {
                 })
                 .inner;
             // The same text either way: when the button is off, the tip is what is
-            // missing, and that is exactly when it is worth reading.
-            tip(ui, &hit, item.tip);
+            // missing, and that is exactly when it is worth reading. A shortcut is named in
+            // front of it, as the function keys are.
+            let said = shortcuts::tip(
+                shortcuts::Command::Bar(item.action),
+                item.tip,
+                shortcuts::MAC,
+            );
+            tip(ui, &hit, &said);
             if hit.clicked() {
                 *fired = Some(item.action);
             }
@@ -3034,7 +3063,7 @@ impl eframe::App for App {
         if std::mem::take(&mut self.editor.close_window) {
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
         }
-        self.hotkeys(ctx);
+        self.hotkeys(ctx, &view);
         self.handle_input(ctx, &view);
         self.refresh_texture(ctx, &view);
 
@@ -4302,6 +4331,43 @@ mod tests {
         app.session.shutdown();
     }
 
+    /// Cmd+P (Ctrl+P off macOS) pauses the machine and types nothing into it. Pausing had no
+    /// keyboard route: the toolbar never takes the focus, by design, and Esc is BREAK.
+    #[test]
+    fn the_pause_shortcut_pauses_and_types_nothing() {
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Unthrottled);
+        let view = (**app.session.view()).clone();
+        assert!(!view.paused);
+        let press = egui::Event::Key {
+            key: egui::Key::P,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        };
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            events: vec![press.clone()],
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| app.hotkeys(ctx, &view));
+        let mut paused = false;
+        for _ in 0..500 {
+            if app.session.view().paused {
+                paused = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(paused, "Cmd+P should pause the machine");
+        let mut held = Default::default();
+        assert!(
+            keyboard_posts(&[press], KeyMode::Symbolic, false, false, &mut held).is_empty(),
+            "and give the machine no key"
+        );
+        app.session.shutdown();
+    }
+
     /// Quitting while paused saves the speed chosen, not "pause".
     ///
     /// The settings took the speed running at that moment, which a pause, a breakpoint and an
@@ -4726,6 +4792,7 @@ mod tests {
         own!("settings/mod.rs"),
         own!("settings/saved.rs"),
         own!("settings/setup.rs"),
+        own!("shortcuts.rs"),
         own!("settings/state.rs"),
         // The Machine tab's change list and coercion notes are the setup model's words, which
         // live in the host so a phone can use them too.

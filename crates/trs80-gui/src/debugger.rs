@@ -139,7 +139,8 @@ impl App {
                                 action.caption(),
                                 crate::toolbar::State::default(),
                             );
-                            crate::tip(ui, &hit, tip);
+                            use crate::shortcuts::{Command, MAC};
+                            crate::tip(ui, &hit, &crate::shortcuts::tip(Command::Debug(action), tip, MAC));
                             if hit.clicked() {
                                 pressed = Some(action);
                             }

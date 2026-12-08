@@ -989,13 +989,19 @@ impl App {
                     ("F9", "debugger"),
                     ("F10", "this window"),
                     (
-                        "Cmd-V / Ctrl-V",
+                        "Cmd+V / Ctrl+V",
                         "types what you copied into the machine, at the ROM's pace; what has \
                          no key on a Model I is left out",
                     ),
                 ] {
                     ui.monospace(key);
                     ui.label(means);
+                    ui.end_row();
+                }
+                // From the table the keys are read from, so the list cannot drift from them.
+                for s in &crate::shortcuts::SHORTCUTS {
+                    ui.monospace(s.both_texts());
+                    ui.label(s.does);
                     ui.end_row();
                 }
             });

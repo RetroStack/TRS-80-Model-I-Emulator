@@ -206,6 +206,18 @@
   Label debugger
   Label F10
   Label this window
-  Label Cmd-V / Ctrl-V
+  Label Cmd+V / Ctrl+V
   Label types what you copied into the machine, at the ROM's pace; what has no key on a Model I is left out
+  Label Cmd+P / Ctrl+P
+  Label pause, or resume
+  Label Shift+Cmd+T / Ctrl+Shift+T
+  Label step over: a call, a restart or a block move runs to the next instruction
+  Label Cmd+T / Ctrl+T
+  Label step one instruction, pausing first
+  Label Cmd+E / Ctrl+E
+  Label save a screenshot
+  Label Ctrl+Cmd+F (macOS) / Ctrl+Shift+F
+  Label enter or leave full screen
+  Label Option+Cmd+S (macOS) / Ctrl+Shift+D
+  Label write modified disks back to their files
   Label On macOS the function keys are brightness and volume unless "use F1, F2, etc. as standard function keys" is on, or you hold fn.

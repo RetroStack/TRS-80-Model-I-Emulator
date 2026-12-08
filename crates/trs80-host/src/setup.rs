@@ -437,117 +437,7 @@ impl Model {
 
     /// Everything Apply will do, in the order the form shows it.
     pub fn changes(&self) -> Vec<Change> {
-        let (a, b) = (&self.running, &self.pending);
-        let mut out = Vec::new();
-        let mut note = |field, what, from: String, to: String| {
-            if from != to {
-                out.push(Change {
-                    field,
-                    what,
-                    from,
-                    to,
-                })
-            }
-        };
-
-        note(
-            Field::Ram,
-            "RAM",
-            a.config.ram.label().into(),
-            b.config.ram.label().into(),
-        );
-        note(
-            Field::Ei,
-            "Expansion Interface",
-            fitted(a.config.has_ei()),
-            fitted(b.config.has_ei()),
-        );
-        // A machine with no interface has none of its cards, so fitting the interface with a
-        // controller lists the controller and its drive too, and marks their rows.
-        let (ea, eb) = (cards(&a.config), cards(&b.config));
-        note(
-            Field::Rtc,
-            "Real-time clock",
-            fitted(ea.rtc),
-            fitted(eb.rtc),
-        );
-        note(
-            Field::Rs232,
-            "RS-232 card",
-            fitted(ea.rs232),
-            fitted(eb.rs232),
-        );
-        note(
-            Field::Controller,
-            "Floppy controller",
-            fitted(ea.disk.fitted),
-            fitted(eb.disk.fitted),
-        );
-        note(
-            Field::Doubler,
-            "Doubler",
-            ea.disk.doubler.describe().into(),
-            eb.disk.doubler.describe().into(),
-        );
-        for (n, name) in DRIVES.into_iter().enumerate() {
-            let (da, db) = (ea.disk.drives[n], eb.disk.drives[n]);
-            note(
-                Field::Drive(n),
-                name,
-                drive(da.present, da.tracks),
-                drive(db.present, db.tracks),
-            );
-        }
-        note(
-            Field::Printer,
-            "Parallel printer",
-            printer_of(&a.config).describe().into(),
-            printer_of(&b.config).describe().into(),
-        );
-        note(
-            Field::Lowercase,
-            "Lowercase modification",
-            fitted(a.config.lowercase_mod),
-            fitted(b.config.lowercase_mod),
-        );
-        note(
-            Field::RamFill,
-            "RAM at power-on",
-            fill(a.config.ram_fill),
-            fill(b.config.ram_fill),
-        );
-        note(
-            Field::AllowWide,
-            "Wide mode",
-            on(a.config.video.allow_wide),
-            on(b.config.video.allow_wide),
-        );
-        note(
-            Field::GlyphLine,
-            "Glyph first line",
-            a.config.video.glyph_first_line.to_string(),
-            b.config.video.glyph_first_line.to_string(),
-        );
-        note(
-            Field::Chargen,
-            // As its row is labelled.
-            "Jumper JP4/JP5",
-            a.config.video.chargen.name().into(),
-            b.config.video.chargen.name().into(),
-        );
-        note(
-            Field::CharSet,
-            "Character generator",
-            chars(&a.charset),
-            chars(&b.charset),
-        );
-        note(
-            Field::CharSetB,
-            "Second generator",
-            chars(&a.charset_b),
-            chars(&b.charset_b),
-        );
-        out
+        changes_between(&self.running, &self.pending)
     }
 
     /// Whether the pending machine can be built at all.
@@ -602,6 +492,122 @@ impl Model {
         self.running = self.pending.clone();
         self.coercions.clear();
     }
+}
+
+/// Everything that differs between the machine `a` and the machine `b`, as Setup's change list
+/// says it: what [`Model::changes`] reports, for a caller that holds two machines rather than a
+/// model, as a phone's Setup sheet does.
+pub fn changes_between(a: &Build, b: &Build) -> Vec<Change> {
+    let mut out = Vec::new();
+    let mut note = |field, what, from: String, to: String| {
+        if from != to {
+            out.push(Change {
+                field,
+                what,
+                from,
+                to,
+            })
+        }
+    };
+
+    note(
+        Field::Ram,
+        "RAM",
+        a.config.ram.label().into(),
+        b.config.ram.label().into(),
+    );
+    note(
+        Field::Ei,
+        "Expansion Interface",
+        fitted(a.config.has_ei()),
+        fitted(b.config.has_ei()),
+    );
+    // A machine with no interface has none of its cards, so fitting the interface with a
+    // controller lists the controller and its drive too, and marks their rows.
+    let (ea, eb) = (cards(&a.config), cards(&b.config));
+    note(
+        Field::Rtc,
+        "Real-time clock",
+        fitted(ea.rtc),
+        fitted(eb.rtc),
+    );
+    note(
+        Field::Rs232,
+        "RS-232 card",
+        fitted(ea.rs232),
+        fitted(eb.rs232),
+    );
+    note(
+        Field::Controller,
+        "Floppy controller",
+        fitted(ea.disk.fitted),
+        fitted(eb.disk.fitted),
+    );
+    note(
+        Field::Doubler,
+        "Doubler",
+        ea.disk.doubler.describe().into(),
+        eb.disk.doubler.describe().into(),
+    );
+    for (n, name) in DRIVES.into_iter().enumerate() {
+        let (da, db) = (ea.disk.drives[n], eb.disk.drives[n]);
+        note(
+            Field::Drive(n),
+            name,
+            drive(da.present, da.tracks),
+            drive(db.present, db.tracks),
+        );
+    }
+    note(
+        Field::Printer,
+        "Parallel printer",
+        printer_of(&a.config).describe().into(),
+        printer_of(&b.config).describe().into(),
+    );
+    note(
+        Field::Lowercase,
+        "Lowercase modification",
+        fitted(a.config.lowercase_mod),
+        fitted(b.config.lowercase_mod),
+    );
+    note(
+        Field::RamFill,
+        "RAM at power-on",
+        fill(a.config.ram_fill),
+        fill(b.config.ram_fill),
+    );
+    note(
+        Field::AllowWide,
+        "Wide mode",
+        on(a.config.video.allow_wide),
+        on(b.config.video.allow_wide),
+    );
+    note(
+        Field::GlyphLine,
+        "Glyph first line",
+        a.config.video.glyph_first_line.to_string(),
+        b.config.video.glyph_first_line.to_string(),
+    );
+    note(
+        Field::Chargen,
+        // As its row is labelled.
+        "Jumper JP4/JP5",
+        a.config.video.chargen.name().into(),
+        b.config.video.chargen.name().into(),
+    );
+    note(
+        Field::CharSet,
+        "Character generator",
+        chars(&a.charset),
+        chars(&b.charset),
+    );
+    note(
+        Field::CharSetB,
+        "Second generator",
+        chars(&a.charset_b),
+        chars(&b.charset_b),
+    );
+    out
 }
 
 fn printer_of(cfg: &MachineConfig) -> Printer {

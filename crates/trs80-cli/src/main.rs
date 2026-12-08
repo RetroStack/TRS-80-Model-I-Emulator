@@ -1556,7 +1556,7 @@ fn main() -> Result<()> {
             println!("\nMachines (--preset):");
             for name in MachineConfig::PRESETS {
                 let cfg = MachineConfig::preset(name).unwrap();
-                println!("{name:<18} {}", cfg.describe());
+                println!("  {name:<18} {}", cfg.describe());
             }
             // A preset is a machine. Everything that was fitted to a machine rather
             // than built into one is a flag, and the flags are not discoverable from a
@@ -1571,6 +1571,25 @@ fn main() -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// Say something about the run on stderr, every line starting `trs80: ` as the warnings do.
+/// stdout is the screen, or the protocol, and nothing else.
+pub(crate) fn say(text: &str) {
+    for line in text.lines() {
+        eprintln!("trs80: {line}");
+    }
+}
+
+/// A window that could not open, with what to use instead. Without a display (over SSH, or
+/// in a container built with the feature on) eframe's error is a toolkit string that says
+/// nothing about what to do next. `gui` and `mcp --gui` both say this.
+#[cfg(feature = "gui")]
+fn window_failed(e: impl std::fmt::Display) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{e}\ncould not open a window. Without a display, use `trs80 mcp` for an agent, \
+         `trs80 serve` for a browser view, or `trs80 run` for one-shot output"
+    )
 }
 
 /// The 64-column screen in a box, the way every subcommand shows it.
@@ -1765,7 +1784,7 @@ fn run(args: RunArgs) -> Result<()> {
 fn run_steps(args: &RunArgs, session: &Session, agent: &mut Agent) -> Result<bool> {
     for (path, forced) in [(&args.basic, Some("bas")), (&args.load, None)] {
         let Some(path) = path else { continue };
-        eprintln!("{}", load_file(agent, path, forced)?.0);
+        say(&load_file(agent, path, forced)?.0);
     }
     let settle = type_timeout(args);
     if let Some(path) = &args.type_basic {
@@ -1785,7 +1804,7 @@ fn run_steps(args: &RunArgs, session: &Session, agent: &mut Agent) -> Result<boo
         Some(req) => {
             let out = agent.dispatch(trs80_agent::Request::Trs80Run(Box::new(req)))?;
             // To stderr, so `--no-screen` consumers keep stdout to themselves.
-            eprintln!("{}", out.header);
+            say(&out.header);
             timed_out = out.timed_out();
         }
         None => {
@@ -1827,7 +1846,7 @@ fn run_steps(args: &RunArgs, session: &Session, agent: &mut Agent) -> Result<boo
             std::fs::write(path, png).with_context(|| format!("writing {}", path.display()))?;
             // To stderr, like the wait header: stdout is the screen, or nothing at all
             // under `--no-screen`, and a script reading it does not want this line.
-            eprintln!("wrote {}", path.display());
+            say(&format!("wrote {}", path.display()));
         }
     }
     out.flush()?;
@@ -1852,7 +1871,7 @@ fn gui(args: GuiArgs) -> Result<()> {
         let mut entry = None;
         if let Some(path) = &args.load {
             let (out, at) = load_file(&mut agent, path, None)?;
-            eprintln!("{out}");
+            say(&out);
             entry = at;
         }
 
@@ -1877,7 +1896,7 @@ fn gui(args: GuiArgs) -> Result<()> {
                     ..Default::default()
                 },
             )))?;
-            eprintln!("starting at {pc:04X}");
+            say(&format!("starting at {pc:04X}"));
         }
         session.set_speed(configured);
     }
@@ -1896,14 +1915,7 @@ fn gui(args: GuiArgs) -> Result<()> {
         kept(&args.machine),
         long_version(),
     )
-    .map_err(|e| {
-        // Without a display — over SSH, or in a container built with the feature on —
-        // eframe's error is a toolkit string that says nothing about what to do next.
-        anyhow::anyhow!(
-            "{e}\ncould not open a window. Without a display, use `trs80 mcp` for an \
-             agent, `trs80 serve` for a browser view, or `trs80 run` for one-shot output"
-        )
-    });
+    .map_err(window_failed);
     end_session(&as_closed(&args.machine, &out), &keep);
     out.map(|_| ())
 }
@@ -2000,7 +2012,7 @@ fn mcp(args: McpArgs) -> Result<()> {
                 kept(&args.machine),
                 long_version(),
             )
-            .map_err(|e| anyhow::anyhow!("{e}"));
+            .map_err(window_failed);
             end_session(&as_closed(&args.machine, &out), &keep);
             return out.map(|_| ());
         }
@@ -2233,6 +2245,17 @@ mod tests {
                 .unwrap_or_default();
             assert!(!named.is_empty(), "--{flag} has no value name");
         }
+    }
+
+    /// A window that cannot open says what to use instead, from `mcp --gui` as from `gui`:
+    /// the first wrapped the toolkit's error with the advice, the second passed it bare.
+    #[cfg(feature = "gui")]
+    #[test]
+    fn a_window_that_cannot_open_says_what_to_use_instead() {
+        let said = window_failed("no display").to_string();
+        assert!(said.starts_with("no display"), "{said}");
+        assert!(said.contains("could not open a window"), "{said}");
+        assert!(said.contains("trs80 serve"), "{said}");
     }
 
     /// Every shared machine flag sits under a heading, in an order a person reads: the 30 of

@@ -30,6 +30,17 @@ pub enum Container {
 }
 
 impl Container {
+    /// The container as people write it, for messages: `CAS`, `/CMD`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Container::Cas => "CAS",
+            Container::Wav => "WAV",
+            Container::Cpt => "CPT",
+            Container::Bin => "BIN",
+            Container::Cmd => "/CMD",
+        }
+    }
+
     pub fn of_path(path: &Path) -> Container {
         match path
             .extension()

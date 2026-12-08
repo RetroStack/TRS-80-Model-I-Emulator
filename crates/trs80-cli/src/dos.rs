@@ -208,7 +208,7 @@ fn fetch(lib: &DosLibrary, a: FetchArgs) -> Result<()> {
         bail!("no curl, wget or PowerShell on PATH");
     };
 
-    eprintln!("Fetching {} from {}", dos.title(), spec.url);
+    crate::say(&format!("fetching {} from {}", dos.title(), spec.url));
     let downloaded = tool.get(spec.url, trs80_host::fetch::Progress::Bar)?;
 
     // The archive's own comment is where one of these carries its licence notice, and

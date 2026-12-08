@@ -89,9 +89,11 @@ fn convert(a: ConvertArgs) -> Result<()> {
     let out = write_tape(&bytes, to, geometry(a.baud)?)?;
     std::fs::write(&a.output, &out).with_context(|| format!("writing {}", a.output.display()))?;
     println!(
-        "{} ({from:?}) -> {} ({to:?}), {} bytes of tape data",
+        "{} ({}) -> {} ({}), {} bytes of tape data",
         a.input.display(),
+        from.name(),
         a.output.display(),
+        to.name(),
         bytes.len()
     );
     Ok(())
@@ -104,8 +106,9 @@ fn info(a: InfoArgs) -> Result<()> {
         bail!("{} is not a tape container", a.input.display());
     }
     println!(
-        "{} — {fmt:?}, {} bytes on disk",
+        "{} — {}, {} bytes on disk",
         a.input.display(),
+        fmt.name(),
         raw.len()
     );
 

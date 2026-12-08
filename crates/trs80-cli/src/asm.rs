@@ -169,9 +169,10 @@ pub fn asm(args: AsmArgs) -> Result<()> {
         };
         std::fs::write(path, &out).with_context(|| format!("writing {}", path.display()))?;
         status.say(format_args!(
-            "  wrote {} ({} bytes, {fmt:?})",
+            "  wrote {} ({} bytes, {})",
             path.display(),
-            out.len()
+            out.len(),
+            fmt.name()
         ));
     }
 

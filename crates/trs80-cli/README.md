@@ -30,7 +30,7 @@ reports what a cassette actually holds, record by record. This is a real tape, f
 one:
 
 ```text
-breakout.cas — Cas, 2447 bytes on disk
+breakout.cas — CAS, 2447 bytes on disk
   2447 bytes of tape data
   SYSTEM file "BRKOUT", 9 record(s), 2136 bytes
     7000..7100  256 bytes
@@ -38,6 +38,11 @@ breakout.cas — Cas, 2447 bytes on disk
     7800..7858  88 bytes
   entry 7000
 ```
+
+Results go to stdout: the screen, a tool's reply, a file written with `-`. Everything the
+emulator says about the run goes to stderr, each line starting `trs80: `, apart from a
+failure (`Error: …`) and a failed call in `tool` (`error: …`). `trs80 mcp` keeps stdout for
+the protocol alone. `TRS80_LOG=1` adds a debug line per request, on stderr too.
 
 ## What is in it
 

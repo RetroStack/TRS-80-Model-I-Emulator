@@ -12,6 +12,72 @@ use trs80_host::MachineView;
 /// How many bytes of code the listing shows from where it starts.
 const LISTED: u16 = 48;
 
+/// What Step says, on the debugger and on the assembler's strip alike.
+pub(crate) const STEP_TIP: &str =
+    "run one instruction and stop again - into a subroutine, if it is a call";
+
+/// What a debug button does. Both rows of them, here and on the assembler's strip, carry one
+/// and dispatch on it. They matched on the caption, so renaming one turned its button into a
+/// no-op without a word, and the two rows called one action Resume and Continue, and another
+/// At PC and Show PC.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DebugAction {
+    Step,
+    Over,
+    Resume,
+    Pause,
+    AtPc,
+}
+
+impl DebugAction {
+    /// Every action, for the test that holds their captions apart.
+    #[cfg(test)]
+    pub(crate) const ALL: [DebugAction; 5] = [
+        DebugAction::Step,
+        DebugAction::Over,
+        DebugAction::Resume,
+        DebugAction::Pause,
+        DebugAction::AtPc,
+    ];
+
+    /// One caption per action. "Resume" matches the main toolbar's, which calls the same verb.
+    pub(crate) const fn caption(self) -> &'static str {
+        match self {
+            DebugAction::Step => "Step",
+            DebugAction::Over => "Over",
+            DebugAction::Resume => "Resume",
+            DebugAction::Pause => "Pause",
+            DebugAction::AtPc => "At PC",
+        }
+    }
+
+    pub(crate) const fn icon(self) -> Icon {
+        match self {
+            DebugAction::Step => Icon::Step,
+            DebugAction::Over => Icon::Over,
+            DebugAction::Resume => Icon::Play,
+            DebugAction::Pause => Icon::Pause,
+            DebugAction::AtPc => Icon::AtPc,
+        }
+    }
+
+    /// What it asks of the machine. At PC moves a view, which each row does for itself.
+    ///
+    /// Step goes through the session's own verb, which pauses first: it used to step a running
+    /// machine without stopping it, so "and stop again" was not true when it mattered. Resume
+    /// is not a bare unpause: the runner steps off a breakpoint the machine is being held on,
+    /// so it makes progress even on a breakpoint at the very instruction the PC is at.
+    pub(crate) fn act(self, session: &trs80_host::Session) {
+        match self {
+            DebugAction::Step => session.step(),
+            DebugAction::Over => session.step_over(),
+            DebugAction::Resume => session.resume(),
+            DebugAction::Pause => session.pause(),
+            DebugAction::AtPc => {}
+        }
+    }
+}
+
 /// The listing with the machine's place marked: `>` on the line the PC is at and `*` on a
 /// line with a breakpoint armed. ASCII, which every font egui bundles has.
 fn marked(listing: &str, pc: u16, breaks: &[u16]) -> String {
@@ -44,75 +110,53 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = crate::toolbar::ITEM_GAP;
                         let mut pressed = None;
-                        for (icon, caption, tip) in [
-                            // "Step" and "At PC" in particular are guesses until you press
-                            // them, and pressing a debugger button to find out what it does
-                            // is the wrong way round.
+                        // "Step" and "At PC" in particular are guesses until you press them,
+                        // and pressing a debugger button to find out what it does is the
+                        // wrong way round.
+                        for (action, tip) in [
+                            (DebugAction::Step, STEP_TIP),
                             (
-                                Icon::Step,
-                                "Step",
-                                "run one instruction and stop again, whether or not the machine is paused",
-                            ),
-                            (
-                                Icon::Over,
-                                "Over",
+                                DebugAction::Over,
                                 "run one line: a call, a restart or a block move runs to the next \
                                  instruction instead of being stepped into",
                             ),
-                            // "Resume", matching the main toolbar: both call
-                            // `session.resume()`, and one action with two names in one
-                            // program is a puzzle.
                             (
-                                Icon::Play,
-                                "Resume",
+                                DebugAction::Resume,
                                 "let the machine run again, at the speed set on the toolbar",
                             ),
                             (
-                                Icon::Pause,
-                                "Pause",
+                                DebugAction::Pause,
                                 "stop the machine where it is, leaving everything in place",
                             ),
                             (
-                                Icon::AtPc,
-                                "At PC",
+                                DebugAction::AtPc,
                                 "point the listing below at whatever the machine is about to execute",
                             ),
                         ] {
                             let hit = crate::toolbar::icon_button(
                                 ui,
-                                icon,
-                                caption,
+                                action.icon(),
+                                action.caption(),
                                 crate::toolbar::State::default(),
                             );
                             crate::tip(ui, &hit, tip);
                             if hit.clicked() {
-                                pressed = Some(caption);
+                                pressed = Some(action);
                             }
                         }
                         // After the loop, for the reason `lamp_row` does the same: the
                         // closure has `ui` borrowed and `self.session` cannot be touched
                         // from inside it.
                         match pressed {
-                            Some("Step") => {
-                                // Through the session's own verb, which pauses first. This used
-                                // to step a running machine without stopping it, so the button's
-                                // tooltip — "and stop again" — was not true when it mattered.
-                                self.session.step();
-                            }
-                            Some("Over") => self.session.step_over(),
-                            // Resume, not a bare unpause: the runner steps off a breakpoint the
-                            // machine is being held on, so this makes progress even when the stop
-                            // was a breakpoint on the very instruction the PC is sitting at.
-                            Some("Resume") => self.session.resume(),
-                            Some("Pause") => self.session.pause(),
-                            Some("At PC") => {
+                            Some(DebugAction::AtPc) => {
                                 self.disasm_at = view.pc;
                                 // The field is the user's text now, so a button that moves
                                 // the address has to write it — otherwise the box goes on
                                 // showing where the view used to be.
                                 self.disasm_text = format!("{:04X}", view.pc);
                             }
-                            _ => {}
+                            Some(action) => action.act(&self.session),
+                            None => {}
                         }
                     });
                 });
@@ -300,9 +344,38 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use super::DebugAction;
     use crate::testkit;
     use egui_kittest::Harness;
     use trs80_host::Speed;
+
+    /// Each debug button is an action with one caption, the same on the debugger and on the
+    /// assembler's strip, which called Resume "Continue" and At PC "Show PC"; and what it asks
+    /// of the machine is what it says.
+    #[test]
+    fn each_debug_action_has_one_caption_and_does_what_it_says() {
+        let captions: Vec<&str> = DebugAction::ALL.iter().map(|a| a.caption()).collect();
+        for (i, c) in captions.iter().enumerate() {
+            assert!(!captions[i + 1..].contains(c), "{c} twice");
+        }
+        let session = trs80_host::Session::spawn(
+            trs80_core::MachineConfig::base_16k(),
+            trs80_core::Roms::embedded(),
+            Speed::Unthrottled,
+        )
+        .unwrap();
+        let paused = |s: &trs80_host::Session| s.with(|ctx| ctx.pacer.speed() == Speed::Paused);
+        DebugAction::Pause.act(&session);
+        assert!(paused(&session), "Pause");
+        DebugAction::Resume.act(&session);
+        assert!(!paused(&session), "Resume");
+        DebugAction::Step.act(&session);
+        assert!(
+            paused(&session),
+            "Step stops the machine after its instruction"
+        );
+        session.shutdown();
+    }
 
     /// An emptied address field stays empty. The window refilled it every frame, so select-all
     /// and Backspace put the old address back under the caret, and typing over it made

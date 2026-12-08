@@ -31,7 +31,7 @@
 //! job from a per-line span cache, which makes one keystroke re-run `hl::spans` on one line.
 //! `one_keystroke_relexes_one_line` holds that to a count rather than to a stopwatch.
 
-use crate::icons::Icon;
+use crate::debugger::DebugAction;
 use crate::{App, WARN};
 use egui::text::LayoutJob;
 use std::collections::HashMap;
@@ -975,14 +975,14 @@ impl App {
     /// Over wait for a stopped machine: stepping a running one stops it on whatever instruction it
     /// happens to have reached, which is Pause's job, and leaves the reader nowhere in particular.
     fn editor_debug_bar(&mut self, ui: &mut egui::Ui, view: &MachineView) {
-        // The same answer the band and the follow use, so Show PC goes exactly where the band is.
+        // The same answer the band and the follow use, so At PC goes exactly where the band is.
         let here = self
             .editor
             .breaks
             .here(view.paused, view.pc, view.config.ram.top());
         let paused = view.paused;
         let step = if paused {
-            "run one instruction and stop again - into a subroutine, if it is a call"
+            crate::debugger::STEP_TIP
         } else {
             "pause it first: a step starts from where the machine stopped"
         };
@@ -1001,10 +1001,9 @@ impl App {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = crate::toolbar::ITEM_GAP;
             let mut pressed = None;
-            for (icon, caption, enabled, tip) in [
+            for (action, enabled, tip) in [
                 (
-                    Icon::Play,
-                    "Continue",
+                    DebugAction::Resume,
                     paused,
                     if paused {
                         "let it run on - past the breakpoint it is standing on, if it is"
@@ -1013,8 +1012,7 @@ impl App {
                     },
                 ),
                 (
-                    Icon::Pause,
-                    "Pause",
+                    DebugAction::Pause,
                     !paused,
                     if paused {
                         "it is already stopped"
@@ -1022,42 +1020,34 @@ impl App {
                         "stop it where it is, leaving everything in place"
                     },
                 ),
-                (Icon::Step, "Step", paused, step),
-                (Icon::Over, "Over", paused, over),
-                (
-                    Icon::AtPc,
-                    "Show PC",
-                    here.line().is_some(),
-                    show_pc.as_str(),
-                ),
+                (DebugAction::Step, paused, step),
+                (DebugAction::Over, paused, over),
+                (DebugAction::AtPc, here.line().is_some(), show_pc.as_str()),
             ] {
                 let hit = ui
                     .add_enabled_ui(enabled, |ui| {
                         crate::toolbar::icon_button(
                             ui,
-                            icon,
-                            caption,
+                            action.icon(),
+                            action.caption(),
                             crate::toolbar::State::default(),
                         )
                     })
                     .inner;
                 crate::tip(ui, &hit, tip);
                 if hit.clicked() {
-                    pressed = Some(caption);
+                    pressed = Some(action);
                 }
             }
             // After the loop: `ui` is borrowed inside it and the session cannot be touched there.
             match pressed {
-                Some("Continue") => self.session.resume(),
-                Some("Pause") => self.session.pause(),
-                Some("Step") => self.session.step(),
-                Some("Over") => self.session.step_over(),
-                Some("Show PC") => {
+                Some(DebugAction::AtPc) => {
                     if let Some(line) = here.line() {
                         self.editor.show = Some(line);
                     }
                 }
-                _ => {}
+                Some(action) => action.act(&self.session),
+                None => {}
             }
         });
     }
@@ -1204,7 +1194,7 @@ impl App {
                 } = &mut self.editor;
 
                 // Worked out here, before `text` is borrowed by the `TextEdit`: the one answer to
-                // which line is executing, which the band, Show PC and the strip above all share.
+                // which line is executing, which the band, At PC and the strip above all share.
                 // A line only while the machine is stopped and this source is what is in it.
                 let here = breaks
                     .here(view.paused, view.pc, view.config.ram.top())
@@ -2282,7 +2272,7 @@ mod tests {
         assert_eq!(seen, Some(away), "but counts as seen");
     }
 
-    /// Press Show PC on the strip, and answer the line it asked the text to scroll to.
+    /// Press At PC on the strip, and answer the line it asked the text to scroll to.
     fn press_show_pc(app: &mut App, view: &MachineView) -> Option<u32> {
         use egui_kittest::kittest::Queryable;
         app.editor.show = None;
@@ -2291,13 +2281,13 @@ mod tests {
                 .with_size(egui::vec2(900.0, 120.0))
                 .build_ui(|ui| app.editor_debug_bar(ui, view));
             harness.run();
-            harness.get_by_label("Show PC").click();
+            harness.get_by_label("At PC").click();
             harness.run();
         }
         app.editor.show
     }
 
-    /// Show PC goes to the line the band is on, and nowhere when there is no band.
+    /// At PC goes to the line the band is on, and nowhere when there is no band.
     ///
     /// It used to ask the raw map, which answers even when the map no longer describes the
     /// machine — so it scrolled to a line that the band, rightly, declined to mark.
@@ -2402,7 +2392,7 @@ mod tests {
 
     /// The strip offers what can be done now, and nothing else.
     ///
-    /// Every button used to be live all the time: Continue on a running machine did nothing, and
+    /// Every button used to be live all the time: Resume on a running machine did nothing, and
     /// Step on one stopped it on whatever instruction it had reached.
     #[test]
     fn the_strip_offers_only_what_can_be_done_now() {
@@ -2423,14 +2413,14 @@ mod tests {
         running.paused = false;
         assert_eq!(
             greyed(&mut app, |app, ui| app.editor_debug_bar(ui, &running)),
-            ["Continue", "Step", "Over", "Show PC"],
+            ["Resume", "Step", "Over", "At PC"],
             "running"
         );
 
         app.editor.breaks.edited();
         assert_eq!(
             greyed(&mut app, |app, ui| app.editor_debug_bar(ui, &view)),
-            ["Pause", "Show PC"],
+            ["Pause", "At PC"],
             "stopped, with no line it can show"
         );
     }

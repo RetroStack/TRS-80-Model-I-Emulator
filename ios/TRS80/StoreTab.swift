@@ -9,6 +9,8 @@ struct StoreTab: View {
     let store: StoreModel
     var onLoad: (String) -> Void
     var onSwitch: (String) -> Void
+    /// Part of a title's name or author: hundreds of titles, and nothing to find one by.
+    @State private var filter = ""
 
     var body: some View {
         List {
@@ -21,7 +23,16 @@ struct StoreTab: View {
 
             case "ready":
                 Section {
-                    ForEach(store.rows.titles) { title in
+                    TextField("Filter by name or author", text: $filter)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    if store.rows.titles.isEmpty {
+                        Text("The store lists no Model I titles just now.").foregroundStyle(.secondary)
+                    } else if !store.rows.titles.contains(where: { $0.matches(filter) }) {
+                        Text("No title or author contains \"\(filter.trimmingCharacters(in: .whitespaces))\".")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(store.rows.titles.filter { $0.matches(filter) }) { title in
                         StoreRow(
                             title: title,
                             picture: store.pictures[title.id],
@@ -74,6 +85,8 @@ private struct StoreRow: View {
             }
             .frame(width: StoreTabLayout.picture, height: StoreTabLayout.picture)
             .clipShape(RoundedRectangle(cornerRadius: 4))
+            // A picture of the title named beside it, which VoiceOver read as an unnamed image.
+            .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(title.name).font(.headline).lineLimit(1)
@@ -94,7 +107,7 @@ private struct StoreRow: View {
                         Button(title.button ?? "Load", action: onLoad)
                             .buttonStyle(.borderedProminent)
                     case "waiting":
-                        Button("…") {}.buttonStyle(.bordered).disabled(true)
+                        Button("Fetching…") {}.buttonStyle(.bordered).disabled(true)
                     default:
                         Button("Load") {}
                             .buttonStyle(.bordered)

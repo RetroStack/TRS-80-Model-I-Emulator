@@ -51,6 +51,13 @@ struct StoreRows: Equatable {
         let button: String?
         /// What the button that switches the machine for it says, when it is `blocked`.
         let switchLabel: String?
+
+        /// Whether its name or author holds `filter`, ignoring case; a blank one holds anything.
+        func matches(_ filter: String) -> Bool {
+            let f = filter.trimmingCharacters(in: .whitespaces)
+            return f.isEmpty || name.localizedCaseInsensitiveContains(f)
+                || author.localizedCaseInsensitiveContains(f)
+        }
     }
 
     static func of(_ json: String) -> StoreRows {

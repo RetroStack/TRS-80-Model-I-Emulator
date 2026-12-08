@@ -10,6 +10,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,6 +21,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -26,6 +30,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -125,13 +130,38 @@ fun StoreTab(store: StoreState, onLoad: (String) -> Unit, onSwitch: (String) -> 
                     TextButton(onClick = { store.open(again = true) }) { Text("Try again") }
                 }
             }
-            for (title in rows.titles) {
-                StoreRow(
-                    title = title,
-                    picture = store.pictures[title.id],
-                    onLoad = { onLoad(title.id) },
-                    onSwitch = { onSwitch(title.id) },
+            // Hundreds of titles, and nothing to find one by.
+            var filter by remember { mutableStateOf("") }
+            OutlinedTextField(
+                value = filter,
+                onValueChange = { filter = it },
+                label = { Text("Filter") },
+                placeholder = { Text("part of a name or an author") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            )
+            val shown = rows.titles.filter { it.matches(filter) }
+            when {
+                rows.titles.isEmpty() -> Text(
+                    "The store lists no Model I titles just now.",
+                    modifier = Modifier.padding(vertical = 8.dp),
                 )
+                shown.isEmpty() -> Text(
+                    "No title or author contains \"${filter.trim()}\".",
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+            }
+            // Lazy, so only the rows on screen are composed: every one of hundreds was. Held to a
+            // height, as a lazy list inside the sheet's own scrolling column has to be.
+            LazyColumn(Modifier.heightIn(max = 380.dp)) {
+                items(shown, key = { it.id }) { title ->
+                    StoreRow(
+                        title = title,
+                        picture = store.pictures[title.id],
+                        onLoad = { onLoad(title.id) },
+                        onSwitch = { onSwitch(title.id) },
+                    )
+                }
             }
         }
 
@@ -206,7 +236,7 @@ private fun StoreRow(
             ) {
                 when (title.state) {
                     "ready" -> Button(onClick = onLoad) { Text(title.button ?: "Load") }
-                    "waiting" -> OutlinedButton(onClick = {}, enabled = false) { Text("…") }
+                    "waiting" -> OutlinedButton(onClick = {}, enabled = false) { Text("Fetching…") }
                     else -> OutlinedButton(onClick = {}, enabled = false) { Text("Load") }
                 }
                 if (title.state == "blocked" && title.switch != null) {

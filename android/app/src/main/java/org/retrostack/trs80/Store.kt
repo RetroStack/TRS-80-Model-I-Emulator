@@ -63,7 +63,14 @@ data class StoreRows(
         val button: String?,
         /** What the button that switches the machine for it says, when it is `blocked`. */
         val switch: String?,
-    )
+    ) {
+        /** Whether its name or author holds [filter], ignoring case; a blank one holds anything. */
+        fun matches(filter: String): Boolean {
+            val f = filter.trim()
+            return f.isEmpty() || name.contains(f, ignoreCase = true) ||
+                author.contains(f, ignoreCase = true)
+        }
+    }
 
     companion object {
         fun of(json: String): StoreRows {

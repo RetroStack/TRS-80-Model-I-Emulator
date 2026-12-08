@@ -797,23 +797,40 @@ impl App {
         }
     }
 
+    /// Set the speed from one of the speed controls, saying `said` if there is something to say.
+    /// Choosing a speed also resumes a paused machine, or one stopped at a breakpoint, and then
+    /// that is what is said: only the F-keys said anything, and never that it was running again.
+    pub(crate) fn speed_to(&mut self, speed: Speed, said: Option<&str>) {
+        let was_paused = self.session.view().paused;
+        self.session.set_speed(speed);
+        if was_paused {
+            // A ratio off the slider is cut to the readout's two places.
+            let at = match speed {
+                Speed::Ratio(r) if (r * 100.0).fract().abs() > 1e-6 => {
+                    toolbar::speed_caption(speed)
+                }
+                Speed::Ratio(r) if (r - 1.0).abs() < 1e-9 => "1x".to_owned(),
+                _ => speed.label(),
+            };
+            self.say(format!("resumed at {at}"));
+        } else if let Some(said) = said {
+            self.say(said);
+        }
+    }
+
     fn hotkeys(&mut self, ctx: &egui::Context) {
         let pressed = |k: egui::Key| ctx.input(|i| i.key_pressed(k));
         if pressed(egui::Key::F1) {
-            self.session.set_speed(Speed::Ratio(0.25));
-            self.say("quarter speed");
+            self.speed_to(Speed::Ratio(0.25), Some("quarter speed"));
         }
         if pressed(egui::Key::F2) {
-            self.session.set_speed(Speed::AUTHENTIC);
-            self.say("authentic 1.774 MHz");
+            self.speed_to(Speed::AUTHENTIC, Some("authentic 1.774 MHz"));
         }
         if pressed(egui::Key::F3) {
-            self.session.set_speed(Speed::Ratio(4.0));
-            self.say("four times speed");
+            self.speed_to(Speed::Ratio(4.0), Some("four times speed"));
         }
         if pressed(egui::Key::F4) {
-            self.session.set_speed(Speed::Unthrottled);
-            self.say("unthrottled");
+            self.speed_to(Speed::Unthrottled, Some("unthrottled"));
         }
         if pressed(egui::Key::F5) {
             self.session.reset(false);
@@ -2347,12 +2364,14 @@ impl App {
                             // "and it is set this far along".
                             .trailing_fill(true),
                     )
-                    .on_hover_text(
-                        "speed — F1 quarter · F2 authentic · F3 four times · F4 unthrottled",
-                    )
+                    .on_hover_text(if view.paused {
+                        "paused: moving this resumes the machine at the speed it is set to"
+                    } else {
+                        "speed — F1 quarter · F2 authentic · F3 four times · F4 unthrottled"
+                    })
                     .changed()
                 {
-                    self.session.set_speed(Speed::Ratio(ratio));
+                    self.speed_to(Speed::Ratio(ratio), None);
                 }
                 ui.horizontal(|ui| {
                     // Padded in a monospace font so the two buttons beside it hold still
@@ -2362,11 +2381,19 @@ impl App {
                             "{} — the MHz on the status bar is what it is actually managing",
                             view.speed.label()
                         ));
-                    if ui.small_button("1x").clicked() {
-                        self.session.set_speed(Speed::AUTHENTIC);
+                    if ui
+                        .small_button("1x")
+                        .on_hover_text("F2 - the authentic speed, 1.774 MHz")
+                        .clicked()
+                    {
+                        self.speed_to(Speed::AUTHENTIC, None);
                     }
-                    if ui.small_button("Max").clicked() {
-                        self.session.set_speed(Speed::Unthrottled);
+                    if ui
+                        .small_button("Max")
+                        .on_hover_text("F4 - as fast as this computer can run it")
+                        .clicked()
+                    {
+                        self.speed_to(Speed::Unthrottled, None);
                     }
                 });
             },
@@ -4248,6 +4275,31 @@ mod tests {
             });
         }
         out
+    }
+
+    /// A speed control that resumes a paused machine says so. Every one of them resumes it (the
+    /// slider, 1x, Max and F1 to F4), and only the F-keys said anything, never that the machine
+    /// was running again.
+    #[test]
+    fn a_speed_control_that_resumes_the_machine_says_so() {
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        assert!(app.session.view().paused);
+        app.speed_to(Speed::Ratio(4.0), Some("four times speed"));
+        assert_eq!(said(&app), "resumed at 4x");
+        for _ in 0..500 {
+            if !app.session.view().paused {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        // Running already, each says what it always said: the F-keys their speed, the slider
+        // and the two buttons nothing.
+        app.speed_to(Speed::AUTHENTIC, Some("authentic 1.774 MHz"));
+        assert_eq!(said(&app), "authentic 1.774 MHz");
+        app.status = None;
+        app.speed_to(Speed::Unthrottled, None);
+        assert!(app.status.is_none(), "{}", said(&app));
+        app.session.shutdown();
     }
 
     /// Quitting while paused saves the speed chosen, not "pause".

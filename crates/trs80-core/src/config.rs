@@ -6,7 +6,7 @@
 //! of the machine — see the note on [`crate::CPU_HZ`].
 
 use crate::disk::DriveSpec;
-use crate::roms::{CHAR_ROM_LEN, SHORT_ROM_LEN, SYSTEM_ROM_LEN};
+use crate::roms::{CHAR_ROM_LEN, ROM_A_LEN, ROM_B_USED, SHORT_ROM_LEN, SYSTEM_ROM_LEN};
 use alloc::format;
 use alloc::string::String;
 use serde::{Deserialize, Serialize};
@@ -424,8 +424,12 @@ impl MachineConfig {
         if self.ram.needs_ei() && self.ei.is_none() {
             return Err(ConfigError::RamRequiresEi(self.ram));
         }
-        if self.printer != PrinterConfig::Off && !self.ei.is_some_and(|e| e.printer_port) {
-            return Err(ConfigError::PrinterRequiresEi);
+        if self.printer != PrinterConfig::Off {
+            match self.ei {
+                None => return Err(ConfigError::PrinterRequiresEi),
+                Some(ei) if !ei.printer_port => return Err(ConfigError::PrinterRequiresPort),
+                Some(_) => {}
+            }
         }
         if let Some(disk) = self.ei.map(|e| e.disk) {
             if disk.doubler != Doubler::None && !disk.fitted {
@@ -439,10 +443,15 @@ impl MachineConfig {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ConfigError {
     RamRequiresEi(RamSize),
+    /// A printer on a machine with no Expansion Interface.
     PrinterRequiresEi,
+    /// A printer on an interface whose printer port is not fitted.
+    PrinterRequiresPort,
     DoublerRequiresController,
     SystemRomSize(usize),
     CharRomSize(usize),
+    /// The second character generator, for the lowercase modification's other set.
+    AltCharRomSize(usize),
     RomASize(usize),
     RomBSize(usize),
 }
@@ -457,14 +466,16 @@ impl core::fmt::Display for ConfigError {
             ),
             ConfigError::DoublerRequiresController => write!(
                 f,
-                "a doubler needs a floppy controller to sit beside; set disk.fitted"
+                "a doubler needs a floppy controller to sit beside; fit the floppy controller"
             ),
-            ConfigError::PrinterRequiresEi => {
-                write!(
-                    f,
-                    "the parallel printer port is part of the Expansion Interface"
-                )
-            }
+            ConfigError::PrinterRequiresEi => write!(
+                f,
+                "a printer needs the Expansion Interface: its parallel port is on the interface"
+            ),
+            ConfigError::PrinterRequiresPort => write!(
+                f,
+                "a printer needs the Expansion Interface's printer port fitted"
+            ),
             ConfigError::SystemRomSize(n) => write!(
                 f,
                 "system ROM must be {SYSTEM_ROM_LEN} bytes (all of ROM A plus the first 4K \
@@ -474,8 +485,19 @@ impl core::fmt::Display for ConfigError {
                 f,
                 "character ROM must be {CHAR_ROM_LEN} bytes (128 glyphs x 8 rows); got {n}"
             ),
-            ConfigError::RomASize(n) => write!(f, "ROM A must be 8192 bytes; got {n}"),
-            ConfigError::RomBSize(n) => write!(f, "ROM B must be at least 4096 bytes; got {n}"),
+            ConfigError::AltCharRomSize(n) => write!(
+                f,
+                "the second character ROM must be {CHAR_ROM_LEN} bytes (128 glyphs x 8 rows); \
+                 got {n}"
+            ),
+            ConfigError::RomASize(n) => write!(
+                f,
+                "ROM A must be {ROM_A_LEN} bytes, or {SHORT_ROM_LEN} for a machine with no \
+                 ROM B; got {n}"
+            ),
+            ConfigError::RomBSize(n) => {
+                write!(f, "ROM B must be at least {ROM_B_USED} bytes; got {n}")
+            }
         }
     }
 }
@@ -507,6 +529,43 @@ mod tests {
             Err(ConfigError::RamRequiresEi(RamSize::K48))
         );
         assert!(MachineConfig::ei_48k().validate().is_ok());
+    }
+
+    /// Each refusal says what triggered it, in words a person can act on. ROM A's said only
+    /// 8192 though 4096 is taken; a bad second character ROM was called the first; an interface
+    /// without its printer port was blamed on a missing interface; and the doubler's ended
+    /// "set disk.fitted", a Rust field path both phones and the Setup footer showed verbatim.
+    #[test]
+    fn each_refusal_says_what_triggered_it() {
+        use crate::roms::Roms;
+        use alloc::string::ToString;
+        let short = Roms::from_split(&[0; 100], &[0; 4096], &[0; 1024]).unwrap_err();
+        assert!(short.to_string().contains("4096"), "{short}");
+        assert!(short.to_string().contains("got 100"), "{short}");
+
+        let alt = Roms::from_image(&[0; SYSTEM_ROM_LEN], &[0; CHAR_ROM_LEN])
+            .unwrap()
+            .with_alt_charset(&[0; 10]);
+        assert_eq!(alt.validate(), Err(ConfigError::AltCharRomSize(10)));
+        assert!(alt.validate().unwrap_err().to_string().contains("second"));
+
+        let mut portless = MachineConfig::ei_48k();
+        portless.ei.as_mut().unwrap().printer_port = false;
+        portless.printer = PrinterConfig::Capture;
+        let said = portless.validate().unwrap_err();
+        assert_eq!(said, ConfigError::PrinterRequiresPort);
+        assert!(said.to_string().contains("printer port"), "{said}");
+
+        let mut bare = MachineConfig::base_16k();
+        bare.printer = PrinterConfig::Capture;
+        assert_eq!(bare.validate(), Err(ConfigError::PrinterRequiresEi));
+
+        let mut doubled = MachineConfig::ei_48k();
+        doubled.ei.as_mut().unwrap().disk.fitted = false;
+        doubled.ei.as_mut().unwrap().disk.doubler = Doubler::Percom;
+        let said = doubled.validate().unwrap_err().to_string();
+        assert!(said.contains("fit the floppy controller"), "{said}");
+        assert!(!said.contains("disk.fitted"), "{said}");
     }
 
     #[test]

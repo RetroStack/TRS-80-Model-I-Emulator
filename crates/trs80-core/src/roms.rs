@@ -103,6 +103,10 @@ pub const SYSTEM_ROM_LEN: usize = 12 * 1024;
 /// What a Level I or Diagnostic machine has: ROM A's lower half and nothing above it.
 pub const SHORT_ROM_LEN: usize = 4 * 1024;
 pub const CHAR_ROM_LEN: usize = 1024;
+/// ROM A, the lower device: `0000–1FFF`.
+pub const ROM_A_LEN: usize = 8 * 1024;
+/// How much of ROM B is wired: its first 4K, at `2000–2FFF`. The rest is padding.
+pub const ROM_B_USED: usize = 4 * 1024;
 impl Roms {
     /// The Level II v1.3 ROMs and character generator shipped with this crate.
     ///
@@ -149,15 +153,15 @@ impl Roms {
         if rom_a.len() == SHORT_ROM_LEN {
             return Self::from_image(rom_a, charset);
         }
-        if rom_a.len() != 8192 {
+        if rom_a.len() != ROM_A_LEN {
             return Err(ConfigError::RomASize(rom_a.len()));
         }
-        if rom_b.len() < 4096 {
+        if rom_b.len() < ROM_B_USED {
             return Err(ConfigError::RomBSize(rom_b.len()));
         }
         let mut system = Vec::with_capacity(SYSTEM_ROM_LEN);
         system.extend_from_slice(rom_a);
-        system.extend_from_slice(&rom_b[..4096]);
+        system.extend_from_slice(&rom_b[..ROM_B_USED]);
         Ok(Roms {
             system,
             charset: charset.to_vec(),
@@ -180,7 +184,7 @@ impl Roms {
         }
         if let Some(alt) = &self.charset_alt {
             if alt.len() != CHAR_ROM_LEN {
-                return Err(ConfigError::CharRomSize(alt.len()));
+                return Err(ConfigError::AltCharRomSize(alt.len()));
             }
         }
         Ok(())

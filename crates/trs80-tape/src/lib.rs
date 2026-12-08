@@ -40,7 +40,7 @@ pub mod wav;
 
 pub use cas::{cas_to_pulses, pulses_to_cas};
 pub use cpt::{cpt_to_pulses, pulses_to_cpt};
-pub use file::{basic_tape, parse_tape, system_tape, SystemRecord, TapeFile};
+pub use file::{basic_tape, level1_tape, parse_tape, system_tape, SystemRecord, TapeFile};
 pub use pulse::{pulses_from_levels, Bits, Geometry, Pulses, Report};
 pub use tone::{describe, segment, Segment};
 pub use wav::{pulses_to_wav, wav_to_pulses, WavError};

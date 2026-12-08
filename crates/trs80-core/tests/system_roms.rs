@@ -377,6 +377,72 @@ fn the_level_one_rom_writes_a_128_byte_leader() {
     );
 }
 
+/// Where Level I keeps the end of its program, which `CLOAD` sets from the tape's header.
+const LEVEL1_END: u16 = 0x406C;
+
+/// Level I's tape format closes its loop on the Level I ROM: what its `CSAVE` writes parses as
+/// a Level I program, and a tape `level1_tape` frames from those bytes `CLOADs` back, sum and
+/// all. Nothing produced or read a Level I tape before, though 250 baud was offered as Level
+/// I's: a Level II frame at that speed loads on neither machine.
+#[test]
+fn a_level_one_tape_round_trips_through_its_rom() {
+    let mut m = machine_with_rom(MachineConfig::base_16k(), &LEVEL1);
+    wait_for(&mut m, "READY", 4000.0);
+    command(&mut m, "10 PRINT 42\n", 4_000.0);
+    let end = m.read_u16(LEVEL1_END);
+    let image: Vec<u8> = (0x4200..end).map(|a| m.peek(a)).collect();
+    assert!(!image.is_empty(), "the program is in memory");
+
+    m.cassette_mut().out.take();
+    command(&mut m, "CSAVE\n", 60_000.0);
+    let (evs, dropped) = m.cassette_mut().out.take();
+    assert_eq!(dropped, 0, "the output log overflowed");
+    let pulses = pulse::pulses_from_levels(evs.iter().filter_map(|e| match e {
+        CasEvent::Level { cycle, level } => Some((*cycle, *level)),
+        _ => None,
+    }));
+    let (recorded, _) = trs80_tape::pulses_to_cas(&pulses, Geometry::BAUD_250);
+    assert_eq!(
+        file::parse_tape(&recorded),
+        Some(file::TapeFile::Level1 {
+            start: 0x4200,
+            data: image.clone()
+        }),
+        "the ROM's own tape"
+    );
+
+    // A fresh machine reads the framed tape back, and says nothing is wrong with it; the
+    // same tape with its sum broken is refused as the ROM refuses one, with WHAT?.
+    let load = |tape: &[u8]| {
+        let mut fresh = machine_with_rom(MachineConfig::base_16k(), &LEVEL1);
+        wait_for(&mut fresh, "READY", 4000.0);
+        let pulses = trs80_tape::cas_to_pulses(tape, Geometry::BAUD_250, 200_000);
+        fresh.insert_tape(
+            0,
+            Arc::new(TapeImage::from_pulses(pulses.instants, 1_000_000)),
+        );
+        command(&mut fresh, "CLOAD\n", 60_000.0);
+        fresh.run_cycles(10_000_000);
+        fresh
+    };
+    let tape = file::level1_tape(0x4200, &image).expect("it fits");
+    let fresh = load(&tape);
+    assert_eq!(fresh.read_u16(LEVEL1_END), end, "the end pointer");
+    assert_eq!(
+        (0x4200..end).map(|a| fresh.peek(a)).collect::<Vec<_>>(),
+        image,
+        "the program"
+    );
+    assert!(!screen(&fresh).contains("WHAT?"), "{}", screen(&fresh));
+
+    let mut broken = tape;
+    *broken.last_mut().unwrap() ^= 0x01;
+    assert!(
+        screen(&load(&broken)).contains("WHAT?"),
+        "a broken sum is refused"
+    );
+}
+
 /// `BAUD_250` is measured from the Level I ROM, not guessed by doubling `BAUD_500`.
 ///
 /// It used to be exactly `BAUD_500` doubled, under a comment admitting it was not

@@ -41,7 +41,8 @@ pub struct AsmArgs {
     /// With --run, type this before calling. `\n` is ENTER.
     #[arg(long)]
     pub r#type: Vec<String>,
-    /// Tape speed for a tape container: 500 (Model I) or 250 (Level I).
+    /// Tape speed for a tape container: 500. A SYSTEM tape loads at that speed only, so 250
+    /// (Level I's) is refused.
     #[arg(long, default_value = "500")]
     pub baud: u32,
 }
@@ -138,7 +139,6 @@ pub fn asm(args: AsmArgs) -> Result<()> {
             })
             .unwrap_or_else(|| "PROG".into());
 
-        let g = geometry(args.baud)?;
         let out = match fmt {
             Container::Bin => {
                 let (base, flat) = trs80_asm::out::raw(&asm.image, 0)?;
@@ -161,7 +161,7 @@ pub fn asm(args: AsmArgs) -> Result<()> {
                 write_tape(
                     &trs80_tape::file::system_tape(name.as_bytes(), &segs, entry),
                     fmt,
-                    g,
+                    level_two_geometry(args.baud)?,
                 )?
             }
         };
@@ -231,6 +231,20 @@ pub fn geometry(baud: u32) -> Result<Geometry> {
         250 => Geometry::BAUD_250,
         other => bail!("baud must be 500 or 250, got {other}"),
     })
+}
+
+/// The speed for a tape framed as Level II frames one, a BASIC or a SYSTEM tape: 500 baud
+/// only. At 250, Level I's speed, such a tape loads on neither machine: Level II reads 500,
+/// and Level I's `CLOAD` takes a frame of its own, with no `D3` markers and no records. Both
+/// writers used to write it without a word.
+pub fn level_two_geometry(baud: u32) -> Result<Geometry> {
+    if baud == 250 {
+        bail!(
+            "--baud 250 is Level I's speed, and this writes a Level II tape, which loads at \
+             500 baud only (Level I's CLOAD reads a different format); leave out --baud"
+        );
+    }
+    geometry(baud)
 }
 
 /// Write to a file, or to stdout for `-`.

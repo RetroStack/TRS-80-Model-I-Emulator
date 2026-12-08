@@ -19,13 +19,16 @@
 //! three consecutive `00h` bytes, which is exactly what the in-memory image ends with
 //! (the last line's terminator plus the null next-line pointer).
 //!
+//! Level I's tapes are a third format, read off the Level I ROM in [`level1_tape`]: an address
+//! header, the bytes and a negated sum, with no markers at all.
+//!
 //! SYSTEM tapes are a different format again, and the corpus is wrong about that too:
 //! the header marker is `55h` (not `00 00 00`), the filename is **six** bytes (not
 //! one), records are `3Ch`/`78h` (not `01h`/`02h`), and the checksum is an 8-bit
 //! **additive** sum (not XOR). The `01h`/`02h`/XOR description belongs to the disk
 //! `/CMD` format and appears to have been carried across by analogy.
 
-use crate::{LEADER_BYTE, LEADER_LEN, SYNC_BYTE};
+use crate::{LEADER_BYTE, LEADER_LEN, LEADER_LEN_LEVEL1, SYNC_BYTE};
 use alloc::vec::Vec;
 
 /// Marks a tokenised BASIC program. Written three times.
@@ -78,6 +81,15 @@ pub enum TapeFile {
         /// record — which a real machine would simply wait forever for.
         entry: Option<u16>,
     },
+    /// A Level I program, as Level I's `CSAVE` writes it: see [`level1_tape`].
+    Level1 {
+        /// Where it loads. Level I's `CSAVE` always starts at `4200h`, where its program
+        /// text begins.
+        start: u16,
+        /// The bytes from `start` up to the end address the header gives, which is
+        /// exclusive. The checksum has been checked and is not among them.
+        data: Vec<u8>,
+    },
     /// Recognisable as a tape (leader and sync found) but not a format we know.
     Unknown(Vec<u8>),
 }
@@ -103,11 +115,9 @@ pub fn with_leader(bytes: &[u8]) -> Vec<u8> {
 /// The same, for a machine that writes a leader of some other length.
 ///
 /// Level I writes [`crate::LEADER_LEN_LEVEL1`] bytes where Level II writes
-/// [`LEADER_LEN`]. Nothing in this crate produces a Level I tape yet — its framing is a
-/// different shape entirely, with no `D3` markers and a `NEG` checksum — so nothing
-/// calls this with that value. It exists so the length is a parameter rather than a
-/// constant baked into the one function that knows about leaders, which is what made
-/// the 255 look like the only answer there was.
+/// [`LEADER_LEN`]; [`level1_tape`] frames a whole Level I tape, leader included. This takes
+/// the length as a parameter rather than baking it into the one function that knows about
+/// leaders, which is what made the 255 look like the only answer there was.
 pub fn with_leader_of(bytes: &[u8], leader_len: usize) -> Vec<u8> {
     if bytes.first() != Some(&SYNC_BYTE) {
         return bytes.to_vec();
@@ -116,6 +126,56 @@ pub fn with_leader_of(bytes: &[u8], leader_len: usize) -> Vec<u8> {
     out.extend(core::iter::repeat_n(LEADER_BYTE, leader_len));
     out.extend_from_slice(bytes);
     out
+}
+
+/// Frame `data`, loaded at `start`, as a complete Level I tape byte stream, leader included.
+///
+/// Level I's `CSAVE` at `0F3Bh` is the whole format: [`LEADER_LEN_LEVEL1`] zero bytes and
+/// the sync byte (`0F4Bh`), the start address and the end address, each high byte first,
+/// the bytes from the one to the other, end excluded (the loop at `0F6Fh` stops when HL
+/// reaches it), and an 8-bit sum of those bytes negated (`0F78h`). Each byte goes through
+/// `0FA9h`, which adds it to `C`, and `C` is cleared after the header, so the sum covers the
+/// data alone. `CLOAD` at `0EF4h` reads the same header, then bytes up to and including the
+/// end address, which is where the checksum lands, and refuses the tape unless everything
+/// it read adds up to zero. No `D3` markers, no name and no records.
+///
+/// `None` when the bytes would run past `FFFFh`, where no end address can be written.
+pub fn level1_tape(start: u16, data: &[u8]) -> Option<Vec<u8>> {
+    let end = u16::try_from(start as usize + data.len()).ok()?;
+    let mut out = Vec::with_capacity(LEADER_LEN_LEVEL1 + 6 + data.len());
+    out.extend(core::iter::repeat_n(LEADER_BYTE, LEADER_LEN_LEVEL1));
+    out.push(SYNC_BYTE);
+    out.extend_from_slice(&start.to_be_bytes());
+    out.extend_from_slice(&end.to_be_bytes());
+    out.extend_from_slice(data);
+    out.push(sum(data).wrapping_neg());
+    Some(out)
+}
+
+/// The 8-bit sum Level I's checksum is the negation of.
+fn sum(data: &[u8]) -> u8 {
+    data.iter().fold(0, |total, b| total.wrapping_add(*b))
+}
+
+/// A Level I program in what follows the sync byte, as `CLOAD` would take it, or `None`.
+///
+/// The header has to start in RAM and end after it starts, and the sum has to come to zero:
+/// a Level I tape has no marker, so those are what tell one from noise.
+fn level1(body: &[u8]) -> Option<TapeFile> {
+    let [s0, s1, e0, e1, rest @ ..] = body else {
+        return None;
+    };
+    let start = u16::from_be_bytes([*s0, *s1]);
+    let end = u16::from_be_bytes([*e0, *e1]);
+    if start < 0x4000 || end <= start {
+        return None;
+    }
+    let (data, after) = rest.split_at_checked(usize::from(end - start))?;
+    let check = after.first()?;
+    (sum(data).wrapping_add(*check) == 0).then(|| TapeFile::Level1 {
+        start,
+        data: data.to_vec(),
+    })
 }
 
 /// Frame a tokenised BASIC program as a complete tape byte stream.
@@ -260,6 +320,12 @@ pub fn parse_tape(bytes: &[u8]) -> Option<TapeFile> {
         });
     }
 
+    // A Level I program has no marker: its header and its sum are what say it is one, and it
+    // always follows a sync byte.
+    if let Some(file) = synced.as_deref().and_then(level1) {
+        return Some(file);
+    }
+
     // A sync byte and then nothing this recognises is a tape of unknown contents; no
     // sync and no marker is not a tape at all.
     synced
@@ -292,6 +358,54 @@ mod tests {
         // Everything after that is the program image, verbatim, to the end.
         assert_eq!(&tape[LEADER_LEN + 5..], &payload[..]);
         assert_eq!(tape.len(), LEADER_LEN + 5 + payload.len());
+    }
+
+    /// Level I's frame, byte for byte as its `CSAVE` writes one: 128 zero bytes, the sync,
+    /// start and end high byte first, the bytes, and the sum negated.
+    #[test]
+    fn a_level_one_tape_is_framed_as_its_rom_writes_one() {
+        let data = [0x0A, 0x00, b'P', b'R', 0x0D];
+        let tape = level1_tape(0x4200, &data).unwrap();
+        let header = crate::LEADER_LEN_LEVEL1;
+        assert_eq!(&tape[..header], &vec![0u8; header][..]);
+        assert_eq!(tape[header], SYNC_BYTE);
+        assert_eq!(&tape[header + 1..header + 5], &[0x42, 0x00, 0x42, 0x05]);
+        assert_eq!(&tape[header + 5..header + 10], &data);
+        let sum = data.iter().fold(0u8, |a, b| a.wrapping_add(*b));
+        assert_eq!(tape[header + 10], sum.wrapping_neg(), "the sum negated");
+        assert_eq!(tape.len(), header + 11, "and nothing after it");
+        assert_eq!(
+            level1_tape(0xFFF0, &[0; 32]),
+            None,
+            "no end address past FFFFh"
+        );
+    }
+
+    /// The parser takes back what the framer wrote, and what its sum or header rules out
+    /// stays unknown: a Level I tape has no marker to go by.
+    #[test]
+    fn a_level_one_tape_parses_back_only_when_its_sum_holds() {
+        let data: Vec<u8> = (1..=40).collect();
+        let tape = level1_tape(0x4200, &data).unwrap();
+        assert_eq!(
+            parse_tape(&tape),
+            Some(TapeFile::Level1 {
+                start: 0x4200,
+                data: data.clone()
+            })
+        );
+
+        let mut broken = tape.clone();
+        *broken.last_mut().unwrap() ^= 1;
+        assert!(
+            matches!(parse_tape(&broken), Some(TapeFile::Unknown(_))),
+            "a bad sum"
+        );
+        let low = level1_tape(0x3000, &data).unwrap();
+        assert!(
+            matches!(parse_tape(&low), Some(TapeFile::Unknown(_))),
+            "not in RAM"
+        );
     }
 
     #[test]

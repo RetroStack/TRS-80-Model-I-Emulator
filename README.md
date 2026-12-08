@@ -393,7 +393,10 @@ schema budget is unchanged. Two are worth calling out:
   `--serial` says what is on the other end: `loopback`, `tcp:HOST:PORT` to dial out,
   `listen:PORT` to wait for a connection, or `none` for a card with nothing attached.
 - **The cassette**, in `.CAS`, `.WAV` and `.CPT`, at 500 baud and Level I's 250, with
-  two decks and a recorder, and CLOAD works on every Level II build. Port `FF` bit 7 is
+  two decks and a recorder, and CLOAD works on every Level II build. Level I's tapes have a
+  frame of their own, read off its ROM: `trs80 tape info` names one and `tape extract`
+  writes its bytes, and the CLI refuses to write a Level II tape at 250 baud, which would
+  load on neither machine. Port `FF` bit 7 is
   modelled as what it is — a flip-flop
   that a tape pulse sets and *any* `OUT` to the port clears — which is the fact the
   whole subsystem turns on and which no document states. The pulse geometry was

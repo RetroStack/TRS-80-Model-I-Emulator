@@ -168,6 +168,14 @@ fn info(a: InfoArgs) -> Result<()> {
                 None => println!("  no transfer record: the tape is truncated"),
             }
         }
+        Some(TapeFile::Level1 { start, data }) => {
+            let last = start.wrapping_add(data.len() as u16).wrapping_sub(1);
+            println!(
+                "  Level I program, {} bytes at {start:04X}-{last:04X}, sum good",
+                data.len()
+            );
+            println!("  load it on a Level I machine with CLOAD");
+        }
         Some(TapeFile::Unknown(b)) => {
             println!("  leader and sync found, but the contents are not a known format");
             println!("  first bytes: {:02X?}", &b[..b.len().min(16)]);
@@ -228,11 +236,25 @@ fn extract(a: ExtractArgs) -> Result<()> {
             ));
             emit(&a.out, &flat, status)
         }
+        Some(TapeFile::Level1 { start, data }) => {
+            if a.out.as_os_str() == "-" {
+                bail!("that is a Level I program; give -o a .bin path rather than stdout");
+            }
+            if want_source {
+                bail!("that is a Level I program, not Level II BASIC; write it to a .bin instead");
+            }
+            let status = Status::around([&a.out]);
+            status.say(format_args!(
+                "  Level I program at {start:04X}, {} bytes",
+                data.len()
+            ));
+            emit(&a.out, &data, status)
+        }
         // `info` distinguishes these two and names what it found; extract used to
         // answer both with one sentence, so a tape that decoded perfectly but held an
         // unknown format looked identical to one that is not a TRS-80 tape at all.
         Some(TapeFile::Unknown(b)) => bail!(
-            "leader and sync found, but the contents are not a BASIC or SYSTEM file \
+            "leader and sync found, but the contents are not a BASIC, SYSTEM or Level I file \
              (first bytes {:02X?}); `trs80 tape info {}` prints what is there",
             &b[..b.len().min(8)],
             a.input.display()

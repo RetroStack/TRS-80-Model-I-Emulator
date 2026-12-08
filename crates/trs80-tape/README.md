@@ -38,7 +38,7 @@ assert!(report.baud.abs_diff(500) < 20);
 | `cas_to_pulses` / `pulses_to_cas` | `.CAS` — packed bits, no header, no magic |
 | `cpt_to_pulses` / `pulses_to_cpt` | `.CPT` — xtrs's cassette pulse train: a DAC code and a microsecond delta per step |
 | `wav_to_pulses` / `pulses_to_wav` | `.WAV` — read liberally (8/16/24/32-bit integer, float, extensible, mono or stereo, any rate), written narrowly (8-bit mono at 11,025 Hz, which is what xtrs accepts) |
-| `parse_tape` / `basic_tape` / `system_tape` | the framing above the bits: a BASIC tape's `D3 D3 D3` and one name byte, a SYSTEM tape's `55` records and additive checksum |
+| `parse_tape` / `basic_tape` / `system_tape` / `level1_tape` | the framing above the bits: a BASIC tape's `D3 D3 D3` and one name byte, a SYSTEM tape's `55` records and additive checksum, and Level I's own frame, an address header, the bytes and a negated sum, read off its ROM |
 | `segment` / `describe` | what a tape *sounded* like, as a few lines of tones with pitch and duration — because an agent cannot listen to a waveform |
 
 Several published descriptions of this format are wrong and the code says so where it

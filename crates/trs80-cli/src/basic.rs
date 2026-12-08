@@ -1,6 +1,6 @@
 //! `trs80 basic` — tokenise, detokenise, or inject and run a BASIC program.
 
-use crate::asm::{emit, geometry, Status};
+use crate::asm::{emit, geometry, level_two_geometry, Status};
 use crate::container::{read_tape, write_tape, Container};
 use crate::{print_screen, MachineArgs};
 use anyhow::{bail, Context, Result};
@@ -55,7 +55,8 @@ pub struct TokenizeArgs {
     /// Address the program's line links are built for.
     #[arg(long, value_name = "ADDR")]
     pub txttab: Option<String>,
-    /// Tape speed for a tape container: 500 (Model I) or 250 (Level I).
+    /// Tape speed for a tape container: 500. A Level II BASIC tape loads at that speed only,
+    /// so 250 (Level I's) is refused.
     #[arg(long, default_value = "500")]
     pub baud: u32,
 }
@@ -134,7 +135,7 @@ fn tokenize(a: TokenizeArgs) -> Result<()> {
         tape => write_tape(
             &trs80_tape::file::basic_tape(name_byte(a.name)?, &image),
             tape,
-            geometry(a.baud)?,
+            level_two_geometry(a.baud)?,
         )?,
     };
     let status = Status::around([&a.out]);
@@ -172,6 +173,10 @@ fn detokenize(a: DetokenizeArgs) -> Result<()> {
             Some(trs80_tape::file::TapeFile::System { .. }) => {
                 bail!("that is a SYSTEM tape (machine code), not a BASIC program")
             }
+            Some(trs80_tape::file::TapeFile::Level1 { .. }) => bail!(
+                "that is a Level I tape, and this reads Level II BASIC; \
+                 `trs80 tape extract` writes its bytes"
+            ),
             _ => bail!("no BASIC program found on that tape"),
         }
     } else {

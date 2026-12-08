@@ -166,6 +166,10 @@ pub fn tape_hint(path: &Path) -> String {
                 format!("type SYSTEM, then {name}, then /")
             }
         }
+        // Level I's own frame: it loads on the Level I ROM only, whose CLOAD takes no name.
+        Some(trs80_tape::TapeFile::Level1 { .. }) => {
+            "a Level I tape: on a Level I machine, type CLOAD".into()
+        }
         Some(trs80_tape::TapeFile::Unknown(_)) | None => {
             "type CLOAD for a BASIC program, or SYSTEM, its name and / for machine code".into()
         }

@@ -73,7 +73,10 @@
                 formats have no registered MIME types, so these match on the extension
                 through a path pattern, which is the only thing that works for
                 `application/octet-stream` — which is what every file manager reports
-                for all of them.
+                for all of them. A path pattern is case-sensitive, so each extension is
+                here in both cases: GAME.JV1 was not offered while game.jv1 was. An opaque
+                `content:` address with no file name in its path matches none of these,
+                whatever the file is; the picker inside the app takes those.
             -->
             <intent-filter android:label="@string/open_with">
                 <action android:name="android.intent.action.VIEW" />
@@ -85,16 +88,25 @@
                 <data android:pathPattern=".*\\.cas" />
                 <data android:pathPattern=".*\\.CAS" />
                 <data android:pathPattern=".*\\.cpt" />
+                <data android:pathPattern=".*\\.CPT" />
                 <data android:pathPattern=".*\\.wav" />
+                <data android:pathPattern=".*\\.WAV" />
                 <data android:pathPattern=".*\\.dsk" />
                 <data android:pathPattern=".*\\.DSK" />
                 <data android:pathPattern=".*\\.jv1" />
+                <data android:pathPattern=".*\\.JV1" />
                 <data android:pathPattern=".*\\.jv3" />
+                <data android:pathPattern=".*\\.JV3" />
                 <data android:pathPattern=".*\\.dmk" />
+                <data android:pathPattern=".*\\.DMK" />
                 <data android:pathPattern=".*\\.cmd" />
                 <data android:pathPattern=".*\\.CMD" />
                 <data android:pathPattern=".*\\.bas" />
+                <data android:pathPattern=".*\\.BAS" />
                 <data android:pathPattern=".*\\.asm" />
+                <data android:pathPattern=".*\\.ASM" />
+                <data android:pathPattern=".*\\.z80" />
+                <data android:pathPattern=".*\\.Z80" />
             </intent-filter>
         </activity>
     </application>

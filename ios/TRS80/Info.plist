@@ -125,6 +125,19 @@
                 <array><string>cmd</string></array>
             </dict>
         </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>org.retrostack.trs80.source</string>
+            <key>UTTypeDescription</key>
+            <string>TRS-80 BASIC or assembly source</string>
+            <key>UTTypeConformsTo</key>
+            <array><string>public.plain-text</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array><string>bas</string><string>asm</string><string>z80</string></array>
+            </dict>
+        </dict>
     </array>
 
     <key>CFBundleDocumentTypes</key>
@@ -132,13 +145,17 @@
         <dict>
             <key>CFBundleTypeName</key>
             <string>TRS-80 media</string>
+            <!-- Alternate, not Owner: these formats are other people's, as the imported
+                 declarations above say, and a .wav is everyone's. -->
             <key>LSHandlerRank</key>
-            <string>Owner</string>
+            <string>Alternate</string>
             <key>LSItemContentTypes</key>
             <array>
                 <string>org.retrostack.trs80.cassette</string>
                 <string>org.retrostack.trs80.disk</string>
                 <string>org.retrostack.trs80.program</string>
+                <string>org.retrostack.trs80.source</string>
+                <string>com.microsoft.waveform-audio</string>
             </array>
         </dict>
     </array>

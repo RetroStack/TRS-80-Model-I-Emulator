@@ -29,7 +29,9 @@ and a Compose app.
 | Debugger | Registers, disassembly and a memory window, live while the machine runs |
 
 Files open from a file manager as well as from the app: tapping a `.dsk` anywhere on the
-device offers this app, and it goes into drive 0. Only what a file manager hands over is taken,
+device offers this app, and it goes into drive 0. Every format the app opens is offered, in
+either case (`GAME.JV1` as well as `game.jv1`); a file manager that hands over an address with
+no file name in it matches none of them, and Add a file… in the media sheet takes those. Only what a file manager hands over is taken,
 a tape, a disk or a program behind a `content:` address; another app pointing the activity at a
 `file:` path, or at anything else, is refused with a message, so it cannot have the app copy
 its own private files into the library.

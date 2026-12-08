@@ -29,7 +29,9 @@ a SwiftUI app.
 | Debugger | Registers, disassembly and a memory window, live while the machine runs |
 
 Files open from the Files app and from other apps' share sheets, and the app's own library
-is visible in Files — so a disk written inside the emulator can be got back out.
+is visible in Files — so a disk written inside the emulator can be got back out. Files offers
+the app for every format it opens: tapes, a `.wav` recording, disks, `.cmd` programs and
+`.bas`, `.asm` or `.z80` source, without claiming any of them as its own.
 
 ## What it asks of the device
 

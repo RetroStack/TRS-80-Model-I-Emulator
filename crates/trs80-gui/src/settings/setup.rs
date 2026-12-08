@@ -897,6 +897,7 @@ impl App {
                  be read (the reason was printed when it started). Name a file with \
                  --config to keep them.",
             );
+            self.about_section(ui);
             return;
         };
         let shown = path.display().to_string();
@@ -915,6 +916,13 @@ impl App {
         ui.add_space(4.0);
         ui.small(format!("Written to {shown}"));
         ui.small("A command-line flag always beats what is saved here.");
+        self.about_section(ui);
+    }
+
+    /// Last on the tab, after everything that can be changed.
+    fn about_section(&mut self, ui: &mut egui::Ui) {
+        Self::group(ui, "About");
+        self.about_group(ui);
     }
 
     /// How the host keyboard reaches the matrix.

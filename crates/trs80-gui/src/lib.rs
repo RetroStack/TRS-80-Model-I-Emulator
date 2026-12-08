@@ -5,6 +5,7 @@
 //! same handle an agent holds, which is what lets a person type into the window while
 //! an agent is working.
 
+mod about;
 mod addr;
 mod browser;
 mod chat;
@@ -257,6 +258,8 @@ pub(crate) struct App {
     /// nowhere a window launched from an icon can show. `None` keeps nothing, which is what a
     /// test wants unless it is testing this.
     pub(crate) last_exit: Option<std::path::PathBuf>,
+    /// Which build this is, as `--version` says it, for the About group and the diagnostics.
+    pub(crate) version: &'static str,
     /// Where the window leaves `write_back_on_exit` as it closes, for [`run`]'s caller,
     /// which writes disks back after the window has gone.
     pub(crate) exit_write_back: std::rc::Rc<std::cell::Cell<bool>>,
@@ -554,6 +557,7 @@ impl App {
             held: Default::default(),
             recovery: None,
             last_exit: None,
+            version: env!("CARGO_PKG_VERSION"),
             confirm_restart: false,
             // Filled in once, here: the window refilled an emptied field every frame, so
             // select-all and Backspace put the old address back under the caret.
@@ -2752,6 +2756,7 @@ pub fn run(
     started: trs80_host::Settings,
     save_to: Option<std::path::PathBuf>,
     keep: Keep,
+    version: &'static str,
 ) -> eframe::Result<Closed> {
     let save_disks = std::rc::Rc::new(std::cell::Cell::new(started.save_disks_on_exit));
     let report = std::rc::Rc::clone(&save_disks);
@@ -2785,6 +2790,7 @@ pub fn run(
             app.exit_write_back = report;
             app.exit_kept = kept_report;
             app.keep(keep);
+            app.version = version;
             app.recovery = trs80_host::files::user_dir().map(|d| d.join("unsaved.asm"));
             app.recover_editor();
             app.last_exit = trs80_host::files::user_dir().map(|d| d.join(last_exit::LAST_EXIT));
@@ -3868,6 +3874,7 @@ mod tests {
     /// folders it is drawn from.
     const GLYPH_SOURCES: &[(&str, &str)] = &[
         own!("lib.rs"),
+        own!("about.rs"),
         own!("addr.rs"),
         own!("browser.rs"),
         own!("chat.rs"),

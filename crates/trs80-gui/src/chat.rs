@@ -1451,6 +1451,19 @@ mod tests {
         format!(r#"{{"content":[{{"type":"text","text":"{text}"}}],"stop_reason":"end_turn"}}"#)
     }
 
+    /// The diagnostics never carry a key, whatever the keychain holds: they read neither it
+    /// nor the chat.
+    #[test]
+    fn the_diagnostics_never_carry_a_key() {
+        let keys = Arc::new(FakeKeys::default());
+        keys.set(Provider::Anthropic, "sk-ant-secret").unwrap();
+        let net = Arc::new(Net::default());
+        let app = app(&keys, &net, Default::default());
+        let text = app.diagnostics();
+        assert!(!text.contains("sk-"), "{text}");
+        app.session.shutdown();
+    }
+
     /// A window on the Chat tab, over a machine, with this network and keychain.
     fn app(keys: &Arc<FakeKeys>, net: &Arc<Net>, saved: trs80_host::settings::Chat) -> App {
         app_keeping(keys, net, saved, None)

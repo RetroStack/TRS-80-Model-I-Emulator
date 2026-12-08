@@ -1819,15 +1819,23 @@ fn gui(args: GuiArgs) -> Result<()> {
     let media = args.machine.media_library();
     let started = args.machine.effective_settings();
     let save_to = args.machine.settings_path.clone();
-    let out =
-        trs80_gui::run(session, roms, media, started, save_to, kept(&args.machine)).map_err(|e| {
-            // Without a display — over SSH, or in a container built with the feature on —
-            // eframe's error is a toolkit string that says nothing about what to do next.
-            anyhow::anyhow!(
-                "{e}\ncould not open a window. Without a display, use `trs80 mcp` for an \
+    let out = trs80_gui::run(
+        session,
+        roms,
+        media,
+        started,
+        save_to,
+        kept(&args.machine),
+        long_version(),
+    )
+    .map_err(|e| {
+        // Without a display — over SSH, or in a container built with the feature on —
+        // eframe's error is a toolkit string that says nothing about what to do next.
+        anyhow::anyhow!(
+            "{e}\ncould not open a window. Without a display, use `trs80 mcp` for an \
              agent, `trs80 serve` for a browser view, or `trs80 run` for one-shot output"
-            )
-        });
+        )
+    });
     end_session(&as_closed(&args.machine, &out), &keep);
     out.map(|_| ())
 }
@@ -1912,8 +1920,16 @@ fn mcp(args: McpArgs) -> Result<()> {
             // The window takes the session, so keep a handle for ending it: without
             // one, `--record` and `--serial-log` were lost when the window closed.
             let keep = session.clone();
-            let out = trs80_gui::run(session, roms, media, started, None, kept(&args.machine))
-                .map_err(|e| anyhow::anyhow!("{e}"));
+            let out = trs80_gui::run(
+                session,
+                roms,
+                media,
+                started,
+                None,
+                kept(&args.machine),
+                long_version(),
+            )
+            .map_err(|e| anyhow::anyhow!("{e}"));
             end_session(&as_closed(&args.machine, &out), &keep);
             return out.map(|_| ());
         }

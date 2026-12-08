@@ -15,7 +15,7 @@
 
 use crate::library::human;
 use crate::settings::model::Edit;
-use crate::{App, Request, WARN};
+use crate::{App, Request};
 use std::collections::HashMap;
 use std::sync::{mpsc, Arc, OnceLock};
 use trs80_host::fetch::{downloader, Downloader, Progress};
@@ -144,7 +144,7 @@ impl App {
                 return;
             }
             Status::Failed(why) => {
-                ui.colored_label(WARN, why);
+                ui.colored_label(crate::theme::warn(ui.visuals()), why);
                 if ui.button("Try again").clicked() {
                     self.store.store.retry();
                 }

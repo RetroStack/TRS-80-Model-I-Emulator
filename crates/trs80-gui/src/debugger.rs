@@ -170,7 +170,7 @@ impl App {
                 // so that this window, the editor and both phones cannot describe the same stop
                 // three different ways.
                 if let Some(stop) = &view.stopped {
-                    ui.colored_label(crate::WARN, stop.note());
+                    ui.colored_label(crate::theme::warn(ui.visuals()), stop.note());
                 }
                 crate::pills::draw(ui, &view.regs, &self.flash);
                 // The editor's labels while its build is the one in memory, over the ROM's

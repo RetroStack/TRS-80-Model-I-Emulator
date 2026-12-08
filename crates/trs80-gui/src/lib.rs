@@ -24,6 +24,7 @@ mod settings;
 #[cfg(test)]
 mod testkit;
 mod text;
+mod theme;
 mod toolbar;
 
 use eframe::egui;
@@ -940,7 +941,7 @@ impl App {
         });
         if cas.dropped > 0 {
             ui.colored_label(
-                WARN,
+                crate::theme::warn(ui.visuals()),
                 format!("{} transitions lost — recording incomplete", cas.dropped),
             );
         }
@@ -960,7 +961,10 @@ impl App {
             // click rather than after it; there is nothing to undo afterwards.
             let exists = std::path::Path::new(&self.record_to).exists();
             if exists {
-                ui.colored_label(WARN, "that file exists and will be overwritten");
+                ui.colored_label(
+                    crate::theme::warn(ui.visuals()),
+                    "that file exists and will be overwritten",
+                );
             }
             if ui.small_button("Save").clicked() {
                 self.save_recording(std::path::PathBuf::from(self.record_to.trim()));
@@ -1939,13 +1943,16 @@ impl App {
                 }
             }
             if exists {
-                ui.colored_label(WARN, "exists");
+                ui.colored_label(crate::theme::warn(ui.visuals()), "exists");
             }
         });
 
         if let Some((d, path)) = self.blank_confirm.clone().filter(|(d, _)| *d == drive) {
             ui.horizontal(|ui| {
-                ui.colored_label(WARN, format!("{} already exists", path.display()));
+                ui.colored_label(
+                    crate::theme::warn(ui.visuals()),
+                    format!("{} already exists", path.display()),
+                );
                 if ui
                     .button("Overwrite")
                     .on_hover_text("format over it — whatever is in that file is gone")
@@ -2206,7 +2213,7 @@ impl App {
                 .collect()
         });
         if !hovering.is_empty() {
-            ui.colored_label(WARN, format!("drop: {}", hovering.join(", ")));
+            ui.colored_label(crate::theme::warn(ui.visuals()), format!("drop: {}", hovering.join(", ")));
             ui.separator();
         }
         // Only when it has something to say. It used to render a permanent
@@ -2221,7 +2228,7 @@ impl App {
             // only in `emoji-icon-font` — the font this crate has a report of not
             // rendering at all on the machine it was written for. The sentence
             // never needed it.
-            ui.colored_label(WARN, "keys go to the panel")
+            ui.colored_label(crate::theme::warn(ui.visuals()), "keys go to the panel")
                 .on_hover_text("a field has keyboard focus, so the machine is not seeing these keys; click the screen to type into the machine again");
             ui.separator();
         }
@@ -2248,7 +2255,7 @@ impl App {
         // still runs M1 cycles. The agent's header has always said "halted";
         // the window did not.
         if view.halted {
-            ui.colored_label(WARN, "HALTED");
+            ui.colored_label(crate::theme::warn(ui.visuals()), "HALTED");
         }
         ui.separator();
         ui.monospace(format!(
@@ -2258,7 +2265,7 @@ impl App {
         ));
         if view.running_job {
             ui.separator();
-            ui.colored_label(Color32::from_rgb(0x60, 0xC0, 0xFF), "agent running");
+            ui.colored_label(crate::theme::accent(ui.visuals()), "agent running");
         }
         if let Some(s) = &self.status {
             ui.separator();
@@ -2266,8 +2273,19 @@ impl App {
             // on its length: an error naming four drives would otherwise push the
             // lamps off the edge of the window. The whole of it is in the
             // tooltip.
-            let text = egui::RichText::new(&s.text);
-            let text = if s.failed { text.color(WARN) } else { text };
+            // A failure says so in words as well as colour, for a reader who cannot tell them
+            // apart.
+            let shown = if s.failed {
+                format!("Error: {}", s.text)
+            } else {
+                s.text.clone()
+            };
+            let text = egui::RichText::new(&shown);
+            let text = if s.failed {
+                text.color(crate::theme::error(ui.visuals()))
+            } else {
+                text
+            };
             // Cut to the room the lamps leave, not the room left on the row: a label
             // truncates at whatever width it is offered, and offered the rest of the row it
             // took all of it and drew the lamps past the edge.
@@ -2425,7 +2443,7 @@ impl App {
         // section was invisible — to exactly the person who most needed it. Say what is
         // missing and where the switch is instead.
         if !disk.fitted {
-            ui.colored_label(WARN, crate::text::NO_CONTROLLER);
+            ui.colored_label(crate::theme::warn(ui.visuals()), crate::text::NO_CONTROLLER);
             ui.small(crate::text::FIT_CONTROLLER);
             return;
         }
@@ -2441,7 +2459,7 @@ impl App {
             .map(|e| e.disk.drives.iter().map(|d| d.present).collect())
             .unwrap_or_default();
         if disk.drives.iter().all(|d| d.is_none()) {
-            ui.colored_label(WARN, "no disk in any drive");
+            ui.colored_label(crate::theme::warn(ui.visuals()), "no disk in any drive");
             ui.small(
                 "The ROM waits for a boot sector for ever with drive 0 empty — that is \
                  what the real machine does. Mount something in drive 0 below, then \
@@ -2551,12 +2569,15 @@ impl App {
                         .with(move |ctx| ctx.machine.set_disk_write_protect(drive, protect));
                 }
                 if slot.dirty {
-                    ui.colored_label(Color32::from_rgb(0xD0, 0x80, 0x40), "modified");
+                    ui.colored_label(crate::theme::warn(ui.visuals()), "modified");
                 }
             });
             if self.discard_confirm == Some(drive) {
                 ui.horizontal(|ui| {
-                    ui.colored_label(WARN, format!("Drive {drive}: throw away unsaved changes?"));
+                    ui.colored_label(
+                        crate::theme::warn(ui.visuals()),
+                        format!("Drive {drive}: throw away unsaved changes?"),
+                    );
                     if ui
                         .button("Discard changes")
                         .on_hover_text("take the disk out; the file stays as it was before them")
@@ -2832,7 +2853,8 @@ pub fn run(
     eframe::run_native(
         "TRS-80 Model I",
         options,
-        Box::new(move |_cc| {
+        Box::new(move |cc| {
+            crate::theme::install(&cc.egui_ctx);
             let mut app = App::new(session, &roms, media, started, save_to);
             app.exit_write_back = report;
             app.exit_kept = kept_report;
@@ -3580,6 +3602,27 @@ mod tests {
         app.session.shutdown();
     }
 
+    /// A failure in the status bar says so in words as well as in colour, for a reader who
+    /// cannot tell the colours apart: it was only orange.
+    #[test]
+    fn a_failure_in_the_status_bar_says_so_in_words() {
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        app.fail("could not read game.cas");
+        let view = (**app.session.view()).clone();
+        let said = {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(900.0, 40.0))
+                .build_ui(|ui| {
+                    let ctx = ui.ctx().clone();
+                    app.status_row(&ctx, ui, &view);
+                });
+            harness.run();
+            testkit::text(&harness, testkit::any)
+        };
+        assert!(said.contains("Error: could not read game.cas"), "{said}");
+        app.session.shutdown();
+    }
+
     /// A screen reader can read the screen, and each lamp says its state as well as its name.
     /// The screen was an unlabelled painted rectangle, and a lamp said only "Disk" whether a
     /// drive was fitted, empty or holding unsaved writes.
@@ -4144,6 +4187,7 @@ mod tests {
         own!("rs232.rs"),
         own!("testkit.rs"),
         own!("text.rs"),
+        own!("theme.rs"),
         own!("toolbar.rs"),
         own!("settings/mod.rs"),
         own!("settings/saved.rs"),

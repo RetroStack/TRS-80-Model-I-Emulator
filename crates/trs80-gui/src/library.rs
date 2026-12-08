@@ -18,7 +18,7 @@
 //! window is first opened, when Rescan is pressed, and when the folder changes — never
 //! in a paint.
 
-use crate::{App, WARN};
+use crate::App;
 use trs80_host::{Media, MediaLibrary, Scan};
 
 /// The window's two tabs: the folder on this machine, and the RetroStore.
@@ -176,15 +176,15 @@ impl App {
     /// behind it. Repeat it here.
     pub(crate) fn status_line(&self, ui: &mut egui::Ui) {
         if let Some(status) = &self.status {
-            let (text, failed) = (status.text.clone(), status.failed);
-            ui.colored_label(
-                if failed {
-                    WARN
-                } else {
-                    ui.visuals().text_color()
-                },
-                text,
-            );
+            // In words as well as colour, as the status bar says it.
+            if status.failed {
+                ui.colored_label(
+                    crate::theme::error(ui.visuals()),
+                    format!("Error: {}", status.text),
+                );
+            } else {
+                ui.label(&status.text);
+            }
         }
     }
 
@@ -262,7 +262,7 @@ impl App {
         }
         if truncated {
             ui.colored_label(
-                WARN,
+                crate::theme::warn(ui.visuals()),
                 format!(
                     "Showing the first {} — narrow the folder to see the rest",
                     rows.len()

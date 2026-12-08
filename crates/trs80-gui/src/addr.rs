@@ -40,7 +40,7 @@ pub(crate) fn addr_field(
 /// has none: nothing has been typed wrong.
 pub(crate) fn unread_mark(ui: &mut egui::Ui, text: &str) {
     if !text.trim().is_empty() && parse_hex_addr(text).is_none() {
-        ui.colored_label(crate::WARN, "?")
+        ui.colored_label(crate::theme::warn(ui.visuals()), "?")
             .on_hover_text(NOT_AN_ADDRESS);
     }
 }

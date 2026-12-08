@@ -7,7 +7,7 @@
 //! Read-only, like the engine it draws. See `browse`'s own module comment for why.
 
 use crate::icons::Icon;
-use crate::{App, WARN};
+use crate::App;
 use eframe::egui;
 use trs80_agent::browse::{self, Needle};
 use trs80_host::MachineView;
@@ -182,8 +182,9 @@ impl App {
                     for (i, b) in row.bytes.iter().enumerate() {
                         let here = row.addr.wrapping_add(i as u16);
                         let text = egui::RichText::new(format!("{b:02X}")).monospace();
+                        // Underlined as well as coloured: a cursor is not colour alone.
                         let text = if here == cursor {
-                            text.color(WARN)
+                            text.color(crate::theme::warn(ui.visuals())).underline()
                         } else {
                             text
                         };
@@ -371,7 +372,8 @@ impl App {
                 add = lo.zip(hi).map(|(l, h)| (l, h, false));
             }
             if !ok && !m.watch_lo.trim().is_empty() {
-                ui.colored_label(WARN, "?").on_hover_text(why(true));
+                ui.colored_label(crate::theme::warn(ui.visuals()), "?")
+                    .on_hover_text(why(true));
             }
         });
         if let Some((lo, hi, write)) = add {

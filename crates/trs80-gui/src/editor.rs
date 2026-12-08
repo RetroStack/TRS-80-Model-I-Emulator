@@ -287,7 +287,7 @@ impl Highlighter {
                     job.sections.push(section(cut..start, &font, plain));
                 }
                 job.sections
-                    .push(section(start..end, &font, colour(ui, s.kind)));
+                    .push(section(start..end, &font, colour(ui.visuals(), s.kind)));
                 cut = end;
             }
             let line_end = at + line.len();
@@ -354,8 +354,8 @@ const GUTTER: f32 = 86.0;
 /// `Punct` and `Name` deliberately take the ordinary text colour: in a language where most
 /// identifiers are the reader's own labels, colouring them all would leave nothing uncoloured
 /// to read against.
-pub(crate) fn colour(ui: &egui::Ui, kind: Kind) -> egui::Color32 {
-    let dark = ui.visuals().dark_mode;
+pub(crate) fn colour(v: &egui::Visuals, kind: Kind) -> egui::Color32 {
+    let dark = v.dark_mode;
     let rgb = |r: u8, g: u8, b: u8| egui::Color32::from_rgb(r, g, b);
     match (kind, dark) {
         (Kind::Comment, false) => rgb(0x6A, 0x73, 0x7D),
@@ -366,7 +366,8 @@ pub(crate) fn colour(ui: &egui::Ui, kind: Kind) -> egui::Color32 {
         (Kind::Mnemonic, true) => rgb(0x56, 0x9C, 0xD6),
         (Kind::Directive, false) => rgb(0xB3, 0x1D, 0x28),
         (Kind::Directive, true) => rgb(0x4E, 0xC9, 0xB0),
-        (Kind::Register, false) => rgb(0xE3, 0x62, 0x09),
+        // Darker than the #E36209 it was, which measured about 3.5:1 on white.
+        (Kind::Register, false) => rgb(0xB3, 0x47, 0x00),
         (Kind::Register, true) => rgb(0x9C, 0xDC, 0xFE),
         (Kind::Condition, false) => rgb(0x79, 0x5E, 0x26),
         (Kind::Condition, true) => rgb(0xDC, 0xDC, 0xAA),
@@ -374,8 +375,8 @@ pub(crate) fn colour(ui: &egui::Ui, kind: Kind) -> egui::Color32 {
         (Kind::Number, true) => rgb(0xB5, 0xCE, 0xA8),
         (Kind::Text, false) => rgb(0xA3, 0x15, 0x15),
         (Kind::Text, true) => rgb(0xCE, 0x91, 0x78),
-        (Kind::Bad, _) => WARN,
-        (Kind::Punct | Kind::Name, _) => ui.visuals().text_color(),
+        (Kind::Bad, _) => crate::theme::error(v),
+        (Kind::Punct | Kind::Name, _) => crate::theme::text(v),
     }
 }
 
@@ -457,7 +458,7 @@ impl App {
         // look. It sat in the report, which is no longer the tab anybody has open.
         if let Some(note) = self.editor_marks_note() {
             egui::TopBottomPanel::bottom("editor-marks").show_inside(ui, |ui| {
-                ui.colored_label(WARN, note);
+                ui.colored_label(crate::theme::warn(ui.visuals()), note);
             });
         }
         egui::CentralPanel::default()
@@ -491,7 +492,7 @@ impl App {
             .here(view.paused, view.pc, view.config.ram.top());
         let whereabouts = here.note(view.pc, view.stopped.as_ref());
         let place = if view.stopped.is_some() {
-            WARN
+            crate::theme::warn(ui.visuals())
         } else {
             ui.visuals().text_color()
         };
@@ -505,7 +506,7 @@ impl App {
                 if let Some(said) = said {
                     ui.set_max_width(ui.available_width() * 0.45);
                     let colour = if said.failed {
-                        WARN
+                        crate::theme::warn(ui.visuals())
                     } else {
                         ui.visuals().weak_text_color()
                     };
@@ -580,7 +581,8 @@ impl App {
             );
             match crate::addr::origin_note(&self.editor.origin) {
                 Some((why, true)) => {
-                    ui.colored_label(WARN, "?").on_hover_text(why);
+                    ui.colored_label(crate::theme::warn(ui.visuals()), "?")
+                        .on_hover_text(why);
                 }
                 Some((read, false)) => {
                     ui.small(read);
@@ -630,7 +632,10 @@ impl App {
             return;
         }
         ui.horizontal(|ui| {
-            ui.colored_label(WARN, format!("{} has unsaved changes", self.editor.name()));
+            ui.colored_label(
+                crate::theme::warn(ui.visuals()),
+                format!("{} has unsaved changes", self.editor.name()),
+            );
             if ui
                 .button("Save")
                 .on_hover_text("save them first, then go on")
@@ -1095,7 +1100,7 @@ impl App {
             let colour = if seg.lands {
                 ui.visuals().text_color()
             } else {
-                WARN
+                crate::theme::warn(ui.visuals())
             };
             ui.horizontal(|ui| {
                 ui.colored_label(
@@ -1136,7 +1141,7 @@ impl App {
                     .monospace()
                     .size(FONT - 1.0)
                     .color(if error {
-                        WARN
+                        crate::theme::warn(ui.visuals())
                     } else {
                         ui.visuals().text_color()
                     }),
@@ -1151,7 +1156,7 @@ impl App {
         }
         if report.truncated > 0 {
             ui.colored_label(
-                WARN,
+                crate::theme::warn(ui.visuals()),
                 format!("... and {} more, not listed", report.truncated),
             );
         }

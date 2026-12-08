@@ -13,7 +13,7 @@
 //!
 //! Nothing is fetched and no key is read until the tab is first shown.
 
-use crate::{App, WARN};
+use crate::App;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex, OnceLock, PoisonError};
@@ -885,7 +885,10 @@ impl App {
                 } else {
                     ""
                 };
-                ui.colored_label(WARN, format!("Clear the conversation?{undo_too}"));
+                ui.colored_label(
+                    crate::theme::warn(ui.visuals()),
+                    format!("Clear the conversation?{undo_too}"),
+                );
                 if button(
                     ui,
                     "Clear conversation",
@@ -1058,7 +1061,7 @@ impl ChatTab {
                     ui.horizontal(|ui| {
                         let from = store.unwrap_or("this window");
                         ui.colored_label(
-                            WARN,
+                            crate::theme::warn(ui.visuals()),
                             format!("Take the {} key out of {from}?", form.provider.name()),
                         );
                         if button(
@@ -1077,7 +1080,7 @@ impl ChatTab {
                 }
                 match &form.said {
                     Some((text, true)) => {
-                        ui.colored_label(WARN, text);
+                        ui.colored_label(crate::theme::warn(ui.visuals()), text);
                     }
                     Some((text, false)) => {
                         ui.label(text);
@@ -1194,7 +1197,7 @@ fn model_picker(ui: &mut egui::Ui, form: &mut Form, listing: &Listing, note: Opt
             }
         }
         Listing::Failed(p, why) if *p == form.provider => {
-            ui.colored_label(WARN, why);
+            ui.colored_label(crate::theme::warn(ui.visuals()), why);
             return button(ui, "Try again", true, "ask for the list again");
         }
         _ => {}
@@ -1283,7 +1286,7 @@ fn draw_row(ui: &mut egui::Ui, at: usize, row: &Row) {
             ui.label(egui::RichText::new(text).small().italics().weak());
         }
         Row::Error(text) => {
-            ui.colored_label(WARN, text);
+            ui.colored_label(crate::theme::warn(ui.visuals()), text);
         }
     }
 }

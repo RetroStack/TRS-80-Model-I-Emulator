@@ -15,7 +15,7 @@
 
 use crate::keymap::KeyMode;
 use crate::settings::model::{CharSource, Edit, Field, Printer};
-use crate::{App, Request, WARN};
+use crate::{App, Request};
 use eframe::egui;
 use trs80_core::{CharGenJumper, CharSet, Doubler, MachineConfig, RamFill, RamSize};
 use trs80_host::MachineView;
@@ -140,7 +140,7 @@ impl App {
     fn row(&self, ui: &mut egui::Ui, field: Field, label: &str) {
         ui.horizontal(|ui| {
             if self.model.differs(field) {
-                ui.colored_label(WARN, "•")
+                ui.colored_label(crate::theme::warn(ui.visuals()), "•")
                     .on_hover_text("changed — the machine has to restart");
             }
             ui.label(label);
@@ -519,7 +519,7 @@ impl App {
                 }
             }
             if view.halted {
-                ui.colored_label(WARN, "halted");
+                ui.colored_label(crate::theme::warn(ui.visuals()), "halted");
             }
         });
         ui.small("Filled in for you by a .asm or .cmd that carries an entry point. A BASIC program is started by typing RUN.");
@@ -1007,7 +1007,10 @@ impl App {
         self.status_line(ui);
         let changes = self.model.changes();
         for c in self.model.coercions() {
-            ui.colored_label(WARN, format!("{} — {}", c.what, c.why));
+            ui.colored_label(
+                crate::theme::warn(ui.visuals()),
+                format!("{} — {}", c.what, c.why),
+            );
         }
 
         if changes.is_empty() {
@@ -1034,7 +1037,7 @@ impl App {
         });
 
         if let Err(e) = self.model.can_apply() {
-            ui.colored_label(WARN, e.to_string());
+            ui.colored_label(crate::theme::warn(ui.visuals()), e.to_string());
         }
 
         let plan = self.restart_plan();
@@ -1045,7 +1048,7 @@ impl App {
         let warning = plan.warning();
         if self.confirm_restart {
             if let Some(w) = warning {
-                ui.colored_label(WARN, w);
+                ui.colored_label(crate::theme::warn(ui.visuals()), w);
             }
             ui.horizontal(|ui| {
                 if !plan.dirty.is_empty() && ui.button("Write disks back, then restart").clicked() {

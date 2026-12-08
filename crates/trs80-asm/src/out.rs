@@ -99,8 +99,8 @@ pub fn cmd(image: &Image, name: &str) -> Result<Vec<u8>, OutError> {
 pub enum CmdError {
     /// A record claims more bytes than the file holds.
     Truncated { at: usize },
-    /// A record type this reader does not know. Named rather than skipped: see
-    /// [`read_cmd`].
+    /// A record type no load module has: `00h`, or `20h` and above. Named rather than skipped,
+    /// because a file that has one is not a `/CMD` at all: see [`read_cmd`].
     UnknownRecord { kind: u8, at: usize },
     /// No load block anywhere, so there is nothing to put in memory.
     Empty,
@@ -135,10 +135,17 @@ impl core::error::Error for CmdError {}
 /// would read those two as 258 and 257, run off the end, and refuse files this project
 /// had just written.
 ///
-/// An unrecognised record type is an error naming the type, not a skip. Skipping by the
-/// length byte is what several loaders do, but it is a rule this project has not
-/// verified against anything, and quietly consuming an unknown record is exactly the
-/// mis-decoding the module above refuses to do elsewhere.
+/// **Every other record type from `03h` to `1Fh` is passed over by its length.** In the load
+/// module format those are records a loader does not load: among the ones LDOS writes are
+/// `04h` (the end of a partitioned member), `06h` (a partitioned data set header), `07h` (a
+/// patch name), `08h` to `0Eh` (ISAM and PDS directory records), `10h` (a yanked load block)
+/// and `1Fh` (a copyright block), and DOS loaders skip them by the length byte, which, as for
+/// `05h`, is literal. They were refused, so a title from the LDOS era with a copyright block
+/// was "unreadable" in the RetroStore and to the agent's `load cmd`. A type of `00h`, or of
+/// `20h` and above, is still an error naming it: the format has no such record, so a file
+/// that holds one is something else, and consuming it quietly is the mis-decoding the module
+/// above refuses to do elsewhere. A skipped record that runs past the end of the file is
+/// [`CmdError::Truncated`], as any record is.
 ///
 /// Address-contiguous load blocks are joined, because [`cmd`] splits at 254 — without
 /// that, a 300-byte segment would come back as two and the round trip would not close.
@@ -146,6 +153,9 @@ pub fn read_cmd(bytes: &[u8]) -> Result<Image, CmdError> {
     const LOAD: u8 = 0x01;
     const TRANSFER: u8 = 0x02;
     const TITLE: u8 = 0x05;
+    // Every other type the load module format has, from `03h` to `1Fh`.
+    const COMMENT_FIRST: u8 = 0x03;
+    const COMMENT_LAST: u8 = 0x1F;
 
     let mut image = Image::default();
     let mut at = 0usize;
@@ -190,7 +200,8 @@ pub fn read_cmd(bytes: &[u8]) -> Result<Image, CmdError> {
                 // comes back, so anything after it is not ours to interpret.
                 break;
             }
-            TITLE => {
+            // The title, and every comment record: passed over by their literal length.
+            TITLE | COMMENT_FIRST..=COMMENT_LAST => {
                 take(at, len)?;
                 at += len;
             }
@@ -338,14 +349,50 @@ mod tests {
         assert_eq!(&img.segments[0].bytes[254..], &[0xAA, 0xBB]);
     }
 
-    /// Named, not skipped. Consuming an unknown record by its length byte is a rule
-    /// this project has not verified against anything.
+    /// A record type the load module format does not have is named, not skipped.
     #[test]
     fn an_unknown_record_type_says_which_one() {
-        let file = [0x01, 0x03, 0x00, 0x40, 0x99, 0x07, 0x02, 0x00, 0x00];
+        let file = [0x01, 0x03, 0x00, 0x40, 0x99, 0x20, 0x02, 0x00, 0x00];
         let e = read_cmd(&file).unwrap_err();
-        assert_eq!(e, CmdError::UnknownRecord { kind: 0x07, at: 5 });
-        assert!(e.to_string().contains("0x07"), "{e}");
+        assert_eq!(e, CmdError::UnknownRecord { kind: 0x20, at: 5 });
+        assert!(e.to_string().contains("0x20"), "{e}");
+        let file = [0x00, 0x02, 0x00, 0x00, 0x01, 0x03, 0x00, 0x40, 0x99];
+        assert_eq!(
+            read_cmd(&file).unwrap_err(),
+            CmdError::UnknownRecord { kind: 0x00, at: 0 }
+        );
+    }
+
+    /// A file as the LDOS era wrote them, by hand: a header, a copyright block and a patch name
+    /// among the load records. The two comments are passed over by their length, which is
+    /// literal as the header's is, and the program loads; they were refused, so such a title
+    /// was "unreadable" in the RetroStore and to the agent.
+    #[test]
+    fn comment_records_are_passed_over_by_their_length() {
+        let mut file: Vec<u8> = vec![0x05, 0x04, b'G', b'A', b'M', b'E'];
+        file.extend_from_slice(&[0x1F, 0x0A]);
+        file.extend_from_slice(b"(C) 1983 X");
+        file.extend_from_slice(&[0x01, 0x05, 0x00, 0x52, 0x3E, 0x01, 0xC9]);
+        file.extend_from_slice(&[0x07, 0x01, b'P']);
+        file.extend_from_slice(&[0x01, 0x03, 0x03, 0x52, 0x00]);
+        file.extend_from_slice(&[0x02, 0x02, 0x00, 0x52]);
+
+        let img = read_cmd(&file).unwrap();
+        assert_eq!(img.entry, Some(0x5200));
+        assert_eq!(
+            img.segments.len(),
+            1,
+            "the comment between did not split them"
+        );
+        assert_eq!(img.segments[0].org, 0x5200);
+        assert_eq!(img.segments[0].bytes, [0x3E, 0x01, 0xC9, 0x00]);
+    }
+
+    /// A comment that claims more bytes than the file holds is as truncated as any record.
+    #[test]
+    fn a_comment_running_off_the_end_is_truncated() {
+        let file = [0x01, 0x03, 0x00, 0x40, 0x99, 0x1F, 0x09, b'(', b'C', b')'];
+        assert_eq!(read_cmd(&file).unwrap_err(), CmdError::Truncated { at: 7 });
     }
 
     #[test]

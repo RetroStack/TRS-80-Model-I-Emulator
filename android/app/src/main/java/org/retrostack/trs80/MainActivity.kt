@@ -64,6 +64,7 @@ import org.retrostack.trs80.ui.Draft
 import org.retrostack.trs80.ui.EditorHandle
 import org.retrostack.trs80.ui.EditorSheet
 import org.retrostack.trs80.ui.EditorState
+import org.retrostack.trs80.ui.FirstRunTip
 import org.retrostack.trs80.ui.GamePad
 import org.retrostack.trs80.ui.Keyboard
 import org.retrostack.trs80.ui.MediaSheet
@@ -215,6 +216,8 @@ class MainActivity : ComponentActivity() {
                         onPadChanged = { prefs.edit().putString("pad", it).apply() },
                         keyboardSaved = keyboardSaved,
                         onKeyboardChanged = { prefs.edit().putBoolean("keyboard", it).apply() },
+                        tipSaved = prefs.getBoolean("tip_seen", false),
+                        onTipSeen = { prefs.edit().putBoolean("tip_seen", true).apply() },
                     )
                 }
             }
@@ -325,8 +328,12 @@ private fun Emulator(
     onPadChanged: (String) -> Unit,
     keyboardSaved: Boolean?,
     onKeyboardChanged: (Boolean) -> Unit,
+    tipSaved: Boolean,
+    onTipSeen: () -> Unit,
 ) {
     val context = LocalContext.current
+    // Shown on the first launch until it is dismissed, then never again.
+    var tipSeen by remember { mutableStateOf(tipSaved) }
     val status by machine.status.collectAsStateWithLifecycle()
     val lamps by machine.lamps.collectAsStateWithLifecycle()
     val look by machine.look.collectAsStateWithLifecycle()
@@ -509,6 +516,15 @@ private fun Emulator(
                 // Over the screen and nothing else: a pad that covered the status bar would hide
                 // the lamps, which are how you tell what the machine is doing.
                 key(released) { GamePad(machine, pad, shift) }
+                if (!tipSeen) {
+                    FirstRunTip(
+                        onDismiss = {
+                            tipSeen = true
+                            onTipSeen()
+                        },
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
             }
 
             if (keyboardOpen) {

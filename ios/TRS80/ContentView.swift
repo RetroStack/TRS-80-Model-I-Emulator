@@ -18,6 +18,8 @@ struct ContentView: View {
     /// Whether the keyboard was left out (1) or put away (2); 0 until it is first chosen, when
     /// the height of the column decides: on a phone on its side it left the picture 28 pt tall.
     @AppStorage("keyboard") private var keyboardChoice = 0
+    /// Whether the first-run tip has been dismissed: shown on the first launch, then never again.
+    @AppStorage("tipSeen") private var tipSeen = false
     /// The height the machine's column was given, measured.
     @State private var columnHeight = 800.0
 
@@ -270,6 +272,10 @@ struct ContentView: View {
                         .font(.readout)
                         .foregroundStyle(.tint)
                         .padding(10)
+                }
+                if !tipSeen {
+                    FirstRunTip { tipSeen = true }
+                        .frame(maxHeight: .infinity, alignment: .bottom)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

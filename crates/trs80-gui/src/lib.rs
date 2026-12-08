@@ -2593,6 +2593,25 @@ impl App {
     fn set_audio(&mut self, _on: bool) {
         self.fail("built without audio support");
     }
+
+    /// The drives written to and not saved, asked of the machine thread. The published view
+    /// is a slice behind, so read straight after a write-back it still named the disks just
+    /// saved. The view only when the thread has gone.
+    fn unsaved_drives(&self) -> Vec<String> {
+        let disk = self
+            .session
+            .try_with(|ctx| trs80_host::disk_view(ctx))
+            .unwrap_or_else(|_| self.session.view().disk.clone());
+        disk.drives
+            .iter()
+            .enumerate()
+            .filter_map(|(d, slot)| {
+                slot.as_ref()
+                    .filter(|s| s.dirty)
+                    .map(|_| format!("drive {d}"))
+            })
+            .collect()
+    }
 }
 
 impl eframe::App for App {
@@ -2645,17 +2664,7 @@ impl eframe::App for App {
         // Read *after* the write-back, so a disk that was just saved does not warn about
         // itself: `DiskHost::flush` clears the drive's dirty mark on success.
         let view = self.session.view();
-        let dirty: Vec<String> = view
-            .disk
-            .drives
-            .iter()
-            .enumerate()
-            .filter_map(|(d, slot)| {
-                slot.as_ref()
-                    .filter(|s| s.dirty)
-                    .map(|_| format!("drive {d}"))
-            })
-            .collect();
+        let dirty = self.unsaved_drives();
         if !dirty.is_empty() {
             wrong.push(format!(
                 "{} was written to and has not been saved; \
@@ -2678,6 +2687,12 @@ impl eframe::App for App {
             trs80_host::diag::warn(line);
         }
         self.keep_last_exit(&wrong);
+        // The disks are spoken for: written back as the tick said, and what was left named.
+        // The command line's teardown, which runs after, then says nothing more about them.
+        self.exit_kept.set(Kept {
+            disks: true,
+            ..kept
+        });
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -2816,6 +2831,7 @@ pub fn run(
         save_disks: save_disks.get(),
         recording_kept: kept.recording,
         serial_log_kept: kept.serial_log,
+        disks_said: kept.disks,
     })
 }
 
@@ -2983,6 +2999,10 @@ pub struct Closed {
     pub recording_kept: bool,
     /// The same for [`Keep::serial_log`].
     pub serial_log_kept: bool,
+    /// Whether the window wrote the disks back as its tick said, and named what it left
+    /// unsaved, on its way out. The caller's teardown should then do neither: both warned,
+    /// in different words, about the same drive.
+    pub disks_said: bool,
 }
 
 /// What the command line asked to keep when the session ends, handed to [`run`]. Never saved
@@ -3004,6 +3024,8 @@ pub struct Keep {
 struct Kept {
     recording: bool,
     serial_log: bool,
+    /// The disks were written back or named on the way out; see [`Closed::disks_said`].
+    disks: bool,
 }
 
 /// The icon the window, the Dock and the taskbar show: the machine on a desk, from
@@ -3118,6 +3140,33 @@ mod tests {
         assert!(app.insert_disk(0, dir.disk("boot.dsk")));
         let said = testkit::said(&app);
         assert!(said.contains("F5"), "{said}");
+        app.session.shutdown();
+    }
+
+    /// A disk written back on the way out is not then named as unsaved. The list was read from
+    /// the published view, which is a slice behind, so straight after the write-back it still
+    /// named the disks just saved.
+    #[test]
+    fn a_disk_just_written_back_is_not_named_as_unsaved() {
+        let dir = testkit::Scratch::new("exit-dirty");
+        let disk = dir.disk("game.dsk");
+        let app = testkit::app(trs80_core::MachineConfig::ei_48k_disk(), Speed::Paused);
+        app.session.with(move |ctx| {
+            ctx.disk.insert(&mut ctx.machine, 0, &disk).unwrap();
+            let fdc = ctx.machine.hw.fdc.as_mut().unwrap();
+            fdc.drives[0].track_mut(0).unwrap().bytes[100] ^= 0xFF;
+        });
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!(app.unsaved_drives(), vec!["drive 0".to_string()]);
+        app.session.with(|ctx| {
+            let trs80_host::Ctx { disk, machine, .. } = ctx;
+            disk.flush_all(machine);
+        });
+        assert!(
+            app.unsaved_drives().is_empty(),
+            "{:?}",
+            app.unsaved_drives()
+        );
         app.session.shutdown();
     }
 

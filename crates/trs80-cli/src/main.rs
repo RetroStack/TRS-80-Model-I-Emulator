@@ -275,6 +275,10 @@ struct MachineArgs {
     /// Where those settings came from, absolute, for the window to write back to.
     #[arg(skip)]
     settings_path: Option<PathBuf>,
+    /// The window has written the disks back as its tick said and named what it left, so
+    /// teardown says nothing more about them. Set by `as_closed`.
+    #[arg(skip)]
+    disks_said: bool,
 }
 
 /// Which commands look for `./trs80.toml` without being told to.
@@ -1159,6 +1163,10 @@ fn save_recording(m: &MachineArgs, session: &Session) {
 /// complaint this exists to answer, and a flag nobody knows about does not answer it —
 /// being told the work is about to be dropped does.
 fn save_or_warn_about_disks(m: &MachineArgs, session: &Session) {
+    // A window that closed has already done both, in its own words.
+    if m.disks_said {
+        return;
+    }
     // `try_with`, not `with`: this runs at teardown and on the GUI's exit path, where a
     // machine thread that has already stopped is an ordinary outcome, not a panic.
     if m.saves_disks() {
@@ -1199,15 +1207,23 @@ fn save_or_warn_about_disks(m: &MachineArgs, session: &Session) {
         .enumerate()
         .filter_map(|(d, slot)| slot.as_ref().filter(|s| s.dirty).map(|_| d))
         .collect();
-    if dirty.is_empty() {
-        return;
+    if let Some(line) = unsaved_disks_said(m, &dirty) {
+        eprintln!("trs80: {line}");
+    }
+}
+
+/// What teardown says about drives written to and not saved: nothing when there are none, or
+/// when a closing window has already said it.
+fn unsaved_disks_said(m: &MachineArgs, dirty: &[usize]) -> Option<String> {
+    if m.disks_said || dirty.is_empty() {
+        return None;
     }
     let which: Vec<String> = dirty.iter().map(|d| format!("drive {d}")).collect();
-    eprintln!(
-        "trs80: {} was written to and is being discarded; pass --save-disks to write it \
-         back to the file it came from",
+    Some(format!(
+        "{} was written to and is being discarded; pass --save-disks to write it back to the \
+         file it came from",
         which.join(", ")
-    );
+    ))
 }
 
 /// A session at full speed with the machine booted, and an agent over it.
@@ -1862,6 +1878,7 @@ fn as_closed(m: &MachineArgs, closed: &Result<trs80_gui::Closed>) -> MachineArgs
         if closed.serial_log_kept {
             m.serial_log = None;
         }
+        m.disks_said = closed.disks_said;
     }
     m
 }
@@ -2673,6 +2690,7 @@ mod tests {
             save_disks: false,
             recording_kept: false,
             serial_log_kept: false,
+            disks_said: false,
         });
         assert!(!as_closed(&typed, &unticked).saves_disks());
 
@@ -2690,10 +2708,33 @@ mod tests {
             save_disks: false,
             recording_kept: true,
             serial_log_kept: false,
+            disks_said: false,
         });
         let after = as_closed(&both, &recorded);
         assert_eq!(after.record, None);
         assert_eq!(after.serial_log, Some("serial.txt".into()));
+    }
+
+    /// What a closing window has already said about its disks, teardown does not say again.
+    /// Both warned: the window "has not been saved; tick …", then the command line "is being
+    /// discarded; pass --save-disks", for the same drive.
+    #[cfg(feature = "gui")]
+    #[test]
+    fn a_disk_the_window_spoke_for_is_not_warned_about_twice() {
+        let said = Ok(trs80_gui::Closed {
+            save_disks: false,
+            recording_kept: false,
+            serial_log_kept: false,
+            disks_said: true,
+        });
+        let after = as_closed(&MachineArgs::default(), &said);
+        assert_eq!(unsaved_disks_said(&after, &[0, 1]), None);
+        let line = unsaved_disks_said(&MachineArgs::default(), &[0, 1]).unwrap();
+        assert!(
+            line.starts_with("drive 0, drive 1 was written to"),
+            "{line}"
+        );
+        assert_eq!(unsaved_disks_said(&MachineArgs::default(), &[]), None);
     }
 
     /// The saved speed, audio and write-back are defaults, not overrides.

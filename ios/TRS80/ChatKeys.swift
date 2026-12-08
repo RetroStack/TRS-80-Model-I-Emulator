@@ -14,16 +14,52 @@ import Security
 enum ChatKeys {
     static let service = "org.retrostack.trs80.chat"
 
-    /// The key kept for `provider`, or nil when there is none.
-    static func get(_ provider: String) -> String? {
+    /// What is kept for one provider.
+    enum KeyState: Equatable {
+        case none
+        case kept(String)
+        case unreadable(String)
+    }
+
+    /// What the Keychain's answer means: nothing kept, the key, or a key it will not hand over.
+    /// Any answer but success read as none. Plain, so the tests can call it.
+    static func keyState(status: OSStatus, data: Data?) -> KeyState {
+        switch status {
+        case errSecSuccess:
+            guard let data, let key = String(data: data, encoding: .utf8) else {
+                return .unreadable("the key kept on this device is damaged; save it again")
+            }
+            return .kept(key)
+        case errSecItemNotFound:
+            return .none
+        default:
+            return .unreadable("the Keychain would not hand over the key (\(status)); save it again")
+        }
+    }
+
+    /// What is kept for `provider`.
+    static func state(_ provider: String) -> KeyState {
         var query = item(provider)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var found: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess,
-              let data = found as? Data
-        else { return nil }
-        return String(data: data, encoding: .utf8)
+        let status = SecItemCopyMatching(query as CFDictionary, &found)
+        let state = keyState(status: status, data: found as? Data)
+        if case .unreadable = state {
+            // The status only, never the value.
+            Diag.warn("the chat key kept for \(provider) could not be read: \(status)")
+        }
+        return state
+    }
+
+    /// The key kept for `provider`, or nil when there is none. One the Keychain will not hand
+    /// over throws, saying so: it used to read as no key at all.
+    static func get(_ provider: String) throws -> String? {
+        switch state(provider) {
+        case .none: return nil
+        case .kept(let key): return key
+        case .unreadable(let why): throw ChatError(why)
+        }
     }
 
     /// Keeps `key` for `provider`, over any kept before.

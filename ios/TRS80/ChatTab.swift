@@ -46,6 +46,9 @@ final class ChatModel {
     /// Whether each provider has a key kept, once looked up.
     private(set) var kept: [String: Bool] = [:]
 
+    /// Providers whose kept key can no longer be read, and why, for the settings to say.
+    private(set) var unreadable: [String: String] = [:]
+
     @ObservationIgnored private var begun = false
     @ObservationIgnored private var pumping = false
     /// Requests being carried.
@@ -208,9 +211,13 @@ final class ChatModel {
         switch fetch.key {
         case "kept":
             return {
-                let kept = await Task.detached { ChatKeys.get(p) }.value
-                guard let kept else { throw KeyMissing(.noKey, "no key is kept for \(name)") }
-                return kept
+                let kept = await Task.detached { Result { try ChatKeys.get(p) } }.value
+                switch kept {
+                case .success(let key?): return key
+                case .success(nil): throw KeyMissing(.noKey, "no key is kept for \(name)")
+                case .failure(let error):
+                    throw KeyMissing(.keyUnreadable, error.localizedDescription)
+                }
             }
         case "typed":
             let typed = form.flatMap { $0.provider == p ? $0.key : nil }
@@ -280,8 +287,15 @@ final class ChatModel {
 
     private func lookUp(_ p: String, then: @escaping (Bool) -> Void) {
         Task { [weak self] in
-            let has = await Task.detached { ChatKeys.get(p) != nil }.value
+            let state = await Task.detached { ChatKeys.state(p) }.value
+            let has: Bool
+            if case .kept = state { has = true } else { has = false }
             self?.kept[p] = has
+            if case .unreadable(let why) = state {
+                self?.unreadable[p] = why
+            } else {
+                self?.unreadable[p] = nil
+            }
             then(has)
         }
     }
@@ -330,6 +344,7 @@ final class ChatModel {
             switch kept {
             case .success:
                 self.kept[p] = true
+                self.unreadable[p] = nil
                 self.apply()
             case .failure(let error):
                 form.said = (error.localizedDescription, true)
@@ -359,7 +374,10 @@ final class ChatModel {
         Task { [weak self] in
             let done = await Task.detached { Result { try ChatKeys.forget(p) } }.value
             guard let self else { return }
-            if case .success = done { self.kept[p] = false }
+            if case .success = done {
+                self.kept[p] = false
+                self.unreadable[p] = nil
+            }
             guard self.form?.provider == p else { return }
             switch done {
             case .success: form.said = ("The key is forgotten.", false)
@@ -383,6 +401,9 @@ final class ChatModel {
     /// What the prompt says before anything is typed: who will be asked, or what is missing.
     var hint: String {
         let p = providerOf(state.provider)
+        if let p, p.keyed, unreadable[p.id] != nil {
+            return "The key kept for \(p.name) can no longer be read: save it again with the gear"
+        }
         if let p, p.keyed, kept[p.id] == false { return "Add a key for \(p.name) with the gear" }
         if state.model.isEmpty { return "Choose a model with the gear" }
         return "Ask \(p?.name ?? state.provider), \(state.model)"
@@ -566,10 +587,14 @@ struct ChatSettings: View {
                     ModelPicker(chat: chat, form: form)
                 } footer: {
                     if let provider, provider.keyed {
-                        switch chat.kept[provider.id] {
-                        case true?: Text("A key is kept on this device, in its Keychain.")
-                        case false?: Text("None kept yet. Save checks it, then keeps it on this device.")
-                        case nil: EmptyView()
+                        if chat.unreadable[provider.id] != nil {
+                            Text("The key kept on this device can no longer be read. Save it again.")
+                        } else {
+                            switch chat.kept[provider.id] {
+                            case true?: Text("A key is kept on this device, in its Keychain.")
+                            case false?: Text("None kept yet. Save checks it, then keeps it on this device.")
+                            case nil: EmptyView()
+                            }
                         }
                     }
                 }

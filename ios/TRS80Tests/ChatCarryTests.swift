@@ -77,15 +77,15 @@ struct ChatCarryTests {
     func keychain() throws {
         let provider = "test-\(UUID().uuidString)"
         defer { try? ChatKeys.forget(provider) }
-        #expect(ChatKeys.get(provider) == nil)
+        #expect(try ChatKeys.get(provider) == nil)
         try ChatKeys.set(provider, "sk-first")
-        #expect(ChatKeys.get(provider) == "sk-first")
+        #expect(try ChatKeys.get(provider) == "sk-first")
         try ChatKeys.set(provider, "sk-second")
-        #expect(ChatKeys.get(provider) == "sk-second")
+        #expect(try ChatKeys.get(provider) == "sk-second")
         #expect(throws: ChatError.self) { try ChatKeys.set(provider, "sk with a space") }
-        #expect(ChatKeys.get(provider) == "sk-second", "a refused key replaced the kept one")
+        #expect(try ChatKeys.get(provider) == "sk-second", "a refused key replaced the kept one")
         try ChatKeys.forget(provider)
-        #expect(ChatKeys.get(provider) == nil)
+        #expect(try ChatKeys.get(provider) == nil)
         try ChatKeys.forget(provider)
     }
 }

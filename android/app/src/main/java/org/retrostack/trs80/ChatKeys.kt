@@ -26,10 +26,25 @@ import javax.crypto.spec.GCMParameterSpec
 class ChatKeys(context: Context) {
     private val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
-    /** The key kept for [provider], or null when there is none, or it can no longer be opened. */
-    fun get(provider: String): String? {
-        val sealed = prefs.getString(provider, null) ?: return null
-        return runCatching { open(sealed) }.getOrNull()
+    /** What is kept for [provider]: nothing, a key, or one that can no longer be opened. */
+    fun state(provider: String): KeyState = keyState(prefs.getString(provider, null)) { sealed ->
+        try {
+            open(sealed)
+        } catch (e: Exception) {
+            // The kind only, never the value: enough to tell a changed keystore from damage.
+            Diag.warn("the chat key kept for $provider could not be opened: ${e.javaClass.simpleName}")
+            throw e
+        }
+    }
+
+    /**
+     * The key kept for [provider], or null when there is none. One that can no longer be opened
+     * throws, saying so: it used to read as no key at all, and the chat said "no key is kept".
+     */
+    fun get(provider: String): String? = when (val kept = state(provider)) {
+        KeyState.None -> null
+        is KeyState.Kept -> kept.key
+        is KeyState.Unreadable -> throw IllegalStateException(kept.why)
     }
 
     /** Keeps [key] for [provider], over any kept before. */
@@ -76,6 +91,9 @@ class ChatKeys(context: Context) {
     }
 
     companion object {
+        /** What a key kept and no longer openable is said as. */
+        const val UNREADABLE =
+            "the key kept on this phone can no longer be opened (its keystore changed); paste it again"
         private const val FILE = "chat_keys"
         private const val KEYSTORE = "AndroidKeyStore"
         private const val ALIAS = "trs80-chat-keys"
@@ -87,4 +105,23 @@ class ChatKeys(context: Context) {
          */
         fun wellFormed(key: String): Boolean = key.isNotEmpty() && key.all { it in '!'..'~' }
     }
+}
+
+/** What is kept for one provider. */
+sealed interface KeyState {
+    data object None : KeyState
+    data class Kept(val key: String) : KeyState
+    data class Unreadable(val why: String) : KeyState
+}
+
+/**
+ * What [stored] holds, opened by [open]: nothing, the key, or a key that will not open. Plain, so
+ * the JVM tests can call it without a Keystore.
+ */
+fun keyState(stored: String?, open: (String) -> String): KeyState = when (stored) {
+    null -> KeyState.None
+    else -> runCatching { open(stored) }.fold(
+        { KeyState.Kept(it) },
+        { KeyState.Unreadable(ChatKeys.UNREADABLE) },
+    )
 }

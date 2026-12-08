@@ -63,6 +63,7 @@ import org.retrostack.trs80.ChatKeys
 import org.retrostack.trs80.ChatProvider
 import org.retrostack.trs80.ChatState
 import org.retrostack.trs80.KeyMissing
+import org.retrostack.trs80.KeyState
 import org.retrostack.trs80.Machine
 import org.retrostack.trs80.Native
 import org.retrostack.trs80.carry
@@ -117,6 +118,9 @@ class ChatTabState(
 
     /** Whether each provider has a key kept, once looked up. */
     val kept = mutableStateMapOf<String, Boolean>()
+
+    /** Providers whose kept key can no longer be opened, and why, for the settings to say. */
+    val unreadable = mutableStateMapOf<String, String>()
 
     private var begun = false
     private var pumping = false
@@ -323,8 +327,12 @@ class ChatTabState(
 
     private fun lookUp(p: String, then: (Boolean) -> Unit) {
         scope.launch {
-            val has = withContext(Dispatchers.IO) { runCatching { keys.get(p) != null }.getOrDefault(false) }
+            val state = withContext(Dispatchers.IO) {
+                runCatching { keys.state(p) }.getOrElse { KeyState.Unreadable(ChatKeys.UNREADABLE) }
+            }
+            val has = state is KeyState.Kept
             kept[p] = has
+            if (state is KeyState.Unreadable) unreadable[p] = state.why else unreadable.remove(p)
             then(has)
         }
     }
@@ -375,6 +383,7 @@ class ChatTabState(
             if (this@ChatTabState.form !== form) return@launch
             kept.onSuccess {
                 this@ChatTabState.kept[p] = true
+                unreadable.remove(p)
                 apply()
             }.onFailure {
                 form.said = (it.message ?: "the key could not be kept") to true
@@ -403,7 +412,10 @@ class ChatTabState(
         val p = form.provider
         scope.launch {
             val done = withContext(Dispatchers.IO) { runCatching { keys.forget(p) } }
-            done.onSuccess { kept[p] = false }
+            done.onSuccess {
+                kept[p] = false
+                unreadable.remove(p)
+            }
             if (this@ChatTabState.form?.provider == p) {
                 form.said = done.fold({ "The key is forgotten." to false }, { (it.message ?: "") to true })
             }
@@ -429,6 +441,8 @@ class ChatTabState(
     fun hint(): String {
         val p = providerOf(state.provider)
         return when {
+            p?.keyed == true && p.id in unreadable ->
+                "The key kept for ${p.name} can no longer be opened: paste it again with the gear"
             p?.keyed == true && kept[p.id] == false -> "Add a key for ${p.name} with the gear"
             state.model.isBlank() -> "Choose a model with the gear"
             else -> "Ask ${p?.name ?: state.provider}, ${state.model}"
@@ -629,10 +643,13 @@ fun ChatSettings(chat: ChatTabState) {
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         supportingText = {
                             Text(
-                                when (kept) {
-                                    true -> "A key is kept on this phone, sealed by its keystore."
-                                    false -> "None kept yet. Save checks it, then keeps it on this phone."
-                                    null -> ""
+                                when {
+                                    provider.id in chat.unreadable ->
+                                        "The key kept on this phone can no longer be opened (its " +
+                                            "keystore changed). Paste it again."
+                                    kept == true -> "A key is kept on this phone, sealed by its keystore."
+                                    kept == false -> "None kept yet. Save checks it, then keeps it on this phone."
+                                    else -> ""
                                 },
                             )
                         },

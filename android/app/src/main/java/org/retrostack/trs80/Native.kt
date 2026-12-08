@@ -504,6 +504,12 @@ object Native {
         /** How the machine loads the tape in a deck, the first argument. Needs a machine. */
         const val TAPE_HINT = 15
         const val SETUP_CHOICES = 16
+
+        /** Which engine this is, and where to report. Static. */
+        const val ABOUT = 17
+
+        /** What Copy diagnostics carries after the app's own lines. Needs a machine. */
+        const val DIAGNOSTICS = 18
     }
 
     /** What [nativeChatDo] does, matching the `CHAT_` constants in the mobile crate's `abi.rs`. */

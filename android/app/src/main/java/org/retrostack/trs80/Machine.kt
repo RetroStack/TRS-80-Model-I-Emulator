@@ -595,6 +595,9 @@ class Machine private constructor(
 
     fun details(): JSONObject = JSONObject(text(Native.Text.DETAILS) ?: "{}")
     fun configJson(): String = text(Native.Text.CONFIG) ?: "{}"
+
+    /** What Copy diagnostics carries after the app's own lines, built in Rust. */
+    fun diagnostics(): String = text(Native.Text.DIAGNOSTICS) ?: ""
     fun screenText(): String = text(Native.Text.SCREEN) ?: ""
     fun disassemble(at: Int, lines: Int): String =
         if (closed) "" else Native.nativeText(handle, Native.Text.DISASM, at, lines) ?: ""
@@ -751,6 +754,16 @@ class Machine private constructor(
             // A saved machine from an earlier version starts, filled in; said once.
             Native.nativeTakeNote(handle)?.let { machine.say(it) }
             return machine
+        }
+
+        /** Which engine this is: version and commit, snapshot format and target, where to report. */
+        fun about(): List<String> {
+            val o = JSONObject(Native.nativeText(0L, Native.Text.ABOUT, 0, 0) ?: "{}")
+            return listOf(
+                "engine ${o.optString("engine", "?")}, commit ${o.optString("commit", "unknown")}",
+                "snapshot format ${o.optInt("snapshot")}, built for ${o.optString("target", "?")}",
+                "report problems at ${o.optString("report", "?")}",
+            )
         }
 
         /**

@@ -125,6 +125,12 @@ enum Native {
 
         /// What Setup offers that is not on or off. Static.
         case setupChoices = 16
+
+        /// Which engine this is, and where to report. Static.
+        case about = 17
+
+        /// What Copy diagnostics carries after the app's own lines. Needs a machine.
+        case diagnostics = 18
     }
 
     /// What `trs80_chat_do` does, matching the `CHAT_` constants in the mobile crate's `abi.rs`.

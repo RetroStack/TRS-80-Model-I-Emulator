@@ -101,6 +101,8 @@ android {
     }
     buildFeatures {
         compose = true
+        // For the About block: the version and build it names are the ones set above.
+        buildConfig = true
     }
     packaging {
         resources {

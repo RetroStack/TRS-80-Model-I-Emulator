@@ -167,6 +167,8 @@ struct NativeContractTests {
             ("TEXT_EDITOR", .editor),
             ("TEXT_TAPE_HINT", .tapeHint),
             ("TEXT_SETUP_CHOICES", .setupChoices),
+            ("TEXT_ABOUT", .about),
+            ("TEXT_DIAGNOSTICS", .diagnostics),
         ]
         for (name, text) in pairs {
             #expect(try Self.constant(name, in: abi) == Int(text.rawValue), "\(name)")

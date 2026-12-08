@@ -63,7 +63,7 @@ import org.retrostack.trs80.MediaKind
 
 /** A heading, spelled once. */
 @Composable
-private fun Heading(text: String) {
+internal fun Heading(text: String) {
     Text(
         text,
         style = MaterialTheme.typography.titleSmall,
@@ -467,6 +467,8 @@ fun SettingsSheet(
                 modifier = Modifier.padding(top = 8.dp),
             )
         }
+
+        AboutBlock(machine)
     }
 }
 

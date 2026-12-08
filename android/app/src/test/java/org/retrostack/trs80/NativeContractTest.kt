@@ -80,6 +80,8 @@ class NativeContractTest {
         assertEquals(rustConst("TEXT_EDITOR"), Native.Text.EDITOR)
         assertEquals(rustConst("TEXT_TAPE_HINT"), Native.Text.TAPE_HINT)
         assertEquals(rustConst("TEXT_SETUP_CHOICES"), Native.Text.SETUP_CHOICES)
+        assertEquals(rustConst("TEXT_ABOUT"), Native.Text.ABOUT)
+        assertEquals(rustConst("TEXT_DIAGNOSTICS"), Native.Text.DIAGNOSTICS)
     }
 
     @Test

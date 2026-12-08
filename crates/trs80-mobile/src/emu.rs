@@ -525,6 +525,109 @@ impl Emu {
     /// Where the editor starts: `origin`, where a source with no `ORG` of its own is
     /// assembled, and `template`, the source a new buffer holds. The assembler's and the
     /// agent's own, so the apps stop keeping copies of them. Static: it describes the build.
+    /// Which engine this is, for an About block: its version, the commit it was built from
+    /// when the build said, the snapshot format it reads and writes, what it was built for,
+    /// and where to report a problem. Static: it describes the build. Neither app said any of
+    /// it.
+    pub fn about_json() -> String {
+        serde_json::json!({
+            "engine": env!("CARGO_PKG_VERSION"),
+            "commit": trs80_host::diag::build_commit().unwrap_or("unknown"),
+            "snapshot": trs80_core::machine::SNAPSHOT_VERSION,
+            "target": format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
+            "report": concat!(env!("CARGO_PKG_REPOSITORY"), "/issues"),
+        })
+        .to_string()
+    }
+
+    /// What "Copy diagnostics" carries after the app's own lines: the engine, the machine, what
+    /// is in it, what it is doing and the sound, under a heading each. Built here so both apps
+    /// paste the same sections. Never a key, a transcript or a source: nothing here reads the
+    /// chat or the editor.
+    pub fn diagnostics(&self) -> String {
+        let v = self.view();
+        let s = self.status();
+        let mut out = String::new();
+        let mut section = |heading: &str, body: String| {
+            out.push_str("## ");
+            out.push_str(heading);
+            out.push('\n');
+            out.push_str(body.trim_end());
+            out.push_str("\n\n");
+        };
+        section(
+            "engine",
+            format!(
+                "version {}\ncommit {}\nsnapshot format {}\ntarget {}-{}",
+                env!("CARGO_PKG_VERSION"),
+                trs80_host::diag::build_commit().unwrap_or("unknown"),
+                trs80_core::machine::SNAPSHOT_VERSION,
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+            ),
+        );
+        section(
+            "machine",
+            format!("{}\n{}", v.config.describe(), self.config_json()),
+        );
+        let mut media: Vec<String> = v
+            .disk
+            .drives
+            .iter()
+            .enumerate()
+            .map(|(i, d)| match d {
+                Some(d) => format!(
+                    "drive {i}: {}{}{}",
+                    d.label,
+                    if d.dirty {
+                        ", written to and not saved"
+                    } else {
+                        ""
+                    },
+                    if d.write_protect {
+                        ", write-protected"
+                    } else {
+                        ""
+                    },
+                ),
+                None => format!("drive {i}: empty"),
+            })
+            .collect();
+        media.extend(v.cassette.decks.iter().enumerate().map(|(i, d)| match d {
+            Some((label, at)) => format!("deck {i}: {label} at {at:.1}s"),
+            None => format!("deck {i}: empty"),
+        }));
+        if let Some(deck) = v.cassette.recording {
+            media.push(format!("recording on deck {deck}"));
+        }
+        section("media", media.join("\n"));
+        section(
+            "running",
+            format!(
+                "{}{} at {} · PC {:04X} · {} cycles · {:.3} MHz measured",
+                if s.paused { "paused" } else { "running" },
+                if s.halted { ", halted" } else { "" },
+                if s.speed == 0.0 {
+                    "Max".to_string()
+                } else {
+                    format!("{}x", s.speed)
+                },
+                s.pc,
+                s.cycles,
+                s.measured_mhz,
+            ),
+        );
+        section(
+            "sound",
+            format!(
+                "{} · {} audio frames dropped",
+                if self.audio_on() { "on" } else { "off" },
+                self.audio_dropped()
+            ),
+        );
+        out
+    }
+
     pub fn editor_json() -> String {
         serde_json::json!({
             "origin": trs80_asm::Options::default().origin,
@@ -2671,6 +2774,36 @@ mod tests {
             .unwrap()
             .contains("1 character has no key"));
         assert!(e.type_text("\u{20AC}").is_err());
+    }
+
+    /// The engine says which it is, and the diagnostics carry what a maintainer asks for
+    /// first, under a heading each, the same on both phones.
+    #[test]
+    fn the_engine_and_the_diagnostics_say_what_a_report_needs() {
+        let about: serde_json::Value = serde_json::from_str(&Emu::about_json()).unwrap();
+        for key in ["engine", "commit", "snapshot", "target", "report"] {
+            assert!(about.get(key).is_some(), "{key} missing: {about}");
+        }
+        assert_eq!(about["engine"], env!("CARGO_PKG_VERSION"));
+        assert!(
+            about["report"].as_str().unwrap().ends_with("/issues"),
+            "{about}"
+        );
+        let e = emu("diagnostics");
+        let text = e.diagnostics();
+        for heading in [
+            "## engine",
+            "## machine",
+            "## media",
+            "## running",
+            "## sound",
+        ] {
+            assert!(text.contains(heading), "{heading} missing: {text}");
+        }
+        assert!(text.contains("16K"), "{text}");
+        assert!(text.contains("drive 0: empty"), "{text}");
+        assert!(text.contains("deck 0: empty"), "{text}");
+        e.shutdown();
     }
 
     /// The details blob names the things a panel has to show.

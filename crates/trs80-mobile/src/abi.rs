@@ -62,6 +62,10 @@ pub const TEXT_EDITOR: i32 = 14;
 pub const TEXT_TAPE_HINT: i32 = 15;
 /// What Setup offers that is not on or off, each as what to show and what to send back. Static.
 pub const TEXT_SETUP_CHOICES: i32 = 16;
+/// Which engine this is: its version, commit, snapshot format, target and where to report. Static.
+pub const TEXT_ABOUT: i32 = 17;
+/// What "Copy diagnostics" carries after the app's own lines. Needs a machine.
+pub const TEXT_DIAGNOSTICS: i32 = 18;
 
 // ---- the chat ------------------------------------------------------------------------------
 
@@ -104,6 +108,7 @@ pub fn static_readout(what: i32) -> Option<String> {
         TEXT_MEDIA => Emu::media_json(),
         TEXT_EDITOR => Emu::editor_json(),
         TEXT_SETUP_CHOICES => crate::setup::choices_json(),
+        TEXT_ABOUT => Emu::about_json(),
         _ => return None,
     })
 }
@@ -176,6 +181,7 @@ impl Emu {
             TEXT_DEBUG => self.debug_json(),
             TEXT_CHAT => self.chat_state(),
             TEXT_TAPE_HINT => self.tape_hint(addr.max(0) as usize),
+            TEXT_DIAGNOSTICS => self.diagnostics(),
             other => return Err(format!("no readout numbered {other}")),
         })
     }
@@ -262,6 +268,7 @@ mod tests {
             TEXT_FITTINGS,
             TEXT_MEDIA,
             TEXT_EDITOR,
+            TEXT_ABOUT,
         ] {
             assert!(
                 static_readout(what).is_some_and(|t| !t.is_empty()),
@@ -278,6 +285,7 @@ mod tests {
             TEXT_DEBUG,
             TEXT_CHAT,
             TEXT_TAPE_HINT,
+            TEXT_DIAGNOSTICS,
         ] {
             assert!(static_readout(what).is_none(), "{what} needs a machine");
             assert!(e.readout(what, 0, 4).is_ok(), "{what}");

@@ -409,6 +409,10 @@ enum {
     TRS80_TEXT_TAPE_HINT = 15,
     /** What Setup offers that is not on or off, as JSON. Static: no machine needed. */
     TRS80_TEXT_SETUP_CHOICES = 16,
+    /** Which engine this is, as JSON: version, commit, snapshot format, target, report link. Static. */
+    TRS80_TEXT_ABOUT = 17,
+    /** What "Copy diagnostics" carries after the app's own lines, as text. */
+    TRS80_TEXT_DIAGNOSTICS = 18,
 };
 
 /** A readout, as text. Caller frees. `addr` and `count` are only used by DISASM. */

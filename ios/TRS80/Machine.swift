@@ -741,9 +741,6 @@ final class Machine {
 
     // MARK: - The chat
 
-    /// What Setup inserts when the Expansion Interface or the floppy controller is switched on:
-    /// `ei`, a bare interface, and `drives`, those of a two-drive system. From the core, because
-    /// a hand-built interface with `drives: []` was refused on every Apply.
     /// What Setup offers that is not on or off, by list: what to show and what to send back.
     static let setupChoices: [String: [(says: String, value: Any)]] = {
         let text = Native.takingString(trs80_text(nil, Native.Text.setupChoices.rawValue, 0, 0)) ?? "{}"
@@ -753,6 +750,20 @@ final class Machine {
         }
     }()
 
+    /// Which engine this is: version and commit, snapshot format and target, where to report.
+    static func about() -> [String] {
+        let text = Native.takingString(trs80_text(nil, Native.Text.about.rawValue, 0, 0)) ?? "{}"
+        let o = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] ?? [:]
+        return [
+            "engine \(o["engine"] as? String ?? "?"), commit \(o["commit"] as? String ?? "unknown")",
+            "snapshot format \(o["snapshot"] as? Int ?? 0), built for \(o["target"] as? String ?? "?")",
+            "report problems at \(o["report"] as? String ?? "?")",
+        ]
+    }
+
+    /// What Setup inserts when the Expansion Interface or the floppy controller is switched on:
+    /// `ei`, a bare interface, and `drives`, those of a two-drive system. From the core, because
+    /// a hand-built interface with `drives: []` was refused on every Apply.
     static func fittings() -> [String: Any] {
         let text = Native.takingString(trs80_text(nil, Native.Text.fittings.rawValue, 0, 0)) ?? "{}"
         let parsed = try? JSONSerialization.jsonObject(with: Data(text.utf8))
@@ -889,6 +900,9 @@ final class Machine {
     }
 
     func configJSON() -> String { text(.config) ?? "{}" }
+
+    /// What Copy diagnostics carries after the app's own lines, built in Rust.
+    func diagnostics() -> String { text(.diagnostics) ?? "" }
     func screenText() -> String { text(.screen) ?? "" }
     func disassemble(from address: Int, lines: Int) -> String {
         guard let h = handle else { return "" }

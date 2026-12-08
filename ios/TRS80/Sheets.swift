@@ -178,6 +178,8 @@ struct SettingsSheet: View {
                             + "does too."
                     )
                 }
+
+                AboutSection(machine: machine)
             }
             .navigationTitle("Setup")
             .navigationBarTitleDisplayMode(.inline)

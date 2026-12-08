@@ -14,8 +14,17 @@ scripts/install-binary.sh              # macOS and Linux
 powershell -ExecutionPolicy Bypass -File scripts/install-binary.ps1   # Windows
 ```
 
-Both detect the platform, fetch the matching asset from the GitHub releases page, and
-put it here.
+Both detect the platform, fetch the matching asset from the GitHub releases page, check
+it against the release's `SHA256SUMS`, and put it here. They read:
+
+| Variable | What it does |
+|---|---|
+| `TRS80_VERSION` | A release tag, with its `v` (`v0.2.0`). Default: the latest release. |
+| `TRS80_HEADLESS` | `1` for the Linux build with no sound or display libraries, for a server or container. |
+| `TRS80_REPO` | Another `owner/repo` to fetch from, such as a fork. |
+| `TRS80_ALLOW_UNVERIFIED` | `1` to install a release that publishes no `SHA256SUMS`, or on a system with no `sha256sum` or `shasum`. Refused otherwise. |
+
+A network failure (DNS, a proxy, TLS) is said as one, not as a missing release.
 
 **Or build from source**, if you have Rust:
 

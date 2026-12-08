@@ -32,7 +32,9 @@ $ cargo run --release -p trs80-cli -- run --type '10 FOR I=1 TO 5\n' \
 
 **A binary, no Rust needed** — `scripts/install-binary.sh` on macOS and Linux,
 `scripts/install-binary.ps1` on Windows. Both fetch the right release asset into `bin/`,
-and check it against the release's `SHA256SUMS` before unpacking it.
+and check it against the release's `SHA256SUMS` before unpacking it. A release that
+publishes none (v0.1.0 is one) is refused unless `TRS80_ALLOW_UNVERIFIED=1` says otherwise;
+[bin/README.md](bin/README.md) lists the other variables they read.
 
 **With Claude** — [RetroStack/TRS-80-Model-I-Claude](https://github.com/RetroStack/TRS-80-Model-I-Claude)
 wraps this emulator so Claude can drive a Model I, and installs the right binary for your

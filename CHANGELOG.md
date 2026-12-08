@@ -327,3 +327,86 @@ bringing back `src/`.
 
 **For the owner:** set the repository's default workflow token to read-only (Settings, Actions,
 General).
+
+### Phase 4 — finishing half-built features
+
+Features that existed in part, finished. Nothing is removed; where a card offered "retire it",
+the feature was built instead.
+
+**The machine and its codecs**
+
+- **/CMD files:** comment records (a title, a copyright block, a patch name) are passed over by
+  their length, as DOS loaders do, instead of refusing the file.
+- **Level I tapes:** framed as the Level I ROM writes and reads them, so a Level I machine CLOADs
+  a tape and the tape tools name the format; a `.cas` in a Level I machine's deck plays at its
+  own 250 baud. The CLI refuses to write a Level I BASIC tape it cannot frame rather than
+  writing one that loads nowhere.
+
+**The host, the CLI and the agent**
+
+- **Serial:** while a peer on a socket is connected the card sees carrier and data set ready,
+  dropped when it leaves; a listener takes the next caller after one hangs up, and a dialled
+  line says it closed; what a slow reader cannot take yet waits, and what is lost is counted.
+- **Panics:** on the desktop, a panic says which build it was and where to report it, and a
+  machine-thread panic says why the thread stopped instead of "thread stopped".
+- **The settings file:** a tape remembered in deck 1 comes back at start, and the RS-232
+  endpoint is remembered in a `[serial]` table and plugged back in.
+- **`trs80 doctor`:** a read-only report of what this computer gives the emulator: the build,
+  the settings file and whether it reads, the folders, the downloader, the keyring, the sound
+  output and where the system ROM comes from. It reaches no network and writes nothing.
+- **The agent and MCP:** `trs80_state serial` shows what went each way, bounded, not only how
+  much; `trs80 mcp` tells the client's server log its version, protocol and file root, and why
+  it stopped.
+- **Paste:** one rule for what has no key on a Model I and a sentence for what was typed and
+  left out, in `trs80_host::paste`, used by the desktop and both phones.
+
+**The desktop window**
+
+- **RS-232:** the Storage tab plugs the card into a file, a socket or a listener, shows what
+  went each way, saves the transcript, and the lamp tells live from idle.
+- **Restart:** the confirmation says which saved states the new machine strands, and that a
+  serial link stays plugged into a machine with no card.
+- **The debugger:** breakpoints by address are armed, listed and removed, including those an
+  agent set; the listing follows the PC and marks it; Earlier and Later page through it; the
+  assembler's labels are named while its build is in memory.
+- **Saving:** a recording and a saved state go through a Save dialog and say where they went.
+- **Closing:** what went wrong when the window closed (an unsaved disk, a recording) is said
+  when it next opens, as well as on stderr.
+- **About:** the window says which build it is (version, commit, snapshot format, target),
+  where to report a problem, and copies diagnostics to the clipboard.
+- **Cmd-V or Ctrl-V** types what was copied into the machine at the ROM's pace.
+
+**The phones**
+
+- **Recording:** both media sheets record a tape on deck 0, stop, and save the take into the
+  library under a free name, never over a file; a take not yet saved is said.
+- **Media:** a disk or tape goes into any drive the machine has or either deck it can select,
+  with write-protect, rewind and a new blank disk.
+- **Setup** follows the desktop's rules, from the same model now in `trs80-host` (fitting the
+  interface a RAM size needs, a drive with the controller), and sets the doubler, each drive
+  and its tracks, the printer's capture, how RAM fills at power-on and wide mode.
+- **Paste:** a long press on the screen types the clipboard into the machine and says what it
+  typed.
+- **Open-in:** every format the apps open is offered, in either case on Android; iOS claims none
+  of them as its own.
+- **About:** the foot of Setup says the app's version and build, the system and device, and the
+  engine's version, commit and snapshot format; Copy diagnostics puts that and the machine's
+  state on the clipboard, never a key, a chat or a source.
+
+**Not done as the cards had it**
+
+- Measuring a recording's bit cell on commit (PF-17): a 250 baud take already decodes and saves
+  correctly, because the decoder measures the cell from the take's own gaps. A test keeps it so.
+- Writing a Level I BASIC program from source (PF-18): it needs a Level I encoder, which the card
+  leaves for later; the CLI refuses meanwhile.
+- Keeping a /CMD file's title and comment text to report (PF-34): nothing showed them before.
+- A `--tape1` flag (PF-16, optional in the card).
+- Removing `MachineView.breaks` (DC-15): the breakpoint list is built on it.
+- The phones' build scripts do not set `TRS80_BUILD_COMMIT` from git: a local desktop build
+  says "unknown" too, and CI's variable reaches both bridge builds.
+- Hardware keyboards on the phones are C6.33's (UI-45); here, paste only.
+
+**To check on a device:** CSAVE on a phone, Save, then CLOAD the take; a DOS in drive 0 and a
+data disk in drive 1; three drives at 40 tracks from Setup; paste from a long press; Files and a
+file manager offering the app for `GAME.JV1`, a `.wav` and a `.bas`; Copy diagnostics pasted
+into a note.

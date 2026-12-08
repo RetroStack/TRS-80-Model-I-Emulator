@@ -156,7 +156,7 @@
   Button Save to file
   Button Save as…
   Button Load file
-  Label A file outlives the run. It records the machine it was taken on, so it will not load into a different one — changing RAM, the Expansion Interface or a ROM makes an old state unusable.
+  Label A file outlives the run. It records the machine it was taken on, so it will not load into a different one — changing RAM, the Expansion Interface or a ROM makes an old state unusable, and so can another version of the emulator.
 == Display ==
   Button General
   Button Machine

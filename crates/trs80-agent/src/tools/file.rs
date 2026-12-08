@@ -217,21 +217,11 @@ impl Agent {
             ("load", "snapshot") => {
                 let path = super::request::need_path(&r, "load snapshot")?;
                 let bytes = super::request::read_file(&path)?;
-                // Read the version before the body. It is the first field, so postcard
-                // can hand it over without decoding the rest — and a file from a newer
-                // build will not decode, so checking it afterwards (as `restore` does)
-                // means the caller sees a codec error instead of the message written
-                // for exactly this case.
-                if let Ok((version, _)) = postcard::take_from_bytes::<u16>(&bytes) {
-                    if version != trs80_core::machine::SNAPSHOT_VERSION {
-                        return Err(bad(trs80_core::SnapshotError::Version(version).to_string()));
-                    }
-                }
-                let snap: trs80_core::Snapshot =
-                    postcard::from_bytes(&bytes).map_err(|e| bad(e.to_string()))?;
+                let shown = path.display().to_string();
+                let snap = snapshot_from(&bytes).map_err(|e| bad(format!("{shown}: {e}")))?;
                 self.session
                     .with(move |ctx| ctx.machine.restore(&snap))
-                    .map_err(|e| bad(e.to_string()))?;
+                    .map_err(|e| bad(format!("{shown}: {e}")))?;
                 self.seen = None;
                 format!("restored {}", path.display())
             }
@@ -787,4 +777,51 @@ fn show_dirs(library: &trs80_host::MediaLibrary) -> String {
         .map(|d| d.display().to_string())
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// Read a saved state, its version first, for the agent, the window and both phones.
+///
+/// The version is the first field, so postcard hands it over without decoding the rest; a
+/// file from another build will not decode, so checking it afterwards (as `restore` does)
+/// showed the codec's own text instead of the sentence written for this. Version 0 is no
+/// build's: it is what a tape's leader, or a file of zeros, reads as. Anything that then does
+/// not decode is "not a saved state this build can read", never "Hit the end of buffer".
+pub fn snapshot_from(bytes: &[u8]) -> Result<trs80_core::Snapshot, String> {
+    const NOT_A_STATE: &str = "not a saved state this build can read";
+    match postcard::take_from_bytes::<u16>(bytes) {
+        Ok((0, _)) | Err(_) => return Err(format!("{NOT_A_STATE} (it may be a tape or a disk)")),
+        Ok((v, _)) if v != trs80_core::machine::SNAPSHOT_VERSION => {
+            return Err(trs80_core::SnapshotError::Version(v).to_string());
+        }
+        Ok(_) => {}
+    }
+    postcard::from_bytes(bytes).map_err(|_| NOT_A_STATE.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One reading of a state file for the agent, the window and both phones: its version
+    /// first, then the rest. A file from another build names its version and which way it
+    /// differs; a tape, or anything else that is not a saved state, says so rather than
+    /// "format v0" or the codec's "Hit the end of buffer".
+    #[test]
+    fn a_state_file_is_read_by_its_version_first() {
+        let v = trs80_core::machine::SNAPSHOT_VERSION;
+        let mut older = postcard::to_allocvec(&(v - 1)).unwrap();
+        older.extend([0u8; 32]);
+        let said = snapshot_from(&older).unwrap_err();
+        assert!(said.contains("older"), "{said}");
+        let said = snapshot_from(&[0u8; 300]).unwrap_err();
+        assert!(said.contains("not a saved state"), "{said}");
+        let mut cut = postcard::to_allocvec(&v).unwrap();
+        cut.extend([1u8; 4]);
+        let said = snapshot_from(&cut).unwrap_err();
+        assert!(
+            said.contains("not a saved state this build can read"),
+            "{said}"
+        );
+        assert!(!said.contains("buffer"), "{said}");
+    }
 }

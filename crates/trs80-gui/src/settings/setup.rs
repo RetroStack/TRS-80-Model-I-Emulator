@@ -611,7 +611,8 @@ impl App {
         ui.small(
             "A file outlives the run. It records the machine it was taken on, so it \
              will not load into a different one — changing RAM, the Expansion Interface \
-             or a ROM makes an old state unusable.",
+             or a ROM makes an old state unusable, and so can another version of the \
+             emulator.",
         );
     }
 

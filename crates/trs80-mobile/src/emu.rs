@@ -1400,8 +1400,8 @@ impl Emu {
     pub fn load_state(&mut self, name: &str) -> Result<(), String> {
         let path = self.resolve(name)?;
         let bytes = std::fs::read(&path).map_err(|e| format!("{name}: {e}"))?;
-        let snap: trs80_core::Snapshot =
-            postcard::from_bytes(&bytes).map_err(|e| format!("{name}: not a snapshot: {e}"))?;
+        // Version first, as the agent reads one: a newer build's file named its codec error.
+        let snap = trs80_agent::snapshot_from(&bytes).map_err(|e| format!("{name}: {e}"))?;
         // `Machine::restore` re-attaches the ROM, the tapes and the disk images itself —
         // none of them are in a snapshot, which is why a checkpoint is 17 KB rather than
         // 130 KB — so there is nothing to put back here.
@@ -2803,6 +2803,25 @@ mod tests {
         assert!(text.contains("16K"), "{text}");
         assert!(text.contains("drive 0: empty"), "{text}");
         assert!(text.contains("deck 0: empty"), "{text}");
+        e.shutdown();
+    }
+
+    /// A state file that will not load says why in the agent's words: a newer build's by its
+    /// version, a tape as not a saved state. The phones decoded the whole file first, so both
+    /// came back as the codec's own text.
+    #[test]
+    fn a_state_file_that_will_not_load_says_why() {
+        let mut e = emu("state-why");
+        let root = e.root.clone();
+        let mut newer = postcard::to_allocvec(&99u16).unwrap();
+        newer.extend([0u8; 64]);
+        std::fs::write(root.join("newer.snap"), newer).unwrap();
+        let said = e.load_state("newer.snap").unwrap_err();
+        assert!(said.contains("newer"), "{said}");
+        assert!(said.contains("newer.snap"), "{said}");
+        std::fs::write(root.join("tape.snap"), [0u8; 256]).unwrap();
+        let said = e.load_state("tape.snap").unwrap_err();
+        assert!(said.contains("not a saved state"), "{said}");
         e.shutdown();
     }
 

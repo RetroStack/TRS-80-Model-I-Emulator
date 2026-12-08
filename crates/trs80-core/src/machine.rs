@@ -948,12 +948,20 @@ pub enum SnapshotError {
 impl core::fmt::Display for SnapshotError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
+            SnapshotError::Version(v) if *v < SNAPSHOT_VERSION => write!(
+                f,
+                "snapshot format v{v} is from an older build; this build reads \
+                 v{SNAPSHOT_VERSION}"
+            ),
             SnapshotError::Version(v) => write!(
                 f,
-                "snapshot format v{v}, but this build reads v{SNAPSHOT_VERSION}"
+                "snapshot format v{v} is from a newer build; this build reads \
+                 v{SNAPSHOT_VERSION}, so update to restore it"
             ),
             SnapshotError::ConfigMismatch => f.write_str(
-                "snapshot was taken on a machine with a different configuration or ROM set",
+                "snapshot was taken on a machine with a different configuration or ROM set; \
+                 restore it on one with the same RAM, interface, drives, doubler, printer and \
+                 ROMs",
             ),
             SnapshotError::Invalid(why) => write!(f, "snapshot cannot be restored: {why}"),
         }
@@ -1223,6 +1231,29 @@ mod tests {
     /// specs, the printer or the video options, and a restore replaced the configuration
     /// wholesale: a Percom machine's state file silently turned a machine without a doubler
     /// into one with.
+    /// A snapshot from another build says whether that build was older or newer, and what to
+    /// do; one from another machine says what has to match. Both said only "a different
+    /// version" or "a different configuration".
+    #[test]
+    fn a_refused_snapshot_says_what_would_restore_it() {
+        use alloc::string::ToString;
+        let older = SnapshotError::Version(SNAPSHOT_VERSION - 1).to_string();
+        let newer = SnapshotError::Version(SNAPSHOT_VERSION + 1).to_string();
+        assert_ne!(older, newer);
+        assert!(older.contains("older"), "{older}");
+        assert!(newer.contains("newer"), "{newer}");
+        let reads = alloc::format!("v{SNAPSHOT_VERSION}");
+        assert!(
+            older.contains(&reads) && newer.contains(&reads),
+            "{older} / {newer}"
+        );
+        let mismatch = SnapshotError::ConfigMismatch.to_string();
+        assert!(
+            mismatch.contains("RAM") && mismatch.contains("ROM"),
+            "{mismatch}"
+        );
+    }
+
     #[test]
     fn a_snapshot_from_a_machine_with_another_doubler_is_refused() {
         let roms = crate::Roms::embedded;

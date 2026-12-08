@@ -44,6 +44,7 @@ const CALL_RETURN: u16 = 0x3000;
 
 mod file;
 mod request;
+pub use file::snapshot_from;
 pub use request::*;
 // `bad` and the small validators are part of the contract, not of the dispatcher,
 // but every handler here reaches for them.

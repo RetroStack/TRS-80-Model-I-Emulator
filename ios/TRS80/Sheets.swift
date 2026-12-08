@@ -337,28 +337,40 @@ struct MediaSheet: View {
                     )
                     .font(.caption).foregroundStyle(.secondary)
                 } else {
+                    // A drive that is not on the cable is not "empty", and listing it sent people
+                    // looking for somewhere to put a disk.
                     ForEach(Array(drives.enumerated()), id: \.offset) { index, drive in
-                        slot(
-                            title: "Drive \(index)",
-                            label: drive["label"] as? String,
-                            extra: extra(for: drive)
-                        ) {
-                            machine.ejectDisk(index)
-                            onChanged()
+                        if drive["present"] as? Bool ?? true {
+                            let label = drive["label"] as? String
+                            let protected = drive["writeProtect"] as? Bool ?? false
+                            slot(
+                                title: "Drive \(index)",
+                                label: label,
+                                extra: extra(for: drive),
+                                actions: driveActions(index, holding: label != nil, protected: protected)
+                            ) {
+                                machine.ejectDisk(index)
+                                onChanged()
+                            }
                         }
                     }
                 }
             }
 
             Section("Decks") {
+                // Deck 1 only where an Expansion Interface can select it.
                 ForEach(Array(decks.enumerated()), id: \.offset) { index, deck in
-                    slot(
-                        title: "Deck \(index)",
-                        label: deck["label"] as? String,
-                        extra: (deck["at"] as? Double).map { String(format: "at %.1fs", $0) }
-                    ) {
-                        machine.ejectTape(index)
-                        onChanged()
+                    if deck["usable"] as? Bool ?? true {
+                        let label = deck["label"] as? String
+                        slot(
+                            title: "Deck \(index)",
+                            label: label,
+                            extra: (deck["at"] as? Double).map { String(format: "at %.1fs", $0) },
+                            actions: deckActions(index, holding: label != nil)
+                        ) {
+                            machine.ejectTape(index)
+                            onChanged()
+                        }
                     }
                 }
                 recordingRow
@@ -370,11 +382,15 @@ struct MediaSheet: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 ForEach(files, id: \.self) { file in
-                    LibraryRow(file: file) { action in
+                    LibraryRow(
+                        file: file,
+                        diskChoice: SlotChoice(disk),
+                        tapeChoice: SlotChoice(cassette)
+                    ) { action, slot in
                         let name = "media/\(file.lastPathComponent)"
                         switch action {
-                        case .disk: machine.insertDisk(0, name)
-                        case .tape: machine.insertTape(0, name)
+                        case .disk: machine.insertDisk(slot, name)
+                        case .tape: machine.insertTape(slot, name)
                         case .program:
                             if let entry = machine.loadProgram(name) {
                                 machine.start(at: entry)
@@ -447,11 +463,36 @@ struct MediaSheet: View {
         }
     }
 
+    /// What a drive offers besides Eject: protection for a disk, a blank one for an empty drive.
+    private func driveActions(_ index: Int, holding: Bool, protected: Bool) -> [(String, () -> Void)] {
+        if holding {
+            return [(protected ? "Unprotect" : "Protect", {
+                machine.protectDisk(index, !protected)
+                onChanged()
+            })]
+        }
+        let name = disk?["blankName"] as? String ?? "blank.dsk"
+        return [("New blank", {
+            machine.newBlankDisk(index, "media/\(name)")
+            onChanged()
+        })]
+    }
+
+    /// What a deck offers besides Eject.
+    private func deckActions(_ index: Int, holding: Bool) -> [(String, () -> Void)] {
+        guard holding else { return [] }
+        return [("Rewind", {
+            machine.rewindTape(index)
+            onChanged()
+        })]
+    }
+
     private func extra(for drive: [String: Any]) -> String? {
         guard drive["label"] is String else { return nil }
-        let track = drive["track"] as? Int ?? 0
-        let dirty = drive["dirty"] as? Bool ?? false
-        return "track \(track)" + (dirty ? " · written to" : "")
+        return slotLine(
+            track: drive["track"] as? Int ?? 0,
+            dirty: drive["dirty"] as? Bool ?? false,
+            protected: drive["writeProtect"] as? Bool ?? false)
     }
 
     @ViewBuilder
@@ -459,6 +500,7 @@ struct MediaSheet: View {
         title: String,
         label: String?,
         extra: String?,
+        actions: [(String, () -> Void)] = [],
         onEject: @escaping () -> Void
     ) -> some View {
         HStack {
@@ -472,6 +514,9 @@ struct MediaSheet: View {
                 }
             }
             Spacer()
+            ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
+                Button(action.0, action: action.1).buttonStyle(.borderless)
+            }
             if label != nil {
                 Button("Eject", action: onEject).buttonStyle(.bordered)
             }
@@ -500,9 +545,38 @@ func recordAsks(unsavedTake: Bool, recording: Bool) -> Bool { unsavedTake && !re
 ///
 /// The extension decides, and the button says which. One "Load" that behaves differently
 /// depending on something the person cannot see is how a disk ends up in a deck.
+/// Where a library row can put a disk or a tape, as the bridge words it: the slot a tap fills
+/// and what the button says, and every slot there is, each named with what is in it.
+struct SlotChoice {
+    let says: String
+    let into: Int
+    let targets: [(slot: Int, says: String)]
+
+    /// From the details' `disk` or `cassette`; `nil` where there is nowhere to put one.
+    init?(_ json: [String: Any]?) {
+        guard let json, let into = json["insertInto"] as? Int else { return nil }
+        self.into = into
+        says = json["insertSays"] as? String ?? ""
+        targets = (json["targets"] as? [[String: Any]] ?? []).map {
+            (slot: $0["slot"] as? Int ?? 0, says: $0["says"] as? String ?? "")
+        }
+    }
+
+    /// Whether there is anything to choose between, and so a menu to offer.
+    var choosable: Bool { targets.count > 1 }
+}
+
+/// A drive's line under its disk: the track, and whether it was written to or is protected.
+func slotLine(track: Int, dirty: Bool, protected: Bool) -> String {
+    (["track \(track)"] + (dirty ? ["written to"] : []) + (protected ? ["write-protected"] : []))
+        .joined(separator: " · ")
+}
+
 struct LibraryRow: View {
     let file: URL
-    let onLoad: (MediaAction) -> Void
+    let diskChoice: SlotChoice?
+    let tapeChoice: SlotChoice?
+    let onLoad: (MediaAction, Int) -> Void
 
     /// The host's table, which says what the desktop and the agent say about the same file.
     private var media: MediaKind? { MediaKind.of(file.lastPathComponent, in: Machine.media) }
@@ -524,8 +598,23 @@ struct LibraryRow: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            if let action, let button = media?.button {
-                Button(button) { onLoad(action) }.buttonStyle(.bordered)
+            // A disk or a tape goes where the bridge says a tap puts it, the first empty slot,
+            // and the others are a menu away: it went into drive 0 or deck 0, whatever was there.
+            if let action, let choice = action == .disk ? diskChoice : action == .tape ? tapeChoice : nil {
+                Button(choice.says) { onLoad(action, choice.into) }.buttonStyle(.bordered)
+                if choice.choosable {
+                    Menu("Other…") {
+                        ForEach(choice.targets, id: \.slot) { target in
+                            Button(target.says) { onLoad(action, target.slot) }
+                        }
+                    }
+                }
+            } else if let action, action == .program, let button = media?.button {
+                Button(button) { onLoad(action, 0) }.buttonStyle(.bordered)
+            } else if let action {
+                // A disk with no controller to put it in, or a tape with no deck.
+                Text(action == .disk ? "no floppy controller" : "no deck")
+                    .font(.caption).foregroundStyle(.secondary)
             } else {
                 // Said rather than hidden: a file that is here and cannot be used is a
                 // question, and a row with no button does not answer it.

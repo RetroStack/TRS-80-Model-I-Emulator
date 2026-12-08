@@ -525,7 +525,10 @@ fun MediaSheet(
     val disk = details.optJSONObject("disk")
     val diskFitted = disk?.optBoolean("fitted", false) ?: false
     val drives = disk?.optJSONArray("drives")
-    val decks = details.optJSONObject("cassette")?.optJSONArray("decks")
+    val cassette = details.optJSONObject("cassette")
+    val decks = cassette?.optJSONArray("decks")
+    val diskChoice = choiceOf(disk)
+    val tapeChoice = choiceOf(cassette)
 
     Column(
         Modifier
@@ -567,13 +570,31 @@ fun MediaSheet(
         } else {
             for (i in 0 until (drives?.length() ?: 0)) {
                 val d = drives!!.getJSONObject(i)
+                // A drive that is not on the cable is not "empty", and listing it sent people
+                // looking for somewhere to put a disk.
+                if (!d.optBoolean("present", true)) continue
                 val label = if (d.isNull("label")) null else d.getString("label")
+                val protected = d.optBoolean("writeProtect")
                 Slot(
                     title = "Drive $i",
                     holding = label,
-                    extra = if (label != null) "track ${d.optInt("track")}" +
-                        (if (d.optBoolean("dirty")) " · written to" else "") else null,
+                    extra = label?.let {
+                        slotLine(d.optInt("track"), d.optBoolean("dirty"), protected)
+                    },
                     onEject = { machine.ejectDisk(i) },
+                    actions = if (label != null) {
+                        listOf((if (protected) "Unprotect" else "Protect") to {
+                            machine.protectDisk(i, !protected)
+                        })
+                    } else {
+                        listOf("New blank" to {
+                            machine.newBlankDisk(
+                                i,
+                                "media/" + (disk?.optString("blankName") ?: "blank.dsk"),
+                            )
+                            onFilesChanged()
+                        })
+                    },
                 )
             }
         }
@@ -581,12 +602,15 @@ fun MediaSheet(
         Heading("Decks")
         for (i in 0 until (decks?.length() ?: 0)) {
             val d = decks!!.getJSONObject(i)
+            // Deck 1 only where an Expansion Interface can select it.
+            if (!d.optBoolean("usable", true)) continue
             val label = if (d.isNull("label")) null else d.getString("label")
             Slot(
                 title = "Deck $i",
                 holding = label,
                 extra = label?.let { "at %.1fs".format(d.optDouble("at", 0.0)) },
                 onEject = { machine.ejectTape(i) },
+                actions = if (label != null) listOf("Rewind" to { machine.rewindTape(i) }) else emptyList(),
             )
         }
         RecordingRow(
@@ -610,17 +634,19 @@ fun MediaSheet(
         files.forEach { file ->
             LibraryRow(
                 file,
+                diskChoice = diskChoice,
+                tapeChoice = tapeChoice,
                 onShare = { share(context, file) },
                 onExport = {
                     exporting = file
                     exporter.launch(file.name)
                 },
                 onDelete = { deleting = file },
-            ) { action ->
+            ) { action, slot ->
                 val name = "media/${file.name}"
                 when (action) {
-                    Action.DISK -> machine.insertDisk(0, name)
-                    Action.TAPE -> machine.insertTape(0, name)
+                    Action.DISK -> machine.insertDisk(slot, name)
+                    Action.TAPE -> machine.insertTape(slot, name)
                     Action.PROGRAM -> machine.loadProgram(name)?.let { machine.startAt(it) }
                 }
                 onClose()
@@ -660,6 +686,33 @@ fun MediaSheet(
 }
 
 private enum class Action { DISK, TAPE, PROGRAM }
+
+/**
+ * Where a library row can put a disk or a tape, as the bridge words it: the slot a tap fills and
+ * what the button says, and every slot there is, each named with what is in it.
+ */
+internal data class Choice(val says: String, val into: Int, val targets: List<Pair<Int, String>>) {
+    /** Whether there is anything to choose between, and so a menu to offer. */
+    val choosable get() = targets.size > 1
+}
+
+private fun choiceOf(json: JSONObject?): Choice? {
+    if (json == null || json.isNull("insertInto")) return null
+    val list = json.optJSONArray("targets")
+    val targets = (0 until (list?.length() ?: 0)).map {
+        val t = list!!.getJSONObject(it)
+        t.optInt("slot") to t.optString("says")
+    }
+    return Choice(json.optString("insertSays"), json.optInt("insertInto"), targets)
+}
+
+/** A drive's line under its disk: the track, and whether it was written to or is protected. */
+internal fun slotLine(track: Int, dirty: Boolean, protected: Boolean): String =
+    listOfNotNull(
+        "track $track",
+        "written to".takeIf { dirty },
+        "write-protected".takeIf { protected },
+    ).joinToString(" · ")
 
 /**
  * Where a take is saved: `media/` and a plain file name, the one offered when nothing was typed,
@@ -759,7 +812,13 @@ private fun MediaTabs(tab: MediaTab, onTab: (MediaTab) -> Unit) {
 }
 
 @Composable
-private fun Slot(title: String, holding: String?, extra: String?, onEject: () -> Unit) {
+private fun Slot(
+    title: String,
+    holding: String?,
+    extra: String?,
+    onEject: () -> Unit,
+    actions: List<Pair<String, () -> Unit>> = emptyList(),
+) {
     Row(
         Modifier.fillMaxWidth().padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -777,6 +836,9 @@ private fun Slot(title: String, holding: String?, extra: String?, onEject: () ->
                 Text(extra, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        for ((caption, act) in actions) {
+            TextButton(onClick = act) { Text(caption) }
+        }
         if (holding != null) {
             OutlinedButton(onClick = onEject) { Text("Eject") }
         }
@@ -793,12 +855,15 @@ private fun Slot(title: String, holding: String?, extra: String?, onEject: () ->
 @Composable
 private fun LibraryRow(
     file: File,
+    diskChoice: Choice?,
+    tapeChoice: Choice?,
     onShare: () -> Unit,
     onExport: () -> Unit,
     onDelete: () -> Unit,
-    onLoad: (Action) -> Unit,
+    onLoad: (Action, Int) -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
+    var choosing by remember { mutableStateOf(false) }
     // The host's table, which says what the desktop and the agent say about the same file.
     val media = MediaKind.of(Machine.media, file.name)
     val action = when (media?.kind) {
@@ -820,8 +885,37 @@ private fun LibraryRow(
             )
         }
         val button = media?.button
-        if (action != null && button != null) {
-            Button(onClick = { onLoad(action) }) { Text(button) }
+        // A disk or a tape goes where the bridge says a tap puts it, the first empty slot, and
+        // the others are a menu away: it went into drive 0 or deck 0, whatever was there.
+        val choice = when (action) {
+            Action.DISK -> diskChoice
+            Action.TAPE -> tapeChoice
+            else -> null
+        }
+        if (action != null && choice != null) {
+            Button(onClick = { onLoad(action, choice.into) }) { Text(choice.says) }
+            if (choice.choosable) {
+                Box {
+                    TextButton(onClick = { choosing = true }) { Text("Other…") }
+                    DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
+                        for ((slot, says) in choice.targets) {
+                            DropdownMenuItem(text = { Text(says) }, onClick = {
+                                choosing = false
+                                onLoad(action, slot)
+                            })
+                        }
+                    }
+                }
+            }
+        } else if (action == Action.PROGRAM && button != null) {
+            Button(onClick = { onLoad(action, 0) }) { Text(button) }
+        } else if (action != null) {
+            // A disk with no controller to put it in, or a tape with no deck.
+            Text(
+                if (action == Action.DISK) "no floppy controller" else "no deck",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         } else {
             // Said rather than hidden: a file that is here and cannot be used is a
             // question, and a row that silently has no button does not answer it.

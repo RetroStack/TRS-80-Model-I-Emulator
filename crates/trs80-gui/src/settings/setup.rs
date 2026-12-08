@@ -495,6 +495,7 @@ impl App {
                     "straight into memory, through the same loader `--load` and an \
                      agent use",
                 )
+                .on_disabled_hover_text(crate::missing_file(&self.program_path, "a program"))
                 .clicked()
             {
                 self.load_program(&path);
@@ -520,6 +521,7 @@ impl App {
             let addr = self.run_from.trim().to_string();
             if ui
                 .add_enabled(!addr.is_empty(), egui::Button::new("Go"))
+                .on_disabled_hover_text("type an address first, as in 7D00")
                 .on_hover_text(
                     "a jump, not a call: nothing is pushed and nothing is restored, so \
                      the program is left running",
@@ -557,6 +559,7 @@ impl App {
             if ui
                 .add_enabled(named, egui::Button::new("Save State"))
                 .on_hover_text("F6 — in memory, and gone when the emulator closes")
+                .on_disabled_hover_text("name the slot first")
                 .clicked()
             {
                 self.save_slot(&name);
@@ -568,6 +571,11 @@ impl App {
             if ui
                 .add_enabled(named && exists, egui::Button::new("Load State"))
                 .on_hover_text("F7 — put back the state saved in that slot")
+                .on_disabled_hover_text(if named {
+                    format!("nothing is saved in slot {name} yet")
+                } else {
+                    String::from("name the slot first")
+                })
                 .clicked()
             {
                 self.load_slot_undoably(&name);
@@ -598,6 +606,7 @@ impl App {
             let path = std::path::PathBuf::from(&typed);
             if ui
                 .add_enabled(!typed.is_empty(), egui::Button::new("Save to file"))
+                .on_disabled_hover_text("type or browse to a file first, or use Save as…")
                 .clicked()
             {
                 self.save_state_file(&path);
@@ -621,6 +630,7 @@ impl App {
             }
             if ui
                 .add_enabled(path.is_file(), egui::Button::new("Load file"))
+                .on_disabled_hover_text(crate::missing_file(&typed, "a .state file"))
                 .clicked()
             {
                 self.load_state_file(&path);
@@ -1045,7 +1055,8 @@ impl App {
         if changes.is_empty() {
             ui.horizontal(|ui| {
                 ui.label("nothing to apply");
-                ui.add_enabled(false, egui::Button::new("Apply and restart"));
+                ui.add_enabled(false, egui::Button::new("Apply and restart"))
+                    .on_disabled_hover_text("nothing has been changed");
             });
             return;
         }
@@ -1106,8 +1117,9 @@ impl App {
             }
             let can = self.model.can_apply();
             let apply = ui.add_enabled(can.is_ok(), egui::Button::new("Apply and restart"));
+            // `on_disabled_hover_text`: the button is greyed exactly when there is a reason.
             if let Err(e) = &can {
-                apply.on_hover_text(e.to_string());
+                apply.on_disabled_hover_text(e.to_string());
             } else if apply.clicked() {
                 if plan.needs_confirmation() {
                     self.confirm_restart = true;

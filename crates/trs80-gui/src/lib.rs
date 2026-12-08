@@ -99,6 +99,17 @@ fn welcome() -> String {
     )
 }
 
+/// Why a button that wants an existing file is greyed: nothing typed, or nothing at the path
+/// typed. Greyed buttons said nothing, because a tooltip given with `on_hover_text` is not shown
+/// on a disabled one.
+pub(crate) fn missing_file(typed: &str, what: &str) -> String {
+    if typed.trim().is_empty() {
+        format!("type or browse to {what} first")
+    } else {
+        format!("there is no file at {}", typed.trim())
+    }
+}
+
 /// The smallest the main window may be made. The toolbar wraps below its one-row width, and
 /// the status bar's readouts and lamps still fit on their row.
 const MIN_WINDOW: egui::Vec2 = egui::vec2(580.0, 400.0);
@@ -1085,6 +1096,7 @@ impl App {
                     if ui
                         .add_enabled(ready, egui::Button::new("Insert").small())
                         .on_hover_text(".cas, .cpt or .wav — the format is read from the name")
+                        .on_disabled_hover_text(missing_file(path.trim(), "a .cas, .cpt or .wav"))
                         .clicked()
                     {
                         let hint = trs80_host::media::tape_hint(&here);
@@ -2241,6 +2253,7 @@ impl App {
             if ui
                 .add_enabled(exists, egui::Button::new("Insert"))
                 .on_hover_text("put this image in the drive")
+                .on_disabled_hover_text(missing_file(&typed, "a disk image"))
                 .clicked()
             {
                 self.insert_disk(drive, path.clone());
@@ -2274,8 +2287,10 @@ impl App {
                     }
                 }
             }
-            if exists {
-                ui.colored_label(crate::theme::warn(ui.visuals()), "exists");
+            // Said of a path that is not there. An orange "exists" was said of one that was,
+            // which is the path working, and read as a warning.
+            if !typed.is_empty() && !exists {
+                ui.weak("no file there");
             }
         });
 
@@ -4442,6 +4457,48 @@ mod tests {
         app.status = None;
         app.speed_to(Speed::Unthrottled, None);
         assert!(app.status.is_none(), "{}", said(&app));
+        app.session.shutdown();
+    }
+
+    /// A greyed Insert says why when hovered: nothing typed, or no file at the path. It said
+    /// nothing at all, and "exists" was drawn in warning orange beside a path that worked.
+    #[test]
+    fn a_greyed_insert_says_why() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let mut app = testkit::app(trs80_core::MachineConfig::ei_48k_disk(), Speed::Paused);
+        app.disk_path[1] = "/nowhere/game.dsk".into();
+        let view = (**app.session.view()).clone();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(800.0, 600.0))
+            .build_ui(|ui| app.disk_panel(ui, &view));
+        harness.ctx.style_mut(|s| s.interaction.tooltip_delay = 0.0);
+        harness.run();
+        harness.get_by_label("no file there");
+        let inserts = harness.query_all_by_label("Insert").collect::<Vec<_>>();
+        assert!(!inserts.is_empty());
+        for insert in &inserts {
+            assert!(insert.accesskit_node().is_disabled());
+        }
+        inserts[0].hover();
+        harness.run();
+        assert!(
+            harness
+                .query_by_label_contains("type or browse to a disk image first")
+                .is_some()
+                || harness
+                    .query_by_label_contains("there is no file at")
+                    .is_some(),
+            "the greyed Insert's tooltip says why"
+        );
+        drop(harness);
+        assert_eq!(
+            missing_file("", "a disk image"),
+            "type or browse to a disk image first"
+        );
+        assert_eq!(
+            missing_file(" /x.dsk ", "a disk"),
+            "there is no file at /x.dsk"
+        );
         app.session.shutdown();
     }
 

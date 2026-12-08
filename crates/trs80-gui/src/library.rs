@@ -423,6 +423,7 @@ impl App {
         }
 
         self.status_line(ui);
+        let paused = self.session.view().paused;
         let labels: Vec<&str> = rows.iter().map(|(l, _, _)| l.as_str()).collect();
         let places = self.media_places(&labels);
 
@@ -449,14 +450,20 @@ impl App {
                             }
                             None => {
                                 let (text, start) = self.media_action(media);
+                                // A paused machine cannot be started: greyed with the reason,
+                                // rather than offered and then refused.
+                                let ready = !(start && paused);
                                 // On hover only: the hint reads a tape to tell how it loads,
                                 // and asks the machine which drive is free.
                                 let path = std::path::PathBuf::from(label);
                                 if ui
-                                    .button(text)
+                                    .add_enabled(ready, egui::Button::new(text))
                                     .on_hover_ui(|ui| {
                                         ui.label(self.media_hint(media, &path));
                                     })
+                                    .on_disabled_hover_text(
+                                        "the machine is paused, so it cannot be started: resume it first",
+                                    )
                                     .clicked()
                                 {
                                     self.accept_file(std::path::PathBuf::from(label), start);
@@ -491,6 +498,32 @@ pub(crate) fn human(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A paused machine greys "Load and start", saying why, rather than offering it and then
+    /// refusing it.
+    #[test]
+    fn a_paused_machine_greys_load_and_start() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let dir = crate::testkit::Scratch::new("paused-start");
+        // `JR $` at 5200, loaded and started there.
+        let cmd = [0x01, 0x04, 0x00, 0x52, 0x18, 0xFE, 0x02, 0x02, 0x00, 0x52];
+        std::fs::write(dir.0.join("prog.cmd"), cmd).unwrap();
+        let mut app = crate::testkit::app_with(
+            trs80_core::MachineConfig::base_16k(),
+            trs80_host::Speed::Paused,
+            vec![dir.0.clone()],
+            None,
+        );
+        app.media_scan_now();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(700.0, 600.0))
+            .build_ui(|ui| app.media_folder(ui));
+        harness.run();
+        let start = harness.get_by_label("Load and start");
+        assert!(start.accesskit_node().is_disabled(), "offered while paused");
+        drop(harness);
+        app.session.shutdown();
+    }
+
     /// The media window shows what is in a drive, with Eject, and marks the listed file that is
     /// there. It could put a disk in and never showed it or took it out.
     #[test]

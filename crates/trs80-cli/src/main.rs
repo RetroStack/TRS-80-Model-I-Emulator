@@ -275,6 +275,9 @@ struct MachineArgs {
     /// Where those settings came from, absolute, for the window to write back to.
     #[arg(skip)]
     settings_path: Option<PathBuf>,
+    /// Why a settings file found here was not used, for the window to say.
+    #[arg(skip)]
+    settings_refused: Option<String>,
     /// The window has written the disks back as its tick said and named what it left, so
     /// teardown says nothing more about them. Set by `as_closed`.
     #[arg(skip)]
@@ -329,6 +332,20 @@ fn pick<T: Copy>(
 }
 
 impl MachineArgs {
+    /// Where the window saves its settings, or why it saves none, in words it can show.
+    #[cfg(feature = "gui")]
+    fn save_to(&self) -> trs80_gui::SaveTo {
+        use trs80_gui::SaveTo;
+        if self.no_config {
+            return SaveTo::Off("it was started with --no-config".into());
+        }
+        match (&self.settings_path, &self.settings_refused) {
+            (Some(path), _) => SaveTo::File(path.clone()),
+            (None, Some(why)) => SaveTo::Off(format!("the settings file here was not used: {why}")),
+            (None, None) => SaveTo::Off("no settings file was found or named".into()),
+        }
+    }
+
     /// Where the file tool may reach. See `trs80_agent::root` for why it is confined.
     fn root(&self) -> Result<Root> {
         match &self.file_root {
@@ -376,7 +393,10 @@ impl MachineArgs {
             // can create it: otherwise the first run in any directory offers no way to
             // save and the feature can never bootstrap itself.
             Ok(None) => self.settings_path = Some(trs80_host::Settings::default_path()),
-            Err(e) => eprintln!("trs80: ignoring the saved settings: {e}"),
+            Err(e) => {
+                eprintln!("trs80: ignoring the saved settings: {e}");
+                self.settings_refused = Some(e.to_string());
+            }
         }
         Ok(())
     }
@@ -1854,7 +1874,7 @@ fn gui(args: GuiArgs) -> Result<()> {
     let keep = session.clone();
     let media = args.machine.media_library();
     let started = args.machine.effective_settings();
-    let save_to = args.machine.settings_path.clone();
+    let save_to = args.machine.save_to();
     let out = trs80_gui::run(
         session,
         roms,
@@ -1962,7 +1982,9 @@ fn mcp(args: McpArgs) -> Result<()> {
                 roms,
                 media,
                 started,
-                None,
+                trs80_gui::SaveTo::Off(
+                    "it is the window beside `trs80 mcp`, which keeps no settings".into(),
+                ),
                 kept(&args.machine),
                 long_version(),
             )

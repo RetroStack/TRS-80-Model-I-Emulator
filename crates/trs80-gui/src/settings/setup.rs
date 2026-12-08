@@ -892,12 +892,17 @@ impl App {
             // with --no-config, the courtesy window over `trs80 mcp`, or a run whose
             // settings file could not be read owns no file. The last used to be told to
             // drop a --no-config it never passed; this window cannot tell which it is.
-            ui.small(
-                "Settings are not being saved this run: it was started with --no-config, \
-                 it is the window beside `trs80 mcp`, or the settings file here could not \
-                 be read (the reason was printed when it started). Name a file with \
-                 --config to keep them.",
-            );
+            match &self.not_saving {
+                Some(why) => ui.small(format!(
+                    "Settings are not being saved this run: {why}. Name a file with --config \
+                     to keep them."
+                )),
+                None => ui.small(
+                    "Settings are not being saved this run: it was started with --no-config, \
+                     it is the window beside `trs80 mcp`, or the settings file here could not \
+                     be read. Name a file with --config to keep them.",
+                ),
+            };
             self.about_section(ui);
             return;
         };
@@ -1181,6 +1186,29 @@ mod tests {
             "{said}"
         );
         assert!(app.restart_plan().needs_confirmation());
+        app.session.shutdown();
+    }
+
+    /// With no file to save to, the General tab says why this run has none, as the command
+    /// line knew it. It always listed --no-config, the window beside `trs80 mcp` and an
+    /// unreadable file, and sent people to --config whichever it was.
+    #[test]
+    fn the_general_tab_says_why_nothing_is_saved() {
+        let mut app = crate::testkit::app(MachineConfig::base_16k(), Speed::Paused);
+        app.save_to = None;
+        app.not_saving = Some("./trs80.toml could not be read as emulator settings".into());
+        let said = {
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(700.0, 900.0))
+                .build_ui(|ui| app.general_tab(ui));
+            harness.run();
+            crate::testkit::text(&harness, crate::testkit::any)
+        };
+        assert!(
+            said.contains("could not be read as emulator settings"),
+            "{said}"
+        );
+        assert!(!said.contains("--no-config, it is the window"), "{said}");
         app.session.shutdown();
     }
 

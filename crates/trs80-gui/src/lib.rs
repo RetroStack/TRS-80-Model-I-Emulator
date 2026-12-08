@@ -317,6 +317,8 @@ pub(crate) struct App {
     /// Where the settings are written, absolute. `None` for a run that owns no file —
     /// `--no-config`, or `trs80 mcp --gui`, which never writes one.
     pub(crate) save_to: Option<std::path::PathBuf>,
+    /// Why there is no file to save to, as the command line knew it, for the General tab.
+    pub(crate) not_saving: Option<String>,
     /// Rewrite that file when the window closes.
     ///
     /// The twin of `write_back_on_exit`, and off by default for the same reason: quitting
@@ -557,6 +559,7 @@ impl App {
             held: Default::default(),
             recovery: None,
             last_exit: None,
+            not_saving: None,
             version: env!("CARGO_PKG_VERSION"),
             confirm_restart: false,
             // Filled in once, here: the window refilled an emptied field every frame, so
@@ -2782,10 +2785,14 @@ pub fn run(
     roms: Roms,
     media: trs80_host::MediaLibrary,
     started: trs80_host::Settings,
-    save_to: Option<std::path::PathBuf>,
+    save_to: SaveTo,
     keep: Keep,
     version: &'static str,
 ) -> eframe::Result<Closed> {
+    let (save_to, not_saving) = match save_to {
+        SaveTo::File(path) => (Some(path), None),
+        SaveTo::Off(why) => (None, Some(why)),
+    };
     let save_disks = std::rc::Rc::new(std::cell::Cell::new(started.save_disks_on_exit));
     let report = std::rc::Rc::clone(&save_disks);
     let kept = std::rc::Rc::new(std::cell::Cell::new(Kept::default()));
@@ -2819,6 +2826,7 @@ pub fn run(
             app.exit_kept = kept_report;
             app.keep(keep);
             app.version = version;
+            app.not_saving = not_saving;
             app.recovery = trs80_host::files::user_dir().map(|d| d.join("unsaved.asm"));
             app.recover_editor();
             app.last_exit = trs80_host::files::user_dir().map(|d| d.join(last_exit::LAST_EXIT));
@@ -2985,6 +2993,14 @@ fn unknown_setting<T>(
     Some(format!(
         "{what} {given:?} in the settings is not {known}; using {fallback}"
     ))
+}
+
+/// Where the window's settings go, or why this run keeps none, as the command line knows it.
+/// The General tab used to list every reason there could be and advise `--config` for all.
+#[derive(Clone, Debug)]
+pub enum SaveTo {
+    File(std::path::PathBuf),
+    Off(String),
 }
 
 /// How the window was left, for the caller's own teardown.

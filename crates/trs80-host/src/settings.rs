@@ -54,7 +54,9 @@ pub enum SettingsError {
     Read { path: PathBuf, err: std::io::Error },
     #[error("writing {path}: {err}")]
     Write { path: PathBuf, err: std::io::Error },
-    #[error("{path} is not valid TOML: {err}")]
+    /// Not "not valid TOML": a key this build does not know is refused too, and that file is
+    /// good TOML, most likely from a newer version, which the message then says.
+    #[error("{path} could not be read as emulator settings: {err}{}", newer_hint(.err))]
     Parse { path: PathBuf, err: toml::de::Error },
     #[error("{path} was written by a newer version of this emulator (version {found}, this build knows {SETTINGS_VERSION})")]
     Version { path: PathBuf, found: u32 },
@@ -64,6 +66,17 @@ pub enum SettingsError {
         path: PathBuf,
         err: toml::ser::Error,
     },
+}
+
+/// What to add when a settings file was refused for a key this build does not know: the
+/// version stamp is not raised for every new key, so a newer build's file is refused here.
+fn newer_hint(err: &toml::de::Error) -> &'static str {
+    if err.message().contains("unknown field") {
+        "; it may be from a newer version of the emulator: remove that line, or start with \
+         --no-config"
+    } else {
+        ""
+    }
 }
 
 /// Everything the emulator remembers between launches.
@@ -474,6 +487,13 @@ mod tests {
         let path = scratch("not-utf8");
         let e = s.write(&path).unwrap_err();
         assert!(matches!(e, SettingsError::Serialize { .. }), "{e}");
+        // A key this build does not know is most likely from a newer one, and it says so: it
+        // said "not valid TOML", for a file that was perfectly good TOML.
+        let newer = Settings::parse(Path::new("trs80.toml"), "version = 1\nwindow_zoom = 2\n")
+            .unwrap_err()
+            .to_string();
+        assert!(newer.contains("newer version"), "{newer}");
+        assert!(!newer.contains("not valid TOML"), "{newer}");
         // The message carries the cause, so it is not offered again as the source: anyhow
         // would print it a second time under "Caused by:".
         assert!(std::error::Error::source(&e).is_none(), "{e}");

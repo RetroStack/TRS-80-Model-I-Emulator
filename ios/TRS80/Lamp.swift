@@ -47,6 +47,40 @@ enum Lamp: Int, CaseIterable, Identifiable {
         }
     }
 
+    /// What a state of this lamp means, in words: for VoiceOver, for a long press, and for anyone
+    /// who cannot tell the colours apart. The colours were all a lamp had, and the sound lamp read
+    /// as "fitted, empty" when sound was off. The printer's words are the desktop's.
+    func words(_ state: State) -> String {
+        let absent = state.level == .absent
+        let said: String
+        switch self {
+        case .floppy:
+            switch state.level {
+            case .absent: said = "no floppy controller"
+            case .idle: said = "no disk in any drive"
+            case .live: said = "a disk is in"
+            case .attention: said = "a disk has been written to and not saved"
+            }
+        case .cassette:
+            switch state.level {
+            case .attention: said = "a recording, not yet saved"
+            case .live: said = "a tape is in"
+            default: said = "no tape in"
+            }
+        case .printer:
+            switch state.level {
+            case .absent: said = "no printer card"
+            case .live: said = "card fitted, bytes captured"
+            default: said = "card fitted, nothing listening (LPRINT waits for ever)"
+            }
+        case .rs232: said = absent ? "no RS-232 card" : "RS-232 card fitted"
+        case .clock: said = absent ? "no real-time clock" : "real-time clock fitted"
+        case .lowercase: said = absent ? "not fitted: lowercase shows as capitals" : "fitted"
+        case .sound: said = state.level == .live ? "on" : "off"
+        }
+        return state.flashing && self != .clock ? "\(said), in use now" : said
+    }
+
     enum Section { case machine, storage }
 
     enum Level: Int {

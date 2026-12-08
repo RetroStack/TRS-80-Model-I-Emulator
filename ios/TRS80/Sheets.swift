@@ -50,7 +50,12 @@ struct SheetFailure: View {
 struct SettingsSheet: View {
     let machine: Machine
     @Binding var look: Look
+    /// The same switch as the speaker lamp, which was the only one.
+    @Binding var sound: Bool
     var onApplied: () -> Void
+    /// The lamp that opened Setup, whose row it scrolls to: a tap on the clock lamp opened it at
+    /// the top, with the clock's switch out of sight below.
+    var lamp: Lamp?
 
     @Environment(\.dismiss) private var dismiss
     @State private var config: [String: Any] = [:]
@@ -72,8 +77,19 @@ struct SettingsSheet: View {
     private var edited: String { machineJSON(config) }
     private var dirty: Bool { machineChanged(config, from: original) }
 
+    /// The row a tapped lamp opens at. A card that needs the Expansion Interface is its switch
+    /// while the interface is off.
+    private var lampRow: String? {
+        switch lamp {
+        case .clock, .printer, .rs232: ei == nil ? "ei" : lamp.map { "\($0)" }
+        case .lowercase: "lowercase"
+        default: nil
+        }
+    }
+
     var body: some View {
         NavigationStack {
+            ScrollViewReader { proxy in
             Form {
                 Section("Display") {
                     Toggle(isOn: $look.green) {
@@ -90,6 +106,19 @@ struct SettingsSheet: View {
                             Text("Scanlines")
                             Text("A softening between scans, half a dot tall — not a fence")
                                 .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                Section("Sound") {
+                    Toggle(isOn: $sound) {
+                        VStack(alignment: .leading) {
+                            Text("Sound")
+                            Text(
+                                "What the cassette port plays, through the speaker. The speaker "
+                                    + "lamp on the status bar switches it too."
+                            )
+                            .font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -143,11 +172,13 @@ struct SettingsSheet: View {
 
                     pick("RAM at power-on", "ramFills", field: "ramFill", holding: config["ram_fill"])
 
-                    captioned("Expansion Interface", "ei", isOn: eiBinding)
+                    captioned("Expansion Interface", "ei", isOn: eiBinding).id("ei")
                     if ei != nil {
                         captioned("Real-time clock", "rtc", isOn: flag("rtc", holding: ei?["rtc"]))
-                        pick("Printer", "printers", field: "printer", holding: printer)
+                            .id("clock")
+                        pick("Printer", "printers", field: "printer", holding: printer).id("printer")
                         captioned("RS-232 card", "rs232", isOn: flag("rs232", holding: ei?["rs232"]))
+                            .id("rs232")
                         captioned(
                             "Floppy controller", "controller",
                             isOn: flag("controller", holding: disk?["fitted"]))
@@ -168,6 +199,7 @@ struct SettingsSheet: View {
                     captioned(
                         "Lowercase modification", "lowercase",
                         isOn: flag("lowercase", holding: config["lowercase_mod"]))
+                    .id("lowercase")
                     captioned(
                         "Wide mode", "allowWide",
                         isOn: flag("allowWide", holding: (config["video"] as? [String: Any])?["allow_wide"]))
@@ -197,6 +229,15 @@ struct SettingsSheet: View {
                 }
 
                 AboutSection(machine: machine)
+            }
+            // Once the machine is read, and the sheet has had a moment to come up.
+            .onChange(of: original) { _, _ in
+                guard let row = lampRow else { return }
+                Task {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    withAnimation { proxy.scrollTo(row, anchor: .center) }
+                }
+            }
             }
             .navigationTitle("Setup")
             .navigationBarTitleDisplayMode(.inline)

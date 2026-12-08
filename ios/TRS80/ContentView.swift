@@ -49,6 +49,8 @@ struct ContentView: View {
     /// Whether the recent messages are open, from a tap on the status bar's message.
     @State private var messagesOpen = false
     @State private var editorOpen = false
+    /// The lamp whose row Setup opens at, when a lamp opened it.
+    @State private var setupLamp: Lamp?
     /// A hardware keyboard and any game controller, while the screen has them: see `HardwareInput`.
     @State private var hardware: HardwareInput
 
@@ -175,10 +177,13 @@ struct ContentView: View {
                         get: { Look(green: green, scanlines: scanlines) },
                         set: { green = $0.green; scanlines = $0.scanlines }
                     ),
+                    // On or off, by the speaker lamp or by this switch: one state.
+                    sound: Binding(get: { audio.on }, set: { setSound($0) }),
                     onApplied: {
                         savedConfig = machine.configJSON()
                         refreshPanels()
-                    }
+                    },
+                    lamp: setupLamp
                 )
 
             case .media:
@@ -261,7 +266,10 @@ struct ContentView: View {
                 onPad: { sheet = .pad },
                 onEditor: { editorOpen = true },
                 onDebug: { sheet = .debugger },
-                onSettings: { sheet = .settings }
+                onSettings: {
+                    setupLamp = nil
+                    sheet = .settings
+                }
             )
             BarRule()
 
@@ -331,6 +339,13 @@ struct ContentView: View {
 
     // MARK: - Actions
 
+    /// Sound on or off, remembered: the speaker lamp and Setup's switch both come here.
+    private func setSound(_ on: Bool) {
+        guard on != audio.on else { return }
+        on ? audio.start() : audio.stop()
+        soundWanted = audio.on
+    }
+
     /// A function key or ⌘P from a hardware keyboard, doing what the toolbar's button does, by the
     /// desktop's keys.
     private func shortcut(_ key: Shortcut) {
@@ -357,10 +372,10 @@ struct ContentView: View {
         // anything" is the question this lamp exists to answer, and the answer being one
         // tap away on the thing you are already looking at beats a sheet to be found first.
         if lamp == .sound {
-            audio.on ? audio.stop() : audio.start()
-            soundWanted = audio.on
+            setSound(!audio.on)
             return
         }
+        setupLamp = lamp.section == .storage ? nil : lamp
         refreshPanels()
         if lamp.section == .storage { mediaTab = .library }
         sheet = lamp.section == .storage ? .media : .settings

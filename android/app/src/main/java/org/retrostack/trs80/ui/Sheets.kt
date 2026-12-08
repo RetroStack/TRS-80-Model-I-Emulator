@@ -1,6 +1,9 @@
 package org.retrostack.trs80.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import kotlinx.coroutines.delay
@@ -76,9 +79,15 @@ internal fun Heading(text: String) {
 
 /** A switch with a label and a sentence under it. */
 @Composable
-private fun Toggle(label: String, why: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun Toggle(
+    label: String,
+    why: String,
+    checked: Boolean,
+    modifier: Modifier = Modifier,
+    onChange: (Boolean) -> Unit,
+) {
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .clickable { onChange(!checked) }
             .padding(vertical = 6.dp),
@@ -274,6 +283,7 @@ private fun KeyPicker(
  * how many changes are waiting so nobody applies one they have forgotten about.
  */
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 fun SettingsSheet(
     machine: Machine,
     look: Look,
@@ -281,6 +291,9 @@ fun SettingsSheet(
     onLook: (Look) -> Unit,
     onClose: () -> Unit,
     onDirty: (Boolean) -> Unit = {},
+    sound: Boolean = false,
+    onSound: (Boolean) -> Unit = {},
+    lamp: Lamp? = null,
 ) {
     val config = remember { JSONObject(machine.configJson()) }
     var edited by remember { mutableStateOf(config.toString()) }
@@ -322,6 +335,25 @@ fun SettingsSheet(
         DiscardSetup(onDiscard = { asking = false; onClose() }, onKeep = { asking = false })
     }
 
+    // The row of the lamp that was tapped, brought into view once the sheet is up: a tap on the
+    // clock lamp opened Setup at its top, with the clock's switch out of sight below. A card
+    // that needs the Expansion Interface is its switch while the interface is off.
+    val lampRow = remember { BringIntoViewRequester() }
+    val shown = when (lamp) {
+        Lamp.CLOCK, Lamp.PRINTER, Lamp.RS232 -> if (ei == null) null else lamp
+        else -> lamp
+    }
+    fun rowOf(which: Lamp?) = if (lamp != null && which == shown) {
+        Modifier.bringIntoViewRequester(lampRow)
+    } else {
+        Modifier
+    }
+    LaunchedEffect(lamp) {
+        if (lamp == null) return@LaunchedEffect
+        delay(300)
+        lampRow.bringIntoView()
+    }
+
     Column(
         Modifier
             .fillMaxWidth()
@@ -342,6 +374,15 @@ fun SettingsSheet(
             "A softening between scans, half a dot tall — not a fence",
             look.scanlines,
         ) { onLook(look.copy(scanlines = it)) }
+
+        // The same switch as the speaker lamp, which was the only one.
+        Heading("Sound")
+        Toggle(
+            "Sound",
+            "What the cassette port plays, through the speaker. The speaker lamp on the " +
+                "status bar switches it too.",
+            sound,
+        ) { onSound(it) }
 
         HorizontalDivider(Modifier.padding(vertical = 10.dp))
 
@@ -401,6 +442,7 @@ fun SettingsSheet(
             "Expansion Interface",
             captions["ei"].orEmpty(),
             ei != null,
+            rowOf(null),
         ) { set("ei", it) }
 
         if (ei != null) {
@@ -408,12 +450,16 @@ fun SettingsSheet(
                 "Real-time clock",
                 captions["rtc"].orEmpty(),
                 ei.optBoolean("rtc", true),
+                rowOf(Lamp.CLOCK),
             ) { set("rtc", it) }
-            Pick("Printer", choices["printers"].orEmpty(), printer) { set("printer", it) }
+            Pick("Printer", choices["printers"].orEmpty(), printer, rowOf(Lamp.PRINTER)) {
+                set("printer", it)
+            }
             Toggle(
                 "RS-232 card",
                 captions["rs232"].orEmpty(),
                 ei.optBoolean("rs232", false),
+                rowOf(Lamp.RS232),
             ) { set("rs232", it) }
             Toggle(
                 "Floppy controller",
@@ -450,6 +496,7 @@ fun SettingsSheet(
             "Lowercase modification",
             captions["lowercase"].orEmpty(),
             draft.optBoolean("lowercase_mod", false),
+            rowOf(Lamp.LOWERCASE),
         ) { set("lowercase", it) }
         Toggle(
             "Wide mode",
@@ -499,12 +546,13 @@ private fun Pick(
     label: String,
     choices: List<org.retrostack.trs80.SetupChoice>,
     current: Any?,
+    modifier: Modifier = Modifier,
     onPick: (Any) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
     val now = choices.firstOrNull { sameValue(it.value, current) }
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        modifier.fillMaxWidth().padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, Modifier.weight(1f))

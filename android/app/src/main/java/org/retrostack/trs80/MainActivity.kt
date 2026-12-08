@@ -448,6 +448,15 @@ private fun Emulator(
     var generation by remember { mutableLongStateOf(0L) }
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     var section by remember { mutableStateOf(Lamp.Section.MACHINE) }
+    // The lamp whose row Setup opens at, when a lamp opened it.
+    var setupLamp by remember { mutableStateOf<Lamp?>(null) }
+    // On or off, by the speaker lamp or by Setup's switch: one state, which the lamp shows.
+    val soundOn = lamps.getOrNull(Lamp.SOUND.ordinal)?.level == Lamp.Level.LIVE
+    fun sound(on: Boolean) {
+        if (on == audio.on) return
+        if (on) audio.start() else audio.stop()
+        onSoundChanged(audio.on)
+    }
     // Kept across launches. On the first, out only where there is room for it and a usable
     // screen both: on a phone on its side it left the picture 0 to 75 dp tall.
     val screenHeight = LocalConfiguration.current.screenHeightDp.toFloat()
@@ -589,7 +598,11 @@ private fun Emulator(
                 onPad = { sheet = Sheet.PAD },
                 onEditor = { sheet = Sheet.EDITOR },
                 onDebug = { sheet = Sheet.DEBUGGER },
-                onSettings = { section = Lamp.Section.MACHINE; sheet = Sheet.SETTINGS },
+                onSettings = {
+                    section = Lamp.Section.MACHINE
+                    setupLamp = null
+                    sheet = Sheet.SETTINGS
+                },
             )
             BarRule()
 
@@ -665,11 +678,11 @@ private fun Emulator(
                     // answer being one tap away on the thing you are already looking at beats
                     // a sheet that has to be found first.
                     if (lamp == Lamp.SOUND) {
-                        if (audio.on) audio.stop() else audio.start()
-                        onSoundChanged(audio.on)
+                        sound(!audio.on)
                         return@StatusBar
                     }
                     section = lamp.section
+                    setupLamp = lamp
                     // The two that are about media open media; the rest open setup. Tapping
                     // the floppy lamp because there is no disk in the drive should land on
                     // the drives, not on a list of switches.
@@ -764,6 +777,9 @@ private fun Emulator(
                         sheet = null
                     },
                     onDirty = { settingsDirty = it },
+                    sound = soundOn,
+                    onSound = { sound(it) },
+                    lamp = setupLamp,
                 )
 
                 Sheet.PAD -> PadSheet(machine, pad) {

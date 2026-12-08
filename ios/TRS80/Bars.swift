@@ -419,6 +419,15 @@ struct MessagesSheet: View {
     }
 }
 
+/// What a long press on a lamp shows: its state in words, and for the speaker what a tap does.
+/// The colours were all a lamp had.
+func lampTip(_ lamp: Lamp, _ state: Lamp.State) -> String {
+    if lamp == .sound {
+        return state.level == .live ? "Sound on: tap to turn it off" : "Sound off: tap to turn it on"
+    }
+    return "\(lamp.label.prefix(1).uppercased())\(lamp.label.dropFirst()): \(lamp.words(state))"
+}
+
 /// The seven lamps, in the order of the machine they describe.
 struct LampRow: View {
     let lamps: [Lamp.State]
@@ -447,8 +456,16 @@ struct LampRow: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                // The speaker lamp is a switch, and VoiceOver says so with its state; every other
+                // lamp opens what it is about, and says what that is.
                 .accessibilityLabel(lamp.label)
-                .accessibilityValue(describe(state))
+                .accessibilityValue(lamp.words(state))
+                .accessibilityAddTraits(lamp == .sound ? .isToggle : [])
+                .accessibilityHint(lamp == .sound ? "" : lamp.section == .storage ? "Opens Media" : "Opens Setup")
+                // The words with a pointer resting on it, or a long press, for anyone who cannot
+                // tell the colours apart.
+                .help(lampTip(lamp, state))
+                .contextMenu { Text(lampTip(lamp, state)) }
             }
         }
     }
@@ -480,16 +497,6 @@ struct LampRow: View {
         }
     }
 
-    /// What a screen reader hears, since the icon carries the whole message otherwise.
-    private func describe(_ state: Lamp.State) -> String {
-        let level = switch state.level {
-        case .absent: "not fitted"
-        case .idle: "fitted, empty"
-        case .live: "in use"
-        case .attention: "needs attention"
-        }
-        return state.flashing ? "\(level), busy" : level
-    }
 }
 
 /// A hairline between the bars and the tube, so they do not bleed into each other.

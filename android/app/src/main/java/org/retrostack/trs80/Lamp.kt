@@ -30,6 +30,38 @@ enum class Lamp(val label: String) {
             else -> Section.MACHINE
         }
 
+    /**
+     * What a state of this lamp means, in words: for the screen reader, for a long press, and for
+     * anyone who cannot tell the colours apart. The colours were all a lamp had, and the sound
+     * lamp read as "fitted, empty" when sound was off. The printer's words are the desktop's.
+     */
+    fun words(state: State): String {
+        val absent = state.level == Level.ABSENT
+        val said = when (this) {
+            FLOPPY -> when (state.level) {
+                Level.ABSENT -> "no floppy controller"
+                Level.IDLE -> "no disk in any drive"
+                Level.LIVE -> "a disk is in"
+                Level.ATTENTION -> "a disk has been written to and not saved"
+            }
+            CASSETTE -> when (state.level) {
+                Level.ATTENTION -> "a recording, not yet saved"
+                Level.LIVE -> "a tape is in"
+                else -> "no tape in"
+            }
+            PRINTER -> when (state.level) {
+                Level.ABSENT -> "no printer card"
+                Level.LIVE -> "card fitted, bytes captured"
+                else -> "card fitted, nothing listening (LPRINT waits for ever)"
+            }
+            RS232 -> if (absent) "no RS-232 card" else "RS-232 card fitted"
+            CLOCK -> if (absent) "no real-time clock" else "real-time clock fitted"
+            LOWERCASE -> if (absent) "not fitted: lowercase shows as capitals" else "fitted"
+            SOUND -> if (state.level == Level.LIVE) "on" else "off"
+        }
+        return if (state.flashing && this != CLOCK) "$said, in use now" else said
+    }
+
     enum class Section { MACHINE, STORAGE }
 
     enum class Level { ABSENT, IDLE, LIVE, ATTENTION }

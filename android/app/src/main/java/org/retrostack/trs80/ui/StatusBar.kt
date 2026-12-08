@@ -18,8 +18,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -189,7 +196,21 @@ fun MessagesDialog(history: List<Machine.Message>, onDismiss: () -> Unit) {
     )
 }
 
+/**
+ * What a long press on a lamp shows: its state in words, and for the speaker what a tap does.
+ * The colours were all a lamp had.
+ */
+internal fun lampTip(lamp: Lamp, state: Lamp.State): String = when (lamp) {
+    Lamp.SOUND -> if (state.level == Lamp.Level.LIVE) {
+        "Sound on: tap to turn it off"
+    } else {
+        "Sound off: tap to turn it on"
+    }
+    else -> "${lamp.label.replaceFirstChar { it.uppercase() }}: ${lamp.words(state)}"
+}
+
 /** The seven lamps, in the order of the machine they describe. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LampRow(lamps: List<Lamp.State>, onLamp: (Lamp) -> Unit) {
     val dark = isSystemInDarkTheme()
@@ -203,28 +224,51 @@ fun LampRow(lamps: List<Lamp.State>, onLamp: (Lamp) -> Unit) {
             val ink = if (state.flashing) flashColor(dark)
             else lampColor(state.level, dark, onSurface)
 
-            Box(
+            // The speaker lamp is a switch, and a screen reader says so with its state; every
+            // other lamp opens what it is about, and says what that is.
+            val target = if (lamp == Lamp.SOUND) {
                 Modifier
-                    .size(30.dp)
-                    .clickable { onLamp(lamp) }
-                    .semantics { contentDescription = "${lamp.label}: ${describe(state)}" },
-                contentAlignment = Alignment.Center,
-            ) {
-                // The lowercase lamp draws the letter rather than an icon. It was drawn
-                // from a bowl and a stem first — which is what a single-storey `a` is —
-                // and it simply looked worse than the letter does. There is no font
-                // hazard here the way there was for the emoji this row used to be: `a` is
-                // ASCII, so every font on every device has it.
-                if (lamp == Lamp.LOWERCASE) {
-                    Text(
-                        "a",
-                        color = ink,
-                        fontSize = 17.sp,
-                        fontFamily = FontFamily.SansSerif,
+                    .toggleable(
+                        value = state.level == Lamp.Level.LIVE,
+                        role = Role.Switch,
+                        onValueChange = { onLamp(lamp) },
                     )
-                } else {
-                    Canvas(Modifier.size(20.dp)) {
-                        drawIcon(iconFor(lamp), Rect(0f, 0f, size.width, size.height), ink)
+                    .semantics { contentDescription = "sound" }
+            } else {
+                Modifier
+                    .clickable(
+                        onClickLabel = if (lamp.section == Lamp.Section.STORAGE) "open Media" else "open Setup",
+                    ) { onLamp(lamp) }
+                    .semantics { contentDescription = "${lamp.label}: ${lamp.words(state)}" }
+            }
+            // A long press shows the words, for anyone who cannot tell the colours apart.
+            TooltipBox(
+                positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                tooltip = { PlainTooltip { Text(lampTip(lamp, state)) } },
+                state = rememberTooltipState(),
+            ) {
+                Box(
+                    Modifier
+                        .size(30.dp)
+                        .then(target),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    // The lowercase lamp draws the letter rather than an icon. It was drawn
+                    // from a bowl and a stem first — which is what a single-storey `a` is —
+                    // and it simply looked worse than the letter does. There is no font
+                    // hazard here the way there was for the emoji this row used to be: `a` is
+                    // ASCII, so every font on every device has it.
+                    if (lamp == Lamp.LOWERCASE) {
+                        Text(
+                            "a",
+                            color = ink,
+                            fontSize = 17.sp,
+                            fontFamily = FontFamily.SansSerif,
+                        )
+                    } else {
+                        Canvas(Modifier.size(20.dp)) {
+                            drawIcon(iconFor(lamp), Rect(0f, 0f, size.width, size.height), ink)
+                        }
                     }
                 }
             }
@@ -244,13 +288,3 @@ private fun iconFor(lamp: Lamp): Icon = when (lamp) {
     Lamp.LOWERCASE -> Icon.KEYBOARD
 }
 
-/** What a screen reader hears, since the icon carries the whole message otherwise. */
-private fun describe(state: Lamp.State): String {
-    val level = when (state.level) {
-        Lamp.Level.ABSENT -> "not fitted"
-        Lamp.Level.IDLE -> "fitted, empty"
-        Lamp.Level.LIVE -> "in use"
-        Lamp.Level.ATTENTION -> "needs attention"
-    }
-    return if (state.flashing) "$level, busy" else level
-}

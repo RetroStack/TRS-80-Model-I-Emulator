@@ -27,7 +27,7 @@ pub struct AsmArgs {
     #[arg(long, value_name = "ADDR")]
     pub org: Option<String>,
     /// Name recorded in a /CMD or SYSTEM container. Defaults to the source file's stem.
-    #[arg(long)]
+    #[arg(long, value_name = "NAME")]
     pub name: Option<String>,
     /// Write the assembly listing here, or to stdout with `-`.
     #[arg(long, value_name = "FILE")]

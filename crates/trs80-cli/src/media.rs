@@ -14,11 +14,10 @@ use trs80_host::{Media, MediaLibrary};
 
 #[derive(Args)]
 pub struct MediaArgs {
-    /// Look here first, before $TRS80_MEDIA_DIR and ./media.
-    ///
-    /// `global` so it reads the same either side of the subcommand: `media --media-dir D
-    /// list` and `media list --media-dir D` are the same command, and nobody has to
-    /// remember which.
+    /// Look here first, before $TRS80_MEDIA_DIR and ./media. Before or after the
+    /// subcommand alike.
+    // `global` so `media --media-dir D list` and `media list --media-dir D` are the same
+    // command, and nobody has to remember which.
     #[arg(long, value_name = "DIR", global = true)]
     media_dir: Option<PathBuf>,
     #[command(subcommand)]

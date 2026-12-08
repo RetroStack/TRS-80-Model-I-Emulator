@@ -91,8 +91,8 @@ enum Command {
     /// opens the desktop window instead and never speaks the protocol, so a config or a
     /// launch script that omits `mcp` will appear to hang.
     Mcp(McpArgs),
-    /// Send one tool call as JSON and print the reply. Useful for scripting and for
-    /// checking what an agent would see.
+    /// Send tool calls as JSON, one per argument, and print each reply. Useful for
+    /// scripting and for checking what an agent would see.
     Tool(ToolArgs),
     /// Serve tool calls over HTTP (POST /tool, the same JSON as `trs80 tool`), with a
     /// live view of the screen in a browser.
@@ -120,10 +120,9 @@ enum Command {
 #[derive(Args, Clone, Default)]
 struct MachineArgs {
     /// One of the named presets; see `trs80 presets`. Default: base-16k.
-    ///
-    /// No `default_value`: with one, "not typed" and "typed the default" look identical,
-    /// and a settings file could never be overridden in one direction or honoured in the
-    /// other. The default lives in `base()` instead.
+    // No `default_value`: with one, "not typed" and "typed the default" look identical,
+    // and a settings file could never be overridden in one direction or honoured in the
+    // other. The default lives in `base()` instead.
     #[arg(help_heading = "Machine", long)]
     preset: Option<String>,
     /// Override the RAM size: 4k, 16k, 32k or 48k.
@@ -136,7 +135,7 @@ struct MachineArgs {
     /// a settings file already has.
     #[arg(help_heading = "Machine", long, num_args = 0..=1, default_missing_value = "true")]
     lowercase: Option<bool>,
-    /// Initial speed: `1x` (authentic), `max`, or any multiplier. Default: 1x.
+    /// Initial speed: `1x` (authentic), `max`, `pause`, or any multiplier. Default: 1x.
     #[arg(help_heading = "Machine", long)]
     speed: Option<String>,
     /// Load the system ROM from a pair of files instead of the built-in Level II
@@ -149,7 +148,7 @@ struct MachineArgs {
     #[arg(help_heading = "ROMs and character sets", long, value_name = "FILE")]
     rom_image: Option<PathBuf>,
     /// Load the character generator from a file.
-    #[arg(help_heading = "ROMs and character sets", long)]
+    #[arg(help_heading = "ROMs and character sets", long, value_name = "FILE")]
     charset: Option<PathBuf>,
     /// Pick a built-in character generator by RetroStack's number: 1, 2, 4, 8, 16 or
     /// 17. See `trs80 presets` for what each one is.
@@ -177,8 +176,8 @@ struct MachineArgs {
     /// sound comes from games toggling that port, and you do not always want to hear
     /// it. Capture runs regardless, so `trs80_state what:["audio"]` works either way.
     ///
-    /// Takes an optional value, like `--ei`, so `--audio false` can settle the question
-    /// against a settings file that turned it on. A bare `--audio` still means on.
+    /// `--audio false` turns off sound a settings file turned on.
+    // An optional value, like `--ei`, so a settings file can be overridden either way.
     #[arg(help_heading = "Machine", long, num_args = 0..=1, default_missing_value = "true")]
     audio: Option<bool>,
     /// Put a tape in deck 0, to play. Container chosen by extension: .cas, .wav or .cpt.
@@ -208,10 +207,7 @@ struct MachineArgs {
     /// A folder of tapes, disks and programs to offer in the window, the browser view
     /// and `trs80_file kind:"media"`. Searched before $TRS80_MEDIA_DIR and ./media, and
     /// crawled recursively — so `--media-dir ~/games` finds `invaders/dist/invaders.cas`.
-    ///
-    /// The sibling of `--disk-dir`, and a different thing: that one holds
-    /// operating-system images looked up by name, this one is a folder of anything.
-    /// Point them at one directory if you want one.
+    /// `--disk-dir` is the folder of operating systems `--dos` looks up by name.
     #[arg(help_heading = "Folders and sandbox", long, value_name = "DIR")]
     media_dir: Option<PathBuf>,
     /// Put a disk in drive 0. Fits a floppy controller if the preset has none, and the
@@ -229,18 +225,16 @@ struct MachineArgs {
     #[arg(help_heading = "Tapes and disks", long, value_name = "FILE")]
     disk3: Option<PathBuf>,
     /// Write each mounted disk's changes back to the file it came from when the session
-    /// ends. Without it the machine's writes are discarded, which is what a checkpoint
-    /// restore relies on — you are told which drives were dirty either way.
+    /// ends. Without it the machine's writes are discarded, and you are told which drives
+    /// were written to. `--save-disks false` turns off a settings file's write-back.
     ///
-    /// Write-back re-encodes the whole image rather than patching the sectors that
-    /// changed, so a DMK can come back a different size than it went in: the writer
-    /// picks single- or double-byte track encoding from the content, and does not carry
-    /// over the "ignore density" flag or the reserved header bytes.
-    ///
-    /// Takes an optional value, like `--ei`. Without that, a settings file that turned
-    /// write-back on could never be turned off from a command line, and every later run
-    /// would rewrite its images — the opposite of what the flag's absence has always
-    /// promised.
+    /// Write-back re-encodes the whole image, so a DMK can come back a different size than
+    /// it went in.
+    // Discarding is what a checkpoint restore relies on. The writer picks single- or
+    // double-byte track encoding from the content, and does not carry over the "ignore
+    // density" flag or the reserved header bytes. An optional value, like `--ei`: without
+    // it a settings file that turned write-back on could never be turned off from a
+    // command line, and every later run would rewrite its images.
     #[arg(help_heading = "Tapes and disks", long, num_args = 0..=1, default_missing_value = "true")]
     save_disks: Option<bool>,
     /// Fit a double-density adapter: `percom` or `tandy`. Implies a controller. `none`
@@ -267,10 +261,9 @@ struct MachineArgs {
     /// `--printer false` unplugs one a settings file attached, leaving the card fitted.
     #[arg(help_heading = "Peripherals", long, num_args = 0..=1, default_missing_value = "true")]
     printer: Option<bool>,
-    /// Read saved settings from this file instead of looking for ./trs80.toml.
-    ///
-    /// Naming a file is an explicit act, so this works for every subcommand — including
-    /// the ones that never go looking on their own.
+    /// Read saved settings from this file instead of looking for ./trs80.toml. Works for
+    /// every subcommand, including those that never look for one.
+    // Naming a file is an explicit act, which is why `mcp`, `serve` and `tool` take it.
     #[arg(help_heading = "Settings", long = "config", value_name = "FILE")]
     config_file: Option<PathBuf>,
     /// Ignore any saved settings, including ./trs80.toml.
@@ -1379,12 +1372,12 @@ struct RunArgs {
     r#type: Vec<String>,
     /// Load a BASIC program from a file. It is tokenised and written straight into
     /// memory, which costs no emulated time; `--type-basic` types it instead.
-    #[arg(long)]
+    #[arg(long, value_name = "FILE")]
     basic: Option<PathBuf>,
     /// Type a BASIC program in through the keyboard instead of injecting it. Slower by
     /// about 65 ms of emulated debounce per character, but it works on a machine that
     /// is not sitting at the READY prompt.
-    #[arg(long)]
+    #[arg(long, value_name = "FILE")]
     type_basic: Option<PathBuf>,
     /// Load a file into memory before running. `.asm` is assembled, `.bas` tokenised,
     /// `.cas`/`.wav`/`.cpt` put in deck 0 for the machine to CLOAD itself.
@@ -1430,7 +1423,7 @@ struct RunArgs {
     #[arg(long)]
     pixels: bool,
     /// Write the screen to this file as a PNG.
-    #[arg(long)]
+    #[arg(long, value_name = "FILE")]
     png: Option<PathBuf>,
 }
 
@@ -2193,6 +2186,54 @@ fn unescape(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The help says what a person needs. Rationale written for the next programmer showed up
+    /// in `--help`: `base()`, `default_value`, why `--media-dir` is `global`. `tool` said it
+    /// sends one call and takes several, `--speed` left out `pause`, and four file flags showed
+    /// their field names for a value.
+    #[test]
+    fn the_help_speaks_to_a_person() {
+        use clap::CommandFactory;
+        let mut top = Cli::command();
+        let mut said = vec![top.render_long_help().to_string()];
+        for sub in ["run", "media", "tool", "serve", "asm"] {
+            said.push(
+                top.find_subcommand_mut(sub)
+                    .unwrap()
+                    .render_long_help()
+                    .to_string(),
+            );
+        }
+        let said = said.join("\n");
+        for leak in [
+            "base()",
+            "default_value",
+            "`global`",
+            "Without that, a settings file",
+        ] {
+            assert!(!said.contains(leak), "--help explains the code: {leak:?}");
+        }
+        assert!(
+            !said.contains("Send one tool call"),
+            "tool takes several calls"
+        );
+        let run = top.find_subcommand_mut("run").unwrap();
+        let speed = run
+            .get_arguments()
+            .find(|a| a.get_id() == "speed")
+            .and_then(|a| a.get_help())
+            .map(|h| h.to_string())
+            .unwrap_or_default();
+        assert!(speed.contains("pause"), "{speed}");
+        for flag in ["charset", "basic", "type_basic", "png"] {
+            let named = run
+                .get_arguments()
+                .find(|a| a.get_id() == flag)
+                .and_then(|a| a.get_value_names().map(|v| v.to_vec()))
+                .unwrap_or_default();
+            assert!(!named.is_empty(), "--{flag} has no value name");
+        }
+    }
 
     /// Every shared machine flag sits under a heading, in an order a person reads: the 30 of
     /// them were one block in field order, `--save-disks` between `--disk0` and `--disk1`.

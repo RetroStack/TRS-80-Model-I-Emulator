@@ -1147,6 +1147,22 @@ mod tests {
         assert!(!PAGE.contains("then reset to boot it"), "the old disk hint");
     }
 
+    /// Someone who cannot see the picture can have the screen read: a button fetches the
+    /// text the server already serves at `/screen.txt` into a region a screen reader
+    /// announces. The page only ever drew the screen as an image with one fixed label.
+    #[test]
+    fn the_page_reads_its_screen_aloud_on_request() {
+        assert!(PAGE.contains(r#"id="read""#), "no Read screen button");
+        assert!(
+            PAGE.contains("'/screen.txt?token='"),
+            "the text screen is never fetched"
+        );
+        assert!(
+            PAGE.contains(r#"id="readout""#) && PAGE.contains(r#"aria-live="polite""#),
+            "nowhere a screen reader would announce it"
+        );
+    }
+
     /// If the randomness source fails there is no token, and an absent header is also
     /// empty — so a check written as "does the header match" would let everything
     /// through at the moment it was most needed.

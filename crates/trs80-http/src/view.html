@@ -82,7 +82,10 @@
       title="switch it off and on again: whatever is in memory is lost">Power</button>
     <button type="button" id="pause"
       title="stop the machine where it is, leaving everything in place">Pause</button>
+    <button type="button" id="read"
+      title="have the screen's text read out, for a screen reader">Read screen</button>
   </div>
+  <pre id="readout" class="sr-only" aria-live="polite"></pre>
   <footer>
     <span id="status" aria-hidden="true">connecting…</span>
     <span id="pill" aria-hidden="true"></span>
@@ -118,7 +121,8 @@
         does Tab. Shift+Escape is BREAK, Home is CLEAR, and both are on the buttons above
         for keyboards that have neither. Reset is the button on the back of the machine: BASIC
         starts again with its program kept, and a disk in drive 0 boots. Power switches it
-        off and on, and Pause stops it where it is. Pasting works, one character at a time at the
+        off and on, and Pause stops it where it is. Read screen hands the screen's text to a
+        screen reader, line by line. Pasting works, one character at a time at the
         speed the machine's own keyboard driver accepts. A Model I has no
         <code>\ ] _ { } | ~</code> and no accented letters, so those are dropped and
         counted rather than silently lost.
@@ -606,6 +610,25 @@
       if (captured) kbd.focus();
     });
   }
+  // The picture is an image, so a screen reader hears only its label. The server already
+  // serves the 64x16 screen as text; this reads it into a live region, trailing spaces and
+  // blank lines dropped, so READY, an error or a program's output can be heard.
+  const readout = document.getElementById('readout');
+  document.getElementById('read').addEventListener('mousedown', e => e.preventDefault());
+  document.getElementById('read').addEventListener('click', async () => {
+    try {
+      const r = await fetch('/screen.txt?token=' + TOKEN);
+      if (!r.ok) return say(await r.text(), 'error');
+      const lines = (await r.text()).split('\n').map(l => l.trimEnd()).filter(l => l);
+      // Emptied first, so the same screen read twice is announced twice.
+      readout.textContent = '';
+      const said = lines.length ? lines.join('\n') : 'the screen is blank';
+      setTimeout(() => { readout.textContent = said; }, 50);
+    } catch (_) {
+      say('could not reach the emulator', 'error');
+    }
+  });
+
   // The button says what pressing it will do, from the state each poll reads.
   function showPaused(header) {
     const m = HEADER.exec(header || '');

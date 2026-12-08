@@ -199,6 +199,18 @@ impl Model {
         &self.running
     }
 
+    /// Whether building what is pending makes a saved state of `running` unrestorable. A
+    /// restore wants the same configuration and the same ROMs, apart from how RAM was filled
+    /// at power-on, which a snapshot's own RAM overrides. So a character generator counts,
+    /// though the config alone does not show it.
+    pub fn strands_saved_states(&self, running: &MachineConfig) -> bool {
+        let mut next = self.pending.config.clone();
+        next.ram_fill = running.ram_fill;
+        next != *running
+            || self.pending.charset != self.running.charset
+            || self.pending.charset_b != self.running.charset_b
+    }
+
     pub fn config(&self) -> &MachineConfig {
         &self.pending.config
     }
@@ -996,5 +1008,23 @@ mod tests {
 
         m.set(Edit::Rtc(true));
         assert!(m.config().ei.is_some_and(|e| e.rtc));
+    }
+
+    /// What strands a saved state is what a restore refuses: the configuration and the
+    /// ROMs, but not how RAM was filled. A character generator counted for nothing, because
+    /// only the configuration was compared, and the restart warned of no lost state.
+    #[test]
+    fn a_character_generator_strands_saved_states_and_a_ram_fill_does_not() {
+        let running = MachineConfig::default();
+        let mut m = model();
+        m.set(Edit::RamFill(RamFill::Pattern(0xE5)));
+        assert!(!m.strands_saved_states(&running));
+        m.set(Edit::CharSet(CharSource::Builtin(
+            trs80_core::roms::CharSet::Cg2,
+        )));
+        assert!(m.strands_saved_states(&running));
+        m.revert();
+        m.set(Edit::Ram(RamSize::K32));
+        assert!(m.strands_saved_states(&running));
     }
 }

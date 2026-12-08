@@ -1742,7 +1742,7 @@ impl App {
             recording,
             self.model.config(),
             checkpoints,
-            *self.model.config() != self.session.view().config,
+            self.model.strands_saved_states(&self.session.view().config),
             serial,
         )
     }

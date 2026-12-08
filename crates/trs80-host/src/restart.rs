@@ -111,16 +111,19 @@ impl RestartPlan {
         plan
     }
 
-    /// Whether restarting would throw something away that cannot be got back.
+    /// Whether restarting would throw something away that cannot be got back. Saved states
+    /// that will not restore count: they are the work a checkpoint was taken to keep.
     pub fn needs_confirmation(&self) -> bool {
-        !self.dirty.is_empty() || !self.lost.is_empty() || self.recording_armed
+        !self.dirty.is_empty()
+            || !self.lost.is_empty()
+            || self.recording_armed
+            || self.checkpoints_invalidated > 0
     }
 
-    /// The sentence that goes above the three buttons.
+    /// Everything worth saying before a restart, in one sentence: what would be thrown
+    /// away, and an endpoint left with no card. `None` when there is nothing to say. Asked
+    /// about only when [`needs_confirmation`](Self::needs_confirmation) says so.
     pub fn warning(&self) -> Option<String> {
-        if !self.needs_confirmation() {
-            return None;
-        }
         let mut parts: Vec<String> = Vec::new();
         if !self.dirty.is_empty() {
             let list: Vec<String> = self.dirty.iter().map(|n| n.to_string()).collect();
@@ -137,7 +140,20 @@ impl RestartPlan {
         for l in &self.lost {
             parts.push(l.describe());
         }
-        Some(parts.join("; "))
+        match self.checkpoints_invalidated {
+            0 => {}
+            n => parts.push(format!(
+                "{n} saved state{} will no longer restore, since a snapshot carries a \
+                 fingerprint of the machine it was taken on",
+                if n == 1 { "" } else { "s" }
+            )),
+        }
+        if self.serial_orphaned {
+            parts.push(
+                "the serial endpoint stays connected to a machine with no RS-232 card".into(),
+            );
+        }
+        (!parts.is_empty()).then(|| parts.join("; "))
     }
 }
 
@@ -362,5 +378,44 @@ mod tests {
             true,
         );
         assert!(p.serial_orphaned);
+    }
+
+    /// Saved states that a restart makes unrestorable are said, and asked about: they cannot
+    /// be got back. The plan counted them and nothing read the count, so Apply threw them
+    /// away without a word.
+    #[test]
+    fn saved_states_that_will_not_restore_are_named_and_asked_about() {
+        let p = RestartPlan::of(
+            &Default::default(),
+            &[false; 4],
+            &Default::default(),
+            None,
+            &disked(),
+            3,
+            true,
+            false,
+        );
+        assert!(p.needs_confirmation());
+        let w = p.warning().expect("a warning");
+        assert!(w.contains("3 saved states will no longer restore"), "{w}");
+    }
+
+    /// An endpoint left with no card is said, but asked about it is not: nothing is lost,
+    /// and the card can be fitted again.
+    #[test]
+    fn an_orphaned_serial_endpoint_is_said_without_asking() {
+        let p = RestartPlan::of(
+            &Default::default(),
+            &[false; 4],
+            &Default::default(),
+            None,
+            &disked(),
+            0,
+            true,
+            true,
+        );
+        assert!(!p.needs_confirmation());
+        let w = p.warning().expect("a note");
+        assert!(w.contains("serial endpoint"), "{w}");
     }
 }

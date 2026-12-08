@@ -998,8 +998,9 @@ impl App {
         // emulator and was right about for a reason the comment does not give: egui
         // buttons are not focusable, so `wants_keyboard_input()` stays false and a modal
         // would sit there while every keystroke went into BASIC underneath it.
+        let warning = plan.warning();
         if self.confirm_restart {
-            if let Some(w) = plan.warning() {
+            if let Some(w) = warning {
                 ui.colored_label(WARN, w);
             }
             ui.horizontal(|ui| {
@@ -1016,6 +1017,11 @@ impl App {
                 }
             });
             return;
+        }
+        // Said before Apply as well, so what a restart will cost is read before it is asked
+        // about, and what it costs nothing to know (an endpoint left with no card) is said.
+        if let Some(w) = warning {
+            ui.small(w);
         }
 
         ui.horizontal(|ui| {
@@ -1119,6 +1125,32 @@ mod tests {
         }
         app.session.shutdown();
         out
+    }
+
+    /// A RAM change pending over a saved checkpoint says, before Apply, that the checkpoint
+    /// will not restore, and Apply asks first. The two notes that said it were deleted, and
+    /// the count went on being worked out for nobody.
+    #[test]
+    fn the_footer_says_a_saved_state_will_not_restore() {
+        let mut app = crate::testkit::app(MachineConfig::ei_48k(), Speed::Paused);
+        app.session.with(|c| {
+            let snap = c.machine.snapshot();
+            c.checkpoints.insert("before".into(), snap);
+        });
+        app.model.set(Edit::Ram(trs80_core::RamSize::K32));
+        let said = {
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(700.0, 400.0))
+                .build_ui(|ui| app.setup_footer(ui));
+            harness.run();
+            crate::testkit::text(&harness, crate::testkit::any)
+        };
+        assert!(
+            said.contains("1 saved state will no longer restore"),
+            "{said}"
+        );
+        assert!(app.restart_plan().needs_confirmation());
+        app.session.shutdown();
     }
 
     #[test]

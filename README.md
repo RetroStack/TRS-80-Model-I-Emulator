@@ -391,7 +391,10 @@ schema budget is unchanged. Two are worth calling out:
   Interface decoding eight ports and the card claiming four. Both directions run at
   their own baud rate, the frame format changes how long a character takes, and
   `--serial` says what is on the other end: `loopback`, `tcp:HOST:PORT` to dial out,
-  `listen:PORT` to wait for a connection, or `none` for a card with nothing attached.
+  `listen:PORT` to wait for a connection, or `none` for a card with nothing attached. A
+  peer on a socket raises carrier and data set ready, with clear to send following the
+  card's request, and drops them when it leaves; a `listen:` endpoint then waits for the
+  next caller, and the coming and going is said once on stderr.
 - **The cassette**, in `.CAS`, `.WAV` and `.CPT`, at 500 baud and Level I's 250, with
   two decks and a recorder, and CLOAD works on every Level II build. Level I's tapes have a
   frame of their own, read off its ROM: `trs80 tape info` names one and `tape extract`

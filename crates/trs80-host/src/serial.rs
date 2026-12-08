@@ -9,7 +9,7 @@
 //! makes a session with a modem or a terminal programme reviewable afterwards.
 
 use std::io::{ErrorKind, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
 use trs80_core::serial::{control, modem};
 use trs80_core::Machine;
@@ -20,6 +20,10 @@ use trs80_core::Machine;
 /// without limit. What falls off the front is counted, so a transcript can say it is
 /// incomplete rather than being silently short.
 const TRANSCRIPT_MAX: usize = 1 << 20;
+
+/// How much a peer that reads slowly may fall behind before what it has not taken is counted
+/// as lost: about a minute of 9600 baud.
+const PENDING_MAX: usize = 1 << 16;
 
 #[derive(Debug)]
 pub enum SerialError {
@@ -62,10 +66,68 @@ pub enum Endpoint {
     /// `TXD` wired to `RXD`, which is what a loopback plug does and the cheapest way to
     /// check a driver end to end.
     Loopback,
-    /// A socket, read without blocking so a quiet peer never stalls the machine.
-    Tcp(TcpStream),
+    /// A socket, read and written without blocking so a quiet or slow peer never stalls the
+    /// machine.
+    Tcp(Link),
     /// Waiting for someone to connect.
     Listening(TcpListener),
+    /// A dialled peer that hung up. The line is dead, and says so, until another endpoint is
+    /// plugged in.
+    Closed,
+}
+
+/// A connected socket and what goes with it.
+#[derive(Debug)]
+pub struct Link {
+    stream: TcpStream,
+    /// Who is on the other end, for what is said when they come and go.
+    peer: Option<SocketAddr>,
+    /// What a `listen:` endpoint was waiting on, to go back to when this peer leaves.
+    listener: Option<TcpListener>,
+    /// What the machine sent that the socket has not taken yet.
+    pending: Vec<u8>,
+}
+
+impl Link {
+    fn new(stream: TcpStream, listener: Option<TcpListener>) -> Link {
+        Link {
+            peer: stream.peer_addr().ok(),
+            stream,
+            listener,
+            pending: Vec::new(),
+        }
+    }
+}
+
+/// A peer on the line: carrier and data set ready, and clear to send following the card's
+/// request, as a modem's would. TCP left all three deasserted, so software that checks for
+/// carrier never saw any.
+fn carrier(card: &mut trs80_core::serial::Serial) {
+    let mut lines = modem::DSR | modem::CD;
+    if card.control() & control::RTS != 0 {
+        lines |= modem::CTS;
+    }
+    card.set_modem(lines);
+}
+
+/// Write what the socket will take of `pending` now, keeping the rest for the next pump. An
+/// error other than "would block" means the peer has gone.
+fn write_pending(out: &mut impl Write, pending: &mut Vec<u8>) -> std::io::Result<()> {
+    let mut written = 0;
+    let result = loop {
+        if written == pending.len() {
+            break Ok(());
+        }
+        match out.write(&pending[written..]) {
+            Ok(0) => break Err(ErrorKind::WriteZero.into()),
+            Ok(n) => written += n,
+            Err(e) if e.kind() == ErrorKind::WouldBlock => break Ok(()),
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) => break Err(e),
+        }
+    };
+    pending.drain(..written);
+    result
 }
 
 impl Endpoint {
@@ -84,7 +146,7 @@ impl Endpoint {
             let stream = TcpStream::connect(addr).map_err(named)?;
             stream.set_nodelay(true).map_err(named)?;
             stream.set_nonblocking(true).map_err(named)?;
-            return Ok(Endpoint::Tcp(stream));
+            return Ok(Endpoint::Tcp(Link::new(stream, None)));
         }
         if let Some(port) = s.strip_prefix("listen:") {
             // Not `unwrap_or(0)`: port 0 means "any free port", so `listen:hhtp` used
@@ -109,6 +171,7 @@ impl Endpoint {
             Endpoint::Loopback => "loopback",
             Endpoint::Tcp(_) => "tcp",
             Endpoint::Listening(_) => "listening",
+            Endpoint::Closed => "closed",
         }
     }
 }
@@ -123,6 +186,12 @@ pub struct SerialHost {
     dropped: u64,
     /// Bytes received from the endpoint, for a front-end that wants to show them.
     received: Vec<u8>,
+    /// Bytes the machine sent that no peer got: written after one hung up, or left unsent
+    /// when it did.
+    lost: u64,
+    /// What was said about peers coming and going, for the tests to count.
+    #[cfg(test)]
+    said: Vec<String>,
 }
 
 impl SerialHost {
@@ -169,16 +238,22 @@ impl SerialHost {
                     card.receive(b, cycle);
                 }
             }
-            Endpoint::Tcp(stream) => {
-                if !sent.is_empty() {
-                    // A peer that has gone away is not a reason to stop the machine: a
-                    // real serial line does not fail, it just goes quiet.
-                    let _ = stream.write_all(&sent);
+            Endpoint::Tcp(link) => {
+                carrier(card);
+
+                // What the socket will not take yet waits for the next pump, up to a point.
+                link.pending.extend_from_slice(&sent);
+                let mut gone = write_pending(&mut link.stream, &mut link.pending).is_err();
+                if link.pending.len() > PENDING_MAX {
+                    let excess = link.pending.len() - PENDING_MAX;
+                    link.pending.drain(..excess);
+                    self.lost += excess as u64;
                 }
                 let mut buf = [0u8; 256];
-                loop {
-                    match stream.read(&mut buf) {
-                        Ok(0) => break,
+                while !gone {
+                    match link.stream.read(&mut buf) {
+                        // The end of the stream: the peer has hung up.
+                        Ok(0) => gone = true,
                         Ok(n) => {
                             for &b in &buf[..n] {
                                 card.receive(b, cycle);
@@ -186,19 +261,75 @@ impl SerialHost {
                             self.received.extend_from_slice(&buf[..n]);
                         }
                         Err(e) if e.kind() == ErrorKind::WouldBlock => break,
-                        Err(_) => break,
+                        Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                        Err(_) => gone = true,
                     }
                 }
-            }
-            Endpoint::Listening(listener) => {
-                if let Ok((stream, peer)) = listener.accept() {
-                    crate::diag::debug(|| format!("serial: {peer} connected"));
-                    let _ = stream.set_nodelay(true);
-                    let _ = stream.set_nonblocking(true);
-                    self.endpoint = Endpoint::Tcp(stream);
+                if gone {
+                    // A peer that has gone away is not a reason to stop the machine: a real
+                    // serial line does not fail, it loses carrier.
+                    card.set_modem(0);
+                    self.hang_up();
                 }
             }
+            Endpoint::Listening(listener) => match listener.accept() {
+                Ok((stream, _)) => {
+                    let _ = stream.set_nodelay(true);
+                    let _ = stream.set_nonblocking(true);
+                    self.answer(stream);
+                    carrier(card);
+                }
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {}
+                Err(e) => crate::diag::debug(|| format!("serial: accept failed: {e}")),
+            },
+            Endpoint::Closed => self.lost += sent.len() as u64,
         }
+    }
+
+    /// Take a caller on a `listen:` endpoint, which keeps its listener for when they leave.
+    fn answer(&mut self, stream: TcpStream) {
+        if let Endpoint::Listening(listener) = std::mem::take(&mut self.endpoint) {
+            let link = Link::new(stream, Some(listener));
+            let who = Self::who(link.peer);
+            self.endpoint = Endpoint::Tcp(link);
+            self.say(format!("serial peer {who} connected"));
+        }
+    }
+
+    /// The peer has gone: a `listen:` endpoint waits for the next one, and a dialled one is
+    /// closed. Said once, with whatever it never got.
+    fn hang_up(&mut self) {
+        if let Endpoint::Tcp(link) = std::mem::take(&mut self.endpoint) {
+            let unsent = link.pending.len() as u64;
+            self.lost += unsent;
+            let who = Self::who(link.peer);
+            self.endpoint = match link.listener {
+                Some(listener) => Endpoint::Listening(listener),
+                None => Endpoint::Closed,
+            };
+            self.say(match unsent {
+                0 => format!("serial peer {who} closed the line"),
+                n => {
+                    format!("serial peer {who} closed the line; {n} byte(s) it never got are lost")
+                }
+            });
+        }
+    }
+
+    fn who(peer: Option<SocketAddr>) -> String {
+        peer.map_or_else(|| "on the other end".to_string(), |p| p.to_string())
+    }
+
+    /// A peer coming or going: once, as it happens, never once a slice.
+    fn say(&mut self, line: String) {
+        crate::diag::warn(&line);
+        #[cfg(test)]
+        self.said.push(line);
+    }
+
+    /// Bytes the machine sent that no peer got.
+    pub fn lost(&self) -> u64 {
+        self.lost
     }
 
     /// Everything the machine has sent.
@@ -376,6 +507,120 @@ mod tests {
         assert_eq!(got, b"OK", "the socket's reply never reached the machine");
         assert_eq!(host.transcript(), b"AT");
         assert_eq!(host.received(), b"OK");
+    }
+
+    /// Pump until `done`, or fail after a second of real time: a socket's other end moves on
+    /// its own clock.
+    fn pump_until(m: &mut Machine, host: &mut SerialHost, done: impl Fn(&SerialHost) -> bool) {
+        for _ in 0..1000 {
+            m.run_cycles(600);
+            host.pump(m);
+            if done(host) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        panic!("the endpoint never got there: {}", host.endpoint().label());
+    }
+
+    /// A peer that connects raises carrier, and one that leaves drops it. A `listen:`
+    /// endpoint then waits again, and takes the next caller. TCP never touched the modem
+    /// lines, so carrier-checking software saw no carrier all connection; and the endpoint
+    /// gave up its listener on the first accept, so a second caller was refused.
+    #[test]
+    fn a_listener_raises_carrier_and_takes_the_next_caller() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut m = machine();
+        let mut host = SerialHost {
+            endpoint: Endpoint::Listening(listener),
+            ..Default::default()
+        };
+        m.hw.io_write(0xE8, control::DTR | control::RTS);
+
+        let first = TcpStream::connect(addr).unwrap();
+        pump_until(&mut m, &mut host, |h| h.endpoint().label() == "tcp");
+        let up = m.hw.io_read(0xE8);
+        assert_ne!(up & modem::CD, 0, "carrier while a peer is there");
+        assert_ne!(up & modem::DSR, 0, "and data set ready");
+        assert_ne!(up & modem::CTS, 0, "and clear to send, following RTS");
+
+        drop(first);
+        pump_until(&mut m, &mut host, |h| h.endpoint().label() == "listening");
+        let down = m.hw.io_read(0xE8);
+        assert_eq!(
+            down & (modem::CD | modem::DSR | modem::CTS),
+            0,
+            "dropped with the peer"
+        );
+        for _ in 0..20 {
+            host.pump(&mut m);
+        }
+
+        let mut second = TcpStream::connect(addr).unwrap();
+        pump_until(&mut m, &mut host, |h| h.endpoint().label() == "tcp");
+        second.write_all(b"Z").unwrap();
+        pump_until(&mut m, &mut host, |h| h.received() == b"Z");
+        assert_eq!(
+            host.said.len(),
+            3,
+            "each coming and going said once: {:?}",
+            host.said
+        );
+        assert!(host.said[0].ends_with("connected"), "{:?}", host.said);
+        assert!(host.said[1].contains("closed"), "{:?}", host.said);
+        assert!(host.said[2].ends_with("connected"), "{:?}", host.said);
+    }
+
+    /// A dialled peer that hangs up leaves the line closed, and says so, and what the
+    /// machine sends after that is counted as lost rather than written into nothing. The
+    /// endpoint stayed `tcp`, its end of file read as "no data yet", every slice.
+    #[test]
+    fn a_dialled_peer_hanging_up_closes_the_line() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut m = machine();
+        let mut host = SerialHost::default();
+        host.connect(&format!("tcp:{addr}")).unwrap();
+        let (peer, _) = listener.accept().unwrap();
+        drop(peer);
+        pump_until(&mut m, &mut host, |h| h.endpoint().label() == "closed");
+        send(&mut m, b'X', &mut host);
+        assert_eq!(host.lost(), 1, "the byte sent to nobody");
+        assert_eq!(host.said.len(), 1, "{:?}", host.said);
+    }
+
+    /// A socket that takes only part of what is written keeps the rest for the next pump.
+    /// `write_all` on a socket that would block dropped the remainder, though the transcript
+    /// said it was sent.
+    #[test]
+    fn what_a_slow_reader_cannot_take_yet_waits() {
+        struct Slow(Vec<u8>, usize);
+        impl Write for Slow {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                if self.1 == 0 {
+                    return Err(ErrorKind::WouldBlock.into());
+                }
+                let n = b.len().min(self.1);
+                self.0.extend_from_slice(&b[..n]);
+                self.1 -= n;
+                Ok(n)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut slow = Slow(Vec::new(), 3);
+        let mut pending = b"HELLO".to_vec();
+        assert!(write_pending(&mut slow, &mut pending).is_ok());
+        assert_eq!(
+            (slow.0.as_slice(), pending.as_slice()),
+            (&b"HEL"[..], &b"LO"[..])
+        );
+        slow.1 = 10;
+        assert!(write_pending(&mut slow, &mut pending).is_ok());
+        assert_eq!((slow.0.as_slice(), pending.len()), (&b"HELLO"[..], 0));
     }
 
     /// An endpoint that cannot be reached, and a log that cannot be written, are named. The

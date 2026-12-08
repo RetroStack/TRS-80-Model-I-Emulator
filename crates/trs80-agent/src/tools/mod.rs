@@ -1120,8 +1120,9 @@ impl Agent {
                 let sent = ctx.serial.transcript();
                 let got = ctx.serial.received();
                 let dropped = ctx.serial.dropped();
+                let lost = ctx.serial.lost();
                 format!(
-                    "serial {} {rx}/{tx} baud, sent {} byte(s){}, received {} byte(s)\n",
+                    "serial {} {rx}/{tx} baud, sent {} byte(s){}, received {} byte(s){}\n",
                     ctx.serial.endpoint().label(),
                     sent.len(),
                     if dropped > 0 {
@@ -1130,6 +1131,11 @@ impl Agent {
                         String::new()
                     },
                     got.len(),
+                    if lost > 0 {
+                        format!(", {lost} byte(s) no peer got")
+                    } else {
+                        String::new()
+                    },
                 )
             });
             out.push_str(&line);

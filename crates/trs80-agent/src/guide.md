@@ -276,6 +276,12 @@ which matters when the other end is a socket: bytes the machine sent over
 `--serial tcp:HOST:PORT` have left the emulator, and this is the only way to see what
 they were. The transcript is bounded, and says how many it dropped off the front.
 
+The first word after `serial` is the line's state: `none`, `loopback`, `listening` (a
+`listen:` endpoint with nobody connected), `tcp` (a peer on the line, with carrier up) or
+`closed` (a dialled peer hung up). A peer that leaves a `listen:` endpoint puts it back to
+`listening` for the next caller. Bytes sent with no peer to take them are counted at the end
+of the line: `, 3 byte(s) no peer got`.
+
 `trs80_state what:["events"]` drains everything the machine has reported since the last
 time you asked — `events none` when there is nothing. Printer output is the common case
 and comes back as one quoted string rather than as byte events:

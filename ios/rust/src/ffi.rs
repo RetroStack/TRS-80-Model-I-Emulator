@@ -670,7 +670,9 @@ pub unsafe extern "C" fn trs80_audio_port_free(port: *mut c_void) {
 
 // ---- files --------------------------------------------------------------------------
 
-/// Every one-name file operation, dispatched on `op`. See the `TRS80_OP_` constants.
+/// Every one-name file operation, dispatched on `op`. See the `TRS80_OP_` constants. Returns
+/// the sentence to show, which the caller frees, or null with the reason in
+/// `trs80_last_error`.
 ///
 /// # Safety
 ///
@@ -681,15 +683,15 @@ pub unsafe extern "C" fn trs80_file(
     op: c_int,
     index: c_int,
     name: *const c_char,
-) -> bool {
-    guarded(false, || {
-        let emu = emu!(handle, false);
+) -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        let emu = emu!(handle, std::ptr::null_mut());
         let name = borrow(name).unwrap_or("");
         match emu.file_op(op, index, name) {
-            Ok(()) => true,
+            Ok(said) => hand_over(said),
             Err(e) => {
                 remember(e);
-                false
+                std::ptr::null_mut()
             }
         }
     })
@@ -1375,7 +1377,7 @@ mod tests {
                 longs.as_mut_ptr(),
                 doubles.as_mut_ptr()
             ));
-            assert!(!trs80_file(null, OP_FLUSH_DISKS, 0, std::ptr::null()));
+            assert!(trs80_file(null, OP_FLUSH_DISKS, 0, std::ptr::null()).is_null());
             assert!(trs80_text(null, TEXT_DETAILS, 0, 0).is_null());
             assert_eq!(trs80_peek(null, 0, lamps.as_mut_ptr(), 7), 0);
             assert!(trs80_text(null, TEXT_DEBUG, 0, 0).is_null());

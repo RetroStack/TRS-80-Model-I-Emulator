@@ -323,13 +323,14 @@ enum {
 };
 
 /**
- * Every one-name file operation.
+ * Every one-name file operation. Returns the sentence to show, which the caller frees, or
+ * null with the reason in `trs80_last_error`.
  *
  * `name` is relative to the machine's root and **may not leave it**. That is checked in
  * Rust rather than left to the sandbox: the sandbox's refusal is a permission error that
  * says nothing useful, and on a jailbroken device there is no refusal at all.
  */
-bool trs80_file(trs80_t *handle, int op, int index, const char *name);
+char *trs80_file(trs80_t *handle, int op, int index, const char *name);
 
 /** Load a .cmd, .bas or .asm. Returns JSON `{"said": ..., "entry": ...}`. Caller frees. */
 char *trs80_load_program(trs80_t *handle, const char *name);

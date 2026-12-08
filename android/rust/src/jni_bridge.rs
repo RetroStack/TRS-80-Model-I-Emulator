@@ -702,26 +702,27 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeAudioPull(
 
 // ---- media, files and panels --------------------------------------------------------
 
-/// Every call that takes one name and returns nothing.
+/// Every call that takes one name, answered with the sentence to show, or null after throwing.
 ///
 /// A table rather than sixteen near-identical functions. The operation crosses as a
 /// small integer because it is the app's own enum on the other side, and a string would
 /// have to be parsed on the hot side of a boundary for no benefit.
 #[no_mangle]
-pub extern "system" fn Java_org_retrostack_trs80_Native_nativeFile(
-    mut env: JNIEnv,
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeFile<'a>(
+    mut env: JNIEnv<'a>,
     _class: JClass,
     handle: jlong,
     op: jint,
     index: jint,
     name: JString,
-) -> jboolean {
+) -> JString<'a> {
     guarded(&mut env, |env| {
-        let emu = emu!(handle, JNI_FALSE);
+        let null = JString::from(JObject::null());
+        let emu = emu!(handle, null);
         let name = rust_string(env, &name).unwrap_or_default();
         match emu.file_op(op, index, &name) {
-            Ok(()) => JNI_TRUE,
-            Err(e) => throw(env, &e, JNI_FALSE),
+            Ok(said) => java_string(env, &said),
+            Err(e) => throw(env, &e, null),
         }
     })
 }

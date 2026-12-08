@@ -348,7 +348,7 @@ struct ContentView: View {
             // every plane at once.
             machine.padRelease()
             machine.releaseAll()
-            machine.flushDisks()
+            machine.flushDisks(quiet: true)
             machine.pause()
             audio.stop()
         @unknown default:

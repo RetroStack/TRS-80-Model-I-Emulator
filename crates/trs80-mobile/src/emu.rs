@@ -1306,10 +1306,7 @@ impl Emu {
     /// none is a `.cas`. Never over a file already there: the library holds what a person
     /// kept, and a take saved under a name in use would replace it without a word.
     pub fn save_tape(&self, name: &str) -> Result<usize, String> {
-        let name = match Path::new(name).extension() {
-            Some(_) => name.to_string(),
-            None => format!("{name}.cas"),
-        };
+        let name = take_name(name);
         let path = self.resolve(&name)?;
         if path.exists() {
             return Err(format!(
@@ -1591,7 +1588,8 @@ impl Emu {
                     return Ok(said);
                 };
                 self.start_at(at)?;
-                Ok(format!("{saved}: started at 0x{at:04X}"))
+                // Bare hex, as every other address the apps show.
+                Ok(format!("{saved}: started at {at:04X}"))
             }
             Action::Boot => {
                 self.eject_disk(0)?;
@@ -2362,6 +2360,14 @@ fn lay_over(
     }
 }
 
+/// The name a take is saved under: as given when it has an extension, otherwise a `.cas`.
+pub(crate) fn take_name(name: &str) -> String {
+    match Path::new(name).extension() {
+        Some(_) => name.to_string(),
+        None => format!("{name}.cas"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2823,6 +2829,48 @@ mod tests {
         std::fs::write(root.join("tape.snap"), [0u8; 256]).unwrap();
         let said = e.load_state("tape.snap").unwrap_err();
         assert!(said.contains("not a saved state"), "{said}");
+        e.shutdown();
+    }
+
+    /// A file operation answers with the sentence to show, in the desktop's words and with the
+    /// bare file name. Both apps wrote their own: "disks written back" after every flush, with
+    /// no disk in at all, and "drive 0 emptied" when its changes had just been written back.
+    #[test]
+    fn a_file_operation_says_what_it_did() {
+        use crate::abi::*;
+        let root = temp_root("said");
+        std::fs::create_dir_all(root.join("media")).unwrap();
+        let mut e = Emu::new(MachineConfig::ei_48k_disk(), root, Look::default()).unwrap();
+        let scribble = |e: &Emu| {
+            e.session.with(|c| {
+                let fdc = c.machine.hw.fdc.as_mut().unwrap();
+                fdc.drives[1].track_mut(0).unwrap().bytes[100] ^= 0xFF;
+            })
+        };
+        assert_eq!(
+            e.file_op(OP_FLUSH_DISKS, 0, "").unwrap(),
+            "nothing to write back"
+        );
+        assert_eq!(
+            e.file_op(OP_NEW_BLANK_DISK, 1, "media/blank.dsk").unwrap(),
+            "drive 1: a blank disk, blank.dsk"
+        );
+        scribble(&e);
+        assert_eq!(
+            e.file_op(OP_FLUSH_DISKS, 0, "").unwrap(),
+            "1 disk written back"
+        );
+        scribble(&e);
+        assert_eq!(
+            e.file_op(OP_EJECT_DISK, 1, "").unwrap(),
+            "drive 1 ejected, changes written back"
+        );
+        assert_eq!(
+            e.file_op(OP_INSERT_DISK, 1, "media/blank.dsk").unwrap(),
+            "drive 1: blank.dsk"
+        );
+        assert_eq!(e.file_op(OP_EJECT_DISK, 1, "").unwrap(), "drive 1 ejected");
+        assert_eq!(e.file_op(OP_EJECT_TAPE, 0, "").unwrap(), "deck 0 ejected");
         e.shutdown();
     }
 
@@ -3740,7 +3788,7 @@ mod tests {
         std::fs::write(media.join("Game.cmd"), b"mine").unwrap();
 
         let said = e.store_load("g").unwrap();
-        assert_eq!(said, "Game (2).cmd: started at 0x5200");
+        assert_eq!(said, "Game (2).cmd: started at 5200");
         assert_eq!(std::fs::read(media.join("Game.cmd")).unwrap(), b"mine");
         assert_eq!(
             std::fs::read(media.join("Game (2).cmd")).unwrap(),

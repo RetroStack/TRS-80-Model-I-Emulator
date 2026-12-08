@@ -133,37 +133,83 @@ pub fn missed(missed: i32, why: String) -> Result<String, KeyTrouble> {
 
 impl Emu {
     /// Every operation that takes a slot and a name and answers nothing, by its `OP_` number.
-    pub fn file_op(&mut self, op: i32, index: i32, name: &str) -> Result<(), String> {
+    ///
+    /// Answers the sentence to show, in the desktop's words and with the bare file name. Each
+    /// app wrote its own, and they had drifted: "disks written back" after every flush, with no
+    /// disk in at all, and "drive 0 emptied" when its changes had just been written back,
+    /// because the count and the write-back were thrown away here.
+    pub fn file_op(&mut self, op: i32, index: i32, name: &str) -> Result<String, String> {
         let slot = index.max(0) as usize;
-        match op {
-            OP_INSERT_DISK => self.insert_disk(slot, name).map(|_| ()),
-            OP_EJECT_DISK => self.eject_disk(slot).map(|_| ()),
-            OP_FLUSH_DISKS => self.flush_disks().map(|_| ()),
-            OP_INSERT_TAPE => self.insert_tape(slot, name),
+        // A library file is named as the desktop names one, without `media/` or `saves/`.
+        let shown = std::path::Path::new(name)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| name.to_string());
+        Ok(match op {
+            OP_INSERT_DISK => {
+                self.insert_disk(slot, name)?;
+                format!("drive {slot}: {shown}")
+            }
+            OP_EJECT_DISK => match self.eject_disk(slot)? {
+                true => format!("drive {slot} ejected, changes written back"),
+                false => format!("drive {slot} ejected"),
+            },
+            OP_FLUSH_DISKS => match self.flush_disks()? {
+                0 => "nothing to write back".to_string(),
+                1 => "1 disk written back".to_string(),
+                n => format!("{n} disks written back"),
+            },
+            OP_INSERT_TAPE => {
+                self.insert_tape(slot, name)?;
+                // How to load it, from the tape: CLOAD for BASIC, SYSTEM and its name for
+                // machine code.
+                match self.tape_hint(slot) {
+                    hint if hint.is_empty() => format!("deck {slot}: {shown}"),
+                    hint => format!("deck {slot}: {shown} — {hint}"),
+                }
+            }
             OP_EJECT_TAPE => {
                 self.eject_tape(slot);
-                Ok(())
+                format!("deck {slot} ejected")
             }
             OP_RECORD => {
                 self.record(slot);
-                Ok(())
+                format!("recording deck {slot}")
             }
             OP_STOP_RECORDING => {
                 self.stop_recording();
-                Ok(())
+                "recording stopped".to_string()
             }
-            OP_SAVE_TAPE => self.save_tape(name).map(|_| ()),
-            OP_SAVE_STATE => self.save_state(name),
-            OP_LOAD_STATE => self.load_state(name),
+            OP_SAVE_TAPE => {
+                let n = self.save_tape(name)?;
+                format!("wrote {n} bytes to {}", crate::emu::take_name(&shown))
+            }
+            OP_SAVE_STATE => {
+                self.save_state(name)?;
+                format!("saved {shown}")
+            }
+            OP_LOAD_STATE => {
+                self.load_state(name)?;
+                format!("restored {shown}")
+            }
             OP_REWIND_TAPE => {
                 self.rewind_tape(slot);
-                Ok(())
+                format!("deck {slot} rewound")
             }
-            OP_PROTECT_DISK => self.protect_disk(slot, true),
-            OP_UNPROTECT_DISK => self.protect_disk(slot, false),
-            OP_NEW_BLANK_DISK => self.new_blank_disk(slot, name),
-            other => Err(format!("no file operation numbered {other}")),
-        }
+            OP_PROTECT_DISK => {
+                self.protect_disk(slot, true)?;
+                format!("drive {slot} write-protected")
+            }
+            OP_UNPROTECT_DISK => {
+                self.protect_disk(slot, false)?;
+                format!("drive {slot} can be written to")
+            }
+            OP_NEW_BLANK_DISK => {
+                self.new_blank_disk(slot, name)?;
+                format!("drive {slot}: a blank disk, {shown}")
+            }
+            other => return Err(format!("no file operation numbered {other}")),
+        })
     }
 
     /// Every readout that comes back as text, by its `TEXT_` number, the static ones included.

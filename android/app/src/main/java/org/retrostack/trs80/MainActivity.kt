@@ -272,7 +272,7 @@ class MainActivity : ComponentActivity() {
             // every plane at once.
             it.padRelease()
             it.releaseAll()
-            it.flushDisks()
+            it.flushDisks(quiet = true)
             it.pause()
         }
         // Unsaved source outlives the activity and the process: see [Draft].

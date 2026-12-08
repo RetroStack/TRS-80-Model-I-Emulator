@@ -410,48 +410,39 @@ class Machine private constructor(
 
     // ---- media -------------------------------------------------------------------
 
-    fun insertDisk(drive: Int, name: String) = file(Native.Op.INSERT_DISK, drive, name) {
-        "drive $drive: $name"
-    }
+    // What each of these says comes back from the bridge, in the desktop's words: see
+    // `file_op` in the mobile crate's abi.rs.
 
-    fun ejectDisk(drive: Int) = file(Native.Op.EJECT_DISK, drive, "") {
-        "drive $drive emptied"
-    }
+    fun insertDisk(drive: Int, name: String) = file(Native.Op.INSERT_DISK, drive, name)
+
+    fun ejectDisk(drive: Int) = file(Native.Op.EJECT_DISK, drive, "")
 
     fun protectDisk(drive: Int, on: Boolean) =
-        file(if (on) Native.Op.PROTECT_DISK else Native.Op.UNPROTECT_DISK, drive, "") {
-            if (on) "drive $drive write-protected" else "drive $drive can be written to"
-        }
+        file(if (on) Native.Op.PROTECT_DISK else Native.Op.UNPROTECT_DISK, drive, "")
 
     /** Format a blank disk as [name] in the library and put it in [drive]. */
-    fun newBlankDisk(drive: Int, name: String) = file(Native.Op.NEW_BLANK_DISK, drive, name) {
-        "drive $drive: a blank disk, $name"
-    }
+    fun newBlankDisk(drive: Int, name: String) = file(Native.Op.NEW_BLANK_DISK, drive, name)
 
     /**
-     * Writes every changed disk back.
+     * Writes every changed disk back, and says how many.
      *
      * Also called when the app goes to the background, because a phone can kill the
      * process without warning and an unflushed disk is the one kind of data loss this
-     * emulator can actually cause.
+     * emulator can actually cause. That one is [quiet]: it says nothing unless it failed, so it
+     * no longer covers a message nobody has read with "disks written back".
      */
-    fun flushDisks() = file(Native.Op.FLUSH_DISKS, 0, "") { "disks written back" }
+    fun flushDisks(quiet: Boolean = false) = file(Native.Op.FLUSH_DISKS, 0, "", quiet)
 
-    // How to load it, from the tape: CLOAD for BASIC, SYSTEM and its name for machine code.
-    fun insertTape(deck: Int, name: String) = file(Native.Op.INSERT_TAPE, deck, name) {
-        "deck $deck: $name — ${text(Native.Text.TAPE_HINT, deck).orEmpty()}"
-    }
-
-    fun ejectTape(deck: Int) = file(Native.Op.EJECT_TAPE, deck, "") { "deck $deck emptied" }
-    fun rewindTape(deck: Int) = file(Native.Op.REWIND_TAPE, deck, "") { "deck $deck rewound" }
-    fun record(deck: Int) = file(Native.Op.RECORD, deck, "") { "recording deck $deck" }
-    fun stopRecording() = file(Native.Op.STOP_RECORDING, 0, "") { "recording stopped" }
-    fun saveTape(name: String) = file(Native.Op.SAVE_TAPE, 0, name) { "saved $name" }
-    fun saveState(name: String) = file(Native.Op.SAVE_STATE, 0, name) { "saved $name" }
-    fun loadState(name: String) = file(Native.Op.LOAD_STATE, 0, name) {
+    fun insertTape(deck: Int, name: String) = file(Native.Op.INSERT_TAPE, deck, name)
+    fun ejectTape(deck: Int) = file(Native.Op.EJECT_TAPE, deck, "")
+    fun rewindTape(deck: Int) = file(Native.Op.REWIND_TAPE, deck, "")
+    fun record(deck: Int) = file(Native.Op.RECORD, deck, "")
+    fun stopRecording() = file(Native.Op.STOP_RECORDING, 0, "")
+    fun saveTape(name: String) = file(Native.Op.SAVE_TAPE, 0, name)
+    fun saveState(name: String) = file(Native.Op.SAVE_STATE, 0, name)
+    fun loadState(name: String) {
         // The library let go of every key the snapshot was holding.
-        _released.value++
-        "restored $name"
+        if (file(Native.Op.LOAD_STATE, 0, name)) _released.value++
     }
 
     fun loadProgram(name: String): Int? = guardValue(null) {
@@ -720,9 +711,13 @@ class Machine private constructor(
         }
     }
 
-    private inline fun file(op: Int, index: Int, name: String, said: () -> String) = guard {
-        if (Native.nativeFile(handle, op, index, name)) say(said())
-    }
+    /** Do a file operation and say what the bridge said it did; whether it worked. */
+    private fun file(op: Int, index: Int, name: String, quiet: Boolean = false): Boolean =
+        guardValue(false) {
+            val said = Native.nativeFile(handle, op, index, name) ?: return@guardValue false
+            if (!quiet) say(said)
+            true
+        }
 
     // ---- lifetime ----------------------------------------------------------------
 

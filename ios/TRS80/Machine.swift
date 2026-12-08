@@ -555,45 +555,39 @@ final class Machine {
 
     // MARK: - Media
 
-    func insertDisk(_ drive: Int, _ name: String) {
-        file(.insertDisk, drive, name, "drive \(drive): \(name)")
-    }
+    // What each of these says comes back from the library, in the desktop's words: see
+    // `file_op` in the mobile crate's abi.rs.
 
-    func ejectDisk(_ drive: Int) { file(.ejectDisk, drive, "", "drive \(drive) emptied") }
+    func insertDisk(_ drive: Int, _ name: String) { file(.insertDisk, drive, name) }
+
+    func ejectDisk(_ drive: Int) { file(.ejectDisk, drive, "") }
 
     func protectDisk(_ drive: Int, _ on: Bool) {
-        file(
-            on ? .protectDisk : .unprotectDisk, drive, "",
-            on ? "drive \(drive) write-protected" : "drive \(drive) can be written to")
+        file(on ? .protectDisk : .unprotectDisk, drive, "")
     }
 
     /// Format a blank disk as `name` in the library and put it in `drive`.
-    func newBlankDisk(_ drive: Int, _ name: String) {
-        file(.newBlankDisk, drive, name, "drive \(drive): a blank disk, \(name)")
-    }
+    func newBlankDisk(_ drive: Int, _ name: String) { file(.newBlankDisk, drive, name) }
 
-    /// Write every changed disk back to the file it came from.
+    /// Write every changed disk back to the file it came from, and say how many.
     ///
     /// Also called when the app goes to the background, because iOS suspends and then
     /// terminates a backgrounded app without warning, and an unflushed disk is the one
-    /// kind of data loss this emulator can actually cause.
-    func flushDisks() { file(.flushDisks, 0, "", "disks written back") }
+    /// kind of data loss this emulator can actually cause. That one is `quiet`: it says nothing
+    /// unless it failed, so it no longer covers a message nobody has read with "disks written
+    /// back".
+    func flushDisks(quiet: Bool = false) { file(.flushDisks, 0, "", quiet: quiet) }
 
-    // How to load it, from the tape: CLOAD for BASIC, SYSTEM and its name for machine code.
-    // Asked once the insert has worked, so the hint is the new tape's.
-    func insertTape(_ deck: Int, _ name: String) {
-        file(.insertTape, deck, name, "deck \(deck): \(name) — \(text(.tapeHint, deck) ?? "")")
-    }
-
-    func ejectTape(_ deck: Int) { file(.ejectTape, deck, "", "deck \(deck) emptied") }
-    func rewindTape(_ deck: Int) { file(.rewindTape, deck, "", "deck \(deck) rewound") }
-    func record(_ deck: Int) { file(.record, deck, "", "recording deck \(deck)") }
-    func stopRecording() { file(.stopRecording, 0, "", "recording stopped") }
-    func saveTape(_ name: String) { file(.saveTape, 0, name, "saved \(name)") }
-    func saveState(_ name: String) { file(.saveState, 0, name, "saved \(name)") }
+    func insertTape(_ deck: Int, _ name: String) { file(.insertTape, deck, name) }
+    func ejectTape(_ deck: Int) { file(.ejectTape, deck, "") }
+    func rewindTape(_ deck: Int) { file(.rewindTape, deck, "") }
+    func record(_ deck: Int) { file(.record, deck, "") }
+    func stopRecording() { file(.stopRecording, 0, "") }
+    func saveTape(_ name: String) { file(.saveTape, 0, name) }
+    func saveState(_ name: String) { file(.saveState, 0, name) }
     func loadState(_ name: String) {
         // The library lets go of every key the snapshot was holding.
-        if file(.loadState, 0, name, "restored \(name)") { released &+= 1 }
+        if file(.loadState, 0, name) { released &+= 1 }
     }
 
     /// Load a `.cmd`, `.bas` or `.asm`. Returns the entry point where the format has one.
@@ -1057,22 +1051,22 @@ final class Machine {
         )
     }
 
-    /// Do a file operation, and on success say `said`, worked out only then.
-    /// Answers whether it worked; most callers have nothing more to do either way.
+    /// Do a file operation, and say what the library said it did unless `quiet`. Answers
+    /// whether it worked; most callers have nothing more to do either way.
     @discardableResult
     private func file(
-        _ op: Native.Op, _ index: Int, _ name: String, _ said: @autoclosure () -> String
+        _ op: Native.Op, _ index: Int, _ name: String, quiet: Bool = false
     ) -> Bool {
         guard let h = handle else { return false }
-        let ok = name.withCString {
-            trs80_file(h, op.rawValue, Int32(index), $0)
+        let said = name.withCString {
+            Native.takingString(trs80_file(h, op.rawValue, Int32(index), $0))
         }
-        if ok {
-            say(said())
-        } else {
+        guard let said else {
             failed("that did not work")
+            return false
         }
-        return ok
+        if !quiet { say(said) }
+        return true
     }
 }
 

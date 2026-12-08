@@ -236,7 +236,8 @@ object Native {
     // ---- files --------------------------------------------------------------------
 
     /** Every one-name file operation. [op] is an [Op]. */
-    external fun nativeFile(handle: Long, op: Int, index: Int, name: String): Boolean
+    /** One file operation; the sentence to show, or null after throwing. */
+    external fun nativeFile(handle: Long, op: Int, index: Int, name: String): String?
 
     /** Loads a program. Returns JSON: `{"said": "...", "entry": 32512}`. */
     external fun nativeLoadProgram(handle: Long, name: String): String?

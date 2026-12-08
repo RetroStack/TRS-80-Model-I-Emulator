@@ -6,7 +6,6 @@
 use crate::icons::Icon;
 use crate::App;
 use eframe::egui;
-use trs80_agent::symbols;
 use trs80_host::MachineView;
 
 impl App {
@@ -108,7 +107,11 @@ impl App {
                     ui.colored_label(crate::WARN, stop.note());
                 }
                 crate::pills::draw(ui, &view.regs, &self.flash);
-                if let Some((base, name, off)) = symbols::nearest(view.pc) {
+                // The editor's labels while its build is the one in memory, over the ROM's
+                // names, as the agent overlays its own after assembling.
+                let mut syms = trs80_agent::symbols::Overlay::default();
+                syms.set(self.editor.live_labels().iter().cloned());
+                if let Some((base, name, off)) = syms.nearest(view.pc) {
                     if off < 0x200 {
                         ui.small(format!("{base:04X}+{off:X}  {name}"));
                     }
@@ -120,10 +123,7 @@ impl App {
                     crate::addr::addr_field(ui, &mut self.disasm_text, &mut self.disasm_at, 80.0);
                 });
                 let at = self.disasm_at;
-                // ROM names only: the window has no assembler of its own, so there are
-                // no user labels to overlay.
                 let listing = self.session.with(move |c| {
-                    let syms = trs80_agent::symbols::Overlay::default();
                     trs80_agent::encode::disassemble(at, 48, |a| c.machine.peek(a), Some(&syms))
                 });
                 egui::ScrollArea::vertical()

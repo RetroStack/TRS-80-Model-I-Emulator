@@ -158,6 +158,16 @@ pub(crate) enum Answer {
 }
 
 impl Editor {
+    /// The labels of the last build while its bytes are the ones in memory, for a
+    /// disassembly to name; nothing once the source has been edited or the build was never
+    /// loaded, since the addresses would then name something else.
+    pub(crate) fn live_labels(&self) -> &[(u16, String)] {
+        match (&self.built, self.breaks.state()) {
+            (Some(built), trs80_agent::asm::MapState::Live) => trs80_agent::asm::labels(built),
+            _ => &[],
+        }
+    }
+
     /// The file's name, or `untitled`.
     fn name(&self) -> String {
         match &self.path {
@@ -2811,6 +2821,32 @@ mod tests {
             app.session.with(|c| c.machine.breakpoints.contains(0x03E3)),
             "the other breakpoint must survive everything the editor does"
         );
+    }
+
+    /// While the editor's build is the one in memory, the debugger names its labels, as the
+    /// agent's disassembly does after assembling. It used ROM names only, under a comment
+    /// saying the window had no assembler, which it has had for some time.
+    #[test]
+    fn the_debugger_lists_the_editors_labels() {
+        let mut app = app();
+        app.editor.set_text(
+            "\tORG\t7D00h\nLOOP\tLD\tA,5\n\tJR\tLOOP\n\tEND\tLOOP\n".to_owned(),
+            None,
+        );
+        app.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
+        assert_eq!(app.editor.breaks.state(), trs80_agent::asm::MapState::Live);
+        app.show_debugger = true;
+        app.disasm_at = 0x7D00;
+        app.disasm_text = "7D00".into();
+        let view = (**app.session.view()).clone();
+        let mut harness = egui_kittest::Harness::new_state(
+            move |ctx, app: &mut crate::App| app.debugger_window(ctx, &view),
+            app,
+        );
+        harness.run();
+        let said = crate::testkit::text(&harness, crate::testkit::any);
+        assert!(said.contains("LOOP"), "{said}");
+        harness.state().session.shutdown();
     }
 
     /// A breakpoint asked for before there is a map is remembered, and armed when there is one.

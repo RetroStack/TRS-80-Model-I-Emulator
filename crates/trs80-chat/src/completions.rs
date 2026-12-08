@@ -73,12 +73,11 @@ const KEPT: [&str; 6] = [
 
 /// Read a reply from `from`.
 pub fn read(body: &[u8], from: &str) -> Result<Answer, String> {
-    let v: Value =
-        serde_json::from_slice(body).map_err(|e| format!("the reply was not JSON: {e}"))?;
+    let v: Value = serde_json::from_slice(body).map_err(|e| crate::text::not_json("reply", e))?;
     let choice = &v["choices"][0];
     let message = choice["message"]
         .as_object()
-        .ok_or_else(|| "the reply had no message".to_string())?;
+        .ok_or_else(|| crate::text::NO_MESSAGE.to_string())?;
     let mut kept: Map<String, Value> = message
         .iter()
         .filter(|(k, _)| KEPT.contains(&k.as_str()))

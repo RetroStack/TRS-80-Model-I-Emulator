@@ -79,11 +79,13 @@ pub fn tools(format: Format) -> Vec<Tool> {
     }
     tools.push(Tool {
         name: EDITOR.into(),
-        description: "Read or change the assembly source in the person's editor, which is what \
-                      Compile and Load use. read returns numbered lines, 400 at a time; replace \
-                      swaps old for new, where old must be in exactly one place; write replaces the \
-                      whole source, only for a small or new one, and only after reading it."
-            .into(),
+        // The limit from the constant the reader uses, so the two cannot disagree.
+        description: format!(
+            "Read or change the assembly source in the person's editor, which is what Compile \
+             and Load use. read returns numbered lines, {READ_LINES} at a time; replace swaps old \
+             for new, where old must be in exactly one place; write replaces the whole source, \
+             only for a small or new one, and only after reading it."
+        ),
         schema: json!({
             "type": "object",
             "properties": {
@@ -115,10 +117,7 @@ pub fn tools(format: Format) -> Vec<Tool> {
 /// Answer a machine call through the MCP dispatcher.
 pub fn machine(agent: &mut Agent, call: &Call) -> Outcome {
     let Some(mut input) = arguments(call) else {
-        return failed(
-            call,
-            "the arguments were not a JSON object; send them again as one",
-        );
+        return failed(call, crate::text::NOT_AN_OBJECT);
     };
     // A region the stricter formats had to send as text goes back to being what it holds.
     if let Some(region) = input.get("region").and_then(Value::as_str) {
@@ -178,10 +177,7 @@ fn digest(text: &str) -> u64 {
 /// comes back with the outcome when the call changed it.
 pub fn editor(call: &Call, buffer: &str, seen: &mut Seen) -> (Outcome, Option<String>) {
     let Some(input) = arguments(call) else {
-        let o = failed(
-            call,
-            "the arguments were not a JSON object; send them again as one",
-        );
+        let o = failed(call, crate::text::NOT_AN_OBJECT);
         return (o, None);
     };
     let ok = |text: String| Outcome {
@@ -371,9 +367,11 @@ pub(crate) fn capped(text: String) -> String {
         return text;
     }
     let mut cut: String = text.chars().take(RESULT_CHARS).collect();
-    cut.push_str(
-        "\n… cut at 8,000 characters: ask for less, such as a region, a range or a length",
-    );
+    // From the constant, so the note cannot name a limit the cut does not use.
+    cut.push_str(&format!(
+        "\n… cut at {RESULT_CHARS} characters: ask for less, such as a region, a range or a \
+         length"
+    ));
     cut
 }
 

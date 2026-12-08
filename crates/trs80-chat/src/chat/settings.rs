@@ -49,6 +49,9 @@ pub(super) struct Survey {
     note: Option<String>,
     /// Whether the list's request carried a key, which a refusal can then be blamed on.
     keyed: bool,
+    /// How many models could not be asked, and why the first could not.
+    failed: usize,
+    first_why: Option<String>,
 }
 
 impl Chat {
@@ -57,8 +60,7 @@ impl Chat {
     /// `address`. An answer to an earlier check is ignored once this one is asked.
     pub fn check(&mut self, provider: Provider, address: &str) {
         if provider == Provider::Ollama && !ollama::address_ok(address) {
-            self.checked =
-                Check::Failed(provider, "that is not an address Ollama can be at".into());
+            self.checked = Check::Failed(provider, crate::text::BAD_OLLAMA_ADDRESS.into());
             return self.touch();
         }
         let key = if provider.keyed() {
@@ -88,8 +90,7 @@ impl Chat {
     pub fn list(&mut self, provider: Provider, address: &str) {
         self.list_generation += 1;
         if provider == Provider::Ollama && !ollama::address_ok(address) {
-            self.listing =
-                Listing::Failed(provider, "that is not an address Ollama can be at".into());
+            self.listing = Listing::Failed(provider, crate::text::BAD_OLLAMA_ADDRESS.into());
             return self.touch();
         }
         let request = provider.list(address);
@@ -203,16 +204,38 @@ impl Chat {
         if generation != self.list_generation {
             return;
         }
-        if let Ok((200, body)) = &answer {
-            if ollama::takes_tools(body) {
-                self.survey.capable.push(name);
+        // A failed question was dropped, so a survey that could ask nothing read as a server
+        // whose models cannot call tools, with nothing to try again.
+        let why = match &answer {
+            Ok((200, body)) => {
+                if ollama::takes_tools(body) {
+                    self.survey.capable.push(name);
+                }
+                None
             }
+            Ok((status, body)) => Some(crate::wire::failure(*status, body, false).to_string()),
+            Err(missed) => Some(missed.said()),
+        };
+        if let Some(why) = why {
+            self.survey.failed += 1;
+            self.survey.first_why.get_or_insert(why);
         }
         self.survey.out = self.survey.out.saturating_sub(1);
         self.ask_next(generation);
         if self.survey.out == 0 {
             let order = std::mem::take(&mut self.survey.order);
             let capable = std::mem::take(&mut self.survey.capable);
+            if capable.is_empty() && self.survey.failed > 0 {
+                let why = self.survey.first_why.take().unwrap_or_default();
+                return self.listed(Listing::Failed(
+                    Provider::Ollama,
+                    format!(
+                        "could not ask {} of {} models what they can do: {why}",
+                        self.survey.failed,
+                        order.len()
+                    ),
+                ));
+            }
             let models = order
                 .into_iter()
                 .filter(|name| capable.contains(name))
@@ -345,8 +368,32 @@ mod tests {
 
         chat.check(Provider::Ollama, "http://localhost:11434/api");
         assert!(
-            matches!(chat.check_state(), Check::Failed(_, why) if why.contains("not an address"))
+            matches!(chat.check_state(), Check::Failed(_, why) if why.contains("must be http://"))
         );
+        session.shutdown();
+    }
+
+    /// A survey whose every question failed says so, with why, rather than that none of the
+    /// models can call tools: the window then offers to try again, where it offered nothing.
+    #[test]
+    fn a_survey_that_could_ask_nothing_says_why() {
+        let session = machine(Speed::Unthrottled);
+        let mut chat = Chat::new(setup(Provider::Ollama), factory(&session));
+        chat.list(Provider::Ollama, crate::providers::OLLAMA_ADDRESS);
+        let (ticket, _, _) = fetch(job(&mut chat));
+        let tags = br#"{"models":[{"name":"qwen3:4b"},{"name":"llama3:8b"}]}"#;
+        chat.done(ticket, Ok((200, tags.to_vec())));
+        let mut shows = Vec::new();
+        while let Some(job) = chat.next_job() {
+            shows.push(fetch(job));
+        }
+        for (ticket, _, _) in shows {
+            chat.done(ticket, Err("timed out".into()));
+        }
+        let Listing::Failed(Provider::Ollama, why) = chat.listing() else {
+            panic!("{:?}", chat.listing())
+        };
+        assert!(why.contains("2 of 2") && why.contains("timed out"), "{why}");
         session.shutdown();
     }
 

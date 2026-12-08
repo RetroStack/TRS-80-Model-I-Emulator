@@ -338,10 +338,7 @@ impl Chat {
             return self.fail("choose a model in the settings first".into());
         }
         if provider == Provider::Ollama && !crate::ollama::address_ok(&self.setup.address) {
-            return self.fail(
-                "Ollama's address must be http:// or https://, a host and a port, and no more"
-                    .into(),
-            );
+            return self.fail(crate::text::BAD_OLLAMA_ADDRESS.into());
         }
         let mut offered = tools::tools(provider.format());
         let index = self.skills.index();

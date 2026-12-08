@@ -285,10 +285,10 @@ impl Provider {
     /// [`Provider::chats`] says which are not for a conversation with tools.
     pub fn models(self, body: &[u8]) -> Result<Vec<Model>, String> {
         let v: Value =
-            serde_json::from_slice(body).map_err(|e| format!("the list was not JSON: {e}"))?;
+            serde_json::from_slice(body).map_err(|e| crate::text::not_json("list", e))?;
         let data = v["data"]
             .as_array()
-            .ok_or_else(|| "the list held no models".to_string())?;
+            .ok_or_else(|| crate::text::NO_MODELS.to_string())?;
         let mut models: Vec<Model> = data
             .iter()
             .filter(|m| match self {

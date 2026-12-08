@@ -23,6 +23,7 @@ pub(crate) mod messages;
 pub(crate) mod ollama;
 pub mod providers;
 pub(crate) mod skills;
+pub(crate) mod text;
 pub(crate) mod tools;
 pub(crate) mod transcript;
 pub mod wire;

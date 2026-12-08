@@ -114,11 +114,10 @@ pub fn chat(body: &Value, address: &str) -> Request {
 /// Calls come with their arguments as an object and, from older servers, with no id: one is made
 /// up for the result to name, though Ollama itself goes by the tool's name.
 pub fn read(body: &[u8], from: &str) -> Result<Answer, String> {
-    let v: Value =
-        serde_json::from_slice(body).map_err(|e| format!("the reply was not JSON: {e}"))?;
+    let v: Value = serde_json::from_slice(body).map_err(|e| crate::text::not_json("reply", e))?;
     let message = v["message"]
         .as_object()
-        .ok_or_else(|| "the reply had no message".to_string())?;
+        .ok_or_else(|| crate::text::NO_MESSAGE.to_string())?;
     let text = message
         .get("content")
         .and_then(Value::as_str)
@@ -172,11 +171,10 @@ pub fn tags(address: &str) -> Request {
 
 /// The names of the models in an answer to [`tags`].
 pub fn names(body: &[u8]) -> Result<Vec<String>, String> {
-    let v: Value =
-        serde_json::from_slice(body).map_err(|e| format!("the list was not JSON: {e}"))?;
+    let v: Value = serde_json::from_slice(body).map_err(|e| crate::text::not_json("list", e))?;
     let models = v["models"]
         .as_array()
-        .ok_or_else(|| "the list held no models".to_string())?;
+        .ok_or_else(|| crate::text::NO_MODELS.to_string())?;
     Ok(models
         .iter()
         .filter_map(|m| m["name"].as_str().or_else(|| m["model"].as_str()))

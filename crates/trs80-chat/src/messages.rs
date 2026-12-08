@@ -74,8 +74,7 @@ fn messages(c: &Conversation) -> Vec<Value> {
 
 /// Read a reply from `from`.
 pub fn read(body: &[u8], from: &str) -> Result<Answer, String> {
-    let v: Value =
-        serde_json::from_slice(body).map_err(|e| format!("the reply was not JSON: {e}"))?;
+    let v: Value = serde_json::from_slice(body).map_err(|e| crate::text::not_json("reply", e))?;
     let content = v["content"]
         .as_array()
         .ok_or_else(|| "the reply had no content".to_string())?;

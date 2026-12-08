@@ -4045,6 +4045,7 @@ mod tests {
         theirs!("trs80-chat", "ollama.rs"),
         theirs!("trs80-chat", "providers.rs"),
         theirs!("trs80-chat", "skills.rs"),
+        theirs!("trs80-chat", "text.rs"),
         theirs!("trs80-chat", "tools.rs"),
         theirs!("trs80-chat", "transcript.rs"),
         theirs!("trs80-chat", "wire.rs"),

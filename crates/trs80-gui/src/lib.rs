@@ -381,6 +381,8 @@ pub(crate) struct App {
     /// The last crawl. `None` until something asks, and never recomputed in a paint —
     /// `update` repaints every 16 ms and a crawl is a syscall per candidate.
     pub(crate) media_scan: Option<trs80_host::Scan>,
+    /// A crawl under way on a thread of its own, answered here.
+    pub(crate) media_scanning: Option<std::sync::mpsc::Receiver<trs80_host::Scan>>,
     pub(crate) show_media: bool,
     /// Which of the library window's tabs is showing.
     pub(crate) media_tab: library::MediaTab,
@@ -709,6 +711,7 @@ impl App {
             media_dir,
             media_filter: String::new(),
             media_scan: None,
+            media_scanning: None,
             show_media: false,
             media_tab: Default::default(),
             store: Default::default(),
@@ -4601,7 +4604,7 @@ mod tests {
         );
 
         let rows: Vec<(String, trs80_host::Media)> = app
-            .media_items()
+            .media_scan_now()
             .items
             .iter()
             .map(|i| (i.label.clone(), i.media.clone()))

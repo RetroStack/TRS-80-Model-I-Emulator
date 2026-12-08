@@ -56,17 +56,48 @@ impl App {
         }
     }
 
-    /// Crawl, and keep the result until something asks for a fresh one.
+    /// Crawl on a thread of its own, keeping what was found before until the answer comes. It
+    /// crawled in the paint, a syscall per candidate, so a large folder froze the window with
+    /// nothing to say it was busy.
     pub(crate) fn media_rescan(&mut self) {
-        self.media_scan = Some(self.library().scan());
+        let library = self.library();
+        let (sent, answer) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sent.send(library.scan());
+        });
+        self.media_scanning = Some(answer);
     }
 
-    /// The scan, crawling once if this is the first time anyone asked.
-    pub(crate) fn media_items(&mut self) -> &Scan {
-        if self.media_scan.is_none() {
+    /// The scan, if one has come: a crawl starts the first time anyone asks, and one that has
+    /// finished since is taken here.
+    pub(crate) fn media_items(&mut self) -> Option<&Scan> {
+        if let Some(answer) = &self.media_scanning {
+            match answer.try_recv() {
+                Ok(scan) => {
+                    self.media_scan = Some(scan);
+                    self.media_scanning = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.media_scanning = None,
+            }
+        } else if self.media_scan.is_none() {
             self.media_rescan();
         }
-        self.media_scan.as_ref().expect("just filled in")
+        self.media_scan.as_ref()
+    }
+
+    /// The scan, waiting for it: for what cannot draw a frame while it looks, as a test.
+    #[cfg(test)]
+    pub(crate) fn media_scan_now(&mut self) -> &Scan {
+        if self.media_scanning.is_none() {
+            self.media_rescan();
+        }
+        if let Some(answer) = self.media_scanning.take() {
+            if let Ok(scan) = answer.recv() {
+                self.media_scan = Some(scan);
+            }
+        }
+        self.media_scan.get_or_insert_with(Scan::default)
     }
 
     /// What the button says, and whether it should also start the program.
@@ -218,6 +249,12 @@ impl App {
             if ui.small_button("Rescan").clicked() || edited {
                 self.media_rescan();
             }
+            if self.media_scanning.is_some() {
+                ui.spinner();
+                ui.weak("looking through the folder…");
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(100));
+            }
             // A file anywhere, not only in the folder: Browse… beside it picks a folder.
             let open = crate::shortcuts::tip(
                 crate::shortcuts::Command::Open,
@@ -249,8 +286,11 @@ impl App {
             .iter()
             .map(|d| d.display().to_string())
             .collect();
-        let scan = self.media_items();
-        let total = scan.total;
+        let Some(scan) = self.media_items() else {
+            // The first crawl is still out; the spinner beside Rescan says so.
+            return;
+        };
+        let (total, kept) = (scan.total, scan.items.len());
         let truncated = scan.truncated();
         let rows: Vec<(String, Media, u64)> = scan
             .items
@@ -260,29 +300,31 @@ impl App {
             .collect();
 
         ui.separator();
-        if rows.is_empty() {
+        // Two different empties. A filter that matched nothing used to be reported as an empty
+        // folder, with command-line flags to fix it.
+        // Clear is beside the filter, above.
+        if rows.is_empty() && kept > 0 {
             ui.label(format!(
-                "Nothing here. Searched {}",
-                if searched.is_empty() {
-                    String::from("nowhere")
-                } else {
-                    searched.join(", ")
-                }
+                "No file names contain \"{}\".",
+                self.media_filter.trim()
             ));
-            ui.small(
-                "Point --media-dir or $TRS80_MEDIA_DIR at a folder of tapes, disks \
-                         and programs, or type one above.",
-            );
+        } else if rows.is_empty() {
+            ui.label(if searched.is_empty() {
+                String::from("No folder to look in. Choose one with Browse….")
+            } else {
+                format!(
+                    "No tapes, disks or programs in {}. Choose another folder with Browse….",
+                    searched.join(", ")
+                )
+            });
         } else {
             ui.small(format!("{} of {total} files", rows.len()));
         }
+        // The crawl's own cap, not how many the filter left.
         if truncated {
             ui.colored_label(
                 crate::theme::warn(ui.visuals()),
-                format!(
-                    "Showing the first {} — narrow the folder to see the rest",
-                    rows.len()
-                ),
+                format!("Showing the first {kept} of {total} — narrow the folder to see the rest"),
             );
         }
 
@@ -350,6 +392,58 @@ pub(crate) fn human(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A filter that matches nothing says so, with Clear, and does not call the folder empty.
+    /// It said "Nothing here. Searched …" and pointed at command-line flags.
+    #[test]
+    fn a_filter_that_matches_nothing_is_not_an_empty_folder() {
+        use egui_kittest::kittest::Queryable;
+        let dir = crate::testkit::Scratch::new("filter-empty");
+        dir.tape("game.cas");
+        let mut app = crate::testkit::app_with(
+            trs80_core::MachineConfig::base_16k(),
+            trs80_host::Speed::Paused,
+            vec![dir.0.clone()],
+            None,
+        );
+        app.media_scan_now();
+        app.media_filter = "zzz".into();
+        let said = {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(700.0, 600.0))
+                .build_ui(|ui| app.media_folder(ui));
+            harness.run();
+            harness.get_by_label("No file names contain \"zzz\".");
+            harness.get_by_label("Clear");
+            crate::testkit::text(&harness, crate::testkit::any)
+        };
+        assert!(!said.contains("Searched"), "{said}");
+        assert!(!said.contains("--media-dir"), "{said}");
+        app.session.shutdown();
+    }
+
+    /// A rescan runs on a thread of its own, and its answer is taken when it comes.
+    #[test]
+    fn a_rescan_does_not_crawl_in_the_paint() {
+        let dir = crate::testkit::Scratch::new("rescan");
+        dir.tape("game.cas");
+        let mut app = crate::testkit::app_with(
+            trs80_core::MachineConfig::base_16k(),
+            trs80_host::Speed::Paused,
+            vec![dir.0.clone()],
+            None,
+        );
+        app.media_rescan();
+        assert!(app.media_scanning.is_some(), "the crawl is out");
+        let found = (0..500).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            app.media_items()
+                .is_some_and(|s| s.find("game.cas").is_some())
+        });
+        assert!(found, "the answer was never taken");
+        assert!(app.media_scanning.is_none());
+        app.session.shutdown();
+    }
+
     use super::*;
 
     /// Each kind gets the heading a person would look under.

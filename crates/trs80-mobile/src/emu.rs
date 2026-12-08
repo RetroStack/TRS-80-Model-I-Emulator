@@ -167,6 +167,43 @@ pub struct Emu {
 }
 
 /// What a rebuild says: that it happened, how much went back in, and what did not and why.
+/// Where a library row can put a disk or a tape: each slot there is, named with what is in it,
+/// and the one a tap fills, which is the first empty one, as the desktop's library chooses, and
+/// otherwise the first. Decided here so both apps offer the same choice in the same words.
+fn choices(
+    (title, word): (&str, &str),
+    slots: Vec<(usize, Option<&str>)>,
+) -> (serde_json::Value, Option<usize>, Option<String>) {
+    let targets: Vec<serde_json::Value> = slots
+        .iter()
+        .map(|&(i, holding)| {
+            serde_json::json!({
+                "slot": i,
+                "says": match holding {
+                    None => format!("{title} {i} — empty"),
+                    Some(label) => format!("{title} {i} — {label} (swap)"),
+                },
+            })
+        })
+        .collect();
+    let chosen = slots
+        .iter()
+        .find(|(_, holding)| holding.is_none())
+        .or(slots.first());
+    (
+        serde_json::Value::Array(targets),
+        chosen.map(|&(i, _)| i),
+        chosen.map(|&(i, holding)| {
+            let verb = if holding.is_none() {
+                "Insert in"
+            } else {
+                "Swap into"
+            };
+            format!("{verb} {word} {i}")
+        }),
+    )
+}
+
 fn rebuilt(plan: &trs80_host::restart::RestartPlan, unread: usize) -> String {
     let mut said = String::from("machine rebuilt and powered on");
     let back = (plan.remount_disks.len() + plan.remount_tapes.len()).saturating_sub(unread);
@@ -1048,6 +1085,52 @@ impl Emu {
             .map_err(|e| format!("{name}: {e}"))
     }
 
+    /// Write-protect a drive's disk, or take the protection off, as the desktop's tick does.
+    /// The host's record follows, so a restart puts the disk back as it was.
+    pub fn protect_disk(&self, drive: usize, on: bool) -> Result<(), String> {
+        self.session.with(move |c| {
+            let state = c
+                .disk
+                .drives
+                .get_mut(drive)
+                .filter(|d| d.loaded())
+                .ok_or_else(|| format!("drive {drive} is empty"))?;
+            state.write_protect = on;
+            c.machine.set_disk_write_protect(drive, on);
+            Ok(())
+        })
+    }
+
+    /// Format a blank disk as `name` and put it in `drive`: 35 tracks, single density, as the
+    /// desktop's New blank makes one. Never over a file already there.
+    pub fn new_blank_disk(&self, drive: usize, name: &str) -> Result<(), String> {
+        let path = self.resolve(name)?;
+        self.session
+            .with(move |c| {
+                c.disk.insert_blank(
+                    &mut c.machine,
+                    drive,
+                    &path,
+                    &trs80_host::DiskLayout::TRSDOS_SD,
+                    trs80_host::DiskFormat::Jv1,
+                    false,
+                )
+            })
+            .map_err(|e| format!("{name}: {e}"))
+    }
+
+    /// A name in the library no file has yet: `stem.ext`, then `stem 2.ext` and on.
+    fn free_name(&self, stem: &str, ext: &str) -> String {
+        let media = self.root.join("media");
+        (1..)
+            .map(|n| match n {
+                1 => format!("{stem}.{ext}"),
+                n => format!("{stem} {n}.{ext}"),
+            })
+            .find(|name| !media.join(name).exists())
+            .unwrap_or_else(|| format!("{stem}.{ext}"))
+    }
+
     pub fn eject_disk(&self, drive: usize) -> Result<bool, String> {
         self.session
             .with(move |c| c.disk.eject(&mut c.machine, drive))
@@ -1093,6 +1176,10 @@ impl Emu {
             .unwrap_or_default()
     }
 
+    pub fn rewind_tape(&self, deck: usize) {
+        self.session.with(move |c| c.machine.rewind_tape(deck));
+    }
+
     pub fn eject_tape(&self, deck: usize) {
         self.session
             .with(move |c| c.tape.eject(&mut c.machine, deck));
@@ -1127,19 +1214,6 @@ impl Emu {
         self.session
             .with(move |c| c.tape.save(&path))
             .map_err(|e| format!("{name}: {e}"))
-    }
-
-    /// A name in the library no file has yet, for a take about to be saved: `recording.cas`,
-    /// then `recording 2.cas` and on.
-    fn free_take_name(&self) -> String {
-        let media = self.root.join("media");
-        (1..)
-            .map(|n| match n {
-                1 => "recording.cas".to_string(),
-                n => format!("recording {n}.cas"),
-            })
-            .find(|name| !media.join(name).exists())
-            .unwrap_or_else(|| "recording.cas".to_string())
     }
 
     /// The recorder in one line, for the media sheet: what it is doing and what is waiting.
@@ -1754,6 +1828,15 @@ impl Emu {
     pub fn details(&self) -> String {
         let v = self.view();
         let cfg = &v.config;
+        // Which drives are on the cable and which decks the machine can select: an empty slot
+        // in the view covers "no such drive" as well as "nothing in it", and deck 1 needs an
+        // Expansion Interface to be selected at all.
+        let spec = cfg
+            .ei
+            .map(|e| e.disk)
+            .unwrap_or(trs80_core::DiskConfig::NONE);
+        let present = |i: usize| spec.fitted && spec.drives[i].present;
+        let usable = |i: usize| i == 0 || cfg.ei.is_some();
         let drives: Vec<serde_json::Value> = v
             .disk
             .drives
@@ -1767,8 +1850,11 @@ impl Emu {
                     "writeProtect": d.write_protect,
                     "dirty": d.dirty,
                     "selected": v.disk.select & (1 << i) != 0,
+                    "present": present(i),
                 }),
-                None => serde_json::json!({ "drive": i, "label": serde_json::Value::Null }),
+                None => serde_json::json!({
+                    "drive": i, "label": serde_json::Value::Null, "present": present(i),
+                }),
             })
             .collect();
         let decks: Vec<serde_json::Value> = v
@@ -1777,10 +1863,28 @@ impl Emu {
             .iter()
             .enumerate()
             .map(|(i, d)| match d {
-                Some((label, at)) => serde_json::json!({ "deck": i, "label": label, "at": at }),
-                None => serde_json::json!({ "deck": i, "label": serde_json::Value::Null }),
+                Some((label, at)) => serde_json::json!({
+                    "deck": i, "label": label, "at": at, "usable": usable(i),
+                }),
+                None => serde_json::json!({
+                    "deck": i, "label": serde_json::Value::Null, "usable": usable(i),
+                }),
             })
             .collect();
+        let disk_choice = choices(
+            ("Drive", "drive"),
+            (0..4)
+                .filter(|&i| present(i))
+                .map(|i| (i, v.disk.drives[i].as_ref().map(|d| d.label.as_str())))
+                .collect(),
+        );
+        let tape_choice = choices(
+            ("Deck", "deck"),
+            (0..2)
+                .filter(|&i| usable(i))
+                .map(|i| (i, v.cassette.decks[i].as_ref().map(|(l, _)| l.as_str())))
+                .collect(),
+        );
         serde_json::json!({
             "machine": {
                 "ram": format!("{:?}", cfg.ram),
@@ -1805,15 +1909,22 @@ impl Emu {
                 "doubleDensity": v.disk.double_density,
                 "side": v.disk.side,
                 "drives": drives,
+                "targets": disk_choice.0,
+                "insertInto": disk_choice.1,
+                "insertSays": disk_choice.2,
+                "blankName": self.free_name("blank", "dsk"),
             },
             "cassette": {
                 "decks": decks,
+                "targets": tape_choice.0,
+                "insertInto": tape_choice.1,
+                "insertSays": tape_choice.2,
                 "motor": v.cassette.motor,
                 "unit": v.cassette.unit,
                 "recording": v.cassette.recording,
                 "dropped": v.cassette.dropped,
                 "unsavedTake": v.cassette.unsaved,
-                "takeName": self.free_take_name(),
+                "takeName": self.free_name("recording", "cas"),
                 "recordingLine": Self::recording_line(
                     v.cassette.recording,
                     v.cassette.dropped,
@@ -2473,6 +2584,78 @@ mod tests {
             "the take decodes as the program CSAVEd"
         );
         settled(&e, &|c| c["unsavedTake"] == false);
+    }
+
+    /// The media sheet can fill every drive the machine has and only those, write-protect a
+    /// disk, rewind a tape and make a blank disk. Its rows went into drive 0 and deck 0 alone,
+    /// it listed four drives on a two-drive machine, and none of the rest was offered.
+    #[test]
+    fn every_drive_there_is_can_be_filled_protected_and_blanked() {
+        let e = Emu::new(
+            MachineConfig::ei_48k_disk(),
+            temp_root("drives"),
+            Look::default(),
+        )
+        .unwrap();
+        let media = e.root.join("media");
+        std::fs::create_dir_all(&media).unwrap();
+        let details =
+            |e: &Emu| -> serde_json::Value { serde_json::from_str(&e.details()).unwrap() };
+        let settled = |e: &Emu, ok: &dyn Fn(&serde_json::Value) -> bool| {
+            for _ in 0..200 {
+                if ok(&details(e)) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("the details never got there: {}", details(e));
+        };
+
+        let d = details(&e);
+        let present: Vec<bool> = d["disk"]["drives"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|drive| drive["present"] == true)
+            .collect();
+        assert_eq!(present, [true, true, false, false]);
+        assert_eq!(d["disk"]["targets"].as_array().unwrap().len(), 2);
+        assert_eq!(d["disk"]["insertSays"], "Insert in drive 0");
+        assert_eq!(d["disk"]["blankName"], "blank.dsk");
+        assert_eq!(
+            d["cassette"]["targets"].as_array().unwrap().len(),
+            2,
+            "an EI selects deck 1"
+        );
+
+        e.new_blank_disk(0, "media/blank.dsk")
+            .expect("a blank disk");
+        assert!(media.join("blank.dsk").exists());
+        let refused = e.new_blank_disk(1, "media/blank.dsk").unwrap_err();
+        assert!(
+            refused.contains("blank.dsk"),
+            "never over a file already there: {refused}"
+        );
+        settled(&e, &|d| d["disk"]["insertSays"] == "Insert in drive 1");
+        let d = details(&e);
+        assert_eq!(
+            d["disk"]["targets"][0]["says"],
+            "Drive 0 — blank.dsk (swap)"
+        );
+        assert_eq!(d["disk"]["blankName"], "blank 2.dsk");
+
+        e.protect_disk(0, true).unwrap();
+        settled(&e, &|d| d["disk"]["drives"][0]["writeProtect"] == true);
+        assert!(
+            e.protect_disk(1, true).is_err(),
+            "an empty drive has nothing to protect"
+        );
+        e.rewind_tape(0);
+
+        let bare = emu("bare-decks");
+        let d = details(&bare);
+        assert_eq!(d["cassette"]["targets"].as_array().unwrap().len(), 1);
+        assert_eq!(d["cassette"]["decks"][1]["usable"], false);
     }
 
     /// The details blob names the things a panel has to show.

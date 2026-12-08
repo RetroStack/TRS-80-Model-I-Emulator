@@ -71,6 +71,10 @@ enum Native {
         case saveTape = 7
         case saveState = 8
         case loadState = 9
+        case rewindTape = 10
+        case protectDisk = 11
+        case unprotectDisk = 12
+        case newBlankDisk = 13
     }
 
     /// Text readouts, matching the `TEXT_` constants in the mobile crate's `abi.rs`.

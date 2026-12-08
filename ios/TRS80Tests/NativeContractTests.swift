@@ -80,6 +80,10 @@ struct NativeContractTests {
             ("OP_SAVE_TAPE", .saveTape),
             ("OP_SAVE_STATE", .saveState),
             ("OP_LOAD_STATE", .loadState),
+            ("OP_REWIND_TAPE", .rewindTape),
+            ("OP_PROTECT_DISK", .protectDisk),
+            ("OP_UNPROTECT_DISK", .unprotectDisk),
+            ("OP_NEW_BLANK_DISK", .newBlankDisk),
         ]
         for (name, op) in pairs {
             #expect(try Self.constant(name, in: abi) == Int(op.rawValue), "\(name)")

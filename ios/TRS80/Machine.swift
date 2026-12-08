@@ -553,6 +553,17 @@ final class Machine {
 
     func ejectDisk(_ drive: Int) { file(.ejectDisk, drive, "", "drive \(drive) emptied") }
 
+    func protectDisk(_ drive: Int, _ on: Bool) {
+        file(
+            on ? .protectDisk : .unprotectDisk, drive, "",
+            on ? "drive \(drive) write-protected" : "drive \(drive) can be written to")
+    }
+
+    /// Format a blank disk as `name` in the library and put it in `drive`.
+    func newBlankDisk(_ drive: Int, _ name: String) {
+        file(.newBlankDisk, drive, name, "drive \(drive): a blank disk, \(name)")
+    }
+
     /// Write every changed disk back to the file it came from.
     ///
     /// Also called when the app goes to the background, because iOS suspends and then
@@ -567,6 +578,7 @@ final class Machine {
     }
 
     func ejectTape(_ deck: Int) { file(.ejectTape, deck, "", "deck \(deck) emptied") }
+    func rewindTape(_ deck: Int) { file(.rewindTape, deck, "", "deck \(deck) rewound") }
     func record(_ deck: Int) { file(.record, deck, "", "recording deck \(deck)") }
     func stopRecording() { file(.stopRecording, 0, "", "recording stopped") }
     func saveTape(_ name: String) { file(.saveTape, 0, name, "saved \(name)") }

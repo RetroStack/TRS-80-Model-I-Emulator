@@ -438,6 +438,10 @@ object Native {
         const val SAVE_TAPE = 7
         const val SAVE_STATE = 8
         const val LOAD_STATE = 9
+        const val REWIND_TAPE = 10
+        const val PROTECT_DISK = 11
+        const val UNPROTECT_DISK = 12
+        const val NEW_BLANK_DISK = 13
     }
 
     /** Text readouts, matching the `TEXT_` constants in the mobile crate's `abi.rs`. */

@@ -399,6 +399,16 @@ class Machine private constructor(
         "drive $drive emptied"
     }
 
+    fun protectDisk(drive: Int, on: Boolean) =
+        file(if (on) Native.Op.PROTECT_DISK else Native.Op.UNPROTECT_DISK, drive, "") {
+            if (on) "drive $drive write-protected" else "drive $drive can be written to"
+        }
+
+    /** Format a blank disk as [name] in the library and put it in [drive]. */
+    fun newBlankDisk(drive: Int, name: String) = file(Native.Op.NEW_BLANK_DISK, drive, name) {
+        "drive $drive: a blank disk, $name"
+    }
+
     /**
      * Writes every changed disk back.
      *
@@ -414,6 +424,7 @@ class Machine private constructor(
     }
 
     fun ejectTape(deck: Int) = file(Native.Op.EJECT_TAPE, deck, "") { "deck $deck emptied" }
+    fun rewindTape(deck: Int) = file(Native.Op.REWIND_TAPE, deck, "") { "deck $deck rewound" }
     fun record(deck: Int) = file(Native.Op.RECORD, deck, "") { "recording deck $deck" }
     fun stopRecording() = file(Native.Op.STOP_RECORDING, 0, "") { "recording stopped" }
     fun saveTape(name: String) = file(Native.Op.SAVE_TAPE, 0, name) { "saved $name" }

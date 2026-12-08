@@ -21,6 +21,10 @@ pub const OP_STOP_RECORDING: i32 = 6;
 pub const OP_SAVE_TAPE: i32 = 7;
 pub const OP_SAVE_STATE: i32 = 8;
 pub const OP_LOAD_STATE: i32 = 9;
+pub const OP_REWIND_TAPE: i32 = 10;
+pub const OP_PROTECT_DISK: i32 = 11;
+pub const OP_UNPROTECT_DISK: i32 = 12;
+pub const OP_NEW_BLANK_DISK: i32 = 13;
 
 // ---- readouts, for `trs80_text` and `nativeText` -------------------------------------------
 
@@ -143,6 +147,13 @@ impl Emu {
             OP_SAVE_TAPE => self.save_tape(name).map(|_| ()),
             OP_SAVE_STATE => self.save_state(name),
             OP_LOAD_STATE => self.load_state(name),
+            OP_REWIND_TAPE => {
+                self.rewind_tape(slot);
+                Ok(())
+            }
+            OP_PROTECT_DISK => self.protect_disk(slot, true),
+            OP_UNPROTECT_DISK => self.protect_disk(slot, false),
+            OP_NEW_BLANK_DISK => self.new_blank_disk(slot, name),
             other => Err(format!("no file operation numbered {other}")),
         }
     }

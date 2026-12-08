@@ -55,6 +55,10 @@ class NativeContractTest {
         assertEquals(rustConst("OP_SAVE_TAPE"), Native.Op.SAVE_TAPE)
         assertEquals(rustConst("OP_SAVE_STATE"), Native.Op.SAVE_STATE)
         assertEquals(rustConst("OP_LOAD_STATE"), Native.Op.LOAD_STATE)
+        assertEquals(rustConst("OP_REWIND_TAPE"), Native.Op.REWIND_TAPE)
+        assertEquals(rustConst("OP_PROTECT_DISK"), Native.Op.PROTECT_DISK)
+        assertEquals(rustConst("OP_UNPROTECT_DISK"), Native.Op.UNPROTECT_DISK)
+        assertEquals(rustConst("OP_NEW_BLANK_DISK"), Native.Op.NEW_BLANK_DISK)
     }
 
     @Test

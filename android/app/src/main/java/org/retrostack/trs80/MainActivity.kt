@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import org.retrostack.trs80.ui.keepDraft
@@ -60,6 +61,7 @@ import org.json.JSONObject
 import org.retrostack.trs80.ui.BarRule
 import org.retrostack.trs80.ui.ChatTabState
 import org.retrostack.trs80.ui.DebuggerSheet
+import org.retrostack.trs80.ui.DiscardSetup
 import org.retrostack.trs80.ui.Draft
 import org.retrostack.trs80.ui.EditorHandle
 import org.retrostack.trs80.ui.EditorSheet
@@ -341,6 +343,9 @@ private fun Emulator(
     val message by machine.message.collectAsStateWithLifecycle()
     val history by machine.history.collectAsStateWithLifecycle()
     var messagesOpen by remember { mutableStateOf(false) }
+    // Whether Setup holds edits not yet applied, and whether to ask before they go.
+    var settingsDirty by remember { mutableStateOf(false) }
+    var askDiscard by remember { mutableStateOf(false) }
     // A success goes after a few seconds; a failure stays until it is replaced or opened.
     LaunchedEffect(message) {
         val shown = message ?: return@LaunchedEffect
@@ -577,6 +582,16 @@ private fun Emulator(
     if (messagesOpen) {
         MessagesDialog(history) { messagesOpen = false }
     }
+    if (askDiscard) {
+        DiscardSetup(
+            onDiscard = {
+                askDiscard = false
+                settingsDirty = false
+                sheet = null
+            },
+            onKeep = { askDiscard = false },
+        )
+    }
 
     if (sheet != null) {
         // The editor fills the screen, because a phone on its side has too little height to
@@ -584,7 +599,16 @@ private fun Emulator(
         // came — the X, Back, or a drag down on its handle — and Code brings it back as it was
         // left. The other sheets stay cards.
         val editing = sheet == Sheet.EDITOR
-        val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        // Unapplied Setup edits are asked about rather than thrown away by a swipe, the scrim
+        // or Back.
+        val state = rememberModalBottomSheetState(
+            skipPartiallyExpanded = true,
+            confirmValueChange = { next ->
+                val losing = next == SheetValue.Hidden && sheet == Sheet.SETTINGS && settingsDirty
+                if (losing) askDiscard = true
+                !losing
+            },
+        )
         ModalBottomSheet(
             onDismissRequest = { sheet = null },
             sheetState = state,
@@ -632,6 +656,7 @@ private fun Emulator(
                         onConfigChanged(machine.configJson())
                         sheet = null
                     },
+                    onDirty = { settingsDirty = it },
                 )
 
                 Sheet.PAD -> PadSheet(machine, pad) {

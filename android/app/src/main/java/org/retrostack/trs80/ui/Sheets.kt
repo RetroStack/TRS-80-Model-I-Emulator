@@ -32,6 +32,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.material3.RadioButton
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -278,6 +280,7 @@ fun SettingsSheet(
     section: Lamp.Section,
     onLook: (Look) -> Unit,
     onClose: () -> Unit,
+    onDirty: (Boolean) -> Unit = {},
 ) {
     val config = remember { JSONObject(machine.configJson()) }
     var edited by remember { mutableStateOf(config.toString()) }
@@ -288,18 +291,22 @@ fun SettingsSheet(
 
     // What else moved with the last control, why the machine cannot be built if it cannot, and
     // the printer as the sheet shows it: all decided by the bridge, by the desktop's rules.
-    val opened = remember { machine.editConfig(config.toString(), "none") }
+    val opened = remember { machine.editConfig(config.toString(), "none", from = config.toString()) }
     var notes by remember { mutableStateOf(emptyList<String>()) }
     var problem by remember { mutableStateOf(opened?.problem) }
     var printer by remember { mutableStateOf(opened?.printer ?: "none") }
+    var changes by remember { mutableStateOf(0) }
+    // The preset the running machine is, marked in the list: nothing said which it was.
+    val running = opened?.preset
 
     /** Move one control, and take the machine it makes. */
     fun set(field: String, value: Any?, drive: Int = 0) {
-        machine.editConfig(edited, field, value, drive)?.let {
+        machine.editConfig(edited, field, value, drive, from = config.toString())?.let {
             edited = it.config
             notes = it.notes
             problem = it.problem
             printer = it.printer
+            changes = it.changes
         }
     }
 
@@ -307,6 +314,13 @@ fun SettingsSheet(
     val disk = ei?.optJSONObject("disk")
     val dirty = edited != config.toString()
     val choices = Machine.setupChoices
+    // Told upward, so a swipe that would throw the edits away can ask first.
+    LaunchedEffect(dirty) { onDirty(dirty) }
+    DisposableEffect(Unit) { onDispose { onDirty(false) } }
+    var asking by remember { mutableStateOf(false) }
+    if (asking) {
+        DiscardSetup(onDiscard = { asking = false; onClose() }, onKeep = { asking = false })
+    }
 
     Column(
         Modifier
@@ -338,12 +352,14 @@ fun SettingsSheet(
                 OutlinedButton(onClick = { presetsOpen = true }) { Text("Presets") }
                 DropdownMenu(presetsOpen, onDismissRequest = { presetsOpen = false }) {
                     presets.forEach { (name, describes) ->
+                        // What it is first, its id under it: an id like ei-48k-doubler led.
                         DropdownMenuItem(
+                            leadingIcon = { RadioButton(selected = name == running, onClick = null) },
                             text = {
                                 Column {
-                                    Text(name)
+                                    Text(describes)
                                     Text(
-                                        describes,
+                                        name,
                                         fontSize = 11.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -454,8 +470,11 @@ fun SettingsSheet(
             Button(
                 onClick = { if (machine.reconfigure(edited)) onClose() },
                 enabled = dirty && problem == null,
-            ) { Text(if (dirty) "Apply and restart" else "No changes") }
-            OutlinedButton(onClick = onClose) { Text("Done") }
+            ) { Text(if (dirty) applyLabel(changes) else "No changes") }
+            // Cancel while there are edits, and it asks before throwing them away.
+            OutlinedButton(onClick = { if (dirty) asking = true else onClose() }) {
+                Text(if (dirty) "Cancel" else "Done")
+            }
         }
 
         if (section == Lamp.Section.STORAGE) {
@@ -513,6 +532,25 @@ internal fun sameValue(choice: Any?, held: Any?): Boolean =
     choice != null && held != null && choice.toString() == held.toString()
 
 /** The four RAM sizes, which are the ones the machine was sold with. */
+/** Apply's caption: how many changes it will make, and that the machine restarts. */
+internal fun applyLabel(changes: Int): String = when (changes) {
+    0 -> "Apply and restart"
+    1 -> "Apply 1 change and restart"
+    else -> "Apply $changes changes and restart"
+}
+
+/** Asked before unapplied Setup edits go: a swipe, the scrim or Cancel threw them away unasked. */
+@Composable
+fun DiscardSetup(onDiscard: () -> Unit, onKeep: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onKeep,
+        title = { Text("Discard the changes to this machine?") },
+        text = { Text("They have not been applied, so the machine is as it was.") },
+        confirmButton = { TextButton(onClick = onDiscard) { Text("Discard") } },
+        dismissButton = { TextButton(onClick = onKeep) { Text("Keep editing") } },
+    )
+}
+
 /**
  * The failure to show inside a sheet: one raised since it opened, [before] being the message
  * there was then. Every result goes to the one status line, which every sheet covers, so

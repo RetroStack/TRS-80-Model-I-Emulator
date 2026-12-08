@@ -61,6 +61,11 @@ struct SettingsSheet: View {
     @State private var notes: [String] = []
     @State private var problem: String?
     @State private var printer = "none"
+    /// The preset the running machine is, marked in the list: nothing said which it was.
+    @State private var running: String?
+    @State private var changes = 0
+    /// Asking before unapplied edits go: Done and a swipe threw them away unasked.
+    @State private var askingDiscard = false
 
     private var ei: [String: Any]? { config["ei"] as? [String: Any] }
     private var disk: [String: Any]? { ei?["disk"] as? [String: Any] }
@@ -97,10 +102,18 @@ struct SettingsSheet: View {
                                 dismiss()
                             }
                         } label: {
-                            VStack(alignment: .leading) {
-                                Text(preset.name).foregroundStyle(.primary)
-                                Text(preset.describes)
-                                    .font(.caption).foregroundStyle(.secondary)
+                            // What it is first, its id under it, and a mark on the one running.
+                            HStack {
+                                VStack(alignment: .leading) {
+                                    Text(preset.describes).foregroundStyle(.primary)
+                                    Text(preset.name)
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if preset.name == running {
+                                    Image(systemName: "checkmark").foregroundStyle(.tint)
+                                        .accessibilityLabel("the machine running now")
+                                }
                             }
                         }
                     }
@@ -161,7 +174,7 @@ struct SettingsSheet: View {
                 }
 
                 Section {
-                    Button(dirty ? "Apply and restart" : "No changes") {
+                    Button(dirty ? applyLabel(changes) : "No changes") {
                         if machine.reconfigure(edited) {
                             onApplied()
                             dismiss()
@@ -189,18 +202,33 @@ struct SettingsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                    // Cancel while there are edits, and it asks before throwing them away.
+                    Button(dirty ? "Cancel" : "Done") {
+                        if dirty { askingDiscard = true } else { dismiss() }
+                    }
                 }
             }
+            .confirmationDialog(
+                "Discard the changes to this machine?", isPresented: $askingDiscard,
+                titleVisibility: .visible
+            ) {
+                Button("Discard", role: .destructive) { dismiss() }
+                Button("Keep editing", role: .cancel) {}
+            } message: {
+                Text("They have not been applied, so the machine is as it was.")
+            }
         }
+        // A swipe down would throw unapplied edits away: Cancel asks instead.
+        .interactiveDismissDisabled(dirty)
         .onChange(of: look) { _, next in machine.setLook(next) }
         .task {
             original = machine.configJSON()
             config = machineObject(original)
             presets = Native.presets()
-            if let opened = machine.editConfig(original, "none") {
+            if let opened = machine.editConfig(original, "none", from: original) {
                 problem = opened.problem
                 printer = opened.printer
+                running = opened.preset
             }
         }
     }
@@ -211,11 +239,13 @@ struct SettingsSheet: View {
 
     /// Move one control, and take the machine it makes.
     private func set(_ field: String, _ value: Any, drive: Int = 0) {
-        guard let edited = machine.editConfig(edited, field, value, drive: drive) else { return }
+        guard let edited = machine.editConfig(edited, field, value, drive: drive, from: original)
+        else { return }
         config = machineObject(edited.config)
         notes = edited.notes
         problem = edited.problem
         printer = edited.printer
+        changes = edited.changes
     }
 
     private var ramBinding: Binding<String> {
@@ -280,12 +310,15 @@ struct SettingsSheet: View {
 
 }
 
-/// What one Setup control made of the machine: the machine, what else moved, what is wrong.
+/// What one Setup control made of the machine: the machine, what else moved, what is wrong,
+/// the preset it is if it is one, and how many changes Apply would make to the running machine.
 struct SetupEdited {
     let config: String
     let notes: [String]
     let problem: String?
     let printer: String
+    let preset: String?
+    let changes: Int
 
     init?(_ json: String) {
         let object = machineObject(json)
@@ -294,6 +327,17 @@ struct SetupEdited {
         notes = object["notes"] as? [String] ?? []
         problem = object["problem"] as? String
         printer = object["printer"] as? String ?? "none"
+        preset = object["preset"] as? String
+        changes = object["changes"] as? Int ?? 0
+    }
+}
+
+/// Apply's caption: how many changes it will make, and that the machine restarts.
+func applyLabel(_ changes: Int) -> String {
+    switch changes {
+    case 0: "Apply and restart"
+    case 1: "Apply 1 change and restart"
+    default: "Apply \(changes) changes and restart"
     }
 }
 

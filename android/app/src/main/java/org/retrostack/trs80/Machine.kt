@@ -59,8 +59,18 @@ data class EditorStart(val origin: Int, val template: String) {
 /** One of Setup's choices: what to show, and the value to send back as it came. */
 data class SetupChoice(val says: String, val value: Any)
 
-/** What one Setup control made of the machine: the machine, what else moved, what is wrong. */
-data class Edited(val config: String, val notes: List<String>, val problem: String?, val printer: String) {
+/**
+ * What one Setup control made of the machine: the machine, what else moved, what is wrong, the
+ * preset it is if it is one, and how many changes Apply would make to the running machine.
+ */
+data class Edited(
+    val config: String,
+    val notes: List<String>,
+    val problem: String?,
+    val printer: String,
+    val preset: String? = null,
+    val changes: Int = 0,
+) {
     companion object {
         fun of(json: String): Edited = JSONObject(json).let { o ->
             val notes = o.optJSONArray("notes")
@@ -69,6 +79,8 @@ data class Edited(val config: String, val notes: List<String>, val problem: Stri
                 notes = (0 until (notes?.length() ?: 0)).map { notes!!.getString(it) },
                 problem = if (o.isNull("problem")) null else o.getString("problem"),
                 printer = o.optString("printer", "none"),
+                preset = if (o.isNull("preset")) null else o.optString("preset").ifEmpty { null },
+                changes = o.optInt("changes", 0),
             )
         }
     }
@@ -525,12 +537,20 @@ class Machine private constructor(
      * Move one Setup control on [config], the machine being edited, by the desktop's rules.
      * `null` when the bridge refused it, which is said in the status line.
      */
-    fun editConfig(config: String, field: String, value: Any? = null, drive: Int = 0): Edited? =
+    /** Move one control; given the running machine as [from], the answer counts the changes. */
+    fun editConfig(
+        config: String,
+        field: String,
+        value: Any? = null,
+        drive: Int = 0,
+        from: String? = null,
+    ): Edited? =
         guardValue(null) {
             val edit = JSONObject()
                 .put("field", field)
                 .put("value", value ?: JSONObject.NULL)
                 .put("drive", drive)
+            if (from != null) edit.put("from", JSONObject(from))
             Native.nativeEditConfig(config, edit.toString())?.let { Edited.of(it) }
         }
 

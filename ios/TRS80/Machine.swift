@@ -661,10 +661,12 @@ final class Machine {
     /// already there is never replaced. Says what happened; nil once the reason has been shown.
     /// Move one Setup control on `config`, the machine being edited, by the desktop's rules.
     /// `nil` when the library refused it, which is said in the status line.
-    func editConfig(_ config: String, _ field: String, _ value: Any? = nil, drive: Int = 0)
-        -> SetupEdited?
-    {
-        let edit: [String: Any] = ["field": field, "value": value ?? NSNull(), "drive": drive]
+    /// Move one control. Given the running machine as `from`, the answer counts the changes.
+    func editConfig(
+        _ config: String, _ field: String, _ value: Any? = nil, drive: Int = 0, from: String? = nil
+    ) -> SetupEdited? {
+        var edit: [String: Any] = ["field": field, "value": value ?? NSNull(), "drive": drive]
+        if let from { edit["from"] = machineObject(from) }
         guard let editText = try? JSONSerialization.data(withJSONObject: edit) else { return nil }
         let json = config.withCString { c in
             String(decoding: editText, as: UTF8.self).withCString { e in

@@ -55,25 +55,34 @@ pub const MAX_LINE_BODY: usize = 240;
 /// The highest line number.
 pub const MAX_LINE_NUMBER: u16 = 65529;
 
+/// Why a program could not be tokenised or read back.
+///
+/// `line` is always the 1-based line of the source text; `number` is the BASIC line number
+/// written at its start. The two were both called "line", one per variant, and a list mixed
+/// them.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum BasicError {
     /// A line with no number. The ROM would treat it as an immediate command.
     MissingLineNumber {
         line: usize,
     },
+    /// The digits as typed, which may be too many to hold in any integer.
     LineNumberTooLarge {
         line: usize,
-        number: u32,
+        number: String,
     },
     LineTooLong {
+        line: usize,
         number: u16,
         len: usize,
     },
     OutOfOrder {
+        line: usize,
         number: u16,
         previous: u16,
     },
     Duplicate {
+        line: usize,
         number: u16,
     },
     /// The image ran out before a line was complete.
@@ -94,21 +103,29 @@ impl core::fmt::Display for BasicError {
             BasicError::MissingLineNumber { line } => {
                 write!(f, "line {line}: no line number")
             }
-            BasicError::LineNumberTooLarge { line, number } => {
-                write!(
-                    f,
-                    "line {line}: {number} is above the maximum {MAX_LINE_NUMBER}"
-                )
-            }
-            BasicError::LineTooLong { number, len } => write!(
+            BasicError::LineNumberTooLarge { line, number } => write!(
                 f,
-                "line {number}: {len} bytes, over the {MAX_LINE_BODY}-byte maximum"
+                "line {line}: BASIC line number {number} is above the maximum {MAX_LINE_NUMBER}"
             ),
-            BasicError::OutOfOrder { number, previous } => {
-                write!(f, "line {number} comes after {previous}")
+            BasicError::LineTooLong { line, number, len } => write!(
+                f,
+                "line {line}: BASIC line {number} is {len} tokenised bytes, over the \
+                 {MAX_LINE_BODY}-byte maximum"
+            ),
+            BasicError::OutOfOrder {
+                line,
+                number,
+                previous,
+            } => write!(
+                f,
+                "line {line}: BASIC line {number} comes after BASIC line {previous}"
+            ),
+            BasicError::Duplicate { line, number } => {
+                write!(f, "line {line}: BASIC line {number} appears twice")
             }
-            BasicError::Duplicate { number } => write!(f, "line {number} appears twice"),
-            BasicError::Truncated { at } => write!(f, "image is truncated at offset {at}"),
+            BasicError::Truncated { at } => {
+                write!(f, "BASIC program is truncated at offset {at}")
+            }
             BasicError::NotInCharacterSet { line, character } => write!(
                 f,
                 "line {line}: {character} (U+{:04X}) is not a character the machine has",
@@ -310,18 +327,25 @@ pub fn tokenize(src: &str, t: &Tokens) -> Result<Program, Vec<BasicError>> {
             errors.push(BasicError::MissingLineNumber { line: n + 1 });
             continue;
         }
-        let number: u32 = rest[..ndigits].parse().unwrap_or(u32::MAX);
-        if number > MAX_LINE_NUMBER as u32 {
-            errors.push(BasicError::LineNumberTooLarge {
+        // Parsed as u16 and checked against the maximum, so a number too long for any
+        // integer is refused by what was typed rather than as u32::MAX.
+        let number = match rest[..ndigits].parse::<u16>() {
+            Ok(number) if number <= MAX_LINE_NUMBER => number,
+            _ => {
+                errors.push(BasicError::LineNumberTooLarge {
+                    line: n + 1,
+                    number: String::from(&rest[..ndigits]),
+                });
+                continue;
+            }
+        };
+        match previous {
+            Some(p) if number == p => errors.push(BasicError::Duplicate {
                 line: n + 1,
                 number,
-            });
-            continue;
-        }
-        let number = number as u16;
-        match previous {
-            Some(p) if number == p => errors.push(BasicError::Duplicate { number }),
+            }),
             Some(p) if number < p => errors.push(BasicError::OutOfOrder {
+                line: n + 1,
                 number,
                 previous: p,
             }),
@@ -337,6 +361,7 @@ pub fn tokenize(src: &str, t: &Tokens) -> Result<Program, Vec<BasicError>> {
         let body = tokenize_body(body_text, t);
         if body.len() > MAX_LINE_BODY {
             errors.push(BasicError::LineTooLong {
+                line: n + 1,
                 number,
                 len: body.len(),
             });
@@ -672,6 +697,28 @@ mod tests {
             tokenize(&long, &t).unwrap_err()[0],
             BasicError::LineTooLong { .. }
         ));
+    }
+
+    /// Every error says which line of the source it is about, and calls the number at its
+    /// start the BASIC line. Some said one and some the other, both as "line", so a joined
+    /// list read "line 3: no line number; line 30 comes after 40". A number too large to
+    /// parse was shown as 4294967295.
+    #[test]
+    fn errors_name_the_source_line_and_the_basic_line() {
+        let t = tk();
+        let said = |src: &str| tokenize(src, &t).unwrap_err()[0].to_string();
+        let order = said("20 END\n10 END\n");
+        assert!(order.starts_with("line 2: BASIC line 10"), "{order}");
+        let twice = said("10 END\n10 END\n");
+        assert!(twice.starts_with("line 2: BASIC line 10"), "{twice}");
+        let long = said(&alloc::format!("\n10 REM {}\n", "X".repeat(300)));
+        assert!(long.starts_with("line 2: BASIC line 10"), "{long}");
+        assert!(long.contains("tokenised bytes"), "{long}");
+        let huge = said("99999999999 END\n");
+        assert!(huge.contains("99999999999"), "{huge}");
+        assert!(!huge.contains("4294967295"), "{huge}");
+        let cut = Program::from_image(&[0x05, 0x43]).unwrap_err().to_string();
+        assert!(cut.contains("BASIC program"), "{cut}");
     }
 
     #[test]

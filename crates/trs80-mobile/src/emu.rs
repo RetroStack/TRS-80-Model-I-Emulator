@@ -545,7 +545,14 @@ impl Emu {
         .to_string()
     }
 
-    /// What "Copy diagnostics" carries after the app's own lines: the engine, the machine, what
+    /// What a hardware keyboard's keys press on this machine: [`keys::host_keys`], with a
+    /// lowercase letter shifted only when the lowercase modification is fitted.
+    pub fn host_keys_json(&self) -> String {
+        let lowercase = self.session.view().config.lowercase_mod;
+        keys::host_keys(lowercase).to_string()
+    }
+
+    /// What "Copy diagnostics" carries after the app's own lines: the build, the machine, what
     /// is in it, what it is doing and the sound, under a heading each. Built here so both apps
     /// paste the same sections. Never a key, a transcript or a source: nothing here reads the
     /// chat or the editor.

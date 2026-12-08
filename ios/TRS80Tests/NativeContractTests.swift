@@ -171,6 +171,7 @@ struct NativeContractTests {
             ("TEXT_SETUP_CHOICES", .setupChoices),
             ("TEXT_ABOUT", .about),
             ("TEXT_DIAGNOSTICS", .diagnostics),
+            ("TEXT_KEYS", .keys),
         ]
         for (name, text) in pairs {
             #expect(try Self.constant(name, in: abi) == Int(text.rawValue), "\(name)")

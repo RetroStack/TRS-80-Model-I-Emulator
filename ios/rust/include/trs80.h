@@ -415,6 +415,8 @@ enum {
     TRS80_TEXT_ABOUT = 17,
     /** What "Copy diagnostics" carries after the app's own lines, as text. */
     TRS80_TEXT_DIAGNOSTICS = 18,
+    /** What a hardware keyboard's keys press on this machine, as JSON. */
+    TRS80_TEXT_KEYS = 19,
 };
 
 /** A readout, as text. Caller frees. `addr` and `count` are only used by DISASM. */

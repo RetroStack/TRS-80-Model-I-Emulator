@@ -71,6 +71,10 @@ pub const TEXT_SETUP_CHOICES: i32 = 16;
 pub const TEXT_ABOUT: i32 = 17;
 /// What "Copy diagnostics" carries after the app's own lines. Needs a machine.
 pub const TEXT_DIAGNOSTICS: i32 = 18;
+/// What a hardware keyboard's keys press on this machine: the named keys, and each printable
+/// character as a key and whether it is shifted, by the desktop's rules. Needs a machine: a
+/// lowercase letter is shifted only with the lowercase modification fitted.
+pub const TEXT_KEYS: i32 = 19;
 
 // ---- the chat ------------------------------------------------------------------------------
 
@@ -234,6 +238,7 @@ impl Emu {
             TEXT_CHAT => self.chat_state(),
             TEXT_TAPE_HINT => self.tape_hint(addr.max(0) as usize),
             TEXT_DIAGNOSTICS => self.diagnostics(),
+            TEXT_KEYS => self.host_keys_json(),
             other => return Err(format!("no readout numbered {other}")),
         })
     }
@@ -338,6 +343,7 @@ mod tests {
             TEXT_CHAT,
             TEXT_TAPE_HINT,
             TEXT_DIAGNOSTICS,
+            TEXT_KEYS,
         ] {
             assert!(static_readout(what).is_none(), "{what} needs a machine");
             assert!(e.readout(what, 0, 4).is_ok(), "{what}");

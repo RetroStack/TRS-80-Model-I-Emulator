@@ -135,6 +135,9 @@ enum Native {
 
         /// What Copy diagnostics carries after the app's own lines. Needs a machine.
         case diagnostics = 18
+
+        /// What a hardware keyboard's keys press on this machine. Needs a machine.
+        case keys = 19
     }
 
     /// What `trs80_chat_do` does, matching the `CHAT_` constants in the mobile crate's `abi.rs`.

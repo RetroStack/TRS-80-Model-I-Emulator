@@ -354,6 +354,39 @@ pub fn label_of(code: u8) -> Option<&'static str> {
         .map(|c| c.label)
 }
 
+/// What a hardware keyboard's keys press, for an app to forward a tablet's or a Chromebook's
+/// keyboard to the machine: typing on one did nothing. Two tables, by the desktop's rules:
+///
+/// - `special`, by a name each platform maps its own key codes to: `enter`, `escape` (BREAK),
+///   `home` (CLEAR), `backspace` (the left arrow, which the ROM treats as a destructive
+///   backspace), the four arrows, `space` and `shift`.
+/// - `chars`, each printable ASCII character as `[code, shifted]`: the key that types it and
+///   whether SHIFT goes with it. Without the lowercase modification a lowercase letter is its
+///   capital, unshifted, as the desktop types it.
+pub fn host_keys(lowercase_mod: bool) -> serde_json::Value {
+    let code = |k: Key| k as u8;
+    let special = serde_json::json!({
+        "enter": code(Key::Enter),
+        "escape": code(Key::Break),
+        "home": code(Key::Clear),
+        "backspace": code(Key::Left),
+        "up": code(Key::Up),
+        "down": code(Key::Down),
+        "left": code(Key::Left),
+        "right": code(Key::Right),
+        "space": code(Key::Space),
+        "shift": code(Key::Shift),
+    });
+    let mut chars = serde_json::Map::new();
+    for b in 0x20u8..0x7F {
+        let c = b as char;
+        if let Some((key, shifted)) = from_char(c, lowercase_mod) {
+            chars.insert(c.to_string(), serde_json::json!([code(key), shifted]));
+        }
+    }
+    serde_json::json!({ "special": special, "chars": chars })
+}
+
 /// The matrix position a key code names, for the app's key-down and key-up calls.
 ///
 /// The app passes the raw discriminant across the boundary, which is the matrix position
@@ -433,7 +466,45 @@ pub fn from_char(c: char, lowercase_mod: bool) -> Option<(Key, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use std::collections::BTreeSet;
+
+    /// A hardware keyboard types what the desktop types: named keys by name, characters by the
+    /// key and SHIFT, and a lowercase letter as its capital unless the lowercase modification is
+    /// fitted. Typing on a tablet's keyboard did nothing.
+    #[test]
+    fn a_hardware_keyboard_types_what_the_desktop_types() {
+        let plain = host_keys(false);
+        assert_eq!(plain["special"]["enter"], Key::Enter as u8);
+        assert_eq!(plain["special"]["escape"], Key::Break as u8);
+        assert_eq!(plain["special"]["backspace"], Key::Left as u8);
+        assert_eq!(
+            plain["chars"]["A"],
+            serde_json::json!([Key::A as u8, false])
+        );
+        assert_eq!(
+            plain["chars"]["a"],
+            serde_json::json!([Key::A as u8, false])
+        );
+        assert_eq!(
+            plain["chars"]["!"],
+            serde_json::json!([Key::Num1 as u8, true])
+        );
+        assert_eq!(
+            plain["chars"]["2"],
+            serde_json::json!([Key::Num2 as u8, false])
+        );
+        let modded = host_keys(true);
+        assert_eq!(
+            modded["chars"]["a"],
+            serde_json::json!([Key::A as u8, true])
+        );
+        // Every code is one the machine knows.
+        for (c, v) in plain["chars"].as_object().unwrap() {
+            let n = v[0].as_u64().unwrap() as u8;
+            assert!(from_code(n).is_some(), "{c} names no key: {n}");
+        }
+    }
 
     /// Every key in the matrix is reachable from the drawn keyboard.
     ///

@@ -515,6 +515,9 @@ object Native {
 
         /** What Copy diagnostics carries after the app's own lines. Needs a machine. */
         const val DIAGNOSTICS = 18
+
+        /** What a hardware keyboard's keys press on this machine. Needs a machine. */
+        const val KEYS = 19
     }
 
     /** What [nativeChatDo] does, matching the `CHAT_` constants in the mobile crate's `abi.rs`. */

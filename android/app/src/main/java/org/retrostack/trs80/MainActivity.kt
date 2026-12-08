@@ -71,6 +71,7 @@ import org.retrostack.trs80.ui.MediaSheet
 import org.retrostack.trs80.ui.MediaTab
 import org.retrostack.trs80.ui.MessagesDialog
 import org.retrostack.trs80.ui.PadSheet
+import org.retrostack.trs80.ui.PausedChip
 import org.retrostack.trs80.ui.Screen
 import org.retrostack.trs80.ui.ShiftLatch
 import org.retrostack.trs80.ui.SettingsSheet
@@ -507,10 +508,9 @@ private fun Emulator(
                     )
                 }
                 if (status.paused) {
-                    Text(
-                        "paused",
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
+                    PausedChip(
+                        onResume = { machine.resume() },
+                        modifier = Modifier.align(Alignment.TopEnd),
                     )
                 }
                 // Over the screen and nothing else: a pad that covered the status bar would hide

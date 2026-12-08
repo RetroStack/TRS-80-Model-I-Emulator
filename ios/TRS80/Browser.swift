@@ -115,7 +115,9 @@ struct MemoryPane: View {
                         let addr = (row.addr + i) & 0xFFFF
                         Text(String(format: "%02X", byte))
                             .padding(.horizontal, 2)
-                            .foregroundStyle(addr == memory.cursor ? Color.white : Color.primary)
+                            // The background's colour on the accent, which in dark mode is a
+                            // light blue that white on it read at about 2:1.
+                            .foregroundStyle(addr == memory.cursor ? Color(.systemBackground) : Color.primary)
                             .background(addr == memory.cursor ? Color.accentColor : Color.clear)
                             // Tapping a byte makes it the cursor: how its readings are asked for.
                             .onTapGesture { memory.cursor = addr }

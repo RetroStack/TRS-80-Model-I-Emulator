@@ -134,6 +134,10 @@ struct ContentView: View {
         .onChange(of: machine.released) { _, _ in shift.reset() }
         // Each new message is read out, as the bar shows it: nothing announced them, so a
         // VoiceOver user heard nothing of a load that failed.
+        // Every return to the app leaves it paused; VoiceOver says so, as the chip shows it.
+        .onChange(of: machine.status.paused) { _, paused in
+            if paused { UIAccessibility.post(notification: .announcement, argument: pausedSays) }
+        }
         .onChange(of: machine.message) { _, said in
             if let said { UIAccessibility.post(notification: .announcement, argument: said.shown) }
         }
@@ -268,10 +272,7 @@ struct ContentView: View {
                 GamePadView(machine: machine, pad: pad, shift: shift)
                     .id(machine.released)
                 if machine.status.paused {
-                    Text("paused")
-                        .font(.readout)
-                        .foregroundStyle(.tint)
-                        .padding(10)
+                    PausedChip { machine.resume() }
                 }
                 if !tipSeen {
                     FirstRunTip { tipSeen = true }

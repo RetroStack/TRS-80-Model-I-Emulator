@@ -1110,12 +1110,49 @@ impl Emu {
         self.session.with(|c| c.tape.disarm());
     }
 
-    /// Write the recording out. The format comes from the name's extension.
+    /// Write the recording out. The format comes from the name's extension, and a name with
+    /// none is a `.cas`. Never over a file already there: the library holds what a person
+    /// kept, and a take saved under a name in use would replace it without a word.
     pub fn save_tape(&self, name: &str) -> Result<usize, String> {
-        let path = self.resolve(name)?;
+        let name = match Path::new(name).extension() {
+            Some(_) => name.to_string(),
+            None => format!("{name}.cas"),
+        };
+        let path = self.resolve(&name)?;
+        if path.exists() {
+            return Err(format!(
+                "{name} is already there; choose another name, so it is not written over"
+            ));
+        }
         self.session
             .with(move |c| c.tape.save(&path))
             .map_err(|e| format!("{name}: {e}"))
+    }
+
+    /// A name in the library no file has yet, for a take about to be saved: `recording.cas`,
+    /// then `recording 2.cas` and on.
+    fn free_take_name(&self) -> String {
+        let media = self.root.join("media");
+        (1..)
+            .map(|n| match n {
+                1 => "recording.cas".to_string(),
+                n => format!("recording {n}.cas"),
+            })
+            .find(|name| !media.join(name).exists())
+            .unwrap_or_else(|| "recording.cas".to_string())
+    }
+
+    /// The recorder in one line, for the media sheet: what it is doing and what is waiting.
+    fn recording_line(recording: Option<usize>, dropped: u64, unsaved: bool) -> String {
+        match (recording, unsaved) {
+            (Some(deck), _) if dropped > 0 => format!(
+                "recording on deck {deck}, but {dropped} transitions were lost, so this take \
+                 cannot be saved"
+            ),
+            (Some(deck), _) => format!("recording on deck {deck}: CSAVE now, then Stop"),
+            (None, true) => "stopped, with a take not yet saved".to_string(),
+            (None, false) => "not recording".to_string(),
+        }
     }
 
     // ---- programs, snapshots and pictures -------------------------------------------
@@ -1775,6 +1812,13 @@ impl Emu {
                 "unit": v.cassette.unit,
                 "recording": v.cassette.recording,
                 "dropped": v.cassette.dropped,
+                "unsavedTake": v.cassette.unsaved,
+                "takeName": self.free_take_name(),
+                "recordingLine": Self::recording_line(
+                    v.cassette.recording,
+                    v.cassette.dropped,
+                    v.cassette.unsaved,
+                ),
             },
             "display": { "green": self.look.green, "scanlines": self.look.scanlines },
             "audio": { "on": self.audio_on(), "dropped": self.audio_dropped() },
@@ -2353,6 +2397,82 @@ mod tests {
         // own detent.
         e.set_speed(0.0);
         assert_eq!(e.status().speed, 0.0);
+    }
+
+    /// A recording is saved into the library under a name no file has, and never over one.
+    /// The recorder had no screen at all on either phone, and its save wrote over whatever
+    /// already had the name.
+    #[test]
+    fn a_recording_is_saved_into_the_library_and_never_over_a_file() {
+        use trs80_core::CasEvent;
+        let e = emu("record");
+        let media = e.root.join("media");
+        std::fs::create_dir_all(&media).unwrap();
+        let cassette = |e: &Emu| -> serde_json::Value {
+            serde_json::from_str::<serde_json::Value>(&e.details()).unwrap()["cassette"].clone()
+        };
+        let settled = |e: &Emu, ok: &dyn Fn(&serde_json::Value) -> bool| {
+            for _ in 0..200 {
+                if ok(&cassette(e)) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("the details never got there: {}", cassette(e));
+        };
+
+        e.record(0);
+        // What a CSAVE of a one-line BASIC program puts on the cassette port, as levels.
+        let tape = trs80_tape::basic_tape(b'A', &[0x00, 0x1A, 0x2B, 0x00, 0x00, 0x00]);
+        let g = trs80_tape::Geometry::BAUD_500;
+        let pulses = trs80_tape::pulse::encode_bytes(&tape, &g, 10_000);
+        let half = g.pulse_width / 2;
+        let events: Vec<CasEvent> = pulses
+            .instants
+            .iter()
+            .flat_map(|&t| {
+                [
+                    CasEvent::Level {
+                        cycle: t - half,
+                        level: 1,
+                    },
+                    CasEvent::Level { cycle: t, level: 2 },
+                    CasEvent::Level {
+                        cycle: t + half,
+                        level: 0,
+                    },
+                ]
+            })
+            .collect();
+        e.session.with(move |c| c.tape.feed(&events, 0));
+        settled(&e, &|c| c["unsavedTake"] == true);
+        let c = cassette(&e);
+        assert!(
+            c["recordingLine"]
+                .as_str()
+                .unwrap()
+                .contains("recording on deck 0"),
+            "{c}"
+        );
+        assert_eq!(c["takeName"], "recording.cas");
+
+        e.stop_recording();
+        std::fs::write(media.join("recording.cas"), b"kept").unwrap();
+        settled(&e, &|c| c["takeName"] == "recording 2.cas");
+        let refused = e.save_tape("media/recording").unwrap_err();
+        assert!(refused.contains("already there"), "{refused}");
+        assert_eq!(std::fs::read(media.join("recording.cas")).unwrap(), b"kept");
+
+        e.save_tape("media/prog").expect("saved");
+        let saved = std::fs::read(media.join("prog.cas")).unwrap();
+        assert!(
+            matches!(
+                trs80_tape::parse_tape(&saved),
+                Some(trs80_tape::TapeFile::Basic { .. })
+            ),
+            "the take decodes as the program CSAVEd"
+        );
+        settled(&e, &|c| c["unsavedTake"] == false);
     }
 
     /// The details blob names the things a panel has to show.

@@ -379,6 +379,7 @@ pub fn cassette_view(ctx: &Ctx) -> CassetteView {
         recording: ctx.tape.recording,
         dropped: ctx.tape.dropped(),
         audio_on: ctx.audio.as_ref().is_some_and(|a| !a.muted),
+        unsaved: ctx.tape.unsaved(),
     }
 }
 

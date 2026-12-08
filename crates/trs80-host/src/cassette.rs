@@ -124,6 +124,8 @@ pub struct TapeHost {
     /// how many transitions of it were lost. Copied out at Stop, so nothing the machine writes
     /// afterwards joins it and the rolling capture cannot trim it.
     take: Option<(Vec<(u64, u8)>, u64)>,
+    /// Whether what was recorded since the deck was armed has been written to a file.
+    saved: bool,
 }
 
 impl TapeHost {
@@ -194,6 +196,13 @@ impl TapeHost {
         self.record_from = now;
         self.dropped = 0;
         self.take = None;
+        self.saved = false;
+    }
+
+    /// Whether arming the recorder now would throw something away: a recording still running,
+    /// or a stopped take that has not been written to a file.
+    pub fn unsaved(&self) -> bool {
+        self.recording.is_some() || (self.take.is_some() && !self.saved)
     }
 
     /// Stop recording. The take ends here: a save afterwards writes what was recorded between
@@ -298,10 +307,11 @@ impl TapeHost {
     /// Whole or not at all, through [`files::replace`](crate::files::replace): a write cut
     /// short used to leave the file truncated, and when it was the tape being replaced, that
     /// tape was gone.
-    pub fn save(&self, path: &Path) -> Result<usize, TapeError> {
+    pub fn save(&mut self, path: &Path) -> Result<usize, TapeError> {
         let bytes = self.commit(Format::of_path(path))?;
         crate::files::replace(path, &bytes)
             .map_err(|e| TapeError::Named(format!("writing {}: {e}", path.display())))?;
+        self.saved = true;
         Ok(bytes.len())
     }
 
@@ -410,6 +420,27 @@ mod tests {
             &bits.to_bytes_from(start)[..5],
             &[0xD3, 0xD3, 0xD3, b'X', 0x42]
         );
+    }
+
+    /// A take not yet written to a file is known, so a front end can ask before arming over
+    /// it: arming clears the take, and nothing said so.
+    #[test]
+    fn a_take_is_unsaved_until_it_is_written() {
+        let mut h = TapeHost::default();
+        assert!(!h.unsaved(), "nothing recorded");
+        h.arm(0, 0);
+        assert!(h.unsaved(), "a recording running");
+        let basic = trs80_tape::basic_tape(b'A', &[0x00, 0x1A, 0x2B, 0x00, 0x00, 0x00]);
+        h.feed(&levels_at(&basic, Geometry::BAUD_500), 0);
+        h.disarm();
+        assert!(h.unsaved(), "stopped and not saved");
+        let path =
+            std::env::temp_dir().join(format!("trs80-tape-unsaved-{}.cas", std::process::id()));
+        h.save(&path).unwrap();
+        assert!(!h.unsaved(), "saved");
+        h.arm(0, 0);
+        assert!(h.unsaved(), "armed again");
+        let _ = std::fs::remove_file(&path);
     }
 
     /// A Level I take saves as a Level I tape. The recorder decodes every take with

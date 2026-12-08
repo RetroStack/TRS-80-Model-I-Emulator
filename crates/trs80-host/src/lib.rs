@@ -234,6 +234,9 @@ pub struct CassetteView {
     pub dropped: u64,
     /// A device is installed and unmuted.
     pub audio_on: bool,
+    /// A recording running, or a stopped take not yet written to a file: arming the recorder
+    /// again would throw it away.
+    pub unsaved: bool,
 }
 
 /// How a run should be paced while it is in flight.

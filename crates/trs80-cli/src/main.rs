@@ -1089,19 +1089,20 @@ fn sound_check() -> std::result::Result<String, String> {
 /// The flag is on the shared machine arguments, so `run`, `gui`, `mcp`, `serve` and
 /// `tool` all advertise it — and only `run` used to read it, so on the other four it
 /// parsed, was validated, and wrote nothing.
-fn save_serial_log(m: &MachineArgs, session: &Session) -> Result<()> {
+fn save_serial_log(m: &MachineArgs, session: &Session) {
     let Some(path) = &m.serial_log else {
-        return Ok(());
+        return;
     };
-    let path = path.clone();
-    let (n, dropped) = session.with(move |ctx| (ctx.serial.save(&path), ctx.serial.dropped()));
-    let n = n?;
-    if dropped > 0 {
-        eprintln!("wrote {n} bytes of transcript; {dropped} earlier bytes had rolled off");
-    } else {
-        eprintln!("wrote {n} bytes of transcript");
+    let to = path.clone();
+    // `try_with`: at teardown a machine thread that has stopped is an outcome to say, not a
+    // panic, and not a silence either.
+    match session.try_with(move |ctx| ctx.serial.save_and_say(&to)) {
+        Ok(said) => eprintln!("trs80: {said}"),
+        Err(e) => eprintln!(
+            "trs80: the serial transcript for {} was not saved: {e}",
+            path.display()
+        ),
     }
-    Ok(())
 }
 
 /// Everything that has to happen before a session goes away.
@@ -1115,9 +1116,7 @@ fn save_serial_log(m: &MachineArgs, session: &Session) -> Result<()> {
 /// succeeded, and turning a completed emulation into a failed command because a
 /// transcript could not be written helps nobody; the failures are printed instead.
 fn teardown(m: &MachineArgs, session: &Session) {
-    if let Err(e) = save_serial_log(m, session) {
-        eprintln!("trs80: {e}");
-    }
+    save_serial_log(m, session);
     save_recording(m, session);
     save_or_warn_about_disks(m, session);
 }
@@ -1143,17 +1142,14 @@ fn save_recording(m: &MachineArgs, session: &Session) {
     let Some(path) = &m.record else {
         return;
     };
-    let path = path.clone();
-    let Ok(result) = session.try_with(move |ctx| ctx.tape.save(&path).map_err(|e| e.to_string()))
-    else {
-        return;
-    };
-    match result {
-        Ok(n) => eprintln!(
-            "trs80: wrote {n} bytes to {}",
-            m.record.as_ref().unwrap().display()
+    let to = path.clone();
+    match session.try_with(move |ctx| ctx.tape.save_and_say(&to)) {
+        Ok(said) => eprintln!("trs80: {said}"),
+        // Said: returning without a word left the take unsaved and nobody told.
+        Err(e) => eprintln!(
+            "trs80: the recording for {} was not saved: {e}",
+            path.display()
         ),
-        Err(e) => eprintln!("trs80: nothing recorded: {e}"),
     }
 }
 
@@ -1166,7 +1162,7 @@ fn save_or_warn_about_disks(m: &MachineArgs, session: &Session) {
     // `try_with`, not `with`: this runs at teardown and on the GUI's exit path, where a
     // machine thread that has already stopped is an ordinary outcome, not a panic.
     if m.saves_disks() {
-        let Ok(results) = session.try_with(|ctx| {
+        let results = match session.try_with(|ctx| {
             let Ctx { disk, machine, .. } = ctx;
             disk.flush_all(machine)
                 // The error is rendered here: `DiskError` is not `Send`-friendly to
@@ -1174,14 +1170,21 @@ fn save_or_warn_about_disks(m: &MachineArgs, session: &Session) {
                 .into_iter()
                 .map(|(drive, r)| (drive, r.map_err(|e| e.to_string())))
                 .collect::<Vec<_>>()
-        }) else {
-            return;
+        }) {
+            Ok(results) => results,
+            // Said, as the window says it: returning without a word left the disks unsaved
+            // and nobody told.
+            Err(e) => {
+                eprintln!("trs80: could not write disks back: {e}");
+                return;
+            }
         };
+        // "drive 0", as the window and every other message spell it.
         for (drive, r) in results {
             match r {
-                Ok(true) => eprintln!("trs80: drive{drive} written back"),
+                Ok(true) => eprintln!("trs80: drive {drive} written back"),
                 Ok(false) => {}
-                Err(e) => eprintln!("trs80: drive{drive} could not be saved: {e}"),
+                Err(e) => eprintln!("trs80: drive {drive} could not be saved: {e}"),
             }
         }
         return;
@@ -1199,7 +1202,7 @@ fn save_or_warn_about_disks(m: &MachineArgs, session: &Session) {
     if dirty.is_empty() {
         return;
     }
-    let which: Vec<String> = dirty.iter().map(|d| format!("drive{d}")).collect();
+    let which: Vec<String> = dirty.iter().map(|d| format!("drive {d}")).collect();
     eprintln!(
         "trs80: {} was written to and is being discarded; pass --save-disks to write it \
          back to the file it came from",

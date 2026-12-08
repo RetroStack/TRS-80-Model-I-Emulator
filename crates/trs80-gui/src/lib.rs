@@ -1729,30 +1729,21 @@ impl App {
     fn keep_on_exit(&mut self) -> Kept {
         let mut kept = Kept::default();
         if let Some(path) = self.keep.record.clone() {
-            let shown = path.display().to_string();
-            if let Ok(saved) = self
+            // The host's sentence, as the command line's teardown says it.
+            if let Ok(said) = self
                 .session
-                .try_with(move |ctx| ctx.tape.save(&path).map_err(|e| e.to_string()))
+                .try_with(move |ctx| ctx.tape.save_and_say(&path))
             {
-                match saved {
-                    Ok(n) => eprintln!("trs80: wrote {n} bytes to {shown}"),
-                    Err(e) => eprintln!("trs80: nothing recorded: {e}"),
-                }
+                eprintln!("trs80: {said}");
                 kept.recording = true;
             }
         }
         if let Some(path) = self.keep.serial_log.clone() {
-            if let Ok((saved, dropped)) = self.session.try_with(move |ctx| {
-                let saved = ctx.serial.save(&path).map_err(|e| e.to_string());
-                (saved, ctx.serial.dropped())
-            }) {
-                match saved {
-                    Ok(n) if dropped > 0 => eprintln!(
-                        "wrote {n} bytes of transcript; {dropped} earlier bytes had rolled off"
-                    ),
-                    Ok(n) => eprintln!("wrote {n} bytes of transcript"),
-                    Err(e) => eprintln!("trs80: {e}"),
-                }
+            if let Ok(said) = self
+                .session
+                .try_with(move |ctx| ctx.serial.save_and_say(&path))
+            {
+                eprintln!("trs80: {said}");
                 kept.serial_log = true;
             }
         }

@@ -474,6 +474,21 @@ impl SerialHost {
             .map_err(|e| SerialError::Named(format!("writing {}: {e}", path.display())))?;
         Ok(self.transcript.len())
     }
+
+    /// Save the transcript and say what happened, in the words every front end uses: how much
+    /// went where and what had rolled off, or why it could not be saved, the file named once.
+    pub fn save_and_say(&self, path: &Path) -> String {
+        match self.save(path) {
+            Ok(n) if self.dropped() > 0 => format!(
+                "wrote {n} bytes of transcript to {}; {} earlier bytes had rolled off",
+                path.display(),
+                self.dropped()
+            ),
+            Ok(n) => format!("wrote {n} bytes of transcript to {}", path.display()),
+            // Its own text names the file.
+            Err(e) => format!("could not save the serial transcript: {e}"),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -806,6 +821,36 @@ mod tests {
         p.push("serial.txt");
         let e = SerialHost::default().save(&p).unwrap_err();
         assert!(e.to_string().contains("serial.txt"), "{e}");
+    }
+
+    /// Saving the transcript says how much went where, or why it could not, in one sentence
+    /// every front end uses. It said "wrote N bytes of transcript", with no file and no
+    /// "trs80:", and a failure went out bare.
+    #[test]
+    fn saving_the_transcript_says_what_happened() {
+        let mut m = machine();
+        let mut host = SerialHost::default();
+        for b in b"HI" {
+            send(&mut m, *b, &mut host);
+        }
+        let mut p = std::env::temp_dir();
+        p.push(format!("trs80-serial-said-{}.txt", std::process::id()));
+        let said = host.save_and_say(&p);
+        assert_eq!(
+            said,
+            format!("wrote 2 bytes of transcript to {}", p.display())
+        );
+        let _ = std::fs::remove_file(&p);
+
+        let mut nowhere = std::env::temp_dir();
+        nowhere.push(format!("trs80-serial-none-{}", std::process::id()));
+        nowhere.push("serial.txt");
+        let said = host.save_and_say(&nowhere);
+        assert!(
+            said.starts_with("could not save the serial transcript"),
+            "{said}"
+        );
+        assert_eq!(said.matches("serial.txt").count(), 1, "{said}");
     }
 
     #[test]

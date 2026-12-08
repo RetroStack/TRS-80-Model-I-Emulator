@@ -153,7 +153,7 @@ fn writes_are_discarded_without_the_flag_but_not_silently() {
         "the image was written back without --save-disks"
     );
     assert!(
-        stderr.contains("drive0") && stderr.contains("--save-disks"),
+        stderr.contains("drive 0") && stderr.contains("--save-disks"),
         "no warning named the drive and the flag. stderr:\n{stderr}"
     );
 }
@@ -173,7 +173,7 @@ fn save_disks_writes_the_image_back() {
         "--save-disks wrote nothing. stderr:\n{stderr}"
     );
     assert!(
-        stderr.contains("drive0 written back"),
+        stderr.contains("drive 0 written back"),
         "the write-back went unreported. stderr:\n{stderr}"
     );
 }
@@ -216,6 +216,35 @@ fn record_captures_what_the_machine_writes() {
         text.contains("BASIC program \"A\""),
         "the recording is not a readable tape:\n{text}"
     );
+}
+
+/// A recording that cannot be written says where it was going and why, and the run still
+/// succeeds. It said "nothing recorded" for every failure, though the CSAVE had recorded,
+/// which sent people looking for the wrong fault.
+#[test]
+fn a_recording_that_cannot_be_written_names_its_file() {
+    let s = Scratch::new("record-nowhere");
+    let out = s.path("no-such-folder").join("out.cas");
+
+    let (stderr, ok) = run(&[
+        "run",
+        "--record",
+        out.to_str().unwrap(),
+        "--type",
+        "10 X=42\n",
+        "--type",
+        "CSAVE\"A\"\n",
+        "--ms",
+        "30000",
+        "--no-screen",
+    ]);
+    assert!(
+        ok,
+        "a recording that could not be saved failed the run:\n{stderr}"
+    );
+    assert!(stderr.contains(&out.display().to_string()), "{stderr}");
+    assert!(stderr.contains("could not save the recording"), "{stderr}");
+    assert!(!stderr.contains("nothing recorded"), "{stderr}");
 }
 
 /// A run that records nothing still succeeds.
@@ -464,7 +493,7 @@ fn serve_ends_its_session_on_ctrl_c() {
         "serve failed on Ctrl-C. stderr:\n{stderr}"
     );
     assert!(
-        stderr.contains("drive0 written back"),
+        stderr.contains("drive 0 written back"),
         "the session ended without its teardown. stderr:\n{stderr}"
     );
     assert_ne!(

@@ -315,6 +315,19 @@ impl TapeHost {
         Ok(bytes.len())
     }
 
+    /// Save the take and say what happened, in the words every front end uses: how much went
+    /// where, "nothing recorded" only for an empty take, or why it could not be saved, with
+    /// the file named once. "Nothing recorded" was said for every failure.
+    pub fn save_and_say(&mut self, path: &Path) -> String {
+        match self.save(path) {
+            Ok(n) => format!("wrote {n} bytes to {}", path.display()),
+            Err(TapeError::Empty) => "nothing recorded".to_string(),
+            // Its own text names the file.
+            Err(TapeError::Named(said)) => format!("could not save the recording: {said}"),
+            Err(e) => format!("could not save the recording to {}: {e}", path.display()),
+        }
+    }
+
     pub fn dropped(&self) -> u64 {
         self.dropped
     }
@@ -583,6 +596,35 @@ mod tests {
             .save(&dir.join("no-such-folder").join("take.cas"))
             .unwrap_err();
         assert!(e.to_string().contains("take.cas"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Saving a take says what happened in the words every front end uses. "Nothing recorded"
+    /// was said for every failure, a full take that could not be written included, and an
+    /// empty one read "nothing recorded: nothing was recorded".
+    #[test]
+    fn saving_a_take_says_what_happened() {
+        let dir = std::env::temp_dir().join(format!("trs80-tape-said-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(
+            TapeHost::default().save_and_say(&dir.join("empty.cas")),
+            "nothing recorded"
+        );
+
+        let mut host = TapeHost::default();
+        host.arm(0, 0);
+        host.feed(&levels_for(&[0x00, 0xA5, 0x55, 0x00]), 0);
+        let nowhere = dir.join("no-such-folder").join("take.cas");
+        let said = host.save_and_say(&nowhere);
+        assert!(said.starts_with("could not save the recording"), "{said}");
+        assert_eq!(said.matches("take.cas").count(), 1, "{said}");
+
+        let here = dir.join("take.cas");
+        let said = host.save_and_say(&here);
+        assert!(
+            said.starts_with("wrote ") && said.ends_with("take.cas"),
+            "{said}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

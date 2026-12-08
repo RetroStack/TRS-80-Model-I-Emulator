@@ -10,6 +10,7 @@ use trs80_host::Session;
 use trs80_tape::pulse::Geometry;
 
 #[derive(Args)]
+#[command(after_help = "The machine's flags, from Machine to Settings, apply only with --run.")]
 pub struct AsmArgs {
     #[command(flatten)]
     pub machine: MachineArgs,

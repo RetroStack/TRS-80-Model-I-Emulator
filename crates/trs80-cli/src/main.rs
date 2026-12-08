@@ -64,7 +64,14 @@ fn long_version() -> &'static str {
                   usually wants. An agent should run `trs80 mcp`, which speaks the Model \
                   Context Protocol on stdin and stdout — an MCP client configuration must \
                   name that subcommand, because a bare `trs80` opens a window and never \
-                  speaks the protocol."
+                  speaks the protocol.",
+    after_help = "Examples:
+  trs80                                 the desktop window
+  trs80 gui --preset ei-48k             the same, with a machine chosen
+  trs80 run --type 'PRINT 2+2\\n'        boot, type, print the screen
+  trs80 mcp                             for an agent (an MCP client names this)
+  trs80 serve                           the screen live in a browser
+  trs80 asm demo.asm --run              assemble into memory, call it, show the registers"
 )]
 struct Cli {
     /// Omitted, this opens the desktop window — see the `gui` subcommand.
@@ -117,50 +124,54 @@ struct MachineArgs {
     /// No `default_value`: with one, "not typed" and "typed the default" look identical,
     /// and a settings file could never be overridden in one direction or honoured in the
     /// other. The default lives in `base()` instead.
-    #[arg(long)]
+    #[arg(help_heading = "Machine", long)]
     preset: Option<String>,
     /// Override the RAM size: 4k, 16k, 32k or 48k.
-    #[arg(long)]
+    #[arg(help_heading = "Machine", long)]
     ram: Option<String>,
     /// Force the Expansion Interface on or off. A bare `--ei` means on.
-    #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+    #[arg(help_heading = "Machine", long, num_args = 0..=1, default_missing_value = "true")]
     ei: Option<bool>,
     /// Fit the lowercase modification. `--lowercase false` takes out one the machine or
     /// a settings file already has.
-    #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+    #[arg(help_heading = "Machine", long, num_args = 0..=1, default_missing_value = "true")]
     lowercase: Option<bool>,
     /// Initial speed: `1x` (authentic), `max`, or any multiplier. Default: 1x.
-    #[arg(long)]
+    #[arg(help_heading = "Machine", long)]
     speed: Option<String>,
     /// Load the system ROM from a pair of files instead of the built-in Level II
     /// v1.3. A 4K ROM_A is taken whole and ROM_B ignored; an 8K one is followed by
     /// ROM_B's lower 4K.
-    #[arg(long, num_args = 2, value_names = ["ROM_A", "ROM_B"])]
+    #[arg(help_heading = "ROMs and character sets", long, num_args = 2, value_names = ["ROM_A", "ROM_B"])]
     rom: Option<Vec<PathBuf>>,
     /// Load the system ROM from one combined image: ROM A and ROM B concatenated,
     /// as the files in `roms/system/` are. 4K or 12K.
-    #[arg(long, value_name = "FILE")]
+    #[arg(help_heading = "ROMs and character sets", long, value_name = "FILE")]
     rom_image: Option<PathBuf>,
     /// Load the character generator from a file.
-    #[arg(long)]
+    #[arg(help_heading = "ROMs and character sets", long)]
     charset: Option<PathBuf>,
     /// Pick a built-in character generator by RetroStack's number: 1, 2, 4, 8, 16 or
     /// 17. See `trs80 presets` for what each one is.
-    #[arg(long, value_name = "N")]
+    #[arg(help_heading = "ROMs and character sets", long, value_name = "N")]
     charset_set: Option<String>,
     /// Fit a second character generator, as the Japanese Model I has. The machine
     /// selects between the two with port FF bit 7: `OUT 255,0` for A, `OUT 255,128`
     /// for B.
-    #[arg(long, value_name = "FILE")]
+    #[arg(help_heading = "ROMs and character sets", long, value_name = "FILE")]
     charset_b: Option<PathBuf>,
     /// The same, from the built-in sets. 17 is the Kana generator the Japanese machine
     /// carries in that socket.
-    #[arg(long, value_name = "N")]
+    #[arg(help_heading = "ROMs and character sets", long, value_name = "N")]
     charset_b_set: Option<String>,
     /// Which generator is wired up, mirroring the Japanese board's JP4/JP5: `a` or `b`
     /// holds the selection there, `switchable` lets port FF bit 7 choose. Defaults to
     /// `switchable` when `--charset-b` is given and `a` otherwise.
-    #[arg(long, value_name = "A|B|SWITCHABLE")]
+    #[arg(
+        help_heading = "ROMs and character sets",
+        long,
+        value_name = "A|B|SWITCHABLE"
+    )]
     chargen: Option<String>,
     /// Send the cassette port to the speakers. Off by default: the machine's only
     /// sound comes from games toggling that port, and you do not always want to hear
@@ -168,13 +179,13 @@ struct MachineArgs {
     ///
     /// Takes an optional value, like `--ei`, so `--audio false` can settle the question
     /// against a settings file that turned it on. A bare `--audio` still means on.
-    #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+    #[arg(help_heading = "Machine", long, num_args = 0..=1, default_missing_value = "true")]
     audio: Option<bool>,
     /// Put a tape in deck 0, to play. Container chosen by extension: .cas, .wav or .cpt.
     ///
     /// Play only — a deck holds no path to write back to, and a real one cannot read and
     /// record at once. Use `--record` to capture what the machine writes.
-    #[arg(long, value_name = "FILE")]
+    #[arg(help_heading = "Tapes and disks", long, value_name = "FILE")]
     tape: Option<PathBuf>,
     /// Record what the machine sends to the cassette port, and write it here when the
     /// session ends. Container chosen by extension, as `--tape`.
@@ -182,17 +193,17 @@ struct MachineArgs {
     /// The deck is armed as the machine starts, so everything it writes is captured. The
     /// capture buffer holds about two million transitions; past that the recording would
     /// have a hole in it and is refused outright rather than written silently short.
-    #[arg(long, value_name = "FILE")]
+    #[arg(help_heading = "Tapes and disks", long, value_name = "FILE")]
     record: Option<PathBuf>,
     /// Boot an operating system by name rather than by path: see `trs80 dos list`.
     ///
     /// Goes in drive 0 and fits whatever hardware that system needs — the doubler, and
     /// the lowercase modification for one that assumes it. The image itself is not
     /// shipped with this emulator; `trs80 dos fetch <name>` gets it.
-    #[arg(long, value_name = "NAME")]
+    #[arg(help_heading = "Tapes and disks", long, value_name = "NAME")]
     dos: Option<String>,
     /// Where to look for operating-system images, before $TRS80_DISK_DIR and ./disks.
-    #[arg(long, value_name = "DIR")]
+    #[arg(help_heading = "Folders and sandbox", long, value_name = "DIR")]
     disk_dir: Option<PathBuf>,
     /// A folder of tapes, disks and programs to offer in the window, the browser view
     /// and `trs80_file kind:"media"`. Searched before $TRS80_MEDIA_DIR and ./media, and
@@ -201,13 +212,22 @@ struct MachineArgs {
     /// The sibling of `--disk-dir`, and a different thing: that one holds
     /// operating-system images looked up by name, this one is a folder of anything.
     /// Point them at one directory if you want one.
-    #[arg(long, value_name = "DIR")]
+    #[arg(help_heading = "Folders and sandbox", long, value_name = "DIR")]
     media_dir: Option<PathBuf>,
     /// Put a disk in drive 0. Fits a floppy controller if the preset has none, and the
     /// machine then boots from it instead of going to BASIC. The container is worked
     /// out from the file's contents, not its name.
-    #[arg(long, value_name = "FILE")]
+    #[arg(help_heading = "Tapes and disks", long, value_name = "FILE")]
     disk0: Option<PathBuf>,
+    /// Put a disk in drive 1.
+    #[arg(help_heading = "Tapes and disks", long, value_name = "FILE")]
+    disk1: Option<PathBuf>,
+    /// Put a disk in drive 2.
+    #[arg(help_heading = "Tapes and disks", long, value_name = "FILE")]
+    disk2: Option<PathBuf>,
+    /// Put a disk in drive 3.
+    #[arg(help_heading = "Tapes and disks", long, value_name = "FILE")]
+    disk3: Option<PathBuf>,
     /// Write each mounted disk's changes back to the file it came from when the session
     /// ends. Without it the machine's writes are discarded, which is what a checkpoint
     /// restore relies on — you are told which drives were dirty either way.
@@ -221,49 +241,40 @@ struct MachineArgs {
     /// write-back on could never be turned off from a command line, and every later run
     /// would rewrite its images — the opposite of what the flag's absence has always
     /// promised.
-    #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+    #[arg(help_heading = "Tapes and disks", long, num_args = 0..=1, default_missing_value = "true")]
     save_disks: Option<bool>,
-    /// Put a disk in drive 1.
-    #[arg(long, value_name = "FILE")]
-    disk1: Option<PathBuf>,
-    /// Put a disk in drive 2.
-    #[arg(long, value_name = "FILE")]
-    disk2: Option<PathBuf>,
-    /// Put a disk in drive 3.
-    #[arg(long, value_name = "FILE")]
-    disk3: Option<PathBuf>,
     /// Fit a double-density adapter: `percom` or `tandy`. Implies a controller. `none`
     /// takes out one the machine already has.
-    #[arg(long, value_name = "PERCOM|TANDY")]
+    #[arg(help_heading = "Tapes and disks", long, value_name = "PERCOM|TANDY")]
     doubler: Option<String>,
     /// Fit the RS-232 card and plug it into something: `loopback`, `tcp:HOST:PORT`,
     /// `listen:PORT`, or `none` for a card with nothing on the other end. Beats the
     /// endpoint the settings file remembers.
-    #[arg(long, value_name = "ENDPOINT")]
+    #[arg(help_heading = "Peripherals", long, value_name = "ENDPOINT")]
     serial: Option<String>,
     /// Write everything the machine sent over the serial line to a file when it stops.
-    #[arg(long, value_name = "FILE")]
+    #[arg(help_heading = "Peripherals", long, value_name = "FILE")]
     serial_log: Option<PathBuf>,
     /// The only directory the `trs80_file` tool may read and write, for `mcp`, `serve`
     /// and `tool`. Defaults to the working directory. Paths in a request are relative to
     /// it; absolute ones, `..` and symlinks pointing out are all refused.
-    #[arg(long, value_name = "DIR")]
+    #[arg(help_heading = "Folders and sandbox", long, value_name = "DIR")]
     file_root: Option<PathBuf>,
     /// Attach a printer that is always ready and report what is sent to it through
     /// `trs80_state what:["events"]`, and in the window on the Storage tab's Printer group.
     /// Without it the status port never reports ready and
     /// `LPRINT` hangs, exactly as on a real machine with nothing plugged in.
     /// `--printer false` unplugs one a settings file attached, leaving the card fitted.
-    #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+    #[arg(help_heading = "Peripherals", long, num_args = 0..=1, default_missing_value = "true")]
     printer: Option<bool>,
     /// Read saved settings from this file instead of looking for ./trs80.toml.
     ///
     /// Naming a file is an explicit act, so this works for every subcommand — including
     /// the ones that never go looking on their own.
-    #[arg(long = "config", value_name = "FILE")]
+    #[arg(help_heading = "Settings", long = "config", value_name = "FILE")]
     config_file: Option<PathBuf>,
     /// Ignore any saved settings, including ./trs80.toml.
-    #[arg(long)]
+    #[arg(help_heading = "Settings", long)]
     no_config: bool,
     /// The settings this run resolved, filled in by `main` before dispatch.
     ///
@@ -1353,6 +1364,10 @@ fn finish(mut cfg: MachineConfig, typed: Option<bool>, wanted: bool) -> Result<M
 }
 
 #[derive(Args)]
+#[command(after_help = "Examples:
+  trs80 run --type 'PRINT 2+2\\n'           boot, type, print the screen
+  trs80 run --dos ldos                     boot a disk operating system to its prompt
+  trs80 run --load prog.asm --call 0x7D00  assemble, call, show the registers")]
 struct RunArgs {
     #[command(flatten)]
     machine: MachineArgs,
@@ -1445,6 +1460,10 @@ struct McpArgs {
 }
 
 #[derive(Args)]
+#[command(after_help = "Examples:
+  trs80 serve                              the screen at http://127.0.0.1:8080
+  trs80 serve --allow-upload               and accept files from the page
+  trs80 serve --bind 0.0.0.0:8080          other computers too, each with the printed token")]
 struct ServeArgs {
     #[command(flatten)]
     machine: MachineArgs,
@@ -2174,6 +2193,65 @@ fn unescape(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every shared machine flag sits under a heading, in an order a person reads: the 30 of
+    /// them were one block in field order, `--save-disks` between `--disk0` and `--disk1`.
+    /// The top level, `run` and `serve` end with examples, and `asm` says the machine's flags
+    /// apply only with `--run`.
+    #[test]
+    fn the_machine_flags_are_grouped_and_the_help_has_examples() {
+        use clap::CommandFactory;
+        let mut top = Cli::command();
+        let shared = MachineArgs::augment_args(clap::Command::new("x"));
+        let headings: Vec<&str> = shared
+            .get_arguments()
+            .filter(|a| a.get_id() != "help")
+            .map(|a| {
+                a.get_help_heading()
+                    .unwrap_or_else(|| panic!("--{} has no heading", a.get_id()))
+            })
+            .collect();
+        for wanted in [
+            "Machine",
+            "ROMs and character sets",
+            "Tapes and disks",
+            "Peripherals",
+            "Folders and sandbox",
+            "Settings",
+        ] {
+            assert!(headings.contains(&wanted), "no {wanted:?} heading");
+        }
+
+        let run = top
+            .find_subcommand_mut("run")
+            .unwrap()
+            .render_long_help()
+            .to_string();
+        let at = |flag: &str| {
+            run.find(flag)
+                .unwrap_or_else(|| panic!("{flag} not in run --help"))
+        };
+        assert!(
+            at("--disk3") < at("--save-disks"),
+            "--save-disks is not after --disk3"
+        );
+        assert!(run.contains("Examples:"), "{run}");
+
+        let serve = top
+            .find_subcommand_mut("serve")
+            .unwrap()
+            .render_long_help()
+            .to_string();
+        assert!(serve.contains("Examples:"), "{serve}");
+        let asm = top
+            .find_subcommand_mut("asm")
+            .unwrap()
+            .render_long_help()
+            .to_string();
+        assert!(asm.contains("only with --run"), "{asm}");
+        let whole = Cli::command().render_long_help().to_string();
+        assert!(whole.contains("Examples:"), "{whole}");
+    }
 
     #[test]
     fn shell_escapes_become_control_characters() {

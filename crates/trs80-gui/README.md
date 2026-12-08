@@ -76,6 +76,11 @@ and nothing else changes: the capture behind the tape recorder and
 `trs80_state what:["audio"]` runs either way. The feature exists so the window can be
 built on a machine with no audio development headers.
 
+`accessibility` — on by default; turns on eframe's AccessKit adapters, so the labels the window
+carries (the screen's text, each lamp's state, every button) reach VoiceOver, Narrator and Orca.
+`--no-default-features --features audio` leaves it out, and with it the platform adapters: on
+Linux, the D-Bus connection Orca listens on.
+
 ## When something goes wrong
 
 Start it with `--no-config` to rule the settings file out. The About group at the foot of

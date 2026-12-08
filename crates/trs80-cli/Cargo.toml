@@ -42,6 +42,7 @@ ctrlc = { workspace = true }
 # eframe wants X11/Wayland/GL, so a server or a container running the agent over MCP
 # could not otherwise be built without installing a desktop's worth of headers.
 [features]
-default = ["gui", "audio"]
+default = ["gui", "audio", "accessibility"]
 gui = ["dep:trs80-gui"]
+accessibility = ["trs80-gui?/accessibility"]
 audio = ["dep:trs80-audio", "trs80-gui?/audio"]

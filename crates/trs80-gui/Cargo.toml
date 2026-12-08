@@ -48,8 +48,12 @@ egui = "=0.32.3"
 rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal"] }
 
 [features]
-default = ["audio"]
+default = ["audio", "accessibility"]
 audio = ["dep:trs80-audio"]
+# Screen readers: eframe's AccessKit adapters, so the labels every widget here carries reach
+# VoiceOver, Narrator and Orca. On by default; off, the window is built as it was before, without
+# the platform adapters (on Linux, the D-Bus connection Orca listens on).
+accessibility = ["eframe/accesskit"]
 
 # Tests only. The window drives disks through `trs80-host`, which re-exports the format
 # and layout types but not the geometry helper that makes a blank surface — and a swap

@@ -259,6 +259,9 @@ pub(crate) struct App {
     /// nowhere a window launched from an icon can show. `None` keeps nothing, which is what a
     /// test wants unless it is testing this.
     pub(crate) last_exit: Option<std::path::PathBuf>,
+    /// The screen's text, for a screen reader, and the screen version it was read at: read
+    /// again only when the screen changes, since it is a trip to the machine thread.
+    screen_said: (u64, String),
     /// Which build this is, as `--version` says it, for the About group and the diagnostics.
     pub(crate) version: &'static str,
     /// Where the window leaves `write_back_on_exit` as it closes, for [`run`]'s caller,
@@ -560,6 +563,7 @@ impl App {
             held: Default::default(),
             recovery: None,
             last_exit: None,
+            screen_said: (u64::MAX, String::new()),
             not_saving: None,
             version: env!("CARGO_PKG_VERSION"),
             confirm_restart: false,
@@ -791,13 +795,27 @@ impl App {
             SCREEN_W as f32 * PIXEL_ASPECT * scale,
             SCREEN_H as f32 * scale,
         );
+        // The screen's text is its label, so a screen reader can read what a sighted person
+        // sees. Read again when the screen changes, not every frame.
+        if self.screen_said.0 != view.vram_version {
+            let rect = trs80_core::CellRect::FULL;
+            let encoding = trs80_core::TextEncoding::Unicode;
+            if let Ok(text) = self
+                .session
+                .try_with(move |ctx| ctx.machine.text(rect, encoding, true))
+            {
+                self.screen_said = (view.vram_version, text);
+            }
+        }
+        let label = format!("TRS-80 screen: {}", self.screen_said.1);
         ui.centered_and_justified(|ui| {
+            // `Sense::CLICK`, not `Sense::click()` — the latter is `CLICK | FOCUSABLE`, so Tab
+            // could park focus on the screen itself, after which `wants_keyboard_input()`
+            // reported true and the guard in `handle_input` silenced the machine with no
+            // widget on screen to show why.
+            let (rect, hit) = ui.allocate_exact_size(size, egui::Sense::CLICK);
+            hit.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &label));
             if let Some(tex) = &self.texture {
-                // `Sense::CLICK`, not `Sense::click()` — the latter is `CLICK |
-                // FOCUSABLE`, so Tab could park focus on the screen itself, after which
-                // `wants_keyboard_input()` reported true and the guard in `handle_input`
-                // silenced the machine with no widget on screen to show why.
-                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::CLICK);
                 ui.painter().rect_filled(rect, 2.0, Color32::BLACK);
                 ui.painter().image(
                     tex.id(),
@@ -807,7 +825,6 @@ impl App {
                 );
             }
         });
-        let _ = view;
     }
 
     /// Decks, the record arm, and the speaker.
@@ -2332,11 +2349,12 @@ impl App {
                 let (rect, hit) = ui.allocate_exact_size(size, egui::Sense::CLICK);
                 // The lamps say what the machine has; a screen reader should hear that
                 // too, and a painted icon carries no text of its own.
+                // Its state too: the colour says it, and a colour is not heard.
                 hit.widget_info(|| {
                     egui::WidgetInfo::labeled(
                         egui::WidgetType::Button,
                         ui.is_enabled(),
-                        which.name(),
+                        format!("{}: {}", which.name(), lit.level.word()),
                     )
                 });
                 if ui.is_rect_visible(rect) {
@@ -3391,7 +3409,11 @@ mod tests {
                 });
             harness.run();
             for which in lamps::Which::ALL {
-                let right = harness.get_by_label(which.name()).rect().right();
+                // The label carries the state after the name: "floppy: not fitted".
+                let right = harness
+                    .get_by_label_contains(&format!("{}:", which.name()))
+                    .rect()
+                    .right();
                 assert!(right <= width, "the {} lamp ends at {right}", which.name());
             }
         }
@@ -3555,6 +3577,50 @@ mod tests {
         assert!(kept.recording && kept.serial_log, "{kept:?}");
         trs80_host::TapeHost::read(&tape).expect("the recording reads back as a tape");
         assert!(log.exists(), "and the transcript is there");
+        app.session.shutdown();
+    }
+
+    /// A screen reader can read the screen, and each lamp says its state as well as its name.
+    /// The screen was an unlabelled painted rectangle, and a lamp said only "Disk" whether a
+    /// drive was fitted, empty or holding unsaved writes.
+    #[test]
+    fn a_screen_reader_can_read_the_screen_and_the_lamps() {
+        use trs80_agent::{KeyReq, Request, RunReq};
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Unthrottled);
+        let mut agent = trs80_agent::Agent::new(app.session.clone(), &app.roms).unwrap();
+        agent
+            .dispatch(Request::Trs80Run(Box::new(RunReq {
+                reset: Some("hard".into()),
+                until_text: Some("MEM SIZE".into()),
+                ..Default::default()
+            })))
+            .unwrap();
+        agent
+            .dispatch(Request::Trs80Key(KeyReq {
+                text: Some("\n".into()),
+                until_text: Some("READY".into()),
+                ..Default::default()
+            }))
+            .unwrap();
+        let view = (**app.session.view()).clone();
+        let said = {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(800.0, 500.0))
+                .build_ui(|ui| {
+                    app.lamp_row(ui, &view);
+                    app.screen_panel(ui, &view);
+                });
+            harness.run();
+            testkit::text(&harness, testkit::any)
+        };
+        assert!(
+            said.contains("READY"),
+            "the screen's text is not in the tree: {said}"
+        );
+        assert!(
+            said.contains("floppy: not fitted"),
+            "the floppy lamp's state: {said}"
+        );
         app.session.shutdown();
     }
 

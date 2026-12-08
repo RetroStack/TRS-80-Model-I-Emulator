@@ -132,7 +132,7 @@ finds any — then runs `trs80 run --type 'PRINT 2+2\n'` and checks the machine 
 
 ## Features
 
-`gui` and `audio`, both on by default. They exist for one reason: `--no-default-features`
+`gui`, `audio` and `accessibility` (the window's screen-reader support), all on by default. They exist for one reason: `--no-default-features`
 must produce a binary with no native dependencies at all. `cpal` links ALSA through
 pkg-config on Linux and `eframe` wants X11/Wayland/GL, so a server or a container running
 the agent over MCP could not otherwise be built without installing a desktop's worth of

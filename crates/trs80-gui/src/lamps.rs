@@ -84,6 +84,18 @@ pub enum Level {
     Attention,
 }
 
+impl Level {
+    /// The state in a word or two, for a screen reader, which cannot hear the colour.
+    pub fn word(self) -> &'static str {
+        match self {
+            Level::Absent => "not fitted",
+            Level::Idle => "empty",
+            Level::Live => "in use",
+            Level::Attention => "needs a look",
+        }
+    }
+}
+
 /// How long a flash lasts, in **emulated** T-states: four clock ticks, about 100 ms.
 ///
 /// Emulated, not wall clock, and that is a deliberate limitation rather than an oversight.

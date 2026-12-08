@@ -481,6 +481,31 @@ pub(super) fn wrote(replaced: bool) -> &'static str {
     }
 }
 
+/// What `until` takes, as a refusal lists it and the MCP schema offers it.
+pub const UNTIL: [&str; 5] = ["change", "idle", "halt", "input", "pc"];
+/// What `settle` takes.
+pub const SETTLE: [&str; 3] = ["none", "idle", "text"];
+/// What `echo` takes.
+pub const ECHO: [&str; 4] = ["none", "tail", "delta", "full"];
+/// The screen's modes.
+pub const MODES: [&str; 4] = ["text", "blocks", "pixels", "raw"];
+/// How memory can be shown. `base64` and `dis` are taken too, as other spellings.
+pub const MEM_FORMATS: [&str; 6] = ["hex", "rle", "b64", "u16", "text", "disasm"];
+/// What the debugger does.
+pub const DEBUG_OPS: [&str; 9] = [
+    "break", "unbreak", "breaks", "clear", "step", "over", "trace", "watch", "unwatch",
+];
+
+/// The one way a refusal of an unknown word lists the words taken, as the CLI's `pick` does.
+/// Each list was typed out at its refusal, with its own quoting, and the screen's left out a
+/// mode it accepts.
+pub(super) fn unknown(field: &str, got: &str, choices: &[&str]) -> ToolError {
+    bad(format!(
+        "unknown {field} {got:?}; use one of {}",
+        choices.join(", ")
+    ))
+}
+
 pub(super) fn bad(msg: impl Into<String>) -> ToolError {
     ToolError::Bad(msg.into())
 }

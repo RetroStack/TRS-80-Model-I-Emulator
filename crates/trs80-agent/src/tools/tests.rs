@@ -17,6 +17,45 @@ fn agent() -> Agent {
     Agent::new(session, &Roms::embedded()).unwrap()
 }
 
+/// Every refusal of an unknown word lists the words it takes, the same way. The screen's left
+/// out `raw`, which it accepts and the guide and the schema both teach; each list was typed
+/// out at its refusal, with its own quoting.
+#[test]
+fn an_unknown_word_is_refused_with_every_word_taken() {
+    use crate::tools::{DEBUG_OPS, ECHO, MEM_FORMATS, SETTLE, UNTIL};
+    let mut a = agent();
+    let said = |a: &mut Agent, req: &str| a.dispatch_json(req).unwrap_err().to_string();
+    let mode = said(&mut a, r#"{"tool":"trs80_screen","mode":"bogus"}"#);
+    assert!(
+        mode.contains("unknown mode \"bogus\"; use one of"),
+        "{mode}"
+    );
+    assert!(mode.contains("raw"), "{mode}");
+    for (req, list) in [
+        (r#"{"tool":"trs80_run","until":"bogus"}"#, &UNTIL[..]),
+        (
+            r#"{"tool":"trs80_key","text":"A","settle":"bogus"}"#,
+            &SETTLE[..],
+        ),
+        (
+            r#"{"tool":"trs80_key","text":"A","echo":"bogus"}"#,
+            &ECHO[..],
+        ),
+        (
+            r#"{"tool":"trs80_mem","addr":"0x4000","as":"bogus"}"#,
+            &MEM_FORMATS[..],
+        ),
+        (r#"{"tool":"trs80_debug","op":"bogus"}"#, &DEBUG_OPS[..]),
+    ] {
+        let refused = said(&mut a, req);
+        assert!(
+            refused.contains(&format!("use one of {}", list.join(", "))),
+            "{refused}"
+        );
+    }
+    a.session.shutdown();
+}
+
 /// An unrecognised reset used to mean "power cycle", because `hard` was defined as
 /// the negation of the soft set. So `{"reset":"sof"}` wiped the program the caller
 /// was working on, with nothing in the response saying anything had happened — the

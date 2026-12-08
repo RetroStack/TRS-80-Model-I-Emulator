@@ -623,6 +623,44 @@ mod tests {
         a.session.shutdown();
     }
 
+    /// The words each field takes are the agent's lists, so a refusal and the schema offer the
+    /// same ones. The memory formats' schema adds two spellings the agent takes as aliases.
+    #[test]
+    fn each_schema_list_is_the_agent_list() {
+        use trs80_agent::tools::{DEBUG_OPS, ECHO, MEM_FORMATS, MODES, SETTLE, UNTIL};
+        let schemas = tool_schemas();
+        let listed = |tool: &str, field: &str| -> Vec<String> {
+            let t = schemas
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["name"] == tool)
+                .unwrap();
+            t["inputSchema"]["properties"][field]["enum"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(listed("trs80_run", "until"), UNTIL);
+        assert_eq!(listed("trs80_run", "echo"), ECHO);
+        assert_eq!(listed("trs80_key", "settle"), SETTLE);
+        assert_eq!(listed("trs80_key", "echo"), ECHO);
+        assert_eq!(listed("trs80_screen", "mode"), MODES);
+        assert_eq!(listed("trs80_debug", "op"), DEBUG_OPS);
+        let formats = listed("trs80_mem", "as");
+        for f in MEM_FORMATS {
+            assert!(formats.iter().any(|x| x == f), "{f} not in {formats:?}");
+        }
+        for f in &formats {
+            assert!(
+                MEM_FORMATS.contains(&f.as_str()) || ["base64", "dis"].contains(&f.as_str()),
+                "{f} is not one of the agent's formats"
+            );
+        }
+    }
+
     /// And the kinds the other way: every kind the dispatcher names when it refuses one is in
     /// the schema. `media` was taught by the guide and the README and handled by the dispatcher,
     /// and no MCP client could see it.

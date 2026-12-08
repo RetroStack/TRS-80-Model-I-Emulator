@@ -343,11 +343,7 @@ impl Agent {
                         .ok_or_else(|| bad("until:\"pc\" needs a pc address"))?;
                 stops = stops.with(Stop::Pc(encode::addr("pc", pc)?));
             }
-            Some(other) => {
-                return Err(bad(format!(
-                    "unknown until {other:?}; use one of change, idle, halt, input, pc"
-                )))
-            }
+            Some(other) => return Err(unknown("until", other, &UNTIL)),
             None => {}
         }
         // An armed watchpoint stops the run: the runner adds it to every run while one is
@@ -695,11 +691,7 @@ impl Agent {
             // still on screen from the boot, so an OR would match instantly and
             // report a program that had barely started.
             "idle" => self.settle_idle(r.until_text.as_deref(), timeout)?,
-            other => {
-                return Err(bad(format!(
-                    "unknown settle {other:?}; use \"none\", \"idle\" or \"text\""
-                )))
-            }
+            other => return Err(unknown("settle", other, &SETTLE)),
         };
 
         let body = self.echo(r.echo.as_deref().unwrap_or("tail"))?;
@@ -775,9 +767,7 @@ impl Agent {
                     tail.into_iter().rev().collect::<Vec<_>>().join("\n"),
                 ))
             }
-            other => Err(bad(format!(
-                "unknown echo {other:?}; use \"none\", \"tail\", \"delta\" or \"full\""
-            ))),
+            other => Err(unknown("echo", other, &ECHO)),
         }
     }
 
@@ -851,11 +841,7 @@ impl Agent {
                     PixelStyle::Braille => Body::Text(encode::braille(&bmp)),
                 }
             }
-            other => {
-                return Err(bad(format!(
-                    "unknown mode {other:?}; use one of text, blocks, pixels"
-                )))
-            }
+            other => return Err(unknown("mode", other, &MODES)),
         };
 
         Ok(Response {
@@ -927,11 +913,7 @@ impl Agent {
                     Some(&self.symbols),
                 )
             }
-            other => {
-                return Err(bad(format!(
-                    "unknown format {other:?}; use one of hex, rle, b64, u16, text, disasm"
-                )))
-            }
+            other => return Err(unknown("format", other, &MEM_FORMATS)),
         };
 
         let note = self
@@ -1467,12 +1449,7 @@ impl Agent {
                 self.session.with(|ctx| ctx.machine.hw.watch.clear());
                 "watchpoints cleared".into()
             }
-            other => {
-                return Err(bad(format!(
-                    "unknown debug op {other:?}; use one of break, unbreak, breaks, clear, \
-                     step, over, trace, watch, unwatch"
-                )))
-            }
+            other => return Err(unknown("debug op", other, &DEBUG_OPS)),
         };
 
         Ok(Response {

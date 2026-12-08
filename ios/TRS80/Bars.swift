@@ -12,6 +12,16 @@ import SwiftUI
 /// The actions that can move into More when the bar is too short for them, in the order they go:
 /// least reached for first. Power, Reset, Pause and Setup always stay on the bar.
 enum Tool: CaseIterable {
+    /// Whether it has something to act on: Write a disk with changes, Load a quick save. A button
+    /// that looks ready and does nothing is worse than one that says why it is not.
+    func enabled(disksDirty: Bool, quickSaved: Bool) -> Bool {
+        switch self {
+        case .write: disksDirty
+        case .load: quickSaved
+        default: true
+        }
+    }
+
     case shot, write, load, save, debug, pad, code, keys, media
 
     var icon: Icon {
@@ -87,6 +97,7 @@ struct ToolbarView: View {
     let paused: Bool
     let speed: Double
     let disksDirty: Bool
+    var quickSaved = true
     let keyboardShown: Bool
 
     var onPower: () -> Void
@@ -121,9 +132,9 @@ struct ToolbarView: View {
         }
     }
 
-    // Off when there is nothing to write. A button that looks ready and does nothing is worse
-    // than one that says why it is not.
-    private func enabled(_ tool: Tool) -> Bool { tool != .write || disksDirty }
+    private func enabled(_ tool: Tool) -> Bool {
+        tool.enabled(disksDirty: disksDirty, quickSaved: quickSaved)
+    }
 
     @ViewBuilder private func shown(_ tool: Tool, _ plan: ToolbarPlan) -> some View {
         if !plan.more.contains(tool) {

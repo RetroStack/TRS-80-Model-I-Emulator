@@ -69,6 +69,13 @@ struct ContentView: View {
 
     private var disksDirty: Bool { Lamp.disksDirty(machine.lamps) }
 
+    /// Whether there is a quick save to load: Load waits for one.
+    @State private var quickSaved: Bool? = nil
+    private var hasQuickSave: Bool {
+        quickSaved ?? FileManager.default.fileExists(
+            atPath: machine.root.appendingPathComponent("saves/quick.snap").path)
+    }
+
     var body: some View {
         ZStack {
             machineColumn
@@ -201,6 +208,7 @@ struct ContentView: View {
                 paused: machine.status.paused,
                 speed: machine.status.speed,
                 disksDirty: disksDirty,
+                quickSaved: hasQuickSave,
                 keyboardShown: keyboardShown,
                 onPower: { machine.reset(hard: true) },
                 onReset: { machine.reset(hard: false) },
@@ -212,7 +220,7 @@ struct ContentView: View {
                     refreshPanels()
                     sheet = .media
                 },
-                onSaveState: { machine.saveState("saves/quick.snap") },
+                onSaveState: { if machine.saveState("saves/quick.snap") { quickSaved = true } },
                 onLoadState: { machine.loadState("saves/quick.snap") },
                 onWriteDisks: {
                     machine.flushDisks()

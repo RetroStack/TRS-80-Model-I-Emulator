@@ -622,7 +622,7 @@ final class Machine {
     func record(_ deck: Int) { file(.record, deck, "") }
     func stopRecording() { file(.stopRecording, 0, "") }
     func saveTape(_ name: String) { file(.saveTape, 0, name) }
-    func saveState(_ name: String) { file(.saveState, 0, name) }
+    @discardableResult func saveState(_ name: String) -> Bool { file(.saveState, 0, name) }
     func loadState(_ name: String) {
         // The library lets go of every key the snapshot was holding, and keeps what it replaced.
         if file(.loadState, 0, name) {

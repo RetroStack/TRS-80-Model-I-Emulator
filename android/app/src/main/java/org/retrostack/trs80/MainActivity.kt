@@ -418,6 +418,10 @@ private fun Emulator(
     }
 
     val disksDirty = Lamp.disksDirty(lamps)
+    // Whether there is a quick save to load: Load waits for one.
+    var quickSaved by remember(machine) {
+        mutableStateOf(File(machine.root, "saves/quick.snap").exists())
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
         val column = maxHeight.value
@@ -426,6 +430,7 @@ private fun Emulator(
                 paused = status.paused,
                 speed = status.speed,
                 disksDirty = disksDirty,
+                quickSaved = quickSaved,
                 onPower = { machine.reset(hard = true) },
                 onReset = { machine.reset(hard = false) },
                 onPlayPause = { if (status.paused) machine.resume() else machine.pause() },
@@ -435,7 +440,7 @@ private fun Emulator(
                     details = machine.details()
                     sheet = Sheet.MEDIA
                 },
-                onSaveState = { machine.saveState("saves/quick.snap") },
+                onSaveState = { if (machine.saveState("saves/quick.snap")) quickSaved = true },
                 onLoadState = { machine.loadState("saves/quick.snap") },
                 onWriteDisks = { machine.flushDisks() },
                 // Handed straight to the app the person chooses: the picture is otherwise in the

@@ -112,11 +112,22 @@ internal fun toolbarPlan(width: Float): ToolbarPlan {
     return ToolbarPlan(compactSpeed = true, more = Tool.entries.toList())
 }
 
+/**
+ * Whether [tool] has something to act on: Write a disk with changes, Load a quick save. A button
+ * that looks ready and does nothing is worse than one that says why it is not.
+ */
+fun toolEnabled(tool: Tool, disksDirty: Boolean, quickSaved: Boolean): Boolean = when (tool) {
+    Tool.WRITE -> disksDirty
+    Tool.LOAD -> quickSaved
+    else -> true
+}
+
 @Composable
 fun Toolbar(
     paused: Boolean,
     speed: Double,
     disksDirty: Boolean,
+    quickSaved: Boolean,
     onPower: () -> Unit,
     onReset: () -> Unit,
     onPlayPause: () -> Unit,
@@ -144,9 +155,7 @@ fun Toolbar(
         Tool.KEYS -> onKeyboard
         Tool.MEDIA -> onMedia
     }
-    // Off when there is nothing to write. A button that looks ready and does nothing is worse
-    // than one that says why it is not.
-    fun enabled(tool: Tool) = tool != Tool.WRITE || disksDirty
+    fun enabled(tool: Tool) = toolEnabled(tool, disksDirty, quickSaved)
 
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val plan = toolbarPlan(maxWidth.value)

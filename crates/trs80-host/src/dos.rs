@@ -31,6 +31,17 @@ pub enum DosError {
     Missing { dos: Dos, searched: Vec<PathBuf> },
 }
 
+impl DosError {
+    /// A name that is no system this build knows, with the ones it does. The command line
+    /// typed this sentence out twice more.
+    pub fn unknown(asked: &str) -> DosError {
+        DosError::Unknown {
+            asked: asked.to_string(),
+            known: Dos::ALL.iter().map(|d| d.name()).collect(),
+        }
+    }
+}
+
 impl std::fmt::Display for DosError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -106,10 +117,7 @@ impl DosLibrary {
     /// Turn a name from the command line into a path, or say why not.
     pub fn resolve(&self, name: &str) -> Result<PathBuf, DosError> {
         let Some(dos) = Dos::parse(name) else {
-            return Err(DosError::Unknown {
-                asked: name.to_string(),
-                known: Dos::ALL.iter().map(|d| d.name()).collect(),
-            });
+            return Err(DosError::unknown(name));
         };
         self.find(dos).ok_or_else(|| DosError::Missing {
             dos,

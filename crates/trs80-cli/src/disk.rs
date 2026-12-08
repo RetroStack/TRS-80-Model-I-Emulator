@@ -251,10 +251,14 @@ fn new(a: NewArgs) -> Result<()> {
     let format = match a.format.as_deref() {
         // Case-insensitive, like every other container name the CLI takes: `--format JV1`
         // was refused where `.JV1` on a filename was not.
-        Some(name) => match Format::from_extension(name) {
-            Some(f) => f,
-            None => bail!("unknown container {name:?}; use jv1, jv3 or dmk"),
-        },
+        // The list is the catalogue's, so a container added there is offered here.
+        Some(name) => crate::pick(
+            "container",
+            name,
+            &Format::ALL,
+            Format::from_extension,
+            Format::extension,
+        )?,
         None => format_of(&a.output).unwrap_or(match density {
             Density::Single => Format::Jv1,
             Density::Double => Format::Dmk,

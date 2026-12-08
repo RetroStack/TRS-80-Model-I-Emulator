@@ -375,6 +375,15 @@ pub fn expand_text(
 mod tests {
     use super::*;
 
+    /// Every name the key list offers is one `from_name` takes back. The list is what error
+    /// messages and the agent's schema show, so a name in it that is refused is a lie.
+    #[test]
+    fn every_listed_key_name_is_taken_back() {
+        for name in Key::NAMES {
+            assert!(Key::from_name(name).is_some(), "{name}");
+        }
+    }
+
     #[test]
     fn rows_sit_at_the_documented_addresses() {
         assert_eq!(Key::At.row_address(), 0x3801);

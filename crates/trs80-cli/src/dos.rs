@@ -8,7 +8,7 @@ use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
 use std::path::PathBuf;
 use trs80_core::Dos;
-use trs80_host::{files, DosLibrary};
+use trs80_host::{files, DosError, DosLibrary};
 
 #[derive(Args)]
 pub struct DosArgs {
@@ -148,14 +148,7 @@ fn where_(lib: &DosLibrary) -> Result<()> {
 }
 
 fn add(lib: &DosLibrary, a: AddArgs) -> Result<()> {
-    let Some(dos) = Dos::parse(&a.name) else {
-        let known: Vec<&str> = Dos::ALL.iter().map(|d| d.name()).collect();
-        bail!(
-            "unknown operating system {:?}; this build knows {}",
-            a.name,
-            known.join(", ")
-        );
-    };
+    let dos = Dos::parse(&a.name).ok_or_else(|| DosError::unknown(&a.name))?;
     // Read it first: an image that does not parse is not one `--dos` could have booted,
     // and finding that out now beats finding it out at a blank screen.
     // The bytes are copied as they are, so they are read here rather than decoded and
@@ -188,14 +181,7 @@ fn add(lib: &DosLibrary, a: AddArgs) -> Result<()> {
 /// With no downloader present it is not a failure so much as a redirection: the URL, the
 /// digest and the `dos add` command are printed, which is the whole job done by hand.
 fn fetch(lib: &DosLibrary, a: FetchArgs) -> Result<()> {
-    let Some(dos) = Dos::parse(&a.name) else {
-        let known: Vec<&str> = Dos::ALL.iter().map(|d| d.name()).collect();
-        bail!(
-            "unknown operating system {:?}; this build knows {}",
-            a.name,
-            known.join(", ")
-        );
-    };
+    let dos = Dos::parse(&a.name).ok_or_else(|| DosError::unknown(&a.name))?;
     let spec = fetchable(dos);
     let target = lib.destination(dos);
     // Asked before the download as well as at the write, so nothing is fetched for nothing.

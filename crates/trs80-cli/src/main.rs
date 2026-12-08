@@ -302,6 +302,19 @@ fn discovers_settings(command: &Option<Command>) -> bool {
 /// while accepting four spellings, and the character-generator message named three of
 /// its own. Built from the enum's `ALL` table, so it cannot say anything the parser will
 /// not take.
+/// The character sets there are, as "1, 2, 4, 8, 16 and 17", from the catalogue rather than
+/// typed out at each refusal.
+fn charset_numbers() -> String {
+    let numbers: Vec<String> = CharSet::ALL
+        .iter()
+        .map(|c| c.number().to_string())
+        .collect();
+    match numbers.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => numbers.concat(),
+    }
+}
+
 fn pick<T: Copy>(
     what: &str,
     given: &str,
@@ -394,7 +407,8 @@ impl MachineArgs {
         ] {
             if let Some(v) = set.take_if(|v| CharSet::parse(v).is_none()) {
                 wrong.push(format!(
-                    "{key} {v:?} is not a character set; the sets are 1, 2, 4, 8, 16 and 17"
+                    "{key} {v:?} is not a character set; the sets are {}",
+                    charset_numbers()
                 ));
             }
         }
@@ -675,7 +689,10 @@ impl MachineArgs {
             CharSet::parse(s)
                 .map(|c| c.bytes().to_vec())
                 .with_context(|| {
-                    format!("unknown character set {s:?}; the sets are 1, 2, 4, 8, 16 and 17")
+                    format!(
+                        "unknown character set {s:?}; the sets are {}",
+                        charset_numbers()
+                    )
                 })
         };
 
@@ -2408,6 +2425,17 @@ mod tests {
             kind(&["trs80", "--media-dir", "/x"]),
             ErrorKind::UnknownArgument
         );
+    }
+
+    /// The character-set refusals list the catalogue's sets, built from `CharSet::ALL` rather
+    /// than typed out twice, in the words they always used.
+    #[test]
+    fn an_unknown_character_set_lists_the_catalogue() {
+        let said = charset_numbers();
+        assert_eq!(said, "1, 2, 4, 8, 16 and 17");
+        for c in CharSet::ALL {
+            assert!(said.contains(&c.number().to_string()), "{said}");
+        }
     }
 
     /// `--version` says which build this is. Every build since v0.1.0 answered "trs80 0.1.0",

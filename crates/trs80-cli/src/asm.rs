@@ -167,7 +167,7 @@ pub fn asm(args: AsmArgs) -> Result<()> {
                 )?
             }
         };
-        std::fs::write(path, &out).with_context(|| format!("writing {}", path.display()))?;
+        crate::write_file(path, &out)?;
         status.say(format_args!(
             "  wrote {} ({} bytes, {})",
             path.display(),
@@ -255,7 +255,7 @@ pub fn emit(path: &std::path::Path, bytes: &[u8], status: Status) -> Result<()> 
     if path.as_os_str() == "-" {
         std::io::Write::write_all(&mut std::io::stdout().lock(), bytes)?;
     } else {
-        std::fs::write(path, bytes).with_context(|| format!("writing {}", path.display()))?;
+        crate::write_file(path, bytes)?;
         status.say(format_args!("  wrote {}", path.display()));
     }
     Ok(())

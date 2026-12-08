@@ -87,7 +87,7 @@ fn convert(a: ConvertArgs) -> Result<()> {
         bail!("{} is not a tape container", a.output.display());
     }
     let out = write_tape(&bytes, to, geometry(a.baud)?)?;
-    std::fs::write(&a.output, &out).with_context(|| format!("writing {}", a.output.display()))?;
+    crate::write_file(&a.output, &out)?;
     println!(
         "{} ({}) -> {} ({}), {} bytes of tape data",
         a.input.display(),

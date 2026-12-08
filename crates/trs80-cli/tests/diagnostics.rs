@@ -167,3 +167,53 @@ fn a_tape_container_is_named_as_people_write_it() {
     let said = String::from_utf8_lossy(&info.stdout);
     assert!(said.contains("— CAS,") && !said.contains("Cas"), "{said}");
 }
+
+/// A writer that replaces a file says so. `disk` and `dos` refuse without `--force`; the
+/// rest overwrite, as they always have, and did it without a word, so
+/// `tape convert a.wav game.cas` destroyed game.cas unannounced.
+#[test]
+fn a_file_that_is_replaced_is_said_to_be() {
+    let dir = Scratch::new("written-twice");
+    let src = dir.0.join("tiny.asm");
+    std::fs::write(&src, "        ORG 7D00H\nSTART:  RET\n        END START\n").unwrap();
+    let tape = dir.0.join("tiny.cas");
+    let wav = dir.0.join("tiny.wav");
+    let shot = dir.0.join("shot.png");
+    let said = |args: &[&std::ffi::OsStr]| {
+        let out = Command::new(binary())
+            .args(args)
+            .env_remove("TRS80_LOG")
+            .output()
+            .expect("the trs80 binary runs");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let asm = [src.as_os_str(), "-o".as_ref(), tape.as_os_str()];
+    let asm: Vec<&std::ffi::OsStr> = std::iter::once("asm".as_ref()).chain(asm).collect();
+    let convert = [
+        "tape".as_ref(),
+        "convert".as_ref(),
+        tape.as_os_str(),
+        wav.as_os_str(),
+    ];
+    let png = [
+        "run".as_ref(),
+        "--no-config".as_ref(),
+        "--no-screen".as_ref(),
+        "--png".as_ref(),
+        shot.as_os_str(),
+    ];
+    for args in [&asm[..], &convert[..], &png[..]] {
+        let first = said(args);
+        assert!(
+            !first.contains("replaced"),
+            "nothing was there yet: {first}"
+        );
+        let again = said(args);
+        assert!(again.contains("trs80: replaced "), "{args:?}: {again}");
+    }
+}

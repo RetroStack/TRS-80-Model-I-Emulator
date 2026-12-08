@@ -1139,10 +1139,14 @@ fn save_serial_log(m: &MachineArgs, session: &Session) {
         return;
     };
     let to = path.clone();
+    let before = written_at(path);
     // `try_with`: at teardown a machine thread that has stopped is an outcome to say, not a
     // panic, and not a silence either.
     match session.try_with(move |ctx| ctx.serial.save_and_say(&to)) {
-        Ok(said) => eprintln!("trs80: {said}"),
+        Ok(said) => {
+            eprintln!("trs80: {said}");
+            said_replaced(path, before);
+        }
         Err(e) => eprintln!(
             "trs80: the serial transcript for {} was not saved: {e}",
             path.display()
@@ -1188,8 +1192,12 @@ fn save_recording(m: &MachineArgs, session: &Session) {
         return;
     };
     let to = path.clone();
+    let before = written_at(path);
     match session.try_with(move |ctx| ctx.tape.save_and_say(&to)) {
-        Ok(said) => eprintln!("trs80: {said}"),
+        Ok(said) => {
+            eprintln!("trs80: {said}");
+            said_replaced(path, before);
+        }
         // Said: returning without a word left the take unsaved and nobody told.
         Err(e) => eprintln!(
             "trs80: the recording for {} was not saved: {e}",
@@ -1581,6 +1589,33 @@ pub(crate) fn say(text: &str) {
     }
 }
 
+/// Write `bytes` to `path`, and say so on stderr when that replaced a file.
+///
+/// These writers overwrite, as they always have; `disk` and `dos` refuse without `--force`,
+/// and making the rest do so would break the scripts that rely on it. Said, so that
+/// `tape convert a.wav game.cas` no longer destroys game.cas unannounced.
+pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    let replacing = path.exists();
+    std::fs::write(path, bytes).with_context(|| format!("writing {}", path.display()))?;
+    if replacing {
+        say(&format!("replaced {}", path.display()));
+    }
+    Ok(())
+}
+
+/// When `path` was last written, if it is there: taken before a save the host makes, so the
+/// replacement can be said after it.
+fn written_at(path: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// After a save the host made, say the file it replaced, if it replaced one.
+fn said_replaced(path: &Path, before: Option<std::time::SystemTime>) {
+    if before.is_some() && written_at(path) != before {
+        say(&format!("replaced {}", path.display()));
+    }
+}
+
 /// A window that could not open, with what to use instead. Without a display (over SSH, or
 /// in a container built with the feature on) eframe's error is a toolkit string that says
 /// nothing about what to do next. `gui` and `mcp --gui` both say this.
@@ -1843,7 +1878,7 @@ fn run_steps(args: &RunArgs, session: &Session, agent: &mut Agent) -> Result<boo
         }
         if let Some(path) = &args.png {
             let png = trs80_agent::encode::png(&bmp, 2)?;
-            std::fs::write(path, png).with_context(|| format!("writing {}", path.display()))?;
+            write_file(path, &png)?;
             // To stderr, like the wait header: stdout is the screen, or nothing at all
             // under `--no-screen`, and a script reading it does not want this line.
             say(&format!("wrote {}", path.display()));

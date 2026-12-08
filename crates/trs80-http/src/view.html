@@ -35,13 +35,23 @@
     background: transparent; color: transparent; caret-color: transparent;
     font: inherit; cursor: default; opacity: 0;
   }
-  #keys { display: flex; gap: 8px }
+  #keys { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px }
+  /* Below 16 px iOS Safari zooms the page when a field takes focus, and tapping the screen
+     focuses this one. It is invisible, so its size changes nothing that is drawn. */
+  #kbd { font-size: 16px }
+  #media select { font-size: 16px }
   #keys button {
     font: inherit; letter-spacing: .1em; color: #9aa094;
     background: #16180f; border: 1px solid #2a2e22; border-radius: 5px;
     padding: 5px 14px; cursor: pointer;
   }
   #keys button:hover { background: #1e2115 }
+  #arrows { display: flex; gap: 8px }
+  #arrows button {
+    font: inherit; color: #9aa094; background: #16180f; border: 1px solid #2a2e22;
+    border-radius: 5px; min-width: 44px; min-height: 36px; cursor: pointer;
+  }
+  #arrows button:hover { background: #1e2115 }
   footer { display: grid; gap: 6px; justify-items: center; letter-spacing: .04em }
   #pill { color: #6f9a6f }
   #note { color: #b0a06a; min-height: 1em }
@@ -85,6 +95,12 @@
     <button type="button" id="read"
       title="have the screen's text read out, for a screen reader">Read screen</button>
   </div>
+  <div id="arrows" role="group" aria-label="Arrow keys">
+    <button type="button" data-arrow="up" aria-label="Up arrow">↑</button>
+    <button type="button" data-arrow="left" aria-label="Left arrow">←</button>
+    <button type="button" data-arrow="down" aria-label="Down arrow">↓</button>
+    <button type="button" data-arrow="right" aria-label="Right arrow">→</button>
+  </div>
   <pre id="readout" class="sr-only" aria-live="polite"></pre>
   <footer>
     <span id="status" aria-hidden="true">connecting…</span>
@@ -119,7 +135,7 @@
       <p>
         <b>Click or tap the screen to type.</b> Escape releases the keyboard again, and so
         does Tab. Shift+Escape is BREAK, Home is CLEAR, and both are on the buttons above
-        for keyboards that have neither. Reset is the button on the back of the machine: BASIC
+        for keyboards that have neither, as are the four arrows, for a phone's. Reset is the button on the back of the machine: BASIC
         starts again with its program kept, and a disk in drive 0 boots. Power switches it
         off and on, and Pause stops it where it is. Read screen hands the screen's text to a
         screen reader, line by line. Pasting works, one character at a time at the
@@ -563,6 +579,21 @@
   kbd.addEventListener('blur', () => setCaptured(false));
   setCaptured(false);
   pill.textContent = 'click the screen to type';
+
+  // The arrows, for a phone's keyboard, which has none: the same paths the arrow keys take.
+  const ARROW = {
+    up: () => type('['),
+    right: () => type('\t'),
+    left: () => type('\x08'),
+    down: () => send(() => pushKey('DOWN')),
+  };
+  for (const button of document.querySelectorAll('#arrows button')) {
+    button.addEventListener('mousedown', e => e.preventDefault());
+    button.addEventListener('click', () => {
+      ARROW[button.dataset.arrow]();
+      if (captured) kbd.focus();
+    });
+  }
 
   for (const [id, name] of [['break', 'BREAK'], ['clear', 'CLEAR']]) {
     const button = document.getElementById(id);

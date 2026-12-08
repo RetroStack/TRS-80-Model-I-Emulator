@@ -1163,6 +1163,30 @@ mod tests {
         );
     }
 
+    /// A phone can send the arrows: its soft keyboard has no Tab and no arrow keys, and the
+    /// page had no buttons for them, so a game steered by arrows could not be played. The
+    /// field over the screen and the media picker are 16 px, below which iOS Safari zooms
+    /// the page on every tap.
+    #[test]
+    fn a_phone_can_press_the_arrows_without_the_page_zooming() {
+        for label in ["Up arrow", "Down arrow", "Left arrow", "Right arrow"] {
+            assert!(
+                PAGE.contains(&format!(r#"aria-label="{label}""#)),
+                "no {label} button"
+            );
+        }
+        for rule in [
+            "#kbd { font-size: 16px }",
+            "#media select { font-size: 16px }",
+        ] {
+            assert!(PAGE.contains(rule), "missing {rule}");
+        }
+        assert!(
+            !PAGE.contains("user-scalable"),
+            "zoom stays the reader's to choose"
+        );
+    }
+
     /// If the randomness source fails there is no token, and an absent header is also
     /// empty — so a check written as "does the header match" would let everything
     /// through at the moment it was most needed.

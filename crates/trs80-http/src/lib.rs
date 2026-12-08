@@ -1125,6 +1125,28 @@ mod tests {
         assert!(seen.contains_key("tool"), "the scan found no declarations");
     }
 
+    /// The page has the machine's own controls: Reset, which a disk needs to boot, Power and
+    /// Pause. It told someone who inserted a disk to reset it, and had only BREAK and CLEAR.
+    #[test]
+    fn the_page_can_reset_power_and_pause_the_machine() {
+        for button in [r#"id="reset""#, r#"id="power""#, r#"id="pause""#] {
+            assert!(PAGE.contains(button), "the page has no {button}");
+        }
+        for call in [
+            "reset: 'soft'",
+            "reset: 'hard'",
+            "pause: true",
+            "pause: false",
+        ] {
+            assert!(PAGE.contains(call), "the page never sends {call}");
+        }
+        assert!(
+            PAGE.contains("then press Reset to boot it"),
+            "the disk hint"
+        );
+        assert!(!PAGE.contains("then reset to boot it"), "the old disk hint");
+    }
+
     /// If the randomness source fails there is no token, and an absent header is also
     /// empty — so a check written as "does the header match" would let everything
     /// through at the moment it was most needed.

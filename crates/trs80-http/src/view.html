@@ -76,6 +76,12 @@
   <div id="keys">
     <button type="button" id="break">BREAK</button>
     <button type="button" id="clear">CLEAR</button>
+    <button type="button" id="reset"
+      title="the RESET button on the back of the machine: BASIC warm starts, its program kept, and a disk in drive 0 boots">Reset</button>
+    <button type="button" id="power"
+      title="switch it off and on again: whatever is in memory is lost">Power</button>
+    <button type="button" id="pause"
+      title="stop the machine where it is, leaving everything in place">Pause</button>
   </div>
   <footer>
     <span id="status" aria-hidden="true">connecting…</span>
@@ -90,8 +96,8 @@
         <code>$TRS80_MEDIA_DIR</code>. The button says what will happen to the one you
         picked, because it depends on what it is: a program goes straight into memory and
         can be started at once, a tape has to be loaded by the machine itself, with
-        <code>CLOAD</code> or <code>SYSTEM</code> as the reply says, and a disk needs a reset
-        before the ROM will boot it.
+        <code>CLOAD</code> or <code>SYSTEM</code> as the reply says, and a disk boots when you
+        press Reset.
       </p>
       <p id="pick">
         <select id="lib" aria-label="Media to load"></select>
@@ -110,7 +116,9 @@
       <p>
         <b>Click or tap the screen to type.</b> Escape releases the keyboard again, and so
         does Tab. Shift+Escape is BREAK, Home is CLEAR, and both are on the buttons above
-        for keyboards that have neither. Pasting works, one character at a time at the
+        for keyboards that have neither. Reset is the button on the back of the machine: BASIC
+        starts again with its program kept, and a disk in drive 0 boots. Power switches it
+        off and on, and Pause stops it where it is. Pasting works, one character at a time at the
         speed the machine's own keyboard driver accepts. A Model I has no
         <code>\ ] _ { } | ~</code> and no accented letters, so those are dropped and
         counted rather than silently lost.
@@ -192,6 +200,7 @@
   function show(header) {
     status.textContent = explain(header);
     status.title = header;
+    showPaused(header);
   }
 
   // ---- the media library ----------------------------------------------------------
@@ -226,7 +235,7 @@
                hint: 'then the machine loads it: the reply says CLOAD or SYSTEM' };
     }
     if (item.kind === 'disk') {
-      return { text: 'Insert disk', start: false, hint: 'then reset to boot it' };
+      return { text: 'Insert disk', start: false, hint: 'then press Reset to boot it' };
     }
     return { text: 'Load', start: false, hint: '' };
   }
@@ -562,6 +571,49 @@
       send(() => pushKey(name));
       if (captured) kbd.focus();
     });
+  }
+
+  // The machine's own controls. `ms: 0` so the call returns at once and the machine goes on
+  // at its own pace: without it a run lasts ten emulated seconds at full speed.
+  const pauseBtn = document.getElementById('pause');
+  let paused = false;
+  async function control(body, done) {
+    try {
+      const r = await tool(body);
+      if (r.error) return say(r.error, 'error');
+      if (r.header) show(r.header);
+      say(done);
+      bump();
+    } catch (_) {
+      say('could not reach the emulator', 'error');
+    }
+  }
+  for (const [id, act] of [
+    ['reset', () => control({ tool: 'trs80_run', reset: 'soft', ms: 0 }, 'reset')],
+    ['power', () => {
+      // Memory goes, and nothing brings it back: asked first.
+      if (!confirm('Switch the machine off and on? Whatever is in memory is lost.')) return;
+      return control({ tool: 'trs80_run', reset: 'hard', ms: 0 }, 'switched off and on');
+    }],
+    ['pause', () => paused
+      ? control({ tool: 'trs80_run', pause: false, ms: 0 }, 'running again')
+      : control({ tool: 'trs80_run', pause: true }, 'paused')],
+  ]) {
+    const button = document.getElementById(id);
+    button.addEventListener('mousedown', e => e.preventDefault());
+    button.addEventListener('click', async () => {
+      await act();
+      if (captured) kbd.focus();
+    });
+  }
+  // The button says what pressing it will do, from the state each poll reads.
+  function showPaused(header) {
+    const m = HEADER.exec(header || '');
+    paused = !!m && m[5] === 'paused';
+    pauseBtn.textContent = paused ? 'Resume' : 'Pause';
+    pauseBtn.title = paused
+      ? 'let the machine run again'
+      : 'stop the machine where it is, leaving everything in place';
   }
 
   // ---------------------------------------------------------------------------

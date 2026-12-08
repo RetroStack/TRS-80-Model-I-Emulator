@@ -4,6 +4,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,12 +34,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -97,6 +103,32 @@ class MemoryState {
  * pressed while the panel is folded opens it on that tab. With [onGear], the chat's gear sits
  * beside the chevron.
  */
+/**
+ * One tab: the one showing is in the theme's colour, heavier and underlined, so it is told apart
+ * without the colour, and a screen reader hears it as a tab and whether it is selected. The
+ * editor panel's tabs and the media sheet's share it.
+ */
+@Composable
+internal fun Tab(name: String, selected: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val ink = if (selected) colors.primary else colors.onSurfaceVariant
+    Box(
+        Modifier
+            .heightIn(min = 48.dp)
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+            .drawBehind {
+                if (selected) {
+                    val y = size.height - 4.dp.toPx()
+                    drawLine(ink, Offset(8.dp.toPx(), y), Offset(size.width - 8.dp.toPx(), y), 2.dp.toPx())
+                }
+            }
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(name, color = ink, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+    }
+}
+
 @Composable
 fun PaneTabs(
     pane: Pane,
@@ -105,10 +137,9 @@ fun PaneTabs(
     onFold: () -> Unit,
     onGear: (() -> Unit)? = null,
 ) {
-    val colors = MaterialTheme.colorScheme
     Row(verticalAlignment = Alignment.CenterVertically) {
         Row(
-            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            Modifier.weight(1f).horizontalScroll(rememberScrollState()).selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             for ((p, name) in listOf(
@@ -119,9 +150,7 @@ fun PaneTabs(
                 Pane.WATCH to "Watch",
                 Pane.CHAT to "Chat",
             )) {
-                TextButton(onClick = { onPane(p) }) {
-                    Text(name, color = if (p == pane) colors.primary else colors.onSurfaceVariant)
-                }
+                Tab(name, selected = p == pane) { onPane(p) }
             }
         }
         onGear?.let { EndButton(Icon.GEAR, "Chat settings", it) }

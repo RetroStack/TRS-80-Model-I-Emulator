@@ -2,6 +2,8 @@ package org.retrostack.trs80.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +27,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -44,6 +50,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -86,10 +96,12 @@ private fun Toggle(
     modifier: Modifier = Modifier,
     onChange: (Boolean) -> Unit,
 ) {
+    // One switch with its words, and one stop for a screen reader: the row and the switch were
+    // two, and the switch's had no label.
     Row(
         modifier
             .fillMaxWidth()
-            .clickable { onChange(!checked) }
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -101,7 +113,7 @@ private fun Toggle(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -214,6 +226,10 @@ private fun Amount(label: String, value: Int, range: IntRange, onChange: (Int) -
             value = value.toFloat(),
             onValueChange = { onChange(it.roundToInt()) },
             valueRange = range.first.toFloat()..range.last.toFloat(),
+            modifier = Modifier.semantics {
+                contentDescription = label
+                stateDescription = "$value%"
+            },
         )
     }
 }
@@ -621,21 +637,18 @@ fun SheetFailure(message: Machine.Message?, before: Machine.Message?) {
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 private fun RamRow(current: String, onPick: (String) -> Unit) {
-    Row(
-        Modifier.padding(vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        listOf("K4" to "4K", "K16" to "16K", "K32" to "32K", "K48" to "48K").forEach { (id, label) ->
-            val picked = id == current
-            OutlinedButton(onClick = { onPick(id) }) {
-                Text(
-                    label,
-                    color = if (picked) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurface,
-                    fontWeight = if (picked) FontWeight.Bold else FontWeight.Normal,
-                )
-            }
+    // One choice of four, marked with a tick and reported as selected: colour and weight were
+    // all that said which it was.
+    val sizes = listOf("K4" to "4K", "K16" to "16K", "K32" to "32K", "K48" to "48K")
+    SingleChoiceSegmentedButtonRow(Modifier.padding(vertical = 6.dp)) {
+        sizes.forEachIndexed { i, (id, label) ->
+            SegmentedButton(
+                selected = id == current,
+                onClick = { onPick(id) },
+                shape = SegmentedButtonDefaults.itemShape(i, sizes.size),
+            ) { Text(label) }
         }
     }
 }
@@ -960,12 +973,9 @@ enum class MediaTab { LIBRARY, STORE }
 /** The two tabs, in the editor panel's style: the one showing is in the theme's colour. */
 @Composable
 private fun MediaTabs(tab: MediaTab, onTab: (MediaTab) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         for ((t, name) in listOf(MediaTab.LIBRARY to "Library", MediaTab.STORE to "RetroStore")) {
-            TextButton(onClick = { onTab(t) }) {
-                Text(name, color = if (t == tab) colors.primary else colors.onSurfaceVariant)
-            }
+            Tab(name, selected = t == tab) { onTab(t) }
         }
     }
 }

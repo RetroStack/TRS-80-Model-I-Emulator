@@ -571,15 +571,11 @@ struct EditorView: View {
                                 model.pane = pane
                                 model.panelOpen = true
                             } label: {
-                                Text(pane.rawValue)
-                                    .foregroundStyle(
-                                        pane == model.pane ? Color.accentColor : Color.secondary
-                                    )
-                                    .padding(.horizontal, 8)
-                                    .frame(minHeight: 44)
-                                    .contentShape(Rectangle())
+                                TabLabel(name: pane.rawValue, selected: pane == model.pane)
                             }
                             .buttonStyle(.plain)
+                            // "Registers, selected": the colour was all that said which it was.
+                            .accessibilityAddTraits(pane == model.pane ? .isSelected : [])
                         }
                     }
                 }

@@ -807,6 +807,27 @@ enum MediaTab {
     case library, store
 }
 
+/// A tab's name: the one showing is in the accent colour, heavier, and underlined, so it is told
+/// apart without the colour. The media sheet's tabs and the editor panel's share it.
+struct TabLabel: View {
+    let name: String
+    let selected: Bool
+
+    var body: some View {
+        Text(name)
+            .fontWeight(selected ? .semibold : .regular)
+            .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+            .padding(.horizontal, 8)
+            .frame(minHeight: 44)
+            .overlay(alignment: .bottom) {
+                if selected {
+                    Rectangle().fill(Color.accentColor).frame(height: 2).padding(.horizontal, 8)
+                }
+            }
+            .contentShape(Rectangle())
+    }
+}
+
 /// The two tabs, in the editor panel's style: the one showing is in the accent colour.
 private struct MediaTabs: View {
     @Binding var tab: MediaTab
@@ -817,13 +838,10 @@ private struct MediaTabs: View {
                 Button {
                     tab = which
                 } label: {
-                    Text(name)
-                        .foregroundStyle(which == tab ? Color.accentColor : Color.secondary)
-                        .padding(.horizontal, 8)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+                    TabLabel(name: name, selected: which == tab)
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(which == tab ? .isSelected : [])
             }
             Spacer()
         }
@@ -1062,6 +1080,8 @@ struct PadSheet: View {
                 ),
                 in: Double(range.lowerBound)...Double(range.upperBound)
             )
+            .accessibilityLabel(label)
+            .accessibilityValue("\(value.wrappedValue) percent")
         }
     }
 

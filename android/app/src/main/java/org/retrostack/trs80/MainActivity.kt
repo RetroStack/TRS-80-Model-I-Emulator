@@ -570,6 +570,8 @@ private fun Emulator(
                 speed = status.speed,
                 disksDirty = disksDirty,
                 quickSaved = quickSaved,
+                keyboardOpen = keyboardOpen,
+                padOn = pad.on,
                 onPower = { machine.reset(hard = true) },
                 onReset = { machine.reset(hard = false) },
                 onPlayPause = { if (status.paused) machine.resume() else machine.pause() },

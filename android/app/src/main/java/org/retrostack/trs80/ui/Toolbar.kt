@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,8 +31,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -122,12 +128,28 @@ fun toolEnabled(tool: Tool, disksDirty: Boolean, quickSaved: Boolean): Boolean =
     else -> true
 }
 
+/**
+ * Whether [tool] is on, for the two that stay on: Keys while the drawn keyboard is out, and Pad
+ * while the game pad is. Null for the rest, which act and are done. Keys never said it was on to
+ * a screen reader, and only the colour said so to anyone.
+ */
+fun toolSelected(tool: Tool, keyboardOpen: Boolean, padOn: Boolean): Boolean? = when (tool) {
+    Tool.KEYS -> keyboardOpen
+    Tool.PAD -> padOn
+    else -> null
+}
+
+/** The speed as a screen reader says it: the slider's position read as a percent meant nothing. */
+fun speedSays(speed: Double): String = if (speed <= 0.0) "Max" else "${format(speed)}x"
+
 @Composable
 fun Toolbar(
     paused: Boolean,
     speed: Double,
     disksDirty: Boolean,
     quickSaved: Boolean,
+    keyboardOpen: Boolean,
+    padOn: Boolean,
     onPower: () -> Unit,
     onReset: () -> Unit,
     onPlayPause: () -> Unit,
@@ -161,7 +183,15 @@ fun Toolbar(
         val plan = toolbarPlan(maxWidth.value)
         @Composable
         fun Shown(tool: Tool) {
-            if (tool !in plan.more) IconButton(tool.icon, tool.caption, action(tool), enabled(tool))
+            if (tool !in plan.more) {
+                IconButton(
+                    tool.icon,
+                    tool.caption,
+                    action(tool),
+                    enabled(tool),
+                    selected = toolSelected(tool, keyboardOpen, padOn),
+                )
+            }
         }
         Row(
             Modifier
@@ -265,24 +295,32 @@ fun IconButton(
     caption: String,
     onClick: () -> Unit,
     enabled: Boolean = true,
-    selected: Boolean = false,
+    selected: Boolean? = null,
 ) {
     val colors = MaterialTheme.colorScheme
+    val on = selected == true
     val ink = when {
         !enabled -> colors.onSurfaceVariant.copy(alpha = 0.35f)
-        selected -> colors.primary
+        on -> colors.primary
         else -> colors.onSurfaceVariant
     }
     Column(
         Modifier
             .width(52.dp)
             .clip(RoundedCornerShape(8.dp))
+            // A button that stays on says so by a shape as well as the colour.
+            .background(if (on) colors.primary.copy(alpha = 0.14f) else Color.Transparent)
             // 48 dp is the smallest target a finger hits reliably, and this is 52 by 54.
             // Shrinking the toolbar to fit more buttons is the single most common way a
             // phone port becomes unusable.
             .height(54.dp)
             .clickable(enabled = enabled, onClick = onClick)
-            .semantics { contentDescription = caption }
+            .semantics {
+                contentDescription = caption
+                role = Role.Button
+                // Only for a button that stays on; the rest have no selected state to report.
+                if (selected != null) this.selected = selected
+            }
             .padding(top = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -328,7 +366,12 @@ private fun SpeedGroup(speed: Double, onSpeed: (Double) -> Unit) {
             value = log10(shown.coerceIn(0.1, 20.0)).toFloat(),
             onValueChange = { onSpeed(10.0.pow(it.toDouble())) },
             valueRange = -1f..log10(20.0).toFloat(),
-            modifier = Modifier.width(140.dp),
+            modifier = Modifier
+                .width(140.dp)
+                .semantics {
+                    contentDescription = "Speed"
+                    stateDescription = speedSays(speed)
+                },
             colors = SliderDefaults.colors(
                 // The track has to read as a groove against a bar that is already the
                 // colour of its buttons. Sharing the bar's colour makes the handle look
@@ -344,7 +387,9 @@ private fun SpeedGroup(speed: Double, onSpeed: (Double) -> Unit) {
             else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
                 .clip(RoundedCornerShape(4.dp))
-                .clickable { onSpeed(if (max) 1.0 else 0.0) }
+                // A switch, on at Max: a tap there goes back to 1x.
+                .toggleable(value = max, role = Role.Switch) { onSpeed(if (max) 1.0 else 0.0) }
+                .semantics { contentDescription = "Max speed" }
                 .padding(horizontal = 6.dp, vertical = 6.dp),
         )
     }

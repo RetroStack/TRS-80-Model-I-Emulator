@@ -230,11 +230,18 @@ struct IconButton: View {
 
     var body: some View {
         Button(action: action) {
-            IconLabel(icon: icon, caption: caption).foregroundStyle(tint)
+            IconLabel(icon: icon, caption: caption)
+                .foregroundStyle(tint)
+                // Shown by a shape as well as the colour, which was all that said Keys was on.
+                .background(
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(selected ? Color.accentColor.opacity(0.15) : .clear)
+                )
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
         .accessibilityLabel(caption)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var tint: Color {

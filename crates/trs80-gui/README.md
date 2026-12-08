@@ -33,6 +33,7 @@ trs80_gui::run(session, roms).unwrap();
 | **F10** | the settings side panel |
 | **Esc** | BREAK |
 | **Home** | CLEAR |
+| **Cmd-V** / **Ctrl-V** | types what was copied into the machine, at the ROM's pace |
 | **Backspace** / **Tab** | left arrow / right arrow |
 
 The function keys are consumed by the emulator and never reach the machine. Everything

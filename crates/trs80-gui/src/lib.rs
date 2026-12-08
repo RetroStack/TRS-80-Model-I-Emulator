@@ -643,6 +643,9 @@ impl App {
         let lowercase = view.config.lowercase_mod;
         let to_widget = ctx.wants_keyboard_input();
         let events = ctx.input(|i| i.events.clone());
+        for text in pasted(&events, to_widget) {
+            self.paste_into_machine(&text);
+        }
         let posts = keyboard_posts(&events, self.key_mode, lowercase, to_widget, &mut self.held);
         if posts.is_empty() {
             return;
@@ -696,6 +699,25 @@ impl App {
                 }
             }
         });
+    }
+
+    /// Type `text` into the machine at the ROM's pace, as a person would, and say how that
+    /// went: what has no key on a Model I is left out and counted. A function of its own so
+    /// an Edit menu's Paste can call it as well as Cmd-V.
+    pub(crate) fn paste_into_machine(&mut self, text: &str) {
+        let lowercase = self.session.view().config.lowercase_mod;
+        let typed = trs80_host::paste::typeable(text, lowercase);
+        match typed.said() {
+            Ok(said) => {
+                let text = typed.text;
+                self.session.post(move |ctx| {
+                    ctx.machine
+                        .type_text(&text, &TypingTiming::default(), InputSource::Human);
+                });
+                self.say(said);
+            }
+            Err(e) => self.fail(e),
+        }
     }
 
     fn hotkeys(&mut self, ctx: &egui::Context) {
@@ -2806,6 +2828,22 @@ pub fn run(
     })
 }
 
+/// The text pasted this frame, for the machine: none while a text field has the keyboard,
+/// since the paste is that field's. egui turns Cmd-V or Ctrl-V into one of these, and the
+/// window used to drop it.
+fn pasted(events: &[egui::Event], to_widget: bool) -> Vec<String> {
+    if to_widget {
+        return Vec::new();
+    }
+    events
+        .iter()
+        .filter_map(|e| match e {
+            egui::Event::Paste(text) => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// What one frame's events ask of the machine's keyboard.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Post {
@@ -3426,6 +3464,60 @@ mod tests {
         trs80_host::TapeHost::read(&tape).expect("the recording reads back as a tape");
         assert!(log.exists(), "and the transcript is there");
         app.session.shutdown();
+    }
+
+    /// Text pasted into the window is typed into the machine at the ROM's pace. The window
+    /// dropped a paste altogether, though the browser view and the phones' bridge could type.
+    #[test]
+    fn a_paste_is_typed_into_the_machine() {
+        use trs80_agent::{KeyReq, Request, RunReq, ScreenReq};
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Unthrottled);
+        let mut agent = trs80_agent::Agent::new(app.session.clone(), &app.roms).unwrap();
+        agent
+            .dispatch(Request::Trs80Run(Box::new(RunReq {
+                reset: Some("hard".into()),
+                until_text: Some("MEM SIZE".into()),
+                ..Default::default()
+            })))
+            .unwrap();
+        agent
+            .dispatch(Request::Trs80Key(KeyReq {
+                text: Some("\n".into()),
+                until_text: Some("READY".into()),
+                ..Default::default()
+            }))
+            .unwrap();
+
+        app.paste_into_machine("PRINT 1+1\r\n");
+        assert!(
+            testkit::said(&app).contains("typing 10 characters"),
+            "{}",
+            testkit::said(&app)
+        );
+        agent
+            .dispatch(Request::Trs80Run(Box::new(RunReq {
+                ms: Some(3000.0),
+                ..Default::default()
+            })))
+            .unwrap();
+        let screen = agent
+            .dispatch(Request::Trs80Screen(ScreenReq::default()))
+            .unwrap()
+            .to_text();
+        assert!(screen.contains("PRINT 1+1"), "{screen}");
+        assert!(screen.contains(" 2"), "{screen}");
+        app.session.shutdown();
+    }
+
+    /// A paste goes to a text field that has the keyboard, and to the machine otherwise.
+    #[test]
+    fn a_paste_goes_to_the_machine_only_when_no_field_has_the_keyboard() {
+        let events = [
+            egui::Event::Text("x".into()),
+            egui::Event::Paste("10 PRINT 1".into()),
+        ];
+        assert_eq!(pasted(&events, false), vec!["10 PRINT 1".to_string()]);
+        assert!(pasted(&events, true).is_empty());
     }
 
     /// A recording saved to a typed relative path is reported by its whole path. It said

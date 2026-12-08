@@ -972,6 +972,11 @@ impl App {
                     ),
                     ("F9", "debugger"),
                     ("F10", "this window"),
+                    (
+                        "Cmd-V / Ctrl-V",
+                        "types what you copied into the machine, at the ROM's pace; what has \
+                         no key on a Model I is left out",
+                    ),
                 ] {
                     ui.monospace(key);
                     ui.label(means);

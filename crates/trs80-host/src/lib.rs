@@ -36,6 +36,7 @@ pub mod files;
 pub mod keychain;
 pub mod media;
 pub mod pacer;
+pub mod paste;
 pub mod printer;
 pub mod restart;
 mod runner;

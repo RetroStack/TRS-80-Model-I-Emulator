@@ -59,10 +59,11 @@ pub enum KeyError {
     /// quoting anywhere.
     #[error("an account name is lowercase letters, digits and dashes")]
     Account,
-    #[error("{tool} could not be run: {source}")]
+    /// The message carries the cause, so it is not offered again as `source()`.
+    #[error("{tool} could not be run: {err}")]
     Run {
         tool: &'static str,
-        source: std::io::Error,
+        err: std::io::Error,
     },
     /// The store's program ran and did not do it. `why` is the last thing it said.
     #[error("{store} did not {what}{}", why.as_deref().map(|w| format!(": {w}")).unwrap_or_default())]
@@ -223,7 +224,7 @@ impl Keychain {
         let tool = self.store.program();
         self.runner
             .run(tool, args, env, input)
-            .map_err(|source| KeyError::Run { tool, source })
+            .map_err(|err| KeyError::Run { tool, err })
     }
 
     fn refused(&self, what: &'static str, ran: &Ran) -> KeyError {

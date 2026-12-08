@@ -53,10 +53,11 @@ pub enum Downloader {
 /// Why a transfer did not bring anything back.
 #[derive(Debug, thiserror::Error)]
 pub enum FetchError {
-    #[error("{tool} could not be run: {source}")]
+    /// The message carries the cause, so it is not offered again as `source()`.
+    #[error("{tool} could not be run: {err}")]
     Run {
         tool: &'static str,
-        source: std::io::Error,
+        err: std::io::Error,
     },
     /// The tool ran and failed. `why` is the last thing it said, when it said anything.
     #[error("could not fetch {url}{}", why.as_deref().map(|w| format!(": {w}")).unwrap_or_default())]
@@ -67,7 +68,7 @@ pub enum FetchError {
     /// A header's name or value would have ended the header early and begun another.
     #[error("a request header cannot hold a line break")]
     Header,
-    #[error("{0}")]
+    #[error(transparent)]
     Io(#[from] std::io::Error),
 }
 
@@ -201,9 +202,9 @@ impl Downloader {
             sent.as_ref().map(|f| f.0.as_path()),
         );
         let done =
-            run_with_input(&mut command, headers.as_bytes()).map_err(|source| FetchError::Run {
+            run_with_input(&mut command, headers.as_bytes()).map_err(|err| FetchError::Run {
                 tool: self.name(),
-                source,
+                err,
             })?;
         let failed = |why: Option<String>| FetchError::Failed {
             url: http.url.clone(),
@@ -279,9 +280,9 @@ impl Downloader {
                 .output()
                 .map(|o| (o.status, o.stderr)),
         };
-        let (status, said) = run.map_err(|source| FetchError::Run {
+        let (status, said) = run.map_err(|err| FetchError::Run {
             tool: self.name(),
-            source,
+            err,
         })?;
         if !status.success() {
             return Err(FetchError::Failed {

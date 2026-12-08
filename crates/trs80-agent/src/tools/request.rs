@@ -427,9 +427,11 @@ impl Response {
 pub enum ToolError {
     #[error("{0}")]
     Bad(String),
-    #[error("{0}")]
+    // `transparent`, as `HostError` explains: `"{0}"` would also leave `source()` pointing at
+    // the error it just printed.
+    #[error(transparent)]
     Host(#[from] trs80_host::HostError),
-    #[error("{0}")]
+    #[error(transparent)]
     Io(#[from] std::io::Error),
 }
 

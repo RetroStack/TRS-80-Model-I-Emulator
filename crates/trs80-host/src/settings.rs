@@ -46,34 +46,23 @@ const BANNER: &str = "\
 # Rewritten whole each time it is saved, so comments and ordering added by hand are lost.
 ";
 
+/// Each message already carries its cause, so none is offered again as `source()`: anyhow
+/// would print it a second time under "Caused by:".
 #[derive(Debug, thiserror::Error)]
 pub enum SettingsError {
-    #[error("reading {path}: {source}")]
-    Read {
-        path: PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
-    #[error("writing {path}: {source}")]
-    Write {
-        path: PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
-    #[error("{path} is not valid TOML: {source}")]
-    Parse {
-        path: PathBuf,
-        #[source]
-        source: toml::de::Error,
-    },
+    #[error("reading {path}: {err}")]
+    Read { path: PathBuf, err: std::io::Error },
+    #[error("writing {path}: {err}")]
+    Write { path: PathBuf, err: std::io::Error },
+    #[error("{path} is not valid TOML: {err}")]
+    Parse { path: PathBuf, err: toml::de::Error },
     #[error("{path} was written by a newer version of this emulator (version {found}, this build knows {SETTINGS_VERSION})")]
     Version { path: PathBuf, found: u32 },
     /// Something the settings hold cannot be written as TOML: a path that is not UTF-8.
-    #[error("writing {path}: {source}")]
+    #[error("writing {path}: {err}")]
     Serialize {
         path: PathBuf,
-        #[source]
-        source: toml::ser::Error,
+        err: toml::ser::Error,
     },
 }
 
@@ -378,9 +367,9 @@ impl Settings {
     /// and which Rust's threaded test binaries share. `DosLibrary::from_dirs` exists for
     /// the same reason.
     pub fn read(path: &Path) -> Result<Settings, SettingsError> {
-        let text = std::fs::read_to_string(path).map_err(|source| SettingsError::Read {
+        let text = std::fs::read_to_string(path).map_err(|err| SettingsError::Read {
             path: path.to_path_buf(),
-            source,
+            err,
         })?;
         Settings::parse(path, &text)
     }
@@ -395,20 +384,19 @@ impl Settings {
             #[serde(default)]
             version: u32,
         }
-        let probe: JustTheVersion =
-            toml::from_str(text).map_err(|source| SettingsError::Parse {
-                path: path.to_path_buf(),
-                source,
-            })?;
+        let probe: JustTheVersion = toml::from_str(text).map_err(|err| SettingsError::Parse {
+            path: path.to_path_buf(),
+            err,
+        })?;
         if probe.version > SETTINGS_VERSION {
             return Err(SettingsError::Version {
                 path: path.to_path_buf(),
                 found: probe.version,
             });
         }
-        toml::from_str(text).map_err(|source| SettingsError::Parse {
+        toml::from_str(text).map_err(|err| SettingsError::Parse {
             path: path.to_path_buf(),
-            source,
+            err,
         })
     }
 
@@ -425,14 +413,14 @@ impl Settings {
     pub fn write(&self, path: &Path) -> Result<(), SettingsError> {
         // Not quite always: TOML is UTF-8 and a path need not be. That panicked, and on the way
         // out of the window the panic skipped writing the disks back too.
-        let body = toml::to_string_pretty(self).map_err(|source| SettingsError::Serialize {
+        let body = toml::to_string_pretty(self).map_err(|err| SettingsError::Serialize {
             path: path.to_path_buf(),
-            source,
+            err,
         })?;
         let text = format!("{BANNER}\n{body}");
-        crate::files::replace(path, text.as_bytes()).map_err(|source| SettingsError::Write {
+        crate::files::replace(path, text.as_bytes()).map_err(|err| SettingsError::Write {
             path: path.to_path_buf(),
-            source,
+            err,
         })
     }
 
@@ -486,6 +474,9 @@ mod tests {
         let path = scratch("not-utf8");
         let e = s.write(&path).unwrap_err();
         assert!(matches!(e, SettingsError::Serialize { .. }), "{e}");
+        // The message carries the cause, so it is not offered again as the source: anyhow
+        // would print it a second time under "Caused by:".
+        assert!(std::error::Error::source(&e).is_none(), "{e}");
         assert!(!path.exists(), "nothing half-written is left");
     }
 

@@ -160,6 +160,11 @@ fn a_named_settings_file_is_read_from_another_directory() {
         &["run", "--config", "/nowhere/at/all.toml", "--no-screen"],
     );
     assert!(!ok, "a named file that is not there must fail: {out}");
+    // Said once: the file and what the system said. The system's words came twice, once in
+    // the message and again under "Caused by:", after a line that repeated the path.
+    assert_eq!(out.matches("No such file").count(), 1, "{out}");
+    assert!(out.contains("/nowhere/at/all.toml"), "{out}");
+    assert!(!out.contains("Caused by"), "{out}");
 }
 
 /// A remembered tape that has moved is dropped with a word, not a dead emulator.

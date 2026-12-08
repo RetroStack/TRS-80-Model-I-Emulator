@@ -339,8 +339,8 @@ impl MachineArgs {
             return Ok(());
         }
         if let Some(path) = self.config_file.clone() {
-            let found = trs80_host::Settings::read(&path)
-                .with_context(|| format!("reading settings from {}", path.display()))?;
+            // The error names the file and the cause already.
+            let found = trs80_host::Settings::read(&path)?;
             let found = Self::vetted(found, &path, true)?;
             self.settings = Some(Self::without_missing_media(found));
             self.settings_path = Some(path);

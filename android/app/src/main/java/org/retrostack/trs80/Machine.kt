@@ -56,6 +56,24 @@ data class EditorStart(val origin: Int, val template: String) {
  *
  * [kind] is `program`, `disk`, `tape` or `raw`; a raw image carries [whyNot] instead of a button.
  */
+/** One of Setup's choices: what to show, and the value to send back as it came. */
+data class SetupChoice(val says: String, val value: Any)
+
+/** What one Setup control made of the machine: the machine, what else moved, what is wrong. */
+data class Edited(val config: String, val notes: List<String>, val problem: String?, val printer: String) {
+    companion object {
+        fun of(json: String): Edited = JSONObject(json).let { o ->
+            val notes = o.optJSONArray("notes")
+            Edited(
+                config = o.getJSONObject("config").toString(),
+                notes = (0 until (notes?.length() ?: 0)).map { notes!!.getString(it) },
+                problem = if (o.isNull("problem")) null else o.getString("problem"),
+                printer = o.optString("printer", "none"),
+            )
+        }
+    }
+}
+
 data class MediaKind(val kind: String, val button: String?, val hint: String?, val whyNot: String?) {
     companion object {
         /** The table, keyed by lower-case extension. */
@@ -447,6 +465,19 @@ class Machine private constructor(
      * Adds a file to the library and returns its path there, which may be "name (2)": a file
      * already there is never replaced. Says what happened. Null when it could not be added.
      */
+    /**
+     * Move one Setup control on [config], the machine being edited, by the desktop's rules.
+     * `null` when the bridge refused it, which is said in the status line.
+     */
+    fun editConfig(config: String, field: String, value: Any? = null, drive: Int = 0): Edited? =
+        guardValue(null) {
+            val edit = JSONObject()
+                .put("field", field)
+                .put("value", value ?: JSONObject.NULL)
+                .put("drive", drive)
+            Native.nativeEditConfig(config, edit.toString())?.let { Edited.of(it) }
+        }
+
     fun addToLibrary(name: String, bytes: ByteArray): String? = guardValue(null) {
         val json = JSONObject(Native.nativeAddToLibrary(handle, name, bytes) ?: "{}")
         say(json.optString("said", "added $name"))
@@ -728,6 +759,18 @@ class Machine private constructor(
          */
         fun fittings(): JSONObject =
             JSONObject(Native.nativeText(0L, Native.Text.FITTINGS, 0, 0) ?: "{}")
+
+        /** What Setup offers that is not on or off, by list: what to show and what to send back. */
+        val setupChoices: Map<String, List<SetupChoice>> by lazy {
+            val json = JSONObject(Native.nativeText(0L, Native.Text.SETUP_CHOICES, 0, 0) ?: "{}")
+            json.keys().asSequence().associateWith { key ->
+                val list = json.getJSONArray(key)
+                (0 until list.length()).map {
+                    val o = list.getJSONObject(it)
+                    SetupChoice(o.getString("says"), o.get("value"))
+                }
+            }
+        }
 
         /** Where the editor starts, from the assembler and the agent: read once. */
         val editorStart: EditorStart by lazy {

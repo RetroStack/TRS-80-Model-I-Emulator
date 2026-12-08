@@ -594,6 +594,25 @@ final class Machine {
     @discardableResult
     /// Add a file to the library and return its path there, which may be "name (2)": a file
     /// already there is never replaced. Says what happened; nil once the reason has been shown.
+    /// Move one Setup control on `config`, the machine being edited, by the desktop's rules.
+    /// `nil` when the library refused it, which is said in the status line.
+    func editConfig(_ config: String, _ field: String, _ value: Any? = nil, drive: Int = 0)
+        -> SetupEdited?
+    {
+        let edit: [String: Any] = ["field": field, "value": value ?? NSNull(), "drive": drive]
+        guard let editText = try? JSONSerialization.data(withJSONObject: edit) else { return nil }
+        let json = config.withCString { c in
+            String(decoding: editText, as: UTF8.self).withCString { e in
+                Native.takingString(trs80_edit_config(c, e))
+            }
+        }
+        guard let json, let edited = SetupEdited(json) else {
+            failed("\(field) could not be changed")
+            return nil
+        }
+        return edited
+    }
+
     func addToLibrary(_ name: String, _ bytes: Data) -> String? {
         guard let h = handle else { return nil }
         let json = name.withCString { cname in
@@ -717,6 +736,15 @@ final class Machine {
     /// What Setup inserts when the Expansion Interface or the floppy controller is switched on:
     /// `ei`, a bare interface, and `drives`, those of a two-drive system. From the core, because
     /// a hand-built interface with `drives: []` was refused on every Apply.
+    /// What Setup offers that is not on or off, by list: what to show and what to send back.
+    static let setupChoices: [String: [(says: String, value: Any)]] = {
+        let text = Native.takingString(trs80_text(nil, Native.Text.setupChoices.rawValue, 0, 0)) ?? "{}"
+        let parsed = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] ?? [:]
+        return parsed.mapValues { list in
+            (list as? [[String: Any]] ?? []).map { (says: $0["says"] as? String ?? "", value: $0["value"] ?? NSNull()) }
+        }
+    }()
+
     static func fittings() -> [String: Any] {
         let text = Native.takingString(trs80_text(nil, Native.Text.fittings.rawValue, 0, 0)) ?? "{}"
         let parsed = try? JSONSerialization.jsonObject(with: Data(text.utf8))

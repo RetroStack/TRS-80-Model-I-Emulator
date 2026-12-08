@@ -754,6 +754,32 @@ pub unsafe extern "C" fn trs80_add_to_library(
     })
 }
 
+/// Move one Setup control on a machine being edited: `config` is the machine as JSON, `edit` the
+/// control and its value. Answers the machine it makes, with notes, as JSON. Needs no machine.
+///
+/// # Safety
+///
+/// `config` and `edit` must each be null or a valid NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_edit_config(
+    config: *const c_char,
+    edit: *const c_char,
+) -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        let (Some(config), Some(edit)) = (borrow(config), borrow(edit)) else {
+            remember("no machine or no control was given");
+            return std::ptr::null_mut();
+        };
+        match trs80_mobile::setup::edit_config(config, edit) {
+            Ok(json) => hand_over(json),
+            Err(e) => {
+                remember(e);
+                std::ptr::null_mut()
+            }
+        }
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn trs80_start_at(handle: *mut c_void, addr: c_int) {
     guarded((), || {

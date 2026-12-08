@@ -212,8 +212,13 @@ the lamps are in the same order. It runs on the JVM, so it runs in a plain `./gr
   model's calls on the machine and keeps the transcript. The app carries the requests it is
   handed, adding the key only where a request names its header, and answers the model's reads
   and edits of the source, which Rust makes. So the conversation is the desktop's.
-* **The machine's configuration.** It crosses as the core's own serde JSON, so a field
-  added to `MachineConfig` appears in the settings sheet with nothing to keep in step.
+* **The machine's configuration, and the rules for changing it.** It crosses as the core's own
+  serde JSON, so a field added to `MachineConfig` is carried through Apply and the saved
+  machine with nothing to keep in step; a control for it is still a line in the sheet. Every
+  control goes through `trs80_mobile::setup`, the desktop's own rules: ticking the controller
+  fits a drive, 48K fits the Expansion Interface, and the sheet says what else moved. The
+  doubler, the drives on the cable and their tracks, the printer's capture, how RAM fills at
+  power-on and wide mode are all there.
 * **The launcher icon.** `res/drawable/ic_launcher_foreground.xml` and
   `ic_launcher_monochrome.xml` are the drawing in `crates/trs80-icon`, the Model I every
   platform's icon is painted from, written out as vectors by `rust/tests/launcher_icon.rs`.

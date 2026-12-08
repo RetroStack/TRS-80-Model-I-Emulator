@@ -122,6 +122,9 @@ enum Native {
 
         /// How the machine loads the tape in a deck, the first argument. Needs a machine.
         case tapeHint = 15
+
+        /// What Setup offers that is not on or off. Static.
+        case setupChoices = 16
     }
 
     /// What `trs80_chat_do` does, matching the `CHAT_` constants in the mobile crate's `abi.rs`.

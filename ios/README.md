@@ -207,8 +207,13 @@ nothing else calls a string-returning function directly.
   stagger, each cap's kind and the machine's own palette, so the app decides how a cap is
   *drawn* and nothing about what is on it or what colour it is.
 * **The lamps.** Which lamp is lit, and whether it is flashing.
-* **The machine's configuration.** It crosses as the core's own serde JSON, so a field
-  added to `MachineConfig` appears in the settings sheet with nothing to keep in step.
+* **The machine's configuration, and the rules for changing it.** It crosses as the core's own
+  serde JSON, so a field added to `MachineConfig` is carried through Apply and the saved
+  machine with nothing to keep in step; a control for it is still a line in the sheet. Every
+  control goes through `trs80_mobile::setup`, the desktop's own rules: ticking the controller
+  fits a drive, 48K fits the Expansion Interface, and the sheet says what else moved. The
+  doubler, the drives on the cable and their tracks, the printer's capture, how RAM fills at
+  power-on and wide mode are all there.
 * **The app icon.** `AppIcon.appiconset/icon-1024.png` is the drawing in `crates/trs80-icon`,
   the Model I every platform's icon is painted from, on its tile at 1024 pixels. It is
   written by `rust/tests/app_icon.rs`, which fails when the image is anything else, so change

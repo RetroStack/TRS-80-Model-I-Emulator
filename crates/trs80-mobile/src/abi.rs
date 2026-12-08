@@ -60,6 +60,8 @@ pub const TEXT_EDITOR: i32 = 14;
 /// How the machine loads the tape in the deck named by the first argument: CLOAD or SYSTEM and
 /// its name, from the tape itself. Empty for an empty deck.
 pub const TEXT_TAPE_HINT: i32 = 15;
+/// What Setup offers that is not on or off, each as what to show and what to send back. Static.
+pub const TEXT_SETUP_CHOICES: i32 = 16;
 
 // ---- the chat ------------------------------------------------------------------------------
 
@@ -101,6 +103,7 @@ pub fn static_readout(what: i32) -> Option<String> {
         TEXT_FITTINGS => Emu::fittings_json(),
         TEXT_MEDIA => Emu::media_json(),
         TEXT_EDITOR => Emu::editor_json(),
+        TEXT_SETUP_CHOICES => crate::setup::choices_json(),
         _ => return None,
     })
 }

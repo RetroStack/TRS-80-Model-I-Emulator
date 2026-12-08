@@ -255,6 +255,12 @@ object Native {
     /** Every readout that comes back as text. [what] is a [Text]. */
     external fun nativeText(handle: Long, what: Int, addr: Int, count: Int): String?
 
+    /**
+     * Move one Setup control on a machine being edited, by the desktop's rules: [config] is the
+     * machine as JSON, [edit] the control and its value. Needs no machine.
+     */
+    external fun nativeEditConfig(config: String, edit: String): String?
+
     // ---- the debugger -------------------------------------------------------------
 
     external fun nativePeek(handle: Long, addr: Int, len: Int): ByteArray?
@@ -497,6 +503,7 @@ object Native {
 
         /** How the machine loads the tape in a deck, the first argument. Needs a machine. */
         const val TAPE_HINT = 15
+        const val SETUP_CHOICES = 16
     }
 
     /** What [nativeChatDo] does, matching the `CHAT_` constants in the mobile crate's `abi.rs`. */

@@ -403,10 +403,20 @@ enum {
      * Empty for an empty deck.
      */
     TRS80_TEXT_TAPE_HINT = 15,
+    /** What Setup offers that is not on or off, as JSON. Static: no machine needed. */
+    TRS80_TEXT_SETUP_CHOICES = 16,
 };
 
 /** A readout, as text. Caller frees. `addr` and `count` are only used by DISASM. */
 char *trs80_text(trs80_t *handle, int what, int addr, int count);
+
+/**
+ * Move one Setup control on a machine being edited, by the desktop's rules. `config` is the
+ * machine as JSON and `edit` `{"field":…,"value":…,"drive":…}`. Answers
+ * `{"config":…,"notes":[…],"problem":…,"printer":…}`, or NULL with trs80_last_error. Needs no
+ * machine. Caller frees.
+ */
+char *trs80_edit_config(const char *config, const char *edit);
 
 /* ---- the debugger ------------------------------------------------------------------------- */
 

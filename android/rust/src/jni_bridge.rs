@@ -782,6 +782,31 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeAddToLibrary<'a>(
     })
 }
 
+/// Move one Setup control on a machine being edited; see `trs80_mobile::setup::edit_config`.
+/// Needs no machine.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeEditConfig<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass,
+    config: JString,
+    edit: JString,
+) -> JString<'a> {
+    guarded(&mut env, |env| {
+        let (Some(config), Some(edit)) = (rust_string(env, &config), rust_string(env, &edit))
+        else {
+            return throw(
+                env,
+                "no machine or no control was given",
+                JString::from(JObject::null()),
+            );
+        };
+        match trs80_mobile::setup::edit_config(&config, &edit) {
+            Ok(json) => java_string(env, &json),
+            Err(e) => throw(env, &e, JString::from(JObject::null())),
+        }
+    })
+}
+
 #[no_mangle]
 pub extern "system" fn Java_org_retrostack_trs80_Native_nativeStartAt(
     mut env: JNIEnv,

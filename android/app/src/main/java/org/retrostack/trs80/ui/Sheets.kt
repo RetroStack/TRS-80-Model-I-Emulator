@@ -285,18 +285,27 @@ fun SettingsSheet(
     val presets = remember { runCatching { Machine.presets() }.getOrDefault(emptyList()) }
     var presetsOpen by remember { mutableStateOf(false) }
 
-    fun put(vararg path: String, value: Any?) {
-        var node = draft
-        for (key in path.dropLast(1)) {
-            node = node.optJSONObject(key) ?: JSONObject().also { node.put(key, it) }
+    // What else moved with the last control, why the machine cannot be built if it cannot, and
+    // the printer as the sheet shows it: all decided by the bridge, by the desktop's rules.
+    val opened = remember { machine.editConfig(config.toString(), "none") }
+    var notes by remember { mutableStateOf(emptyList<String>()) }
+    var problem by remember { mutableStateOf(opened?.problem) }
+    var printer by remember { mutableStateOf(opened?.printer ?: "none") }
+
+    /** Move one control, and take the machine it makes. */
+    fun set(field: String, value: Any?, drive: Int = 0) {
+        machine.editConfig(edited, field, value, drive)?.let {
+            edited = it.config
+            notes = it.notes
+            problem = it.problem
+            printer = it.printer
         }
-        node.put(path.last(), value)
-        edited = draft.toString()
     }
 
     val ei = draft.optJSONObject("ei")
     val disk = ei?.optJSONObject("disk")
     val dirty = edited != config.toString()
+    val choices = Machine.setupChoices
 
     Column(
         Modifier
@@ -356,7 +365,7 @@ fun SettingsSheet(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        RamRow(draft.optString("ram", "K16")) { put("ram", value = it) }
+        RamRow(draft.optString("ram", "K16")) { set("ram", it) }
         if (ei == null) {
             Text(
                 "32K and 48K are on the Expansion Interface, so they need it switched on below.",
@@ -365,50 +374,59 @@ fun SettingsSheet(
             )
         }
 
+        Pick(
+            "RAM at power-on",
+            choices["ramFills"].orEmpty(),
+            draft.opt("ram_fill"),
+        ) { set("ramFill", it) }
+
         Toggle(
             "Expansion Interface",
             "Everything above 32K lives on it, and so does every card",
             ei != null,
-        ) { on ->
-            if (on) {
-                // The core's own bare interface. Built here by hand it carried `drives: []`,
-                // and a machine's four drives have no default, so every Apply was refused.
-                draft.put("ei", Machine.fittings().getJSONObject("ei"))
-            } else {
-                draft.remove("ei")
-            }
-            edited = draft.toString()
-        }
+        ) { set("ei", it) }
 
         if (ei != null) {
             Toggle(
                 "Real-time clock",
                 "A 40 Hz interrupt — this machine's only interrupt source",
                 ei.optBoolean("rtc", true),
-            ) { put("ei", "rtc", value = it) }
-            Toggle(
-                "Printer port",
-                "Centronics at 37E8. With nothing listening, LPRINT waits for ever",
-                ei.optBoolean("printer_port", true),
-            ) { put("ei", "printer_port", value = it) }
+            ) { set("rtc", it) }
+            Pick("Printer", choices["printers"].orEmpty(), printer) { set("printer", it) }
             Toggle(
                 "RS-232 card",
                 "Ports E8 to EB",
                 ei.optBoolean("rs232", false),
-            ) { put("ei", "rs232", value = it) }
+            ) { set("rs232", it) }
             Toggle(
                 "Floppy controller",
                 "An FD1771 at 37EC. With no disk in drive 0 the ROM waits for a boot " +
                     "sector for ever, which is what the real machine does too",
                 disk?.optBoolean("fitted", false) ?: false,
-            ) { on ->
-                // A controller with no drive on its cable has nowhere to put a disk, so it
-                // comes with two, as a Model I disk system usually did.
-                val drives = disk?.optJSONArray("drives")
-                val none = (0 until (drives?.length() ?: 0))
-                    .none { drives!!.getJSONObject(it).optBoolean("present") }
-                if (on && none) put("ei", "disk", "drives", value = Machine.fittings().getJSONArray("drives"))
-                put("ei", "disk", "fitted", value = on)
+            ) { set("controller", it) }
+            if (disk?.optBoolean("fitted", false) == true) {
+                Pick(
+                    "Doubler",
+                    choices["doublers"].orEmpty(),
+                    disk.opt("doubler"),
+                ) { set("doubler", it) }
+                val drives = disk.optJSONArray("drives")
+                for (i in 0 until (drives?.length() ?: 0)) {
+                    val spec = drives!!.getJSONObject(i)
+                    val present = spec.optBoolean("present")
+                    Toggle(
+                        "Drive $i on the cable",
+                        if (i == 0) "The one the ROM boots from" else "Another drive on the same cable",
+                        present,
+                    ) { set("drivePresent", it, drive = i) }
+                    if (present) {
+                        Pick(
+                            "Drive $i tracks",
+                            choices["tracks"].orEmpty(),
+                            spec.opt("tracks"),
+                        ) { set("driveTracks", it, drive = i) }
+                    }
+                }
             }
         }
 
@@ -417,13 +435,26 @@ fun SettingsSheet(
             "The video RAM bit the stock board leaves out, and a character generator " +
                 "that decodes it",
             draft.optBoolean("lowercase_mod", false),
-        ) { put("lowercase_mod", value = it) }
+        ) { set("lowercase", it) }
+        Toggle(
+            "Wide mode",
+            "Honour port FF bit 3: 32 double-width columns, which some programs switch to",
+            draft.optJSONObject("video")?.optBoolean("allow_wide", false) ?: false,
+        ) { set("allowWide", it) }
+
+        // What else moved with the last control, as the desktop says it under its form.
+        for (note in notes) {
+            Text(note, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        problem?.let {
+            Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+        }
 
         Spacer(Modifier.padding(6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
                 onClick = { if (machine.reconfigure(edited)) onClose() },
-                enabled = dirty,
+                enabled = dirty && problem == null,
             ) { Text(if (dirty) "Apply and restart" else "No changes") }
             OutlinedButton(onClick = onClose) { Text("Close") }
         }
@@ -438,6 +469,47 @@ fun SettingsSheet(
         }
     }
 }
+
+/**
+ * One of Setup's lists, as a menu: what each choice says, and the one the machine holds marked
+ * by matching its value as the bridge sent it.
+ */
+@Composable
+private fun Pick(
+    label: String,
+    choices: List<org.retrostack.trs80.SetupChoice>,
+    current: Any?,
+    onPick: (Any) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    val now = choices.firstOrNull { sameValue(it.value, current) }
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f))
+        Box {
+            OutlinedButton(onClick = { open = true }) {
+                Text(now?.says ?: "other", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            DropdownMenu(open, onDismissRequest = { open = false }) {
+                for (choice in choices) {
+                    DropdownMenuItem(text = { Text(choice.says) }, onClick = {
+                        open = false
+                        onPick(choice.value)
+                    })
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Whether a choice's value is the one the machine holds. Compared as text, which is how both
+ * came: a string, a number, or a small object such as `{"Pattern":229}`.
+ */
+internal fun sameValue(choice: Any?, held: Any?): Boolean =
+    choice != null && held != null && choice.toString() == held.toString()
 
 /** The four RAM sizes, which are the ones the machine was sold with. */
 /**

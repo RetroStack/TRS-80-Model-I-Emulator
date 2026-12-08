@@ -56,6 +56,11 @@ struct SettingsSheet: View {
     @State private var config: [String: Any] = [:]
     @State private var original = ""
     @State private var presets: [(name: String, describes: String)] = []
+    /// What else moved with the last control, why the machine cannot be built if it cannot, and
+    /// the printer as the sheet shows it: all decided by the library, by the desktop's rules.
+    @State private var notes: [String] = []
+    @State private var problem: String?
+    @State private var printer = "none"
 
     private var ei: [String: Any]? { config["ei"] as? [String: Any] }
     private var disk: [String: Any]? { ei?["disk"] as? [String: Any] }
@@ -123,14 +128,32 @@ struct SettingsSheet: View {
                             .foregroundStyle(.secondary)
                     }
 
+                    pick("RAM at power-on", "ramFills", field: "ramFill", holding: config["ram_fill"])
+
                     Toggle("Expansion Interface", isOn: eiBinding)
                     if ei != nil {
-                        Toggle("Real-time clock", isOn: eiFlag("rtc"))
-                        Toggle("Printer port", isOn: eiFlag("printer_port"))
-                        Toggle("RS-232 card", isOn: eiFlag("rs232"))
-                        Toggle("Floppy controller", isOn: diskFitted)
+                        Toggle("Real-time clock", isOn: flag("rtc", holding: ei?["rtc"]))
+                        pick("Printer", "printers", field: "printer", holding: printer)
+                        Toggle("RS-232 card", isOn: flag("rs232", holding: ei?["rs232"]))
+                        Toggle("Floppy controller", isOn: flag("controller", holding: disk?["fitted"]))
+                        if disk?["fitted"] as? Bool ?? false {
+                            pick("Doubler", "doublers", field: "doubler", holding: disk?["doubler"])
+                            ForEach(Array(drives.enumerated()), id: \.offset) { index, spec in
+                                Toggle(
+                                    "Drive \(index) on the cable",
+                                    isOn: flag("drivePresent", holding: spec["present"], drive: index))
+                                if spec["present"] as? Bool ?? false {
+                                    pick(
+                                        "Drive \(index) tracks", "tracks", field: "driveTracks",
+                                        holding: spec["tracks"], drive: index)
+                                }
+                            }
+                        }
                     }
-                    Toggle("Lowercase modification", isOn: rootFlag("lowercase_mod"))
+                    Toggle("Lowercase modification", isOn: flag("lowercase", holding: config["lowercase_mod"]))
+                    Toggle(
+                        "Wide mode",
+                        isOn: flag("allowWide", holding: (config["video"] as? [String: Any])?["allow_wide"]))
                 }
 
                 Section {
@@ -140,7 +163,14 @@ struct SettingsSheet: View {
                             dismiss()
                         }
                     }
-                    .disabled(!dirty)
+                    .disabled(!dirty || problem != nil)
+                    // What else moved with the last control, as the desktop says it under its form.
+                    ForEach(notes, id: \.self) { note in
+                        Text(note).font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let problem {
+                        Text(problem).font(.caption).foregroundStyle(.red)
+                    }
                 } footer: {
                     Text(
                         "With no disk in drive 0 a machine with a floppy controller waits "
@@ -162,67 +192,99 @@ struct SettingsSheet: View {
             original = machine.configJSON()
             config = machineObject(original)
             presets = Native.presets()
+            if let opened = machine.editConfig(original, "none") {
+                problem = opened.problem
+                printer = opened.printer
+            }
         }
     }
 
     // MARK: Bindings into the machine's own JSON
 
+    private var drives: [[String: Any]] { disk?["drives"] as? [[String: Any]] ?? [] }
+
+    /// Move one control, and take the machine it makes.
+    private func set(_ field: String, _ value: Any, drive: Int = 0) {
+        guard let edited = machine.editConfig(edited, field, value, drive: drive) else { return }
+        config = machineObject(edited.config)
+        notes = edited.notes
+        problem = edited.problem
+        printer = edited.printer
+    }
+
     private var ramBinding: Binding<String> {
         Binding(
             get: { config["ram"] as? String ?? "K16" },
-            set: { config["ram"] = $0 }
+            set: { set("ram", $0) }
         )
     }
 
     private var eiBinding: Binding<Bool> {
+        Binding(get: { ei != nil }, set: { set("ei", $0) })
+    }
+
+    /// An on-or-off control: shown as the machine holds it, moved through the library.
+    private func flag(_ field: String, holding: Any?, drive: Int = 0) -> Binding<Bool> {
         Binding(
-            get: { ei != nil },
-            set: { on in
-                // The core's own bare interface. Built here by hand it carried `drives: []`,
-                // and a machine's four drives have no default, so every Apply was refused.
-                config["ei"] = on ? Machine.fittings()["ei"] : nil
-            }
+            get: { holding as? Bool ?? false },
+            set: { set(field, $0, drive: drive) }
         )
     }
 
-    private func eiFlag(_ key: String) -> Binding<Bool> {
-        Binding(
-            get: { ei?[key] as? Bool ?? false },
-            set: { value in
-                var next = ei ?? [:]
-                next[key] = value
-                config["ei"] = next
-            }
-        )
-    }
-
-    private var diskFitted: Binding<Bool> {
-        Binding(
-            get: { disk?["fitted"] as? Bool ?? false },
-            set: { value in
-                let bare = (Machine.fittings()["ei"] as? [String: Any])?["disk"] as? [String: Any]
-                var d = disk ?? bare ?? [:]
-                // A controller with no drive on its cable has nowhere to put a disk, so it comes
-                // with two, as a Model I disk system usually did.
-                let drives = d["drives"] as? [[String: Any]] ?? []
-                if value, !drives.contains(where: { $0["present"] as? Bool ?? false }) {
-                    d["drives"] = Machine.fittings()["drives"]
+    /// One of Setup's lists, as a picker: what each choice says, and the one the machine holds
+    /// marked by matching its value as the library sent it.
+    @ViewBuilder
+    private func pick(
+        _ label: String, _ list: String, field: String, holding: Any?, drive: Int = 0
+    ) -> some View {
+        let choices = Machine.setupChoices[list] ?? []
+        let held = jsonText(holding)
+        Picker(
+            label,
+            selection: Binding(
+                get: { choices.firstIndex { jsonText($0.value) == held } ?? -1 },
+                set: { index in
+                    if choices.indices.contains(index) {
+                        set(field, choices[index].value, drive: drive)
+                    }
                 }
-                d["fitted"] = value
-                var next = ei ?? [:]
-                next["disk"] = d
-                config["ei"] = next
+            )
+        ) {
+            if !choices.contains(where: { jsonText($0.value) == held }) {
+                Text("other").tag(-1)
             }
-        )
+            ForEach(Array(choices.enumerated()), id: \.offset) { index, choice in
+                Text(choice.says).tag(index)
+            }
+        }
     }
 
-    private func rootFlag(_ key: String) -> Binding<Bool> {
-        Binding(
-            get: { config[key] as? Bool ?? false },
-            set: { config[key] = $0 }
-        )
-    }
+}
 
+/// What one Setup control made of the machine: the machine, what else moved, what is wrong.
+struct SetupEdited {
+    let config: String
+    let notes: [String]
+    let problem: String?
+    let printer: String
+
+    init?(_ json: String) {
+        let object = machineObject(json)
+        guard let config = object["config"] as? [String: Any] else { return nil }
+        self.config = machineJSON(config)
+        notes = object["notes"] as? [String] ?? []
+        problem = object["problem"] as? String
+        printer = object["printer"] as? String ?? "none"
+    }
+}
+
+/// A JSON value in one spelling, so a choice can be matched against what the machine holds.
+func jsonText(_ value: Any?) -> String {
+    guard let value, !(value is NSNull),
+          let data = try? JSONSerialization.data(
+              withJSONObject: value, options: [.sortedKeys, .fragmentsAllowed])
+    else { return "null" }
+    return String(decoding: data, as: UTF8.self)
 }
 
 /// A machine's JSON as the dictionary Setup edits, or an empty one.

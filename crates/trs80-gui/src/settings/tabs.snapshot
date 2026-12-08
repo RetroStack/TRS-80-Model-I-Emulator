@@ -122,6 +122,8 @@
   CheckBox Speaker (games use the tape port for sound)
   Label Printer
   Label the port is fitted but nothing is listening, so LPRINT waits for ever: set the printer to capture on the Machine tab, and what the machine prints appears here
+  Label RS-232
+  Label no RS-232 card: tick "RS-232 card" on the Machine tab, then Apply and restart, and what it is plugged into is chosen here
 == Program ==
   Button General
   Button Machine

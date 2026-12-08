@@ -894,11 +894,14 @@ impl MachineArgs {
         }
         let spec = self.saved()?.serial.endpoint.clone()?;
         if !trs80_host::serial::stays_local(&spec) {
+            // Escaped: the spelling comes from a file that may be one nobody vetted, and a
+            // terminal acts on the control characters a raw one could carry.
             eprintln!(
-                "trs80: {} remembers the serial endpoint {spec}, which is on another computer, \
+                "trs80: {} remembers the serial endpoint {}, which is on another computer, \
                  so it was not dialled from the file; connect it on the setup window's Storage \
                  tab, or pass --serial",
-                self.settings_shown()
+                self.settings_shown(),
+                trs80_host::diag::clean(&spec)
             );
             return None;
         }
@@ -957,12 +960,13 @@ impl MachineArgs {
         // A remembered endpoint that cannot be plugged in is said and passed over, as a
         // remembered disk that has gone is: the file wrote it down, the user did not type it.
         if let Some(spec) = remembered_serial {
-            let shown = spec.clone();
+            let shown = trs80_host::diag::clean(&spec);
             if let Err(e) = session.with(move |ctx| ctx.serial.connect(&spec)) {
                 eprintln!(
-                    "trs80: the serial endpoint {shown} from {} could not be plugged in ({e}); \
+                    "trs80: the serial endpoint {shown} from {} could not be plugged in ({}); \
                      the card has nothing on the other end",
-                    self.settings_shown()
+                    self.settings_shown(),
+                    trs80_host::diag::clean(&e.to_string())
                 );
             }
         }

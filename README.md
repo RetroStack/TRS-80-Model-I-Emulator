@@ -399,7 +399,9 @@ schema budget is unchanged. Two are worth calling out:
   Interface decoding eight ports and the card claiming four. Both directions run at
   their own baud rate, the frame format changes how long a character takes, and
   `--serial` says what is on the other end: `loopback`, `tcp:HOST:PORT` to dial out,
-  `listen:PORT` to wait for a connection, or `none` for a card with nothing attached. A
+  `listen:PORT` to wait for a connection, or `none` for a card with nothing attached. The
+  setup window's Storage tab, opened from the RS-232 lamp, plugs the card into any of those
+  while the machine runs, shows what went each way and saves the transcript. A
   peer on a socket raises carrier and data set ready, with clear to send following the
   card's request, and drops them when it leaves; a `listen:` endpoint then waits for the
   next caller, and the coming and going is said once on stderr.

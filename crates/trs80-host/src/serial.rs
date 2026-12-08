@@ -290,13 +290,21 @@ pub struct SerialHost {
 
 impl SerialHost {
     pub fn connect(&mut self, spec: &str) -> Result<(), SerialError> {
-        self.endpoint = Endpoint::parse(spec)?;
+        let endpoint = Endpoint::parse(spec)?;
+        self.plug(endpoint, spec);
+        Ok(())
+    }
+
+    /// Plug in an endpoint opened elsewhere, with the spelling that opened it. A window
+    /// dials a `tcp:` endpoint off its own thread, since a host that does not answer holds
+    /// a connect for as long as the system allows, and hands the socket over with this.
+    pub fn plug(&mut self, endpoint: Endpoint, spec: &str) {
+        self.endpoint = endpoint;
         self.spec = Some(match self.endpoint {
             Endpoint::None => "none".to_string(),
             _ => spec.trim().to_string(),
         });
         crate::diag::debug(|| format!("serial: plugged into {}", crate::diag::clean(spec)));
-        Ok(())
     }
 
     /// The spelling the card was last plugged in with: `none` for nothing, and `None` when

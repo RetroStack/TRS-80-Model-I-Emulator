@@ -36,6 +36,9 @@ pub struct Snapshot {
     pub save_on_exit: bool,
     /// The chat's provider, model and Ollama address. Its key is in the system's keychain.
     pub chat: trs80_host::settings::Chat,
+    /// What the RS-232 card was last plugged in with, `none` for nothing, and `None` when
+    /// nothing plugged it in this run.
+    pub serial: Option<String>,
 }
 
 /// An empty folder field is not a folder.
@@ -76,6 +79,13 @@ impl Snapshot {
         };
         out.loaded = Loaded::from_slots(self.disks, self.tapes);
         out.chat = self.chat;
+        // Nothing plugged in this run leaves what the file had: a remembered endpoint on
+        // another computer is not dialled at start, and saving must not forget it for that.
+        match self.serial.as_deref() {
+            None => {}
+            Some("none") => out.serial.endpoint = None,
+            Some(spec) => out.serial.endpoint = Some(spec.to_string()),
+        }
 
         // Socket A: a file and a built-in set are the same question, so naming one clears
         // the other. `AsStarted` names neither and leaves both as they were.
@@ -136,7 +146,30 @@ mod tests {
             write_back_on_exit: false,
             save_on_exit: true,
             chat: Default::default(),
+            serial: None,
         }
+    }
+
+    /// The window writes what the card is plugged into, unplugging clears it, and a run
+    /// that plugged nothing in keeps what the file remembered.
+    #[test]
+    fn the_serial_endpoint_is_saved_unless_nothing_was_plugged_in() {
+        let mut started = Settings::default();
+        started.serial.endpoint = Some("tcp:192.0.2.1:23".into());
+        let kept = snapshot().into_settings(&started);
+        assert_eq!(kept.serial.endpoint.as_deref(), Some("tcp:192.0.2.1:23"));
+        let plugged = Snapshot {
+            serial: Some("listen:2323".into()),
+            ..snapshot()
+        }
+        .into_settings(&started);
+        assert_eq!(plugged.serial.endpoint.as_deref(), Some("listen:2323"));
+        let unplugged = Snapshot {
+            serial: Some("none".into()),
+            ..snapshot()
+        }
+        .into_settings(&started);
+        assert_eq!(unplugged.serial.endpoint, None);
     }
 
     /// What gets saved is the machine that is running, not the one being edited.

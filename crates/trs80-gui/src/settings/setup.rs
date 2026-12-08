@@ -325,14 +325,11 @@ impl App {
             let mut on = self.model.config().ei.is_some_and(|e| e.rs232);
             if ui
                 .checkbox(&mut on, "fitted")
-                // This used to promise "the endpoint it talks to is in the main window,
-                // and can change without a restart". There is no endpoint control in the
-                // main window, or anywhere else in this program — it comes from
-                // `--serial` on the command line, and fitting the card here only fits
-                // the card.
+                // Fitting the card here only fits the card. What it is plugged into is on
+                // the Storage tab, which changes it without a restart.
                 .on_hover_text(
-                    "the card itself, on ports E8–EB. What is on the other end comes from \
-                     --serial on the command line: loopback, tcp:HOST:PORT or listen:PORT",
+                    "the card itself, on ports E8–EB. What is on the other end is chosen on \
+                     the Storage tab, or with --serial on the command line",
                 )
                 .changed()
             {
@@ -453,6 +450,9 @@ impl App {
 
         ui.separator();
         self.printer_panel(ui, view);
+
+        ui.separator();
+        self.rs232_panel(ui, view);
     }
 
     /// What is in the machine's memory: a program to put there, and the state of it.

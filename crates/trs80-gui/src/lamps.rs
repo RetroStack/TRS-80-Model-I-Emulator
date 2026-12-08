@@ -49,7 +49,7 @@ use crate::settings::model::Printer;
 use crate::settings::setup::Tab;
 use eframe::egui::{Color32, Visuals};
 use trs80_core::{Activity, MachineConfig, CYCLES_PER_RTC_TICK};
-use trs80_host::{CassetteView, DiskView, PrinterView};
+use trs80_host::{CassetteView, DiskView, EndpointKind, PrinterView, SerialView};
 
 /// The green-screen phosphor, reused as "this is live" on a dark theme.
 use crate::GREEN;
@@ -201,9 +201,12 @@ impl Which {
     pub fn tab(self) -> Tab {
         match self {
             // The printer goes to Storage, where what it printed is: the question a lit
-            // printer lamp raises is "what did it print", not "what is fitted".
-            Which::Floppy | Which::Cassette | Which::Sound | Which::Printer => Tab::Storage,
-            Which::Rs232 | Which::Clock | Which::Lowercase => Tab::Machine,
+            // printer lamp raises is "what did it print", not "what is fitted". The RS-232
+            // card likewise, where what it is plugged into and what it sent are.
+            Which::Floppy | Which::Cassette | Which::Sound | Which::Printer | Which::Rs232 => {
+                Tab::Storage
+            }
+            Which::Clock | Which::Lowercase => Tab::Machine,
         }
     }
 
@@ -233,7 +236,13 @@ fn drives_present(cfg: &MachineConfig) -> usize {
 }
 
 /// What a lamp is doing, for the colour.
-pub fn level(which: Which, cfg: &MachineConfig, disk: &DiskView, cas: &CassetteView) -> Level {
+pub fn level(
+    which: Which,
+    cfg: &MachineConfig,
+    disk: &DiskView,
+    cas: &CassetteView,
+    serial: &SerialView,
+) -> Level {
     match which {
         Which::Floppy => {
             if !disk.fitted {
@@ -266,9 +275,14 @@ pub fn level(which: Which, cfg: &MachineConfig, disk: &DiskView, cas: &CassetteV
             Printer::Fitted => Level::Idle,
             Printer::Capturing => Level::Live,
         },
-        Which::Rs232 => match cfg.ei.map(|e| e.rs232) {
-            Some(true) => Level::Idle,
-            _ => Level::Absent,
+        // `Live` when the card is plugged into something that answers, as the printer's is
+        // when it captures. A dialled peer that hung up is worth a second look: the line is
+        // dead, and what the machine sends now goes nowhere.
+        Which::Rs232 => match (cfg.ei.is_some_and(|e| e.rs232), serial.endpoint) {
+            (false, _) => Level::Absent,
+            (true, EndpointKind::Loopback | EndpointKind::Tcp) => Level::Live,
+            (true, EndpointKind::Closed) => Level::Attention,
+            (true, EndpointKind::None | EndpointKind::Listening) => Level::Idle,
         },
         Which::Clock => match cfg.ei.map(|e| e.rtc) {
             Some(true) => Level::Idle,
@@ -306,9 +320,10 @@ pub fn lit(
     cfg: &MachineConfig,
     disk: &DiskView,
     cas: &CassetteView,
+    serial: &SerialView,
     live: Live,
 ) -> Lit {
-    let level = level(which, cfg, disk, cas);
+    let level = level(which, cfg, disk, cas, serial);
     Lit {
         level,
         // Hardware that is not fitted cannot be busy. The stamp for an absent card should
@@ -363,6 +378,7 @@ pub fn tip(
     disk: &DiskView,
     cas: &CassetteView,
     printer: &PrinterView,
+    serial: &SerialView,
 ) -> String {
     let mut lines: Vec<String> = Vec::new();
     match which {
@@ -470,10 +486,20 @@ pub fn tip(
             if cfg.ei.is_some_and(|e| e.rs232) {
                 lines.push("RS-232 card fitted, on ports E8–EB".into());
                 lines.push(
-                    "what is on the other end comes from --serial on the command line, \
-                     and is not something this readout can see"
-                        .into(),
+                    match serial.endpoint {
+                        EndpointKind::None => "plugged into nothing",
+                        EndpointKind::Loopback => "plugged into a loopback plug",
+                        EndpointKind::Tcp => "plugged into a socket, with a peer on it",
+                        EndpointKind::Listening => "listening for a caller",
+                        EndpointKind::Closed => "the peer hung up: the line is dead",
+                    }
+                    .into(),
                 );
+                lines.push(format!(
+                    "{} sent, {} received",
+                    serial.sent, serial.received
+                ));
+                lines.push("what it is plugged into is chosen on the Storage tab".into());
             } else {
                 lines.push("no RS-232 card fitted".into());
             }
@@ -619,6 +645,7 @@ mod tests {
 
     use trs80_core::{DiskConfig, EiConfig};
     use trs80_host::DiskSlot;
+    use trs80_host::SerialView;
 
     fn bare() -> MachineConfig {
         MachineConfig::base_16k()
@@ -639,7 +666,7 @@ mod tests {
     }
 
     fn lvl(which: Which, cfg: &MachineConfig, d: &DiskView, c: &CassetteView) -> Level {
-        level(which, cfg, d, c)
+        level(which, cfg, d, c, &SerialView::default())
     }
 
     /// The whole point of the row: a bare keyboard unit says so at a glance.
@@ -682,8 +709,22 @@ mod tests {
         assert_eq!(lvl(Which::Lowercase, &on, &d, &c), Level::Idle);
 
         let (said_off, said_on) = (
-            tip(Which::Lowercase, &off, &d, &c, &PrinterView::default()),
-            tip(Which::Lowercase, &on, &d, &c, &PrinterView::default()),
+            tip(
+                Which::Lowercase,
+                &off,
+                &d,
+                &c,
+                &PrinterView::default(),
+                &SerialView::default(),
+            ),
+            tip(
+                Which::Lowercase,
+                &on,
+                &d,
+                &c,
+                &PrinterView::default(),
+                &SerialView::default(),
+            ),
         );
         assert_ne!(said_off, said_on, "both states said the same thing");
         // The half that is worth reading is what happens *without* it, because that is
@@ -707,7 +748,14 @@ mod tests {
         };
         let c = CassetteView::default();
         assert_eq!(lvl(Which::Floppy, &cfg, &d, &c), Level::Idle);
-        let tip = tip(Which::Floppy, &cfg, &d, &c, &PrinterView::default());
+        let tip = tip(
+            Which::Floppy,
+            &cfg,
+            &d,
+            &c,
+            &PrinterView::default(),
+            &SerialView::default(),
+        );
         assert!(tip.contains("boot sector"), "{tip}");
     }
 
@@ -721,7 +769,14 @@ mod tests {
         d.drives[0] = Some(slot("trsdos.dsk", false));
         let c = CassetteView::default();
         assert_eq!(lvl(Which::Floppy, &cfg, &d, &c), Level::Live);
-        let tip = tip(Which::Floppy, &cfg, &d, &c, &PrinterView::default());
+        let tip = tip(
+            Which::Floppy,
+            &cfg,
+            &d,
+            &c,
+            &PrinterView::default(),
+            &SerialView::default(),
+        );
         assert!(
             tip.contains("trsdos.dsk") && tip.contains("track 17"),
             "{tip}"
@@ -739,7 +794,15 @@ mod tests {
         d.drives[0] = Some(slot("work.dsk", true));
         let c = CassetteView::default();
         assert_eq!(lvl(Which::Floppy, &cfg, &d, &c), Level::Attention);
-        assert!(tip(Which::Floppy, &cfg, &d, &c, &PrinterView::default()).contains("not saved"));
+        assert!(tip(
+            Which::Floppy,
+            &cfg,
+            &d,
+            &c,
+            &PrinterView::default(),
+            &SerialView::default()
+        )
+        .contains("not saved"));
     }
 
     /// An armed recording is memory that a restart throws away, so it outranks a tape
@@ -753,9 +816,15 @@ mod tests {
             ..CassetteView::default()
         };
         assert_eq!(lvl(Which::Cassette, &cfg, &d, &c), Level::Attention);
-        assert!(
-            tip(Which::Cassette, &cfg, &d, &c, &PrinterView::default()).contains("not yet saved")
-        );
+        assert!(tip(
+            Which::Cassette,
+            &cfg,
+            &d,
+            &c,
+            &PrinterView::default(),
+            &SerialView::default()
+        )
+        .contains("not yet saved"));
     }
 
     /// Dropped transitions mean the capture is short and will be refused, which is worth
@@ -769,7 +838,14 @@ mod tests {
             ..CassetteView::default()
         };
         assert_eq!(lvl(Which::Cassette, &cfg, &d, &c), Level::Attention);
-        let tip = tip(Which::Cassette, &cfg, &d, &c, &PrinterView::default());
+        let tip = tip(
+            Which::Cassette,
+            &cfg,
+            &d,
+            &c,
+            &PrinterView::default(),
+            &SerialView::default(),
+        );
         assert!(
             tip.contains("143") && tip.contains("cannot be saved"),
             "{tip}"
@@ -810,12 +886,28 @@ mod tests {
             dropped: 0,
         };
         assert!(
-            tip(Which::Printer, &capturing, &d, &c, &printed).contains("12 bytes printed"),
+            tip(
+                Which::Printer,
+                &capturing,
+                &d,
+                &c,
+                &printed,
+                &SerialView::default()
+            )
+            .contains("12 bytes printed"),
             "a capturing printer counts what it kept"
         );
         for cfg in [&off, &fitted] {
             assert!(
-                !tip(Which::Printer, cfg, &d, &c, &printed).contains("printed,"),
+                !tip(
+                    Which::Printer,
+                    cfg,
+                    &d,
+                    &c,
+                    &printed,
+                    &SerialView::default()
+                )
+                .contains("printed,"),
                 "a printer that keeps nothing claimed a count"
             );
         }
@@ -834,10 +926,30 @@ mod tests {
             },
             paused: false,
         };
-        assert!(lit(Which::Printer, &fitted, &d, &c, busy).flashing);
-        assert!(lit(Which::Printer, &capturing, &d, &c, busy).flashing);
         assert!(
-            !lit(Which::Printer, &off, &d, &c, busy).flashing,
+            lit(
+                Which::Printer,
+                &fitted,
+                &d,
+                &c,
+                &SerialView::default(),
+                busy
+            )
+            .flashing
+        );
+        assert!(
+            lit(
+                Which::Printer,
+                &capturing,
+                &d,
+                &c,
+                &SerialView::default(),
+                busy
+            )
+            .flashing
+        );
+        assert!(
+            !lit(Which::Printer, &off, &d, &c, &SerialView::default(), busy).flashing,
             "a machine with no printer port flashed one"
         );
     }
@@ -865,6 +977,7 @@ mod tests {
             &d,
             &CassetteView::default(),
             &PrinterView::default(),
+            &SerialView::default(),
         );
         assert!(tip.contains("2 drives"), "{tip}");
         assert!(
@@ -896,6 +1009,7 @@ mod tests {
             &d,
             &CassetteView::default(),
             &PrinterView::default(),
+            &SerialView::default(),
         );
         assert!(tip.contains("0 drives"), "{tip}");
     }
@@ -914,7 +1028,14 @@ mod tests {
         };
         for cfg in [bare(), disked(), lowercase] {
             for which in Which::ALL {
-                let tip = tip(which, &cfg, &d, &c, &PrinterView::default());
+                let tip = tip(
+                    which,
+                    &cfg,
+                    &d,
+                    &c,
+                    &PrinterView::default(),
+                    &SerialView::default(),
+                );
                 assert!(!tip.trim().is_empty(), "{which:?} said nothing");
                 assert!(
                     tip.contains("click to open"),
@@ -947,7 +1068,14 @@ mod tests {
         let c = CassetteView::default();
 
         let stopped = lvl(Which::Floppy, &cfg, &d, &c);
-        let words_stopped = tip(Which::Floppy, &cfg, &d, &c, &PrinterView::default());
+        let words_stopped = tip(
+            Which::Floppy,
+            &cfg,
+            &d,
+            &c,
+            &PrinterView::default(),
+            &SerialView::default(),
+        );
         d.motor = true;
         assert_eq!(
             lvl(Which::Floppy, &cfg, &d, &c),
@@ -955,7 +1083,14 @@ mod tests {
             "the motor moved the lamp"
         );
         assert_ne!(
-            tip(Which::Floppy, &cfg, &d, &c, &PrinterView::default()),
+            tip(
+                Which::Floppy,
+                &cfg,
+                &d,
+                &c,
+                &PrinterView::default(),
+                &SerialView::default()
+            ),
             words_stopped,
             "the motor should still show in the tooltip"
         );
@@ -988,6 +1123,7 @@ mod tests {
                 &cfg,
                 &d,
                 &c,
+                &SerialView::default(),
                 Live {
                     now,
                     activity: Activity {
@@ -1081,7 +1217,7 @@ mod tests {
                 paused: false,
             };
             for other in Which::ALL {
-                let flashing = lit(other, &cfg, &d, &c, live).flashing;
+                let flashing = lit(other, &cfg, &d, &c, &SerialView::default(), live).flashing;
                 // The clock is exempt: it blinks on its own clock, not on a stamp, and at
                 // `now = 10` it is inside its own blink.
                 if other == Which::Clock {
@@ -1113,6 +1249,7 @@ mod tests {
                 cfg,
                 &d,
                 &c,
+                &SerialView::default(),
                 Live {
                     now,
                     ..Live::default()
@@ -1166,15 +1303,15 @@ mod tests {
             paused: false,
         };
         for which in Which::ALL {
-            let got = lit(which, &cfg, &d, &c, live);
+            let got = lit(which, &cfg, &d, &c, &SerialView::default(), live);
             if got.level == Level::Absent {
                 assert!(!got.flashing, "{which:?} is absent and flashing");
             }
         }
         // And the two that can never be absent on this machine do flash, so the assertion
         // above is not vacuously true of the whole row.
-        assert!(lit(Which::Cassette, &cfg, &d, &c, live).flashing);
-        assert!(lit(Which::Sound, &cfg, &d, &c, live).flashing);
+        assert!(lit(Which::Cassette, &cfg, &d, &c, &SerialView::default(), live).flashing);
+        assert!(lit(Which::Sound, &cfg, &d, &c, &SerialView::default(), live).flashing);
     }
 
     /// A paused machine flashes nothing.
@@ -1205,7 +1342,7 @@ mod tests {
         };
         for which in Which::ALL {
             assert!(
-                !lit(which, &cfg, &d, &c, live).flashing,
+                !lit(which, &cfg, &d, &c, &SerialView::default(), live).flashing,
                 "{which:?} flashed on a paused machine"
             );
         }
@@ -1215,8 +1352,8 @@ mod tests {
             paused: false,
             ..live
         };
-        assert!(lit(Which::Floppy, &cfg, &d, &c, running).flashing);
-        assert!(lit(Which::Clock, &cfg, &d, &c, running).flashing);
+        assert!(lit(Which::Floppy, &cfg, &d, &c, &SerialView::default(), running).flashing);
+        assert!(lit(Which::Clock, &cfg, &d, &c, &SerialView::default(), running).flashing);
     }
 
     /// The lowercase lamp never flashes: it is solder, and there is nothing to access.
@@ -1232,6 +1369,7 @@ mod tests {
             &cfg,
             &d,
             &c,
+            &SerialView::default(),
             Live {
                 now: 0,
                 activity: Activity {
@@ -1270,10 +1408,13 @@ mod tests {
             },
             paused: false,
         };
-        let got = lit(Which::Floppy, &cfg, &d, &c, live);
+        let got = lit(Which::Floppy, &cfg, &d, &c, &SerialView::default(), live);
         assert_eq!(got.level, Level::Attention, "the flash ate the level");
         assert!(got.flashing);
-        assert_eq!(got.level, level(Which::Floppy, &cfg, &d, &c));
+        assert_eq!(
+            got.level,
+            level(Which::Floppy, &cfg, &d, &c, &SerialView::default())
+        );
     }
 
     /// The four levels have to be tellable apart by eye, in both themes.

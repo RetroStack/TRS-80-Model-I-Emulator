@@ -17,6 +17,7 @@ mod library;
 mod pills;
 mod printout;
 mod retrostore;
+mod rs232;
 mod settings;
 #[cfg(test)]
 mod testkit;
@@ -228,6 +229,9 @@ pub(crate) struct App {
     exit_kept: std::rc::Rc<std::cell::Cell<Kept>>,
     /// The Printer group's copy of the printout; see [`printout::Printout`].
     printout: printout::Printout,
+    /// The RS-232 group's endpoint field, its copy of the transcript and a dial in progress;
+    /// see [`rs232::Line`].
+    rs232: rs232::Line,
     /// The path each drive's Insert button reads, and the New button writes. Per drive,
     /// so typing one does not disturb another.
     disk_path: [String; 4],
@@ -527,6 +531,7 @@ impl App {
             keep: Keep::default(),
             exit_kept: Default::default(),
             printout: printout::Printout::default(),
+            rs232: rs232::Line::default(),
             disk_path: Default::default(),
             pending_dos: Dos::default(),
             blank_confirm: None,
@@ -1627,6 +1632,11 @@ impl App {
             write_back_on_exit: self.write_back_on_exit,
             save_on_exit: self.save_on_exit,
             chat: self.chat.saved(),
+            serial: self
+                .session
+                .try_with(|c| c.serial.spec().map(str::to_string))
+                .ok()
+                .flatten(),
         }
     }
 
@@ -2226,7 +2236,14 @@ impl App {
         };
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             for which in lamps::Which::ALL {
-                let lit = lamps::lit(which, &view.config, &view.disk, &view.cassette, live);
+                let lit = lamps::lit(
+                    which,
+                    &view.config,
+                    &view.disk,
+                    &view.cassette,
+                    &view.serial,
+                    live,
+                );
                 // Amber *replaces* the level's colour rather than blending with it: a flash
                 // has to be legible over all four levels, and `Absent` is 0.3 alpha, so a
                 // blend would land somewhere different every time.
@@ -2294,6 +2311,7 @@ impl App {
                             &view.disk,
                             &view.cassette,
                             &view.printer,
+                            &view.serial,
                         ));
                     });
                 if hit.clicked() {
@@ -2604,6 +2622,9 @@ impl eframe::App for App {
         // Before anything draws, so a reply that has come in, or an edit the model made, shows in
         // this frame.
         self.chat_pump(ctx);
+        // A `tcp:` endpoint dialled from the RS-232 group is plugged in when it answers,
+        // whichever tab is showing by then.
+        self.rs232_settle();
         // A message names something the user just did. Left up, it sits beside live
         // readouts and reads as current.
         if self
@@ -3785,6 +3806,7 @@ mod tests {
         own!("pills.rs"),
         own!("printout.rs"),
         own!("retrostore.rs"),
+        own!("rs232.rs"),
         own!("testkit.rs"),
         own!("toolbar.rs"),
         own!("settings/mod.rs"),

@@ -267,8 +267,23 @@ impl DiskImage {
 pub enum ImageError {
     /// The file ended in the middle of something.
     Truncated { at: usize },
-    /// The header is not this format's.
+    /// The header is not this format's, when one format was asked for.
     BadHeader,
+    /// No format recognises the file, when none was asked for.
+    Unrecognised,
+    /// A DMK address mark pointing outside its own track.
+    BadPointer {
+        track: usize,
+        side: usize,
+        offset: usize,
+    },
+    /// A track whose directory claims more sectors than a track holds.
+    TrackOverfull {
+        track: usize,
+        side: usize,
+        claimed: usize,
+        fits: usize,
+    },
     /// A DMK file describing a real drive rather than carrying an image.
     RealDiskSpec,
     /// The target container cannot express the source.
@@ -285,6 +300,36 @@ impl core::fmt::Display for ImageError {
         match self {
             ImageError::Truncated { at } => write!(f, "image ends mid-structure at byte {at}"),
             ImageError::BadHeader => f.write_str("not a disk image in this format"),
+            ImageError::Unrecognised => {
+                // Listed from the formats themselves, so a new one is named here too.
+                f.write_str("not a ")?;
+                let all = detect::Format::ALL;
+                for (i, format) in all.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(if i + 1 == all.len() { " or " } else { ", " })?;
+                    }
+                    f.write_str(format.name())?;
+                }
+                f.write_str(" disk image")
+            }
+            ImageError::BadPointer {
+                track,
+                side,
+                offset,
+            } => write!(
+                f,
+                "track {track}, side {side}: an address mark points to byte {offset}, \
+                 outside its track"
+            ),
+            ImageError::TrackOverfull {
+                track,
+                side,
+                claimed,
+                fits,
+            } => write!(
+                f,
+                "track {track}, side {side}: {claimed} sectors claimed, but a track holds {fits}"
+            ),
             ImageError::RealDiskSpec => {
                 f.write_str("this DMK file describes a real drive, not a disk image")
             }

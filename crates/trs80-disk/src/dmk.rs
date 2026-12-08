@@ -101,7 +101,16 @@ pub fn parse(bytes: &[u8]) -> Result<DiskImage, ImageError> {
     for (t, sides) in tracks.iter_mut().enumerate() {
         for (side, slot) in sides.iter_mut().take(h.sides as usize).enumerate() {
             let base = HEADER_LEN + (t * h.sides as usize + side) * h.track_len;
-            *slot = Some(read_track(&bytes[base..base + h.track_len], h.doubled)?);
+            let stored = &bytes[base..base + h.track_len];
+            *slot = Some(read_track(stored, h.doubled).map_err(|e| match e {
+                // Only the caller knows which track it handed over.
+                ImageError::BadPointer { offset, .. } => ImageError::BadPointer {
+                    track: t,
+                    side,
+                    offset,
+                },
+                e => e,
+            })?);
         }
     }
     Ok(DiskImage::new(tracks, h.sides, h.write_protect))
@@ -117,7 +126,11 @@ fn read_track(stored: &[u8], doubled: bool) -> Result<Track, ImageError> {
         }
         let off = (raw & IDAM_OFFSET) as usize;
         if off < IDAM_TABLE_LEN || off >= stored.len() {
-            return Err(ImageError::Truncated { at: off });
+            return Err(ImageError::BadPointer {
+                track: 0,
+                side: 0,
+                offset: off,
+            });
         }
         let density = if raw & IDAM_DOUBLE != 0 {
             any_double = true;
@@ -506,14 +519,29 @@ mod tests {
         }
     }
 
-    /// An address mark pointing outside its own track is corruption, not a short image.
+    /// An address mark pointing outside its own track is corruption, not a short image, and
+    /// says which track. It was "image ends mid-structure at byte N", with N an offset into
+    /// the track rather than the file.
     #[test]
     fn an_out_of_range_pointer_is_refused() {
+        use alloc::string::ToString;
         let d = disk(Density::Single, 2, 1);
         let mut bytes = write(&d).unwrap();
         bytes[HEADER_LEN] = 0xFE;
         bytes[HEADER_LEN + 1] = 0x3F;
-        assert!(matches!(parse(&bytes), Err(ImageError::Truncated { .. })));
+        let e = parse(&bytes).unwrap_err();
+        assert!(
+            matches!(
+                e,
+                ImageError::BadPointer {
+                    track: 0,
+                    side: 0,
+                    ..
+                }
+            ),
+            "{e:?}"
+        );
+        assert!(e.to_string().contains("track 0"), "{e}");
     }
 
     /// The address marks survive, which is what makes a DMK track readable at all.

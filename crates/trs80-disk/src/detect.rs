@@ -99,7 +99,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Format, DiskImage), ImageError> {
     // A file that sniffs as one format but fails to decode is not a reason to try the
     // next: JV1 accepts almost any length, so falling through would turn a corrupt DMK
     // into a plausible-looking disk of nonsense.
-    let format = sniff(bytes).ok_or(ImageError::BadHeader)?;
+    let format = sniff(bytes).ok_or(ImageError::Unrecognised)?;
     Ok((format, format.parse(bytes)?))
 }
 
@@ -180,11 +180,18 @@ mod tests {
         assert!(jv3::write(&image).is_ok());
     }
 
+    /// A file no format recognises says so, naming the formats tried. It was "not a disk
+    /// image in this format", though no format had been chosen.
     #[test]
     fn nothing_at_all_is_not_a_disk() {
+        use alloc::string::ToString;
         assert_eq!(sniff(&[]), None);
-        assert!(matches!(parse(&[]), Err(ImageError::BadHeader)));
+        assert!(matches!(parse(&[]), Err(ImageError::Unrecognised)));
         assert_eq!(sniff(&[0u8; 17]), None, "a length no format can explain");
+        let said = parse(&[0u8; 17]).unwrap_err().to_string();
+        for f in Format::ALL {
+            assert!(said.contains(f.name()), "{said}");
+        }
     }
 
     /// A truncated file must be refused, not silently read as a smaller disk.

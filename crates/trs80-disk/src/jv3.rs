@@ -229,8 +229,11 @@ fn build(entries: &[Entry], bytes: &[u8], write_protect: bool) -> Result<DiskIma
             // sectors all naming track 0. `format_track` stops rather than wrap an
             // offset, so a short index is how that arrives here.
             if track.idams.len() != ids.len() {
-                return Err(ImageError::TooManySectors {
-                    limit: track.idams.len(),
+                return Err(ImageError::TrackOverfull {
+                    track: usize::from(t),
+                    side: usize::from(side),
+                    claimed: ids.len(),
+                    fits: track.idams.len(),
                 });
             }
 
@@ -360,6 +363,34 @@ fn emit_block(out: &mut Vec<u8>, headers: &[[u8; 3]], writable: bool) {
 mod tests {
     use super::*;
     use crate::geometry::{blank_track, Layout};
+
+    /// A track that claims more sectors than one holds names the track and both counts. It
+    /// blamed "the container", which had room for all of them.
+    #[test]
+    fn an_overfull_track_names_itself() {
+        use alloc::string::ToString;
+        let mut bytes = vec![0xFF; BLOCK_LEN];
+        for i in 0..218 {
+            bytes[i * 3] = 0;
+            bytes[i * 3 + 1] = i as u8;
+            bytes[i * 3 + 2] = 0;
+        }
+        bytes.extend(vec![0xE5; 218 * 256]);
+        match parse(&bytes) {
+            Err(
+                e @ ImageError::TrackOverfull {
+                    track: 0,
+                    side: 0,
+                    claimed: 218,
+                    fits,
+                },
+            ) => {
+                assert!(fits < 218, "{fits}");
+                assert!(e.to_string().contains("218"), "{e}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
 
     fn image(tracks: u8, sides: u8, density: Density) -> DiskImage {
         let layout = Layout {

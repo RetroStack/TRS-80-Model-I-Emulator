@@ -149,8 +149,8 @@
   Label Saved states
   Label Slot
   TextInput quick
-  Button Save
-  Button Restore
+  Button Save State
+  Button Load State
   Label No states saved yet. A slot is the undo you take before trying something.
   Button Browse…
   Button Save to file

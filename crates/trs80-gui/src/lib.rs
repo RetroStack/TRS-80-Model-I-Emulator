@@ -2101,6 +2101,12 @@ impl App {
             // F6 and F7 do nothing without a name, so the buttons that share their job
             // must not look ready when they are not.
             slot_named: !self.slot_name.trim().is_empty(),
+            slot_exists: {
+                let slot = self.slot_name.trim().to_string();
+                self.session
+                    .try_with(move |ctx| ctx.checkpoints.contains_key(&slot))
+                    .unwrap_or(false)
+            },
             disks_dirty: view.disk.drives.iter().flatten().any(|d| d.dirty),
         };
 

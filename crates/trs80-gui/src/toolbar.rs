@@ -218,6 +218,8 @@ pub(crate) struct Bar {
     /// Whether the Program tab's slot field holds a name. Without one, F6 and F7 do
     /// nothing, so the buttons that share their job must not pretend otherwise.
     pub(crate) slot_named: bool,
+    /// Whether that slot holds a saved state. Load has nothing to put back without one.
+    pub(crate) slot_exists: bool,
     /// Whether any mounted disk has changes that are not in its file yet.
     pub(crate) disks_dirty: bool,
 }
@@ -299,7 +301,10 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
             Icon::StateSave,
             "Save",
             match bar.slot_named {
-                true => "F6 - save the state slot named on the Program tab",
+                true => {
+                    "F6 - Save State into the slot named on the Program tab: kept in memory, \
+                         and gone when the emulator closes"
+                }
                 false => "name a state slot on the Program tab first",
             },
             Action::SaveSlot,
@@ -309,13 +314,14 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
         button(
             Icon::StateLoad,
             "Load",
-            match bar.slot_named {
-                true => "F7 - put that saved state back",
-                false => "name a state slot on the Program tab first",
+            match (bar.slot_named, bar.slot_exists) {
+                (true, true) => "F7 - Load State: put back the state saved in that slot",
+                (true, false) => "nothing saved in that slot yet: Save State first",
+                (false, _) => "name a state slot on the Program tab first",
             },
             Action::LoadSlot,
             plain,
-            bar.slot_named,
+            bar.slot_named && bar.slot_exists,
         ),
         button(
             Icon::DiskWrite,
@@ -547,6 +553,7 @@ mod tests {
 
         let ready = Bar {
             slot_named: true,
+            slot_exists: true,
             disks_dirty: true,
             ..Bar::default()
         };
@@ -563,6 +570,30 @@ mod tests {
         );
     }
 
+    /// Load is off while the slot holds nothing, and says so: it was on whenever a slot was
+    /// named, where Setup's button already wanted something saved there. Both tips say the
+    /// state is kept in memory and gone when the emulator closes.
+    #[test]
+    fn load_waits_for_something_saved() {
+        let named = Bar {
+            slot_named: true,
+            ..Bar::default()
+        };
+        let load = find(named, Action::LoadSlot);
+        assert!(!load.enabled, "nothing is saved in the slot yet");
+        assert!(load.tip.contains("nothing saved"), "{}", load.tip);
+        let saved = Bar {
+            slot_named: true,
+            slot_exists: true,
+            ..Bar::default()
+        };
+        assert!(find(saved, Action::LoadSlot).enabled);
+        let save = find(saved, Action::SaveSlot).tip;
+        assert!(save.contains("in memory"), "{save}");
+        assert!(save.contains("Save State"), "{save}");
+        assert!(find(saved, Action::LoadSlot).tip.contains("Load State"));
+    }
+
     /// No tooltip promises a key that does not exist.
     ///
     /// Pause, Power, Write disks and Screenshot have no hotkey — `hotkeys` handles F1 to
@@ -572,6 +603,7 @@ mod tests {
     fn no_tooltip_invents_a_hotkey() {
         let bar = Bar {
             slot_named: true,
+            slot_exists: true,
             disks_dirty: true,
             ..Bar::default()
         };

@@ -541,7 +541,7 @@ impl App {
             let name = self.slot_name.trim().to_string();
             let named = !name.is_empty();
             if ui
-                .add_enabled(named, egui::Button::new("Save"))
+                .add_enabled(named, egui::Button::new("Save State"))
                 .on_hover_text("F6 — in memory, and gone when the emulator closes")
                 .clicked()
             {
@@ -552,8 +552,8 @@ impl App {
                 .session
                 .with(move |ctx| ctx.checkpoints.contains_key(&wanted));
             if ui
-                .add_enabled(named && exists, egui::Button::new("Restore"))
-                .on_hover_text("F7")
+                .add_enabled(named && exists, egui::Button::new("Load State"))
+                .on_hover_text("F7 — put back the state saved in that slot")
                 .clicked()
             {
                 self.load_slot_undoably(&name);

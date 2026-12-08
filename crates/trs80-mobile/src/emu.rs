@@ -164,6 +164,8 @@ pub struct Emu {
     /// Where the chat's downloaded skills are kept: a file the app chose, out of reach of the
     /// model's own file tool, since what is kept there becomes part of the model's instructions.
     skills_file: Option<PathBuf>,
+    /// The machine as it was before the last Power or load, what that was, and when.
+    undo: Option<(&'static str, Box<trs80_core::Snapshot>, Instant)>,
 }
 
 /// What a rebuild says: that it happened, how much went back in, and what did not and why.
@@ -286,6 +288,7 @@ impl Emu {
             names: Names::default(),
             chat: None,
             skills_file: None,
+            undo: None,
         };
         Ok((emu, unread))
     }
@@ -1055,7 +1058,11 @@ impl Emu {
     /// still in memory; power-cycling clears the RAM and re-sizes memory. Offering only
     /// one would either lose someone's program or fail to clear a machine that had
     /// wedged.
-    pub fn reset(&self, hard: bool) {
+    pub fn reset(&mut self, hard: bool) {
+        // A power cycle clears memory, and on a phone it is one tap: kept, to be undone.
+        if hard {
+            self.keep_undo("power cycle");
+        }
         self.session.reset(hard);
         // Whatever was queued belongs to the machine that just went away.
         self.port.ring().flush();
@@ -1402,6 +1409,8 @@ impl Emu {
         let bytes = std::fs::read(&path).map_err(|e| format!("{name}: {e}"))?;
         // Version first, as the agent reads one: a newer build's file named its codec error.
         let snap = trs80_agent::snapshot_from(&bytes).map_err(|e| format!("{name}: {e}"))?;
+        // What it replaces is kept, so a load in place of the wrong thing can be undone.
+        self.keep_undo("load");
         // `Machine::restore` re-attaches the ROM, the tapes and the disk images itself —
         // none of them are in a snapshot, which is why a checkpoint is 17 KB rather than
         // 130 KB — so there is nothing to put back here.
@@ -1414,6 +1423,30 @@ impl Emu {
         // with it held, and nothing drawn pressed to let it go.
         self.release_all();
         Ok(())
+    }
+
+    /// Keep the machine as it is, so what is about to replace it can be undone.
+    fn keep_undo(&mut self, what: &'static str) {
+        let snap = self.session.with(|c| c.machine.snapshot());
+        self.undo = Some((what, Box::new(snap), Instant::now()));
+    }
+
+    /// Put the machine back as it was before the last Power or load: once, and only within
+    /// [`crate::abi::UNDO_SECONDS`], the time the apps offer it for.
+    pub fn undo(&mut self) -> Result<String, String> {
+        let Some((what, snap, at)) = self.undo.take() else {
+            return Err("there is nothing to undo".into());
+        };
+        let offered = std::time::Duration::from_secs(crate::abi::UNDO_SECONDS as u64);
+        if at.elapsed() > offered {
+            return Err(format!("too late to undo the {what}"));
+        }
+        self.session
+            .with(move |c| c.machine.restore(&snap))
+            .map_err(|e| format!("could not undo the {what}: {e}"))?;
+        self.port.ring().flush();
+        self.release_all();
+        Ok(format!("undid the {what}"))
     }
 
     /// The screen as a PNG, with the phosphor colour and the scanlines on it.
@@ -2830,6 +2863,31 @@ mod tests {
         std::fs::write(root.join("tape.snap"), [0u8; 256]).unwrap();
         let said = e.load_state("tape.snap").unwrap_err();
         assert!(said.contains("not a saved state"), "{said}");
+        e.shutdown();
+    }
+
+    /// Power and a load can be undone, once: both throw away what is in memory, and on a phone
+    /// Power is one tap on the toolbar. Nothing kept, nothing to undo.
+    #[test]
+    fn a_power_cycle_or_a_load_can_be_undone_once() {
+        use crate::abi::*;
+        let root = temp_root("undo");
+        std::fs::create_dir_all(root.join("saves")).unwrap();
+        let mut e = Emu::new(MachineConfig::base_16k(), root, Look::default()).unwrap();
+        assert!(e.file_op(OP_UNDO, 0, "").is_err(), "nothing to undo yet");
+        e.session.with(|c| c.machine.poke(0x7000, 0xA5));
+        e.reset(true);
+        assert_ne!(e.session.with(|c| c.machine.peek(0x7000)), 0xA5);
+        assert_eq!(e.file_op(OP_UNDO, 0, "").unwrap(), "undid the power cycle");
+        assert_eq!(e.session.with(|c| c.machine.peek(0x7000)), 0xA5);
+        assert!(e.file_op(OP_UNDO, 0, "").is_err(), "once");
+
+        e.file_op(OP_SAVE_STATE, 0, "saves/quick.snap").unwrap();
+        e.session.with(|c| c.machine.poke(0x7000, 0x5A));
+        e.file_op(OP_LOAD_STATE, 0, "saves/quick.snap").unwrap();
+        assert_eq!(e.session.with(|c| c.machine.peek(0x7000)), 0xA5);
+        assert_eq!(e.file_op(OP_UNDO, 0, "").unwrap(), "undid the load");
+        assert_eq!(e.session.with(|c| c.machine.peek(0x7000)), 0x5A);
         e.shutdown();
     }
 

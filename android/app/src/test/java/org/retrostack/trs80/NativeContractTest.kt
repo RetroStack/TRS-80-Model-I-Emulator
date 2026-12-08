@@ -59,6 +59,8 @@ class NativeContractTest {
         assertEquals(rustConst("OP_PROTECT_DISK"), Native.Op.PROTECT_DISK)
         assertEquals(rustConst("OP_UNPROTECT_DISK"), Native.Op.UNPROTECT_DISK)
         assertEquals(rustConst("OP_NEW_BLANK_DISK"), Native.Op.NEW_BLANK_DISK)
+        assertEquals(rustConst("OP_UNDO"), Native.Op.UNDO)
+        assertEquals(rustConst("UNDO_SECONDS"), Native.UNDO_SECONDS)
     }
 
     @Test

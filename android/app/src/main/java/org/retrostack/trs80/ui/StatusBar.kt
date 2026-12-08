@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +47,8 @@ fun StatusBar(
     failed: Boolean,
     onLamp: (Lamp) -> Unit,
     modifier: Modifier = Modifier,
+    undo: String? = null,
+    onUndo: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     Row(
@@ -73,6 +76,12 @@ fun StatusBar(
             color = colors.onSurfaceVariant,
             modifier = Modifier.width(68.dp),
         )
+
+        // Offered for a few seconds after Power or a load, which threw memory away.
+        if (undo != null) {
+            Spacer(Modifier.width(8.dp))
+            TextButton(onClick = onUndo) { Text("Undo", style = Mono) }
+        }
 
         // Whatever happened last, truncated rather than allowed to push the lamps off the
         // edge. It is the one variable-length thing on the bar, so it is the one that has

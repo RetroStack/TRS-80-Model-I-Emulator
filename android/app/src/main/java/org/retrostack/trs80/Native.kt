@@ -449,7 +449,11 @@ object Native {
         const val PROTECT_DISK = 11
         const val UNPROTECT_DISK = 12
         const val NEW_BLANK_DISK = 13
+        const val UNDO = 14
     }
+
+    /** How long Undo is offered after Power or a load: as long as the library takes it back. */
+    const val UNDO_SECONDS = 10
 
     /** Text readouts, matching the `TEXT_` constants in the mobile crate's `abi.rs`. */
     object Text {

@@ -310,6 +310,8 @@ struct StatusBarView: View {
     let status: Status
     let lamps: [Lamp.State]
     let message: Machine.Message?
+    var undo: String? = nil
+    var onUndo: () -> Void = {}
     let onLamp: (Lamp) -> Void
 
     @Environment(\.colorScheme) private var scheme
@@ -325,6 +327,11 @@ struct StatusBarView: View {
             Text(String(format: "PC %04X", status.pc))
                 .font(.readout).foregroundStyle(.secondary)
                 .frame(width: 68, alignment: .leading)
+
+            // Offered for a few seconds after Power or a load, which threw memory away.
+            if undo != nil {
+                Button("Undo", action: onUndo).font(.readout)
+            }
 
             if let message {
                 // The one variable-length thing on the bar, so the one that has to give.

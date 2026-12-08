@@ -25,6 +25,11 @@ pub const OP_REWIND_TAPE: i32 = 10;
 pub const OP_PROTECT_DISK: i32 = 11;
 pub const OP_UNPROTECT_DISK: i32 = 12;
 pub const OP_NEW_BLANK_DISK: i32 = 13;
+/// Put the machine back as it was before the last Power or load, within [`UNDO_SECONDS`].
+pub const OP_UNDO: i32 = 14;
+
+/// How long, in seconds, Undo is offered after Power or a load. The apps offer it for this long.
+pub const UNDO_SECONDS: i32 = 10;
 
 // ---- readouts, for `trs80_text` and `nativeText` -------------------------------------------
 
@@ -204,6 +209,7 @@ impl Emu {
                 self.protect_disk(slot, false)?;
                 format!("drive {slot} can be written to")
             }
+            OP_UNDO => self.undo()?,
             OP_NEW_BLANK_DISK => {
                 self.new_blank_disk(slot, name)?;
                 format!("drive {slot}: a blank disk, {shown}")

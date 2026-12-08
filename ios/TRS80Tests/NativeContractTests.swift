@@ -84,10 +84,12 @@ struct NativeContractTests {
             ("OP_PROTECT_DISK", .protectDisk),
             ("OP_UNPROTECT_DISK", .unprotectDisk),
             ("OP_NEW_BLANK_DISK", .newBlankDisk),
+            ("OP_UNDO", .undo),
         ]
         for (name, op) in pairs {
             #expect(try Self.constant(name, in: abi) == Int(op.rawValue), "\(name)")
         }
+        #expect(try Self.constant("UNDO_SECONDS", in: abi) == Native.undoSeconds)
     }
 
     /// These decide *which plane of the matrix* a key press lands on, and the planes are

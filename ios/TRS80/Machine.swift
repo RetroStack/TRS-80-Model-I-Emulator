@@ -215,6 +215,38 @@ final class Machine {
         var at = Date()
     }
 
+    /// What Undo would put back, offered for as long as the library takes it back.
+    struct Undoable: Equatable {
+        let what: String
+        let until: Date
+
+        init(what: String, from start: Date = Date()) {
+            self.what = what
+            until = start.addingTimeInterval(Double(Native.undoSeconds))
+        }
+
+        func offered(at now: Date = Date()) -> Bool { now < until }
+    }
+
+    /// Undo, while it is offered: for a few seconds after Power or a load threw memory away.
+    private(set) var undo: Undoable?
+
+    private func offerUndo(_ what: String) {
+        let offer = Undoable(what: what)
+        undo = offer
+        DispatchQueue.main.asyncAfter(deadline: .now() + Double(Native.undoSeconds)) { [weak self] in
+            if self?.undo == offer { self?.undo = nil }
+        }
+    }
+
+    /// Put the machine back as it was before the last Power or load.
+    func undoLast() {
+        guard undo != nil else { return }
+        undo = nil
+        // The library let go of every key, as a load does.
+        if file(.undo, 0, "") { released &+= 1 }
+    }
+
     /// Where every file this machine reads or writes lives.
     let root: URL
 
@@ -527,7 +559,13 @@ final class Machine {
     /// which clears the RAM. They are genuinely different and the toolbar offers both.
     func reset(hard: Bool) {
         call { trs80_reset($0, hard) }
-        say(hard ? "powered off and on" : "reset")
+        // Power clears memory, one tap from the toolbar: the library keeps what was there.
+        if hard {
+            say("power cycled: memory cleared")
+            offerUndo("power cycle")
+        } else {
+            say("RESET button (warm start)")
+        }
     }
 
     func pause() { call { trs80_pause($0) } }
@@ -586,8 +624,11 @@ final class Machine {
     func saveTape(_ name: String) { file(.saveTape, 0, name) }
     func saveState(_ name: String) { file(.saveState, 0, name) }
     func loadState(_ name: String) {
-        // The library lets go of every key the snapshot was holding.
-        if file(.loadState, 0, name) { released &+= 1 }
+        // The library lets go of every key the snapshot was holding, and keeps what it replaced.
+        if file(.loadState, 0, name) {
+            released &+= 1
+            offerUndo("load")
+        }
     }
 
     /// Load a `.cmd`, `.bas` or `.asm`. Returns the entry point where the format has one.

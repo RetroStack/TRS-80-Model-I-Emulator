@@ -271,6 +271,37 @@ class Machine private constructor(
     @Immutable
     data class Message(val text: String, val failed: Boolean, val at: Long = System.nanoTime())
 
+    /** What Undo would put back, offered until [until] (uptime milliseconds). */
+    data class Undoable(val what: String, val until: Long) {
+        fun offered(now: Long) = now < until
+
+        companion object {
+            fun from(what: String, now: Long) = Undoable(what, now + Native.UNDO_SECONDS * 1000L)
+        }
+    }
+
+    private val _undo = MutableStateFlow<Undoable?>(null)
+
+    /** Undo, while it is offered: for a few seconds after Power or a load threw memory away. */
+    val undo: StateFlow<Undoable?> = _undo.asStateFlow()
+
+    private fun offerUndo(what: String) {
+        _undo.value = Undoable.from(what, android.os.SystemClock.uptimeMillis())
+    }
+
+    /** Put the machine back as it was before the last Power or load. */
+    fun undo() {
+        _undo.value ?: return
+        _undo.value = null
+        // The library let go of every key, as a load does.
+        if (file(Native.Op.UNDO, 0, "")) _released.value++
+    }
+
+    /** The offer, gone once its time is up, unless a newer one has replaced it. */
+    fun forgetUndo(undo: Undoable) {
+        if (_undo.value == undo) _undo.value = null
+    }
+
     /** The screen texture, filled by [drawInto]. Allocated once and reused for ever. */
     private val frame: ByteBuffer =
         ByteBuffer.allocateDirect(Native.FRAME_BYTES).order(ByteOrder.nativeOrder())
@@ -387,7 +418,13 @@ class Machine private constructor(
 
     fun reset(hard: Boolean) = guard {
         Native.nativeReset(handle, hard)
-        say(if (hard) "powered off and on" else "reset")
+        // Power clears memory, one tap from the toolbar: the library keeps what was there.
+        if (hard) {
+            say("power cycled: memory cleared")
+            offerUndo("power cycle")
+        } else {
+            say("RESET button (warm start)")
+        }
     }
 
     fun pause() = guard { Native.nativePause(handle) }
@@ -441,8 +478,11 @@ class Machine private constructor(
     fun saveTape(name: String) = file(Native.Op.SAVE_TAPE, 0, name)
     fun saveState(name: String) = file(Native.Op.SAVE_STATE, 0, name)
     fun loadState(name: String) {
-        // The library let go of every key the snapshot was holding.
-        if (file(Native.Op.LOAD_STATE, 0, name)) _released.value++
+        // The library let go of every key the snapshot was holding, and kept what it replaced.
+        if (file(Native.Op.LOAD_STATE, 0, name)) {
+            _released.value++
+            offerUndo("load")
+        }
     }
 
     fun loadProgram(name: String): Int? = guardValue(null) {

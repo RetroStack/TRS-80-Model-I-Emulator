@@ -330,6 +330,13 @@ private fun Emulator(
     val lamps by machine.lamps.collectAsStateWithLifecycle()
     val look by machine.look.collectAsStateWithLifecycle()
     val message by machine.message.collectAsStateWithLifecycle()
+    // Undo after Power or a load, taken away when its time is up.
+    val undo by machine.undo.collectAsStateWithLifecycle()
+    LaunchedEffect(undo) {
+        val offer = undo ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(offer.until - android.os.SystemClock.uptimeMillis())
+        machine.forgetUndo(offer)
+    }
 
     var generation by remember { mutableLongStateOf(0L) }
     var sheet by remember { mutableStateOf<Sheet?>(null) }
@@ -502,6 +509,8 @@ private fun Emulator(
                 lamps = lamps,
                 message = message?.text,
                 failed = message?.failed == true,
+                undo = undo?.what,
+                onUndo = { machine.undo() },
                 onLamp = { lamp ->
                     // The sound lamp *is* the switch, rather than a link to one. "Why can I
                     // not hear anything" is the question this lamp exists to answer, and the

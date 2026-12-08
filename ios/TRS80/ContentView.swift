@@ -270,6 +270,8 @@ struct ContentView: View {
                 status: machine.status,
                 lamps: machine.lamps,
                 message: machine.message,
+                undo: machine.undo?.what,
+                onUndo: { machine.undoLast() },
                 onLamp: tapped
             )
         }

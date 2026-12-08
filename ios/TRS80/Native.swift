@@ -75,7 +75,11 @@ enum Native {
         case protectDisk = 11
         case unprotectDisk = 12
         case newBlankDisk = 13
+        case undo = 14
     }
+
+    /// How long Undo is offered after Power or a load: as long as the library takes it back.
+    static let undoSeconds = 10
 
     /// Text readouts, matching the `TEXT_` constants in the mobile crate's `abi.rs`.
     enum Text: Int32 {

@@ -198,7 +198,7 @@ impl App {
     pub(crate) fn store_switch(&mut self, switch: Switch) {
         // Edits already waiting would be applied along with the switch, unasked.
         if !self.model.changes().is_empty() {
-            return self.fail("Setup has changes waiting: apply or revert them, then switch");
+            return self.fail(crate::text::SETUP_WAITING);
         }
         let now = self.session.view().config.clone();
         if let Some(ram) = switch.ram.filter(|r| r.top() > now.ram.top()) {
@@ -331,7 +331,7 @@ fn button(ui: &mut egui::Ui, loading: &Loading, waiting: bool) -> Option<Press> 
                 .on_disabled_hover_ui(|ui| {
                     ui.label(why);
                     if waiting {
-                        ui.weak("Setup has changes waiting: apply or revert them, then switch");
+                        ui.weak(crate::text::SETUP_WAITING);
                     } else if ui.button(switch.label()).clicked() {
                         switched = true;
                     }

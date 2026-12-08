@@ -23,6 +23,7 @@ mod rs232;
 mod settings;
 #[cfg(test)]
 mod testkit;
+mod text;
 mod toolbar;
 
 use eframe::egui;
@@ -2406,10 +2407,8 @@ impl App {
         // section was invisible — to exactly the person who most needed it. Say what is
         // missing and where the switch is instead.
         if !disk.fitted {
-            ui.colored_label(WARN, "no floppy controller fitted");
-            ui.small(
-                "Tick \"Floppy controller\" on the Machine tab, then Apply and restart. The controller lives on the Expansion Interface, so that comes too.",
-            );
+            ui.colored_label(WARN, crate::text::NO_CONTROLLER);
+            ui.small(crate::text::FIT_CONTROLLER);
             return;
         }
         // `DiskView` says what is *in* a drive, not which drives exist, so an empty one
@@ -2562,20 +2561,11 @@ impl App {
         // find the control for. It is instrumentation: name each field, say so, and put
         // it under its own heading at the end rather than trailing off the drives.
         App::group(ui, "Controller");
-        ui.small(format!(
-            "motor {} · {} density · side {}",
-            if disk.motor { "running" } else { "stopped" },
-            if disk.double_density {
-                "double"
-            } else {
-                "single"
-            },
-            disk.side
-        ))
-        .on_hover_text(
-            "a live readout of the floppy controller, for when a disk misbehaves. \
+        ui.small(crate::text::controller_readout(&disk))
+            .on_hover_text(
+                "a live readout of the floppy controller, for when a disk misbehaves. \
              Nothing here is a setting.",
-        );
+            );
     }
 
     /// Attach or mute the audio device, opening one on first use.
@@ -4087,6 +4077,7 @@ mod tests {
         own!("retrostore.rs"),
         own!("rs232.rs"),
         own!("testkit.rs"),
+        own!("text.rs"),
         own!("toolbar.rs"),
         own!("settings/mod.rs"),
         own!("settings/saved.rs"),

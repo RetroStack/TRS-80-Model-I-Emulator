@@ -384,12 +384,8 @@ pub fn tip(
     match which {
         Which::Floppy => {
             if !disk.fitted {
-                lines.push("no floppy controller fitted".into());
-                lines.push(
-                    "tick \"Floppy controller\" on the Machine tab, then Apply and restart — \
-                     the controller lives on the Expansion Interface, so that comes too"
-                        .into(),
-                );
+                lines.push(crate::text::NO_CONTROLLER.into());
+                lines.push(crate::text::FIT_CONTROLLER.into());
             } else {
                 let n = drives_present(cfg);
                 let mut any = false;
@@ -424,16 +420,7 @@ pub fn tip(
                         if n == 1 { "drive" } else { "drives" }
                     ));
                 }
-                lines.push(format!(
-                    "motor {} · {} density · side {}",
-                    if disk.motor { "running" } else { "stopped" },
-                    if disk.double_density {
-                        "double"
-                    } else {
-                        "single"
-                    },
-                    disk.side
-                ));
+                lines.push(crate::text::controller_readout(disk));
                 for (i, slot) in disk.drives.iter().enumerate() {
                     if slot.as_ref().is_some_and(|d| d.dirty) {
                         lines.push(format!("drive {i} written to and not saved"));
@@ -551,10 +538,7 @@ pub fn tip(
     }
     lines.push(format!(
         "a readout of the running machine, not a setting · click to open {}",
-        match which.tab() {
-            Tab::Storage => "Storage",
-            _ => "Machine",
-        }
+        which.tab().title()
     ));
     lines.join("\n")
 }

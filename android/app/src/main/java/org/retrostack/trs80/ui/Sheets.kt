@@ -589,6 +589,15 @@ fun MediaSheet(
                 onEject = { machine.ejectTape(i) },
             )
         }
+        RecordingRow(
+            cassette = details.optJSONObject("cassette"),
+            onRecord = { machine.record(0) },
+            onStop = { machine.stopRecording() },
+            onSave = { name ->
+                machine.saveTape(name)
+                onFilesChanged()
+            },
+        )
 
         Heading("Library")
         if (files.isEmpty()) {
@@ -651,6 +660,87 @@ fun MediaSheet(
 }
 
 private enum class Action { DISK, TAPE, PROGRAM }
+
+/**
+ * Where a take is saved: `media/` and a plain file name, the one offered when nothing was typed,
+ * and `.cas` when the name has no extension. `null` for a name that is not a plain file name.
+ * The bridge refuses a file already there, so nothing in the library is written over.
+ */
+internal fun takeFile(typed: String, offered: String): String? {
+    val name = typed.trim().ifEmpty { offered.trim() }
+    if (name.isEmpty() || name.startsWith(".") || '/' in name || '\\' in name) return null
+    return "media/" + if ('.' in name) name else "$name.cas"
+}
+
+/** Whether Record has to ask first: arming again throws away a take that was not saved. */
+internal fun recordAsks(unsavedTake: Boolean, recording: Boolean) = unsavedTake && !recording
+
+/**
+ * The recorder, on deck 0 as the desktop's is: Record, then Stop, then Save into the library.
+ * What CSAVE wrote went nowhere on a phone, though both bridges could record.
+ */
+@Composable
+private fun RecordingRow(
+    cassette: JSONObject?,
+    onRecord: () -> Unit,
+    onStop: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    val recording = cassette != null && !cassette.isNull("recording")
+    val unsaved = cassette?.optBoolean("unsavedTake") ?: false
+    val offered = cassette?.optString("takeName").orEmpty().ifEmpty { "recording.cas" }
+    var typed by remember { mutableStateOf("") }
+    var asking by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Record", style = Mono, modifier = Modifier.width(64.dp))
+            Text(
+                cassette?.optString("recordingLine").orEmpty(),
+                Modifier.weight(1f),
+                fontSize = 12.sp,
+                color = colors.onSurfaceVariant,
+            )
+            if (recording) {
+                OutlinedButton(onClick = onStop) { Text("Stop") }
+            } else {
+                OutlinedButton(onClick = {
+                    if (recordAsks(unsaved, recording)) asking = true else onRecord()
+                }) { Text("Record") }
+            }
+        }
+        if (unsaved && !recording) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = typed,
+                    onValueChange = { typed = it },
+                    placeholder = { Text(offered) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                val file = takeFile(typed, offered)
+                Button(enabled = file != null, onClick = {
+                    file?.let(onSave)
+                    typed = ""
+                }) { Text("Save") }
+            }
+        }
+    }
+    if (asking) {
+        AlertDialog(
+            onDismissRequest = { asking = false },
+            text = { Text("Record again? The take that was not saved is thrown away.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    asking = false
+                    onRecord()
+                }) { Text("Record", color = colors.error) }
+            },
+            dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } },
+        )
+    }
+}
 
 /** Which of the media sheet's two tabs is showing. */
 enum class MediaTab { LIBRARY, STORE }

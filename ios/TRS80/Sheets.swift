@@ -279,6 +279,10 @@ struct MediaSheet: View {
     private var decks: [[String: Any]] {
         (details["cassette"] as? [String: Any])?["decks"] as? [[String: Any]] ?? []
     }
+    private var cassette: [String: Any] { details["cassette"] as? [String: Any] ?? [:] }
+    /// The name typed for a take, and whether Record is waiting for a yes.
+    @State private var typedTake = ""
+    @State private var askingRecord = false
 
     var body: some View {
         NavigationStack {
@@ -357,6 +361,7 @@ struct MediaSheet: View {
                         onChanged()
                     }
                 }
+                recordingRow
             }
 
             Section("Library") {
@@ -379,6 +384,65 @@ struct MediaSheet: View {
                         dismiss()
                     }
                 }
+            }
+        }
+    }
+
+    /// The recorder, on deck 0 as the desktop's is: Record, then Stop, then Save into the
+    /// library. What CSAVE wrote went nowhere on a phone, though both bridges could record.
+    @ViewBuilder
+    private var recordingRow: some View {
+        let recording = cassette["recording"] is Int
+        let unsaved = cassette["unsavedTake"] as? Bool ?? false
+        let offered = (cassette["takeName"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            ?? "recording.cas"
+        HStack {
+            Text("Record").font(.readout).frame(width: 66, alignment: .leading)
+            Text(cassette["recordingLine"] as? String ?? "")
+                .font(.caption).foregroundStyle(.secondary)
+            Spacer()
+            if recording {
+                Button("Stop") {
+                    machine.stopRecording()
+                    onChanged()
+                }
+                .buttonStyle(.bordered)
+            } else {
+                Button("Record") {
+                    if recordAsks(unsavedTake: unsaved, recording: recording) {
+                        askingRecord = true
+                    } else {
+                        machine.record(0)
+                        onChanged()
+                    }
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+        .confirmationDialog(
+            "Record again? The take that was not saved is thrown away.",
+            isPresented: $askingRecord,
+            titleVisibility: .visible
+        ) {
+            Button("Record", role: .destructive) {
+                machine.record(0)
+                onChanged()
+            }
+        }
+        if unsaved && !recording {
+            HStack {
+                TextField(offered, text: $typedTake)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                let file = takeFile(typedTake, offered: offered)
+                Button("Save") {
+                    if let file {
+                        machine.saveTape(file)
+                        typedTake = ""
+                        onChanged()
+                    }
+                }
+                .disabled(file == nil)
             }
         }
     }
@@ -416,6 +480,21 @@ struct MediaSheet: View {
 }
 
 enum MediaAction { case disk, tape, program }
+
+/// Where a take is saved: `media/` and a plain file name, the one offered when nothing was
+/// typed, and `.cas` when the name has no extension. `nil` for a name that is not a plain file
+/// name. The bridge refuses a file already there, so nothing in the library is written over.
+func takeFile(_ typed: String, offered: String) -> String? {
+    var name = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+    if name.isEmpty { name = offered.trimmingCharacters(in: .whitespacesAndNewlines) }
+    if name.isEmpty || name.hasPrefix(".") || name.contains("/") || name.contains("\\") {
+        return nil
+    }
+    return "media/" + (name.contains(".") ? name : "\(name).cas")
+}
+
+/// Whether Record has to ask first: arming again throws away a take that was not saved.
+func recordAsks(unsavedTake: Bool, recording: Bool) -> Bool { unsavedTake && !recording }
 
 /// One file, with the button that does the right thing with it.
 ///

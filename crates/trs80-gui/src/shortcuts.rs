@@ -7,21 +7,54 @@
 //!
 //! Each shortcut holds Cmd on macOS and Ctrl elsewhere, which the machine never receives: a key
 //! pressed with either is the window's, and `keyboard_posts` holds it back.
+//!
+//! The assembler is a window of its own, with its own shortcuts: Save, Open, Compile and the
+//! rest had no keys at all. Each window reads only the shortcuts that work in it.
 
 use crate::debugger::DebugAction;
 use crate::toolbar::Action;
 use eframe::egui::{Key, KeyboardShortcut, ModifierNames, Modifiers};
 
-/// What a shortcut does: a toolbar button's action or a debugger button's.
+/// What a shortcut does: a toolbar button's action, a debugger button's or the assembler's.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Command {
     Bar(Action),
     Debug(DebugAction),
+    Editor(EditorCommand),
+}
+
+/// The assembler bar's buttons, and closing its window.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum EditorCommand {
+    New,
+    Open,
+    Save,
+    SaveAs,
+    Compile,
+    Load,
+    Run,
+    Close,
+}
+
+/// The window a shortcut works in.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Window {
+    Main,
+    Assembler,
+    Both,
+}
+
+impl Window {
+    /// Whether a shortcut for this window works in `here`.
+    pub(crate) fn includes(self, here: Window) -> bool {
+        self == Window::Both || self == here
+    }
 }
 
 /// One shortcut, as macOS and as Windows and Linux write it.
 pub(crate) struct Shortcut {
     pub(crate) command: Command,
+    pub(crate) window: Window,
     mac: KeyboardShortcut,
     other: KeyboardShortcut,
     /// What it does, for the Input tab's key list.
@@ -48,50 +81,116 @@ const CTRL_SHIFT: Modifiers = Modifiers {
     ..Modifiers::CTRL
 };
 
-const fn both(command: Command, modifiers: Modifiers, key: Key, does: &'static str) -> Shortcut {
+const fn both(
+    command: Command,
+    window: Window,
+    modifiers: Modifiers,
+    key: Key,
+    does: &'static str,
+) -> Shortcut {
     Shortcut {
         command,
+        window,
         mac: KeyboardShortcut::new(modifiers, key),
         other: KeyboardShortcut::new(modifiers, key),
         does,
     }
 }
 
+/// The assembler's, by name, for the table below.
+const fn editor(c: EditorCommand, modifiers: Modifiers, key: Key, does: &'static str) -> Shortcut {
+    both(Command::Editor(c), Window::Assembler, modifiers, key, does)
+}
+
 /// Every shortcut, a more specific one before one it contains. egui matches a shortcut whether
 /// or not Shift is also held, so Cmd+T would take Shift+Cmd+T if it came first.
-pub(crate) const SHORTCUTS: [Shortcut; 6] = [
+pub(crate) const SHORTCUTS: [Shortcut; 14] = [
     both(
         Command::Bar(Action::PauseResume),
+        Window::Both,
         CMD,
         Key::P,
         "pause, or resume",
     ),
     both(
         Command::Debug(DebugAction::Over),
+        Window::Both,
         SHIFT_CMD,
         Key::T,
         "step over: a call, a restart or a block move runs to the next instruction",
     ),
     both(
         Command::Debug(DebugAction::Step),
+        Window::Both,
         CMD,
         Key::T,
         "step one instruction, pausing first",
     ),
     both(
         Command::Bar(Action::Screenshot),
+        Window::Main,
         CMD,
         Key::E,
         "save a screenshot",
     ),
+    editor(
+        EditorCommand::New,
+        CMD,
+        Key::N,
+        "in the assembler: a new, untitled source",
+    ),
+    editor(
+        EditorCommand::Open,
+        CMD,
+        Key::O,
+        "in the assembler: open a source",
+    ),
+    editor(
+        EditorCommand::SaveAs,
+        SHIFT_CMD,
+        Key::S,
+        "in the assembler: save the source as…",
+    ),
+    editor(
+        EditorCommand::Save,
+        CMD,
+        Key::S,
+        "in the assembler: save the source",
+    ),
+    editor(
+        EditorCommand::Compile,
+        CMD,
+        Key::B,
+        "in the assembler: compile",
+    ),
+    editor(
+        EditorCommand::Load,
+        CMD,
+        Key::L,
+        "in the assembler: load and stop at the entry",
+    ),
+    editor(
+        EditorCommand::Run,
+        CMD,
+        Key::R,
+        "in the assembler: compile and run",
+    ),
+    editor(
+        EditorCommand::Close,
+        CMD,
+        Key::W,
+        "in the assembler: close the window",
+    ),
     Shortcut {
         command: Command::Bar(Action::Fullscreen),
+        window: Window::Main,
         mac: KeyboardShortcut::new(CTRL_CMD, Key::F),
         other: KeyboardShortcut::new(CTRL_SHIFT, Key::F),
         does: "enter or leave full screen",
     },
     Shortcut {
         command: Command::Bar(Action::WriteDisks),
+        window: Window::Main,
         mac: KeyboardShortcut::new(OPT_CMD, Key::S),
         other: KeyboardShortcut::new(CTRL_SHIFT, Key::D),
         does: "write modified disks back to their files",
@@ -126,8 +225,14 @@ impl Shortcut {
     }
 }
 
-/// The shortcut for `command`, if it has one.
+/// The shortcut for `command`, if it has one. Resume and Pause are the two halves of one key.
 pub(crate) fn of(command: Command) -> Option<&'static Shortcut> {
+    let command = match command {
+        Command::Debug(DebugAction::Resume | DebugAction::Pause) => {
+            Command::Bar(Action::PauseResume)
+        }
+        other => other,
+    };
     SHORTCUTS.iter().find(|s| s.command == command)
 }
 
@@ -147,7 +252,8 @@ pub(crate) const MAC: bool = cfg!(target_os = "macos");
 mod tests {
     use super::*;
 
-    /// Every shortcut holds Cmd or Ctrl, so none reaches the machine, and no two are alike.
+    /// Every shortcut holds Cmd or Ctrl, so none reaches the machine, and no two that work in
+    /// the same window are alike.
     #[test]
     fn every_shortcut_is_the_windows_and_none_repeats() {
         for mac in [true, false] {
@@ -159,10 +265,53 @@ mod tests {
                     a.command
                 );
                 for b in &SHORTCUTS[i + 1..] {
-                    assert_ne!(k, b.keys(mac), "{:?} and {:?}", a.command, b.command);
+                    let shared = [Window::Main, Window::Assembler]
+                        .into_iter()
+                        .any(|w| a.window.includes(w) && b.window.includes(w));
+                    if shared {
+                        assert_ne!(k, b.keys(mac), "{:?} and {:?}", a.command, b.command);
+                    }
                 }
             }
         }
+    }
+
+    /// A shortcut that contains another comes before it, or the shorter one would take it:
+    /// egui matches Cmd+S whether or not Shift is held.
+    #[test]
+    fn a_shortcut_comes_before_any_it_contains() {
+        for mac in [true, false] {
+            for (i, a) in SHORTCUTS.iter().enumerate() {
+                for b in &SHORTCUTS[..i] {
+                    let (ka, kb) = (a.keys(mac), b.keys(mac));
+                    let shared = [Window::Main, Window::Assembler]
+                        .into_iter()
+                        .any(|w| a.window.includes(w) && b.window.includes(w));
+                    let contains = shared
+                        && ka.logical_key == kb.logical_key
+                        && ka.modifiers.shift
+                        && !kb.modifiers.shift;
+                    assert!(
+                        !contains,
+                        "{:?} comes after {:?}, which would take it",
+                        a.command, b.command
+                    );
+                }
+            }
+        }
+    }
+
+    /// Resume and Pause, in either debugger, name the one key that does both.
+    #[test]
+    fn resume_and_pause_name_the_pause_key() {
+        assert_eq!(
+            tip(Command::Debug(DebugAction::Resume), "run on", false),
+            "Ctrl+P - run on"
+        );
+        assert_eq!(
+            tip(Command::Editor(EditorCommand::Run), "run it", true),
+            "Cmd+R - run it"
+        );
     }
 
     /// The keys read as each platform writes them.

@@ -820,7 +820,12 @@ impl App {
     }
 
     /// Carry out a shortcut, as the toolbar or debugger button it stands for would.
-    fn shortcut(&mut self, command: shortcuts::Command, view: &MachineView, ctx: &egui::Context) {
+    pub(crate) fn shortcut(
+        &mut self,
+        command: shortcuts::Command,
+        view: &MachineView,
+        ctx: &egui::Context,
+    ) {
         match command {
             // The button is off with nothing to write. The key says so, rather than saying
             // "disks written back" about none.
@@ -831,12 +836,16 @@ impl App {
             }
             shortcuts::Command::Bar(action) => self.toolbar_action(action, view, ctx),
             shortcuts::Command::Debug(action) => action.act(&self.session),
+            shortcuts::Command::Editor(command) => self.editor_command(command),
         }
     }
 
     fn hotkeys(&mut self, ctx: &egui::Context, view: &MachineView) {
         // Consumed, so nothing after this sees them.
         for s in &shortcuts::SHORTCUTS {
+            if !s.window.includes(shortcuts::Window::Main) {
+                continue;
+            }
             let keys = s.keys(shortcuts::MAC);
             if ctx.input_mut(|i| i.consume_shortcut(&keys)) {
                 self.shortcut(s.command, view, ctx);

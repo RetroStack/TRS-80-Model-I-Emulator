@@ -216,6 +216,22 @@
   Label step one instruction, pausing first
   Label Cmd+E / Ctrl+E
   Label save a screenshot
+  Label Cmd+N / Ctrl+N
+  Label in the assembler: a new, untitled source
+  Label Cmd+O / Ctrl+O
+  Label in the assembler: open a source
+  Label Shift+Cmd+S / Ctrl+Shift+S
+  Label in the assembler: save the source as…
+  Label Cmd+S / Ctrl+S
+  Label in the assembler: save the source
+  Label Cmd+B / Ctrl+B
+  Label in the assembler: compile
+  Label Cmd+L / Ctrl+L
+  Label in the assembler: load and stop at the entry
+  Label Cmd+R / Ctrl+R
+  Label in the assembler: compile and run
+  Label Cmd+W / Ctrl+W
+  Label in the assembler: close the window
   Label Ctrl+Cmd+F (macOS) / Ctrl+Shift+F
   Label enter or leave full screen
   Label Option+Cmd+S (macOS) / Ctrl+Shift+D

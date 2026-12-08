@@ -32,6 +32,7 @@
 //! `one_keystroke_relexes_one_line` holds that to a count rather than to a stopwatch.
 
 use crate::debugger::DebugAction;
+use crate::shortcuts::EditorCommand;
 use crate::{App, WARN};
 use egui::text::LayoutJob;
 use std::collections::HashMap;
@@ -383,6 +384,14 @@ pub(crate) fn colour(v: &egui::Visuals, kind: Kind) -> egui::Color32 {
 /// The smallest the assembler window may be made.
 pub(crate) const MIN_EDITOR: egui::Vec2 = egui::vec2(560.0, 400.0);
 
+/// Which of the assembler bar's buttons would do something: New, Save, and the four that need
+/// some source (Save as, Compile, Load, Compile & run).
+struct Ready {
+    new: bool,
+    save: bool,
+    build: bool,
+}
+
 impl App {
     pub(crate) fn editor_window(&mut self, ctx: &egui::Context, view: &MachineView) {
         if !self.show_editor {
@@ -409,6 +418,8 @@ impl App {
                     .show(ctx, |ui| toggled = self.editor_layout(ui, view));
                 self.show_editor = open;
             } else {
+                // Its own shortcuts, from its own input: the main window never sees them.
+                self.editor_shortcuts(ctx, view);
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
                     .show(ctx, |ui| toggled = self.editor_layout(ui, view));
@@ -530,46 +541,104 @@ impl App {
         self.editor.said = Some(said);
     }
 
+    /// Run the assembler's shortcuts: the bar's actions, closing the window, and those the main
+    /// window shares with it (pause, step, step over).
+    fn editor_shortcuts(&mut self, ctx: &egui::Context, view: &MachineView) {
+        use crate::shortcuts::{Window, MAC, SHORTCUTS};
+        for s in &SHORTCUTS {
+            if !s.window.includes(Window::Assembler) {
+                continue;
+            }
+            let keys = s.keys(MAC);
+            if ctx.input_mut(|i| i.consume_shortcut(&keys)) {
+                self.shortcut(s.command, view, ctx);
+            }
+        }
+    }
+
+    /// One of the assembler bar's actions, from its button or its shortcut. A shortcut does
+    /// nothing while its button is greyed, as the button would.
+    pub(crate) fn editor_command(&mut self, command: EditorCommand) {
+        let ready = self.editor_ready();
+        match command {
+            EditorCommand::New if ready.new => self.editor_new(),
+            EditorCommand::Open => self.editor_open(),
+            EditorCommand::Save if ready.save => self.editor_save(false),
+            EditorCommand::SaveAs if ready.build => self.editor_save(true),
+            EditorCommand::Compile if ready.build => self.editor_compile(None),
+            EditorCommand::Load if ready.build => {
+                self.editor_compile(Some(trs80_agent::asm::Start::AtEntry))
+            }
+            EditorCommand::Run if ready.build => {
+                self.editor_compile(Some(trs80_agent::asm::Start::Run))
+            }
+            EditorCommand::Close => self.show_editor = false,
+            _ => {}
+        }
+    }
+
+    /// Which of the bar's buttons would do something.
+    fn editor_ready(&self) -> Ready {
+        let blank = self.editor.text.trim().is_empty();
+        Ready {
+            // Only an empty, untitled buffer has nothing to start again from.
+            new: !(self.editor.path.is_none() && blank),
+            save: self.editor.dirty || (self.editor.path.is_none() && !blank),
+            build: !blank,
+        }
+    }
+
     /// Open, Save, and where the bytes will go. Wrapped, so a narrow window moves buttons
     /// onto a second row rather than clipping them.
+    ///
+    /// No button here takes the keyboard focus, as none on the debug strip or the pane tabs
+    /// does: the assembler can be drawn inside the machine's window, where a focused button
+    /// leaves the machine deaf. Their shortcuts are the keyboard's way to them, and each tip
+    /// names its own.
     fn editor_bar(&mut self, ui: &mut egui::Ui) {
+        use crate::shortcuts::{tip, Command, MAC};
+        let ready = self.editor_ready();
+        let mut pressed = None;
+        let mut button =
+            |ui: &mut egui::Ui, caption: &str, command, on: bool, said: &str, off: &str| {
+                let hit = ui
+                    .add_enabled(on, egui::Button::new(caption).sense(egui::Sense::CLICK))
+                    .on_hover_text(tip(Command::Editor(command), said, MAC))
+                    .on_disabled_hover_text(off);
+                if hit.clicked() {
+                    pressed = Some(command);
+                }
+            };
         ui.horizontal_wrapped(|ui| {
-            // Greyed only when there is nothing to start again from: an empty, untitled buffer.
-            let fresh = self.editor.path.is_none() && self.editor.text.trim().is_empty();
-            if ui
-                .add_enabled(!fresh, egui::Button::new("New"))
-                .on_hover_text("an empty, untitled source: Save then asks where it goes")
-                .on_disabled_hover_text("this is a new source already")
-                .clicked()
-            {
-                self.editor_new();
-            }
-            if ui.button("Open…").on_hover_text("an .asm source").clicked() {
-                self.editor_open();
-            }
+            button(
+                ui,
+                "New",
+                EditorCommand::New,
+                ready.new,
+                "an empty, untitled source: Save then asks where it goes",
+                "this is a new source already",
+            );
+            button(ui, "Open…", EditorCommand::Open, true, "an .asm source", "");
             // Greyed when pressing it would do nothing worth doing, and the tip then says why.
-            let blank = self.editor.text.trim().is_empty();
-            if ui
-                .add_enabled(
-                    self.editor.dirty || (self.editor.path.is_none() && !blank),
-                    egui::Button::new("Save"),
-                )
-                .on_hover_text("write it back where it came from")
-                .on_disabled_hover_text(match self.editor.path {
+            button(
+                ui,
+                "Save",
+                EditorCommand::Save,
+                ready.save,
+                "write it back where it came from",
+                match self.editor.path {
                     Some(_) => "no changes to save",
                     None => "nothing to save yet",
-                })
-                .clicked()
-            {
-                self.editor_save(false);
-            }
-            if ui
-                .add_enabled(!blank, egui::Button::new("Save as…"))
-                .on_disabled_hover_text("nothing to save yet")
-                .clicked()
-            {
-                self.editor_save(true);
-            }
+                },
+            );
+            button(
+                ui,
+                "Save as…",
+                EditorCommand::SaveAs,
+                ready.build,
+                "save it under a name you choose",
+                "nothing to save yet",
+            );
             ui.separator();
             ui.label("Origin");
             ui.add(
@@ -597,34 +666,35 @@ impl App {
             // the moment of pressing, and a mode you have to check first is a mode you get
             // wrong. Compile alone changes nothing in the machine, which is what makes it
             // safe to lean on while fixing errors; the middle one is where debugging starts.
-            if ui
-                .add_enabled(!blank, egui::Button::new("Compile"))
-                .on_hover_text("assemble it and say where it would go, without loading anything")
-                .on_disabled_hover_text("nothing to assemble yet")
-                .clicked()
-            {
-                self.editor_compile(None);
-            }
-            if ui
-                .add_enabled(!blank, egui::Button::new("Load"))
-                .on_hover_text(
-                    "assemble it, put it in the machine, and stop at its entry point without \
-                     running it - where stepping through it starts",
-                )
-                .on_disabled_hover_text("nothing to assemble yet")
-                .clicked()
-            {
-                self.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
-            }
-            if ui
-                .add_enabled(!blank, egui::Button::new("Compile & run"))
-                .on_hover_text("assemble it, put it in the machine, and jump to its entry point")
-                .on_disabled_hover_text("nothing to assemble yet")
-                .clicked()
-            {
-                self.editor_compile(Some(trs80_agent::asm::Start::Run));
-            }
+            button(
+                ui,
+                "Compile",
+                EditorCommand::Compile,
+                ready.build,
+                "assemble it and say where it would go, without loading anything",
+                "nothing to assemble yet",
+            );
+            button(
+                ui,
+                "Load",
+                EditorCommand::Load,
+                ready.build,
+                "assemble it, put it in the machine, and stop at its entry point without \
+                 running it - where stepping through it starts",
+                "nothing to assemble yet",
+            );
+            button(
+                ui,
+                "Compile & run",
+                EditorCommand::Run,
+                ready.build,
+                "assemble it, put it in the machine, and jump to its entry point",
+                "nothing to assemble yet",
+            );
         });
+        if let Some(command) = pressed {
+            self.editor_command(command);
+        }
         self.editor_unsaved_strip(ui);
     }
 
@@ -1025,7 +1095,12 @@ impl App {
                         )
                     })
                     .inner;
-                crate::tip(ui, &hit, tip);
+                use crate::shortcuts::{Command, MAC};
+                crate::tip(
+                    ui,
+                    &hit,
+                    &crate::shortcuts::tip(Command::Debug(action), tip, MAC),
+                );
                 if hit.clicked() {
                     pressed = Some(action);
                 }
@@ -2612,6 +2687,54 @@ mod tests {
             );
             assert!(step.bottom() <= tab.top(), "the controls stay at the top");
         }
+    }
+
+    /// The assembler's shortcuts do what its buttons do: Cmd+S saves a changed file, Cmd+B
+    /// compiles, and Cmd+T steps a paused machine. It had no keys at all.
+    #[test]
+    fn the_assembler_shortcuts_save_compile_and_step() {
+        let dir = crate::testkit::Scratch::new("editor-keys");
+        let path = dir.0.join("prog.asm");
+        std::fs::write(&path, "old").unwrap();
+        let mut app = app();
+        app.editor.set_text(
+            "\tORG\t7D00h\n\tNOP\n\tEND\t7D00h\n".to_owned(),
+            Some(path.clone()),
+        );
+        app.editor.dirty = true;
+        let press = |app: &mut App, key: egui::Key| {
+            let event = egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            };
+            let view = (**app.session.view()).clone();
+            let ctx = egui::Context::default();
+            let input = egui::RawInput {
+                events: vec![event],
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| app.editor_shortcuts(ctx, &view));
+        };
+        press(&mut app, egui::Key::S);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), app.editor.text);
+        assert!(!app.editor.dirty, "saved");
+        press(&mut app, egui::Key::B);
+        assert!(app.editor.built.is_some(), "Cmd+B compiles");
+        let before = app.session.view().pc;
+        press(&mut app, egui::Key::T);
+        let mut stepped = false;
+        for _ in 0..500 {
+            if app.session.view().pc != before {
+                stepped = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(stepped, "Cmd+T steps the paused machine from {before:04X}");
+        app.session.shutdown();
     }
 
     /// At the smallest the assembler window can be made, every button is inside it and none

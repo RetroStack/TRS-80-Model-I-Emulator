@@ -127,8 +127,17 @@ pub struct TapeHost {
 }
 
 impl TapeHost {
-    /// Decode a file into a playable tape.
+    /// Decode a file into a playable tape, for a Level II machine. See [`Self::read_at`].
     pub fn read(path: &Path) -> Result<TapeImage, TapeError> {
+        Self::read_at(path, Geometry::BAUD_500)
+    }
+
+    /// Decode a file into a tape that plays at `speed`.
+    ///
+    /// Only a `.cas` needs telling: it holds bytes, and the speed is what turns them into
+    /// pulses. A `.wav` or a `.cpt` carries its own timing. [`Self::insert`] asks
+    /// [`playback_speed`] for the machine's.
+    pub fn read_at(path: &Path, speed: Geometry) -> Result<TapeImage, TapeError> {
         let named =
             |e: &dyn std::fmt::Display| TapeError::Named(format!("{}: {e}", path.display()));
         let format = Format::of_path(path);
@@ -139,7 +148,7 @@ impl TapeHost {
         let bytes = crate::files::read_at_most(path, most)
             .map_err(|e| TapeError::Named(format!("reading {}: {e}", path.display())))?;
         let pulses = match format {
-            Format::Cas => cas::cas_to_pulses(&bytes, Geometry::BAUD_500, LEAD_IN),
+            Format::Cas => cas::cas_to_pulses(&bytes, speed, LEAD_IN),
             Format::Cpt => cpt::cpt_to_pulses(&bytes, LEAD_IN).map_err(|e| named(&e))?,
             Format::Wav => wav::wav_to_pulses(&bytes).map_err(|e| named(&e))?,
         };
@@ -153,8 +162,10 @@ impl TapeHost {
     /// armed deck with a different tape in it is the state `--tape x.cas --record out.cas`
     /// starts in. The capture is what the machine writes to the port, not a copy of what is
     /// in the deck, so a swap has nothing to do with it.
+    ///
+    /// A `.cas` plays at the speed the machine's ROM reads: Level I's 250 baud, or 500.
     pub fn insert(&mut self, m: &mut Machine, deck: usize, path: &Path) -> Result<(), TapeError> {
-        let image = Self::read(path)?;
+        let image = Self::read_at(path, playback_speed(&m.roms().system))?;
         m.insert_tape(deck, std::sync::Arc::new(image));
         if let Some(d) = self.decks.get_mut(deck) {
             d.path = Some(path.to_path_buf());
@@ -304,6 +315,22 @@ impl TapeHost {
     }
 }
 
+/// How big Level I's ROM is: four kilobytes, where every Level II build is twelve.
+const LEVEL1_ROM_BYTES: usize = 4096;
+
+/// The speed a `.cas` plays at in a machine whose system ROM is `system`.
+///
+/// Level I's 4K ROM reads 250 baud and every Level II build reads 500. Every deck played 500,
+/// so Level I could not `CLOAD` a `.cas` at all, though the README offers its 250. The
+/// diagnostic ROM is 4K too, and reads no tape.
+pub fn playback_speed(system: &[u8]) -> Geometry {
+    if system.len() <= LEVEL1_ROM_BYTES {
+        Geometry::BAUD_250
+    } else {
+        Geometry::BAUD_500
+    }
+}
+
 /// Encode a pulse timeline into a container.
 pub fn encode(p: &Pulses, format: Format) -> Vec<u8> {
     match format {
@@ -385,6 +412,102 @@ mod tests {
         );
     }
 
+    /// A Level I take saves as a Level I tape. The recorder decodes every take with
+    /// `BAUD_500` as its hint, which looks as though a 250 baud take would come out as noise;
+    /// it does not, because the decoder measures the bit cell from the take's own gaps. Kept
+    /// so that stays true: playback, not recording, is where the speed was lost.
+    #[test]
+    fn a_level_one_recording_saves_as_a_level_one_tape() {
+        let tape = trs80_tape::level1_tape(0x4200, b"\x0A\x00PRINT 42\x0D").unwrap();
+        let mut h = TapeHost::default();
+        h.arm(0, 0);
+        h.feed(&levels_at(&tape, Geometry::BAUD_250), 0);
+        let cas = h.commit(Format::Cas).expect("commit");
+        assert!(
+            matches!(
+                trs80_tape::parse_tape(&cas),
+                Some(trs80_tape::TapeFile::Level1 { start: 0x4200, .. })
+            ),
+            "{:02X?}",
+            &cas[..cas.len().min(24)]
+        );
+        // And a Level II take still saves at 500.
+        let mut h = TapeHost::default();
+        h.arm(0, 0);
+        let basic = trs80_tape::basic_tape(b'A', &[0x00, 0x1A, 0x2B, 0x00, 0x00, 0x00]);
+        h.feed(&levels_at(&basic, Geometry::BAUD_500), 0);
+        let cas = h.commit(Format::Cas).expect("commit");
+        assert!(matches!(
+            trs80_tape::parse_tape(&cas),
+            Some(trs80_tape::TapeFile::Basic { name: b'A', .. })
+        ));
+    }
+
+    /// A `.cas` plays at the speed of the machine it goes into: Level I's 4K ROM reads 250
+    /// baud, and every deck played 500, so Level I could not `CLOAD` a `.cas` at all.
+    #[test]
+    fn a_level_one_machine_plays_a_cas_at_250_baud() {
+        assert_eq!(playback_speed(&[0; 4096]), Geometry::BAUD_250);
+        assert_eq!(playback_speed(&[0; 12288]), Geometry::BAUD_500);
+
+        let dir = std::env::temp_dir().join(format!("trs80-tape-speed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("l1.cas");
+        let tape = trs80_tape::level1_tape(0x4200, b"\x0A\x00PRINT 42\x0D").unwrap();
+        std::fs::write(&path, &tape).unwrap();
+        let slow = TapeHost::read_at(&path, Geometry::BAUD_250).unwrap();
+        let fast = TapeHost::read_at(&path, Geometry::BAUD_500).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        // The pulses' own span, without the fixed lead-in and lead-out: Level I's cell is 1.9
+        // times Level II's.
+        let span = |t: &TapeImage| t.pulses().last().unwrap() - t.pulses().first().unwrap();
+        assert!(
+            span(&slow) > span(&fast) * 18 / 10,
+            "{} against {}",
+            span(&slow),
+            span(&fast)
+        );
+    }
+
+    /// Level I `CLOADs` a `.cas` from its deck. Every deck played a `.cas` at 500 baud, which
+    /// Level I's ROM cannot read, so the load never found its tape.
+    #[test]
+    fn a_level_one_machine_cloads_a_cas_from_its_deck() {
+        use trs80_core::{
+            CellRect, CharSet, InputSource, MachineConfig, Roms, TextEncoding, TypingTiming,
+        };
+        let level1 = include_bytes!("../../../roms/system/level1.bin");
+        let roms = Roms::from_image(level1, CharSet::Cg2.bytes()).unwrap();
+        let mut m = Machine::new(MachineConfig::base_16k(), roms).unwrap();
+        m.run_cycles(Machine::ms_to_cycles(3_000.0));
+
+        let dir = std::env::temp_dir().join(format!("trs80-tape-l1-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("prog.cas");
+        let program = b"\x0A\x00PRINT 42\x0D";
+        std::fs::write(&path, trs80_tape::level1_tape(0x4200, program).unwrap()).unwrap();
+        let mut h = TapeHost::default();
+        h.insert(&mut m, 0, &path).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let typed = m.type_text("CLOAD\n", &TypingTiming::FAST, InputSource::Agent);
+        m.run_to_cycle(typed);
+        m.run_cycles(Machine::ms_to_cycles(15_000.0));
+        let end = 0x4200 + program.len() as u16;
+        let screen = m.text(CellRect::FULL, TextEncoding::Ascii, true);
+        assert_eq!(
+            m.read_u16(0x406C),
+            end,
+            "the end pointer, from the header\n{screen}"
+        );
+        assert_eq!(
+            (0x4200..end).map(|a| m.peek(a)).collect::<Vec<_>>(),
+            program,
+            "{screen}"
+        );
+        assert!(!screen.contains("WHAT?"), "{screen}");
+    }
+
     /// A snapshot restore rewinds the clock and drops the capture. The overflow tally
     /// belonged to that discarded capture, so keeping it made `commit` refuse a clean
     /// recording for a hole in a machine state no longer being recorded.
@@ -433,7 +556,11 @@ mod tests {
     }
 
     fn levels_for(bytes: &[u8]) -> Vec<CasEvent> {
-        let g = Geometry::BAUD_500;
+        levels_at(bytes, Geometry::BAUD_500)
+    }
+
+    /// The same, at any speed.
+    fn levels_at(bytes: &[u8], g: Geometry) -> Vec<CasEvent> {
         let pulses = trs80_tape::pulse::encode_bytes(bytes, &g, 10_000);
         // Reconstruct the 1 -> 2 -> 0 shape the machine would emit around each pulse.
         let mut out = Vec::new();

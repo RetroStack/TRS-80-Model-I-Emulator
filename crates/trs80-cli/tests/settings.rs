@@ -186,6 +186,47 @@ fn a_remembered_file_that_moved_does_not_stop_the_emulator() {
     );
 }
 
+/// A tape remembered in deck 1 is put back there. The window saved both decks, and startup
+/// read only deck 0's, so deck 1 came back empty and the next save forgot it. A machine with
+/// no Expansion Interface cannot select deck 1, so there it is passed over, with a word.
+#[test]
+fn a_tape_remembered_in_deck_one_comes_back() {
+    let dir = Dir::new("deck1");
+    let tape = dir.path().join("side-b.cas");
+    std::fs::write(&tape, trs80_tape::basic_tape(b'B', &[0, 0, 0])).unwrap();
+    let state = r#"{"tool":"trs80_state","what":["tape"]}"#;
+
+    dir.settings(&format!(
+        "{EI_48K}\n[loaded]\ntape1 = {:?}\n",
+        tape.to_str().unwrap()
+    ));
+    let config = dir.path().join("trs80.toml");
+    let (out, ok) = run_in(
+        dir.path(),
+        &["tool", "--config", config.to_str().unwrap(), state],
+    );
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("deck1 side-b.cas"),
+        "deck 1 was not put back: {out}"
+    );
+
+    dir.settings(&format!(
+        "version = 1\n[loaded]\ntape1 = {:?}\n",
+        tape.to_str().unwrap()
+    ));
+    let (out, ok) = run_in(
+        dir.path(),
+        &["tool", "--config", config.to_str().unwrap(), state],
+    );
+    assert!(ok, "a bare machine still starts: {out}");
+    assert!(out.contains("deck1 empty"), "{out}");
+    assert!(
+        out.contains("deck 1, which needs an Expansion Interface"),
+        "{out}"
+    );
+}
+
 /// A remembered ROM or character set that has gone does not stop the emulator either.
 ///
 /// They were read through a plain `?`, so a ROM file moved since the window saved it gave

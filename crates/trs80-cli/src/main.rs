@@ -824,6 +824,11 @@ impl MachineArgs {
         self.tape.clone().or_else(|| self.saved_media().tape0)
     }
 
+    /// The tape to put in deck 1: only one the settings remembered, there being no flag for it.
+    fn tape1(&self) -> Option<PathBuf> {
+        self.saved_media().tape1
+    }
+
     /// What the settings remembered being loaded. Already filtered by `load_settings`.
     fn saved_media(&self) -> trs80_host::settings::Loaded {
         self.saved().map(|c| c.loaded.clone()).unwrap_or_default()
@@ -863,6 +868,7 @@ impl MachineArgs {
     fn session(&self) -> Result<Session> {
         let cfg = self.config()?;
         cfg.validate()?;
+        let has_ei = cfg.ei.is_some();
         // Disks go in before the machine executes anything. The ROM probes the
         // controller about 151,000 T-states in, which is under a millisecond of wall
         // clock unthrottled, so posting them afterwards is a race.
@@ -917,6 +923,22 @@ impl MachineArgs {
                 let m = &mut ctx.machine;
                 ctx.tape.insert(m, 0, &path)
             })?;
+        }
+        // Deck 1 as the window left it. It was saved and never read back, so it came back
+        // empty and the next save forgot it. Only an Expansion Interface can select deck 1.
+        if let Some(path) = self.tape1() {
+            if has_ei {
+                session.with(move |ctx| {
+                    let m = &mut ctx.machine;
+                    ctx.tape.insert(m, 1, &path)
+                })?;
+            } else {
+                eprintln!(
+                    "trs80: {} was remembered in deck 1, which needs an Expansion Interface, \
+                     so it was not loaded",
+                    path.display()
+                );
+            }
         }
         // Armed here rather than at the first write, so a program that starts writing
         // immediately does not lose its opening pulses.

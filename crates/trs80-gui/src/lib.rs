@@ -260,6 +260,8 @@ pub(crate) struct App {
     /// nowhere a window launched from an icon can show. `None` keeps nothing, which is what a
     /// test wants unless it is testing this.
     pub(crate) last_exit: Option<std::path::PathBuf>,
+    /// What Undo puts back, while it is offered.
+    undo: Option<Undo>,
     /// The screen's text, for a screen reader, and the screen version it was read at: read
     /// again only when the screen changes, since it is a trip to the machine thread.
     screen_said: (u64, String),
@@ -376,6 +378,17 @@ pub(crate) fn dir_and_name(path: &std::path::Path) -> Option<(&std::path::Path, 
 /// How long a message stays up. Long enough to read, short enough not to become part of
 /// the furniture.
 const STATUS_LIFETIME: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// How long Undo is offered after Power or a quick load.
+const UNDO_LIFETIME: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The machine as it was before Power or a quick load threw its memory away, kept in the
+/// window rather than among the checkpoints, so it is never one of the slots.
+struct Undo {
+    what: &'static str,
+    at: std::time::Instant,
+    snap: Box<trs80_core::Snapshot>,
+}
 
 /// The first drive that is both fitted and empty.
 ///
@@ -581,6 +594,7 @@ impl App {
             held: Default::default(),
             recovery: None,
             last_exit: None,
+            undo: None,
             screen_said: (u64::MAX, String::new()),
             not_saving: None,
             version: env!("CARGO_PKG_VERSION"),
@@ -791,7 +805,7 @@ impl App {
                 self.save_slot(&slot);
             }
             if pressed(egui::Key::F7) {
-                self.load_slot(&slot);
+                self.load_slot_undoably(&slot);
             }
         }
     }
@@ -1221,6 +1235,52 @@ impl App {
                 self.say(format!("saved state {name:?}"));
             }
             Err(e) => self.fail(e.for_people()),
+        }
+    }
+
+    /// Keep the machine as it is, so what is about to throw its memory away can be undone.
+    fn keep_undo(&mut self, what: &'static str) {
+        self.undo = self
+            .session
+            .try_with(|ctx| ctx.machine.snapshot())
+            .ok()
+            .map(|snap| Undo {
+                what,
+                at: std::time::Instant::now(),
+                snap: Box::new(snap),
+            });
+    }
+
+    /// Whether Undo is offered: for a few seconds after Power or a quick load.
+    pub(crate) fn undo_live(&self) -> bool {
+        self.undo
+            .as_ref()
+            .is_some_and(|u| u.at.elapsed() < UNDO_LIFETIME)
+    }
+
+    /// Put the machine back as it was before the last power cycle or quick load. Once.
+    pub(crate) fn undo_last(&mut self) {
+        let Some(undo) = self.undo.take().filter(|u| u.at.elapsed() < UNDO_LIFETIME) else {
+            return;
+        };
+        let snap = undo.snap;
+        match self.session.try_with(move |ctx| ctx.machine.restore(&snap)) {
+            Ok(Ok(())) => {
+                self.drawn = None;
+                self.say(format!("undid the {}", undo.what));
+            }
+            Ok(Err(e)) => self.fail(format!("could not undo the {}: {e}", undo.what)),
+            Err(e) => self.fail(format!("could not undo the {}: {e}", undo.what)),
+        }
+    }
+
+    /// A slot loaded from the toolbar, F7 or Setup, with Undo offered after it.
+    pub(crate) fn load_slot_undoably(&mut self, name: &str) {
+        self.keep_undo("load");
+        self.load_slot(name);
+        // A load that did not happen has nothing to undo.
+        if self.status.as_ref().is_some_and(|s| s.failed()) {
+            self.undo = None;
         }
     }
 
@@ -2177,15 +2237,23 @@ impl App {
                 true => self.session.resume(),
                 false => self.session.pause(),
             },
-            toolbar::Action::Reset => self.session.reset(false),
-            toolbar::Action::Power => self.session.reset(true),
+            // Said, as F5 always was: the two buttons changed the machine without a word.
+            toolbar::Action::Reset => {
+                self.session.reset(false);
+                self.say("RESET button (warm start)");
+            }
+            toolbar::Action::Power => {
+                self.keep_undo("power cycle");
+                self.session.reset(true);
+                self.say("power cycled: memory cleared");
+            }
             toolbar::Action::SaveSlot => {
                 let slot = self.slot_name.trim().to_owned();
                 self.save_slot(&slot);
             }
             toolbar::Action::LoadSlot => {
                 let slot = self.slot_name.trim().to_owned();
-                self.load_slot(&slot);
+                self.load_slot_undoably(&slot);
             }
             toolbar::Action::Media => self.show_media = !self.show_media,
             toolbar::Action::WriteDisks => self.flush_disks_now(),
@@ -2289,6 +2357,18 @@ impl App {
         if view.running_job {
             ui.separator();
             ui.colored_label(crate::theme::accent(ui.visuals()), "agent running");
+        }
+        // Offered for a few seconds after Power or a quick load, beside what they said.
+        if self.undo_live() {
+            ui.separator();
+            let what = self.undo.as_ref().map_or("", |u| u.what);
+            if ui
+                .small_button("Undo")
+                .on_hover_text(format!("put the machine back as it was before the {what}"))
+                .clicked()
+            {
+                self.undo_last();
+            }
         }
         if let Some(s) = &self.status {
             ui.separator();
@@ -3622,6 +3702,57 @@ mod tests {
         assert!(kept.recording && kept.serial_log, "{kept:?}");
         trs80_host::TapeHost::read(&tape).expect("the recording reads back as a tape");
         assert!(log.exists(), "and the transcript is there");
+        app.session.shutdown();
+    }
+
+    /// Power and a quick load can be undone for a few seconds. Both throw away what is in memory,
+    /// Power sits first on the toolbar beside Reset, and neither asked, so one slip lost a
+    /// program typed in. Power and Reset also say what they did, as F5 always has.
+    #[test]
+    fn a_power_cycle_and_a_quick_load_can_be_undone() {
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        let view = (**app.session.view()).clone();
+        let ctx = egui::Context::default();
+        app.session.with(|c| c.machine.poke(0x7000, 0xA5));
+        app.toolbar_action(toolbar::Action::Power, &view, &ctx);
+        assert!(
+            testkit::said(&app).contains("power cycled"),
+            "{}",
+            testkit::said(&app)
+        );
+        assert_ne!(
+            app.session.with(|c| c.machine.peek(0x7000)),
+            0xA5,
+            "memory was cleared"
+        );
+        assert!(app.undo_live());
+        app.undo_last();
+        assert_eq!(
+            app.session.with(|c| c.machine.peek(0x7000)),
+            0xA5,
+            "and is back"
+        );
+        assert!(testkit::said(&app).contains("undid the power cycle"));
+        assert!(!app.undo_live(), "once");
+
+        app.save_slot("quick");
+        app.session.with(|c| c.machine.poke(0x7000, 0x5A));
+        app.slot_name = "quick".into();
+        app.toolbar_action(toolbar::Action::LoadSlot, &view, &ctx);
+        assert_eq!(app.session.with(|c| c.machine.peek(0x7000)), 0xA5);
+        app.undo_last();
+        assert_eq!(
+            app.session.with(|c| c.machine.peek(0x7000)),
+            0x5A,
+            "the load undone"
+        );
+
+        app.toolbar_action(toolbar::Action::Reset, &view, &ctx);
+        assert!(
+            testkit::said(&app).contains("RESET"),
+            "{}",
+            testkit::said(&app)
+        );
         app.session.shutdown();
     }
 

@@ -556,7 +556,7 @@ impl App {
                 .on_hover_text("F7")
                 .clicked()
             {
-                self.load_slot(&name);
+                self.load_slot_undoably(&name);
             }
         });
         let slots: Vec<String> = self

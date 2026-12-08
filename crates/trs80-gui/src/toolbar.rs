@@ -261,7 +261,7 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
         button(
             Icon::Power,
             "Power",
-            "a power cycle, which is not the same as the RESET button",
+            "Power cycle: clears memory and restarts the ROM, unlike the RESET button",
             Action::Power,
             plain,
             true,

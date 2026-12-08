@@ -1810,6 +1810,44 @@ mod tests {
         );
     }
 
+    /// The chat opens with room for its transcript or its settings: at 760 by 620 points it had
+    /// 159 between the tab row and the prompt, what a 190-point panel left, which is about four
+    /// lines of conversation. Its own panel opens at most of the window.
+    #[test]
+    fn the_chat_opens_with_room_above_its_prompt() {
+        let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
+        let app = app(&keys, &net, Default::default());
+        let view = (**app.session.view()).clone();
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(760.0, 620.0))
+            .build_ui_state(
+                move |ui, app: &mut App| {
+                    app.chat_pump(ui.ctx());
+                    let _ = app.editor_layout(ui, &view);
+                },
+                app,
+            );
+        harness.run();
+        let tab = harness.get_by_label("Chat").rect();
+        let send = harness.get_by_label("Send").rect();
+        let room = send.top() - tab.bottom();
+        assert!(
+            room >= 240.0,
+            "only {room} points between the tabs and the prompt"
+        );
+        // With no key the settings are open, and their Save sits above the prompt. The
+        // assembler's own Save is on its bar at the top.
+        let save = harness
+            .query_all_by_label("Save")
+            .map(|n| n.rect())
+            .max_by(|a, b| a.top().total_cmp(&b.top()))
+            .expect("the settings' Save");
+        assert!(
+            save.bottom() <= send.top(),
+            "Save at {save:?}, the prompt at {send:?}"
+        );
+    }
+
     /// Save checks a key before it keeps it. A refused one is kept nowhere and the settings say
     /// why; one that works is kept, the settings close, and a model is chosen from the list. The
     /// settings file is given the provider and the model, and never the key.

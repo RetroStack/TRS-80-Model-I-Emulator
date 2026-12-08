@@ -384,6 +384,12 @@ pub(crate) fn colour(v: &egui::Visuals, kind: Kind) -> egui::Color32 {
 /// The smallest the assembler window may be made.
 pub(crate) const MIN_EDITOR: egui::Vec2 = egui::vec2(560.0, 400.0);
 
+/// How tall the assembler's bottom panel opens, for every pane but the chat.
+const PANEL_HEIGHT: f32 = 190.0;
+
+/// How much of what is left of the assembler window the chat's panel opens at.
+const CHAT_SHARE: f32 = 0.6;
+
 /// Which of the assembler bar's buttons would do something: New, Save, and the four that need
 /// some source (Save as, Compile, Load, Compile & run).
 struct Ready {
@@ -456,13 +462,21 @@ impl App {
         // Folded, it is the tab row alone; open, the tabs and the pane, at whatever height it was
         // dragged to — writing wants the text, fixing wants the list. Two panels, because one
         // that cannot be resized reloads its stored height and would never shrink to the row.
+        //
+        // The chat has a panel of its own, which remembers its own height and opens at half the
+        // window: its transcript, or its settings with Save at their foot, had what a 190-point
+        // panel left after the tabs and the prompt, about 100 points.
+        let open = if self.editor.pane == crate::browser::Pane::Chat {
+            egui::TopBottomPanel::bottom("editor-panel-chat")
+                .default_height((ui.available_height() * CHAT_SHARE).max(PANEL_HEIGHT))
+        } else {
+            egui::TopBottomPanel::bottom("editor-panel").default_height(PANEL_HEIGHT)
+        };
         egui::TopBottomPanel::show_animated_between_inside(
             ui,
             self.editor.panel_open,
             egui::TopBottomPanel::bottom("editor-tabs").resizable(false),
-            egui::TopBottomPanel::bottom("editor-panel")
-                .resizable(true)
-                .default_height(190.0),
+            open.resizable(true),
             |ui, open| {
                 self.editor_pane_tabs(ui);
                 if open > 0.0 {

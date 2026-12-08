@@ -643,17 +643,32 @@ pub struct Said {
     pub failed: bool,
 }
 
+impl Said {
+    /// Something that worked.
+    pub fn ok(text: impl Into<String>) -> Said {
+        Said {
+            text: text.into(),
+            failed: false,
+        }
+    }
+
+    /// Something that went wrong.
+    pub fn failed(text: impl Into<String>) -> Said {
+        Said {
+            text: text.into(),
+            failed: true,
+        }
+    }
+}
+
 /// What to tell somebody who has just pressed Compile, Load or Compile & run.
 ///
 /// One wording for every editor. Each used to say it its own way, which nobody noticed while the
 /// sentences sat in different places; in a status bar they sit side by side. ASCII, because a
 /// desktop window draws it.
 pub fn said(report: &Report, went: Went<'_>) -> Said {
-    let fine = |text: String| Said {
-        text,
-        failed: false,
-    };
-    let wrong = |text: String| Said { text, failed: true };
+    let fine = Said::ok;
+    let wrong = Said::failed;
     if !report.ok {
         let errors = report
             .problems

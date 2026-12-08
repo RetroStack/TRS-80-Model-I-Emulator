@@ -505,11 +505,7 @@ impl App {
             |ui| {
                 if let Some(said) = said {
                     ui.set_max_width(ui.available_width() * 0.45);
-                    let colour = if said.failed {
-                        crate::theme::warn(ui.visuals())
-                    } else {
-                        ui.visuals().weak_text_color()
-                    };
+                    let colour = crate::theme::said(ui.visuals(), said.failed);
                     ui.add(
                         egui::Label::new(egui::RichText::new(&said.text).color(colour)).truncate(),
                     );
@@ -780,10 +776,7 @@ impl App {
                     .to_string_lossy()
             );
             // Said in the editor as well: it is the editor that did not change.
-            self.editor.said = Some(Said {
-                text: why.clone(),
-                failed: true,
-            });
+            self.editor.said = Some(Said::failed(why.clone()));
             return Err(why);
         }
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -799,10 +792,7 @@ impl App {
         let origin = match trs80_agent::encode::addr("origin", typed) {
             Ok(origin) => origin,
             Err(e) => {
-                self.editor_tell(Said {
-                    text: e.to_string(),
-                    failed: true,
-                });
+                self.editor_tell(Said::failed(e.to_string()));
                 return;
             }
         };
@@ -930,15 +920,9 @@ impl App {
             Ok(text) => {
                 let said = format!("opened {}", file_name(&path));
                 self.editor_replace(text, Some(path));
-                self.editor_tell(Said {
-                    text: said,
-                    failed: false,
-                });
+                self.editor_tell(Said::ok(said));
             }
-            Err(e) => self.editor_tell(Said {
-                text: format!("{}: {e}", path.display()),
-                failed: true,
-            }),
+            Err(e) => self.editor_tell(Said::failed(format!("{}: {e}", path.display()))),
         }
     }
 
@@ -958,15 +942,9 @@ impl App {
                 let said = format!("saved {}", file_name(&path));
                 self.editor.path = Some(path);
                 self.editor.dirty = false;
-                self.editor_tell(Said {
-                    text: said,
-                    failed: false,
-                });
+                self.editor_tell(Said::ok(said));
             }
-            Err(e) => self.editor_tell(Said {
-                text: format!("{}: {e}", path.display()),
-                failed: true,
-            }),
+            Err(e) => self.editor_tell(Said::failed(format!("{}: {e}", path.display()))),
         }
     }
 

@@ -1078,14 +1078,8 @@ impl ChatTab {
                         }
                     });
                 }
-                match &form.said {
-                    Some((text, true)) => {
-                        ui.colored_label(crate::theme::warn(ui.visuals()), text);
-                    }
-                    Some((text, false)) => {
-                        ui.label(text);
-                    }
-                    None => {}
+                if let Some((text, failed)) = &form.said {
+                    ui.colored_label(crate::theme::said(ui.visuals(), *failed), text);
                 }
                 ui.separator();
                 ui.small(&skills.note);

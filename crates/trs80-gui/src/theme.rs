@@ -52,6 +52,16 @@ pub(crate) fn accent(v: &Visuals) -> Color32 {
     }
 }
 
+/// What a status line says something in: the error colour when it failed, ordinary text when it
+/// did not. The editor's bar and the chat's settings each picked it by hand.
+pub(crate) fn said(v: &Visuals, failed: bool) -> Color32 {
+    if failed {
+        error(v)
+    } else {
+        text(v)
+    }
+}
+
 /// Once, as the window opens: weak text in both themes is [`secondary`], so every `weak()` in
 /// the window reads.
 pub(crate) fn install(ctx: &egui::Context) {

@@ -56,6 +56,31 @@ fn an_unknown_word_is_refused_with_every_word_taken() {
     a.session.shutdown();
 }
 
+/// A refusal written for a model offers what a model can do (`type:true`, a checkpoint); the
+/// window and the phones show it to a person, who can do neither, so it is worded again for
+/// them. The model's words stay as they were.
+#[test]
+fn a_refusal_for_a_model_is_worded_again_for_a_person() {
+    assert!(ToolError::NotAtPrompt.to_string().contains("type:true"));
+    let person = ToolError::NotAtPrompt.for_people();
+    assert!(
+        !person.contains("type:true") && person.contains("stop the program"),
+        "{person}"
+    );
+
+    let mut a = agent();
+    let e = a
+        .dispatch_json(r#"{"tool":"trs80_file","op":"load","kind":"checkpoint","name":"nope"}"#)
+        .unwrap_err();
+    assert!(e.to_string().contains("no checkpoint"), "{e}");
+    let person = e.for_people();
+    assert!(
+        person.contains("nope") && !person.contains("checkpoint"),
+        "{person}"
+    );
+    a.session.shutdown();
+}
+
 /// An unrecognised reset used to mean "power cycle", because `hard` was defined as
 /// the negation of the soft set. So `{"reset":"sof"}` wiped the program the caller
 /// was working on, with nothing in the response saying anything had happened — the

@@ -1370,7 +1370,8 @@ impl Emu {
                 path: Some(file.into()),
                 ..Default::default()
             }))
-            .map_err(|e| e.to_string())?;
+            // Worded for a person: the agent's refusal offers a model `type:true`.
+            .map_err(|e| e.for_people())?;
         Ok((reply.body_text(), reply.entry()))
     }
 

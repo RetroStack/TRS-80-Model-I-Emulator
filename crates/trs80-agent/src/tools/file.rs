@@ -183,8 +183,13 @@ impl Agent {
                             None => None,
                         });
                 match outcome {
-                    None => return Err(bad(format!("no checkpoint {name:?}"))),
-                    Some(Err(e)) => return Err(bad(format!("checkpoint {name:?}: {e}"))),
+                    None => return Err(ToolError::NoCheckpoint(name)),
+                    Some(Err(e)) => {
+                        return Err(ToolError::CheckpointRefused {
+                            name,
+                            why: e.to_string(),
+                        })
+                    }
                     Some(Ok(())) => {}
                 }
                 self.seen = None; // its screen version no longer matches ours

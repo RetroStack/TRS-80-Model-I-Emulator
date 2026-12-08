@@ -1245,12 +1245,7 @@ impl Agent {
         // so this asks the machine whether `NEW` took, rather than trusting that it
         // was delivered.
         if first != 0 {
-            return Err(bad(
-                "the machine did not reach a BASIC prompt: NEW was typed and the \
-                 program area is still occupied. Injecting here would overwrite \
-                 whatever is running. Stop the program first, or pass type:true to \
-                 type the source in instead.",
-            ));
+            return Err(ToolError::NotAtPrompt);
         }
         let inj = trs80_basic::Injection::prepare(&program, txttab, memsiz, 512)
             .map_err(|e| bad(e.to_string()))?;

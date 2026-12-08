@@ -423,16 +423,48 @@ impl Response {
     }
 }
 
+/// What a model is told when BASIC is asked for and the machine is not at a prompt.
+const NOT_AT_PROMPT: &str = "the machine did not reach a BASIC prompt: NEW was typed and the \
+     program area is still occupied. Injecting here would overwrite whatever is running. Stop \
+     the program first, or pass type:true to type the source in instead.";
+
 #[derive(Debug, thiserror::Error)]
 pub enum ToolError {
     #[error("{0}")]
     Bad(String),
+    /// BASIC asked for while the machine is not at a prompt. The words are a model's, which
+    /// can pass `type:true`; [`ToolError::for_people`] has a person's.
+    #[error("{}", NOT_AT_PROMPT)]
+    NotAtPrompt,
+    /// No checkpoint by that name.
+    #[error("no checkpoint {0:?}")]
+    NoCheckpoint(String),
+    /// A checkpoint the machine will not take back, and why.
+    #[error("checkpoint {name:?}: {why}")]
+    CheckpointRefused { name: String, why: String },
     // `transparent`, as `HostError` explains: `"{0}"` would also leave `source()` pointing at
     // the error it just printed.
     #[error(transparent)]
     Host(#[from] trs80_host::HostError),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+}
+
+impl ToolError {
+    /// The refusal as a person reads it, in the window or on a phone. What a model is told to
+    /// pass (`type:true`) or calls a checkpoint means nothing there, and both were shown
+    /// verbatim. Everything else reads the same to both.
+    pub fn for_people(&self) -> String {
+        match self {
+            ToolError::NotAtPrompt => "the machine is not at a BASIC prompt, and loading would \
+                 overwrite what is running: stop the program first, with BREAK, or reset the \
+                 machine"
+                .to_string(),
+            ToolError::NoCheckpoint(name) => format!("no saved state named {name:?}"),
+            ToolError::CheckpointRefused { name, why } => format!("saved state {name:?}: {why}"),
+            other => other.to_string(),
+        }
+    }
 }
 
 /// Read a file, naming it and the attempt if that fails.

@@ -1130,7 +1130,7 @@ impl App {
                 ..Default::default()
             }))
             .map(|r| r.to_text().trim().to_string())
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.for_people())
     }
 
     pub(crate) fn save_state_file(&mut self, path: &std::path::Path) {
@@ -1163,7 +1163,7 @@ impl App {
     pub(crate) fn save_slot(&mut self, name: &str) {
         let mut agent = match trs80_agent::Agent::new(self.session.clone(), &self.roms) {
             Ok(a) => a,
-            Err(e) => return self.fail(e.to_string()),
+            Err(e) => return self.fail(e.for_people()),
         };
         match agent.dispatch(trs80_agent::Request::Trs80File(trs80_agent::FileReq {
             op: "save".into(),
@@ -1175,7 +1175,7 @@ impl App {
                 self.slot_media.insert(name.to_string(), self.mounted());
                 self.say(format!("saved state {name:?}"));
             }
-            Err(e) => self.fail(e.to_string()),
+            Err(e) => self.fail(e.for_people()),
         }
     }
 
@@ -1184,7 +1184,7 @@ impl App {
         let armed = self.session.with(|ctx| ctx.tape.recording.is_some());
         let mut agent = match trs80_agent::Agent::new(self.session.clone(), &self.roms) {
             Ok(a) => a,
-            Err(e) => return self.fail(e.to_string()),
+            Err(e) => return self.fail(e.for_people()),
         };
         match agent.dispatch(trs80_agent::Request::Trs80File(trs80_agent::FileReq {
             op: "load".into(),
@@ -1193,7 +1193,7 @@ impl App {
             ..Default::default()
         })) {
             Ok(_) => self.after_restore(format!("restored state {name:?}"), name, armed),
-            Err(e) => self.fail(e.to_string()),
+            Err(e) => self.fail(e.for_people()),
         }
     }
 
@@ -1246,13 +1246,13 @@ impl App {
             ));
             return None;
         };
-        // Only a `.bas` needs the machine running: it is typed in through the keyboard, so a
-        // paused machine would swallow every keystroke. An `.asm` or a `.cmd` is written
+        // Only a `.bas` needs the machine running: loading one types NEW first, through the
+        // keyboard, so a paused machine would swallow it. An `.asm` or a `.cmd` is written
         // straight into memory and does not care. That distinction matters now that a
         // breakpoint parks the machine — refusing everything would mean hitting a breakpoint
         // silently broke the media library, with a message about something nobody did.
         if kind == "bas" && self.session.view().paused {
-            self.fail("a BASIC program is typed in, so the machine has to be running");
+            self.fail("loading BASIC types NEW first, so the machine has to be running");
             return None;
         }
         let Some((dir, file)) = dir_and_name(path) else {
@@ -1305,7 +1305,7 @@ impl App {
                 entry
             }
             Err(e) => {
-                self.fail(e.to_string());
+                self.fail(e.for_people());
                 None
             }
         }
@@ -1334,7 +1334,7 @@ impl App {
                 self.drawn = None;
                 self.say(format!("started at {addr}"));
             }
-            Err(e) => self.fail(e.to_string()),
+            Err(e) => self.fail(e.for_people()),
         }
     }
 
@@ -3463,6 +3463,20 @@ mod tests {
         assert!(status.failed, "{}", status.text);
         assert!(status.text.contains("drive 0"), "{}", status.text);
         assert!(status.text.contains("moved.dsk"), "{}", status.text);
+        app.session.shutdown();
+    }
+
+    /// A slot that is not there is said in the window's words: it said "no checkpoint", the
+    /// agent's name for what the window calls a saved state.
+    #[test]
+    fn a_missing_slot_is_said_as_a_saved_state() {
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        app.load_slot("nope");
+        let said = testkit::said(&app);
+        assert!(
+            said.contains("nope") && !said.contains("checkpoint"),
+            "{said}"
+        );
         app.session.shutdown();
     }
 

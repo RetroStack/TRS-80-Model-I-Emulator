@@ -155,7 +155,8 @@
           <code>since:</code> to read only what moved.</dd>
         <dt>cur</dt><dd>where the cursor is, column then row, counting from zero.</dd>
         <dt>state</dt><dd><b>idle</b> means waiting for a key, not doing nothing.
-          The others are <b>running</b>, <b>paused</b> and <b>halted</b>.</dd>
+          The others are <b>running</b>, <b>paused</b> and <b>halted</b>, and, when a
+          debugger has stopped it, <b>breakpoint</b> and <b>watch</b>.</dd>
       </dl>
     </details>
   </footer>
@@ -183,7 +184,19 @@
       headers: { 'X-TRS80-Token': TOKEN },
       body: JSON.stringify(body)
     });
+    // A refusal is plain text, not JSON. Parsed as JSON it threw, and every caller said
+    // "disconnected", for a server that was there and saying why.
+    if (!r.ok) return { error: refusal(r.status, (await r.text()).trim()) };
     return r.json();
+  }
+
+  // What the server said, and for a 403 what to do: a server started again has a new
+  // token, and this page still carries the old one.
+  function refusal(status, text) {
+    const said = 'refused: ' + (text || 'HTTP ' + status);
+    return status === 403
+      ? said + '. The server was probably restarted: open the new link it printed.'
+      : said;
   }
 
   // Only on a change, so the live region stays quiet while the machine ticks.
@@ -203,6 +216,8 @@
     running: 'running',
     paused: 'paused',
     halted: 'halted',
+    breakpoint: 'stopped at a breakpoint',
+    watch: 'stopped by a watchpoint',
   };
   function explain(header) {
     const m = HEADER.exec(header);
@@ -329,18 +344,20 @@
         body: f
       });
       const text = await r.text();
-      if (!r.ok) return say(text, 'error');
-      say('sent — it is in the list now');
-      await loadLibrary();
-      // Picked, so the next press of the button loads what was just sent.
+      if (!r.ok) return say(refusal(r.status, text.trim()), 'error');
+      // The name it was stored as, which the list shows, not the name it was sent as.
       let stored = '';
       try { stored = JSON.parse(text).name || ''; } catch (_) {}
+      say(stored ? 'sent as ' + stored : 'sent — it is in the list now');
+      await loadLibrary();
+      // Picked, so the next press of the button loads what was just sent.
       const at = items.findIndex(item => item.name === stored);
       if (at >= 0) {
         lib.selectedIndex = at;
         refreshAction();
       }
-    } catch (_) {
+    } catch (e) {
+      console.warn('trs80:', e);
       say('could not reach the emulator', 'error');
     } finally {
       file.value = '';
@@ -367,7 +384,8 @@
       // agent refused it, and the program sat loaded and stopped without a word.
       const s = await tool({ tool: 'trs80_run', start: '0x' + r.data.entry.toString(16), ms: 0 });
       if (s.error) say(s.error, 'error');
-    } catch (_) {
+    } catch (e) {
+      console.warn('trs80:', e);
       say('could not reach the emulator', 'error');
     } finally {
       refreshAction();
@@ -456,6 +474,7 @@
           else if (j.header) show(j.header);
           announce(!j.error, 'the emulator returned an error');
         } catch (e) {
+          console.warn('trs80: a key did not reach the emulator', e);
           announce(false, 'disconnected from the emulator');
         }
         lastSent = Date.now();
@@ -619,7 +638,8 @@
       if (r.header) show(r.header);
       say(done);
       bump();
-    } catch (_) {
+    } catch (e) {
+      console.warn('trs80:', e);
       say('could not reach the emulator', 'error');
     }
   }
@@ -655,7 +675,8 @@
       readout.textContent = '';
       const said = lines.length ? lines.join('\n') : 'the screen is blank';
       setTimeout(() => { readout.textContent = said; }, 50);
-    } catch (_) {
+    } catch (e) {
+      console.warn('trs80:', e);
       say('could not reach the emulator', 'error');
     }
   });
@@ -703,6 +724,7 @@
         probeUpload().catch(() => {});
       }
     } catch (e) {
+      console.warn('trs80: the emulator did not answer', e);
       status.textContent = 'disconnected';
       status.title = '';
       announce(false, 'disconnected from the emulator');

@@ -498,7 +498,13 @@ impl Server {
             MAX_BODY
         };
         if len > cap {
-            return refuse(&mut stream, 413, b"body too large");
+            // An upload says what its limit is, as the page can repeat it.
+            let why = if path == "/upload" {
+                upload::UploadError::TooLarge.to_string()
+            } else {
+                "body too large".to_string()
+            };
+            return refuse(&mut stream, 413, why.as_bytes());
         }
         // Chunked bodies are parsed nowhere here, and `Content-Length` is absent from
         // one — so a chunked upload would read zero bytes, write an empty file and
@@ -666,7 +672,7 @@ impl Server {
                         let mut sink = Vec::new();
                         let _ = body.read_to_end(&mut sink);
                         let code = match e {
-                            upload::UploadError::TooBig => 413,
+                            upload::UploadError::TooLarge | upload::UploadError::Spent => 413,
                             upload::UploadError::Exists => 409,
                             _ => 400,
                         };
@@ -1185,6 +1191,33 @@ mod tests {
             !PAGE.contains("user-scalable"),
             "zoom stays the reader's to choose"
         );
+    }
+
+    /// A refusal reads as one. The page parsed every answer as JSON, so a plain-text 403 (a
+    /// restarted server wanting its new token) threw, and the page said "disconnected" for
+    /// as long as it stayed open. The debugger's two stops are named too, and an upload says
+    /// what it was stored as.
+    #[test]
+    fn the_page_tells_a_refusal_from_a_lost_connection() {
+        assert!(
+            PAGE.contains("if (!r.ok)"),
+            "tool() never checks the status"
+        );
+        assert!(
+            PAGE.contains("open the new link it printed"),
+            "no advice for a 403"
+        );
+        assert!(
+            PAGE.contains("console.warn("),
+            "a failure leaves no trace in the console"
+        );
+        for state in [
+            "breakpoint: 'stopped at a breakpoint'",
+            "watch: 'stopped by a watchpoint'",
+        ] {
+            assert!(PAGE.contains(state), "STATE lacks {state}");
+        }
+        assert!(PAGE.contains("'sent as '"), "the stored name is never said");
     }
 
     /// If the randomness source fails there is no token, and an absent header is also

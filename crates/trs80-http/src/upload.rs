@@ -63,8 +63,10 @@ pub enum UploadError {
     Name(&'static str),
     /// Not a file the machine reads, with the library's reason.
     Unreadable(String),
-    /// Bigger than [`MAX_UPLOAD`], or past this run's budget.
-    TooBig,
+    /// Bigger than [`MAX_UPLOAD`]: a smaller file would pass.
+    TooLarge,
+    /// Past this run's budget, which only a restart clears.
+    Spent,
     /// Something is already called that.
     Exists,
     Io(std::io::Error),
@@ -75,7 +77,17 @@ impl std::fmt::Display for UploadError {
         match self {
             UploadError::Name(why) => write!(f, "{why}"),
             UploadError::Unreadable(why) => write!(f, "{why}"),
-            UploadError::TooBig => write!(f, "too large"),
+            UploadError::TooLarge => write!(
+                f,
+                "larger than the {} MB an upload may be",
+                MAX_UPLOAD >> 20
+            ),
+            UploadError::Spent => write!(
+                f,
+                "this server has taken the {} MB of uploads it accepts in a run; restart it \
+                 to send more",
+                BUDGET >> 20
+            ),
             UploadError::Exists => write!(f, "a file of that name is already here"),
             UploadError::Io(e) => write!(f, "{e}"),
         }
@@ -200,7 +212,7 @@ impl UploadDir {
         body: &mut impl Read,
     ) -> Result<PathBuf, UploadError> {
         if len > MAX_UPLOAD {
-            return Err(UploadError::TooBig);
+            return Err(UploadError::TooLarge);
         }
         // Reserved before a byte is written, and given back if the upload fails. Checked
         // before the copy and charged after it, the budget let every upload in flight at
@@ -210,7 +222,7 @@ impl UploadDir {
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
                 (used + claim <= BUDGET).then_some(used + claim)
             })
-            .map_err(|_| UploadError::TooBig)?;
+            .map_err(|_| UploadError::Spent)?;
         let stored = self.store(asked, len, body);
         if stored.is_err() {
             self.used.fetch_sub(claim, Ordering::SeqCst);
@@ -354,12 +366,27 @@ mod tests {
         assert!(first.ends_with("game.cas") && second.ends_with("game.cas"));
     }
 
+    /// A refusal says which limit it hit. Both read "too large": a file over the per-upload
+    /// cap, which a smaller file would pass, and a server that has taken its whole budget
+    /// for the run, which only a restart clears.
+    #[test]
+    fn a_refused_upload_says_which_limit_it_hit() {
+        let d = dir();
+        let big = d.accept("game.cas", MAX_UPLOAD + 1, &mut std::io::repeat(0u8));
+        let said = big.unwrap_err().to_string();
+        assert!(said.contains("8 MB"), "{said}");
+        d.used.store(BUDGET, Ordering::SeqCst);
+        let spent = d.accept("game.cas", 10, &mut std::io::Cursor::new(vec![0u8; 10]));
+        let said = spent.unwrap_err().to_string();
+        assert!(said.contains("64 MB") && said.contains("restart"), "{said}");
+    }
+
     #[test]
     fn a_body_over_the_cap_is_refused_before_it_is_written() {
         let d = dir();
         let mut body = std::io::repeat(0u8);
         let err = d.accept("game.cas", MAX_UPLOAD + 1, &mut body);
-        assert!(matches!(err, Err(UploadError::TooBig)));
+        assert!(matches!(err, Err(UploadError::TooLarge)));
         assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0);
     }
 

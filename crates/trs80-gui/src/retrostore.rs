@@ -37,6 +37,8 @@ pub(crate) struct StoreTab {
     answers: mpsc::Receiver<Answer>,
     /// Each title's picture as a texture, once decoded; `None` for one that would not decode.
     pictures: HashMap<String, Option<egui::TextureHandle>>,
+    /// Part of a title's name or author, to narrow hundreds of titles to a few.
+    pub(crate) filter: String,
 }
 
 impl Default for StoreTab {
@@ -53,6 +55,7 @@ impl StoreTab {
             transport,
             inline,
             sent,
+            filter: String::new(),
             answers,
             pictures: HashMap::new(),
         }
@@ -121,6 +124,14 @@ fn decode(png: &[u8]) -> Option<egui::ColorImage> {
     ))
 }
 
+/// Whether a title's name or author contains `filter`, which is lower case; an empty one
+/// matches everything.
+fn matches(title: &Title, filter: &str) -> bool {
+    filter.is_empty()
+        || title.name.to_lowercase().contains(filter)
+        || title.author.to_lowercase().contains(filter)
+}
+
 /// The side of the square a picture is fitted into.
 const PICTURE: f32 = 80.0;
 
@@ -153,18 +164,43 @@ impl App {
             Status::Ready => {}
         }
 
-        let titles: Vec<Title> = self.store.store.titles().cloned().collect();
+        let all = self.store.store.titles().count();
         ui.horizontal(|ui| {
-            ui.small(format!(
-                "{} titles for the Model I, from retrostore.org",
-                titles.len()
-            ));
+            ui.small(format!("{all} titles for the Model I, from retrostore.org"));
             if self.store.store.failed() && ui.small_button("Try again").clicked() {
                 self.store.store.retry();
             }
         });
+        // Hundreds of titles, and nothing to find one by.
+        ui.horizontal(|ui| {
+            let label = ui.label("Filter");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.store.filter)
+                    .desired_width(200.0)
+                    .hint_text("part of a name or an author"),
+            )
+            .labelled_by(label.id);
+            if !self.store.filter.is_empty() && ui.small_button("Clear").clicked() {
+                self.store.filter.clear();
+            }
+        });
+        let filter = self.store.filter.trim().to_lowercase();
+        let titles: Vec<Title> = self
+            .store
+            .store
+            .titles()
+            .filter(|t| matches(t, &filter))
+            .cloned()
+            .collect();
         self.status_line(ui);
         ui.separator();
+        if titles.is_empty() {
+            ui.label(format!(
+                "No title or author contains \"{}\".",
+                self.store.filter.trim()
+            ));
+            return;
+        }
 
         let cfg = self.session.view().config.clone();
         let waiting = !self.model.changes().is_empty();
@@ -313,29 +349,38 @@ fn row(
     pressed
 }
 
-/// The button under a title, and what pressing it, or the switch in its hover, asks for.
+/// The button under a title, and what pressing it, or the switch beside it, asks for.
+///
+/// Why a title cannot load is said in the row, and the switch that would let it is a button
+/// there. Both were only in a greyed button's tooltip, so a list of titles that would not load
+/// said nothing about why until each was hovered.
 fn button(ui: &mut egui::Ui, loading: &Loading, waiting: bool) -> Option<Press> {
     let greyed = |ui: &mut egui::Ui, why: &str| {
-        ui.add_enabled(false, egui::Button::new("Load"))
-            .on_disabled_hover_text(why);
+        ui.horizontal_wrapped(|ui| {
+            ui.add_enabled(false, egui::Button::new("Load"))
+                .on_disabled_hover_text(why);
+            ui.weak(why);
+        });
     };
     match loading {
         Loading::Waiting => {
-            ui.add_enabled(false, egui::Button::new("…"));
+            ui.add_enabled(false, egui::Button::new("Fetching…"))
+                .on_disabled_hover_text("asking the store what this title needs");
         }
         Loading::Failed(why) => greyed(ui, why),
         Loading::Judged(Verdict::Never(why)) => greyed(ui, why),
         Loading::Judged(Verdict::Blocked { why, switch }) => {
             let mut switched = false;
-            ui.add_enabled(false, egui::Button::new("Load"))
-                .on_disabled_hover_ui(|ui| {
-                    ui.label(why);
-                    if waiting {
-                        ui.weak(crate::text::SETUP_WAITING);
-                    } else if ui.button(switch.label()).clicked() {
-                        switched = true;
-                    }
-                });
+            ui.horizontal_wrapped(|ui| {
+                ui.add_enabled(false, egui::Button::new("Load"))
+                    .on_disabled_hover_text(why);
+                ui.weak(why);
+            });
+            if waiting {
+                ui.weak(crate::text::SETUP_WAITING);
+            } else if ui.button(switch.label()).clicked() {
+                switched = true;
+            }
             if switched {
                 return Some(Press::Switch(*switch));
             }
@@ -438,6 +483,29 @@ mod tests {
         app
     }
 
+    /// The filter narrows the list by name or author, and says when nothing matches.
+    #[test]
+    fn the_filter_narrows_the_titles() {
+        let dir = Scratch::new("filter");
+        let mut app = app(MachineConfig::base_16k(), store_of(None), &dir);
+        for (filter, shown) in [("game", true), ("SOME", true), ("zzz", false)] {
+            app.store.filter = filter.into();
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(600.0, 500.0))
+                .build_ui(|ui| app.store_tab(ui));
+            harness.run();
+            assert_eq!(
+                harness.query_by_label("Game a").is_some(),
+                shown,
+                "{filter}"
+            );
+            if !shown {
+                harness.get_by_label("No title or author contains \"zzz\".");
+            }
+        }
+        app.session.shutdown();
+    }
+
     #[test]
     fn the_tab_lists_each_title_with_its_picture() {
         let dir = Scratch::new("list");
@@ -527,7 +595,7 @@ mod tests {
     }
 
     #[test]
-    fn a_title_the_machine_cannot_run_is_greyed_and_its_hover_switches_the_machine() {
+    fn a_title_the_machine_cannot_run_says_why_and_offers_the_switch() {
         let dir = Scratch::new("switch");
         let mut app = app(base_4k(), store_of(None), &dir);
         let before = app.session.view().config.clone();
@@ -536,8 +604,7 @@ mod tests {
             harness.run();
             let load = harness.get_by_label("Load");
             assert!(load.accesskit_node().is_disabled(), "Load was not greyed");
-            load.hover();
-            harness.run();
+            // In the row, without hovering: they were only in the greyed button's tooltip.
             harness.get_by_label("needs 16K: this machine has 4K");
             harness.get_by_label("Switch to 16K").click();
             harness.run();

@@ -195,11 +195,39 @@ fn resources() -> Value {
     }])
 }
 
-/// Serve MCP on the given streams until end of input.
-pub fn serve(
+/// Serve MCP on the given streams until end of input, saying nothing of its own.
+pub fn serve(agent: &mut Agent, input: impl BufRead, output: impl Write) -> std::io::Result<()> {
+    serve_logged(agent, input, output, std::io::sink())
+}
+
+/// Serve MCP on the given streams until end of input, telling `log` what a client's server log
+/// needs: who answered, on which protocol and file root, a protocol revision asked for that
+/// this build does not speak, and why the server stopped.
+///
+/// `trs80 mcp` passes stderr, which is the stream MCP clients keep. It wrote nothing there, so
+/// "the trs80 tools do not appear" came with no version, protocol or file root to look at.
+/// Never stdout, which is the protocol, and never a tool's arguments, which carry the model's
+/// source.
+pub fn serve_logged(
+    agent: &mut Agent,
+    input: impl BufRead,
+    output: impl Write,
+    mut log: impl Write,
+) -> std::io::Result<()> {
+    let ended = serve_lines(agent, input, output, &mut log);
+    // A log that cannot be written is not a reason to stop: there is nobody left to tell.
+    let _ = match &ended {
+        Ok(()) => writeln!(log, "trs80 mcp: the client closed its input; stopping"),
+        Err(e) => writeln!(log, "trs80 mcp: stopping: {e}"),
+    };
+    ended
+}
+
+fn serve_lines(
     agent: &mut Agent,
     mut input: impl BufRead,
     mut output: impl Write,
+    log: &mut impl Write,
 ) -> std::io::Result<()> {
     // Read as bytes: `lines()` fails on a line that is not UTF-8, and that error ended the
     // server. A line that cannot be read is answered and the next one is read.
@@ -266,6 +294,25 @@ pub fn serve(
             continue;
         };
         let params = msg.get("params").cloned().unwrap_or(json!({}));
+        if method == "initialize" {
+            let asked = params.get("protocolVersion").and_then(Value::as_str);
+            let answered = negotiate(asked);
+            let _ = writeln!(
+                log,
+                "trs80 mcp {}, protocol {answered}, file root {}",
+                diag::version(),
+                agent.root().path().display()
+            );
+            if let Some(asked) = asked.filter(|v| *v != answered) {
+                // From the client, so it may not start a line of its own.
+                let _ = writeln!(
+                    log,
+                    "trs80 mcp: the client asked for protocol {}, which this build does not \
+                     speak; answering with {answered}",
+                    diag::clean(asked)
+                );
+            }
+        }
         // The tool's name and nothing of its arguments, which carry the model's source code.
         let tool = params
             .get("name")
@@ -813,6 +860,41 @@ mod tests {
         let replies: Vec<&str> = text.lines().collect();
         assert_eq!(replies.len(), 3, "the notification takes no reply");
         assert!(replies[2].contains("R/S L2 BASIC"), "{}", replies[2]);
+        a.session.shutdown();
+    }
+
+    /// What an MCP client's server log needs goes to the log, and nothing changes on stdout.
+    /// The crate wrote nothing to stderr: a client whose trs80 tools did not appear had no
+    /// version, protocol or file root to look at, and an unknown protocol revision was
+    /// answered with ours without a word.
+    #[test]
+    fn the_server_log_says_who_is_talking_and_why_it_stopped() {
+        let input = concat!(
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2099-01-01"}}"#,
+            "\n",
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+            "\n",
+        );
+        let mut a = agent();
+        let (mut plain, mut logged, mut log) = (Vec::new(), Vec::new(), Vec::new());
+        serve(&mut a, std::io::Cursor::new(input), &mut plain).unwrap();
+        serve_logged(&mut a, std::io::Cursor::new(input), &mut logged, &mut log).unwrap();
+        assert_eq!(plain, logged, "stdout is the same either way");
+
+        let log = String::from_utf8(log).unwrap();
+        let lines: Vec<&str> = log.lines().collect();
+        assert_eq!(lines.len(), 3, "{log}");
+        assert!(
+            lines[0].starts_with("trs80 mcp ")
+                && lines[0].contains(&format!("protocol {PROTOCOL_VERSION}")),
+            "{log}"
+        );
+        assert!(lines[0].contains("file root "), "{log}");
+        assert!(
+            lines[1].contains("2099-01-01") && lines[1].contains(PROTOCOL_VERSION),
+            "one line names both revisions: {log}"
+        );
+        assert!(lines[2].contains("closed its input"), "{log}");
         a.session.shutdown();
     }
 

@@ -1851,12 +1851,14 @@ fn mcp(args: McpArgs) -> Result<()> {
             std::thread::spawn(move || {
                 let stdin = std::io::stdin();
                 let stdout = std::io::stdout();
-                // The window stays open after the client goes, so say why the protocol
-                // side stopped rather than dropping the reason.
-                match trs80_mcp::serve(&mut agent, stdin.lock(), stdout.lock()) {
-                    Ok(()) => trs80_host::diag::warn("the MCP client disconnected"),
-                    Err(e) => trs80_host::diag::warn(format!("mcp: {e}")),
-                }
+                // The window stays open after the client goes, so the protocol side says
+                // why it stopped, on stderr with the rest of what a client's log needs.
+                let _ = trs80_mcp::serve_logged(
+                    &mut agent,
+                    stdin.lock(),
+                    stdout.lock(),
+                    std::io::stderr(),
+                );
             });
             // Seeded, but `None` for where to save: this window is a courtesy view onto
             // a process serving a model, and such a process has no business writing a
@@ -1876,7 +1878,9 @@ fn mcp(args: McpArgs) -> Result<()> {
 
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
-    let served = trs80_mcp::serve(&mut agent, stdin.lock(), stdout.lock());
+    // Stderr is the stream an MCP client keeps as the server's log.
+    let served =
+        trs80_mcp::serve_logged(&mut agent, stdin.lock(), stdout.lock(), std::io::stderr());
     end_session(&args.machine, &session);
     served?;
     Ok(())

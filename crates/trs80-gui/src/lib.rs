@@ -16,6 +16,7 @@ mod keymap;
 mod lamps;
 mod last_exit;
 mod library;
+mod messages;
 mod pills;
 mod printout;
 mod retrostore;
@@ -220,6 +221,8 @@ pub(crate) struct App {
     pub(crate) scanlines: bool,
     pub(crate) green: bool,
     pub(crate) status: Option<Status>,
+    /// Every status the bar has shown, for the Recent messages window.
+    pub(crate) messages: messages::Messages,
     pub(crate) disasm_at: u16,
     pub(crate) mem_at: u16,
     /// Where a recording is written, edited in the cassette panel: typed, or chosen with
@@ -339,6 +342,7 @@ pub(crate) struct App {
 /// readouts like the measured clock it reads as current, and a failure styled like a
 /// success reads as one. A failed eject leaves the disk *in* the drive, so "drive 0
 /// ejected" and the error it might have been are not interchangeable.
+#[derive(Clone)]
 struct Status {
     text: String,
     level: Severity,
@@ -375,8 +379,8 @@ pub(crate) fn dir_and_name(path: &std::path::Path) -> Option<(&std::path::Path, 
     Some((dir, file))
 }
 
-/// How long a message stays up. Long enough to read, short enough not to become part of
-/// the furniture.
+/// How long a success or a warning stays up. Long enough to read, short enough not to become
+/// part of the furniture. A failure stays until it is replaced or opened.
 const STATUS_LIFETIME: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// How long Undo is offered after Power or a quick load.
@@ -580,6 +584,7 @@ impl App {
             scanlines,
             green,
             status: None,
+            messages: Default::default(),
             record_to: "recording.cas".into(),
             keep: Keep::default(),
             exit_kept: Default::default(),
@@ -1063,11 +1068,26 @@ impl App {
     }
 
     fn tell(&mut self, text: impl Into<String>, level: Severity) {
-        self.status = Some(Status {
+        let status = Status {
             text: text.into(),
             level,
             at: std::time::Instant::now(),
-        });
+        };
+        self.messages.push(status.clone());
+        self.status = Some(status);
+    }
+
+    /// Take a success or a warning down once it has been up for [`STATUS_LIFETIME`]. A
+    /// failure stays until something replaces it or the recent messages are opened: it went
+    /// after eight seconds too, which could be before it was read.
+    fn expire_status(&mut self, now: std::time::Instant) {
+        if self
+            .status
+            .as_ref()
+            .is_some_and(|s| !s.failed() && now.saturating_duration_since(s.at) > STATUS_LIFETIME)
+        {
+            self.status = None;
+        }
     }
 
     /// The ROM images a restart should use: the system ROM this window was started
@@ -1457,8 +1477,54 @@ impl App {
                 .filter_map(|f| f.path.clone())
                 .collect()
         });
-        for path in dropped {
+        match dropped.len() {
+            0 => {}
+            1 => dropped.into_iter().for_each(|p| self.accept_file(p, false)),
+            _ => self.take_several(dropped),
+        }
+    }
+
+    /// Several files dropped at once, summed up in one message that names each of them. Each
+    /// file's own message replaced the one before, so only the last result was ever seen, and a
+    /// refusal for the first was gone. Each is still in the recent messages.
+    pub(crate) fn take_several(&mut self, paths: Vec<std::path::PathBuf>) {
+        let mut loaded = Vec::new();
+        let mut refused = Vec::new();
+        let mut warned = false;
+        for path in paths {
+            let name = path.file_name().map_or_else(
+                || path.display().to_string(),
+                |n| n.to_string_lossy().into_owned(),
+            );
+            self.status = None;
             self.accept_file(path, false);
+            match self.status.take() {
+                Some(s) if s.failed() => refused.push(format!("{name}: {}", s.text)),
+                Some(s) => {
+                    warned |= s.level == Severity::Warn;
+                    loaded.push(name);
+                }
+                None => loaded.push(name),
+            }
+        }
+        let total = loaded.len() + refused.len();
+        if refused.is_empty() {
+            let text = format!("{total} files loaded: {}", loaded.join(", "));
+            if warned {
+                self.warn(format!("{text} (see recent messages)"));
+            } else {
+                self.say(text);
+            }
+        } else {
+            let mut text = format!(
+                "{} of {total} files refused, {}",
+                refused.len(),
+                refused.join("; ")
+            );
+            if !loaded.is_empty() {
+                text.push_str(&format!("; loaded {}", loaded.join(", ")));
+            }
+            self.fail(text);
         }
     }
 
@@ -2401,10 +2467,18 @@ impl App {
             let spacing = ui.spacing().item_spacing.x;
             let room = ui.available_width() - lamps::row_width(spacing) - spacing;
             let size = egui::vec2(room.max(0.0), ui.available_height());
-            ui.allocate_ui(size, |ui| {
-                ui.add(egui::Label::new(text).truncate())
-                    .on_hover_text(&s.text);
-            });
+            // A click opens the recent messages, where the whole of it can be read and copied.
+            // `Sense::CLICK`, so the label never takes the machine's keyboard focus.
+            let opened = ui
+                .allocate_ui(size, |ui| {
+                    ui.add(egui::Label::new(text).truncate().sense(egui::Sense::CLICK))
+                        .on_hover_text(format!("{}\n\nclick for recent messages", s.text))
+                        .clicked()
+                })
+                .inner;
+            if opened {
+                self.open_messages();
+            }
         }
         // The lamps are held against the right-hand edge, under the toolbar's own
         // right-hand group, so they keep one position while the readouts beside
@@ -2853,13 +2927,7 @@ impl eframe::App for App {
         self.rs232_settle();
         // A message names something the user just did. Left up, it sits beside live
         // readouts and reads as current.
-        if self
-            .status
-            .as_ref()
-            .is_some_and(|s| s.at.elapsed() > STATUS_LIFETIME)
-        {
-            self.status = None;
-        }
+        self.expire_status(std::time::Instant::now());
         // Closing over unsaved source asks first, in the assembler, as Open does there.
         if ctx.input(|i| i.viewport().close_requested()) && self.editor_holds_the_close() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -2906,6 +2974,9 @@ impl eframe::App for App {
         }
         if self.show_media {
             self.media_window(ctx);
+        }
+        if self.messages.open {
+            self.messages_window(ctx);
         }
         self.editor_window(ctx, &view);
         self.setup_window(ctx, &view);
@@ -3799,6 +3870,66 @@ mod tests {
         app.session.shutdown();
     }
 
+    /// A success goes after [`STATUS_LIFETIME`]; a failure stays up until something replaces
+    /// it or it is opened, and the recent messages keep both. Failures went after eight seconds
+    /// too, so a disk error could be gone before it was read, and nothing kept it to copy.
+    #[test]
+    fn a_failure_stays_up_and_the_recent_messages_keep_everything() {
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        let later =
+            || std::time::Instant::now() + STATUS_LIFETIME + std::time::Duration::from_secs(1);
+        app.say("drive 0 ejected");
+        app.expire_status(later());
+        assert!(app.status.is_none(), "a success goes: {}", said(&app));
+
+        app.fail("could not read game.cas");
+        app.expire_status(later());
+        assert_eq!(said(&app), "could not read game.cas", "a failure stays");
+
+        let kept: Vec<(&str, bool)> = app
+            .messages
+            .iter()
+            .map(|s| (s.text.as_str(), s.failed()))
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                ("drive 0 ejected", false),
+                ("could not read game.cas", true)
+            ]
+        );
+        let copied = app.messages.text(std::time::Instant::now());
+        assert!(
+            copied.contains("Error: could not read game.cas"),
+            "{copied}"
+        );
+        assert!(copied.contains("drive 0 ejected"), "{copied}");
+
+        // Opening the list shows the failure in full, so the bar can let it go.
+        app.open_messages();
+        assert!(app.messages.open);
+        assert!(app.status.is_none(), "{}", said(&app));
+        app.session.shutdown();
+    }
+
+    /// Two files dropped at once are both named. Each one's message replaced the one before,
+    /// so only the last file's result was ever seen: a refusal for the first was gone.
+    #[test]
+    fn two_dropped_files_are_both_named() {
+        let dir = Scratch::new("drop-two");
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Unthrottled);
+        let notes = dir.0.join("notes.txt");
+        std::fs::write(&notes, b"not media").unwrap();
+        app.take_several(vec![notes, dir.tape("game.cas")]);
+        let status = app.status.as_ref().expect("a summary");
+        assert!(status.failed(), "one was refused: {}", status.text);
+        assert!(status.text.contains("notes.txt"), "{}", status.text);
+        assert!(status.text.contains("game.cas"), "{}", status.text);
+        // Each file's own message is still there to read.
+        assert!(app.messages.iter().count() >= 3);
+        app.session.shutdown();
+    }
+
     /// A screen reader can read the screen, and each lamp says its state as well as its name.
     /// The screen was an unlabelled painted rectangle, and a lamp said only "Disk" whether a
     /// drive was fitted, empty or holding unsaved writes.
@@ -4357,6 +4488,7 @@ mod tests {
         own!("lamps.rs"),
         own!("last_exit.rs"),
         own!("library.rs"),
+        own!("messages.rs"),
         own!("pills.rs"),
         own!("printout.rs"),
         own!("retrostore.rs"),

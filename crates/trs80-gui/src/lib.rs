@@ -1613,20 +1613,23 @@ impl App {
             // fitted the removed controller back to hold it.
             ctx.disk.drives = Default::default();
             ctx.tape.decks = Default::default();
-            let (mut back, mut lost) = (0, 0);
+            // Each failure with its drive or deck, and the host's reason, which names the file.
+            // Only a count of them was kept, so a moved disk read as a quiet success.
+            let mut back = 0;
+            let mut lost = Vec::new();
             for (n, path) in &disks {
                 match ctx.disk.insert(&mut ctx.machine, *n, path) {
                     Ok(()) => back += 1,
-                    Err(_) => lost += 1,
+                    Err(e) => lost.push(format!("drive {n}: {e}")),
                 }
             }
             for (n, path) in &tapes {
                 match ctx.tape.insert(&mut ctx.machine, *n, path) {
                     Ok(_) => back += 1,
-                    Err(_) => lost += 1,
+                    Err(e) => lost.push(format!("deck {n}: {e}")),
                 }
             }
-            Ok::<(usize, usize), String>((back, lost))
+            Ok::<(usize, Vec<String>), String>((back, lost))
         });
         self.drawn = None;
 
@@ -1642,11 +1645,12 @@ impl App {
                 // its next call, with the character set this one has.
                 let tools = self.chat_tools();
                 self.chat.set_tools(tools);
-                match (back, lost) {
-                    (0, 0) => self.say("machine restarted"),
-                    (n, 0) => self.say(format!("machine restarted, {n} back in place")),
-                    (n, k) => self.fail(format!(
-                        "machine restarted, {n} back in place, {k} could not be read"
+                match (back, lost.is_empty()) {
+                    (0, true) => self.say("machine restarted"),
+                    (n, true) => self.say(format!("machine restarted, {n} back in place")),
+                    (n, false) => self.fail(format!(
+                        "machine restarted, {n} back in place; {}",
+                        lost.join("; ")
                     )),
                 }
             }
@@ -3431,6 +3435,34 @@ mod tests {
             "drive 0 is still recorded as holding a disk"
         );
         assert_eq!(app.snapshot().disks[0], None, "and it would be saved");
+        app.session.shutdown();
+    }
+
+    /// A disk that cannot go back in after a restart is named, with why. The restart counted
+    /// what came back and threw the errors away, so a disk moved since it was mounted read as
+    /// a success until its drive turned out empty.
+    #[test]
+    fn a_restart_names_what_it_could_not_put_back() {
+        use settings::model::Edit;
+        let dir = Scratch::new("restart-named");
+        let disk = dir.disk("moved.dsk");
+        let gone = disk.clone();
+        let mut app = testkit::app(
+            trs80_core::MachineConfig::preset("ei-48k-disk").unwrap(),
+            Speed::Unthrottled,
+        );
+        app.session
+            .with(move |ctx| ctx.disk.insert(&mut ctx.machine, 0, &disk))
+            .expect("the disk goes in");
+        std::fs::remove_file(&gone).unwrap();
+
+        app.model.set(Edit::Ram(trs80_core::RamSize::K32));
+        app.apply_pending(false);
+
+        let status = app.status.as_ref().expect("a word about the restart");
+        assert!(status.failed, "{}", status.text);
+        assert!(status.text.contains("drive 0"), "{}", status.text);
+        assert!(status.text.contains("moved.dsk"), "{}", status.text);
         app.session.shutdown();
     }
 

@@ -55,6 +55,11 @@ breakout.cas — Cas, 2447 bytes on disk
 | `presets` | the named machines and the six character generators |
 | `doctor` | what this computer gives the emulator: the settings file found and where saving goes, the disk and media folders, the user's own folder, the downloader, the keyring, the sound output and the ROM; reads only, writes and sends nothing |
 | `media` | `list`, `where` — the folder of tapes, disks and programs `--media-dir` names |
+| `dos` | `list`, `where`, `add`, `fetch` — the catalogued operating systems `--dos` boots |
+
+`--config <file>` reads settings from a named file, and `--no-config` reads none, not even
+`./trs80.toml`; both go after the subcommand. `--no-config` is the first thing to try when a
+machine is not the one you asked for.
 
 The machine flags are shared by every subcommand that boots one: `--preset`, `--ram`,
 `--ei`, `--lowercase`, `--speed`, `--rom`, `--rom-image`, `--charset`, `--charset-set`,

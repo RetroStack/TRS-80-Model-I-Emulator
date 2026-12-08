@@ -269,6 +269,12 @@ consequences.
 
 ---
 
+## When something goes wrong
+
+Messages go to logcat under the tag `trs80`: `adb logcat -s trs80`, and `adb shell setprop
+log.tag.trs80 DEBUG` for more. Setup's About block copies the diagnostics a report needs: the
+app's version, the device and the machine. Paste them into the issue with what you did.
+
 ## Releasing
 
 1. `./gradlew bundleRelease` produces `app/build/outputs/bundle/release/app-release.aab`.

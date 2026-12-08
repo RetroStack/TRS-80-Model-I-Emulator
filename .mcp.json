@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "trs80": {
-      "command": "./target/release/trs80",
+      "command": "./scripts/trs80",
       "args": ["mcp", "--preset", "ei-48k"]
     }
   }

@@ -274,6 +274,13 @@ launch is a working 16K machine rather than the same failure for ever.
 
 ---
 
+## When something goes wrong
+
+Messages go to the unified log under the subsystem `org.retrostack.trs80`: Console.app, or
+`log stream --predicate 'subsystem == "org.retrostack.trs80"'` with the device attached. No sound
+is most often the silent switch. Setup's About section copies the diagnostics a report needs:
+paste them into the issue with what you did.
+
 ## Releasing
 
 1. Set a development team in the target's Signing & Capabilities.

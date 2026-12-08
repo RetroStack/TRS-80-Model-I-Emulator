@@ -14,6 +14,8 @@ scripts/install-binary.sh              # macOS and Linux
 powershell -ExecutionPolicy Bypass -File scripts/install-binary.ps1   # Windows
 ```
 
+`.mcp.json` finds a binary here when there is no source build (`scripts/trs80`).
+
 Both detect the platform, fetch the matching asset from the GitHub releases page, check
 it against the release's `SHA256SUMS`, and put it here. They read:
 

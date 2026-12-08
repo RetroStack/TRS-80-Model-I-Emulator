@@ -146,6 +146,13 @@ boots a machine over HTTP and posts the page's own keystroke payload, verbatim, 
 `/screen.txt` back to prove that `settle:"none"` still types. The fifth is a two-line
 guard over the embedded page for the flags that decide it.
 
+## When something goes wrong
+
+A 403 from another computer is the access rule: off the computer it runs on, every request
+needs the token in the URL `serve` printed. `TRS80_LOG=1` names every request on stderr, and
+who sent it, apart from the screen the page polls; never the query, where the token rides, nor a
+body. A report wants that and `trs80 --version`.
+
 ## Where it sits
 
 Depends on `trs80-agent`, `trs80-core` and `trs80-host`, plus `serde_json`. No HTTP

@@ -76,6 +76,12 @@ and nothing else changes: the capture behind the tape recorder and
 `trs80_state what:["audio"]` runs either way. The feature exists so the window can be
 built on a machine with no audio development headers.
 
+## When something goes wrong
+
+Start it with `--no-config` to rule the settings file out. The About group at the foot of
+Setup's General tab copies the diagnostics a report needs: paste them into the issue, with what
+you did and what you saw. A panic is kept as `crash-<time>.txt` beside the downloaded skills.
+
 ## Where it sits
 
 Depends on `trs80-core`, `trs80-host`, `trs80-agent`, `trs80-icon`, `trs80-retrostore`,

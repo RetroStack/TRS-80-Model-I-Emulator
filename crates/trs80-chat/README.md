@@ -78,6 +78,13 @@ its calls made on a real machine: a result holding `PC=` is checked to reach the
 Stop and Clear to void what comes back late, and a machine retired during a slow call to be shut
 down only after it.
 
+## When something goes wrong
+
+A failed turn is said in the transcript, in the provider's words where it gave any. "The key
+could not be read" is the keyring, not the provider: save the key again. On the desktop,
+`TRS80_LOG=1` names every request on stderr, never with a header, a body or a key, so it can go
+in a report.
+
 ## Where it sits
 
 Depends on `trs80-agent`, `trs80-mcp` and `serde_json`. Nothing here reaches the network, the

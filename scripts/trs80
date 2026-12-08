@@ -1,0 +1,13 @@
+#!/usr/bin/env sh
+# The trs80 binary for this checkout: a source build in target/release, or failing that the
+# one scripts/install-binary.sh put in bin/. `.mcp.json` starts the MCP server through this,
+# so it works after either. It pointed at target/release alone, and an installed binary
+# without a Rust toolchain gave an MCP server that could not start.
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+for bin in "$ROOT/target/release/trs80" "$ROOT/bin/trs80"; do
+    if [ -x "$bin" ]; then
+        exec "$bin" "$@"
+    fi
+done
+echo "trs80: no binary in target/release or bin/; run cargo build --release or scripts/install-binary.sh" >&2
+exit 1

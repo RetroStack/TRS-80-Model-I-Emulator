@@ -54,6 +54,18 @@ libxi-dev libgl1-mesa-dev`). The headless build needs none of them, links nothin
 outside libc, and still runs the entire agent surface — which is what a server or a
 container wants. macOS and Windows need no system packages either way.
 
+## Requirements
+
+| Platform | What the release binaries need |
+|---|---|
+| macOS | 11 or later, Apple silicon or Intel. The binaries are not notarised: one downloaded with a browser is blocked until `xattr -d com.apple.quarantine trs80`; `scripts/install-binary.sh` fetches with curl, which does not mark it. |
+| Linux | x86_64 or arm64 with glibc 2.35 or later (Ubuntu 22.04 and its contemporaries; the arm64 build wants Ubuntu 24.04's). The window needs a display, ALSA and OpenGL; `TRS80_HEADLESS=1` fetches the build that needs none. |
+| Windows | 10 or later, x86_64; Windows on ARM runs it under emulation. SmartScreen may ask: More info, Run anyway. |
+| Android | 8.0 (API 26) or later. |
+| iOS and iPadOS | 17.0 or later. |
+
+Building from source needs Rust 1.85 or later; see [How it is put together](#how-it-is-put-together).
+
 ## Running it
 
 ```sh
@@ -284,8 +296,9 @@ machine setup. **Esc** is BREAK, **Home** is CLEAR, **Backspace** is the left
 arrow. **Cmd-V** (**Ctrl-V** off macOS) types what you copied into the machine at the ROM's
 pace, leaving out and counting anything a Model I has no key for.
 
-For Claude Code, `.mcp.json` in this directory already points at the built binary, so
-Claude can drive the machine directly once you have run `cargo build --release`. The
+For Claude Code, `.mcp.json` in this directory starts `scripts/trs80`, which runs the source
+build in `target/release` or, failing that, the one `scripts/install-binary.sh` put in `bin/`,
+so Claude can drive the machine directly after either. The
 server's `initialize` reply carries `instructions` — the rules of engagement, the boot
 recipe and the two injection calls — so Claude starts every session knowing how to work
 the machine, and fetches the `trs80://guide` resource when it needs the character set, the
@@ -293,7 +306,18 @@ memory map, or the full recipe for checking code it wrote. For a packaged, cross
 setup rather than a source checkout, use
 [RetroStack/TRS-80-Model-I-Claude](https://github.com/RetroStack/TRS-80-Model-I-Claude).
 
-**When something goes wrong**, `trs80 doctor` says what this computer gives the emulator:
+**When something goes wrong:**
+
+| What happens | Why | What to do |
+|---|---|---|
+| "could not open a window" | No display: over SSH, or in a container | `trs80 mcp` for an agent, `trs80 serve` for a browser view, `trs80 run` for one-shot output; or the headless build |
+| A bare `trs80` opens a window when an MCP client starts it | Only `trs80 mcp` speaks MCP | Put `mcp` in the client's arguments |
+| The machine is not the one you asked for | A `trs80.toml` here, or a saved setting, is being used | Start with `--no-config` to rule the settings file out; `trs80 doctor` names the file |
+| The browser view answers 403 from another computer | Off the computer it runs on, every request needs the token in the URL `serve` printed | Open that URL, token and all |
+| The chat cannot keep a key on Linux | No keyring: keys are kept through `secret-tool` (libsecret) | Install GNOME Keyring or KWallet with `secret-tool`; until then a key lasts until the window closes |
+| No sound on an iPhone or iPad | The silent switch mutes it | Turn the switch off |
+
+Then, `trs80 doctor` says what this computer gives the emulator:
 the settings file it found (or why it could not read it), the folders it looks in, the
 downloader, the keyring, the sound output and the ROM. It reads only, and writes and sends
 nothing. Then set `TRS80_LOG=1` and run it again. Every MCP request, every

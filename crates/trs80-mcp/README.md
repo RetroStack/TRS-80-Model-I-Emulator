@@ -76,6 +76,12 @@ Repeating a test never catches a scheduling-dependent bug; oversubscribing does.
 the counts down (`WORKERS`, `ROUNDS`) because a runner has far fewer cores than a
 workstation.
 
+## When something goes wrong
+
+The server writes nothing to stdout but protocol, so its own words are on stderr, which an MCP
+client keeps in its server log: the version, the protocol, the file root, and why it stopped.
+Set `TRS80_LOG=1` for a line per request. A report wants that log and `trs80 --version`.
+
 ## Where it sits
 
 Depends on `trs80-agent`, and on `trs80-core` and `trs80-host` for the machine its tests

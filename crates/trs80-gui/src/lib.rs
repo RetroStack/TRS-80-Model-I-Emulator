@@ -13,6 +13,7 @@ mod editor;
 mod icons;
 mod keymap;
 mod lamps;
+mod last_exit;
 mod library;
 mod pills;
 mod printout;
@@ -252,6 +253,10 @@ pub(crate) struct App {
     /// Where the assembler's unsaved source is kept when the window goes without asking, as
     /// Cmd-Q on macOS does, and where it is found again next time. `None` keeps nothing.
     pub(crate) recovery: Option<std::path::PathBuf>,
+    /// Where what went wrong on the way out is written, for the next start to say: stderr is
+    /// nowhere a window launched from an icon can show. `None` keeps nothing, which is what a
+    /// test wants unless it is testing this.
+    pub(crate) last_exit: Option<std::path::PathBuf>,
     /// Where the window leaves `write_back_on_exit` as it closes, for [`run`]'s caller,
     /// which writes disks back after the window has gone.
     pub(crate) exit_write_back: std::rc::Rc<std::cell::Cell<bool>>,
@@ -548,6 +553,7 @@ impl App {
             exit_write_back: Default::default(),
             held: Default::default(),
             recovery: None,
+            last_exit: None,
             confirm_restart: false,
             // Filled in once, here: the window refilled an emptied field every frame, so
             // select-all and Backspace put the old address back under the caret.
@@ -2590,12 +2596,14 @@ impl eframe::App for App {
         self.keep_unsaved_source();
         let kept = self.keep_on_exit();
         self.exit_kept.set(kept);
+        // What went wrong, said on stderr as it always was, and kept for the next start too:
+        // stderr is nowhere a window launched from an icon can show.
+        let mut wrong: Vec<String> = Vec::new();
         // Before the disk write-back, because that clears the drives' dirty marks and
         // this wants to record what was mounted while the machine still says so.
-        // On stderr: the window is going, so there is nowhere else left to say it.
         if self.save_on_exit && self.save_to.is_some() {
             if let Err(e) = self.save_settings() {
-                trs80_host::diag::warn(format!("could not save settings: {e}"));
+                wrong.push(format!("could not save settings: {e}"));
             }
         }
         // Ticked on the General tab, and the only chance to honour it. `try_with` rather
@@ -2611,10 +2619,10 @@ impl eframe::App for App {
                     .collect::<Vec<_>>()
             }) {
                 Ok(failed) if !failed.is_empty() => {
-                    eprintln!("trs80: could not write back: {}", failed.join("; "));
+                    wrong.push(format!("could not write back: {}", failed.join("; ")));
                 }
                 Ok(_) => {}
-                Err(e) => eprintln!("trs80: could not write disks back: {e}"),
+                Err(e) => wrong.push(format!("could not write disks back: {e}")),
             }
         }
         // Read *after* the write-back, so a disk that was just saved does not warn about
@@ -2632,23 +2640,27 @@ impl eframe::App for App {
             })
             .collect();
         if !dirty.is_empty() {
-            eprintln!(
-                "trs80: {} was written to and has not been saved; \
+            wrong.push(format!(
+                "{} was written to and has not been saved; \
                  tick \"Write modified disks back\" on the General tab, \
                  or press Write all disks back beside it",
                 dirty.join(", ")
-            );
+            ));
         }
         // An armed recording is the same loss in another container: the capture buffer
         // is memory, and the Save button beside the arm is the only thing that empties
         // it into a file.
         if view.cassette.recording.is_some() && !kept.recording {
-            eprintln!(
-                "trs80: a recording is still armed and has not been saved; \
+            wrong.push(format!(
+                "a recording is still armed and has not been saved; \
                  Save writes the capture to {}",
                 self.record_to
-            );
+            ));
         }
+        for line in &wrong {
+            trs80_host::diag::warn(line);
+        }
+        self.keep_last_exit(&wrong);
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -2775,6 +2787,8 @@ pub fn run(
             app.keep(keep);
             app.recovery = trs80_host::files::user_dir().map(|d| d.join("unsaved.asm"));
             app.recover_editor();
+            app.last_exit = trs80_host::files::user_dir().map(|d| d.join(last_exit::LAST_EXIT));
+            app.recall_last_exit();
             Ok(Box::new(app))
         }),
     )?;
@@ -3865,6 +3879,7 @@ mod tests {
         // were unchecked while its own doc comment said this test covered them. It
         // holds the largest run of non-ASCII literals in the crate.
         own!("lamps.rs"),
+        own!("last_exit.rs"),
         own!("library.rs"),
         own!("pills.rs"),
         own!("printout.rs"),

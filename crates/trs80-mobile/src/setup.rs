@@ -11,6 +11,42 @@ use serde_json::{json, Value};
 use trs80_core::{Doubler, MachineConfig, RamFill};
 use trs80_host::setup::{Build, Edit, Model, Printer};
 
+/// The switches Setup captions: the controls' own names, plus `drive0` and `drive` for the drive
+/// on the cable that boots and the ones that do not.
+const CAPTIONED: [&str; 8] = [
+    "ei",
+    "rtc",
+    "rs232",
+    "controller",
+    "drive0",
+    "drive",
+    "lowercase",
+    "allowWide",
+];
+
+/// What each switch is, a sentence under its name, the same on both phones.
+fn caption(key: &str) -> &'static str {
+    match key {
+        "ei" => "Everything above 32K lives on it, and so does every card",
+        "rtc" => "A 40 Hz interrupt — this machine's only interrupt source",
+        "rs232" => "Ports E8 to EB",
+        "controller" => {
+            "An FD1771 at 37EC. With no disk in drive 0 the ROM waits for a boot sector for ever, \
+             which is what the real machine does too"
+        }
+        "drive0" => "The one the ROM boots from",
+        "drive" => "Another drive on the same cable",
+        "lowercase" => {
+            "The video RAM bit the stock board leaves out, and a character generator that \
+             decodes it"
+        }
+        "allowWide" => {
+            "Honour port FF bit 3: 32 double-width columns, which some programs switch to"
+        }
+        _ => "",
+    }
+}
+
 /// The tracks a drive can have, as the desktop offers them.
 const TRACKS: [u8; 4] = [35, 40, 77, 80];
 
@@ -63,6 +99,10 @@ pub fn choices_json() -> String {
             .iter()
             .map(|(f, says)| json!({ "says": says, "value": f }))
             .collect::<Vec<_>>(),
+        "captions": CAPTIONED
+            .iter()
+            .map(|k| (k.to_string(), Value::from(caption(k))))
+            .collect::<serde_json::Map<_, _>>(),
     })
     .to_string()
 }
@@ -250,6 +290,17 @@ mod tests {
                 .contains("35, 40, 77 or 80")
         );
         assert!(ask(json!({ "field": "turbo", "value": true })).contains("turbo"));
+    }
+
+    /// Every switch on a phone's Setup has a caption, served from here so both say the same.
+    /// Android explained each option and iOS showed bare switches.
+    #[test]
+    fn every_switch_has_a_caption() {
+        let choices: Value = serde_json::from_str(&choices_json()).unwrap();
+        for key in CAPTIONED {
+            let caption = choices["captions"][key].as_str().unwrap_or("");
+            assert!(!caption.is_empty(), "{key} has no caption");
+        }
     }
 
     /// Every choice offered is one an edit takes back.

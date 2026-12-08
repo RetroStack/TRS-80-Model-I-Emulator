@@ -105,7 +105,7 @@ struct SettingsSheet: View {
                         }
                     }
                 } header: {
-                    Text("Machines")
+                    Text("Presets")
                 } footer: {
                     Text(
                         "Choosing any of these powers the machine off and on: the ROM "
@@ -130,17 +130,19 @@ struct SettingsSheet: View {
 
                     pick("RAM at power-on", "ramFills", field: "ramFill", holding: config["ram_fill"])
 
-                    Toggle("Expansion Interface", isOn: eiBinding)
+                    captioned("Expansion Interface", "ei", isOn: eiBinding)
                     if ei != nil {
-                        Toggle("Real-time clock", isOn: flag("rtc", holding: ei?["rtc"]))
+                        captioned("Real-time clock", "rtc", isOn: flag("rtc", holding: ei?["rtc"]))
                         pick("Printer", "printers", field: "printer", holding: printer)
-                        Toggle("RS-232 card", isOn: flag("rs232", holding: ei?["rs232"]))
-                        Toggle("Floppy controller", isOn: flag("controller", holding: disk?["fitted"]))
+                        captioned("RS-232 card", "rs232", isOn: flag("rs232", holding: ei?["rs232"]))
+                        captioned(
+                            "Floppy controller", "controller",
+                            isOn: flag("controller", holding: disk?["fitted"]))
                         if disk?["fitted"] as? Bool ?? false {
                             pick("Doubler", "doublers", field: "doubler", holding: disk?["doubler"])
                             ForEach(Array(drives.enumerated()), id: \.offset) { index, spec in
-                                Toggle(
-                                    "Drive \(index) on the cable",
+                                captioned(
+                                    "Drive \(index) on the cable", index == 0 ? "drive0" : "drive",
                                     isOn: flag("drivePresent", holding: spec["present"], drive: index))
                                 if spec["present"] as? Bool ?? false {
                                     pick(
@@ -150,9 +152,11 @@ struct SettingsSheet: View {
                             }
                         }
                     }
-                    Toggle("Lowercase modification", isOn: flag("lowercase", holding: config["lowercase_mod"]))
-                    Toggle(
-                        "Wide mode",
+                    captioned(
+                        "Lowercase modification", "lowercase",
+                        isOn: flag("lowercase", holding: config["lowercase_mod"]))
+                    captioned(
+                        "Wide mode", "allowWide",
                         isOn: flag("allowWide", holding: (config["video"] as? [String: Any])?["allow_wide"]))
                 }
 
@@ -226,6 +230,19 @@ struct SettingsSheet: View {
     }
 
     /// An on-or-off control: shown as the machine holds it, moved through the library.
+    /// A switch with its name and, under it, what it is: the library's sentence for `key`, which
+    /// Android shows too. iOS showed bare switches.
+    private func captioned(_ title: String, _ key: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            VStack(alignment: .leading) {
+                Text(title)
+                if let caption = Machine.setupCaptions[key] {
+                    Text(caption).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
     private func flag(_ field: String, holding: Any?, drive: Int = 0) -> Binding<Bool> {
         Binding(
             get: { holding as? Bool ?? false },

@@ -283,6 +283,7 @@ fun SettingsSheet(
     var edited by remember { mutableStateOf(config.toString()) }
     val draft = remember(edited) { JSONObject(edited) }
     val presets = remember { runCatching { Machine.presets() }.getOrDefault(emptyList()) }
+    val captions = remember { runCatching { Machine.setupCaptions }.getOrDefault(emptyMap()) }
     var presetsOpen by remember { mutableStateOf(false) }
 
     // What else moved with the last control, why the machine cannot be built if it cannot, and
@@ -382,26 +383,25 @@ fun SettingsSheet(
 
         Toggle(
             "Expansion Interface",
-            "Everything above 32K lives on it, and so does every card",
+            captions["ei"].orEmpty(),
             ei != null,
         ) { set("ei", it) }
 
         if (ei != null) {
             Toggle(
                 "Real-time clock",
-                "A 40 Hz interrupt — this machine's only interrupt source",
+                captions["rtc"].orEmpty(),
                 ei.optBoolean("rtc", true),
             ) { set("rtc", it) }
             Pick("Printer", choices["printers"].orEmpty(), printer) { set("printer", it) }
             Toggle(
                 "RS-232 card",
-                "Ports E8 to EB",
+                captions["rs232"].orEmpty(),
                 ei.optBoolean("rs232", false),
             ) { set("rs232", it) }
             Toggle(
                 "Floppy controller",
-                "An FD1771 at 37EC. With no disk in drive 0 the ROM waits for a boot " +
-                    "sector for ever, which is what the real machine does too",
+                captions["controller"].orEmpty(),
                 disk?.optBoolean("fitted", false) ?: false,
             ) { set("controller", it) }
             if (disk?.optBoolean("fitted", false) == true) {
@@ -416,7 +416,7 @@ fun SettingsSheet(
                     val present = spec.optBoolean("present")
                     Toggle(
                         "Drive $i on the cable",
-                        if (i == 0) "The one the ROM boots from" else "Another drive on the same cable",
+                        captions[if (i == 0) "drive0" else "drive"].orEmpty(),
                         present,
                     ) { set("drivePresent", it, drive = i) }
                     if (present) {
@@ -432,13 +432,12 @@ fun SettingsSheet(
 
         Toggle(
             "Lowercase modification",
-            "The video RAM bit the stock board leaves out, and a character generator " +
-                "that decodes it",
+            captions["lowercase"].orEmpty(),
             draft.optBoolean("lowercase_mod", false),
         ) { set("lowercase", it) }
         Toggle(
             "Wide mode",
-            "Honour port FF bit 3: 32 double-width columns, which some programs switch to",
+            captions["allowWide"].orEmpty(),
             draft.optJSONObject("video")?.optBoolean("allow_wide", false) ?: false,
         ) { set("allowWide", it) }
 
@@ -456,7 +455,7 @@ fun SettingsSheet(
                 onClick = { if (machine.reconfigure(edited)) onClose() },
                 enabled = dirty && problem == null,
             ) { Text(if (dirty) "Apply and restart" else "No changes") }
-            OutlinedButton(onClick = onClose) { Text("Close") }
+            OutlinedButton(onClick = onClose) { Text("Done") }
         }
 
         if (section == Lamp.Section.STORAGE) {

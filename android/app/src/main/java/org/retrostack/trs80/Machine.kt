@@ -772,13 +772,21 @@ class Machine private constructor(
         /** What Setup offers that is not on or off, by list: what to show and what to send back. */
         val setupChoices: Map<String, List<SetupChoice>> by lazy {
             val json = JSONObject(Native.nativeText(0L, Native.Text.SETUP_CHOICES, 0, 0) ?: "{}")
-            json.keys().asSequence().associateWith { key ->
-                val list = json.getJSONArray(key)
-                (0 until list.length()).map {
+            json.keys().asSequence().mapNotNull { key ->
+                // Only the lists: the captions sit beside them, as an object.
+                val list = json.optJSONArray(key) ?: return@mapNotNull null
+                key to (0 until list.length()).map {
                     val o = list.getJSONObject(it)
                     SetupChoice(o.getString("says"), o.get("value"))
                 }
-            }
+            }.toMap()
+        }
+
+        /** What each switch on Setup is, a sentence under its name, as iOS says it too. */
+        val setupCaptions: Map<String, String> by lazy {
+            val json = JSONObject(Native.nativeText(0L, Native.Text.SETUP_CHOICES, 0, 0) ?: "{}")
+            val captions = json.optJSONObject("captions") ?: JSONObject()
+            captions.keys().asSequence().associateWith { captions.getString(it) }
         }
 
         /** Where the editor starts, from the assembler and the agent: read once. */

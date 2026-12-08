@@ -758,6 +758,13 @@ final class Machine {
     /// What Setup inserts when the Expansion Interface or the floppy controller is switched on:
     /// `ei`, a bare interface, and `drives`, those of a two-drive system. From the core, because
     /// a hand-built interface with `drives: []` was refused on every Apply.
+    /// What each switch on Setup is, a sentence under its name, as Android says it too.
+    static let setupCaptions: [String: String] = {
+        let text = Native.takingString(trs80_text(nil, Native.Text.setupChoices.rawValue, 0, 0)) ?? "{}"
+        let parsed = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
+        return parsed?["captions"] as? [String: String] ?? [:]
+    }()
+
     static func fittings() -> [String: Any] {
         let text = Native.takingString(trs80_text(nil, Native.Text.fittings.rawValue, 0, 0)) ?? "{}"
         let parsed = try? JSONSerialization.jsonObject(with: Data(text.utf8))

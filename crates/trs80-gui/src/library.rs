@@ -226,7 +226,101 @@ impl App {
     }
 
     /// The folder, a filter, and every file with its own button.
+    /// What is in the machine: each drive and deck holding something, with Eject, and Rewind for
+    /// a tape. The window put media in and never showed what was there or took it out: Eject
+    /// was only on Setup's Storage tab.
+    fn media_mounted(&mut self, ui: &mut egui::Ui) {
+        let disk = self.session.with(|c| trs80_host::disk_view(c));
+        let cas = self.session.with(|c| trs80_host::cassette_view(c));
+        App::group(ui, "In the machine");
+        let (mut eject_disk, mut eject_tape, mut rewind) = (None, None, None);
+        let mut any = false;
+        for (n, slot) in disk.drives.iter().enumerate() {
+            let Some(slot) = slot else { continue };
+            any = true;
+            ui.horizontal(|ui| {
+                ui.label(format!("Drive {n}: {}", slot.label));
+                if slot.dirty {
+                    ui.colored_label(crate::theme::warn(ui.visuals()), "modified");
+                }
+                if ui
+                    .small_button("Eject")
+                    .on_hover_text("writes changes back to the file it came from")
+                    .clicked()
+                {
+                    eject_disk = Some(n);
+                }
+            });
+        }
+        for (n, deck) in cas.decks.iter().enumerate() {
+            let Some((label, _)) = deck else { continue };
+            any = true;
+            ui.horizontal(|ui| {
+                ui.label(format!("Deck {n}: {label}"));
+                if ui.small_button("Eject").clicked() {
+                    eject_tape = Some(n);
+                }
+                if ui.small_button("Rewind").clicked() {
+                    rewind = Some(n);
+                }
+            });
+        }
+        if !any {
+            ui.weak("Nothing is in a drive or a deck.");
+        }
+        if let Some(n) = eject_disk {
+            self.eject_disk(n);
+        }
+        if let Some(n) = eject_tape {
+            self.eject_tape(n);
+        }
+        if let Some(n) = rewind {
+            self.rewind_tape(n);
+        }
+    }
+
+    /// Where each listed file is in the machine, by its library label: "in drive 0".
+    fn media_places(&self, labels: &[&str]) -> std::collections::HashMap<String, String> {
+        // Compared as the file system has them: a library folder may be reached through a link
+        // that the path a drive holds does not go through.
+        let canon =
+            |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let (disks, tapes) = self.mounted_paths();
+        let mounted: Vec<(std::path::PathBuf, String)> = disks
+            .iter()
+            .enumerate()
+            .filter_map(|(n, p)| p.as_deref().map(|p| (canon(p), format!("in drive {n}"))))
+            .chain(
+                tapes
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(n, p)| p.as_deref().map(|p| (canon(p), format!("in deck {n}")))),
+            )
+            .collect();
+        let mut places = std::collections::HashMap::new();
+        if mounted.is_empty() {
+            return places;
+        }
+        for label in labels {
+            let Some(path) = self.media_path(std::path::Path::new(label)) else {
+                continue;
+            };
+            let path = canon(&path);
+            let here: Vec<&str> = mounted
+                .iter()
+                .filter(|(p, _)| *p == path)
+                .map(|(_, w)| w.as_str())
+                .collect();
+            if !here.is_empty() {
+                places.insert((*label).to_string(), here.join(", "));
+            }
+        }
+        places
+    }
+
     fn media_folder(&mut self, ui: &mut egui::Ui) {
+        self.media_mounted(ui);
+        ui.separator();
         ui.horizontal(|ui| {
             let label = ui.label("Folder");
             let edited = ui
@@ -329,6 +423,8 @@ impl App {
         }
 
         self.status_line(ui);
+        let labels: Vec<&str> = rows.iter().map(|(l, _, _)| l.as_str()).collect();
+        let places = self.media_places(&labels);
 
         ui.separator();
         egui::ScrollArea::vertical()
@@ -343,6 +439,9 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.add_sized([300.0, 18.0], egui::Label::new(label.as_str()).truncate());
                         ui.add_sized([70.0, 18.0], egui::Label::new(human(*bytes)));
+                        if let Some(place) = places.get(label) {
+                            ui.weak(place);
+                        }
                         match media.why_not() {
                             Some(why) => {
                                 ui.add_enabled(false, egui::Button::new("Load").small())
@@ -392,6 +491,37 @@ pub(crate) fn human(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// The media window shows what is in a drive, with Eject, and marks the listed file that is
+    /// there. It could put a disk in and never showed it or took it out.
+    #[test]
+    fn the_media_window_shows_and_ejects_what_is_mounted() {
+        use egui_kittest::kittest::Queryable;
+        let dir = crate::testkit::Scratch::new("mounted");
+        let disk = dir.disk("game.dsk");
+        let mut app = crate::testkit::app_with(
+            trs80_core::MachineConfig::ei_48k_disk(),
+            trs80_host::Speed::Paused,
+            vec![dir.0.clone()],
+            None,
+        );
+        app.media_dir = dir.0.display().to_string();
+        assert!(app.insert_disk(0, disk));
+        app.media_scan_now();
+        {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(700.0, 600.0))
+                .build_ui(|ui| app.media_folder(ui));
+            harness.run();
+            harness.get_by_label("Drive 0: game.dsk");
+            harness.get_by_label("in drive 0");
+            harness.get_by_label("Eject").click();
+            harness.run();
+        }
+        let left = app.session.with(|c| c.disk.drives[0].path.clone());
+        assert!(left.is_none(), "Eject left {left:?} in drive 0");
+        app.session.shutdown();
+    }
+
     /// A filter that matches nothing says so, with Clear, and does not call the folder empty.
     /// It said "Nothing here. Searched …" and pointed at command-line flags.
     #[test]

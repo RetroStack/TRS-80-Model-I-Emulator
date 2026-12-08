@@ -1102,13 +1102,10 @@ impl App {
                 }
                 if cas.decks[deck].is_some() {
                     if ui.small_button("Eject").clicked() {
-                        self.session.with(move |ctx| {
-                            let m = &mut ctx.machine;
-                            ctx.tape.eject(m, deck);
-                        });
+                        self.eject_tape(deck);
                     }
                     if ui.small_button("Rewind").clicked() {
-                        self.session.with(move |ctx| ctx.machine.rewind_tape(deck));
+                        self.rewind_tape(deck);
                     }
                 }
             });
@@ -1888,7 +1885,7 @@ impl App {
     }
 
     /// A media-library label turned back into a path, if that is what this is.
-    fn media_path(&self, path: &std::path::Path) -> Option<std::path::PathBuf> {
+    pub(crate) fn media_path(&self, path: &std::path::Path) -> Option<std::path::PathBuf> {
         if path.is_absolute() || path.exists() {
             return None;
         }
@@ -2026,7 +2023,7 @@ impl App {
     ///
     /// On failure the settings keep what they were started with, rather than recording
     /// that everything was ejected.
-    fn mounted_paths(&self) -> ([Option<PathBuf>; 4], [Option<PathBuf>; 2]) {
+    pub(crate) fn mounted_paths(&self) -> ([Option<PathBuf>; 4], [Option<PathBuf>; 2]) {
         match self.session.try_with(|ctx| {
             let disks = std::array::from_fn(|n| ctx.disk.drives[n].path.clone());
             let tapes = std::array::from_fn(|n| ctx.tape.decks[n].path.clone());
@@ -2558,6 +2555,34 @@ impl App {
         }
     }
 
+    /// Take the disk out of `drive`, writing its changes back first, and say so. Shared by the
+    /// Storage tab and the media window.
+    pub(crate) fn eject_disk(&mut self, drive: usize) {
+        match self.session.with(move |ctx| {
+            let m = &mut ctx.machine;
+            ctx.disk.eject(m, drive)
+        }) {
+            // "written back" alone never said the disk came out, so the one action the user
+            // asked for went unconfirmed.
+            Ok(true) => self.say(format!("drive {drive} ejected, changes written back")),
+            Ok(false) => self.say(format!("drive {drive} ejected")),
+            Err(e) => self.fail(format!("drive {drive}: {e}")),
+        }
+    }
+
+    /// Take the tape out of `deck`. Shared by the Storage tab and the media window.
+    pub(crate) fn eject_tape(&mut self, deck: usize) {
+        self.session.with(move |ctx| {
+            let m = &mut ctx.machine;
+            ctx.tape.eject(m, deck);
+        });
+    }
+
+    /// Wind the tape in `deck` back to its start. Shared as [`eject_tape`](Self::eject_tape) is.
+    pub(crate) fn rewind_tape(&mut self, deck: usize) {
+        self.session.with(move |ctx| ctx.machine.rewind_tape(deck));
+    }
+
     /// Write every modified disk back to the file it came from, without ejecting.
     ///
     /// Shared by the toolbar button and the Storage tab's, so the two cannot drift.
@@ -2942,18 +2967,7 @@ impl App {
                     .on_hover_text("writes changes back to the file it came from")
                     .clicked()
                 {
-                    match self.session.with(move |ctx| {
-                        let m = &mut ctx.machine;
-                        ctx.disk.eject(m, drive)
-                    }) {
-                        // "written back" alone never said the disk came out, so the
-                        // one action the user asked for went unconfirmed.
-                        Ok(true) => {
-                            self.say(format!("drive {drive} ejected, changes written back"))
-                        }
-                        Ok(false) => self.say(format!("drive {drive} ejected")),
-                        Err(e) => self.fail(format!("drive {drive}: {e}")),
-                    }
+                    self.eject_disk(drive);
                 }
                 // `DiskHost::discard` has always existed and nothing called it, so the
                 // window could only ever eject *through* a write-back — there was no way

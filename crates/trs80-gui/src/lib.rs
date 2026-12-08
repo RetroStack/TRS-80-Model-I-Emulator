@@ -269,6 +269,14 @@ pub(crate) struct App {
     /// half-typed or invalid entry silently reverted with nothing said.
     pub(crate) disasm_text: String,
     pub(crate) mem_text: String,
+    /// The debugger's breakpoint address, as typed.
+    pub(crate) break_text: String,
+    /// Whether the debugger's listing moves to where the machine stops.
+    pub(crate) follow_pc: bool,
+    /// Where the machine last stopped, as the listing last followed it: a new stop is a PC
+    /// different from this, and only a new stop moves the listing, so an address typed
+    /// while stopped is not taken back on the next frame.
+    pub(crate) followed: Option<u16>,
     /// The media search path this window was started with — `--media-dir`, then the
     /// environment, then `./media`.
     ///
@@ -545,6 +553,9 @@ impl App {
             // select-all and Backspace put the old address back under the caret.
             disasm_text: "0000".into(),
             mem_text: "3C00".into(),
+            break_text: String::new(),
+            follow_pc: true,
+            followed: None,
             disasm_at: 0,
             mem_at: 0x3C00,
             media,

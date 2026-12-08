@@ -2849,6 +2849,22 @@ mod tests {
         harness.state().session.shutdown();
     }
 
+    /// A breakpoint the assembler armed, taken away in the debugger's list, takes the
+    /// assembler's mark with it, so the next load does not arm it again behind the list's back.
+    #[test]
+    fn removing_an_assemblers_breakpoint_in_the_debugger_takes_its_mark_too() {
+        let mut app = app();
+        app.editor
+            .set_text("\tORG\t7D00h\n\tLD\tA,5\n\tEND\t7D00h\n".to_owned(), None);
+        app.editor_toggle_break(2);
+        app.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
+        assert!(app.session.with(|c| c.machine.breakpoints.contains(0x7D00)));
+
+        app.debugger_remove_break(0x7D00);
+        assert!(!app.editor.breaks.contains(2), "the mark went too");
+        assert!(!app.session.with(|c| c.machine.breakpoints.contains(0x7D00)));
+    }
+
     /// A breakpoint asked for before there is a map is remembered, and armed when there is one.
     #[test]
     fn a_breakpoint_set_before_compiling_is_armed_by_the_compile() {

@@ -463,6 +463,16 @@ impl SourceBreaks {
         self.lines.contains(&line)
     }
 
+    /// The marked lines the editor armed at `addr`, so a breakpoint listed by address can be
+    /// taken away through the editor that owns it rather than from under it.
+    pub fn lines_armed_at(&self, addr: u16) -> Vec<u32> {
+        self.armed
+            .iter()
+            .filter(|&&(_, at)| at == addr)
+            .map(|&(line, _)| line)
+            .collect()
+    }
+
     /// Every marked line, ascending.
     pub fn lines(&self) -> impl Iterator<Item = u32> + '_ {
         self.lines.iter().copied()

@@ -683,6 +683,7 @@ fun MediaSheet(
     // A row's file waiting for a place to be exported to, and one waiting for a yes to delete.
     var exporting by remember { mutableStateOf<File?>(null) }
     var deleting by remember { mutableStateOf<File?>(null) }
+    var renaming by remember { mutableStateOf<File?>(null) }
     val exporter = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/octet-stream"),
     ) { uri ->
@@ -816,6 +817,7 @@ fun MediaSheet(
                     exporter.launch(file.name)
                 },
                 onDelete = { deleting = file },
+                onRename = { renaming = file },
             ) { action, slot ->
                 val name = "media/${file.name}"
                 when (action) {
@@ -828,11 +830,56 @@ fun MediaSheet(
         }
     }
 
+    fun names(list: org.json.JSONArray?) = (0 until (list?.length() ?: 0)).map {
+        val o = list!!.getJSONObject(it)
+        if (o.isNull("label")) null else o.getString("label")
+    }
+
+    // A library only grew: a file could be deleted but not given a better name.
+    renaming?.let { file ->
+        val held = inUse(file.name, names(drives), names(decks))
+        var typed by remember(file) { mutableStateOf(file.name) }
+        val problem = renameProblem(file.name, typed, files.map { it.name }.toSet(), held)
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text("Rename ${file.name}") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = typed,
+                        onValueChange = { typed = it },
+                        singleLine = true,
+                        enabled = held == null,
+                        label = { Text("New name") },
+                    )
+                    // Why Rename is greyed, said as it is typed.
+                    if (problem != null && typed != file.name || held != null) {
+                        Text(
+                            problem ?: "",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = problem == null,
+                    onClick = {
+                        renaming = null
+                        val to = File(file.parentFile, typed.trim())
+                        if (file.renameTo(to)) machine.say("renamed ${file.name} to ${to.name}")
+                        else machine.fail("${file.name} could not be renamed")
+                        onFilesChanged()
+                    },
+                ) { Text("Rename") }
+            },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } },
+        )
+    }
+
     deleting?.let { file ->
-        fun names(list: org.json.JSONArray?) = (0 until (list?.length() ?: 0)).map {
-            val o = list!!.getJSONObject(it)
-            if (o.isNull("label")) null else o.getString("label")
-        }
         val held = inUse(file.name, names(drives), names(decks))
         AlertDialog(
             onDismissRequest = { deleting = null },
@@ -1031,6 +1078,7 @@ private fun LibraryRow(
     onShare: () -> Unit,
     onExport: () -> Unit,
     onDelete: () -> Unit,
+    onRename: () -> Unit,
     onLoad: (Action, Int) -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -1096,12 +1144,14 @@ private fun LibraryRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        // Share, Export and Delete: the only ways a file leaves the app's private storage.
+        // Share, Export and Delete: the only ways a file leaves the app's private storage. And
+        // Rename, so a library is not stuck with the names files arrived with.
         Box {
             IconButton(Icon.MORE, "More", { menu = true })
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text("Share") }, onClick = { menu = false; onShare() })
                 DropdownMenuItem(text = { Text("Export…") }, onClick = { menu = false; onExport() })
+                DropdownMenuItem(text = { Text("Rename…") }, onClick = { menu = false; onRename() })
                 DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; onDelete() })
             }
         }

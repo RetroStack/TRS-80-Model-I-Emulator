@@ -37,6 +37,24 @@ internal fun inUse(name: String, drives: List<String?>, decks: List<String?>): S
     return null
 }
 
+/**
+ * Why [old] cannot be renamed to [typed], or null when it can. [taken] is every name in the
+ * library and [held] where the file is in use, as [inUse] says it: a file in a drive or deck is
+ * not renamed under the machine, whose write-back would look for it by its old name. Names are
+ * compared without case, so two files that differ only in it are not made.
+ */
+internal fun renameProblem(old: String, typed: String, taken: Set<String>, held: String?): String? {
+    val name = typed.trim()
+    return when {
+        held != null -> "$old is in $held. Take it out first, so nothing is lost."
+        name.isEmpty() -> "type a name"
+        '/' in name || '\\' in name || name.startsWith('.') -> "a name cannot hold a slash or start with a dot"
+        name == old -> "that is its name already"
+        taken.any { it.equals(name, ignoreCase = true) && it != old } -> "there is already a file called $name"
+        else -> null
+    }
+}
+
 /** Hand [file] to another app the person chooses. */
 fun share(context: Context, file: File) {
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)

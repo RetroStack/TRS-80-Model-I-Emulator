@@ -78,24 +78,27 @@ fun StatusBar(
             .padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            "%.2f MHz".format(status.measuredMhz),
-            style = Mono,
-            color = colors.onSurfaceVariant,
-            modifier = Modifier.width(72.dp),
-        )
-        Text(
-            "%.1fs".format(status.millis / 1000.0),
-            style = Mono,
-            color = colors.onSurfaceVariant,
-            modifier = Modifier.width(64.dp),
-        )
-        Text(
-            "PC %04X".format(status.pc),
-            style = Mono,
-            color = colors.onSurfaceVariant,
-            modifier = Modifier.width(68.dp),
-        )
+        // One stop for TalkBack rather than three: the speed, the time and where the processor is.
+        Row(Modifier.semantics(mergeDescendants = true) {}) {
+            Text(
+                "%.2f MHz".format(status.measuredMhz),
+                style = Mono,
+                color = colors.onSurfaceVariant,
+                modifier = Modifier.width(72.dp),
+            )
+            Text(
+                "%.1fs".format(status.millis / 1000.0),
+                style = Mono,
+                color = colors.onSurfaceVariant,
+                modifier = Modifier.width(64.dp),
+            )
+            Text(
+                "PC %04X".format(status.pc),
+                style = Mono,
+                color = colors.onSurfaceVariant,
+                modifier = Modifier.width(68.dp),
+            )
+        }
 
         // Offered for a few seconds after Power or a load, which threw memory away.
         if (undo != null) {

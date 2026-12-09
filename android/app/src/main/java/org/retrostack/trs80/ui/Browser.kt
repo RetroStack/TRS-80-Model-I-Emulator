@@ -212,8 +212,15 @@ fun MemoryPane(machine: Machine, memory: MemoryState, debug: Debug) {
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
             modifier = Modifier.width(96.dp),
         )
-        TextButton(onClick = { memory.go(memory.at - BROWSER_WIDTH * BROWSER_ROWS) }) { Text("<") }
-        TextButton(onClick = { memory.go(memory.at + BROWSER_WIDTH * BROWSER_ROWS) }) { Text(">") }
+        // Named, or a screen reader says "less than" and "greater than".
+        TextButton(
+            onClick = { memory.go(memory.at - BROWSER_WIDTH * BROWSER_ROWS) },
+            modifier = Modifier.semantics { contentDescription = "Previous page" },
+        ) { Text("<") }
+        TextButton(
+            onClick = { memory.go(memory.at + BROWSER_WIDTH * BROWSER_ROWS) },
+            modifier = Modifier.semantics { contentDescription = "Next page" },
+        ) { Text(">") }
         // The three places anybody debugging actually wants to look.
         TextButton(onClick = { memory.go(debug.pc) }) { Text("PC") }
         TextButton(onClick = { memory.go(debug.sp) }) { Text("SP") }
@@ -306,7 +313,7 @@ fun MemoryPane(machine: Machine, memory: MemoryState, debug: Debug) {
  *
  * Two things are said here rather than left to be discovered: a watch stops the machine on the
  * instruction *after* the access, because it is noticed once the access has happened; and watches
- * are part of a saved state while breakpoints are not, so Load State replaces them.
+ * are part of a saved state while breakpoints are not, so loading a state replaces them.
  */
 @Composable
 fun WatchPane(machine: Machine, memory: MemoryState, debug: Debug, onChanged: () -> Unit) {
@@ -368,7 +375,8 @@ fun WatchPane(machine: Machine, memory: MemoryState, debug: Debug, onChanged: ()
     }
     Text(
         "It stops on the instruction after the one that touched the range. Watches are part of " +
-            "a saved state, so Load State replaces them; breakpoints are not, and stay.",
+            "a saved state, so loading one (Load, on the toolbar) replaces them; breakpoints are " +
+                "not, and stay.",
         fontSize = 11.sp,
         lineHeight = 14.sp,
         color = colors.onSurfaceVariant,

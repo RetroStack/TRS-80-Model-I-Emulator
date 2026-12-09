@@ -69,16 +69,16 @@ import kotlin.math.roundToInt
  * The actions that can move into More when the bar is too short for them, in the order they go:
  * least reached for first. Power, Reset, Pause and Setup always stay on the bar.
  */
-enum class Tool(val icon: Icon, val caption: String) {
-    SHOT(Icon.CAMERA, "Shot"),
-    WRITE(Icon.WRITE_DISKS, "Write"),
-    LOAD(Icon.LOAD_STATE, "Load"),
-    SAVE(Icon.SAVE_STATE, "Save"),
-    DEBUG(Icon.CHIP, "Debug"),
-    PAD(Icon.GAMEPAD, "Pad"),
-    CODE(Icon.LISTING, "Code"),
-    KEYS(Icon.KEYBOARD, "Keys"),
-    MEDIA(Icon.MEDIA, "Media"),
+enum class Tool(val icon: Icon, val caption: String, val label: String) {
+    SHOT(Icon.CAMERA, "Shot", "Screenshot"),
+    WRITE(Icon.WRITE_DISKS, "Write", "Write disks back"),
+    LOAD(Icon.LOAD_STATE, "Load", "Load state"),
+    SAVE(Icon.SAVE_STATE, "Save", "Save state"),
+    DEBUG(Icon.CHIP, "Debug", "Debugger"),
+    PAD(Icon.GAMEPAD, "Pad", "Game pad settings"),
+    CODE(Icon.LISTING, "Code", "Assembler"),
+    KEYS(Icon.KEYBOARD, "Keys", "Drawn keyboard"),
+    MEDIA(Icon.MEDIA, "Media", "Media: disks and tapes"),
 }
 
 /**
@@ -190,6 +190,7 @@ fun Toolbar(
                     action(tool),
                     enabled(tool),
                     selected = toolSelected(tool, keyboardOpen, padOn),
+                    label = tool.label,
                 )
             }
         }
@@ -200,11 +201,12 @@ fun Toolbar(
                 .padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(Icon.POWER, "Power", onPower)
-            IconButton(Icon.RESET, "Reset", onReset)
+            IconButton(Icon.POWER, "Power", onPower, label = "Power off and on")
+            IconButton(Icon.RESET, "Reset", onReset, label = "Reset button")
+            // Resume, as the desktop and the debug controls say it: it was Run here.
             IconButton(
                 if (paused) Icon.PLAY else Icon.PAUSE,
-                if (paused) "Run" else "Pause",
+                if (paused) "Resume" else "Pause",
                 onPlayPause,
             )
 
@@ -235,7 +237,7 @@ private fun MoreMenu(tools: List<Tool>, action: (Tool) -> () -> Unit, enabled: (
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             tools.forEach { tool ->
                 DropdownMenuItem(
-                    text = { Text(tool.caption) },
+                    text = { Text(tool.label) },
                     leadingIcon = {
                         Canvas(Modifier.size(22.dp)) {
                             drawIcon(tool.icon, Rect(0f, 0f, size.width, size.height), ink)
@@ -296,6 +298,9 @@ fun IconButton(
     onClick: () -> Unit,
     enabled: Boolean = true,
     selected: Boolean? = null,
+    // What a screen reader says: the caption is a 9 sp word that fits under the icon, and
+    // "Shot" or "Write" alone said little.
+    label: String = caption,
 ) {
     val colors = MaterialTheme.colorScheme
     val on = selected == true
@@ -316,7 +321,7 @@ fun IconButton(
             .height(54.dp)
             .clickable(enabled = enabled, onClick = onClick)
             .semantics {
-                contentDescription = caption
+                contentDescription = label
                 role = Role.Button
                 // Only for a button that stays on; the rest have no selected state to report.
                 if (selected != null) this.selected = selected

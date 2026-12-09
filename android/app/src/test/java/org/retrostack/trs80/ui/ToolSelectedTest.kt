@@ -2,6 +2,7 @@ package org.retrostack.trs80.ui
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -24,5 +25,16 @@ class ToolSelectedTest {
         assertEquals("1.5x", speedSays(1.5))
         assertEquals("20x", speedSays(20.0))
         assertEquals("Max", speedSays(0.0))
+    }
+
+    @Test
+    fun `a terse caption is said in full`() {
+        assertEquals("Screenshot", Tool.SHOT.label)
+        assertEquals("Write disks back", Tool.WRITE.label)
+        assertEquals("Load state", Tool.LOAD.label)
+        assertEquals("Save state", Tool.SAVE.label)
+        for (tool in Tool.entries) {
+            assertTrue("${tool.name} says less than it shows", tool.label.length >= tool.caption.length)
+        }
     }
 }

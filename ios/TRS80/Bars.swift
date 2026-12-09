@@ -52,6 +52,22 @@ enum Tool: CaseIterable {
         case .media: "Media"
         }
     }
+
+    /// What VoiceOver says and a pointer's tooltip shows: the caption is a 9 pt word that fits
+    /// under the icon, and "Shot" or "Write" alone said little.
+    var label: String {
+        switch self {
+        case .shot: "Screenshot"
+        case .write: "Write disks back"
+        case .load: "Load state"
+        case .save: "Save state"
+        case .debug: "Debugger"
+        case .pad: "Game pad settings"
+        case .code: "Assembler"
+        case .keys: "Drawn keyboard"
+        case .media: "Media: disks and tapes"
+        }
+    }
 }
 
 /// How the bar fits a width: `compactSpeed` when the slider gives way to a menu of speeds, and
@@ -142,6 +158,7 @@ struct ToolbarView: View {
             IconButton(
                 icon: tool.icon,
                 caption: tool.caption,
+                label: tool.label,
                 enabled: enabled(tool),
                 selected: tool == .keys && keyboardShown,
                 action: action(tool)
@@ -156,7 +173,8 @@ struct ToolbarView: View {
             IconButton(icon: .reset, caption: "Reset", action: onReset)
             IconButton(
                 icon: paused ? .play : .pause,
-                caption: paused ? "Run" : "Pause",
+                // Resume, as the desktop and the debug controls say it: it was Run here.
+                caption: paused ? "Resume" : "Pause",
                 action: onPlayPause
             )
 
@@ -175,7 +193,7 @@ struct ToolbarView: View {
             if !plan.more.isEmpty {
                 Menu {
                     ForEach(plan.more.reversed(), id: \.self) { tool in
-                        Button(tool.caption, action: action(tool)).disabled(!enabled(tool))
+                        Button(tool.label, action: action(tool)).disabled(!enabled(tool))
                     }
                 } label: {
                     IconLabel(icon: .more, caption: "More")
@@ -224,6 +242,8 @@ struct SpeedChip: View {
 struct IconButton: View {
     let icon: Icon
     let caption: String
+    /// What VoiceOver says and a pointer's tooltip shows, when the caption alone says too little.
+    var label: String? = nil
     var enabled = true
     var selected = false
     let action: () -> Void
@@ -240,8 +260,9 @@ struct IconButton: View {
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
-        .accessibilityLabel(caption)
+        .accessibilityLabel(label ?? caption)
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .help(label ?? caption)
     }
 
     private var tint: Color {
@@ -338,15 +359,20 @@ struct StatusBarView: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Text(String(format: "%.2f MHz", status.measuredMhz))
-                .font(.readout).foregroundStyle(.secondary)
-                .frame(width: 74, alignment: .leading)
-            Text(String(format: "%.1fs", status.millis / 1000))
-                .font(.readout).foregroundStyle(.secondary)
-                .frame(width: 56, alignment: .leading)
-            Text(String(format: "PC %04X", status.pc))
-                .font(.readout).foregroundStyle(.secondary)
-                .frame(width: 68, alignment: .leading)
+            // One stop for VoiceOver rather than three: the speed, the time and where the
+            // processor is.
+            HStack(spacing: 10) {
+                Text(String(format: "%.2f MHz", status.measuredMhz))
+                    .font(.readout).foregroundStyle(.secondary)
+                    .frame(width: 74, alignment: .leading)
+                Text(String(format: "%.1fs", status.millis / 1000))
+                    .font(.readout).foregroundStyle(.secondary)
+                    .frame(width: 56, alignment: .leading)
+                Text(String(format: "PC %04X", status.pc))
+                    .font(.readout).foregroundStyle(.secondary)
+                    .frame(width: 68, alignment: .leading)
+            }
+            .accessibilityElement(children: .combine)
 
             // Offered for a few seconds after Power or a load, which threw memory away.
             if undo != nil {

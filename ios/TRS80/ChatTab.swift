@@ -542,7 +542,9 @@ private struct ChatRowView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 6))
         case "tool":
+            // The `>` marks a machine call for the eye; VoiceOver hears what was done.
             Text("> \(row.text)").font(.caption).foregroundStyle(.secondary)
+                .accessibilityLabel(row.text)
         case "note":
             Text(row.text).font(.caption).italic().foregroundStyle(.secondary)
         case "error":

@@ -97,8 +97,11 @@ struct MemoryPane: View {
                                 memory.cursor = v
                             }
                         }
+                    // Named, or VoiceOver says "less than" and "greater than".
                     Button("<") { memory.go(memory.at - browserWidth * browserRows) }
+                        .accessibilityLabel("Previous page")
                     Button(">") { memory.go(memory.at + browserWidth * browserRows) }
+                        .accessibilityLabel("Next page")
                     // The three places anybody debugging actually wants to look.
                     Button("PC") { memory.go(debug.pc) }
                     Button("SP") { memory.go(debug.sp) }
@@ -179,7 +182,7 @@ struct MemoryPane: View {
 ///
 /// Two things are said here rather than left to be discovered: a watch stops the machine on the
 /// instruction *after* the access, because it is noticed once the access has happened; and
-/// watches are part of a saved state while breakpoints are not, so Load State replaces them.
+/// watches are part of a saved state while breakpoints are not, so loading a state replaces them.
 struct WatchPane: View {
     let machine: Machine
     @Bindable var memory: MemoryState
@@ -233,7 +236,8 @@ struct WatchPane: View {
 
             Text(
                 "It stops on the instruction after the one that touched the range. Watches are "
-                    + "part of a saved state, so Load State replaces them; breakpoints are not, "
+                    + "part of a saved state, so loading one (Load, on the toolbar) replaces them; "
+                    + "breakpoints are not, "
                     + "and stay."
             )
             .font(.caption)

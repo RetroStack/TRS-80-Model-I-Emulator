@@ -42,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -583,7 +584,13 @@ private fun ChatRow(row: ChatState.Row) {
                 modifier = boxed.horizontalScroll(rememberScrollState()),
             )
         }
-        "tool" -> Text("> ${row.text}", color = colors.onSurfaceVariant, fontSize = 12.sp)
+        // The `>` marks a machine call for the eye; a screen reader hears what was done.
+        "tool" -> Text(
+            "> ${row.text}",
+            color = colors.onSurfaceVariant,
+            fontSize = 12.sp,
+            modifier = Modifier.clearAndSetSemantics { contentDescription = row.text },
+        )
         "note" -> Text(row.text, color = colors.onSurfaceVariant, fontSize = 12.sp, fontStyle = FontStyle.Italic)
         "error" -> Text(row.text, color = colors.error)
         else -> SelectionContainer { Text(row.text) }

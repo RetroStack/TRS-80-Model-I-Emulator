@@ -216,6 +216,8 @@ struct EditorView: View {
     /// The cycle count it stopped at, which tells a breakpoint hit again at the same address
     /// from the last stop there.
     let pausedCycles: UInt64?
+    /// The frame clock, read only by the Screen tab: see `FrameClock`.
+    var clock = FrameClock()
 
     @Environment(\.colorScheme) private var scheme
     @State private var jump: CodeTextView.Jump?
@@ -627,6 +629,8 @@ struct EditorView: View {
         ScrollView {
             Group {
                 switch model.pane {
+                case .screen:
+                    LiveScreen(machine: machine, clock: clock)
                 case .registers:
                     registers
                 case .errors:

@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
@@ -294,6 +295,8 @@ fun EditorSheet(
     chat: ChatTabState,
     status: Status,
     below: () -> Float?,
+    // Read only by the Screen tab, so the rest of the sheet is not recomposed with every frame.
+    generation: () -> Long = { 0L },
 ) {
     val colors = MaterialTheme.colorScheme
     var view by remember { mutableStateOf<CodeEditText?>(null) }
@@ -700,6 +703,11 @@ fun EditorSheet(
             } else if (state.panelOpen) {
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                     when (state.pane) {
+                        Pane.SCREEN -> LiveScreen(
+                            machine,
+                            generation,
+                            Modifier.fillMaxWidth().aspectRatio(SCREEN_ASPECT),
+                        )
                         Pane.REGISTERS -> RegistersPane(debug)
                         Pane.ERRORS -> ErrorsPane(state.report) {
                             view?.goTo(it.line, it.column, it.length)

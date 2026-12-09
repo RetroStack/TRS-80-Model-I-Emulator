@@ -13,7 +13,9 @@ struct ContentView: View {
     /// The machine someone last chose, so the app comes back as they left it.
     @AppStorage("config") private var savedConfig = ""
 
-    @State private var generation: UInt64 = 0
+    /// The frame clock's count, in an object so the editor's Screen tab can follow it without
+    /// the editor being rebuilt every frame: see `FrameClock`.
+    @State private var clock = FrameClock()
     @State private var sheet: Sheet?
     /// Whether the keyboard was left out (1) or put away (2); 0 until it is first chosen, when
     /// the height of the column decides: on a phone on its side it left the picture 28 pt tall.
@@ -112,7 +114,8 @@ struct ContentView: View {
                         chat: chat,
                         paused: machine.status.paused,
                         pausedAt: machine.status.paused ? machine.status.pc : nil,
-                        pausedCycles: machine.status.paused ? machine.status.cycles : nil
+                        pausedCycles: machine.status.paused ? machine.status.cycles : nil,
+                        clock: clock
                     )
                 }
                 // Kept above the machine while it slides away, rather than dropped under it.
@@ -126,7 +129,7 @@ struct ContentView: View {
         // than the panel refreshes buys nothing.
         .task {
             while !Task.isCancelled {
-                if machine.poll() { generation &+= 1 }
+                if machine.poll() { clock.generation &+= 1 }
                 try? await Task.sleep(for: .milliseconds(16))
             }
         }
@@ -274,7 +277,7 @@ struct ContentView: View {
             BarRule()
 
             ZStack(alignment: .topTrailing) {
-                ScreenView(machine: machine, generation: generation)
+                ScreenView(machine: machine, generation: clock.generation)
                     // A long press offers Paste: what was copied is typed into the machine at
                     // the ROM's pace. The bridge could always type, and nothing called it.
                     .contextMenu {
@@ -387,7 +390,7 @@ struct ContentView: View {
         // nothing else would ask for a redraw. This is the mistake the desktop build made
         // and fixed: with the cache keyed on video RAM alone, both options were dead
         // exactly at a READY prompt — which is where someone stands when they try them.
-        generation &+= 1
+        clock.generation &+= 1
     }
 
     private func refreshPanels() {

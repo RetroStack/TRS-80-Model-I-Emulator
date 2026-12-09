@@ -91,6 +91,18 @@ private fun DrawScope.drawTube(bitmap: Bitmap) {
     )
 }
 
+/** The picture's width over its height, with the machine's own dot shape. */
+val SCREEN_ASPECT = Native.SCREEN_W * PIXEL_ASPECT / Native.SCREEN_H
+
+/**
+ * The screen, redrawn as the machine moves, for a place that must not itself be recomposed with
+ * every frame: [generation] is read here, so only this recomposes. The assembler's Screen tab.
+ */
+@Composable
+fun LiveScreen(machine: Machine, generation: () -> Long, modifier: Modifier = Modifier) {
+    Screen(machine, modifier, generation())
+}
+
 /** The screen with something drawn over it — a message, or a paused overlay. */
 @Composable
 fun ScreenWith(

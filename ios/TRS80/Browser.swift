@@ -17,6 +17,8 @@ let browserRows = 8
 /// Which of the panel's six things is showing. Errors comes second, beside the registers, because
 /// a build that fails turns the panel to it.
 enum Pane: String, CaseIterable, Identifiable {
+    /// The machine's own screen: the editor covers the main one.
+    case screen = "Screen"
     case registers = "Registers"
     case errors = "Errors"
     case report = "Report"

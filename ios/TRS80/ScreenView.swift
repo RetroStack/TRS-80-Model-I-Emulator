@@ -19,6 +19,30 @@ import SwiftUI
 /// `CGImage` is made from a data provider over a *copy* — `CGDataProvider` does not take a
 /// copy of its own, and a provider pointing at a buffer that is about to be overwritten is
 /// a picture that tears. The copy is 590 KB and happens only when the picture changed.
+/// The frame clock's count, as an object a view can be handed without being rebuilt by it: only a
+/// body that reads `generation` is redrawn as it moves. The assembler's Screen tab reads it; the
+/// editor around it, whose text view compares the whole buffer whenever it is rebuilt, does not.
+@Observable
+final class FrameClock {
+    var generation: UInt64 = 0
+}
+
+/// The screen as the frame clock moves, for the assembler's Screen tab: what a program prints can
+/// be watched while it is stepped through, which the editor over the machine hid.
+struct LiveScreen: View {
+    let machine: Machine
+    let clock: FrameClock
+
+    var body: some View {
+        ScreenView(machine: machine, generation: clock.generation)
+            .aspectRatio(
+                CGFloat(Native.frameWidth) * Native.pixelAspect / (CGFloat(Native.frameHeight) / 2),
+                contentMode: .fit
+            )
+            .accessibilityLabel("TRS-80 screen")
+    }
+}
+
 struct ScreenView: View {
     let machine: Machine
     /// Bumped whenever the picture moved, which is what makes this redraw.

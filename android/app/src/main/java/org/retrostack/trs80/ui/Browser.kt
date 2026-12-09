@@ -69,7 +69,7 @@ const val BROWSER_ROWS = 8
  * Which of the panel's six things is showing. Errors comes second, beside the registers, because
  * a build that fails turns the panel to it.
  */
-enum class Pane { REGISTERS, ERRORS, REPORT, MEMORY, WATCH, CHAT }
+enum class Pane { SCREEN, REGISTERS, ERRORS, REPORT, MEMORY, WATCH, CHAT }
 
 /** What the browser remembers between openings of the editor. */
 @Stable
@@ -143,6 +143,9 @@ fun PaneTabs(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             for ((p, name) in listOf(
+                // The machine's own screen, so what a program prints can be watched while it is
+                // stepped through: the editor covers the main one.
+                Pane.SCREEN to "Screen",
                 Pane.REGISTERS to "Registers",
                 Pane.ERRORS to "Errors",
                 Pane.REPORT to "Report",

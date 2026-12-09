@@ -789,14 +789,21 @@ private fun Emulator(
                     onPadChanged(machine.padJson())
                 }
 
-                Sheet.EDITOR -> EditorSheet(machine, editor, chat, status, below = {
-                    // Unknown until the sheet has measured itself and has stops to be at.
-                    try {
-                        state.requireOffset()
-                    } catch (e: IllegalStateException) {
-                        null
-                    }
-                })
+                Sheet.EDITOR -> EditorSheet(
+                    machine,
+                    editor,
+                    chat,
+                    status,
+                    below = {
+                        // Unknown until the sheet has measured itself and has stops to be at.
+                        try {
+                            state.requireOffset()
+                        } catch (e: IllegalStateException) {
+                            null
+                        }
+                    },
+                    generation = { generation },
+                )
 
                 Sheet.MEDIA -> MediaSheet(
                     machine = machine,

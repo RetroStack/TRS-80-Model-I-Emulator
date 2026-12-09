@@ -2,7 +2,7 @@
 
 use crate::container::{write_tape, Container};
 use crate::{print_screen, MachineArgs};
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 use clap::Args;
 use std::path::PathBuf;
 use trs80_agent::{Agent, Request, RunReq};
@@ -49,8 +49,7 @@ pub struct AsmArgs {
 }
 
 pub fn asm(args: AsmArgs) -> Result<()> {
-    let src = std::fs::read_to_string(&args.source)
-        .with_context(|| format!("reading {}", args.source.display()))?;
+    let src = crate::read_text(&args.source)?;
 
     let mut opts = trs80_asm::Options {
         origin: match &args.org {
@@ -69,7 +68,7 @@ pub fn asm(args: AsmArgs) -> Result<()> {
         .to_path_buf();
     opts.include = Some(Box::new(move |name: &str| {
         let path = dir.join(name);
-        std::fs::read_to_string(&path).map_err(|e| format!("reading {}: {e}", path.display()))
+        crate::read_text(&path).map_err(|e| format!("{e:#}"))
     }));
 
     // Printed here rather than returned, so anyhow does not add its own `Error:` in

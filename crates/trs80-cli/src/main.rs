@@ -709,7 +709,7 @@ impl MachineArgs {
     }
 
     fn roms(&self) -> Result<Roms> {
-        let read = |p: &PathBuf| std::fs::read(p).with_context(|| format!("reading {p:?}"));
+        let read = |p: &PathBuf| read_file(p);
         let named = |s: &String| {
             CharSet::parse(s)
                 .map(|c| c.bytes().to_vec())
@@ -980,7 +980,7 @@ impl MachineArgs {
         let readable = |p: &PathBuf| -> Result<()> {
             std::fs::metadata(p)
                 .map(|_| ())
-                .with_context(|| format!("reading {p:?}"))
+                .with_context(|| format!("reading {}", p.display()))
         };
         for path in disks.iter().flatten() {
             readable(path)?;
@@ -1593,6 +1593,18 @@ pub(crate) fn say(text: &str) {
     }
 }
 
+/// The bytes of the file at `path`, or why not, naming the file: `reading <path>`, the words
+/// every reader in this crate uses. Each site used to write out its own `with_context`, and two
+/// said the path as a quoted Rust string.
+pub(crate) fn read_file(path: &Path) -> Result<Vec<u8>> {
+    std::fs::read(path).with_context(|| format!("reading {}", path.display()))
+}
+
+/// The text of the file at `path`, or why not, naming the file. See [`read_file`].
+pub(crate) fn read_text(path: &Path) -> Result<String> {
+    std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))
+}
+
 /// Write `bytes` to `path`, and say so on stderr when that replaced a file.
 ///
 /// These writers overwrite, as they always have; `disk` and `dos` refuse without `--force`,
@@ -1772,9 +1784,7 @@ fn load_file(
     // Tape goes in a deck by path; source is read here so a relative path means
     // what the shell meant by it.
     if kind == "asm" || kind == "bas" {
-        req.source = Some(
-            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?,
-        );
+        req.source = Some(read_text(path)?);
         let out = agent.dispatch(trs80_agent::Request::Trs80File(req))?;
         return Ok((out.to_text(), out.entry()));
     }
@@ -1827,8 +1837,7 @@ fn run_steps(args: &RunArgs, session: &Session, agent: &mut Agent) -> Result<boo
     }
     let settle = type_timeout(args);
     if let Some(path) = &args.type_basic {
-        let source =
-            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let source = read_text(path)?;
         for line in source.lines() {
             type_text(agent, format!("{line}\n"), settle)?;
         }

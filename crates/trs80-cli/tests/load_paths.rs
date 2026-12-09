@@ -271,3 +271,20 @@ fn a_file_that_cannot_be_read_or_written_is_named() {
     assert!(!ok);
     assert!(text.contains("shot.png"), "{text}");
 }
+
+/// A ROM or disk that is not there is named the way every other unreadable file is,
+/// `reading <path>`, not as a quoted Rust string: `reading "/…/rom.bin"` was the only place
+/// a path came out with quotes, and with backslashes doubled on Windows.
+#[test]
+fn a_missing_rom_or_disk_is_named_as_typed() {
+    let dir = Scratch::new("unquoted");
+    for (flag, name) in [("--rom-image", "rom.bin"), ("--disk0", "drive.dsk")] {
+        let missing = dir.path().join(name);
+        let (text, ok) = run(None, &["run", "--no-boot", flag, missing.to_str().unwrap()]);
+        assert!(!ok, "{flag}: {text}");
+        assert!(
+            text.contains(&format!("reading {}", missing.display())),
+            "{flag}: {text}"
+        );
+    }
+}

@@ -3,7 +3,7 @@
 use crate::asm::{emit, geometry, level_two_geometry, Status};
 use crate::container::{read_tape, write_tape, Container};
 use crate::{print_screen, MachineArgs};
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 use clap::{Args, Subcommand};
 use std::path::PathBuf;
 use trs80_agent::{Agent, Request};
@@ -105,8 +105,7 @@ fn tokens() -> Tokens {
 }
 
 fn tokenize(a: TokenizeArgs) -> Result<()> {
-    let src = std::fs::read_to_string(&a.source)
-        .with_context(|| format!("reading {}", a.source.display()))?;
+    let src = crate::read_text(&a.source)?;
     let program = trs80_basic::tokenize(&src, &tokens()).map_err(|errs| {
         anyhow::anyhow!(
             "{}",
@@ -158,7 +157,7 @@ fn name_byte(name: char) -> Result<u8> {
 }
 
 fn detokenize(a: DetokenizeArgs) -> Result<()> {
-    let raw = std::fs::read(&a.input).with_context(|| format!("reading {}", a.input.display()))?;
+    let raw = crate::read_file(&a.input)?;
     let fmt = match &a.format {
         Some(f) => Container::parse(f)?,
         None => Container::of_path(&a.input),
@@ -195,8 +194,7 @@ fn detokenize(a: DetokenizeArgs) -> Result<()> {
 }
 
 fn run(a: BasicRunArgs) -> Result<()> {
-    let src = std::fs::read_to_string(&a.source)
-        .with_context(|| format!("reading {}", a.source.display()))?;
+    let src = crate::read_text(&a.source)?;
     let (session, mut agent) = crate::booted_agent(&a.machine, true)?;
     // Ended like every other session, whichever way the steps go: this used to end with
     // a bare shutdown, so `--record`, `--serial-log` and `--save-disks` did nothing.

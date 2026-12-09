@@ -100,7 +100,7 @@ fn convert(a: ConvertArgs) -> Result<()> {
 }
 
 fn info(a: InfoArgs) -> Result<()> {
-    let raw = std::fs::read(&a.input).with_context(|| format!("reading {}", a.input.display()))?;
+    let raw = crate::read_file(&a.input)?;
     let fmt = Container::of_path(&a.input);
     if !fmt.is_tape() {
         bail!("{} is not a tape container", a.input.display());

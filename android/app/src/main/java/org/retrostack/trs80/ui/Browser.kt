@@ -192,7 +192,8 @@ fun MemoryPane(machine: Machine, memory: MemoryState, debug: Debug) {
     val page = remember(memory.at, memory.cursor, debug) {
         machine.memory(memory.at, BROWSER_ROWS, BROWSER_WIDTH, memory.cursor)
     }
-    val mono = Modifier.padding(horizontal = 2.dp)
+    // Room enough to tap one byte and not its neighbour: it was about 18 by 16.
+    val mono = Modifier.padding(horizontal = 5.dp, vertical = 8.dp)
 
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),

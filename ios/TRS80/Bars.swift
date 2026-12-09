@@ -326,9 +326,12 @@ struct SpeedControl: View {
             .accessibilityLabel("Speed")
             .accessibilityValue(isMax ? "maximum" : "\(formatted(shown)) times")
 
-            Button(isMax ? "1x" : "Max") { onSpeed(isMax ? 1 : 0) }
-                .font(.readout)
-                .buttonStyle(.bordered)
+            // A finger's height to tap: the bordered word alone was about 28 pt.
+            Button { onSpeed(isMax ? 1 : 0) } label: {
+                Text(isMax ? "1x" : "Max").frame(minWidth: 30, minHeight: 34)
+            }
+            .font(.readout)
+            .buttonStyle(.bordered)
         }
     }
 
@@ -356,49 +359,68 @@ struct StatusBarView: View {
     let onLamp: (Lamp) -> Void
 
     @Environment(\.colorScheme) private var scheme
+    /// The width the bar was given, measured: whether the lamps share the readouts' line.
+    @State private var width = 1000.0
 
     var body: some View {
-        HStack(spacing: 10) {
-            // One stop for VoiceOver rather than three: the speed, the time and where the
-            // processor is.
+        // The lamps are a finger's size, so on a phone held upright they take a line of their own
+        // under the readouts rather than running off the edge with the speaker's switch among them.
+        VStack(alignment: .trailing, spacing: 0) {
             HStack(spacing: 10) {
-                Text(String(format: "%.2f MHz", status.measuredMhz))
-                    .font(.readout).foregroundStyle(.secondary)
-                    .frame(width: 74, alignment: .leading)
-                Text(String(format: "%.1fs", status.millis / 1000))
-                    .font(.readout).foregroundStyle(.secondary)
-                    .frame(width: 56, alignment: .leading)
-                Text(String(format: "PC %04X", status.pc))
-                    .font(.readout).foregroundStyle(.secondary)
-                    .frame(width: 68, alignment: .leading)
+                readouts
+                if statusOnOneLine(width: width) {
+                    Spacer(minLength: 8)
+                    LampRow(lamps: lamps, onLamp: onLamp)
+                }
             }
-            .accessibilityElement(children: .combine)
-
-            // Offered for a few seconds after Power or a load, which threw memory away.
-            if undo != nil {
-                Button("Undo", action: onUndo).font(.readout)
+            if !statusOnOneLine(width: width) {
+                LampRow(lamps: lamps, onLamp: onLamp)
             }
-
-            if let message {
-                // The one variable-length thing on the bar, so the one that has to give. A tap
-                // opens the recent messages, where the whole of it can be read and copied.
-                Text(message.shown)
-                    .font(.readout)
-                    .foregroundStyle(message.failed ? Color.red : Color.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .contentShape(Rectangle())
-                    .onTapGesture(perform: onMessage)
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityHint("Shows recent messages")
-            }
-
-            Spacer(minLength: 8)
-            LampRow(lamps: lamps, onLamp: onLamp)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 4)
         .background(Color(.systemBackground))
+        .onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
+    }
+
+    /// The numbers, the undo and the last message: the part of the bar that is not lamps.
+    @ViewBuilder private var readouts: some View {
+        // One stop for VoiceOver rather than three: the speed, the time and where the
+        // processor is.
+        HStack(spacing: 10) {
+            Text(String(format: "%.2f MHz", status.measuredMhz))
+                .font(.readout).foregroundStyle(.secondary)
+                .frame(width: 74, alignment: .leading)
+            Text(String(format: "%.1fs", status.millis / 1000))
+                .font(.readout).foregroundStyle(.secondary)
+                .frame(width: 56, alignment: .leading)
+            Text(String(format: "PC %04X", status.pc))
+                .font(.readout).foregroundStyle(.secondary)
+                .frame(width: 68, alignment: .leading)
+        }
+        .accessibilityElement(children: .combine)
+
+        // Offered for a few seconds after Power or a load, which threw memory away.
+        if undo != nil {
+            Button("Undo", action: onUndo).font(.readout)
+        }
+
+        if let message {
+            // The one variable-length thing on the bar, so the one that has to give. A tap
+            // opens the recent messages, where the whole of it can be read and copied.
+            Text(message.shown)
+                .font(.readout)
+                .foregroundStyle(message.failed ? Color.red : Color.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onMessage)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint("Shows recent messages")
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            Spacer(minLength: 0)
+        }
     }
 }
 
@@ -461,6 +483,9 @@ func lampTip(_ lamp: Lamp, _ state: Lamp.State) -> String {
     return "\(lamp.label.prefix(1).uppercased())\(lamp.label.dropFirst()): \(lamp.words(state))"
 }
 
+/// Whether the status bar holds the readouts, some message and the lamps on one line, in points.
+func statusOnOneLine(width: Double) -> Bool { width >= 648 }
+
 /// The seven lamps, in the order of the machine they describe.
 struct LampRow: View {
     let lamps: [Lamp.State]
@@ -469,7 +494,7 @@ struct LampRow: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 0) {
             ForEach(Lamp.allCases) { lamp in
                 let state = lamps.indices.contains(lamp.rawValue)
                     ? lamps[lamp.rawValue]
@@ -486,6 +511,8 @@ struct LampRow: View {
                                 : Palette.lamp(state.level, dark: scheme == .dark)
                         )
                         .frame(width: 26, height: 28)
+                        // A finger's size to tap, with the icon drawn as small as it was.
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

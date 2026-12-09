@@ -11,7 +11,10 @@ import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.InputDevice
+import android.view.ActionMode
 import android.view.KeyEvent
+import android.view.Menu
+import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -266,6 +269,24 @@ class CodeEditText(context: Context) : FrameLayout(context) {
             showLine(line)
             true
         }
+        // Toggle breakpoint in the menu a tap on the caret or a selection brings up: the line
+        // numbers it otherwise takes are about 16 dp tall.
+        val breakpointItem = object : ActionMode.Callback {
+            override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+                menu.add(Menu.NONE, TOGGLE_BREAKPOINT, Menu.CATEGORY_SECONDARY, "Toggle breakpoint")
+                return true
+            }
+            override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = false
+            override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+                if (item.itemId != TOGGLE_BREAKPOINT) return false
+                onGutterTap(lineOf(source(), editor.selectionStart))
+                mode.finish()
+                return true
+            }
+            override fun onDestroyActionMode(mode: ActionMode) = Unit
+        }
+        editor.customInsertionActionModeCallback = breakpointItem
+        editor.customSelectionActionModeCallback = breakpointItem
         // A value shown in the bubble is read out as it appears: it was there for four seconds,
         // and silent.
         ViewCompat.setAccessibilityLiveRegion(bubble, ViewCompat.ACCESSIBILITY_LIVE_REGION_POLITE)
@@ -663,6 +684,9 @@ class CodeEditText(context: Context) : FrameLayout(context) {
 
         /** How long a mouse rests on a word before its value shows: a desktop's tooltip delay. */
         const val HOVER_MS = 500L
+
+        /** The menu item Toggle breakpoint adds to the text's own menu. */
+        const val TOGGLE_BREAKPOINT = 0x7D00
     }
 }
 

@@ -7,7 +7,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -71,63 +74,86 @@ fun StatusBar(
     onMessage: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
-    Row(
-        modifier
-            .fillMaxWidth()
-            .background(colors.surface)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // One stop for TalkBack rather than three: the speed, the time and where the processor is.
-        Row(Modifier.semantics(mergeDescendants = true) {}) {
-            Text(
-                "%.2f MHz".format(status.measuredMhz),
-                style = Mono,
-                color = colors.onSurfaceVariant,
-                modifier = Modifier.width(72.dp),
-            )
-            Text(
-                "%.1fs".format(status.millis / 1000.0),
-                style = Mono,
-                color = colors.onSurfaceVariant,
-                modifier = Modifier.width(64.dp),
-            )
-            Text(
-                "PC %04X".format(status.pc),
-                style = Mono,
-                color = colors.onSurfaceVariant,
-                modifier = Modifier.width(68.dp),
-            )
+    // The lamps are a finger's size, so on a phone held upright they take a line of their own
+    // under the readouts rather than running off the edge with the speaker's switch among them.
+    BoxWithConstraints(modifier.fillMaxWidth().background(colors.surface)) {
+        val oneLine = statusOnOneLine(maxWidth.value)
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Readouts(status, message, failed, undo, onUndo, onMessage)
+                if (oneLine) LampRow(lamps, onLamp)
+            }
+            if (!oneLine) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    LampRow(lamps, onLamp)
+                }
+            }
         }
+    }
+}
 
-        // Offered for a few seconds after Power or a load, which threw memory away.
-        if (undo != null) {
-            Spacer(Modifier.width(8.dp))
-            TextButton(onClick = onUndo) { Text("Undo", style = Mono) }
-        }
+/** What the status bar needs, in dp, to hold the readouts, some message and the lamps on one line. */
+internal fun statusOnOneLine(width: Float): Boolean = width >= 640f
 
-        // Whatever happened last, truncated rather than allowed to push the lamps off the
-        // edge. It is the one variable-length thing on the bar, so it is the one that has
-        // to give. It takes all the room the lamps leave: it shared it with the gap beside the
-        // lamps, which left it about 24 characters. A tap opens the recent messages, where the
-        // whole of it can be read and copied, and TalkBack reads each new one as it arrives.
-        if (message != null) {
-            Spacer(Modifier.width(8.dp))
-            Text(
-                shown(message, failed),
-                style = Mono,
-                color = if (failed) colors.error else colors.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable(onClickLabel = "show recent messages", onClick = onMessage)
-                    .semantics { liveRegion = LiveRegionMode.Polite },
-            )
-        } else {
-            Spacer(Modifier.weight(1f))
-        }
-        LampRow(lamps, onLamp)
+/** The numbers, the undo and the last message: the part of the bar that is not lamps. */
+@Composable
+private fun RowScope.Readouts(
+    status: Status,
+    message: String?,
+    failed: Boolean,
+    undo: String?,
+    onUndo: () -> Unit,
+    onMessage: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    // One stop for TalkBack rather than three: the speed, the time and where the processor is.
+    Row(Modifier.semantics(mergeDescendants = true) {}) {
+        Text(
+            "%.2f MHz".format(status.measuredMhz),
+            style = Mono,
+            color = colors.onSurfaceVariant,
+            modifier = Modifier.width(72.dp),
+        )
+        Text(
+            "%.1fs".format(status.millis / 1000.0),
+            style = Mono,
+            color = colors.onSurfaceVariant,
+            modifier = Modifier.width(64.dp),
+        )
+        Text(
+            "PC %04X".format(status.pc),
+            style = Mono,
+            color = colors.onSurfaceVariant,
+            modifier = Modifier.width(68.dp),
+        )
+    }
+
+    // Offered for a few seconds after Power or a load, which threw memory away.
+    if (undo != null) {
+        Spacer(Modifier.width(8.dp))
+        TextButton(onClick = onUndo) { Text("Undo", style = Mono) }
+    }
+
+    // Whatever happened last, truncated rather than allowed to push the lamps off the
+    // edge. It is the one variable-length thing on the bar, so it is the one that has
+    // to give. It takes all the room the lamps leave: it shared it with the gap beside the
+    // lamps, which left it about 24 characters. A tap opens the recent messages, where the
+    // whole of it can be read and copied, and TalkBack reads each new one as it arrives.
+    if (message != null) {
+        Spacer(Modifier.width(8.dp))
+        Text(
+            shown(message, failed),
+            style = Mono,
+            color = if (failed) colors.error else colors.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f)
+                .clickable(onClickLabel = "show recent messages", onClick = onMessage)
+                .semantics { liveRegion = LiveRegionMode.Polite },
+        )
+    } else {
+        Spacer(Modifier.weight(1f))
     }
 }
 
@@ -250,9 +276,10 @@ fun LampRow(lamps: List<Lamp.State>, onLamp: (Lamp) -> Unit) {
                 tooltip = { PlainTooltip { Text(lampTip(lamp, state)) } },
                 state = rememberTooltipState(),
             ) {
+                // A finger's size to tap, with the icon drawn as small as it was.
                 Box(
                     Modifier
-                        .size(30.dp)
+                        .size(48.dp)
                         .then(target),
                     contentAlignment = Alignment.Center,
                 ) {

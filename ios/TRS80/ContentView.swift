@@ -335,7 +335,7 @@ struct ContentView: View {
 
     /// What the toolbar, the status bar and the rules between take from the machine's column, in
     /// points: the rest is shared by the screen and the drawn keyboard.
-    private static let bars = 90.0
+    private static let bars = 110.0
 
     // MARK: - Actions
 

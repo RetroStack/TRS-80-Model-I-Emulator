@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -92,7 +93,7 @@ internal data class ToolbarPlan(val compactSpeed: Boolean, val more: List<Tool>)
 private const val BUTTON = 52f
 private const val EDGES = 12f
 private const val GAPS = 20f
-private const val SPEED_FULL = 236f
+private const val SPEED_FULL = 250f
 private const val SPEED_CHIP = 64f
 private const val ALWAYS = 4
 
@@ -391,11 +392,14 @@ private fun SpeedGroup(speed: Double, onSpeed: (Double) -> Unit) {
             color = if (max) MaterialTheme.colorScheme.primary
             else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
+                // A finger's size to tap: the word alone was about 34 by 28.
+                .minimumInteractiveComponentSize()
                 .clip(RoundedCornerShape(4.dp))
                 // A switch, on at Max: a tap there goes back to 1x.
                 .toggleable(value = max, role = Role.Switch) { onSpeed(if (max) 1.0 else 0.0) }
                 .semantics { contentDescription = "Max speed" }
-                .padding(horizontal = 6.dp, vertical = 6.dp),
+                .padding(horizontal = 10.dp, vertical = 12.dp),
+            textAlign = TextAlign.Center,
         )
     }
 }

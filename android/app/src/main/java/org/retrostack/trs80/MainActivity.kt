@@ -397,7 +397,7 @@ class MainActivity : ComponentActivity() {
  * What the toolbar, the status bar and the rules between take from the machine's column, in dp:
  * the rest is shared by the screen and the drawn keyboard.
  */
-private const val BARS = 92f
+private const val BARS = 120f
 
 /** How often an open sheet's panel details are read again, in milliseconds. */
 private const val DETAILS_MS = 250L

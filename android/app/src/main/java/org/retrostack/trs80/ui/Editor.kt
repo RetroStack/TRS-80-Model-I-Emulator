@@ -7,6 +7,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -770,16 +771,22 @@ private fun ErrorsPane(out: Build?, onGo: (Build.Problem) -> Unit) {
         )
         else -> {
             out.problems.forEach { problem ->
-                Text(
-                    "${problem.line}:${problem.column + 1}  ${problem.message}",
-                    color = if (problem.error) colors.error else colors.onSurfaceVariant,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    modifier = Modifier
+                // A finger's height to tap: a row was about 23 dp.
+                Box(
+                    Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .clickable { onGo(problem) }
                         .padding(vertical = 4.dp),
-                )
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(
+                        "${problem.line}:${problem.column + 1}  ${problem.message}",
+                        color = if (problem.error) colors.error else colors.onSurfaceVariant,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                    )
+                }
             }
             if (out.truncated > 0) {
                 Text(

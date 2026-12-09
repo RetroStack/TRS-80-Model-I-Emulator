@@ -116,8 +116,11 @@ struct MemoryPane: View {
                     Spacer().frame(width: 6)
                     ForEach(Array(row.bytes.enumerated()), id: \.offset) { i, byte in
                         let addr = (row.addr + i) & 0xFFFF
+                        // Room enough to tap one byte and not its neighbour: it was about 18 by 15.
                         Text(String(format: "%02X", byte))
-                            .padding(.horizontal, 2)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 9)
+                            .contentShape(Rectangle())
                             // The background's colour on the accent, which in dark mode is a
                             // light blue that white on it read at about 2:1.
                             .foregroundStyle(addr == memory.cursor ? Color(.systemBackground) : Color.primary)

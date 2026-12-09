@@ -12,6 +12,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import org.retrostack.trs80.Machine
@@ -52,7 +55,16 @@ fun Screen(machine: Machine, modifier: Modifier = Modifier, generation: Long) {
         Bitmap.createBitmap(Native.SCREEN_W, Native.FRAME_H, Bitmap.Config.ARGB_8888)
     }
 
-    Canvas(modifier.fillMaxSize()) {
+    // For TalkBack, what the screen says, as VoiceOver reads it on iOS: the canvas gave a screen
+    // reader nothing. Read from Rust only when the semantics are asked for, which is when a
+    // screen reader is listening, and again with each new frame.
+    val text = remember(generation) { lazy { machine.screenText() } }
+    Canvas(
+        modifier.fillMaxSize().semantics {
+            contentDescription = "TRS-80 screen"
+            stateDescription = text.value
+        },
+    ) {
         // `generation` is read so that a new frame recomposes this. It is the video RAM's
         // version, which the machine only bumps on a real byte change — at a READY prompt
         // it never moves, because the Level II cursor does not blink, and this draws

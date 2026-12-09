@@ -113,6 +113,23 @@ sealed interface ChatJob {
  * desktop's does.
  */
 @Immutable
+/**
+ * The chat's state, read again only when its version has moved. The version is one number across
+ * the boundary and the state a whole transcript of JSON, which was decoded ten times a second for
+ * as long as an answer was coming in. Read once whatever the version, so a transcript there
+ * before the tab opened is shown.
+ */
+class ChatReader(private val version: () -> Long, private val read: () -> ChatState) {
+    private var first = true
+
+    /** The state now, or null when it is still [held]. */
+    fun next(held: ChatState): ChatState? {
+        if (!first && version() == held.version) return null
+        first = false
+        return read()
+    }
+}
+
 data class ChatState(
     val version: Long = 0,
     /** Whether a question is being answered: Send is Stop, and the version is polled. */

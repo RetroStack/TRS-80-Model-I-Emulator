@@ -62,6 +62,7 @@ import java.io.File
 import org.retrostack.trs80.ChatJob
 import org.retrostack.trs80.ChatKeys
 import org.retrostack.trs80.ChatProvider
+import org.retrostack.trs80.ChatReader
 import org.retrostack.trs80.ChatState
 import org.retrostack.trs80.KeyMissing
 import org.retrostack.trs80.KeyState
@@ -125,6 +126,9 @@ class ChatTabState(
 
     private var begun = false
     private var pumping = false
+
+    /** Reads the state only when the chat has moved on: see [ChatReader]. */
+    private val reader = ChatReader(machine::chatVersion, machine::chatState)
 
     /** Requests being carried. */
     private var out = 0
@@ -279,8 +283,7 @@ class ChatTabState(
     }
 
     private fun refresh() {
-        val now = machine.chatState()
-        if (now != state) state = now
+        reader.next(state)?.let { now -> if (now != state) state = now }
         follow()
         fillModels()
     }

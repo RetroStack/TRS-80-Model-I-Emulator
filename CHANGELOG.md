@@ -502,3 +502,114 @@ each sentence written once.
 **To check on a device:** a chat key after a keystore reset (Android) or a Keychain refusal
 (iOS); the background flush staying silent; the captions under iOS Setup's switches. On
 Windows: `scripts/install-binary.ps1`.
+
+### Phase 6 — usability and accessibility
+
+How the emulator feels to use on every surface: what each control says and to whom, what can be
+undone, what reaches a screen reader, a keyboard, a controller or a large text size, and what
+fits a phone held either way. The retro look stays.
+
+**The CLI**
+
+- **Help** groups the shared machine flags under headings, ends with examples, and says what a
+  person needs; the developer's reasons stay in comments.
+- **Every line about a run** starts with `trs80:`, and containers are named as people write
+  them. A writer that replaces a file says so.
+
+**The browser view**
+
+- **Reset, Power and Pause** are on the page, and a disk's hint says to press Reset.
+- **A screen reader** can have the screen read on request; a phone gets arrow keys it can press;
+  tapping the screen no longer zooms it on iOS.
+- **Refusals** are told from a lost connection, the debugger's stops are named, and an upload
+  says which limit it hit.
+
+**The chat**
+
+- A machine call the chat could not make shows in the transcript, and a panic under a call keeps
+  its words. A keychain failure while the settings are closed is kept for the hint and the next
+  time they open.
+
+**The desktop window**
+
+- **Screen readers:** the shipped build speaks to them (AccessKit), the screen reads as text, each
+  lamp says its state, and every Setup picker and tick box has a name of its own.
+- **Colour:** text colours read in both themes, a failure says so in words, and the status has a
+  warning level, so a restore that worked with a caveat is not drawn as a failure.
+- **Messages:** what a Setup action says is shown in Setup. A failure stays on the bar until it
+  is read; a click opens every recent message, to read and copy.
+- **Undo:** Power and a quick load can be undone for a few seconds, and Power and Reset say what
+  they did. Load waits for a saved state, and the toolbar and Setup say Save State and Load State.
+- **Layout:** the toolbar wraps without drawing buttons over each other, each window opens and
+  shrinks to a size that fits its monitor, and the assembler's chat opens in a panel with room
+  for the conversation.
+- **Keyboard:** pause, step, step over, a screenshot, full screen and writing disks back have
+  shortcuts from one table, and so does the assembler (New, Open, Save, Save as, Compile, Load,
+  Run, Close), shown in each tooltip as the platform writes it. A speed control that resumes a
+  paused machine says so.
+- **Getting started:** Open… sends each file where it belongs, and the first launch says how to
+  start.
+- **Media and the store:** the library tells a filter that matched nothing from an empty folder,
+  scans on a thread of its own, shows and ejects what is in each drive and deck, and offers
+  Open…. The store says in each row why a title cannot load, offers the switch there, and can be
+  filtered.
+- **The assembler:** warnings are counted on the Errors tab and each row says error or warning.
+- **Greyed buttons say why:** both Inserts, the Program tab's controls and Apply. A path with no
+  file says "no file there" instead of an orange "exists", and a paused machine greys
+  "Load and start".
+
+**The phones**
+
+- **Messages:** a success leaves the bar, a failure stays until read, a tap opens the recent
+  messages with Copy, and each one is announced.
+- **Undo** for Power and a quick load, for ten seconds; Load waits for a quick save; a paused
+  machine shows a chip that resumes it; the iOS memory cursor reads in dark mode.
+- **First launch** says to press ENTER at MEM SIZE? and where software is. The store's titles can
+  be filtered.
+- **Setup** marks the running preset, counts the changes Apply makes, asks before unapplied
+  edits go, has a Sound switch, and opens at the row of the lamp that was tapped. Each lamp says
+  what its state means, and the speaker lamp is a switch to a screen reader.
+- **The debug sheet and the editor's strip** offer the same five controls under the desktop's
+  names.
+- **Hardware keyboards and controllers:** a tablet's keyboard types into the machine by the
+  desktop's rules, from a table the bridge serves; F1 to F7 and ⌘P or Ctrl+P do what the desktop's
+  do; the assembler takes ⌘S, B, L and R (Ctrl on Android). A game controller's D-pad or stick
+  and its face buttons drive the game pad.
+- **Screen readers:** switches, tabs, sliders and Keys and Pad report their roles and state; a
+  double-tap on a drawn key or pad button presses it for long enough for the ROM to see it
+  (`trs80_tap`), with SHIFT's latch announced; the toolbar, pagers, chat calls and readouts are
+  said in full; the editor offers Toggle breakpoint and Go to the stopped line, iOS a Breakpoints
+  rotor, and a value tip is read out. Android's screen gives TalkBack its text, as iOS's does.
+- **Size:** the lamps, Max, memory bytes and error rows are a finger's size, with the lamps on a
+  line of their own on an upright phone; text follows the font scale and Dynamic Type, and a
+  keycap's legend stays on its cap.
+- **The assembler** has a Screen tab showing the live screen, so output can be watched while
+  stepping.
+- **Android:** a library file can be renamed; Back sends the app to the background instead of
+  ending the machine; edge swipes stay off the joystick, the pad's buttons and the keyboard's
+  outer keys; the chat reads its transcript only when it changes.
+
+**Windows**
+
+- A double-clicked `trs80.exe` lets go of the console Windows opened for it, so no empty window
+  sits behind the emulator. The upload folder builds without a warning there.
+
+**Not done as the cards had it**
+
+- C6.19 (UI-38), docking the Debugger and Media library beside the screen, goes to the Lectern
+  rework, which docks them into its inspector.
+- C6.40's side-by-side source and screen on tablets goes to the same rework's tablet column; the
+  Screen tab is on every device now.
+- C6.05 lets go of the console rather than building a second, windowed binary: no change to the
+  archives or installers. The console still flashes for a moment. It is unconfirmed until tried
+  on Windows.
+- Android's literal font sizes are left: they are in sp and already follow the font scale. What
+  was fixed is text that did not fit what it sat in.
+
+**To check on a device:** messages and their announcements; the first-run tip; the paused chip;
+Setup's preset mark, discard question, Sound switch and lamp scroll; the store filter; typing on
+a tablet keyboard and a controller in a game; TalkBack and VoiceOver on Setup's switches, the
+tabs, Keys, the drawn keyboard (PRINT typed by double-taps), the editor's breakpoint actions and
+the screen; the hit areas and the lamp row on an upright phone; font scale 2.0 and the largest
+Dynamic Type; the Screen tab while stepping; Back and edge swipes on Android 10 with gesture
+navigation. On Windows: a double-click opens one window, and `trs80 run` still prints.

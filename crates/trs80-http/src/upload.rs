@@ -121,12 +121,17 @@ impl UploadDir {
             getrandom::fill(&mut random).map_err(|e| std::io::Error::other(e.to_string()))?;
             let suffix: String = random.iter().map(|b| format!("{b:02x}")).collect();
             let path = base.join(format!("trs80-uploads-{suffix}"));
-            let mut made = std::fs::DirBuilder::new();
+            // Owner-only where the platform has modes; elsewhere the folder's random name is
+            // what keeps it private. One binding per platform, so neither builds with a warning.
             #[cfg(unix)]
-            {
+            let made = {
                 use std::os::unix::fs::DirBuilderExt;
+                let mut made = std::fs::DirBuilder::new();
                 made.mode(0o700);
-            }
+                made
+            };
+            #[cfg(not(unix))]
+            let made = std::fs::DirBuilder::new();
             match made.create(&path) {
                 Ok(()) => {
                     #[cfg(unix)]

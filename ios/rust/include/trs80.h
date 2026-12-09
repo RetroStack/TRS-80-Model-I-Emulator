@@ -148,6 +148,14 @@ void trs80_set_look(trs80_t *handle, bool green, bool scanlines);
  */
 void trs80_key(trs80_t *handle, int code, bool down, int source);
 
+/**
+ * One key pressed and let go after the ROM has seen it, for a screen reader's double-tap on a
+ * drawn key: a down and an up in the same instant is a key the ROM never sees. The hold is in
+ * emulated time, so it works at any speed. With `shift_up`, the SHIFT the drawn keyboard latched
+ * comes up after the key. A code that is no key is recorded for trs80_last_error.
+ */
+void trs80_tap(trs80_t *handle, int code, bool shift_up);
+
 /** The drawn keyboard, and anything else a finger presses directly. */
 #define TRS80_SOURCE_KEYBOARD 0
 /** The game pad drawn over the screen. */

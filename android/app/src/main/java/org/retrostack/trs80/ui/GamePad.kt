@@ -22,6 +22,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -237,6 +240,10 @@ private fun Buttons(
                     machine.padButton(i, false)
                     onLit(machine.padLit())
                 },
+                onTap = {
+                    onUsed()
+                    machine.tap(button.code)
+                },
             )
         }
     }
@@ -250,13 +257,23 @@ private fun PadButton(
     size: androidx.compose.ui.unit.Dp,
     onDown: () -> Unit,
     onUp: () -> Unit,
+    onTap: () -> Unit,
 ) {
     val measurer = rememberTextMeasurer()
     val ink = Color.White.copy(alpha = alpha)
     Box(
         Modifier
             .size(size)
-            .semantics { contentDescription = label }
+            // A screen reader's double-tap presses the button's key, held until the ROM has seen
+            // it: the thumb's path below never sees a tap with no hold.
+            .semantics {
+                contentDescription = label
+                role = Role.Button
+                onClick {
+                    onTap()
+                    true
+                }
+            }
             .drawBehind {
                 val r = min(size.toPx(), this.size.height) / 2f
                 val centre = Offset(this.size.width / 2f, this.size.height / 2f)

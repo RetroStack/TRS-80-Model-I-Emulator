@@ -330,6 +330,24 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeKey(
     })
 }
 
+/// One key pressed and let go after the ROM has seen it, for a screen reader's double-tap: see
+/// `Emu::tap`.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeTap(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    code: jint,
+    shift_up: jboolean,
+) {
+    guarded(&mut env, |env| {
+        let emu = emu!(handle);
+        if let Err(e) = abi::key_code(code).and_then(|code| emu.tap(code, shift_up == JNI_TRUE)) {
+            throw(env, &e, ());
+        }
+    })
+}
+
 // ---- writing assembly ---------------------------------------------------------------
 
 /// Assemble a buffer, and optionally put it in the machine. Returns the report as JSON.

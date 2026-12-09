@@ -562,6 +562,9 @@ final class Machine {
     func key(_ code: Int32, down: Bool, source: KeySource = .keyboard) {
         call { trs80_key($0, code, down, source.rawValue) }
     }
+    /// One key pressed and let go after the ROM has seen it, for a VoiceOver double-tap, which has
+    /// no hold of its own. With `shiftUp`, the latched SHIFT comes up after the key.
+    func tap(_ code: Int32, shiftUp: Bool = false) { call { trs80_tap($0, code, shiftUp) } }
     func releaseAll() {
         call { trs80_release_all($0) }
         released &+= 1

@@ -42,23 +42,46 @@ let shiftCode: Int32 = 56
 @Observable
 final class ShiftLatch {
     private(set) var on = false
-    private let machine: Machine
+    private let key: (Int32, Bool) -> Void
+    private let tapKey: (Int32, Bool) -> Void
 
-    init(machine: Machine) {
-        self.machine = machine
+    init(key: @escaping (Int32, Bool) -> Void, tapKey: @escaping (Int32, Bool) -> Void) {
+        self.key = key
+        self.tapKey = tapKey
+    }
+
+    convenience init(machine: Machine) {
+        self.init(
+            key: { [weak machine] code, down in machine?.key(code, down: down) },
+            tapKey: { [weak machine] code, shiftUp in machine?.tap(code, shiftUp: shiftUp) }
+        )
     }
 
     /// A tap on a `SHIFT` cap.
     func toggle() {
         on.toggle()
-        machine.key(shiftCode, down: on)
+        key(shiftCode, on)
     }
 
     /// Let it go if it is held — when the key it modified comes up, and when the pad is used.
     func release() {
         guard on else { return }
         on = false
-        machine.key(shiftCode, down: false)
+        key(shiftCode, false)
+    }
+
+    /// A VoiceOver double-tap on a cap, which has no hold of its own: `SHIFT` latches or lets go
+    /// as a finger's tap does; any other key is pressed and let go by the machine once the ROM
+    /// has seen it, and a latched `SHIFT` comes up after it there rather than here, where it
+    /// would be gone before the ROM looked.
+    func tap(_ code: Int32) {
+        if code == shiftCode {
+            toggle()
+            return
+        }
+        let latched = on
+        on = false
+        tapKey(code, latched)
     }
 
     /// Forget the latch, posting nothing: the machine has just let go of every key at once.
@@ -141,7 +164,8 @@ struct KeyboardView: View {
                                 width: perUnit * CGFloat(cap.units),
                                 height: capTall,
                                 onDown: { down(cap) },
-                                onUp: { up(cap) }
+                                onUp: { up(cap) },
+                                onTap: { shift.tap(cap.code) }
                             )
                         }
                         // The bare case at the right-hand end of a row that is not widest.
@@ -191,6 +215,7 @@ private struct KeyCap: View {
     let height: Double
     let onDown: () -> Void
     let onUp: () -> Void
+    let onTap: () -> Void
 
     @State private var down = false
 
@@ -257,6 +282,12 @@ private struct KeyCap: View {
         .clipShape(RoundedRectangle(cornerRadius: 3))
         .contentShape(Rectangle())
         .accessibilityLabel(twoLegends ? "\(cap.label) \(cap.shifted)" : cap.label)
+        // A VoiceOver double-tap is an activation with no hold, which the finger's path below
+        // never saw as a press: it gets a press of its own, held until the ROM has seen it. A
+        // keyboard key, so VoiceOver can type with it; SHIFT says whether it is latched.
+        .accessibilityAddTraits(.isKeyboardKey)
+        .accessibilityValue(cap.code == shiftCode ? (lit ? "latched" : "not latched") : "")
+        .accessibilityAction { onTap() }
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { _ in

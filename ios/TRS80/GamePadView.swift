@@ -77,6 +77,10 @@ struct GamePadView: View {
                     onUp: {
                         machine.padButton(index, down: false)
                         lit = machine.padLit()
+                    },
+                    onTap: {
+                        used()
+                        machine.tap(Int32(button.code))
                     }
                 )
             }
@@ -173,6 +177,7 @@ private struct PadButtonView: View {
     let size: CGFloat
     let onDown: () -> Void
     let onUp: () -> Void
+    let onTap: () -> Void
 
     @State private var pressed = false
 
@@ -190,6 +195,10 @@ private struct PadButtonView: View {
         .frame(width: size, height: size)
         .contentShape(Circle())
         .accessibilityLabel(label)
+        // A VoiceOver double-tap presses the button's key, held until the ROM has seen it: the
+        // thumb's path below never sees a tap with no hold.
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { onTap() }
         .gesture(
             // `minimumDistance: 0` so the press registers the moment the thumb lands, and
             // `onEnded` so a thumb that slides off the button still lets the key go — without

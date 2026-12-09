@@ -27,8 +27,12 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -160,6 +164,7 @@ fun Keyboard(
                                 shift.release()
                             }
                         },
+                        onTap = { shift.tap(cap.code) },
                     )
                 }
                 // The bare case at the right-hand end of a row that is not the widest.
@@ -185,21 +190,45 @@ private const val ONE_KEY = 4
  * pad button pressed while shift was latched would send SHIFT plus that key and leave the
  * latch on indefinitely — nothing but a *keyboard* cap coming up ever released it.
  */
-class ShiftLatch(private val machine: Machine) {
+class ShiftLatch(
+    private val key: (code: Int, down: Boolean) -> Unit,
+    private val tapKey: (code: Int, shiftUp: Boolean) -> Unit,
+) {
+    constructor(machine: Machine) : this(
+        key = { code, down -> machine.key(code, down) },
+        tapKey = { code, shiftUp -> machine.tap(code, shiftUp) },
+    )
+
     var on by mutableStateOf(false)
         private set
 
     /** A tap on a `SHIFT` cap. */
     fun toggle() {
         on = !on
-        machine.key(SHIFT_CODE, on)
+        key(SHIFT_CODE, on)
     }
 
     /** Let it go if it is held — when the key it modified comes up, and when the pad is used. */
     fun release() {
         if (!on) return
         on = false
-        machine.key(SHIFT_CODE, false)
+        key(SHIFT_CODE, false)
+    }
+
+    /**
+     * A screen reader's double-tap on a cap, which has no hold of its own: `SHIFT` latches or lets
+     * go as a finger's tap does; any other key is pressed and let go by the machine once the ROM
+     * has seen it, and a latched `SHIFT` comes up after it there rather than here, where it would
+     * be gone before the ROM looked.
+     */
+    fun tap(code: Int) {
+        if (code == SHIFT_CODE) {
+            toggle()
+            return
+        }
+        val latched = on
+        on = false
+        tapKey(code, latched)
     }
 
     /**
@@ -222,6 +251,7 @@ private fun Cap(
     modifier: Modifier,
     onDown: () -> Unit,
     onUp: () -> Unit,
+    onTap: () -> Unit,
 ) {
     var down by remember { mutableStateOf(false) }
     val lit = down || held
@@ -264,9 +294,18 @@ private fun Cap(
                     }
                 )
             }
+            // A screen reader's double-tap is a click with no hold, which the finger's path above
+            // never saw as a press: it gets a press of its own, held until the ROM has seen it.
+            // SHIFT says whether it is latched.
             .semantics {
                 contentDescription =
                     if (twoLegends) "${cap.label} ${cap.shifted}" else cap.label
+                role = Role.Button
+                onClick {
+                    onTap()
+                    true
+                }
+                if (cap.code == SHIFT_CODE) stateDescription = if (held) "latched" else "not latched"
             },
         contentAlignment = Alignment.Center,
     ) {

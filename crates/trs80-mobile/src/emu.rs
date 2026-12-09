@@ -803,6 +803,39 @@ impl Emu {
         Ok(())
     }
 
+    /// One key pressed and let go, for a screen reader's double-tap on a drawn key: a tap has no
+    /// hold of its own, and a key down and up in the same instant is one the ROM never sees.
+    ///
+    /// Held for the typing hold in emulated time, so it is seen at any speed. On a paused machine
+    /// the key-up waits for the machine to run. With `shift_up`, the `SHIFT` the drawn keyboard
+    /// latched comes up after the key, as typed text's does: let go at once, it would be gone
+    /// before the ROM looked for it.
+    pub fn tap(&self, code: u8, shift_up: bool) -> Result<(), String> {
+        use trs80_core::{InputKind, ScheduledInput, TypingTiming};
+        let key =
+            keys::from_code(code).ok_or_else(|| format!("no key at matrix position {code}"))?;
+        let plane = keys::Source::Keyboard.input();
+        self.session.post(move |c| {
+            let now = c.machine.cpu.cycles;
+            let timing = TypingTiming::SAFE;
+            let up = now + timing.hold;
+            c.machine
+                .post_input(plane, InputKind::Key { key, down: true });
+            let mut later = |at, key| {
+                c.machine.schedule_input(ScheduledInput {
+                    at,
+                    source: plane,
+                    kind: InputKind::Key { key, down: false },
+                })
+            };
+            later(up, key);
+            if shift_up {
+                later(up + timing.shift_lead, trs80_core::Key::Shift);
+            }
+        });
+        Ok(())
+    }
+
     // ---- writing assembly -----------------------------------------------------------
 
     /// Assemble a buffer, say where it would land, and optionally put it in the machine.
@@ -4157,6 +4190,36 @@ mod tests {
         e.load_state("held.snap").unwrap();
         e.session.with(|c| c.machine.run_cycles(20_000));
         assert!(!space_held(&e), "the snapshot's key is still down");
+        e.shutdown();
+    }
+
+    /// A tap holds its key long enough for the ROM to see it, then lets it go, and lets the
+    /// latched SHIFT go after it. A screen reader's double-tap on a drawn key was a down and an up
+    /// in the same instant, which the ROM never saw.
+    #[test]
+    fn a_tap_holds_its_key_for_the_rom_then_lets_it_and_the_shift_go() {
+        use trs80_core::TypingTiming;
+        const A: u8 = 1;
+        const SHIFT: u8 = 56;
+        let e = emu("tap");
+        e.session.with(|c| c.machine.run_cycles(20_000));
+        let row = |e: &Emu, addr: u16| e.session.with(move |c| c.machine.peek(addr));
+        let a_held = |e: &Emu| row(e, 0x3801) & 0x02 != 0;
+        let shift_held = |e: &Emu| row(e, 0x3880) & 0x01 != 0;
+
+        e.key(SHIFT, true, keys::Source::Keyboard).unwrap();
+        e.tap(A, true).unwrap();
+        let hold = TypingTiming::SAFE.hold;
+        e.session.with(move |c| c.machine.run_cycles(hold / 2));
+        assert!(a_held(&e), "let go before the ROM could see it");
+        assert!(shift_held(&e), "SHIFT let go before the key");
+        e.session.with(move |c| c.machine.run_cycles(hold));
+        assert!(!a_held(&e), "the key is never let go");
+        e.session
+            .with(|c| c.machine.run_cycles(TypingTiming::SAFE.shift_lead * 2));
+        assert!(!shift_held(&e), "the latched SHIFT is never let go");
+
+        assert!(e.tap(200, false).is_err(), "no key there");
         e.shutdown();
     }
 

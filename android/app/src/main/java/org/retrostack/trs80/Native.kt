@@ -106,6 +106,12 @@ object Native {
      */
     external fun nativeKey(handle: Long, code: Int, down: Boolean, source: Int)
 
+    /**
+     * One key pressed and let go after the ROM has seen it, for a screen reader's double-tap on
+     * a drawn key. With [shiftUp], the latched SHIFT comes up after the key.
+     */
+    external fun nativeTap(handle: Long, code: Int, shiftUp: Boolean)
+
     /** The drawn keyboard, and anything else a finger presses directly. Mirrors `keys::Source`. */
     const val SOURCE_KEYBOARD = 0
 

@@ -400,6 +400,11 @@ class Machine private constructor(
      */
     fun key(code: Int, down: Boolean, source: Int = Native.SOURCE_KEYBOARD) =
         guard { Native.nativeKey(handle, code, down, source) }
+    /**
+     * One key pressed and let go after the ROM has seen it, for a screen reader's double-tap,
+     * which has no hold of its own. With [shiftUp], the latched SHIFT comes up after the key.
+     */
+    fun tap(code: Int, shiftUp: Boolean = false) = guard { Native.nativeTap(handle, code, shiftUp) }
     fun releaseAll() = guard {
         Native.nativeReleaseAll(handle)
         _released.value++

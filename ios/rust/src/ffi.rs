@@ -378,6 +378,18 @@ pub extern "C" fn trs80_key(handle: *mut c_void, code: c_int, down: bool, source
     })
 }
 
+/// One key pressed and let go after the ROM has seen it, for a screen reader's double-tap: see
+/// `Emu::tap`.
+#[no_mangle]
+pub extern "C" fn trs80_tap(handle: *mut c_void, code: c_int, shift_up: bool) {
+    guarded((), || {
+        let emu = emu!(handle);
+        if let Err(e) = abi::key_code(code).and_then(|code| emu.tap(code, shift_up)) {
+            remember(e);
+        }
+    })
+}
+
 // ---- writing assembly ---------------------------------------------------------------
 
 /// Assemble a buffer, and optionally put it in the machine. Returns the report as JSON.
@@ -1417,6 +1429,7 @@ mod tests {
             assert!(trs80_text(null, TEXT_CHAT, 0, 0).is_null());
             // And the ones that return nothing simply return.
             trs80_key(null, 0, true, 0);
+            trs80_tap(null, 0, false);
             trs80_reset(null, false);
             trs80_step(null);
             trs80_step_over(null);

@@ -57,6 +57,65 @@ pub enum Kind {
     Bad = 10,
 }
 
+impl Kind {
+    /// How many kinds there are, so a palette can be indexed by one without a bounds check.
+    pub const COUNT: usize = 11;
+
+    /// Every kind, in the order of its discriminant.
+    pub const ALL: [Kind; Kind::COUNT] = [
+        Kind::Label,
+        Kind::Mnemonic,
+        Kind::Directive,
+        Kind::Register,
+        Kind::Condition,
+        Kind::Number,
+        Kind::Text,
+        Kind::Comment,
+        Kind::Punct,
+        Kind::Name,
+        Kind::Bad,
+    ];
+}
+
+/// A colour per [`Kind`], indexed by its discriminant, against a light page. `0xAARRGGBB`.
+///
+/// One table for the desktop's assembler and both phones' editors, which each kept a copy and
+/// had drifted apart in two places. `Punct` and `Name` take the ordinary text colour, which the
+/// front end supplies: in a language where most identifiers are the reader's own labels,
+/// colouring every one of them would leave nothing uncoloured to read against. Those two are `0`
+/// and mean "whatever you would have drawn anyway". The desktop draws `Bad` in its theme's error
+/// colour, beside the error text it marks.
+pub const LIGHT: [u32; Kind::COUNT] = [
+    0xFF6F42C1, // Label
+    0xFF005CC5, // Mnemonic
+    0xFFB31D28, // Directive
+    // Darker than the #E36209 it was, which measured about 3.5:1 on white. The desktop had
+    // already moved; the phones had not.
+    0xFFB34700, // Register
+    0xFF795E26, // Condition
+    0xFF098658, // Number
+    0xFFA31515, // Text
+    0xFF6A737D, // Comment
+    0,          // Punct: the ordinary text colour
+    0,          // Name: likewise
+    0xFFB3261E, // Bad
+];
+
+/// The same, against a dark page. A colour chosen for white is invisible on black.
+pub const DARK: [u32; Kind::COUNT] = [
+    0xFFC586C0, // Label
+    0xFF569CD6, // Mnemonic
+    0xFF4EC9B0, // Directive
+    0xFF9CDCFE, // Register
+    0xFFDCDCAA, // Condition
+    0xFFB5CEA8, // Number
+    0xFFCE9178, // Text
+    0xFF6A9955, // Comment
+    0,          // Punct
+    0,          // Name
+    0xFFF2B8B5, // Bad
+];
+
 /// A run of one line, and what it is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Span {
@@ -169,6 +228,29 @@ fn classify_operand(operation: Option<&str>, first: bool, text: &str) -> Kind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every kind is in `ALL` at its own number, and the two palettes cover every one.
+    ///
+    /// `Punct` and `Name` are deliberately unset on both, and nothing else is; and nothing set
+    /// is transparent.
+    #[test]
+    fn both_palettes_cover_every_kind() {
+        for (i, kind) in Kind::ALL.into_iter().enumerate() {
+            assert_eq!(kind as usize, i, "{kind:?}");
+            assert_eq!(
+                LIGHT[i] == 0,
+                DARK[i] == 0,
+                "the two palettes disagree about {kind:?}"
+            );
+            if LIGHT[i] != 0 {
+                assert_eq!(LIGHT[i] >> 24, 0xFF, "{kind:?} is light and transparent");
+                assert_eq!(DARK[i] >> 24, 0xFF, "{kind:?} is dark and transparent");
+            }
+        }
+        assert_eq!(LIGHT[Kind::Punct as usize], 0);
+        assert_eq!(LIGHT[Kind::Name as usize], 0);
+        assert_ne!(LIGHT[Kind::Comment as usize], 0);
+    }
     use alloc::string::String;
     use alloc::vec;
 

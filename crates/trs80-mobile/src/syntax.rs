@@ -17,48 +17,17 @@
 //!
 //! # Why the colours come from here too
 //!
-//! Colours written into two view files drift. This is one table, in the machine's own crate,
-//! and neither platform can invent a shade the other does not have.
+//! Colours written into two view files drift. They are [`trs80_asm::hl::LIGHT`] and
+//! [`trs80_asm::hl::DARK`], the desktop's too, and no platform can invent a shade the others do
+//! not have.
 
 use trs80_asm::hl::{self, Kind};
+pub use trs80_asm::hl::{DARK, LIGHT};
 
-/// How many kinds there are, so a palette can be indexed by one without a bounds check.
+/// How many kinds there are, [`Kind::COUNT`]. Written out because the apps' contract tests read
+/// it from this file.
 pub const KINDS: usize = 11;
-
-/// A colour per [`Kind`], indexed by its discriminant. `0xAARRGGBB`.
-///
-/// `Punct` and `Name` take the ordinary text colour, which the app supplies: in a language
-/// where most identifiers are the reader's own labels, colouring every one of them would
-/// leave nothing uncoloured to read against. Those two are `0` and mean "whatever you would
-/// have drawn anyway".
-pub const LIGHT: [u32; KINDS] = [
-    0xFF6F42C1, // Label
-    0xFF005CC5, // Mnemonic
-    0xFFB31D28, // Directive
-    0xFFE36209, // Register
-    0xFF795E26, // Condition
-    0xFF098658, // Number
-    0xFFA31515, // Text
-    0xFF6A737D, // Comment
-    0,          // Punct — the ordinary text colour
-    0,          // Name — likewise
-    0xFFB3261E, // Bad
-];
-
-/// The same, against a dark page. A colour chosen for white is invisible on black.
-pub const DARK: [u32; KINDS] = [
-    0xFFC586C0, // Label
-    0xFF569CD6, // Mnemonic
-    0xFF4EC9B0, // Directive
-    0xFF9CDCFE, // Register
-    0xFFDCDCAA, // Condition
-    0xFFB5CEA8, // Number
-    0xFFCE9178, // Text
-    0xFF6A9955, // Comment
-    0,          // Punct
-    0,          // Name
-    0xFFF2B8B5, // Bad
-];
+const _: () = assert!(KINDS == Kind::COUNT);
 
 /// One line's spans, flattened to `start, length, kind` triples.
 ///
@@ -104,28 +73,6 @@ pub fn palette_json() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Every kind has a colour, and the two palettes agree about which are left alone.
-    #[test]
-    fn both_palettes_cover_every_kind() {
-        assert_eq!(LIGHT.len(), KINDS);
-        assert_eq!(DARK.len(), KINDS);
-        for i in 0..KINDS {
-            // `Punct` and `Name` are deliberately unset on both, and nothing else is.
-            assert_eq!(
-                LIGHT[i] == 0,
-                DARK[i] == 0,
-                "the two palettes disagree about kind {i}"
-            );
-            if LIGHT[i] != 0 {
-                assert_eq!(LIGHT[i] >> 24, 0xFF, "kind {i} is light and transparent");
-                assert_eq!(DARK[i] >> 24, 0xFF, "kind {i} is dark and transparent");
-            }
-        }
-        assert_eq!(LIGHT[kind_index(Kind::Punct)], 0);
-        assert_eq!(LIGHT[kind_index(Kind::Name)], 0);
-        assert_ne!(LIGHT[kind_index(Kind::Comment)], 0);
-    }
 
     /// The triples describe the line they were given, and stay inside it.
     #[test]

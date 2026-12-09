@@ -349,35 +349,20 @@ const FONT: f32 = 13.0;
 /// Room for five digits and a four-digit address, which covers every source anyone has.
 const GUTTER: f32 = 86.0;
 
-/// What each kind of run is drawn in.
+/// What each kind of run is drawn in: [`hl::LIGHT`] or [`hl::DARK`], the phones' palette too.
 ///
-/// Two palettes, because a colour chosen against a white page is invisible against a dark one.
-/// `Punct` and `Name` deliberately take the ordinary text colour: in a language where most
-/// identifiers are the reader's own labels, colouring them all would leave nothing uncoloured
-/// to read against.
+/// `Punct` and `Name` take the ordinary text colour, which the tables leave unset. `Bad` takes
+/// this window's error colour, the one the error text under the editor is in, rather than the
+/// table's: the caret and the message it belongs to should be the same red.
 pub(crate) fn colour(v: &egui::Visuals, kind: Kind) -> egui::Color32 {
-    let dark = v.dark_mode;
-    let rgb = |r: u8, g: u8, b: u8| egui::Color32::from_rgb(r, g, b);
-    match (kind, dark) {
-        (Kind::Comment, false) => rgb(0x6A, 0x73, 0x7D),
-        (Kind::Comment, true) => rgb(0x6A, 0x99, 0x55),
-        (Kind::Label, false) => rgb(0x6F, 0x42, 0xC1),
-        (Kind::Label, true) => rgb(0xC5, 0x86, 0xC0),
-        (Kind::Mnemonic, false) => rgb(0x00, 0x5C, 0xC5),
-        (Kind::Mnemonic, true) => rgb(0x56, 0x9C, 0xD6),
-        (Kind::Directive, false) => rgb(0xB3, 0x1D, 0x28),
-        (Kind::Directive, true) => rgb(0x4E, 0xC9, 0xB0),
-        // Darker than the #E36209 it was, which measured about 3.5:1 on white.
-        (Kind::Register, false) => rgb(0xB3, 0x47, 0x00),
-        (Kind::Register, true) => rgb(0x9C, 0xDC, 0xFE),
-        (Kind::Condition, false) => rgb(0x79, 0x5E, 0x26),
-        (Kind::Condition, true) => rgb(0xDC, 0xDC, 0xAA),
-        (Kind::Number, false) => rgb(0x09, 0x86, 0x58),
-        (Kind::Number, true) => rgb(0xB5, 0xCE, 0xA8),
-        (Kind::Text, false) => rgb(0xA3, 0x15, 0x15),
-        (Kind::Text, true) => rgb(0xCE, 0x91, 0x78),
-        (Kind::Bad, _) => crate::theme::error(v),
-        (Kind::Punct | Kind::Name, _) => crate::theme::text(v),
+    match kind {
+        Kind::Bad => crate::theme::error(v),
+        Kind::Punct | Kind::Name => crate::theme::text(v),
+        _ => {
+            let table = if v.dark_mode { &hl::DARK } else { &hl::LIGHT };
+            let c = table[kind as usize];
+            egui::Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
+        }
     }
 }
 
@@ -1851,6 +1836,33 @@ impl Marks<'_> {
 mod tests {
     use super::*;
     use crate::testkit;
+
+    /// The editor's colours are the ones it drew before the palette was shared with the phones:
+    /// sixteen of them, written out here as they were written out in `colour`.
+    #[test]
+    fn the_shared_palette_draws_what_the_editor_drew() {
+        let was = [
+            (Kind::Label, [0x6F, 0x42, 0xC1], [0xC5, 0x86, 0xC0]),
+            (Kind::Mnemonic, [0x00, 0x5C, 0xC5], [0x56, 0x9C, 0xD6]),
+            (Kind::Directive, [0xB3, 0x1D, 0x28], [0x4E, 0xC9, 0xB0]),
+            (Kind::Register, [0xB3, 0x47, 0x00], [0x9C, 0xDC, 0xFE]),
+            (Kind::Condition, [0x79, 0x5E, 0x26], [0xDC, 0xDC, 0xAA]),
+            (Kind::Number, [0x09, 0x86, 0x58], [0xB5, 0xCE, 0xA8]),
+            (Kind::Text, [0xA3, 0x15, 0x15], [0xCE, 0x91, 0x78]),
+            (Kind::Comment, [0x6A, 0x73, 0x7D], [0x6A, 0x99, 0x55]),
+        ];
+        let rgb = |c: egui::Color32| [c.r(), c.g(), c.b()];
+        let (light, dark) = (egui::Visuals::light(), egui::Visuals::dark());
+        for (kind, on_light, on_dark) in was {
+            assert_eq!(rgb(colour(&light, kind)), on_light, "{kind:?} on light");
+            assert_eq!(rgb(colour(&dark, kind)), on_dark, "{kind:?} on dark");
+        }
+        for v in [&light, &dark] {
+            assert_eq!(colour(v, Kind::Bad), crate::theme::error(v));
+            assert_eq!(colour(v, Kind::Punct), crate::theme::text(v));
+            assert_eq!(colour(v, Kind::Name), crate::theme::text(v));
+        }
+    }
 
     /// The numbers follow the viewport, not the column that was reserved for them.
     ///

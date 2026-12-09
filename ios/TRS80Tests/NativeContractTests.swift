@@ -422,7 +422,12 @@ struct NativeContractTests {
 
     @Test("The lamps are in the same order on both sides")
     func lampOrder() throws {
-        let lamps = try Self.shared("src/lamps.rs")
+        // Decided in `trs80-host`, for the desktop as well as the phones.
+        let lamps = try String(
+            contentsOf: Self.sharedDirectory.deletingLastPathComponent()
+                .appendingPathComponent("trs80-host/src/lamps.rs"),
+            encoding: .utf8
+        )
         guard let body = try Regex(#"pub enum Which \{([\s\S]*?)\n\}"#)
             .firstMatch(in: lamps)?[1].range.map({ String(lamps[$0]) })
         else {

@@ -34,6 +34,7 @@ pub mod dos;
 pub mod fetch;
 pub mod files;
 pub mod keychain;
+pub mod lamps;
 pub mod media;
 pub mod pacer;
 pub mod paste;

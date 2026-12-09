@@ -5,6 +5,10 @@
 //! but it says so in the *other* window, so its most useful sentence was invisible to
 //! exactly the person who needed it.
 //!
+//! Which lamp is lit, and why, is decided in [`trs80_host::lamps`], for the phones as well.
+//! What is here is this window's own: the icons, the colours, the tooltips and the tab a click
+//! opens. [`lit`] passes this window's Sound box as the sound lamp's switch.
+//!
 //! Pure, in the shape [`trs80_host::restart`] and [`crate::settings::model`] already
 //! establish: deciding what a lamp says needs no `Ui`, no `Session` and no window. The
 //! arguments are deliberately narrow — `&MachineConfig`, `&DiskView`, `&CassetteView`
@@ -34,7 +38,7 @@
 //! touched that device in the last tenth of a second. That leaves [`Level`] with the four
 //! variants it had — a flash is not a fifth brightness — so "what is in the machine" and
 //! "what the machine is doing" cannot crowd each other out. Read
-//! [`lit`] for both at once; [`level`] still answers the first on its own.
+//! [`lit`] for both at once; [`trs80_host::lamps::level`] answers the first on its own.
 //!
 //! The clock is the one lamp whose flash is not driven by the CPU at all: nothing
 //! *accesses* a 40 Hz crystal. It blinks on its own every hundredth tick, which is what
@@ -48,100 +52,14 @@ use crate::icons::Icon;
 use crate::settings::model::Printer;
 use crate::settings::setup::Tab;
 use eframe::egui::{Color32, Visuals};
-use trs80_core::{Activity, MachineConfig, CYCLES_PER_RTC_TICK};
+use trs80_core::MachineConfig;
 use trs80_host::{CassetteView, DiskView, EndpointKind, PrinterView, SerialView};
 
 /// The green-screen phosphor, reused as "this is live" on a dark theme.
 use crate::GREEN;
 
-/// Which lamp. The row is `Which::ALL` in order.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Which {
-    Floppy,
-    Cassette,
-    Printer,
-    Rs232,
-    Clock,
-    /// Not a card: a modification to the keyboard unit itself. It sits after the cards on
-    /// the Expansion Interface and before `Sound`, which is a setting of this window
-    /// rather than anything the machine has.
-    Lowercase,
-    Sound,
-}
-
-/// How brightly a lamp burns.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Level {
-    /// The hardware is not fitted. Still drawn, never hidden: a lamp that disappears
-    /// cannot be hovered to find out *why* it is missing, and a row that reflows as the
-    /// configuration changes is worse than one that dims.
-    Absent,
-    /// Fitted, with nothing in it.
-    Idle,
-    /// Fitted and carrying something.
-    Live,
-    /// Something to look twice at: a disk written and not saved, an armed recording.
-    Attention,
-}
-
-impl Level {
-    /// The state in a word or two, for a screen reader, which cannot hear the colour.
-    pub fn word(self) -> &'static str {
-        match self {
-            Level::Absent => "not fitted",
-            Level::Idle => "empty",
-            Level::Live => "in use",
-            Level::Attention => "needs a look",
-        }
-    }
-}
-
-/// How long a flash lasts, in **emulated** T-states: four clock ticks, about 100 ms.
-///
-/// Emulated, not wall clock, and that is a deliberate limitation rather than an oversight.
-/// At Max speed a single isolated byte is lit for well under a millisecond of real time and
-/// can be missed. A sustained transfer reads correctly anyway, because every access
-/// re-stamps and the lamp simply stays lit — which is the case that matters, and is what a
-/// real drive light does. A wall-clock hold was the alternative and was turned down for the
-/// clock lamp, so the row keeps one rule.
-///
-/// Shared with the clock's blink so every flash in the row is the same length: a row where
-/// one lamp winked faster than the others would read as two different kinds of signal.
-pub const FLASH_CYCLES: u64 = CYCLES_PER_RTC_TICK * 4;
-
-/// How often the clock lamp blinks: every hundredth tick, which is two and a half seconds.
-///
-/// Strictly every hundredth, counted off the machine's own clock rather than off a phase
-/// this module keeps — so it is a function of `now` and nothing else, and two windows
-/// looking at the same machine blink together.
-const CLOCK_EVERY: u64 = 100;
-
-/// What a lamp is doing right now.
-///
-/// Two independent channels, which is the whole point: `level` is what the machine *has*
-/// and `flashing` is what it is *doing*. A dirty disk being written is `Attention` and
-/// flashing at the same time, and neither fact has to give way to the other.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Lit {
-    pub level: Level,
-    /// Painted amber over the level's colour. See [`flash`].
-    pub flashing: bool,
-}
-
-/// The moving half of a lamp: the machine's clock, what it last touched, and whether it is
-/// running at all.
-///
-/// Grouped rather than passed as three more positional arguments, for the reason the module
-/// doc gives about the narrow ones it already takes: `Live::default()` is a stopped machine
-/// that has touched nothing, so a test can ask about a flash without building a machine to
-/// ask it of.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Live {
-    /// The machine's cycle count — [`trs80_host::MachineView::cycles`].
-    pub now: u64,
-    pub activity: Activity,
-    pub paused: bool,
-}
+use trs80_host::lamps::drives_present;
+pub use trs80_host::lamps::{Level, Lit, Live, Which};
 
 /// The box one lamp is drawn in.
 ///
@@ -157,17 +75,16 @@ pub fn row_width(item_spacing: f32) -> f32 {
     n * BOX_W + (n - 1.0) * item_spacing
 }
 
-impl Which {
-    pub const ALL: [Which; 7] = [
-        Which::Floppy,
-        Which::Cassette,
-        Which::Printer,
-        Which::Rs232,
-        Which::Clock,
-        Which::Lowercase,
-        Which::Sound,
-    ];
+/// What only this window draws for a lamp: its icon or letter, and the tab it opens.
+///
+/// A trait because [`Which`] is `trs80-host`'s, shared with the phones, which draw their own.
+pub(crate) trait Drawn {
+    fn icon(self) -> Option<Icon>;
+    fn letter(self) -> Option<&'static str>;
+    fn tab(self) -> Tab;
+}
 
+impl Drawn for Which {
     /// What is drawn in the lamp's box.
     ///
     /// These used to be emoji, and the comment here used to be an argument about which
@@ -180,9 +97,7 @@ impl Which {
     /// Drawing them retires both problems at once: there is no font to be missing from,
     /// the ink density is uniform so the levels read the same on every lamp, and the
     /// printer can be a printer.
-    /// `pub(crate)`, unlike its neighbours: an [`Icon`] is a drawing detail of this
-    /// window, and the glyph this used to return was a `&str` anyone could have read.
-    pub(crate) fn icon(self) -> Option<Icon> {
+    fn icon(self) -> Option<Icon> {
         Some(match self {
             Which::Floppy => Icon::Floppy,
             Which::Cassette => Icon::Cassette,
@@ -202,7 +117,7 @@ impl Which {
     /// single-storey `a` is — and it simply looked worse than the letter does. There is
     /// no font hazard in borrowing one here the way there was for the emoji this row
     /// used to be: `a` is ASCII, so every font egui can reach has it.
-    pub(crate) fn letter(self) -> Option<&'static str> {
+    fn letter(self) -> Option<&'static str> {
         match self {
             Which::Lowercase => Some("a"),
             _ => None,
@@ -210,7 +125,7 @@ impl Which {
     }
 
     /// The tab that configures this, opened when the lamp is clicked.
-    pub fn tab(self) -> Tab {
+    fn tab(self) -> Tab {
         match self {
             // The printer goes to Storage, where what it printed is: the question a lit
             // printer lamp raises is "what did it print", not "what is fitted". The RS-232
@@ -221,33 +136,11 @@ impl Which {
             Which::Clock | Which::Lowercase => Tab::Machine,
         }
     }
-
-    /// What to call it in a sentence.
-    pub fn name(self) -> &'static str {
-        match self {
-            Which::Floppy => "floppy",
-            Which::Cassette => "cassette",
-            Which::Printer => "printer",
-            Which::Rs232 => "RS-232",
-            Which::Clock => "clock",
-            Which::Lowercase => "lowercase mod",
-            Which::Sound => "sound",
-        }
-    }
 }
 
-/// How many drives are on the cable.
-///
-/// From `DriveSpec::present`, never a constant: `DiskView::drives[i] == None` covers both
-/// "no such drive" and "that drive is empty", so the view alone cannot tell them apart,
-/// and a controller with no drives at all is a configuration you can build.
-fn drives_present(cfg: &MachineConfig) -> usize {
-    cfg.ei
-        .map(|e| e.disk.drives.iter().filter(|d| d.present).count())
-        .unwrap_or(0)
-}
-
-/// What a lamp is doing, for the colour.
+/// What a lamp is doing, for the colour: [`trs80_host::lamps::level`], with this window's Sound
+/// box as the sound lamp's switch. The window asks [`lit`]; the tests ask this.
+#[cfg(test)]
 pub fn level(
     which: Which,
     cfg: &MachineConfig,
@@ -255,78 +148,11 @@ pub fn level(
     cas: &CassetteView,
     serial: &SerialView,
 ) -> Level {
-    match which {
-        Which::Floppy => {
-            if !disk.fitted {
-                Level::Absent
-            } else if disk.drives.iter().flatten().any(|d| d.dirty) {
-                Level::Attention
-            } else if disk.drives.iter().any(|d| d.is_some()) {
-                Level::Live
-            } else {
-                Level::Idle
-            }
-        }
-        // Never `Absent`. The cassette port is on the keyboard unit itself, not the
-        // Expansion Interface, so there is no configuration in which a Model I lacks
-        // one — `MachineConfig` has no cassette field at all.
-        Which::Cassette => {
-            if cas.recording.is_some() || cas.dropped > 0 {
-                Level::Attention
-            } else if cas.decks.iter().any(|d| d.is_some()) {
-                Level::Live
-            } else {
-                Level::Idle
-            }
-        }
-        // `Live` here means the card is set to capture, which is a wiring question. It
-        // is deliberately *not* an activity light: that is the flash's job, and the count
-        // of what was printed is the tooltip's, from what the host keeps of it.
-        Which::Printer => match Printer::of(cfg) {
-            Printer::None => Level::Absent,
-            Printer::Fitted => Level::Idle,
-            Printer::Capturing => Level::Live,
-        },
-        // `Live` when the card is plugged into something that answers, as the printer's is
-        // when it captures. A dialled peer that hung up is worth a second look: the line is
-        // dead, and what the machine sends now goes nowhere.
-        Which::Rs232 => match (cfg.ei.is_some_and(|e| e.rs232), serial.endpoint) {
-            (false, _) => Level::Absent,
-            (true, EndpointKind::Loopback | EndpointKind::Tcp) => Level::Live,
-            (true, EndpointKind::Closed) => Level::Attention,
-            (true, EndpointKind::None | EndpointKind::Listening) => Level::Idle,
-        },
-        Which::Clock => match cfg.ei.map(|e| e.rtc) {
-            Some(true) => Level::Idle,
-            _ => Level::Absent,
-        },
-        // `Idle` rather than `Live` when it is fitted, which is the same shape the two
-        // cards above use: `Live` means "fitted and carrying something", and a soldered
-        // modification carries nothing. It is fitted or it is not.
-        Which::Lowercase => match cfg.lowercase_mod {
-            true => Level::Idle,
-            false => Level::Absent,
-        },
-        // Also never `Absent`: this is a window setting rather than a card, so it is off
-        // or on. It is dim on every launch, because the audio device is only opened when
-        // the Sound box is ticked — which is the point. "Why can I not hear anything" is
-        // a real question and this is where the answer is.
-        Which::Sound => {
-            if cas.audio_on {
-                Level::Live
-            } else {
-                Level::Idle
-            }
-        }
-    }
+    trs80_host::lamps::level(which, cfg, disk, cas, serial, cas.audio_on)
 }
 
-/// Everything about how a lamp is drawn: its level, and whether it is flashing.
-///
-/// The entry point the window uses. [`level`] is still public and still answers the
-/// presence question on its own — most of this module's tests ask only that — but a caller
-/// painting a lamp wants both, and wants the three gates below applied in one place rather
-/// than remembered at each call site.
+/// Everything about how a lamp is drawn: [`trs80_host::lamps::lit`], with this window's Sound
+/// box as the sound lamp's switch.
 pub fn lit(
     which: Which,
     cfg: &MachineConfig,
@@ -335,45 +161,7 @@ pub fn lit(
     serial: &SerialView,
     live: Live,
 ) -> Lit {
-    let level = level(which, cfg, disk, cas, serial);
-    Lit {
-        level,
-        // Hardware that is not fitted cannot be busy. The stamp for an absent card should
-        // never be set in the first place — the core gates each one on the card being there
-        // — but a lamp is the wrong place to find that out, and a dimmed icon flashing
-        // amber would be a plain contradiction.
-        //
-        // A paused machine flashes nothing either, for the same reason it shows no other
-        // motion: its clock is stopped, so `now` never advances and whatever was lit at the
-        // moment of the pause would either stay lit for ever or freeze mid-flash.
-        flashing: level != Level::Absent && !live.paused && flashing(which, live),
-    }
-}
-
-/// Whether this lamp's hardware has been touched recently enough to still be lit.
-fn flashing(which: Which, live: Live) -> bool {
-    let a = &live.activity;
-    let stamp = match which {
-        Which::Floppy => a.floppy,
-        Which::Cassette => a.cassette,
-        Which::Printer => a.printer,
-        Which::Rs232 => a.rs232,
-        Which::Sound => a.sound,
-        // Solder. There is no port, no latch and nothing to access — the modification
-        // changes how the video board decodes a bit it already had.
-        Which::Lowercase => None,
-        // Not an access at all: nothing *touches* a 40 Hz crystal, and the read of `37E0`
-        // that acknowledges its interrupt is deliberately not stamped, because a handler
-        // does that forty times a second and it would say nothing. So this lamp blinks on
-        // its own — off the machine's clock, so it stops when the machine does, and every
-        // hundredth tick so it reads as a heartbeat rather than as a flicker.
-        Which::Clock => return live.now % (CYCLES_PER_RTC_TICK * CLOCK_EVERY) < FLASH_CYCLES,
-    };
-    // `saturating_sub`, because a stamp is not guaranteed to be in the past: the view
-    // carries `cycles` and `activity` from the same publish, but a snapshot restore rewinds
-    // the clock, and a stamp from the abandoned timeline would otherwise wrap to something
-    // near `u64::MAX` and hold the lamp lit for the rest of the session.
-    stamp.is_some_and(|at| live.now.saturating_sub(at) < FLASH_CYCLES)
+    trs80_host::lamps::lit(which, cfg, disk, cas, serial, cas.audio_on, live)
 }
 
 /// The whole tooltip, several lines.
@@ -624,6 +412,8 @@ pub fn flash(v: &Visuals) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use trs80_core::{Activity, CYCLES_PER_RTC_TICK};
+    use trs80_host::lamps::FLASH_CYCLES;
 
     /// The width the status bar reserves is the width the row actually needs.
     ///

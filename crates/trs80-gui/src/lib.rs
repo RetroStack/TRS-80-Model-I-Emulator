@@ -32,6 +32,7 @@ mod toolbar;
 use eframe::egui;
 use egui::{Color32, ColorImage, TextureHandle, TextureOptions};
 use keymap::KeyMode;
+use lamps::Drawn as _;
 use trs80_core::video::{Bitmap, SCREEN_H, SCREEN_W};
 use trs80_core::{
     CellRect, CharGen, Dos, InputKind, InputSource, Key, Machine, Roms, TypingTiming,

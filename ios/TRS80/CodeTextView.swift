@@ -124,6 +124,18 @@ struct CodeTextView: UIViewRepresentable {
 
         init(_ parent: CodeTextView) { self.parent = parent }
 
+        /// "Toggle Breakpoint" in the edit menu, for the selection's line: a tap on a drawn line
+        /// number was the only way to set one.
+        func textView(
+            _ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]
+        ) -> UIMenu? {
+            let toggle = UIAction(title: "Toggle Breakpoint") { [weak self, weak textView] _ in
+                guard let self, let textView else { return }
+                self.parent.onGutterTap(lineOf(textView.text ?? "", utf16: range.location))
+            }
+            return UIMenu(children: suggestedActions + [toggle])
+        }
+
         func textViewDidChange(_ textView: UITextView) {
             parent.text = textView.text ?? ""
             parent.onEdited()
@@ -320,6 +332,52 @@ struct CodeTextView: UIViewRepresentable {
             )
             bubble.isHidden = true
             addSubview(bubble)
+            // For VoiceOver: what the field is, a breakpoint without the gutter, the way to the
+            // stopped line, and a rotor over the breakpoints. The gutter is drawn, so a tap on a
+            // line number, the only way to set one, was never offered; and nothing found the
+            // stopped line.
+            textView.accessibilityLabel = "Assembly source"
+            textView.accessibilityCustomActions = [
+                UIAccessibilityCustomAction(name: "Toggle breakpoint on this line") { [weak self] _ in
+                    guard let self else { return false }
+                    self.onTap(lineOf(self.textView.text ?? "", utf16: self.textView.selectedRange.location))
+                    return true
+                },
+                UIAccessibilityCustomAction(name: "Go to the line the machine stopped on") { [weak self] _ in
+                    guard let self, let line = self.numbers.current else { return false }
+                    let text = self.textView.text ?? ""
+                    self.textView.selectedRange = NSRange(location: lineStart(text, line), length: 0)
+                    self.show(line: line)
+                    return true
+                },
+            ]
+            textView.accessibilityCustomRotors = [
+                UIAccessibilityCustomRotor(name: "Breakpoints") { [weak self] predicate in
+                    self?.breakpoint(predicate)
+                },
+            ]
+        }
+
+        /// The breakpoint next to the rotor's place, or the first or last when it has none yet.
+        private func breakpoint(
+            _ predicate: UIAccessibilityCustomRotorSearchPredicate
+        ) -> UIAccessibilityCustomRotorItemResult? {
+            let text = textView.text ?? ""
+            let forward = predicate.searchDirection == .next
+            let from = predicate.currentItem.targetRange.map {
+                lineOf(text, utf16: textView.offset(from: textView.beginningOfDocument, to: $0.start))
+            } ?? (forward ? 0 : Int.max)
+            guard let line = nextBreak(after: from, in: numbers.breaks, forward: forward) else {
+                return nil
+            }
+            let start = lineStart(text, line)
+            let length = lineStart(text, line + 1) - start
+            guard let a = textView.position(from: textView.beginningOfDocument, offset: start),
+                  let b = textView.position(from: a, offset: max(length - 1, 0)),
+                  let range = textView.textRange(from: a, to: b)
+            else { return nil }
+            show(line: line)
+            return UIAccessibilityCustomRotorItemResult(targetElement: textView, targetRange: range)
         }
 
         @objc private func inspected(_ tap: UITapGestureRecognizer) {
@@ -388,6 +446,8 @@ struct CodeTextView: UIViewRepresentable {
                 height: size.height
             )
             bubble.isHidden = false
+            // Read out as it appears: it was there for four seconds, and silent.
+            UIAccessibility.post(notification: .announcement, argument: tip.text)
             shownTip = tip
             shownByHover = byHover
             hideLater?.cancel()
@@ -677,4 +737,26 @@ struct CodeTextView: UIViewRepresentable {
             if !banded { band?.isHidden = true }
         }
     }
+}
+
+/// The 1-based line `offset` is on, in UTF-16 units as a text view counts them.
+func lineOf(_ text: String, utf16 offset: Int) -> Int {
+    let units = Array(text.utf16)
+    let end = min(max(offset, 0), units.count)
+    return 1 + units[0..<end].filter { $0 == 10 }.count
+}
+
+/// Where 1-based `line` starts, in UTF-16 units; the end of the text past its last line.
+func lineStart(_ text: String, _ line: Int) -> Int {
+    var n = 1
+    for (i, unit) in text.utf16.enumerated() {
+        if n >= line { return i }
+        if unit == 10 { n += 1 }
+    }
+    return text.utf16.count
+}
+
+/// The breakpoint after `line`, or before it, for the rotor; nil when there is none that way.
+func nextBreak(after line: Int, in breaks: Set<Int>, forward: Bool) -> Int? {
+    forward ? breaks.filter { $0 > line }.min() : breaks.filter { $0 < line }.max()
 }

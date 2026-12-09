@@ -13,12 +13,15 @@ import android.view.Gravity
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.TextView
+import androidx.core.view.AccessibilityDelegateCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.core.view.WindowInsetsCompat
 import org.retrostack.trs80.EditorKey
 import org.retrostack.trs80.Tip
@@ -244,6 +247,28 @@ class CodeEditText(context: Context) : FrameLayout(context) {
         )
         setWillNotDraw(false)
         editor.setOnFocusChangeListener { _, has -> onFocus(has) }
+        // For a screen reader: what the field is, a breakpoint without the gutter, and the way to
+        // the line the machine stopped on. The gutter is drawn, so a tap on a line number, the
+        // only way to set one, was never offered; and nothing found the stopped line.
+        ViewCompat.setAccessibilityDelegate(editor, object : AccessibilityDelegateCompat() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfoCompat) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.hintText = "Assembly source"
+            }
+        })
+        ViewCompat.addAccessibilityAction(editor, "Toggle breakpoint on this line") { _, _ ->
+            onGutterTap(lineOf(source(), editor.selectionStart))
+            true
+        }
+        ViewCompat.addAccessibilityAction(editor, "Go to the line the machine stopped on") { _, _ ->
+            val line = current ?: return@addAccessibilityAction false
+            editor.setSelection(lineStart(source(), line))
+            showLine(line)
+            true
+        }
+        // A value shown in the bubble is read out as it appears: it was there for four seconds,
+        // and silent.
+        ViewCompat.setAccessibilityLiveRegion(bubble, ViewCompat.ACCESSIBILITY_LIVE_REGION_POLITE)
         // A mouse, on a tablet or a Chromebook, can do what a desktop's pointer does: rest on a
         // word and be told what it holds.
         editor.setOnHoverListener { _, ev ->
@@ -639,4 +664,22 @@ class CodeEditText(context: Context) : FrameLayout(context) {
         /** How long a mouse rests on a word before its value shows: a desktop's tooltip delay. */
         const val HOVER_MS = 500L
     }
+}
+
+/** The 1-based line [offset] is on, in UTF-16 units as a text view counts them. */
+internal fun lineOf(text: String, offset: Int): Int {
+    val end = offset.coerceIn(0, text.length)
+    var line = 1
+    for (i in 0 until end) if (text[i] == '\n') line++
+    return line
+}
+
+/** Where 1-based [line] starts, in UTF-16 units; the end of the text past its last line. */
+internal fun lineStart(text: String, line: Int): Int {
+    var n = 1
+    for (i in text.indices) {
+        if (n >= line) return i
+        if (text[i] == '\n') n++
+    }
+    return text.length
 }

@@ -549,6 +549,11 @@ struct EditorView: View {
                 Text("breakpoints: \(debug.note)")
                     .font(.caption)
                     .foregroundStyle(.red)
+            } else if debug.breaks.isEmpty && !model.blank {
+                // How to set one: nothing on screen said a line number could be tapped.
+                Text("Tap a line number to set a breakpoint.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .padding(.bottom, 8)

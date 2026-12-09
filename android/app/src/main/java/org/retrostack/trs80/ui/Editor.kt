@@ -666,6 +666,14 @@ fun EditorSheet(
                         fontSize = 11.sp,
                         modifier = Modifier.padding(top = 4.dp),
                     )
+                } else if (debug.breaks.isEmpty() && !state.blank) {
+                    // How to set one: nothing on screen said a line number could be tapped.
+                    Text(
+                        "Tap a line number to set a breakpoint.",
+                        color = colors.onSurfaceVariant,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
                 }
             }
         },

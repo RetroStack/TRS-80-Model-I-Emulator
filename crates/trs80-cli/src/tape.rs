@@ -77,7 +77,7 @@ fn stream(path: &Path, baud: u32) -> Result<(Vec<u8>, Container)> {
     };
     let raw = trs80_host::files::read_at_most(path, most)
         .with_context(|| format!("reading {}", path.display()))?;
-    Ok((read_tape(&raw, fmt, geometry(baud)?)?, fmt))
+    Ok((read_tape(&raw, fmt, geometry(baud)?)?.bytes, fmt))
 }
 
 fn convert(a: ConvertArgs) -> Result<()> {
@@ -113,18 +113,15 @@ fn info(a: InfoArgs) -> Result<()> {
     );
 
     let g = geometry(a.baud)?;
-    let bytes = read_tape(&raw, fmt, g)?;
+    // Decoded once: the report comes back with the stream. It was decoded a second time here.
+    let decoded = read_tape(&raw, fmt, g)?;
+    let bytes = decoded.bytes;
     println!("  {} bytes of tape data", bytes.len());
 
     // The decode report is what turns "it will not load" into something actionable,
     // so it is printed whether or not the file parses as a known format.
-    if fmt != Container::Cas {
-        let pulses = match fmt {
-            Container::Wav => trs80_tape::wav::wav_to_pulses(&raw)?,
-            _ => trs80_tape::cpt::cpt_to_pulses(&raw, 0)?,
-        };
-        let (_, report) = trs80_tape::cas::pulses_to_cas(&pulses, g);
-        println!("  {} pulses, {report}", pulses.len());
+    if let Some(report) = &decoded.report {
+        println!("  {} pulses, {report}", report.pulses);
     }
 
     match trs80_tape::file::parse_tape(&bytes) {

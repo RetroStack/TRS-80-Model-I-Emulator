@@ -575,12 +575,9 @@ pub(super) fn check_container(kind: &str, path: &std::path::Path) -> Result<(), 
     if kind == "tape" {
         return Ok(());
     }
-    let actual = trs80_host::TapeFormat::of_path(path);
-    let named = match kind {
-        "cas" => trs80_host::TapeFormat::Cas,
-        "wav" => trs80_host::TapeFormat::Wav,
-        "cpt" => trs80_host::TapeFormat::Cpt,
-        _ => return Ok(()),
+    let actual = trs80_host::tape_format_of(path);
+    let Some(named) = trs80_host::TapeFormat::from_extension(kind) else {
+        return Ok(());
     };
     if named != actual {
         return Err(bad(format!(

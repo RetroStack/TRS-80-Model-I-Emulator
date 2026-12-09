@@ -7,12 +7,7 @@
 use anyhow::{bail, Result};
 use std::path::Path;
 use trs80_tape::pulse::Geometry;
-use trs80_tape::{cas, cpt, wav};
-
-/// Silence before the first pulse, matching what `trs80-host` gives an inserted tape:
-/// a real deck takes a moment to reach speed, and a file that starts exactly on its
-/// first pulse is an arrangement no real machine ever sees.
-const LEAD_IN: u64 = 200_000;
+use trs80_tape::Format;
 
 /// What a file name means. Not the same question as `trs80-host`'s `Format`, which
 /// only distinguishes the three tape containers; this also covers the flat images an
@@ -41,18 +36,36 @@ impl Container {
         }
     }
 
+    /// The tape containers by `trs80-tape`'s table, the flat images by this one, and a tape for
+    /// anything else.
     pub fn of_path(path: &Path) -> Container {
-        match path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.to_ascii_lowercase())
-            .as_deref()
-        {
-            Some("wav") => Container::Wav,
-            Some("cpt") => Container::Cpt,
+        let ext = path.extension().and_then(|e| e.to_str());
+        if let Some(tape) = ext.and_then(Format::from_extension) {
+            return Container::of_tape(tape);
+        }
+        match ext.map(|e| e.to_ascii_lowercase()).as_deref() {
             Some("cmd") => Container::Cmd,
             Some("bin" | "rom" | "obj") => Container::Bin,
             _ => Container::Cas,
+        }
+    }
+
+    /// A tape container, as one of these.
+    pub fn of_tape(f: Format) -> Container {
+        match f {
+            Format::Cas => Container::Cas,
+            Format::Cpt => Container::Cpt,
+            Format::Wav => Container::Wav,
+        }
+    }
+
+    /// The tape container this is, or `None` for a flat image.
+    pub fn tape(self) -> Option<Format> {
+        match self {
+            Container::Cas => Some(Format::Cas),
+            Container::Cpt => Some(Format::Cpt),
+            Container::Wav => Some(Format::Wav),
+            Container::Bin | Container::Cmd => None,
         }
     }
 
@@ -69,7 +82,7 @@ impl Container {
     }
 
     pub fn is_tape(self) -> bool {
-        matches!(self, Container::Cas | Container::Wav | Container::Cpt)
+        self.tape().is_some()
     }
 }
 
@@ -79,27 +92,18 @@ impl Container {
 /// are reached by rendering it as pulses first, through the one encoder every source
 /// in the workspace goes through.
 pub fn write_tape(bytes: &[u8], to: Container, g: Geometry) -> Result<Vec<u8>> {
-    Ok(match to {
-        Container::Cas => bytes.to_vec(),
-        Container::Wav => wav::pulses_to_wav(&cas::cas_to_pulses(bytes, g, LEAD_IN), g),
-        Container::Cpt => cpt::pulses_to_cpt(&cas::cas_to_pulses(bytes, g, LEAD_IN), g),
-        Container::Bin | Container::Cmd => bail!("{to:?} is not a tape container"),
-    })
+    match to.tape() {
+        Some(f) => Ok(f.encode(bytes, g)),
+        None => bail!("{} is not a tape container", to.name()),
+    }
 }
 
-/// Read any tape container back to its byte stream.
-pub fn read_tape(bytes: &[u8], from: Container, g: Geometry) -> Result<Vec<u8>> {
-    let pulses = match from {
-        Container::Cas => return Ok(bytes.to_vec()),
-        Container::Wav => wav::wav_to_pulses(bytes)?,
-        Container::Cpt => cpt::cpt_to_pulses(bytes, 0)?,
-        Container::Bin | Container::Cmd => bail!("{from:?} is not a tape container"),
-    };
-    // Decoding begins at the sync byte, so the leader has to be put back or the
-    // stream would be written out as a file no deck could lock onto.
-    Ok(trs80_tape::file::with_leader(
-        &cas::pulses_to_cas(&pulses, g).0,
-    ))
+/// Read any tape container back to its byte stream, with its leader, and what decoding found.
+pub fn read_tape(bytes: &[u8], from: Container, g: Geometry) -> Result<trs80_tape::Decoded> {
+    match from.tape() {
+        Some(f) => Ok(f.decode(bytes, g)?),
+        None => bail!("{} is not a tape container", from.name()),
+    }
 }
 
 #[cfg(test)]
@@ -125,7 +129,7 @@ mod tests {
         ] {
             let path = std::path::PathBuf::from(format!("tape.{ext}"));
             let here = Container::of_path(&path);
-            let there = TapeFormat::of_path(&path);
+            let there = trs80_host::tape_format_of(&path);
             assert_eq!(there, want, "trs80-host maps .{ext} elsewhere");
             let equivalent = match here {
                 Container::Cas => TapeFormat::Cas,

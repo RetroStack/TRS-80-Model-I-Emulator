@@ -8,12 +8,11 @@
 use std::path::{Path, PathBuf};
 use trs80_core::cassette::CasEvent;
 use trs80_core::{Machine, TapeImage};
-use trs80_tape::{cas, cpt, wav, Geometry, Pulses};
+use trs80_tape::{Geometry, Pulses, LEAD_IN};
 
-/// Silence before the first pulse of an inserted tape. A real deck takes a moment to
-/// reach speed, and a tape starting exactly on its first pulse is an arrangement no
-/// real machine ever sees.
-const LEAD_IN: u64 = 200_000;
+/// The three tape containers, `trs80-tape`'s: one table and one dispatch for the host, the
+/// CLI and the tape crate, where each kept its own.
+pub use trs80_tape::Format;
 /// Blank after the last pulse, so a deck left running does not immediately run off
 /// the end of the tape.
 const LEAD_OUT: u64 = 2_000_000;
@@ -23,34 +22,20 @@ const LEAD_OUT: u64 = 2_000_000;
 /// overruns is refused rather than silently truncated.
 const CAPTURE_MAX: usize = 1 << 21;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Format {
-    Cas,
-    Cpt,
-    Wav,
-}
-
-impl Format {
-    /// Guess from a path's extension, defaulting to `.CAS` — by far the most common.
-    pub fn of_path(path: &Path) -> Format {
-        match path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.to_ascii_lowercase())
-            .as_deref()
-        {
-            Some("cpt") => Format::Cpt,
-            Some("wav") => Format::Wav,
-            _ => Format::Cas,
-        }
-    }
+/// The tape container a path names, by its extension, defaulting to `.cas`, by far the most
+/// common. A free function because [`Format`] is `trs80-tape`'s, which knows nothing of paths.
+pub fn format_of(path: &Path) -> Format {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .and_then(Format::from_extension)
+        .unwrap_or(Format::Cas)
 }
 
 #[derive(Debug)]
 pub enum TapeError {
     Io(std::io::Error),
-    Wav(wav::WavError),
-    /// A container this crate handed to `trs80-tape` and got a refusal from.
+    /// A container this crate handed to `trs80-tape` and got a refusal from, a `.wav`'s
+    /// included.
     Codec(trs80_tape::TapeError),
     /// The capture buffer overflowed, so the recording has a hole in it. Committing
     /// it anyway would produce a file that is silently short — the worst outcome this
@@ -68,7 +53,6 @@ impl std::fmt::Display for TapeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             TapeError::Io(e) => write!(f, "{e}"),
-            TapeError::Wav(e) => write!(f, "{e}"),
             TapeError::Codec(e) => write!(f, "{e}"),
             TapeError::Incomplete { dropped } => write!(
                 f,
@@ -142,18 +126,16 @@ impl TapeHost {
     pub fn read_at(path: &Path, speed: Geometry) -> Result<TapeImage, TapeError> {
         let named =
             |e: &dyn std::fmt::Display| TapeError::Named(format!("{}: {e}", path.display()));
-        let format = Format::of_path(path);
+        let format = format_of(path);
         let most = match format {
             Format::Wav => crate::files::WAV_MOST,
             Format::Cas | Format::Cpt => crate::files::TAPE_MOST,
         };
         let bytes = crate::files::read_at_most(path, most)
             .map_err(|e| TapeError::Named(format!("reading {}: {e}", path.display())))?;
-        let pulses = match format {
-            Format::Cas => cas::cas_to_pulses(&bytes, speed, LEAD_IN),
-            Format::Cpt => cpt::cpt_to_pulses(&bytes, LEAD_IN).map_err(|e| named(&e))?,
-            Format::Wav => wav::wav_to_pulses(&bytes).map_err(|e| named(&e))?,
-        };
+        let pulses = format
+            .to_pulses(&bytes, speed, LEAD_IN)
+            .map_err(|e| named(&e))?;
         Ok(TapeImage::from_pulses(pulses.instants, LEAD_OUT))
     }
 
@@ -308,7 +290,7 @@ impl TapeHost {
     /// short used to leave the file truncated, and when it was the tape being replaced, that
     /// tape was gone.
     pub fn save(&mut self, path: &Path) -> Result<usize, TapeError> {
-        let bytes = self.commit(Format::of_path(path))?;
+        let bytes = self.commit(format_of(path))?;
         crate::files::replace(path, &bytes)
             .map_err(|e| TapeError::Named(format!("writing {}: {e}", path.display())))?;
         self.saved = true;
@@ -354,24 +336,16 @@ pub fn playback_speed(system: &[u8]) -> Geometry {
     }
 }
 
-/// Encode a pulse timeline into a container.
+/// Encode a pulse timeline into a container, as the machine wrote it at 500 baud. A `.cas`
+/// gets its leader back: see [`Format::from_pulses`].
 pub fn encode(p: &Pulses, format: Format) -> Vec<u8> {
-    match format {
-        Format::Cas => {
-            // A decode starts at the sync byte, because that is the only place byte
-            // alignment is knowable. A `.CAS` file has to carry its leader too, or
-            // nothing — this emulator included — can load it back.
-            let (bytes, _) = cas::pulses_to_cas(p, Geometry::BAUD_500);
-            trs80_tape::file::with_leader(&bytes)
-        }
-        Format::Cpt => cpt::pulses_to_cpt(p, Geometry::BAUD_500),
-        Format::Wav => wav::pulses_to_wav(p, Geometry::BAUD_500),
-    }
+    format.from_pulses(p, Geometry::BAUD_500)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use trs80_tape::{cas, cpt, wav};
 
     /// A `.cas` too large to decode is refused from its size, before any of it is read.
     ///
@@ -790,10 +764,10 @@ mod tests {
 
     #[test]
     fn the_container_is_chosen_by_extension() {
-        assert_eq!(Format::of_path(Path::new("a.cas")), Format::Cas);
-        assert_eq!(Format::of_path(Path::new("a.CPT")), Format::Cpt);
-        assert_eq!(Format::of_path(Path::new("a.wav")), Format::Wav);
-        assert_eq!(Format::of_path(Path::new("a.unknown")), Format::Cas);
-        assert_eq!(Format::of_path(Path::new("noext")), Format::Cas);
+        assert_eq!(format_of(Path::new("a.cas")), Format::Cas);
+        assert_eq!(format_of(Path::new("a.CPT")), Format::Cpt);
+        assert_eq!(format_of(Path::new("a.wav")), Format::Wav);
+        assert_eq!(format_of(Path::new("a.unknown")), Format::Cas);
+        assert_eq!(format_of(Path::new("noext")), Format::Cas);
     }
 }

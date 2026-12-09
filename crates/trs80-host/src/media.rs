@@ -19,7 +19,7 @@
 //! `.dsk`, and this defers to it in the same spirit: it decides which *kind* of thing a
 //! file is, and the reader that follows decides whether it really is one.
 //!
-//! Note that [`crate::TapeFormat::of_path`] cannot stand in for this. It falls back to
+//! Note that [`crate::tape_format_of`] cannot stand in for this. It falls back to
 //! `Cas` for any extension it does not know, so it answers "which tape container is
 //! this" and never "is this a tape at all".
 

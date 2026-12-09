@@ -167,7 +167,7 @@ fn detokenize(a: DetokenizeArgs) -> Result<()> {
     // A raw image is the payload directly; a tape has to be un-framed first, and its
     // payload is whatever CSAVE wrote.
     let image = if fmt.is_tape() {
-        let stream = read_tape(&raw, fmt, geometry(a.baud)?)?;
+        let stream = read_tape(&raw, fmt, geometry(a.baud)?)?.bytes;
         match trs80_tape::file::parse_tape(&stream) {
             Some(trs80_tape::file::TapeFile::Basic { payload, .. }) => payload,
             Some(trs80_tape::file::TapeFile::System { .. }) => {

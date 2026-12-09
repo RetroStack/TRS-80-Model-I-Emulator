@@ -47,7 +47,7 @@ pub mod setup;
 pub use runner::{cassette_view, disk_view};
 
 pub use audio::{AudioBridge, AudioSink};
-pub use cassette::{Format as TapeFormat, TapeError, TapeHost};
+pub use cassette::{format_of as tape_format_of, Format as TapeFormat, TapeError, TapeHost};
 pub use disk::{DiskError, DiskHost, DriveState};
 pub use dos::{DosError, DosLibrary};
 pub use media::{Crawl, Media, MediaItem, MediaLibrary, Scan};

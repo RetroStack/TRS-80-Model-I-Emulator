@@ -18,6 +18,7 @@ use trs80_host::{Ctx, RunRequest, Session, Speed};
 
 mod asm;
 mod basic;
+mod console;
 mod container;
 mod crash;
 mod disk;
@@ -1514,6 +1515,9 @@ fn main() -> Result<()> {
         None => {
             let mut a = GuiArgs::default();
             a.machine.load_settings(discover)?;
+            // Double-clicked on Windows, this is the only process on its console, which then
+            // closes rather than sitting behind the window: see `console`.
+            console::release_own();
             gui(a)
         }
         Some(Command::Run(mut a)) => {

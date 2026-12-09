@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.view.KeyEvent
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -245,6 +246,9 @@ class MainActivity : ComponentActivity() {
                         tipSaved = prefs.getBoolean("tip_seen", false),
                         onTipSeen = { prefs.edit().putBoolean("tip_seen", true).apply() },
                         shortcuts = shortcuts,
+                        // Back on the main screen leaves the machine as Home does: on Android 8 to
+                        // 11 it finished the activity, and the machine and its memory went with it.
+                        onBack = { moveTaskToBack(true) },
                     )
                 }
             }
@@ -399,6 +403,12 @@ class MainActivity : ComponentActivity() {
  */
 private const val BARS = 120f
 
+/**
+ * Whether Back is the main screen's, which sends the app to the background rather than finishing
+ * it: nothing else is open to take it.
+ */
+internal fun backLeavesApp(sheetOpen: Boolean, dialogOpen: Boolean): Boolean = !sheetOpen && !dialogOpen
+
 /** How often an open sheet's panel details are read again, in milliseconds. */
 private const val DETAILS_MS = 250L
 
@@ -417,6 +427,7 @@ private fun Emulator(
     tipSaved: Boolean,
     onTipSeen: () -> Unit,
     shortcuts: Flow<Shortcut>,
+    onBack: () -> Unit = {},
 ) {
     val context = LocalContext.current
     // Shown on the first launch until it is dismissed, then never again.
@@ -700,6 +711,9 @@ private fun Emulator(
             )
         }
     }
+
+    // Only on the main screen: a sheet and the messages dialog take Back to close themselves.
+    BackHandler(enabled = backLeavesApp(sheet != null, messagesOpen), onBack = onBack)
 
     if (messagesOpen) {
         MessagesDialog(history) { messagesOpen = false }

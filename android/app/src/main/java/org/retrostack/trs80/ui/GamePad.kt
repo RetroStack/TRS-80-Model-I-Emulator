@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -96,7 +97,10 @@ fun BoxScope.GamePad(
         modifier = modifier
             .align(stickSide)
             .padding(18.dp)
-            .size(stickSize),
+            .size(stickSize)
+            // A thumb on the stick, 18 dp from the edge, is not a swipe for Back: with gesture
+            // navigation it was, and Back could take the app away mid-game.
+            .systemGestureExclusion(),
     )
 
     Buttons(
@@ -109,7 +113,8 @@ fun BoxScope.GamePad(
         onUsed = { used() },
         modifier = Modifier
             .align(buttonSide)
-            .padding(18.dp),
+            .padding(18.dp)
+            .systemGestureExclusion(),
     )
 }
 

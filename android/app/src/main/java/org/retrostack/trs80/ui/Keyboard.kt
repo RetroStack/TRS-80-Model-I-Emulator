@@ -1,6 +1,9 @@
 package org.retrostack.trs80.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -116,10 +119,15 @@ fun Keyboard(
     val capDp = capHeight(column, reserved, layout.rows.size.coerceAtLeast(1))
     val shifted = shift.on
     val haptics = LocalHapticFeedback.current
+    val strip = with(LocalDensity.current) { EDGE_STRIP.dp.toPx() }
 
     Column(
         modifier
             .fillMaxWidth()
+            // The outer keys sit a few dp from the screen's edges, where a swipe is the system's
+            // Back: a strip down each side is the keyboard's instead.
+            .systemGestureExclusion { edgeStrip(it.size.width.toFloat(), it.size.height.toFloat(), strip, left = true) }
+            .systemGestureExclusion { edgeStrip(it.size.width.toFloat(), it.size.height.toFloat(), strip, left = false) }
             // A thin rim of the silver case around the charcoal recess the keys sit in.
             .background(Color(layout.palette.case))
             .padding(3.dp)
@@ -172,6 +180,18 @@ fun Keyboard(
         }
     }
 }
+
+/**
+ * One side's strip of the keyboard kept from the system's edge swipes: [strip] wide, or the whole
+ * keyboard if it is narrower, and the keyboard's height, in its own pixels.
+ */
+internal fun edgeStrip(width: Float, height: Float, strip: Float, left: Boolean): Rect {
+    val w = strip.coerceAtMost(width)
+    return if (left) Rect(0f, 0f, w, height) else Rect(width - w, 0f, width, height)
+}
+
+/** How wide a strip down each side of the keyboard is kept from the edge swipes, in dp. */
+private const val EDGE_STRIP = 32f
 
 /** `SHIFT` is row 7, bit 0 of the matrix. */
 const val SHIFT_CODE = 56

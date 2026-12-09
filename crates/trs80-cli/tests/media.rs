@@ -6,67 +6,11 @@
 //! not a thing that exists; these pin that, and that a library nobody named is absent
 //! rather than empty.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// A settings file in whatever directory the test runner happens to sit in must not
-/// decide the answer — the same reason the media tests clear `TRS80_MEDIA_DIR` rather
-/// than merely leaving it unset. Only the five machine-bearing subcommands take the flag.
-fn hermetic(args: &[&str]) -> Vec<String> {
-    let mut out: Vec<String> = args.iter().map(|s| s.to_string()).collect();
-    if matches!(
-        args.first().copied(),
-        Some("run" | "gui" | "mcp" | "serve" | "tool")
-    ) {
-        out.push("--no-config".into());
-    }
-    out
-}
-
-/// The `trs80` binary this test run built, by the path Cargo gives an integration test.
-///
-/// Not worked out from where the test binary itself sits, as it was: newer Cargo places a
-/// test binary under `target/<profile>/build/…/out/`, not in `deps/`, and the walk from
-/// there found nothing. CI's headless job, which runs the newest stable toolchain, failed
-/// every test in this folder on it.
-fn binary() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_trs80"))
-}
-
-struct Scratch(PathBuf);
-
-impl Scratch {
-    /// A directory of this test's own.
-    ///
-    /// The counter is not decoration: Rust's test binaries are threaded, several tests
-    /// here want the same *shape* of folder, and a name derived from the process id
-    /// alone had them share one directory — so the first to finish deleted it out from
-    /// under the rest.
-    fn new(name: &str) -> Scratch {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let mut p = std::env::temp_dir();
-        p.push(format!("trs80-medialib-{}-{n}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&p);
-        std::fs::create_dir_all(&p).expect("scratch directory");
-        Scratch(p)
-    }
-    fn path(&self) -> &Path {
-        &self.0
-    }
-    fn write(&self, rel: &str, bytes: &[u8]) {
-        let path = self.0.join(rel);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, bytes).unwrap();
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+mod common;
+use common::{binary, cmd_file, hermetic, Scratch};
 
 /// Run with the media search path pointed somewhere known, so nothing on the
 /// developer's machine can make a test pass.
@@ -94,19 +38,9 @@ fn trs80(dir: Option<&Path>, args: &[&str]) -> (String, bool) {
     )
 }
 
-/// A `/CMD` with one LOAD block and a TRANSFER address.
-fn cmd_file(load_at: u16, payload: &[u8], entry: u16) -> Vec<u8> {
-    let mut out = vec![0x01, (payload.len() as u8).wrapping_add(2)];
-    out.extend_from_slice(&load_at.to_le_bytes());
-    out.extend_from_slice(payload);
-    out.extend_from_slice(&[0x02, 0x02]);
-    out.extend_from_slice(&entry.to_le_bytes());
-    out
-}
-
 /// A folder laid out the way a games repository is: containers two levels down.
 fn games() -> Scratch {
-    let s = Scratch::new("games");
+    let s = Scratch::new("medialib", "games");
     s.write("pong/dist/pong.cmd", &cmd_file(0x7000, &[0xC9], 0x7000));
     s.write(
         "pong/src/pong.asm",
@@ -275,7 +209,7 @@ fn loading_without_a_name_says_where_to_get_one() {
 /// missing.
 #[test]
 fn a_segment_with_no_ram_under_it_is_reported() {
-    let s = Scratch::new("noram");
+    let s = Scratch::new("medialib", "noram");
     // One segment inside 16K, one that needs 32K or more.
     let mut img = vec![0x01, 3, 0x00, 0x70, 0xC9];
     img.extend_from_slice(&[0x01, 5, 0x00, 0x90, 0x11, 0x22, 0x33]);

@@ -23,39 +23,10 @@
 //! saves a program, reloads it and asserts no error — which is the test that would
 //! actually catch a broken disk write. It is unset here and in CI.
 
-use std::path::PathBuf;
 use std::process::Command;
 
-/// A settings file in whatever directory the test runner happens to sit in must not
-/// decide the answer — the same reason the media tests clear `TRS80_MEDIA_DIR` rather
-/// than merely leaving it unset. Only the five machine-bearing subcommands take the flag.
-fn hermetic(args: &[&str]) -> Vec<String> {
-    let mut out: Vec<String> = args.iter().map(|s| s.to_string()).collect();
-    if matches!(
-        args.first().copied(),
-        Some("run" | "gui" | "mcp" | "serve" | "tool")
-    ) {
-        out.push("--no-config".into());
-    }
-    out
-}
-
-/// The `trs80` binary this test run built, by the path Cargo gives an integration test.
-///
-/// Not worked out from where the test binary itself sits, as it was: newer Cargo places a
-/// test binary under `target/<profile>/build/…/out/`, not in `deps/`, and the walk from
-/// there found nothing. CI's headless job, which runs the newest stable toolchain, failed
-/// every test in this folder on it.
-fn binary() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_trs80"))
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let mut p = std::env::temp_dir();
-    p.push(format!("trs80-blank-{}-{name}.dsk", std::process::id()));
-    let _ = std::fs::remove_file(&p);
-    p
-}
+mod common;
+use common::{binary, hermetic, Scratch};
 
 fn trs80(args: &[&str]) -> String {
     let out = Command::new(binary())
@@ -84,7 +55,8 @@ fn trs80(args: &[&str]) -> String {
 /// it means it.
 #[test]
 fn a_blank_disk_is_not_bootable() {
-    let disk = scratch("boot");
+    let dir = Scratch::new("blank", "boot");
+    let disk = dir.join("boot.dsk");
     trs80(&["disk", "new", disk.to_str().unwrap()]);
 
     let screen = trs80(&["run", "--disk0", disk.to_str().unwrap(), "--ms", "5000"]);
@@ -132,7 +104,8 @@ fn save_on_level_two_is_a_language_error_not_a_disk_error() {
 /// Every axis of a layout is reachable, and what comes back is what was asked for.
 #[test]
 fn disk_new_can_name_the_whole_geometry() {
-    let disk = scratch("geometry");
+    let dir = Scratch::new("blank", "geometry");
+    let disk = dir.join("geometry.dsk");
     let out = trs80(&[
         "disk",
         "new",
@@ -162,7 +135,8 @@ fn disk_new_can_name_the_whole_geometry() {
 /// checking out.
 #[test]
 fn disk_new_refuses_a_geometry_that_cannot_be_written() {
-    let disk = scratch("refuse");
+    let dir = Scratch::new("blank", "refuse");
+    let disk = dir.join("refuse.dsk");
     let bad = |extra: &[&str]| -> String {
         let mut args = vec!["disk", "new", disk.to_str().unwrap()];
         args.extend_from_slice(extra);
@@ -183,7 +157,8 @@ fn disk_new_refuses_a_geometry_that_cannot_be_written() {
 /// here is a DOS refusing to *write*.
 #[test]
 fn disk_new_says_what_a_blank_disk_cannot_do() {
-    let disk = scratch("says");
+    let dir = Scratch::new("blank", "says");
+    let disk = dir.join("says.dsk");
     let out = trs80(&["disk", "new", disk.to_str().unwrap()]);
 
     assert!(out.contains("no directory"), "{out}");

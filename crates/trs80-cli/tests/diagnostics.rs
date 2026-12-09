@@ -5,13 +5,10 @@
 //! lines exist but that they cannot reach the one stream a program reads.
 
 use std::io::Write;
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-/// The `trs80` binary this test run built, by the path Cargo gives an integration test.
-fn binary() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_trs80"))
-}
+mod common;
+use common::{binary, Scratch};
 
 /// Two requests whose replies depend on nothing but the build: no machine time in them.
 const SESSION: &str = concat!(
@@ -85,31 +82,13 @@ fn zero_and_empty_leave_the_switch_off() {
     }
 }
 
-/// A scratch folder of the test's own, removed when it ends.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(name: &str) -> Scratch {
-        let dir = std::env::temp_dir().join(format!("trs80-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("a scratch folder");
-        Scratch(dir)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 /// Every line `run` says on stderr starts with `trs80: `, as its warnings always did. The
 /// program it loaded, the wait it did and the picture it wrote were said bare, beside lines
 /// that were prefixed, so a log could not be read for the emulator's own words.
 #[test]
 fn every_line_run_says_on_stderr_is_prefixed() {
-    let dir = Scratch::new("said");
-    let prog = dir.0.join("prog.bas");
+    let dir = Scratch::new("diag", "said");
+    let prog = dir.join("prog.bas");
     std::fs::write(&prog, "10 PRINT 1\n").unwrap();
     let out = Command::new(binary())
         .args([
@@ -122,7 +101,7 @@ fn every_line_run_says_on_stderr_is_prefixed() {
         ])
         .arg(&prog)
         .arg("--png")
-        .arg(dir.0.join("shot.png"))
+        .arg(dir.join("shot.png"))
         .env_remove("TRS80_LOG")
         .output()
         .expect("the trs80 binary runs");
@@ -141,10 +120,10 @@ fn every_line_run_says_on_stderr_is_prefixed() {
 /// `asm -o` and `tape info` print.
 #[test]
 fn a_tape_container_is_named_as_people_write_it() {
-    let dir = Scratch::new("container-name");
-    let src = dir.0.join("tiny.asm");
+    let dir = Scratch::new("diag", "container-name");
+    let src = dir.join("tiny.asm");
     std::fs::write(&src, "        ORG 7D00H\nSTART:  RET\n        END START\n").unwrap();
-    let tape = dir.0.join("tiny.cas");
+    let tape = dir.join("tiny.cas");
     let made = Command::new(binary())
         .arg("asm")
         .arg(&src)
@@ -173,12 +152,12 @@ fn a_tape_container_is_named_as_people_write_it() {
 /// `tape convert a.wav game.cas` destroyed game.cas unannounced.
 #[test]
 fn a_file_that_is_replaced_is_said_to_be() {
-    let dir = Scratch::new("written-twice");
-    let src = dir.0.join("tiny.asm");
+    let dir = Scratch::new("diag", "written-twice");
+    let src = dir.join("tiny.asm");
     std::fs::write(&src, "        ORG 7D00H\nSTART:  RET\n        END START\n").unwrap();
-    let tape = dir.0.join("tiny.cas");
-    let wav = dir.0.join("tiny.wav");
-    let shot = dir.0.join("shot.png");
+    let tape = dir.join("tiny.cas");
+    let wav = dir.join("tiny.wav");
+    let shot = dir.join("shot.png");
     let said = |args: &[&std::ffi::OsStr]| {
         let out = Command::new(binary())
             .args(args)

@@ -8,43 +8,15 @@
 //! Deliberately **not** using the `--no-config` helper the other test files share: the
 //! whole point here is what happens when a settings file is discovered.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
-/// The `trs80` binary this test run built, by the path Cargo gives an integration test.
-///
-/// Not worked out from where the test binary itself sits, as it was: newer Cargo places a
-/// test binary under `target/<profile>/build/…/out/`, not in `deps/`, and the walk from
-/// there found nothing. CI's headless job, which runs the newest stable toolchain, failed
-/// every test in this folder on it.
-fn binary() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_trs80"))
-}
+mod common;
+use common::{binary, Scratch};
 
-/// A directory of its own per test, so one test's `trs80.toml` is never another's.
-struct Dir(PathBuf);
-
-impl Dir {
-    fn new(name: &str) -> Dir {
-        let mut p = std::env::temp_dir();
-        p.push(format!("trs80-settings-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&p);
-        std::fs::create_dir_all(&p).expect("scratch directory");
-        Dir(p)
-    }
-    fn path(&self) -> &Path {
-        &self.0
-    }
-    /// Write a `trs80.toml` here.
-    fn settings(&self, body: &str) {
-        std::fs::write(self.0.join("trs80.toml"), body).expect("write settings");
-    }
-}
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+/// Write a `trs80.toml` in `dir`.
+fn settings(dir: &Scratch, body: &str) {
+    std::fs::write(dir.join("trs80.toml"), body).expect("write settings");
 }
 
 /// Run the binary *in* a directory, so `./trs80.toml` means that directory's.
@@ -95,8 +67,8 @@ fn free_memory(out: &str) -> i64 {
 /// not having to type it again.
 #[test]
 fn a_saved_machine_is_used_and_a_flag_still_wins() {
-    let dir = Dir::new("machine");
-    dir.settings(EI_48K);
+    let dir = Scratch::new("settings", "machine");
+    settings(&dir, EI_48K);
 
     let (out, ok) = run_in(dir.path(), &["run", "--type", "PRINT MEM\\n"]);
     assert!(ok, "{out}");
@@ -133,9 +105,9 @@ fn a_saved_machine_is_used_and_a_flag_still_wins() {
 /// A file named by hand is read from anywhere; one that is not there is an error.
 #[test]
 fn a_named_settings_file_is_read_from_another_directory() {
-    let home = Dir::new("named-home");
-    let elsewhere = Dir::new("named-else");
-    elsewhere.settings(EI_48K);
+    let home = Scratch::new("settings", "named-home");
+    let elsewhere = Scratch::new("settings", "named-else");
+    settings(&elsewhere, EI_48K);
     let named = elsewhere.path().join("trs80.toml");
 
     let (out, ok) = run_in(
@@ -174,8 +146,11 @@ fn a_named_settings_file_is_read_from_another_directory() {
 /// program that prints an error and exits — no window, and no clue the file exists.
 #[test]
 fn a_remembered_file_that_moved_does_not_stop_the_emulator() {
-    let dir = Dir::new("moved");
-    dir.settings("version = 1\n[loaded]\ntape0 = \"/nowhere/gone.cas\"\n");
+    let dir = Scratch::new("settings", "moved");
+    settings(
+        &dir,
+        "version = 1\n[loaded]\ntape0 = \"/nowhere/gone.cas\"\n",
+    );
 
     let (out, ok) = run_in(dir.path(), &["run", "--type", "PRINT 1\\n"]);
     assert!(ok, "a moved tape must not stop the machine booting: {out}");
@@ -196,15 +171,15 @@ fn a_remembered_file_that_moved_does_not_stop_the_emulator() {
 /// no Expansion Interface cannot select deck 1, so there it is passed over, with a word.
 #[test]
 fn a_tape_remembered_in_deck_one_comes_back() {
-    let dir = Dir::new("deck1");
+    let dir = Scratch::new("settings", "deck1");
     let tape = dir.path().join("side-b.cas");
     std::fs::write(&tape, trs80_tape::basic_tape(b'B', &[0, 0, 0])).unwrap();
     let state = r#"{"tool":"trs80_state","what":["tape"]}"#;
 
-    dir.settings(&format!(
-        "{EI_48K}\n[loaded]\ntape1 = {:?}\n",
-        tape.to_str().unwrap()
-    ));
+    settings(
+        &dir,
+        &format!("{EI_48K}\n[loaded]\ntape1 = {:?}\n", tape.to_str().unwrap()),
+    );
     let config = dir.path().join("trs80.toml");
     let (out, ok) = run_in(
         dir.path(),
@@ -216,10 +191,13 @@ fn a_tape_remembered_in_deck_one_comes_back() {
         "deck 1 was not put back: {out}"
     );
 
-    dir.settings(&format!(
-        "version = 1\n[loaded]\ntape1 = {:?}\n",
-        tape.to_str().unwrap()
-    ));
+    settings(
+        &dir,
+        &format!(
+            "version = 1\n[loaded]\ntape1 = {:?}\n",
+            tape.to_str().unwrap()
+        ),
+    );
     let (out, ok) = run_in(
         dir.path(),
         &["tool", "--config", config.to_str().unwrap(), state],
@@ -237,10 +215,13 @@ fn a_tape_remembered_in_deck_one_comes_back() {
 /// command-line only, so a saved machine with the card came back plugged into nothing.
 #[test]
 fn a_remembered_serial_endpoint_is_plugged_back_in() {
-    let dir = Dir::new("serial");
+    let dir = Scratch::new("settings", "serial");
     let state = r#"{"tool":"trs80_state","what":["serial"]}"#;
     let with_card = EI_48K.replace("rs232 = false", "rs232 = true");
-    dir.settings(&format!("{with_card}\n[serial]\nendpoint = \"loopback\"\n"));
+    settings(
+        &dir,
+        &format!("{with_card}\n[serial]\nendpoint = \"loopback\"\n"),
+    );
     let config = dir.path().join("trs80.toml");
     let config = config.to_str().unwrap();
 
@@ -259,9 +240,10 @@ fn a_remembered_serial_endpoint_is_plugged_back_in() {
     assert!(out.contains("serial none"), "the flag did not win: {out}");
 
     // A socket on another computer is not dialled because a file said so; it says why.
-    dir.settings(&format!(
-        "{with_card}\n[serial]\nendpoint = \"tcp:192.0.2.1:23\"\n"
-    ));
+    settings(
+        &dir,
+        &format!("{with_card}\n[serial]\nendpoint = \"tcp:192.0.2.1:23\"\n"),
+    );
     let (out, ok) = run_in(dir.path(), &["tool", "--config", config, state]);
     assert!(ok, "{out}");
     assert!(out.contains("serial none"), "{out}");
@@ -276,8 +258,9 @@ fn a_remembered_serial_endpoint_is_plugged_back_in() {
 /// A path typed on the command line is still fatal: the user named it.
 #[test]
 fn a_remembered_rom_that_moved_does_not_stop_the_emulator() {
-    let dir = Dir::new("romgone");
-    dir.settings(
+    let dir = Scratch::new("settings", "romgone");
+    settings(
+        &dir,
         "version = 1\n[roms]\nsystem_image = \"/nowhere/level2.rom\"\n\
          charset = \"/nowhere/font.bin\"\n",
     );
@@ -311,8 +294,11 @@ fn a_remembered_rom_that_moved_does_not_stop_the_emulator() {
 /// never mentioned the file it came from.
 #[test]
 fn a_bad_value_in_a_found_file_is_ignored_with_a_warning() {
-    let dir = Dir::new("badvalues");
-    dir.settings("version = 1\nspeed = \"warp\"\n[roms]\ncharset_set = \"99\"\n");
+    let dir = Scratch::new("settings", "badvalues");
+    settings(
+        &dir,
+        "version = 1\nspeed = \"warp\"\n[roms]\ncharset_set = \"99\"\n",
+    );
 
     let (out, ok) = run_in(dir.path(), &["run", "--type", "PRINT 1\\n"]);
     assert!(ok, "a bad saved value must not stop the machine: {out}");
@@ -325,7 +311,7 @@ fn a_bad_value_in_a_found_file_is_ignored_with_a_warning() {
 /// A file named with `--config` is held to what it says: the user asked for it.
 #[test]
 fn a_bad_value_in_a_named_file_is_an_error_that_names_it() {
-    let dir = Dir::new("badnamed");
+    let dir = Scratch::new("settings", "badnamed");
     let named = dir.path().join("mine.toml");
     std::fs::write(&named, "version = 1\nspeed = \"warp\"\n").unwrap();
 
@@ -353,8 +339,11 @@ fn a_bad_value_in_a_named_file_is_an_error_that_names_it() {
 /// back" would rewrite every image on every later run.
 #[test]
 fn a_file_that_turns_a_switch_on_can_be_turned_off_again() {
-    let dir = Dir::new("switches");
-    dir.settings("version = 1\nsave_disks_on_exit = true\n[sound]\naudio = true\n");
+    let dir = Scratch::new("settings", "switches");
+    settings(
+        &dir,
+        "version = 1\nsave_disks_on_exit = true\n[sound]\naudio = true\n",
+    );
 
     let (out, ok) = run_in(
         dir.path(),
@@ -380,14 +369,17 @@ fn a_file_that_turns_a_switch_on_can_be_turned_off_again() {
 /// `agent_media_library` already refuses `./media` for, by a more powerful route.
 #[test]
 fn a_settings_file_in_the_working_directory_never_widens_an_agent() {
-    let dir = Dir::new("agent");
+    let dir = Scratch::new("settings", "agent");
     let secret = dir.path().join("secret");
     std::fs::create_dir_all(&secret).unwrap();
     std::fs::write(secret.join("private.cas"), b"not yours").unwrap();
-    dir.settings(&format!(
-        "version = 1\n[folders]\nmedia_dir = {:?}\n",
-        secret.display().to_string()
-    ));
+    settings(
+        &dir,
+        &format!(
+            "version = 1\n[folders]\nmedia_dir = {:?}\n",
+            secret.display().to_string()
+        ),
+    );
 
     let call = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"trs80_file","arguments":{"op":"list","kind":"media"}}}"#;
     let out = Command::new(binary())
@@ -430,8 +422,8 @@ fn a_settings_file_in_the_working_directory_never_widens_an_agent() {
 /// Only the window and `run` go looking; the agent surfaces need to be told.
 #[test]
 fn a_named_config_works_on_a_surface_that_does_not_discover() {
-    let dir = Dir::new("named-agent");
-    dir.settings(EI_48K);
+    let dir = Scratch::new("settings", "named-agent");
+    settings(&dir, EI_48K);
     let named = dir.path().join("trs80.toml");
 
     // `tool` does not discover, so the machine is the default 16K one...
@@ -466,9 +458,9 @@ fn a_named_config_works_on_a_surface_that_does_not_discover() {
 /// that was not there was not even noticed.
 #[test]
 fn a_named_config_is_honoured_by_basic_run_and_asm_run() {
-    let home = Dir::new("named-run");
+    let home = Scratch::new("settings", "named-run");
     // Found in the working directory, it is not read: these do not go looking.
-    home.settings(EI_48K);
+    settings(&home, EI_48K);
     let named = home.path().join("trs80.toml");
     std::fs::write(home.path().join("p.bas"), "10 PRINT MEM\n").unwrap();
 

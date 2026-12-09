@@ -12,6 +12,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod common;
+use common::{binary, hermetic, Scratch};
+
 /// Drive the FD1771 directly and write one sector.
 ///
 /// A blank image has no operating system, so there is no `SAVE` to reach from BASIC —
@@ -52,51 +55,6 @@ BUSY2   LD   A,(37ECH)
         RET
 ";
 
-/// A settings file in whatever directory the test runner happens to sit in must not
-/// decide the answer — the same reason the media tests clear `TRS80_MEDIA_DIR` rather
-/// than merely leaving it unset. Only the five machine-bearing subcommands take the flag.
-fn hermetic(args: &[&str]) -> Vec<String> {
-    let mut out: Vec<String> = args.iter().map(|s| s.to_string()).collect();
-    if matches!(
-        args.first().copied(),
-        Some("run" | "gui" | "mcp" | "serve" | "tool")
-    ) {
-        out.push("--no-config".into());
-    }
-    out
-}
-
-/// The `trs80` binary this test run built, by the path Cargo gives an integration test.
-///
-/// Not worked out from where the test binary itself sits, as it was: newer Cargo places a
-/// test binary under `target/<profile>/build/…/out/`, not in `deps/`, and the walk from
-/// there found nothing. CI's headless job, which runs the newest stable toolchain, failed
-/// every test in this folder on it.
-fn binary() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_trs80"))
-}
-
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(name: &str) -> Scratch {
-        let mut p = std::env::temp_dir();
-        p.push(format!("trs80-persist-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&p);
-        std::fs::create_dir_all(&p).expect("scratch directory");
-        Scratch(p)
-    }
-    fn path(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 fn run(args: &[&str]) -> (String, bool) {
     let out = Command::new(binary())
         .args(hermetic(args))
@@ -110,8 +68,8 @@ fn run(args: &[&str]) -> (String, bool) {
 
 /// Format a blank disk and an assembler source beside it, and return both paths.
 fn scratch_disk(s: &Scratch) -> (PathBuf, PathBuf) {
-    let disk = s.path("d.dsk");
-    let asm = s.path("writer.asm");
+    let disk = s.join("d.dsk");
+    let asm = s.join("writer.asm");
     std::fs::write(&asm, WRITER_ASM).unwrap();
     let (_, ok) = run(&["disk", "new", disk.to_str().unwrap()]);
     assert!(ok, "disk new failed");
@@ -141,7 +99,7 @@ fn dirty_it(disk: &Path, asm: &Path, extra: &[&str]) -> String {
 /// bug. Being told is what turns lost work into a decision.
 #[test]
 fn writes_are_discarded_without_the_flag_but_not_silently() {
-    let s = Scratch::new("warn");
+    let s = Scratch::new("persist", "warn");
     let (disk, asm) = scratch_disk(&s);
     let before = std::fs::read(&disk).unwrap();
 
@@ -161,7 +119,7 @@ fn writes_are_discarded_without_the_flag_but_not_silently() {
 /// With the flag, the sector reaches the file.
 #[test]
 fn save_disks_writes_the_image_back() {
-    let s = Scratch::new("save");
+    let s = Scratch::new("persist", "save");
     let (disk, asm) = scratch_disk(&s);
     let before = std::fs::read(&disk).unwrap();
 
@@ -186,8 +144,8 @@ fn save_disks_writes_the_image_back() {
 /// recording are genuinely different things here, as they are on a real machine.
 #[test]
 fn record_captures_what_the_machine_writes() {
-    let s = Scratch::new("record");
-    let out = s.path("out.cas");
+    let s = Scratch::new("persist", "record");
+    let out = s.join("out.cas");
 
     let (stderr, ok) = run(&[
         "run",
@@ -223,8 +181,8 @@ fn record_captures_what_the_machine_writes() {
 /// which sent people looking for the wrong fault.
 #[test]
 fn a_recording_that_cannot_be_written_names_its_file() {
-    let s = Scratch::new("record-nowhere");
-    let out = s.path("no-such-folder").join("out.cas");
+    let s = Scratch::new("persist", "record-nowhere");
+    let out = s.join("no-such-folder").join("out.cas");
 
     let (stderr, ok) = run(&[
         "run",
@@ -254,8 +212,8 @@ fn a_recording_that_cannot_be_written_names_its_file() {
 /// port into a failed command — unusable in a script that cannot know in advance.
 #[test]
 fn recording_nothing_is_a_warning_not_a_failure() {
-    let s = Scratch::new("norecord");
-    let out = s.path("empty.cas");
+    let s = Scratch::new("persist", "norecord");
+    let out = s.join("empty.cas");
 
     let (stderr, ok) = run(&[
         "run",
@@ -282,7 +240,7 @@ fn recording_nothing_is_a_warning_not_a_failure() {
 /// can hold more than the source did it could change its bytes.
 #[test]
 fn a_clean_disk_is_left_alone_and_unremarked() {
-    let s = Scratch::new("clean");
+    let s = Scratch::new("persist", "clean");
     let (disk, _) = scratch_disk(&s);
     let before = std::fs::read(&disk).unwrap();
 
@@ -312,9 +270,9 @@ fn a_clean_disk_is_left_alone_and_unremarked() {
 /// shutdown: the program saved itself to tape and the tape was never written.
 #[test]
 fn basic_run_keeps_its_recording() {
-    let s = Scratch::new("basicrec");
-    let src = s.path("p.bas");
-    let out = s.path("out.cas");
+    let s = Scratch::new("persist", "basicrec");
+    let src = s.join("p.bas");
+    let out = s.join("out.cas");
     std::fs::write(&src, "10 X=42\n").unwrap();
 
     let (stderr, ok) = run(&[
@@ -346,9 +304,9 @@ fn basic_run_keeps_its_recording() {
 /// code that looks.
 #[test]
 fn asm_run_ends_its_session_properly() {
-    let s = Scratch::new("asmrec");
-    let src = s.path("p.asm");
-    let out = s.path("out.cas");
+    let s = Scratch::new("persist", "asmrec");
+    let src = s.join("p.asm");
+    let out = s.join("out.cas");
     std::fs::write(
         &src,
         "        ORG  7000H\n        RET\n        END  7000H\n",
@@ -376,8 +334,8 @@ fn asm_run_ends_its_session_properly() {
 /// the machine had already written was lost along with the error.
 #[test]
 fn a_failed_run_still_keeps_its_recording() {
-    let s = Scratch::new("failrec");
-    let out = s.path("out.cas");
+    let s = Scratch::new("persist", "failrec");
+    let out = s.join("out.cas");
 
     let (stderr, ok) = run(&[
         "run",
@@ -413,7 +371,7 @@ fn serve_ends_its_session_on_ctrl_c() {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::process::Stdio;
 
-    let s = Scratch::new("serve");
+    let s = Scratch::new("persist", "serve");
     let (disk, _) = scratch_disk(&s);
     let before = std::fs::read(&disk).unwrap();
 

@@ -12,50 +12,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// A settings file in whatever directory the test runner happens to sit in must not
-/// decide the answer — the same reason the media tests clear `TRS80_MEDIA_DIR` rather
-/// than merely leaving it unset. Only the five machine-bearing subcommands take the flag.
-fn hermetic(args: &[&str]) -> Vec<String> {
-    let mut out: Vec<String> = args.iter().map(|s| s.to_string()).collect();
-    if matches!(
-        args.first().copied(),
-        Some("run" | "gui" | "mcp" | "serve" | "tool")
-    ) {
-        out.push("--no-config".into());
-    }
-    out
-}
-
-/// The `trs80` binary this test run built, by the path Cargo gives an integration test.
-///
-/// Not worked out from where the test binary itself sits, as it was: newer Cargo places a
-/// test binary under `target/<profile>/build/…/out/`, not in `deps/`, and the walk from
-/// there found nothing. CI's headless job, which runs the newest stable toolchain, failed
-/// every test in this folder on it.
-fn binary() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_trs80"))
-}
-
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(name: &str) -> Scratch {
-        let mut p = std::env::temp_dir();
-        p.push(format!("trs80-waiting-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&p);
-        std::fs::create_dir_all(&p).expect("scratch directory");
-        Scratch(p)
-    }
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+mod common;
+use common::{binary, hermetic, Scratch};
 
 fn run(args: &[&str]) -> (String, bool) {
     let out = Command::new(binary())
@@ -105,7 +63,7 @@ fn long_tape(dir: &Path) -> PathBuf {
 /// test would pass just as well on a build that never waited at all.
 #[test]
 fn a_tape_longer_than_ten_seconds_finishes() {
-    let dir = Scratch::new("tape");
+    let dir = Scratch::new("waiting", "tape");
     let cas = long_tape(dir.path());
     let cas = cas.to_str().unwrap();
 

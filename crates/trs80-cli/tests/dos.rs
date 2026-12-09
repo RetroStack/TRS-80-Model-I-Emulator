@@ -11,50 +11,8 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-/// A settings file in whatever directory the test runner happens to sit in must not
-/// decide the answer — the same reason the media tests clear `TRS80_MEDIA_DIR` rather
-/// than merely leaving it unset. Only the five machine-bearing subcommands take the flag.
-fn hermetic(args: &[&str]) -> Vec<String> {
-    let mut out: Vec<String> = args.iter().map(|s| s.to_string()).collect();
-    if matches!(
-        args.first().copied(),
-        Some("run" | "gui" | "mcp" | "serve" | "tool")
-    ) {
-        out.push("--no-config".into());
-    }
-    out
-}
-
-/// The `trs80` binary this test run built, by the path Cargo gives an integration test.
-///
-/// Not worked out from where the test binary itself sits, as it was: newer Cargo places a
-/// test binary under `target/<profile>/build/…/out/`, not in `deps/`, and the walk from
-/// there found nothing. CI's headless job, which runs the newest stable toolchain, failed
-/// every test in this folder on it.
-fn binary() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_trs80"))
-}
-
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(name: &str) -> Scratch {
-        let mut p = std::env::temp_dir();
-        p.push(format!("trs80-dos-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&p);
-        std::fs::create_dir_all(&p).expect("scratch directory");
-        Scratch(p)
-    }
-    fn dir(&self) -> &str {
-        self.0.to_str().unwrap()
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+mod common;
+use common::{binary, hermetic, Scratch};
 
 /// Run with the search path pointed somewhere known, so nothing on the developer's
 /// machine can make a test pass.
@@ -76,7 +34,7 @@ fn trs80(dir: &str, args: &[&str]) -> (String, bool) {
 
 /// A file with the catalogue's name for a system, which is all resolution looks at.
 fn place(s: &Scratch, filename: &str) -> PathBuf {
-    let p = s.0.join(filename);
+    let p = s.join(filename);
     // A JV1 is bare sector data, so 35 tracks of ten 256-byte sectors of format filler
     // is a real, if empty, disk — enough for `dos add` to parse.
     std::fs::write(&p, vec![0xE5u8; 35 * 10 * 256]).unwrap();
@@ -86,8 +44,8 @@ fn place(s: &Scratch, filename: &str) -> PathBuf {
 /// The listing names every system, and says which are here.
 #[test]
 fn dos_list_says_what_is_here_and_what_is_not() {
-    let s = Scratch::new("list");
-    let (before, ok) = trs80(s.dir(), &["dos", "list"]);
+    let s = Scratch::new("dos", "list");
+    let (before, ok) = trs80(s.path().to_str().unwrap(), &["dos", "list"]);
     assert!(ok, "{before}");
     for name in ["ldos", "trsdos23", "newdos80"] {
         assert!(
@@ -100,19 +58,19 @@ fn dos_list_says_what_is_here_and_what_is_not() {
     assert!(before.contains("https://"), "{before}");
 
     place(&s, "ldos-5.3.1.dsk");
-    let (after, _) = trs80(s.dir(), &["dos", "list"]);
+    let (after, _) = trs80(s.path().to_str().unwrap(), &["dos", "list"]);
     assert!(after.contains("here"), "{after}");
 }
 
 /// `dos where` names the directories, in the order they are tried.
 #[test]
 fn dos_where_names_the_search_path() {
-    let s = Scratch::new("where");
+    let s = Scratch::new("dos", "where");
     place(&s, "trsdos-2.3.dsk");
 
-    let (out, ok) = trs80(s.dir(), &["dos", "where"]);
+    let (out, ok) = trs80(s.path().to_str().unwrap(), &["dos", "where"]);
     assert!(ok, "{out}");
-    assert!(out.contains(s.dir()), "{out}");
+    assert!(out.contains(s.path().to_str().unwrap()), "{out}");
     // `./disks` is always the last resort, so the feature works unconfigured.
     assert!(out.contains("disks"), "{out}");
     assert!(out.contains("trsdos23"), "{out}");
@@ -126,18 +84,24 @@ fn dos_where_names_the_search_path() {
 /// file under it.
 #[test]
 fn dos_add_takes_an_image_under_whatever_name_it_arrived_with() {
-    let s = Scratch::new("add");
-    let odd = s.0.join("XENOS_trsdos-drive0.DSK");
+    let s = Scratch::new("dos", "add");
+    let odd = s.join("XENOS_trsdos-drive0.DSK");
     std::fs::write(&odd, vec![0xE5u8; 35 * 10 * 256]).unwrap();
 
-    let (out, ok) = trs80(s.dir(), &["dos", "add", "trsdos23", odd.to_str().unwrap()]);
+    let (out, ok) = trs80(
+        s.path().to_str().unwrap(),
+        &["dos", "add", "trsdos23", odd.to_str().unwrap()],
+    );
     assert!(ok, "{out}");
-    assert!(s.0.join("trsdos-2.3.dsk").is_file(), "{out}");
+    assert!(s.join("trsdos-2.3.dsk").is_file(), "{out}");
     // It reports what it parsed, so a file that is not a disk is caught now.
     assert!(out.contains("JV1"), "{out}");
 
     // And it will not silently replace one.
-    let (again, ok) = trs80(s.dir(), &["dos", "add", "trsdos23", odd.to_str().unwrap()]);
+    let (again, ok) = trs80(
+        s.path().to_str().unwrap(),
+        &["dos", "add", "trsdos23", odd.to_str().unwrap()],
+    );
     assert!(!ok, "a second add overwrote without asking:\n{again}");
     assert!(again.contains("--force"), "{again}");
 }
@@ -145,20 +109,26 @@ fn dos_add_takes_an_image_under_whatever_name_it_arrived_with() {
 /// Something that is not a disk is refused when it is added, not when it fails to boot.
 #[test]
 fn dos_add_refuses_a_file_that_is_not_a_disk() {
-    let s = Scratch::new("notadisk");
-    let junk = s.0.join("junk.bin");
+    let s = Scratch::new("dos", "notadisk");
+    let junk = s.join("junk.bin");
     std::fs::write(&junk, b"this is not a floppy").unwrap();
 
-    let (out, ok) = trs80(s.dir(), &["dos", "add", "ldos", junk.to_str().unwrap()]);
+    let (out, ok) = trs80(
+        s.path().to_str().unwrap(),
+        &["dos", "add", "ldos", junk.to_str().unwrap()],
+    );
     assert!(!ok, "{out}");
-    assert!(!s.0.join("ldos-5.3.1.dsk").exists(), "{out}");
+    assert!(!s.join("ldos-5.3.1.dsk").exists(), "{out}");
 }
 
 /// A name this build does not know lists the ones it does.
 #[test]
 fn an_unknown_system_lists_the_known_ones() {
-    let s = Scratch::new("unknown");
-    let (out, ok) = trs80(s.dir(), &["run", "--dos", "cpm", "--ms", "100"]);
+    let s = Scratch::new("dos", "unknown");
+    let (out, ok) = trs80(
+        s.path().to_str().unwrap(),
+        &["run", "--dos", "cpm", "--ms", "100"],
+    );
     assert!(!ok, "{out}");
     assert!(out.contains("unknown operating system"), "{out}");
     assert!(out.contains("ldos"), "{out}");
@@ -170,23 +140,26 @@ fn an_unknown_system_lists_the_known_ones() {
 /// file, which is the whole difference between a dead end and an instruction.
 #[test]
 fn a_missing_image_says_how_to_get_it() {
-    let s = Scratch::new("missing");
-    let (out, ok) = trs80(s.dir(), &["run", "--dos", "ldos", "--ms", "100"]);
+    let s = Scratch::new("dos", "missing");
+    let (out, ok) = trs80(
+        s.path().to_str().unwrap(),
+        &["run", "--dos", "ldos", "--ms", "100"],
+    );
     assert!(!ok, "{out}");
     assert!(out.contains("dos fetch ldos"), "{out}");
     assert!(out.contains("ldos-5.3.1.dsk"), "{out}");
-    assert!(out.contains(s.dir()), "{out}");
+    assert!(out.contains(s.path().to_str().unwrap()), "{out}");
 }
 
 /// `--dos` and `--disk0` are the same slot, so asking for both is a question, not a
 /// preference to resolve silently.
 #[test]
 fn naming_a_system_and_a_path_for_drive_zero_is_refused() {
-    let s = Scratch::new("conflict");
+    let s = Scratch::new("dos", "conflict");
     let img = place(&s, "ldos-5.3.1.dsk");
 
     let (out, ok) = trs80(
-        s.dir(),
+        s.path().to_str().unwrap(),
         &[
             "run",
             "--dos",
@@ -204,11 +177,11 @@ fn naming_a_system_and_a_path_for_drive_zero_is_refused() {
 /// `--ei false` contradicts `--dos`, and the refusal names the flag that was typed.
 #[test]
 fn a_system_needs_somewhere_to_put_the_controller() {
-    let s = Scratch::new("noei");
+    let s = Scratch::new("dos", "noei");
     place(&s, "ldos-5.3.1.dsk");
 
     let (out, ok) = trs80(
-        s.dir(),
+        s.path().to_str().unwrap(),
         &["run", "--dos", "ldos", "--ei", "false", "--ms", "100"],
     );
     assert!(!ok, "{out}");
@@ -232,10 +205,10 @@ fn a_system_needs_somewhere_to_put_the_controller() {
 #[cfg(not(windows))]
 #[test]
 fn fetch_without_a_downloader_says_how_to_do_it_by_hand() {
-    let s = Scratch::new("nofetch");
+    let s = Scratch::new("dos", "nofetch");
     let out = Command::new(binary())
         .args(["dos", "fetch", "ldos"])
-        .env("TRS80_DISK_DIR", s.dir())
+        .env("TRS80_DISK_DIR", s.path().to_str().unwrap())
         // Nothing findable, so curl, wget and PowerShell are all absent.
         .env("PATH", "")
         .output()
@@ -258,8 +231,8 @@ fn fetch_without_a_downloader_says_how_to_do_it_by_hand() {
 /// An unknown name is refused before anything is downloaded.
 #[test]
 fn fetch_refuses_a_name_it_does_not_know() {
-    let s = Scratch::new("fetchunknown");
-    let (out, ok) = trs80(s.dir(), &["dos", "fetch", "cpm"]);
+    let s = Scratch::new("dos", "fetchunknown");
+    let (out, ok) = trs80(s.path().to_str().unwrap(), &["dos", "fetch", "cpm"]);
     assert!(!ok, "{out}");
     assert!(out.contains("unknown operating system"), "{out}");
 }
@@ -267,9 +240,9 @@ fn fetch_refuses_a_name_it_does_not_know() {
 /// `dos fetch` will not quietly replace an image that is already there.
 #[test]
 fn fetch_refuses_to_replace_an_image_without_being_told() {
-    let s = Scratch::new("fetchexists");
+    let s = Scratch::new("dos", "fetchexists");
     place(&s, "ldos-5.3.1.dsk");
-    let (out, ok) = trs80(s.dir(), &["dos", "fetch", "ldos"]);
+    let (out, ok) = trs80(s.path().to_str().unwrap(), &["dos", "fetch", "ldos"]);
     assert!(!ok, "{out}");
     assert!(out.contains("--force"), "{out}");
 }
@@ -277,19 +250,28 @@ fn fetch_refuses_to_replace_an_image_without_being_told() {
 /// `--disk-dir` is tried before the environment, so a one-off run can point elsewhere.
 #[test]
 fn an_explicit_directory_comes_first() {
-    let env_dir = Scratch::new("envdir");
-    let flag_dir = Scratch::new("flagdir");
+    let env_dir = Scratch::new("dos", "envdir");
+    let flag_dir = Scratch::new("dos", "flagdir");
     place(&flag_dir, "ldos-5.3.1.dsk");
 
     // The image is only in the flag's directory, so resolution can only succeed if the
     // flag is searched at all.
     let (out, ok) = trs80(
-        env_dir.dir(),
-        &["dos", "where", "--disk-dir", flag_dir.dir()],
+        env_dir.path().to_str().unwrap(),
+        &[
+            "dos",
+            "where",
+            "--disk-dir",
+            flag_dir.path().to_str().unwrap(),
+        ],
     );
     assert!(ok, "{out}");
-    let first = out.find(flag_dir.dir()).expect("flag dir listed");
-    let second = out.find(env_dir.dir()).expect("env dir listed");
+    let first = out
+        .find(flag_dir.path().to_str().unwrap())
+        .expect("flag dir listed");
+    let second = out
+        .find(env_dir.path().to_str().unwrap())
+        .expect("env dir listed");
     assert!(
         first < second,
         "the flag's directory is not searched first:\n{out}"

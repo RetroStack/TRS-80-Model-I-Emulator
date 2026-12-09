@@ -4,33 +4,10 @@
 //! summaries there first: `basic tokenize p.bas -o - > p.bin` produced a file that began
 //! with English, and `asm x.asm --symbols -` printed a summary above the table.
 
-use std::path::PathBuf;
 use std::process::Command;
 
-fn binary() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_trs80"))
-}
-
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(name: &str) -> Scratch {
-        let mut p = std::env::temp_dir();
-        p.push(format!("trs80-stdout-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&p);
-        std::fs::create_dir_all(&p).expect("scratch directory");
-        Scratch(p)
-    }
-    fn path(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+mod common;
+use common::{binary, Scratch};
 
 /// Run the binary and return its stdout, failing the test if the command fails.
 fn stdout_of(args: &[&str]) -> Vec<u8> {
@@ -48,9 +25,9 @@ fn stdout_of(args: &[&str]) -> Vec<u8> {
 
 #[test]
 fn a_tokenised_program_on_stdout_is_only_the_program() {
-    let s = Scratch::new("tokenize");
-    let src = s.path("p.bas");
-    let file = s.path("p.bin");
+    let s = Scratch::new("stdout", "tokenize");
+    let src = s.join("p.bas");
+    let file = s.join("p.bin");
     std::fs::write(&src, "10 PRINT \"HI\"\n20 GOTO 10\n").unwrap();
 
     stdout_of(&[
@@ -67,9 +44,9 @@ fn a_tokenised_program_on_stdout_is_only_the_program() {
 
 #[test]
 fn a_symbol_table_on_stdout_is_only_the_table() {
-    let s = Scratch::new("symbols");
-    let src = s.path("p.asm");
-    let file = s.path("p.sym");
+    let s = Scratch::new("stdout", "symbols");
+    let src = s.join("p.asm");
+    let file = s.join("p.sym");
     std::fs::write(
         &src,
         "        ORG  7000H\nSTART   LD   A,1\n        RET\n        END  START\n",
@@ -89,7 +66,7 @@ fn a_symbol_table_on_stdout_is_only_the_table() {
         "--symbols",
         "-",
         "--list",
-        s.path("p.lst").to_str().unwrap(),
+        s.join("p.lst").to_str().unwrap(),
     ]);
 
     assert_eq!(piped, std::fs::read(&file).unwrap());
@@ -97,8 +74,8 @@ fn a_symbol_table_on_stdout_is_only_the_table() {
 
 #[test]
 fn a_screenshot_does_not_announce_itself_on_stdout() {
-    let s = Scratch::new("png");
-    let png = s.path("shot.png");
+    let s = Scratch::new("stdout", "png");
+    let png = s.join("shot.png");
 
     let out = stdout_of(&[
         "run",
@@ -117,8 +94,8 @@ fn a_screenshot_does_not_announce_itself_on_stdout() {
 /// `--org 0x17D00` assembled at 7D00 and said nothing.
 #[test]
 fn an_origin_above_ffff_is_refused() {
-    let s = Scratch::new("org");
-    let src = s.path("p.asm");
+    let s = Scratch::new("stdout", "org");
+    let src = s.join("p.asm");
     std::fs::write(&src, "        RET\n").unwrap();
     let out = Command::new(binary())
         .args(["asm", src.to_str().unwrap(), "--org", "0x17D00"])
@@ -135,8 +112,8 @@ fn an_origin_above_ffff_is_refused() {
 /// A tape name the machine cannot type is refused, not cut down to its low byte.
 #[test]
 fn a_tape_name_outside_ascii_is_refused() {
-    let s = Scratch::new("name");
-    let src = s.path("p.bas");
+    let s = Scratch::new("stdout", "name");
+    let src = s.join("p.bas");
     std::fs::write(&src, "10 PRINT 1\n").unwrap();
     let out = Command::new(binary())
         .args([
@@ -144,7 +121,7 @@ fn a_tape_name_outside_ascii_is_refused() {
             "tokenize",
             src.to_str().unwrap(),
             "-o",
-            s.path("p.cas").to_str().unwrap(),
+            s.join("p.cas").to_str().unwrap(),
             "--name",
             "é",
         ])
@@ -161,8 +138,8 @@ fn a_tape_name_outside_ascii_is_refused() {
 /// failure (missing, unreadable, a folder, not UTF-8) was one "cannot resolve INCLUDE".
 #[test]
 fn a_missing_include_says_where_it_looked_and_why() {
-    let s = Scratch::new("include-missing");
-    let src = s.path("main.asm");
+    let s = Scratch::new("stdout", "include-missing");
+    let src = s.join("main.asm");
     std::fs::write(&src, "        INCLUDE \"gone.asm\"\n").unwrap();
     let out = Command::new(binary())
         .args(["asm", src.to_str().unwrap()])
@@ -175,7 +152,7 @@ fn a_missing_include_says_where_it_looked_and_why() {
         "{stderr}"
     );
     assert!(
-        stderr.contains(&s.path("gone.asm").display().to_string()),
+        stderr.contains(&s.join("gone.asm").display().to_string()),
         "{stderr}"
     );
 }
@@ -186,9 +163,9 @@ fn a_missing_include_says_where_it_looked_and_why() {
 /// two-line include put every later error two lines too far down.
 #[test]
 fn errors_after_and_inside_an_include_name_the_right_line() {
-    let s = Scratch::new("include");
-    std::fs::write(s.path("lib.asm"), "        NOP\n        LD A,BAR\n").unwrap();
-    let src = s.path("main.asm");
+    let s = Scratch::new("stdout", "include");
+    std::fs::write(s.join("lib.asm"), "        NOP\n        LD A,BAR\n").unwrap();
+    let src = s.join("main.asm");
     std::fs::write(&src, "        INCLUDE \"lib.asm\"\n        LD A,FOO\n").unwrap();
     let out = Command::new(binary())
         .args(["asm", src.to_str().unwrap()])

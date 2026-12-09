@@ -9,53 +9,11 @@
 //! Real files, because the point is that the loader opens them: a `/CMD` is assembled
 //! here from its own two record types rather than shipped as a fixture.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
-/// A settings file in whatever directory the test runner happens to sit in must not
-/// decide the answer — the same reason the media tests clear `TRS80_MEDIA_DIR` rather
-/// than merely leaving it unset. Only the five machine-bearing subcommands take the flag.
-fn hermetic(args: &[&str]) -> Vec<String> {
-    let mut out: Vec<String> = args.iter().map(|s| s.to_string()).collect();
-    if matches!(
-        args.first().copied(),
-        Some("run" | "gui" | "mcp" | "serve" | "tool")
-    ) {
-        out.push("--no-config".into());
-    }
-    out
-}
-
-/// The `trs80` binary this test run built, by the path Cargo gives an integration test.
-///
-/// Not worked out from where the test binary itself sits, as it was: newer Cargo places a
-/// test binary under `target/<profile>/build/…/out/`, not in `deps/`, and the walk from
-/// there found nothing. CI's headless job, which runs the newest stable toolchain, failed
-/// every test in this folder on it.
-fn binary() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_trs80"))
-}
-
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(name: &str) -> Scratch {
-        let mut p = std::env::temp_dir();
-        p.push(format!("trs80-loadpath-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&p);
-        std::fs::create_dir_all(&p).expect("scratch directory");
-        Scratch(p)
-    }
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+mod common;
+use common::{binary, cmd_file, hermetic, Scratch};
 
 fn run(dir: Option<&Path>, args: &[&str]) -> (String, bool) {
     let mut cmd = Command::new(binary());
@@ -74,26 +32,13 @@ fn run(dir: Option<&Path>, args: &[&str]) -> (String, bool) {
     )
 }
 
-/// A `/CMD` holding one LOAD block and a TRANSFER address.
-///
-/// `01` is LOAD — one length byte covering the two address bytes and the payload, with
-/// a length under three meaning 256 more — and `02` is TRANSFER, the entry point.
-fn cmd_file(load_at: u16, payload: &[u8], entry: u16) -> Vec<u8> {
-    let mut out = vec![0x01, (payload.len() as u8).wrapping_add(2)];
-    out.extend_from_slice(&load_at.to_le_bytes());
-    out.extend_from_slice(payload);
-    out.extend_from_slice(&[0x02, 0x02]);
-    out.extend_from_slice(&entry.to_le_bytes());
-    out
-}
-
 /// The reproducer: a `/CMD` named by its full path.
 ///
 /// This is the arm that goes to the agent as `req.path`, so it is the one `Root` used
 /// to refuse. `RET` at the entry so `--call` returns rather than running away.
 #[test]
 fn a_cmd_loads_from_an_absolute_path() {
-    let scratch = Scratch::new("cmd-abs");
+    let scratch = Scratch::new("loadpath", "cmd-abs");
     let file = scratch.path().join("prog.cmd");
     std::fs::write(&file, cmd_file(0x7000, &[0xC9], 0x7000)).unwrap();
 
@@ -109,7 +54,7 @@ fn a_cmd_loads_from_an_absolute_path() {
 /// And a tape, which is the other path-based family.
 #[test]
 fn a_tape_loads_from_an_absolute_path() {
-    let scratch = Scratch::new("cas-abs");
+    let scratch = Scratch::new("loadpath", "cas-abs");
     let file = scratch.path().join("game.cas");
     // A leader and a sync byte is enough for the deck; nothing here plays it.
     let mut cas = vec![0u8; 256];
@@ -128,7 +73,7 @@ fn a_tape_loads_from_an_absolute_path() {
 /// the old behaviour indefensible rather than merely strict.
 #[test]
 fn an_absolute_path_works_even_with_a_file_root_set() {
-    let scratch = Scratch::new("cmd-root");
+    let scratch = Scratch::new("loadpath", "cmd-root");
     let file = scratch.path().join("prog.cmd");
     std::fs::write(&file, cmd_file(0x7000, &[0xC9], 0x7000)).unwrap();
 
@@ -154,7 +99,7 @@ fn an_absolute_path_works_even_with_a_file_root_set() {
 /// existing script changes meaning.
 #[test]
 fn a_relative_path_still_resolves_against_the_working_directory() {
-    let scratch = Scratch::new("cmd-rel");
+    let scratch = Scratch::new("loadpath", "cmd-rel");
     std::fs::write(
         scratch.path().join("prog.cmd"),
         cmd_file(0x7000, &[0xC9], 0x7000),
@@ -177,7 +122,7 @@ fn a_relative_path_still_resolves_against_the_working_directory() {
 /// places. `--file-root` is the model's reach; what the shell typed is the shell's.
 #[test]
 fn a_relative_path_ignores_the_file_root() {
-    let scratch = Scratch::new("cmd-rel-root");
+    let scratch = Scratch::new("loadpath", "cmd-rel-root");
     let elsewhere = scratch.path().join("elsewhere");
     std::fs::create_dir_all(&elsewhere).unwrap();
     std::fs::write(
@@ -207,7 +152,7 @@ fn a_relative_path_ignores_the_file_root() {
 /// `--load ../game.cas` failed while `--tape ../game.cas` worked.
 #[test]
 fn a_relative_path_may_climb_out_of_the_working_directory() {
-    let scratch = Scratch::new("cmd-rel-up");
+    let scratch = Scratch::new("loadpath", "cmd-rel-up");
     let below = scratch.path().join("below");
     std::fs::create_dir_all(&below).unwrap();
     std::fs::write(
@@ -229,7 +174,7 @@ fn a_relative_path_may_climb_out_of_the_working_directory() {
 /// line can name.
 #[test]
 fn the_file_tool_still_refuses_an_absolute_path() {
-    let scratch = Scratch::new("tool-refuses");
+    let scratch = Scratch::new("loadpath", "tool-refuses");
     let file = scratch.path().join("prog.cmd");
     std::fs::write(&file, cmd_file(0x7000, &[0xC9], 0x7000)).unwrap();
 
@@ -249,7 +194,7 @@ fn the_file_tool_still_refuses_an_absolute_path() {
 /// (os error 2)", with nothing to say which of the paths on the line it meant.
 #[test]
 fn a_file_that_cannot_be_read_or_written_is_named() {
-    let dir = Scratch::new("named");
+    let dir = Scratch::new("loadpath", "named");
     let missing = dir.path().join("nope.asm");
     let (text, ok) = run(
         None,
@@ -277,7 +222,7 @@ fn a_file_that_cannot_be_read_or_written_is_named() {
 /// a path came out with quotes, and with backslashes doubled on Windows.
 #[test]
 fn a_missing_rom_or_disk_is_named_as_typed() {
-    let dir = Scratch::new("unquoted");
+    let dir = Scratch::new("loadpath", "unquoted");
     for (flag, name) in [("--rom-image", "rom.bin"), ("--disk0", "drive.dsk")] {
         let missing = dir.path().join(name);
         let (text, ok) = run(None, &["run", "--no-boot", flag, missing.to_str().unwrap()]);

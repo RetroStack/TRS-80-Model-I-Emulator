@@ -8,9 +8,9 @@
 use std::sync::Arc;
 use trs80_core::keyboard::InputSource;
 mod common;
-use common::screen;
+use common::{machine, screen};
 use trs80_core::{
-    CellRect, DiskConfig, EiConfig, Key, Machine, MachineConfig, Roms, Stop, StopReason, StopSet,
+    CellRect, DiskConfig, EiConfig, Key, Machine, MachineConfig, Stop, StopReason, StopSet,
 };
 use trs80_disk::{jv1, Density, DiskImage};
 
@@ -49,7 +49,7 @@ const BOOT_SECTOR: [u8; 25] = [
 
 fn disk_machine(image: DiskImage) -> Machine {
     let cfg = MachineConfig::ei_48k_disk();
-    let mut m = Machine::new(cfg, Roms::embedded()).expect("valid configuration");
+    let mut m = machine(cfg);
     assert!(m.hw.fdc.is_some(), "a controller is fitted");
     // Through the machine, not straight into the drive: a checkpoint restores the write
     // overlay only onto the disk the machine knows is in there.
@@ -104,7 +104,7 @@ fn the_boot_finishes_inside_one_motor_one_shot() {
 #[test]
 fn an_empty_drive_leaves_the_machine_waiting() {
     let cfg = MachineConfig::ei_48k_disk();
-    let mut m = Machine::new(cfg, Roms::embedded()).expect("valid configuration");
+    let mut m = machine(cfg);
     let stops = StopSet::new().with(Stop::ScreenContains {
         rect: CellRect::FULL,
         needle: "MEM SIZE".into(),
@@ -122,7 +122,7 @@ fn an_empty_drive_leaves_the_machine_waiting() {
 #[test]
 fn holding_break_skips_the_disk_boot() {
     let cfg = MachineConfig::ei_48k_disk();
-    let mut m = Machine::new(cfg, Roms::embedded()).expect("valid configuration");
+    let mut m = machine(cfg);
     m.hw.keyboard.set(InputSource::Agent, Key::Break, true);
     let stops = StopSet::new().with(Stop::ScreenContains {
         rect: CellRect::FULL,
@@ -169,7 +169,7 @@ fn a_disk_can_boot_from_drive_zero_only() {
         }),
         ..MachineConfig::ei_48k()
     };
-    let mut m = Machine::new(cfg, Roms::embedded()).expect("valid configuration");
+    let mut m = machine(cfg);
     // The ROM writes 01 to the select latch: drive 1 is never asked.
     m.insert_disk(1, Arc::new(sector_disk(&BOOT_SECTOR)));
     let stops = StopSet::new().with(Stop::ScreenContains {

@@ -7,8 +7,8 @@
 use std::sync::Arc;
 use trs80_core::cassette::CasEvent;
 mod common;
-use common::{booted, command, screen, wait_for};
-use trs80_core::{Machine, MachineConfig, MachineEvent, PrinterConfig, Roms, TapeImage};
+use common::{booted, command, machine, screen, wait_for};
+use trs80_core::{Machine, MachineConfig, MachineEvent, PrinterConfig, TapeImage};
 use trs80_tape::{file, pulse, Geometry, TapeFile};
 
 const STUB: u16 = 0x4400;
@@ -20,7 +20,7 @@ const VARTAB: u16 = 0x40F9;
 /// Run a stub with the stack somewhere harmless and return the level transitions it
 /// produced, as `(cycle, level)`.
 fn levels(cfg: MachineConfig, code: &[u8], cycles: u64) -> Vec<(u64, u8)> {
-    let mut m = Machine::new(cfg, Roms::embedded()).unwrap();
+    let mut m = machine(cfg);
     m.write_bytes(STUB, code);
     m.cpu.pc = STUB;
     m.cpu.sp = 0x7FF0;
@@ -122,7 +122,7 @@ fn a_noisy_game_cannot_evict_printer_output() {
         0x3E, 0x58, 0x32, 0xE8, 0x37, 0x01, 0x00, 0x00, 0xAF, 0xD3, 0xFF, 0x3E, 0x02, 0xD3, 0xFF,
         0x0B, 0x78, 0xB1, 0x20, 0xF4, 0x76,
     ];
-    let mut m = Machine::new(cfg, Roms::embedded()).unwrap();
+    let mut m = machine(cfg);
     m.write_bytes(STUB, &code);
     m.cpu.pc = STUB;
     m.cpu.sp = 0xFFF0;
@@ -179,7 +179,7 @@ fn the_rom_reads_the_bits_a_synthesised_tape_carries() {
         0x76, // HALT
     ];
 
-    let mut m = Machine::new(MachineConfig::base_16k(), Roms::embedded()).unwrap();
+    let mut m = machine(MachineConfig::base_16k());
     m.insert_tape(0, tape);
     m.write_bytes(STUB, &code);
     m.cpu.pc = STUB;

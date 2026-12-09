@@ -10,14 +10,11 @@
 //! else — the ROM's driver folds before CRUNCH ever sees a character, so a lowercase
 //! source would be testing the keyboard rather than the tokenizer.
 
-use trs80_basic::{detokenize_body, tokenize, Program, Tokens};
+use trs80_basic::{detokenize_body, tokenize, Program, Tokens, TXTTAB, VARTAB};
 use trs80_core::keyboard::InputSource;
 use trs80_core::{
     CellRect, Machine, MachineConfig, Roms, Stop, StopSet, TextEncoding, TypingTiming,
 };
-
-const TXTTAB: u16 = 0x40A4;
-const VARTAB: u16 = 0x40F9;
 
 fn wait_for(m: &mut Machine, needle: &str, ms: f64) {
     let stops = StopSet::new().with(Stop::ScreenContains {

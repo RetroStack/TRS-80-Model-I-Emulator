@@ -336,15 +336,17 @@ class NativeContractTest {
     @Test
     fun `the frame buffer is the size Rust will write`() {
         val frame = File("../../crates/trs80-mobile/src/frame.rs").readText()
-        fun constant(name: String): Int {
-            val m = Regex("""const $name: usize = ([^;]+);""").find(frame)
-            assertTrue("$name is not declared in frame.rs", m != null)
+        // The rows per dot are the host's, shared with the desktop window.
+        val screen = File("../../crates/trs80-host/src/screen.rs").readText()
+        fun constant(name: String, source: String = frame): Int {
+            val m = Regex("""const $name: usize = ([^;]+);""").find(source)
+            assertTrue("$name is not declared", m != null)
             // The expressions are small products of literals: `64 * 6`.
             return m!!.groupValues[1].split('*').map { it.trim().toInt() }.reduce(Int::times)
         }
         assertEquals(constant("SCREEN_W"), Native.SCREEN_W)
         assertEquals(constant("SCREEN_H"), Native.SCREEN_H)
-        assertEquals(constant("ROWS_PER_DOT"), Native.ROWS_PER_DOT)
+        assertEquals(constant("ROWS_PER_DOT", screen), Native.ROWS_PER_DOT)
         assertEquals(
             Native.SCREEN_W * Native.SCREEN_H * Native.ROWS_PER_DOT * 4,
             Native.FRAME_BYTES,

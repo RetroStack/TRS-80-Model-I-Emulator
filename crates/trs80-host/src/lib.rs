@@ -41,6 +41,7 @@ pub mod paste;
 pub mod printer;
 pub mod restart;
 mod runner;
+pub mod screen;
 pub mod serial;
 pub mod settings;
 pub mod setup;

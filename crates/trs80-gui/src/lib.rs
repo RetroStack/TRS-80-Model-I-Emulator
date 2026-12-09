@@ -41,6 +41,7 @@ use trs80_core::{
 use std::path::PathBuf;
 use trs80_chat::providers::Provider;
 use trs80_host::restart::RestartPlan;
+use trs80_host::screen::{self, Look, ROWS_PER_DOT};
 use trs80_host::Media;
 use trs80_host::{MachineView, Session, Speed};
 
@@ -140,18 +141,17 @@ fn first_scale(monitor: egui::Vec2, extra_width: f32) -> f32 {
         .unwrap_or(1.0)
 }
 
-/// The visible phosphor colour. A P4 white-ish tube, warmed very slightly.
-const PHOSPHOR: Color32 = Color32::from_rgb(0xE8, 0xEC, 0xE4);
+/// The visible phosphor colour, [`screen::PHOSPHOR`]: a P4 white-ish tube, warmed very slightly.
+/// The picture is coloured by [`screen::shade`]; the tests check it against this.
+#[cfg(test)]
+const PHOSPHOR: Color32 = rgb(screen::PHOSPHOR);
 
-/// The green-screen conversion, for anyone who had a monitor rather than a television.
-const GREEN: Color32 = Color32::from_rgb(0x66, 0xFF, 0x88);
+/// The green-screen conversion, [`screen::GREEN`], for anyone who had a monitor rather than a
+/// television.
+const GREEN: Color32 = rgb(screen::GREEN);
 
-fn phosphor(green: bool) -> Color32 {
-    if green {
-        GREEN
-    } else {
-        PHOSPHOR
-    }
+const fn rgb(c: [u8; 3]) -> Color32 {
+    Color32::from_rgb(c[0], c[1], c[2])
 }
 
 /// Everything the screen texture is built from.
@@ -193,63 +193,17 @@ pub(crate) fn set_fullscreen(ctx: &egui::Context, on: bool) {
     );
 }
 
-/// Host rows per emulated dot in the screen texture.
+/// Colour a rendered bitmap: [`screen::shade`], as the `Color32`s a texture takes.
 ///
-/// Two, so a scanline can be half a dot tall. At one row per dot the toggle could only
-/// ever dim a *whole* dot row, and at the window's usual four-or-so host pixels per dot
-/// that is a four-pixel black bar under every four-pixel dot — half the picture, in
-/// stripes. A photograph of the real tube shows a thin gap between scans, not a fence.
-/// The texture costs 590 KB either way and is rebuilt only when the screen changes.
-const ROWS_PER_DOT: usize = 2;
-
-/// Whether a sub-row inside a dot is the dimmed one: the lower half of the dot.
-///
-/// Dimming *within* the dot rather than choosing whole dot rows is also what makes the
-/// effect impossible to render invisible, which two earlier attempts managed and are
-/// worth recording so nobody tries them again. Rows 8 to 11 of each twelve-row cell are
-/// blank by construction — `cell_pixel` returns false outside the eight-row glyph band —
-/// and the *last* glyph row is blank too for every character without a descender,
-/// because the font draws its body on rows 0 to 6 and keeps row 7 for the tails of `g`,
-/// `j`, `p`, `q` and `y`. Dimming either recoloured nothing. Every lit dot has both a
-/// bright half and a dim half, so there is no glyph that can hide the toggle.
-///
-/// The gap a photograph shows between character rows is a different thing and is already
-/// there: the emulator renders those four blank cell rows black for free.
-fn is_dim_row(sub: usize) -> bool {
-    sub == ROWS_PER_DOT - 1
-}
-
-/// Colour a rendered bitmap, dimming the lower half of each dot when asked.
-///
-/// Split out of the texture build so it can be tested: it needs no GL context, no
-/// `Session` and no window — only the bitmap the core already knows how to render.
-/// Returns `bmp.h * ROWS_PER_DOT` rows, unconditionally, so the texture is one size and
-/// the toggle changes only its colours.
-fn shade(bmp: &Bitmap, fg: Color32, scanlines: bool) -> Vec<Color32> {
-    // Two thirds rather than half. Halved was chosen when the dim band was a whole dot
-    // tall and needed to read as a scan rather than as dirt; at half a dot the same
-    // contrast reads as a fence, and the tube's gap is a softening, not a black bar.
-    // `u16` on the way through: `0xE8 * 2` does not fit in the `u8` these come back as.
-    let two_thirds = |c: u8| (c as u16 * 2 / 3) as u8;
-    let dim = Color32::from_rgba_premultiplied(
-        two_thirds(fg.r()),
-        two_thirds(fg.g()),
-        two_thirds(fg.b()),
-        255,
-    );
-    let mut pixels = vec![Color32::BLACK; bmp.w * bmp.h * ROWS_PER_DOT];
-    for y in 0..bmp.h {
-        for sub in 0..ROWS_PER_DOT {
-            let faint = scanlines && is_dim_row(sub);
-            let row = (y * ROWS_PER_DOT + sub) * bmp.w;
-            for x in 0..bmp.w {
-                if bmp.get(x, y) {
-                    pixels[row + x] = if faint { dim } else { fg };
-                }
-            }
-        }
-    }
-    pixels
+/// Returns `bmp.h * ROWS_PER_DOT` rows, unconditionally, so the texture is one size and the
+/// toggles change only its colours. Split out of the texture build so it can be tested without a
+/// GL context, a `Session` or a window.
+fn shade(bmp: &Bitmap, look: Look) -> Vec<Color32> {
+    let mut rgba = vec![0u8; bmp.w * bmp.h * ROWS_PER_DOT * 4];
+    screen::shade(bmp, look, &mut rgba);
+    rgba.chunks_exact(4)
+        .map(|p| Color32::from_rgba_premultiplied(p[0], p[1], p[2], p[3]))
+        .collect()
 }
 
 /// Something a panel asked for, carried out after the frame has drawn.
@@ -553,10 +507,10 @@ const WARN: Color32 = Color32::from_rgb(220, 120, 60);
 /// `shade` has already split every dot into `ROWS_PER_DOT` rows — that is where a
 /// scanline lives — so the vertical scale makes up the difference rather than repeating
 /// rows that already differ.
-fn shaded_rgb(bmp: &Bitmap, fg: Color32, scanlines: bool) -> (usize, usize, Vec<u8>) {
+fn shaded_rgb(bmp: &Bitmap, look: Look) -> (usize, usize, Vec<u8>) {
     const X_SCALE: usize = 4;
     let y_scale = X_SCALE / ROWS_PER_DOT;
-    let shaded = shade(bmp, fg, scanlines);
+    let shaded = shade(bmp, look);
     let (w, h) = (bmp.w * X_SCALE, bmp.h * ROWS_PER_DOT * y_scale);
     let mut rgb = Vec::with_capacity(w * h * 3);
     for y in 0..h {
@@ -768,7 +722,13 @@ impl App {
             self.chargen.select(view.alt_charset),
             CellRect::FULL,
         );
-        let pixels = shade(&bmp, phosphor(key.green), key.scanlines);
+        let pixels = shade(
+            &bmp,
+            Look {
+                green: key.green,
+                scanlines: key.scanlines,
+            },
+        );
         let image = ColorImage {
             size: [SCREEN_W, SCREEN_H * ROWS_PER_DOT],
             pixels,
@@ -1341,7 +1301,11 @@ impl App {
             self.chargen.select(view.alt_charset),
             CellRect::FULL,
         );
-        let (w, h, rgb) = shaded_rgb(&bmp, phosphor(self.green), self.scanlines);
+        let look = Look {
+            green: self.green,
+            scanlines: self.scanlines,
+        };
+        let (w, h, rgb) = shaded_rgb(&bmp, look);
         match trs80_agent::encode::png_rgb(w as u32, h as u32, &rgb) {
             Ok(bytes) => match std::fs::write(&path, bytes) {
                 Ok(()) => self.say(format!("wrote {}", path.display())),
@@ -3552,6 +3516,15 @@ fn app_icon() -> egui::IconData {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use trs80_host::screen::is_dim_row;
+
+    /// The app icon's text is drawn in the screen's phosphor, so a change to one has to be a
+    /// change to both: `trs80-icon` is `no_std` and cannot ask the host.
+    #[test]
+    fn the_icon_is_drawn_in_the_screens_phosphor() {
+        let trs80_icon::Rgb(r, g, b) = trs80_icon::PHOSPHOR;
+        assert_eq!([r, g, b], screen::PHOSPHOR);
+    }
     use crate::testkit::{self, said, Scratch};
     use trs80_core::video::VRAM_LEN;
 
@@ -3577,7 +3550,7 @@ mod tests {
         };
 
         // White phosphor, no scanlines: every sub-row of the lit dot is the same.
-        let (w, h, plain) = shaded_rgb(&bmp, PHOSPHOR, false);
+        let (w, h, plain) = shaded_rgb(&bmp, Look::default());
         // Four host pixels to the dot, in both directions: two of those rows come from
         // the shading, which splits a dot in half so a scanline has somewhere to live.
         assert_eq!((w, h), (8, 4));
@@ -3595,7 +3568,13 @@ mod tests {
         );
 
         // Green phosphor: the lit dot is green, and green is not grey.
-        let (_, _, green) = shaded_rgb(&bmp, GREEN, false);
+        let (_, _, green) = shaded_rgb(
+            &bmp,
+            Look {
+                green: true,
+                scanlines: false,
+            },
+        );
         let lit = pixel(&green, w, 0, 0);
         assert_eq!(lit, (GREEN.r(), GREEN.g(), GREEN.b()));
         assert!(
@@ -3604,7 +3583,13 @@ mod tests {
         );
 
         // Scanlines: the lower half of each dot is dimmed, which is where the scan is.
-        let (_, _, scanned) = shaded_rgb(&bmp, PHOSPHOR, true);
+        let (_, _, scanned) = shaded_rgb(
+            &bmp,
+            Look {
+                green: false,
+                scanlines: true,
+            },
+        );
         let bright = pixel(&scanned, w, 0, 0);
         let dim = pixel(&scanned, w, 0, 3);
         assert_eq!(bright, top, "the bright half is unchanged");
@@ -5275,8 +5260,14 @@ mod tests {
     #[test]
     fn scanlines_change_what_a_screen_of_text_looks_like() {
         let bmp = a_screen_of_text();
-        let plain = shade(&bmp, PHOSPHOR, false);
-        let striped = shade(&bmp, PHOSPHOR, true);
+        let plain = shade(&bmp, Look::default());
+        let striped = shade(
+            &bmp,
+            Look {
+                green: false,
+                scanlines: true,
+            },
+        );
         assert_ne!(plain, striped, "the scanline toggle changed nothing");
 
         // Only lit pixels on a dimmed sub-row differ, and there is at least one.
@@ -5309,7 +5300,13 @@ mod tests {
     #[test]
     fn every_lit_dot_is_half_bright_and_half_dim() {
         let bmp = a_screen_of_text();
-        let striped = shade(&bmp, PHOSPHOR, true);
+        let striped = shade(
+            &bmp,
+            Look {
+                green: false,
+                scanlines: true,
+            },
+        );
         let two_thirds = |c: u8| (c as u16 * 2 / 3) as u8;
         let dim = Color32::from_rgba_premultiplied(
             two_thirds(PHOSPHOR.r()),
@@ -5352,7 +5349,13 @@ mod tests {
     #[test]
     fn the_dimmed_half_is_still_clearly_lit() {
         let bmp = a_screen_of_text();
-        let striped = shade(&bmp, PHOSPHOR, true);
+        let striped = shade(
+            &bmp,
+            Look {
+                green: false,
+                scanlines: true,
+            },
+        );
         let lit = (0..bmp.h * ROWS_PER_DOT)
             .flat_map(|r| (0..bmp.w).map(move |x| (r, x)))
             .find(|(r, x)| bmp.get(*x, r / ROWS_PER_DOT) && is_dim_row(r % ROWS_PER_DOT))
@@ -5370,8 +5373,14 @@ mod tests {
     fn green_phosphor_changes_what_a_screen_of_text_looks_like() {
         let bmp = a_screen_of_text();
         assert_ne!(
-            shade(&bmp, phosphor(false), false),
-            shade(&bmp, phosphor(true), false)
+            shade(&bmp, Look::default()),
+            shade(
+                &bmp,
+                Look {
+                    green: true,
+                    scanlines: false
+                }
+            )
         );
     }
 

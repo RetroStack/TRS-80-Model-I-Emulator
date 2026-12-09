@@ -34,6 +34,7 @@ extern crate std;
 pub mod cas;
 pub mod cpt;
 pub mod file;
+pub mod format;
 pub mod pulse;
 pub mod tone;
 pub mod wav;
@@ -41,6 +42,7 @@ pub mod wav;
 pub use cas::{cas_to_pulses, pulses_to_cas};
 pub use cpt::{cpt_to_pulses, pulses_to_cpt};
 pub use file::{basic_tape, level1_tape, parse_tape, system_tape, SystemRecord, TapeFile};
+pub use format::{Decoded, Format, LEAD_IN};
 pub use pulse::{pulses_from_levels, Bits, Geometry, Pulses, Report};
 pub use tone::{describe, segment, Segment};
 pub use wav::{pulses_to_wav, wav_to_pulses, WavError};
@@ -57,17 +59,28 @@ pub use wav::{pulses_to_wav, wav_to_pulses, WavError};
 pub enum TapeError {
     /// The stream ends in the middle of a record.
     Truncated { at: usize },
+    /// A `.wav` that could not be read, and why.
+    Wav(WavError),
 }
 
 impl core::fmt::Display for TapeError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             TapeError::Truncated { at } => write!(f, "tape ends mid-record at byte {at}"),
+            TapeError::Wav(e) => write!(f, "{e}"),
         }
     }
 }
 
 impl core::error::Error for TapeError {}
+
+/// A `.wav` refused is a tape refused, so [`Format`]'s dispatch has one error type for all
+/// three containers, as `trs80-disk`'s has.
+impl From<WavError> for TapeError {
+    fn from(e: WavError) -> Self {
+        TapeError::Wav(e)
+    }
+}
 
 /// The Model I's Z80A clock. Tape position is measured in these T-states.
 pub const CPU_HZ: u64 = 1_774_080;

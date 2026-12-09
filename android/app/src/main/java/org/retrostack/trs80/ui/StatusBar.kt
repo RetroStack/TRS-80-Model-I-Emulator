@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
@@ -112,19 +113,19 @@ private fun RowScope.Readouts(
             "%.2f MHz".format(status.measuredMhz),
             style = Mono,
             color = colors.onSurfaceVariant,
-            modifier = Modifier.width(72.dp),
+            modifier = Modifier.widthIn(min = 72.dp),
         )
         Text(
             "%.1fs".format(status.millis / 1000.0),
             style = Mono,
             color = colors.onSurfaceVariant,
-            modifier = Modifier.width(64.dp),
+            modifier = Modifier.widthIn(min = 64.dp),
         )
         Text(
             "PC %04X".format(status.pc),
             style = Mono,
             color = colors.onSurfaceVariant,
-            modifier = Modifier.width(68.dp),
+            modifier = Modifier.widthIn(min = 68.dp),
         )
     }
 
@@ -292,7 +293,7 @@ fun LampRow(lamps: List<Lamp.State>, onLamp: (Lamp) -> Unit) {
                         Text(
                             "a",
                             color = ink,
-                            fontSize = 17.sp,
+                            fontSize = drawnSize(17f),
                             fontFamily = FontFamily.SansSerif,
                         )
                     } else {

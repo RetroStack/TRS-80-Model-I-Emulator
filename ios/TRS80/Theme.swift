@@ -56,6 +56,13 @@ extension Font {
     /// A proportional font makes `PC 06C2` jump about as the machine runs, and a status bar
     /// that shifts sideways sixty times a second is unreadable even though every character
     /// in it is correct. `.monospacedDigit` is not enough — the hex letters move too.
-    static let readout = Font.system(size: 12, weight: .regular, design: .monospaced)
-    static let dump = Font.system(size: 11, weight: .regular, design: .monospaced)
+    ///
+    /// Text styles rather than point sizes, so they grow with Dynamic Type as the forms around
+    /// them do: at fixed sizes the readouts, dumps and captions stayed small while the rest of
+    /// the app grew, and the app looked half-finished at the larger sizes. At the default size
+    /// they are the 12 and 11 points they were.
+    static let readout = Font.system(.caption, design: .monospaced)
+    static let dump = Font.system(.caption2, design: .monospaced)
+    /// The toolbar's captions and other small labels: 11 points at the default size.
+    static let label = Font.caption2
 }

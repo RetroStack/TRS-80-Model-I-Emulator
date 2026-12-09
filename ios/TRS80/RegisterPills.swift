@@ -24,7 +24,7 @@ struct RegisterPills: View {
             ForEach(groups, id: \.title) { group in
                 Flow(spacing: 8, lineSpacing: 3) {
                     Text(group.title)
-                        .font(.system(size: 10))
+                        .font(.label)
                         .foregroundStyle(.secondary)
                         .frame(width: 62, alignment: .leading)
                     ForEach(group.cells, id: \.key) { cell in
@@ -106,7 +106,7 @@ private struct Pill: View {
             }
         }
         return Text(cell.name)
-            .font(.system(size: 11, design: .monospaced))
+            .font(.dump)
             .foregroundStyle(ink)
             .padding(.horizontal, 5)
             .padding(.vertical, 1)
@@ -118,7 +118,7 @@ private struct Pill: View {
 
     private var value: some View {
         Text(cell.value)
-            .font(.system(size: 11, design: .monospaced))
+            .font(.dump)
             .foregroundStyle(lit && dark ? Palette.flash(true) : .primary)
             .padding(.horizontal, 2)
             .background(

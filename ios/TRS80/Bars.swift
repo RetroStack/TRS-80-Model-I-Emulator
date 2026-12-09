@@ -260,6 +260,9 @@ struct IconButton: View {
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
+        // The bar cannot grow as text does, so at the largest sizes a long press shows the
+        // button large.
+        .accessibilityShowsLargeContentViewer()
         .accessibilityLabel(label ?? caption)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .help(label ?? caption)
@@ -281,9 +284,12 @@ struct IconLabel: View {
         VStack(spacing: 2) {
             IconShape(icon: icon)
                 .frame(width: 24, height: 24)
+            // Grows with Dynamic Type, and shrinks to fit rather than being cut off: at 9 points
+            // it was hard to read and never grew.
             Text(caption)
-                .font(.system(size: 9))
+                .font(.label)
                 .lineLimit(1)
+                .minimumScaleFactor(0.6)
         }
         // 44 by 52: 44 pt is the smallest target a finger hits reliably, and shrinking the
         // toolbar to fit more buttons is the single most common way a phone port becomes
@@ -390,13 +396,13 @@ struct StatusBarView: View {
         HStack(spacing: 10) {
             Text(String(format: "%.2f MHz", status.measuredMhz))
                 .font(.readout).foregroundStyle(.secondary)
-                .frame(width: 74, alignment: .leading)
+                .frame(minWidth: 74, alignment: .leading)
             Text(String(format: "%.1fs", status.millis / 1000))
                 .font(.readout).foregroundStyle(.secondary)
-                .frame(width: 56, alignment: .leading)
+                .frame(minWidth: 56, alignment: .leading)
             Text(String(format: "PC %04X", status.pc))
                 .font(.readout).foregroundStyle(.secondary)
-                .frame(width: 68, alignment: .leading)
+                .frame(minWidth: 68, alignment: .leading)
         }
         .accessibilityElement(children: .combine)
 

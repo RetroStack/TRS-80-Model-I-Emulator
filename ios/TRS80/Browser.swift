@@ -132,14 +132,14 @@ struct MemoryPane: View {
                     // The machine's own characters, so a graphics byte is a shape, not a dot.
                     Text(row.text).foregroundStyle(.secondary)
                 }
-                .font(.system(size: 12, design: .monospaced))
+                .font(.readout)
             }
 
             // Every reading at once — unsigned, signed, binary, both byte orders — rather than
             // behind a radix switch, which is a mode that has to be checked before a number can
             // be read.
             Text(page.values)
-                .font(.system(size: 10, design: .monospaced))
+                .font(.dump)
             HStack {
                 Text("as an address: \(page.pointsAt)")
                     .font(.caption)
@@ -200,7 +200,7 @@ struct WatchPane: View {
             ForEach(debug.watches, id: \.self) { w in
                 HStack {
                     Text("\(hex4(w.lo))-\(hex4(w.hi))  \(w.write ? "writes" : "reads")")
-                        .font(.system(size: 12, design: .monospaced))
+                        .font(.readout)
                     Spacer()
                     Button("Remove") {
                         machine.watch(w.lo, w.hi, write: w.write, on: false)

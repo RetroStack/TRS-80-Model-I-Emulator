@@ -40,6 +40,8 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.log10
@@ -318,8 +320,9 @@ fun IconButton(
             .background(if (on) colors.primary.copy(alpha = 0.14f) else Color.Transparent)
             // 48 dp is the smallest target a finger hits reliably, and this is 52 by 54.
             // Shrinking the toolbar to fit more buttons is the single most common way a
-            // phone port becomes unusable.
-            .height(54.dp)
+            // phone port becomes unusable. At least that tall, and taller for a caption the
+            // font scale has grown.
+            .heightIn(min = 54.dp)
             .clickable(enabled = enabled, onClick = onClick)
             .semantics {
                 contentDescription = label
@@ -334,12 +337,16 @@ fun IconButton(
             drawIcon(icon, Rect(0f, 0f, size.width, size.height), ink)
         }
         Spacer(Modifier.height(2.dp))
+        // 11 sp, and cut short rather than clipped: at 9 sp it was hard to read, and at twice the
+        // font scale it ran out of its 52 dp.
         Text(
             caption,
             color = ink,
-            fontSize = 9.sp,
+            fontSize = 11.sp,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
         )
     }
 }

@@ -35,6 +35,11 @@ import UIKit
 /// bookkeeping. The classifier is the assembler's own, so the colours cannot disagree with the
 /// compiler about what a word is.
 struct CodeTextView: UIViewRepresentable {
+    /// The source's font: 13 points at the default text size, scaled with Dynamic Type.
+    static var sourceFont: UIFont {
+        UIFontMetrics(forTextStyle: .body).scaledFont(for: .monospacedSystemFont(ofSize: 13, weight: .regular))
+    }
+
     @Binding var text: String
     /// Set to move the caret; cleared once it has been acted on.
     @Binding var jump: Jump?
@@ -120,7 +125,8 @@ struct CodeTextView: UIViewRepresentable {
         fileprivate(set) var parent: CodeTextView
         private var palette: [UIColor?] = []
         private var ink: UIColor = .label
-        private let font = UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        /// Read each time, so a change of text size reaches the paragraphs coloured after it.
+        private var font: UIFont { CodeTextView.sourceFont }
 
         init(_ parent: CodeTextView) { self.parent = parent }
 
@@ -218,7 +224,10 @@ struct CodeTextView: UIViewRepresentable {
 
         let textView: UITextView = {
             let view = UITextView()
-            view.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+            view.font = CodeTextView.sourceFont
+            // The source grows with Dynamic Type, as the forms around it do: it stayed at 13
+            // points whatever size a person had chosen.
+            view.adjustsFontForContentSizeCategory = true
             view.autocorrectionType = .no
             view.autocapitalizationType = .allCharacters
             view.spellCheckingType = .no
@@ -608,7 +617,9 @@ struct CodeTextView: UIViewRepresentable {
             backgroundColor = .label
             layer.cornerRadius = 6
             isUserInteractionEnabled = false
-            label.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+            label.font = UIFontMetrics(forTextStyle: .caption1)
+                .scaledFont(for: .monospacedSystemFont(ofSize: 12, weight: .regular))
+            label.adjustsFontForContentSizeCategory = true
             label.textColor = .systemBackground
             label.numberOfLines = 0
             addSubview(label)
@@ -677,7 +688,9 @@ struct CodeTextView: UIViewRepresentable {
                   let content = manager.textContentManager
             else { return }
 
-            let font = UIFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+            // Grown with the text, up to what the gutter has room for: four digits and a dot.
+            let font = UIFontMetrics(forTextStyle: .caption2).scaledFont(
+                for: .monospacedSystemFont(ofSize: 11, weight: .regular), maximumPointSize: 13)
             let style: [NSAttributedString.Key: Any] = [
                 .font: font,
                 .foregroundColor: UIColor.secondaryLabel,

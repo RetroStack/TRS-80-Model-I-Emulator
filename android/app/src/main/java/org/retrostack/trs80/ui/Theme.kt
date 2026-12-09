@@ -10,6 +10,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.platform.LocalDensity
 import org.retrostack.trs80.Lamp
 
 /**
@@ -79,6 +82,15 @@ fun lampColor(level: Lamp.Level, dark: Boolean, onSurface: Color): Color = when 
  * it is correct.
  */
 val Mono = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+
+/**
+ * A size for text that is part of a drawing, in dp rather than sp: a keycap's legend, a pad
+ * button's, a lamp's letter. They are sized from the thing they are drawn on, which does not
+ * grow with the system's font scale, so at 1.5 or 2 times they spilled off their caps. Every
+ * other text here is in sp, which follows the font scale.
+ */
+@Composable
+fun drawnSize(dp: Float): TextUnit = with(LocalDensity.current) { dp.dp.toSp() }
 
 @Composable
 fun Trs80Theme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {

@@ -31,7 +31,6 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import org.retrostack.trs80.Machine
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -199,7 +198,7 @@ private fun BoxScope.Arrow(code: Int, lit: Long, alpha: Float, where: Alignment)
     androidx.compose.material3.Text(
         label,
         color = Color.White.copy(alpha = if (down) alpha else alpha * 0.55f),
-        fontSize = 13.sp,
+        fontSize = drawnSize(13f),
         textAlign = TextAlign.Center,
         modifier = Modifier.align(where).padding(6.dp),
     )
@@ -283,7 +282,8 @@ private fun PadButton(
                     centre,
                 )
                 drawCircle(ink, r, centre, style = Stroke(width = 2.dp.toPx()))
-                val style = TextStyle(color = ink, fontSize = 13.sp, textAlign = TextAlign.Center)
+                // Drawn on the button, so sized with it rather than with the font scale.
+                val style = TextStyle(color = ink, fontSize = 13.dp.toSp(), textAlign = TextAlign.Center)
                 val laid = measurer.measure(label, style)
                 drawText(
                     laid,

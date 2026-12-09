@@ -36,7 +36,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import org.retrostack.trs80.Machine
 
 /**
@@ -317,13 +316,13 @@ private fun Cap(
                 Text(
                     cap.shifted,
                     color = Color(palette.legendSmall),
-                    fontSize = (9f * scale).sp,
+                    fontSize = drawnSize(9f * scale),
                     maxLines = 1,
                 )
                 Text(
                     cap.label,
                     color = legend,
-                    fontSize = (15f * scale).sp,
+                    fontSize = drawnSize(15f * scale),
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                 )
@@ -336,9 +335,9 @@ private fun Cap(
                 // machine. Never wrapped: with no shrink-to-fit here, a word too wide for its
                 // cap would otherwise be cut short on a small phone with large text.
                 fontSize = when {
-                    !wordy -> (17f * scale).sp
-                    cap.units <= ONE_KEY -> (8f * scale).sp
-                    else -> (10f * scale).sp
+                    !wordy -> drawnSize(17f * scale)
+                    cap.units <= ONE_KEY -> drawnSize(8f * scale)
+                    else -> drawnSize(10f * scale)
                 },
                 fontWeight = if (wordy) FontWeight.Medium else FontWeight.Normal,
                 textAlign = TextAlign.Center,

@@ -719,7 +719,7 @@ struct EditorView: View {
                             )
                         } label: {
                             Text("\(p.line):\(p.column + 1)  \(p.message)")
-                                .font(.system(size: 11, design: .monospaced))
+                                .font(.dump)
                                 .foregroundStyle(p.error ? Color.red : Color.secondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -750,7 +750,7 @@ struct EditorView: View {
                     .foregroundStyle(.secondary)
                 ForEach(Array(build.segments.enumerated()), id: \.offset) { _, seg in
                     Text(seg.note)
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(.dump)
                         .foregroundStyle(seg.lands ? Color.secondary : Color.red)
                 }
             }

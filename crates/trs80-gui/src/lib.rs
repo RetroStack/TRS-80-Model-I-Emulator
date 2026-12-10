@@ -4944,6 +4944,7 @@ mod tests {
         theirs!("trs80-chat", "chat/settings.rs"),
         theirs!("trs80-chat", "chat/tests.rs"),
         theirs!("trs80-chat", "completions.rs"),
+        theirs!("trs80-chat", "form.rs"),
         theirs!("trs80-chat", "history.rs"),
         theirs!("trs80-chat", "messages.rs"),
         theirs!("trs80-chat", "ollama.rs"),

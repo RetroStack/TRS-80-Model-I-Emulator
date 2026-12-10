@@ -17,9 +17,10 @@ use crate::App;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex, OnceLock, PoisonError};
-use trs80_chat::providers::{ollama_host, ollama_is_local, Provider, OLLAMA_ADDRESS};
+use trs80_chat::form::{Form, Saving, Settings, Want};
+use trs80_chat::providers::{Provider, OLLAMA_ADDRESS};
 use trs80_chat::wire::{Method, Request};
-use trs80_chat::{Chat, Check, Job, Key, KeyTrouble, Listing, Row, Setup};
+use trs80_chat::{Chat, Job, Key, KeyTrouble, Listing, Row, Setup};
 use trs80_host::fetch::{self, Downloader, Http};
 use trs80_host::keychain::{self, Keychain};
 
@@ -136,26 +137,6 @@ enum News {
     Forgot(Provider, Result<(), String>),
 }
 
-/// Where a Save has got.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Saving {
-    Idle,
-    Checking,
-    Keeping,
-}
-
-/// The settings, as they are being changed.
-pub(crate) struct Form {
-    pub(crate) provider: Provider,
-    /// The key as typed. Never drawn, and kept nowhere until its check has passed.
-    pub(crate) key: String,
-    pub(crate) address: String,
-    pub(crate) model: String,
-    saving: Saving,
-    /// What the form last had to say, and whether it is a failure.
-    said: Option<(String, bool)>,
-}
-
 /// The tab's state, which outlives the editor being closed.
 /// What the Chat tab is asking before it does it: both throw something away for good.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -169,21 +150,12 @@ enum Ask {
 pub(crate) struct ChatTab {
     /// The conversation, begun the first time the tab is shown.
     pub(crate) chat: Option<Chat>,
-    /// The provider, model and address the conversation uses, as the settings file has them.
-    setup: Setup,
+    /// The provider, model and address in use, the form while it is open, and what is known
+    /// about the keys: the flow the phones share, in `trs80-chat`. This tab carries out what it
+    /// asks for: the keychain, the threads, and the confirmed addresses' file.
+    pub(crate) settings: Settings,
     /// What is being typed to the model.
     pub(crate) prompt: String,
-    /// The settings, while they are open.
-    pub(crate) form: Option<Form>,
-    /// Whether each provider has a key kept: `None` while that is being looked up.
-    kept: HashMap<Provider, Option<bool>>,
-    /// What the keychain said when it would not say whether a provider has a key, kept for the
-    /// hint while the settings, which also show it, are closed.
-    unreadable: HashMap<Provider, String>,
-    /// What the keychain said when keeping or forgetting a key failed while the settings were
-    /// closed or showing another provider: said in the hint, and in the settings when they next
-    /// open on that provider. It was said only to an open form, so it was usually thrown away.
-    key_trouble: HashMap<Provider, String>,
     transport: Transport,
     keys: Arc<dyn Keys>,
     /// Whether each answer is waited for in the frame that asked. Only tests do, so that what a
@@ -199,15 +171,11 @@ pub(crate) struct ChatTab {
     /// Where the downloaded skills are kept: in this user's own folder, or with no settings file,
     /// nowhere.
     skills_file: Option<PathBuf>,
-    /// The Ollama addresses off this machine that the person has pressed Save on, and so may be
-    /// sent the conversation. See [`ChatTab::needs_confirming`].
-    confirmed: Vec<String>,
-    /// Where those are kept between runs: [`ADDRESSES_FILE`] in this user's own folder.
+    /// Where the Ollama addresses off this machine that the person has pressed Save on are kept
+    /// between runs: [`ADDRESSES_FILE`] in this user's own folder. See [`Settings::needs_confirming`].
     addresses_file: Option<PathBuf>,
     /// Clear or Forget key pressed, waiting for a yes: asked inline, as the disk panel asks.
     asking: Option<Ask>,
-    /// Save has just put new settings in use, for the window to keep in its settings file.
-    applied: bool,
 }
 
 /// The file the confirmed Ollama addresses are kept in, one a line, in this user's own folder.
@@ -277,21 +245,18 @@ impl ChatTab {
     ) -> ChatTab {
         let provider = saved.provider.as_deref().and_then(Provider::from_id);
         let (sent, news) = mpsc::channel();
+        let setup = Setup {
+            provider: provider.unwrap_or(Provider::Anthropic),
+            model: saved.model.clone().unwrap_or_default(),
+            address: saved
+                .ollama_address
+                .clone()
+                .unwrap_or_else(|| OLLAMA_ADDRESS.to_string()),
+        };
         ChatTab {
             chat: None,
-            setup: Setup {
-                provider: provider.unwrap_or(Provider::Anthropic),
-                model: saved.model.clone().unwrap_or_default(),
-                address: saved
-                    .ollama_address
-                    .clone()
-                    .unwrap_or_else(|| OLLAMA_ADDRESS.to_string()),
-            },
+            settings: Settings::new(setup, Vec::new()),
             prompt: String::new(),
-            form: None,
-            kept: HashMap::new(),
-            unreadable: HashMap::new(),
-            key_trouble: HashMap::new(),
             transport,
             keys,
             inline,
@@ -300,78 +265,63 @@ impl ChatTab {
             repaint: None,
             shown: None,
             skills_file,
-            confirmed: Vec::new(),
             addresses_file: None,
             asking: None,
-            applied: false,
         }
     }
 
     /// Keep the confirmed Ollama addresses in `file`, and take the ones already there.
     pub(crate) fn with_addresses(mut self, file: Option<PathBuf>) -> ChatTab {
         if let Some(text) = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()) {
-            self.confirmed = text
+            let confirmed = text
                 .lines()
                 .map(str::trim)
                 .filter(|l| !l.is_empty())
                 .map(String::from)
                 .collect();
+            self.settings = Settings::new(self.settings.setup().clone(), confirmed);
         }
         self.addresses_file = file;
         self
     }
 
-    /// Whether the next question would go to an Ollama the person has not confirmed.
-    ///
-    /// The provider, model and address come from the settings file, and that is found in
-    /// whatever folder the window was started in: a folder of games can ship one. Ollama on this
-    /// machine is what the provider is for and goes ahead. An address off it gets the questions
-    /// and the editor's whole source, in cleartext, and its answers drive the machine and the
-    /// editor, so it is used only once the person has seen it in the settings and pressed Save.
+    /// Whether the next question would go to an Ollama the person has not confirmed: see
+    /// [`Settings::needs_confirming`].
     pub(crate) fn needs_confirming(&self) -> bool {
-        self.setup.provider == Provider::Ollama && !self.reachable(&self.setup.address)
-    }
-
-    /// Whether `address` may be sent anything: this machine, or one the person confirmed.
-    fn reachable(&self, address: &str) -> bool {
-        ollama_is_local(address) || self.confirmed.iter().any(|a| a == address)
+        self.settings.needs_confirming()
     }
 
     /// Remember that the person pressed Save on `address`, for this run and, with a settings
-    /// file, the next.
+    /// file, the next. Save does this itself; the tests confirm one directly.
+    #[cfg(test)]
     pub(crate) fn confirm(&mut self, address: &str) {
-        if ollama_is_local(address) || self.confirmed.iter().any(|a| a == address) {
+        self.settings.confirm(address);
+        self.serve();
+    }
+
+    /// Keep `confirmed` in the addresses file. Not kept only means the next start asks again,
+    /// which is the safe way round.
+    fn keep_confirmed(&self, confirmed: &[String]) {
+        let Some(file) = &self.addresses_file else {
             return;
+        };
+        let text: String = confirmed.iter().map(|a| format!("{a}\n")).collect();
+        let kept = match file.parent() {
+            Some(folder) => std::fs::create_dir_all(folder),
+            None => Ok(()),
         }
-        self.confirmed.push(address.to_string());
-        if let Some(file) = &self.addresses_file {
-            let text: String = self.confirmed.iter().map(|a| format!("{a}\n")).collect();
-            let kept = match file.parent() {
-                Some(folder) => std::fs::create_dir_all(folder),
-                None => Ok(()),
-            }
-            .and_then(|()| trs80_host::files::replace(file, text.as_bytes()));
-            // Not kept only means the next start asks again, which is the safe way round.
-            if let Err(e) = kept {
-                trs80_host::diag::warn(format!("could not keep {}: {e}", file.display()));
-            }
+        .and_then(|()| trs80_host::files::replace(file, text.as_bytes()));
+        if let Err(e) = kept {
+            trs80_host::diag::warn(format!("could not keep {}: {e}", file.display()));
         }
     }
 
     /// Open the settings on the address the next question would go to, saying why.
     fn confirm_first(&mut self) {
-        self.open_settings();
-        let host = ollama_host(&self.setup.address).to_string();
-        if let Some(form) = &mut self.form {
-            form.said = Some((
-                format!(
-                    "Your questions and the source in the editor would go to {host}, which is \
-                     not this machine. The address came from the settings file; press Save to \
-                     use it."
-                ),
-                false,
-            ));
+        if let Some(chat) = &mut self.chat {
+            self.settings.confirm_first(chat);
         }
+        self.serve();
     }
 
     /// The tab that talks to the world: curl, and the system's keychain. The skills are kept
@@ -384,7 +334,7 @@ impl ChatTab {
 
     /// What the settings file is given. Never a key.
     pub(crate) fn saved(&self) -> trs80_host::settings::Chat {
-        let s = &self.setup;
+        let s = self.settings.setup();
         trs80_host::settings::Chat {
             provider: Some(s.provider.id().to_string()),
             model: (!s.model.is_empty()).then(|| s.model.clone()),
@@ -396,7 +346,7 @@ impl ChatTab {
     /// find out whether there is a key. With no key, or nothing to choose a model from, the
     /// settings open by themselves.
     fn begin(&mut self, tools: trs80_chat::Factory) {
-        let mut chat = Chat::new(self.setup.clone(), tools);
+        let mut chat = Chat::new(self.settings.setup().clone(), tools);
         chat.skills_keep_at(self.skills_file.as_ref().map(|p| p.display().to_string()));
         if let Some(text) = self
             .skills_file
@@ -406,13 +356,9 @@ impl ChatTab {
             // Refused, the settings say why.
             let _ = chat.load_skills(&text);
         }
+        self.settings.begin(&mut chat);
         self.chat = Some(chat);
-        let provider = self.setup.provider;
-        if provider.keyed() {
-            self.look_up(provider);
-        } else if self.setup.model.is_empty() {
-            self.open_settings();
-        }
+        self.serve();
     }
 
     /// Make machine calls with agents from `tools` from now on, as after a restart.
@@ -431,59 +377,35 @@ impl ChatTab {
 
     /// The gear: open the settings, or close them.
     pub(crate) fn toggle_settings(&mut self) {
-        if self.form.take().is_none() {
-            self.open_settings();
+        if let Some(chat) = &mut self.chat {
+            self.settings.toggle(chat);
         }
+        self.serve();
     }
 
+    /// Open the settings, as the gear does when they are closed.
+    #[cfg(test)]
     fn open_settings(&mut self) {
-        let s = &self.setup;
-        self.form = Some(Form {
-            provider: s.provider,
-            key: String::new(),
-            address: s.address.clone(),
-            model: s.model.clone(),
-            saving: Saving::Idle,
-            said: self.key_trouble.remove(&s.provider).map(|why| (why, true)),
-        });
-        self.showing(s.provider);
+        if let Some(chat) = &mut self.chat {
+            self.settings.open(chat);
+        }
+        self.serve();
     }
 
-    /// The settings are showing `provider`: find out whether it has a key, and list its models if
-    /// they can be listed yet.
-    fn showing(&mut self, provider: Provider) {
-        if provider.keyed() {
-            self.look_up(provider);
-        }
-        self.list(provider);
-    }
-
-    /// List `provider`'s models, unless that needs a key and none is kept.
-    fn list(&mut self, provider: Provider) {
-        let address = match &self.form {
-            Some(form) if form.provider == provider => form.address.trim().to_string(),
-            _ => self.setup.address.clone(),
-        };
-        // Not even the list of models from an Ollama nobody has confirmed: Save asks it first.
-        if provider == Provider::Ollama && !self.reachable(&address) {
-            return;
-        }
-        let keyless = provider.list(&address).auth.is_none();
-        if keyless || self.kept.get(&provider) == Some(&Some(true)) {
-            if let Some(chat) = &mut self.chat {
-                chat.list(provider, &address);
+    /// Carry out what the settings are waiting on: the keychain, off the window's thread, and the
+    /// confirmed addresses' file.
+    fn serve(&mut self) {
+        while let Some(want) = self.settings.next_want() {
+            let keys = self.keys.clone();
+            match want {
+                Want::LookUp(p) => {
+                    self.background(move || News::Kept(p, keys.get(p).map(|k| k.is_some())))
+                }
+                Want::Keep(p, key) => self.background(move || News::Saved(p, keys.set(p, &key))),
+                Want::Forget(p) => self.background(move || News::Forgot(p, keys.forget(p))),
+                Want::Confirmed(confirmed) => self.keep_confirmed(&confirmed),
             }
         }
-    }
-
-    /// Find out, off the window's thread, whether `provider` has a key kept.
-    fn look_up(&mut self, provider: Provider) {
-        if self.kept.contains_key(&provider) {
-            return;
-        }
-        self.kept.insert(provider, None);
-        let keys = self.keys.clone();
-        self.background(move || News::Kept(provider, keys.get(provider).map(|k| k.is_some())));
     }
 
     /// Run `work` on a thread of its own and hear what it brings back, or in a test, now.
@@ -513,167 +435,24 @@ impl ChatTab {
                     chat.not_sent(ticket, trouble);
                 }
             }
-            News::Kept(provider, Ok(kept)) => {
-                self.kept.insert(provider, Some(kept));
-                self.unreadable.remove(&provider);
-                self.key_trouble.remove(&provider);
-                let shown = self.form.as_ref().map(|f| f.provider);
-                let modelless = provider == self.setup.provider && self.setup.model.is_empty();
-                if kept && (shown == Some(provider) || modelless) {
-                    self.list(provider);
-                } else if !kept && provider == self.setup.provider && shown.is_none() {
-                    self.open_settings();
+            News::Kept(provider, kept) => {
+                if let Some(chat) = &mut self.chat {
+                    self.settings.key_looked_up(provider, kept, chat);
                 }
             }
-            News::Kept(provider, Err(why)) => {
-                self.kept.remove(&provider);
-                self.unreadable.insert(provider, why.clone());
-                self.say(provider, why, true);
-            }
-            News::Saved(provider, Ok(())) => {
-                self.kept.insert(provider, Some(true));
-                self.key_trouble.remove(&provider);
-                if self.form.as_ref().is_some_and(|f| f.provider == provider) {
-                    self.apply();
+            News::Saved(provider, done) => {
+                if let Some(chat) = &mut self.chat {
+                    self.settings.key_kept(provider, done, chat);
                 }
             }
-            News::Saved(provider, Err(why)) => self.say(provider, why, true),
-            News::Forgot(provider, done) => {
-                let said = match done {
-                    Ok(()) => {
-                        self.kept.insert(provider, Some(false));
-                        self.key_trouble.remove(&provider);
-                        ("The key is forgotten.".to_string(), false)
-                    }
-                    Err(why) => (why, true),
-                };
-                self.say(provider, said.0, said.1);
-            }
+            News::Forgot(provider, done) => self.settings.key_forgotten(provider, done),
         }
-    }
-
-    /// Put `text` under the settings, if they are showing `provider`, and end any Save. A failure
-    /// they are not there to show is kept for the hint and for when they next open.
-    fn say(&mut self, provider: Provider, text: String, failed: bool) {
-        match self.form.as_mut().filter(|f| f.provider == provider) {
-            Some(form) => {
-                form.said = Some((text, failed));
-                form.saving = Saving::Idle;
-            }
-            None if failed => {
-                self.key_trouble.insert(provider, text);
-            }
-            None => {}
-        }
-    }
-
-    /// Save: check the key typed, keep it once the check passes, and only then use what the form
-    /// says. A key whose check fails is kept nowhere.
-    fn save(&mut self) {
-        let Some(form) = &self.form else { return };
-        let provider = form.provider;
-        let key = form.key.trim().to_string();
-        if provider.keyed() && key.is_empty() {
-            if self.kept.get(&provider) == Some(&Some(true)) {
-                return self.apply();
-            }
-            return self.say(provider, "Paste a key first.".to_string(), true);
-        }
-        if provider.keyed() && !keychain::well_formed(&key) {
-            let why = keychain::KeyError::Malformed.to_string();
-            return self.say(provider, why, true);
-        }
-        let (Some(form), Some(chat)) = (&mut self.form, &mut self.chat) else {
-            return;
-        };
-        if form.address.trim().is_empty() {
-            form.address = OLLAMA_ADDRESS.to_string();
-        }
-        form.said = None;
-        form.saving = Saving::Checking;
-        chat.check(provider, form.address.trim());
-    }
-
-    /// Move a Save on once its check has an answer: keep the key that passed, or say why it did
-    /// not.
-    fn follow(&mut self) {
-        let (Some(chat), Some(form)) = (&self.chat, &self.form) else {
-            return;
-        };
-        if form.saving != Saving::Checking {
-            return;
-        }
-        let (provider, key) = (form.provider, form.key.trim().to_string());
-        let verdict = match chat.check_state() {
-            Check::Passed(p) if *p == provider => Ok(()),
-            Check::Failed(p, why) if *p == provider => Err(why.clone()),
-            _ => return,
-        };
-        match verdict {
-            Err(why) => self.say(provider, why, true),
-            Ok(()) if provider.keyed() => {
-                if let Some(form) = &mut self.form {
-                    form.saving = Saving::Keeping;
-                }
-                let keys = self.keys.clone();
-                self.background(move || News::Saved(provider, keys.set(provider, &key)));
-            }
-            Ok(()) => self.apply(),
-        }
-    }
-
-    /// Use what the settings say, and close them. A model is chosen for a provider that has none
-    /// yet once its list is in.
-    fn apply(&mut self) {
-        let Some(form) = self.form.take() else { return };
-        // Save on an Ollama address is the person saying that is where it should go.
-        if form.provider == Provider::Ollama {
-            self.confirm(form.address.trim());
-        }
-        self.setup = Setup {
-            provider: form.provider,
-            model: form.model.trim().to_string(),
-            address: form.address.trim().to_string(),
-        };
-        if let Some(chat) = &mut self.chat {
-            chat.set_setup(self.setup.clone());
-        }
-        self.applied = true;
-        if self.setup.model.is_empty() {
-            self.list(self.setup.provider);
-        }
+        self.serve();
     }
 
     /// Whether Save has put new settings in use since this was last asked.
     pub(crate) fn take_applied(&mut self) -> bool {
-        std::mem::take(&mut self.applied)
-    }
-
-    fn forget(&mut self) {
-        let Some(form) = &self.form else { return };
-        let (keys, provider) = (self.keys.clone(), form.provider);
-        self.background(move || News::Forgot(provider, keys.forget(provider)));
-    }
-
-    /// A model for whatever has none, once the provider's list is in: the one this project was
-    /// made with where it is there, and otherwise the newest.
-    fn fill_models(&mut self) {
-        let Some(chat) = &mut self.chat else { return };
-        let Listing::Listed(provider, models) = chat.listing() else {
-            return;
-        };
-        let (provider, Some(best)) = (*provider, provider.default_model(models)) else {
-            return;
-        };
-        if provider == self.setup.provider && self.setup.model.is_empty() {
-            self.setup.model = best.clone();
-            chat.set_setup(self.setup.clone());
-        }
-        if let Some(form) = self.form.as_mut().filter(|f| f.provider == provider) {
-            if form.model.is_empty() {
-                form.model = best;
-            }
-        }
+        self.settings.take_applied()
     }
 
     /// Take in what has come back, and carry what the chat wants next. Answers whether an edit of
@@ -701,8 +480,10 @@ impl ChatTab {
             }
         }
         self.keep_skills();
-        self.follow();
-        self.fill_models();
+        if let Some(chat) = &mut self.chat {
+            self.settings.pump(chat);
+        }
+        self.serve();
         changed
     }
 
@@ -728,8 +509,8 @@ impl ChatTab {
     /// Carry one request, with the key it names: the one kept for its provider, read on the
     /// request's own thread, or the one typed in the settings, which is being checked.
     fn carry(&mut self, ticket: u64, request: Request, key: Key) {
-        let typed = match (key, &self.form) {
-            (Key::Typed(p), Some(form)) if form.provider == p => Some(form.key.trim().to_string()),
+        let typed = match key {
+            Key::Typed(p) => self.settings.typed_key(p),
             _ => None,
         };
         let (transport, keys) = (self.transport.clone(), self.keys.clone());
@@ -764,32 +545,7 @@ impl ChatTab {
 
     /// What the prompt says before anything is typed: who will be asked, or what is missing.
     fn hint(&self) -> String {
-        let s = &self.setup;
-        if let Some(why) = self.unreadable.get(&s.provider) {
-            return format!("{}.", KeyTrouble::Unreadable(why.clone()));
-        }
-        if let Some(why) = self.key_trouble.get(&s.provider) {
-            return format!("The keychain would not change the key: {why}.");
-        }
-        if s.provider.keyed() && self.kept.get(&s.provider) == Some(&Some(false)) {
-            return format!(
-                "Add a key for {} in the settings (the gear).",
-                s.provider.name()
-            );
-        }
-        if s.model.is_empty() {
-            return "Choose a model in the settings (the gear).".to_string();
-        }
-        // "Ollama (your own machine)" is only true of an address on it.
-        let who = if s.provider == Provider::Ollama && !ollama_is_local(&s.address) {
-            format!("Ollama at {}", ollama_host(&s.address))
-        } else {
-            s.provider.name().to_string()
-        };
-        format!(
-            "Ask {who}, {}. Enter sends; Shift+Enter starts a new line.",
-            s.model
-        )
+        self.settings.hint()
     }
 }
 
@@ -874,7 +630,7 @@ impl App {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show_inside(ui, |ui| {
-                if self.chat.form.is_some() {
+                if self.chat.settings.form().is_some() {
                     self.chat.settings(ui);
                 } else {
                     transcript(ui, &mut self.chat);
@@ -989,18 +745,23 @@ impl ChatTab {
     fn settings(&mut self, ui: &mut egui::Ui) {
         let store = self.keys.store();
         let ChatTab {
-            form: Some(form),
+            settings,
             chat: Some(chat),
-            kept,
             asking,
             ..
         } = self
         else {
             return;
         };
-        let before = form.provider;
-        let kept = kept.get(&form.provider).copied().flatten();
-        let idle = form.saving == Saving::Idle;
+        let Some(provider) = settings.form().map(|f| f.provider) else {
+            return;
+        };
+        let kept = settings.kept(provider);
+        let Some(form) = settings.form_mut() else {
+            return;
+        };
+        let mut picked = form.provider;
+        let idle = form.saving() == Saving::Idle;
         let (mut save, mut forget, mut close, mut again) = (false, false, false, false);
         let (mut check_skills, mut download_skills) = (false, false);
         let skills = chat.skills_status();
@@ -1013,14 +774,14 @@ impl ChatTab {
                     .spacing([10.0, 6.0])
                     .show(ui, |ui| {
                         ui.label("Provider");
-                        let picked = egui::ComboBox::from_id_salt("chat-provider")
+                        let combo = egui::ComboBox::from_id_salt("chat-provider")
                             .selected_text(form.provider.name())
                             .show_ui(ui, |ui| {
                                 for p in Provider::ALL {
-                                    ui.selectable_value(&mut form.provider, p, p.name());
+                                    ui.selectable_value(&mut picked, p, p.name());
                                 }
                             });
-                        crate::named(&picked.response, "Provider", form.provider.name());
+                        crate::named(&combo.response, "Provider", form.provider.name());
                         ui.end_row();
                         if form.provider.keyed() {
                             let label = ui.label("Key");
@@ -1062,7 +823,7 @@ impl ChatTab {
                         *asking = Some(Ask::Forget);
                     }
                     close = button(ui, "Close", true, "close the settings, keeping nothing");
-                    match form.saving {
+                    match form.saving() {
                         Saving::Idle => {}
                         Saving::Checking => {
                             ui.spinner();
@@ -1096,8 +857,8 @@ impl ChatTab {
                         }
                     });
                 }
-                if let Some((text, failed)) = &form.said {
-                    ui.colored_label(crate::theme::said(ui.visuals(), *failed), text);
+                if let Some((text, failed)) = form.said() {
+                    ui.colored_label(crate::theme::said(ui.visuals(), failed), text);
                 }
                 ui.separator();
                 ui.small(&skills.note);
@@ -1124,33 +885,22 @@ impl ChatTab {
         if download_skills {
             chat.skills_download();
         }
-        if form.provider != before {
-            let shown = form.provider;
-            form.model = if shown == self.setup.provider {
-                self.setup.model.clone()
-            } else {
-                String::new()
-            };
-            form.key.clear();
-            form.said = None;
-            form.saving = Saving::Idle;
-            self.showing(shown);
+        if picked != provider {
+            settings.pick(picked, chat);
         }
         if again {
-            if let Some(form) = &self.form {
-                let provider = form.provider;
-                self.list(provider);
-            }
+            settings.list_again(chat);
         }
         if save {
-            self.save();
+            settings.save(chat);
         }
         if forget {
-            self.forget();
+            settings.forget();
         }
         if close {
-            self.form = None;
+            settings.close();
         }
+        self.serve();
     }
 }
 
@@ -1590,7 +1340,7 @@ mod tests {
         // Save is the confirmation: the address is checked, and from then on it is used.
         net.answer(FAR, 200, r#"{"models": [{"name": "qwen3"}]}"#);
         harness.get_by_label("Save").click();
-        until(&mut harness, |app| app.chat.form.is_none());
+        until(&mut harness, |app| app.chat.settings.form().is_none());
         assert!(
             !net.carried(FAR).is_empty(),
             "the check went once Save was pressed"
@@ -1902,7 +1652,12 @@ mod tests {
         let list = r#"{"data":[{"id":"claude-opus-5-5","display_name":"Claude Opus 5.5","created_at":"2026-01-01T00:00:00Z"}]}"#;
         net.answer(MODELS, 200, list);
         net.answer(MODELS, 200, list);
-        let form = harness.state_mut().chat.form.as_mut().expect("still open");
+        let form = harness
+            .state_mut()
+            .chat
+            .settings
+            .form_mut()
+            .expect("still open");
         form.key = "sk-ant-right".into();
         harness.get_by_label("Save").click();
         harness.run();
@@ -2155,10 +1910,10 @@ mod tests {
         let mut harness = harness(app);
         harness.run();
         harness.state_mut().chat.open_settings();
-        harness.state_mut().chat.form.as_mut().unwrap().model = "claude-next".into();
+        harness.state_mut().chat.settings.form_mut().unwrap().model = "claude-next".into();
         harness.run();
         harness.get_by_label("Save").click();
-        until(&mut harness, |app| app.chat.form.is_none());
+        until(&mut harness, |app| app.chat.settings.form().is_none());
         harness.run();
         let kept = trs80_host::Settings::read(&file).expect("the file was written");
         assert_eq!(kept.chat.provider.as_deref(), Some("anthropic"));
@@ -2172,14 +1927,23 @@ mod tests {
     fn a_keychain_failure_with_the_settings_closed_is_kept_for_the_hint() {
         let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
         let mut app = app(&keys, &net, ready(&keys));
-        assert!(app.chat.form.is_none());
-        let provider = app.chat.setup.provider;
+        // Begun, as the Chat tab begins it: a key is only ever kept after a Save, which needs the
+        // conversation the settings belong to.
+        let tools = app.chat_tools();
+        app.chat.begin(tools);
+        assert!(app.chat.settings.form().is_none());
+        let provider = app.chat.settings.setup().provider;
         app.chat
             .hear(News::Saved(provider, Err("keychain locked".into())));
         let hint = app.chat.hint();
         assert!(hint.contains("keychain locked"), "{hint}");
         app.chat.open_settings();
-        let said = app.chat.form.as_ref().and_then(|f| f.said.clone());
+        let said = app
+            .chat
+            .settings
+            .form()
+            .and_then(|f| f.said())
+            .map(|(t, f)| (t.to_string(), f));
         assert_eq!(said, Some(("keychain locked".to_string(), true)));
         app.chat.hear(News::Saved(provider, Ok(())));
         assert!(!app.chat.hint().contains("keychain locked"));

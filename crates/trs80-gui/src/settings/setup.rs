@@ -557,7 +557,7 @@ impl App {
             if ui
                 .add_enabled(ready, egui::Button::new("Load"))
                 .on_hover_text(
-                    "straight into memory, through the same loader `--load` and an \
+                    "straight into memory, through the same loader --load and an \
                      agent use",
                 )
                 .on_disabled_hover_text(crate::missing_file(&self.program_path, "a program"))
@@ -987,14 +987,14 @@ impl App {
             "Disk images",
             &mut self.disk_dir,
             "$TRS80_DISK_DIR, then ./disks",
-            "searched first, the same order `--disk-dir` uses",
+            "searched first, the same order --disk-dir uses",
         );
         Self::folder_row(
             ui,
             "Media",
             &mut self.media_dir,
             crate::library::MEDIA_FOLDERS,
-            "the tapes, disks and programs the Media library (F8) lists — `--media-dir`",
+            "the tapes, disks and programs the Media library (F8) lists — --media-dir",
         );
 
         Self::group(ui, "Saved settings");
@@ -1010,7 +1010,7 @@ impl App {
                 )),
                 None => ui.small(
                     "Settings are not being saved this run: it was started with --no-config, \
-                     it is the window beside `trs80 mcp`, or the settings file here could not \
+                     it is the window beside trs80 mcp, or the settings file here could not \
                      be read. Name a file with --config to keep them.",
                 ),
             };

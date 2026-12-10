@@ -14,7 +14,7 @@ const LISTED: u16 = 48;
 
 /// What Step says, on the debugger and on the assembler's strip alike.
 pub(crate) const STEP_TIP: &str =
-    "run one instruction and stop again - into a subroutine, if it is a call";
+    "run one instruction and stop again — into a subroutine, if it is a call";
 
 /// What a debug button does. Both rows of them, here and on the assembler's strip, carry one
 /// and dispatch on it. They matched on the caption, so renaming one turned its button into a

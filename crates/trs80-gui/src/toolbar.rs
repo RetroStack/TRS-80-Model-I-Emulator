@@ -288,7 +288,7 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
         button(
             Icon::Reset,
             "Reset",
-            "F5 - the RESET button, a warm start",
+            "F5 — the RESET button, a warm start",
             Action::Reset,
             plain,
             true,
@@ -314,7 +314,7 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
         button(
             Icon::Media,
             "Media",
-            "F8 - the media folder, with a filter, and the RetroStore",
+            "F8 — the media folder, with a filter, and the RetroStore",
             Action::Media,
             held(bar.media_open),
             true,
@@ -324,7 +324,7 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
             "Save",
             match bar.slot_named {
                 true => {
-                    "F6 - Save State into the slot named on the Program tab: kept in memory, \
+                    "F6 — Save State into the slot named on the Program tab: kept in memory, \
                          and gone when the emulator closes"
                 }
                 false => crate::text::NAME_A_SLOT,
@@ -337,7 +337,7 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
             Icon::StateLoad,
             "Load",
             match (bar.slot_named, bar.slot_exists) {
-                (true, true) => "F7 - Load State: put back the state saved in that slot",
+                (true, true) => "F7 — Load State: put back the state saved in that slot",
                 (true, false) => "nothing saved in that slot yet: Save State first",
                 (false, _) => crate::text::NAME_A_SLOT,
             },
@@ -378,7 +378,7 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
             "Full",
             match bar.fullscreen {
                 // Esc is BREAK on this machine, so the usual way out is not available.
-                true => "leave full screen - Esc will not, because Esc is BREAK here",
+                true => "leave full screen — Esc will not, because Esc is BREAK here",
                 false => "fill the screen",
             },
             Action::Fullscreen,
@@ -393,7 +393,7 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
             // `every_button_reaches_the_accessibility_tree` compares the row by caption, so
             // two the same would make one of them unnameable to a screen reader.
             "Code",
-            "F12 - the Assembler: write assembly, compile it, and run it here; Shift+F12 \
+            "F12 — the Assembler: write assembly, compile it, and run it here; Shift+F12 \
              opens its chat, where a model can read the machine and edit the source",
             Action::Editor,
             held(bar.editor_open),
@@ -402,7 +402,7 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
         button(
             Icon::Chip,
             "Debug",
-            "F9 - registers, disassembly and memory",
+            "F9 — registers, disassembly and memory",
             Action::Debugger,
             held(bar.debugger_open),
             true,
@@ -410,7 +410,7 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
         button(
             Icon::Gear,
             crate::text::SETTINGS,
-            "F10 - Settings: the machine itself, its storage, its ROMs and how it is drawn",
+            "F10 — Settings: the machine itself, its storage, its ROMs and how it is drawn",
             Action::Setup,
             State {
                 selected: bar.setup_open,

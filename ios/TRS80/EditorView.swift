@@ -729,7 +729,7 @@ struct EditorView: View {
                         }
                     }
                     if build.truncated > 0 {
-                        Text("... and \(build.truncated) more, not listed")
+                        Text("… and \(build.truncated) more, not listed")
                             .font(.caption)
                             .foregroundStyle(.red)
                     }

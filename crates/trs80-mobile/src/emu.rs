@@ -3612,7 +3612,7 @@ mod tests {
             compiled["said"]
                 .as_str()
                 .unwrap_or("")
-                .starts_with("assembled 6 bytes - "),
+                .starts_with("assembled 6 bytes — "),
             "{compiled}"
         );
         assert_eq!(compiled["failed"], false);
@@ -3704,7 +3704,7 @@ mod tests {
         let rom = until(&e, "inside the ROM", |j| j["pc"] == 0x0049);
         assert!(rom["line"].is_null(), "{rom}");
         assert_eq!(
-            rom["place"], "paused at 0049 - in the ROM, not in this source",
+            rom["place"], "paused at 0049 — in the ROM, not in this source",
             "{rom}"
         );
     }

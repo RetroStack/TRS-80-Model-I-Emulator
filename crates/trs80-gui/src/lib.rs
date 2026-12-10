@@ -1600,7 +1600,7 @@ impl App {
                 if kind == "asm" {
                     match self.editor_preload(path) {
                         Err(why) => {
-                            note.push_str(" - ");
+                            note.push_str(" — ");
                             note.push_str(&why);
                         }
                         Ok(()) => self.editor_map_as_loaded(),
@@ -1861,7 +1861,7 @@ impl App {
                             } else {
                                 "not started: it names no entry point"
                             };
-                            self.say(format!("{loaded} - {next}"));
+                            self.say(format!("{loaded} — {next}"));
                         }
                     }
                 }
@@ -2344,7 +2344,7 @@ impl App {
                     let one = ui.add(egui::Button::new("1x").small().selected(authentic));
                     chosen(&one, authentic, "1x");
                     if one
-                        .on_hover_text("F2 - the authentic speed, 1.774 MHz")
+                        .on_hover_text("F2 — the authentic speed, 1.774 MHz")
                         .clicked()
                     {
                         self.speed_to(Speed::AUTHENTIC, None);
@@ -2353,7 +2353,7 @@ impl App {
                     let flat_out = ui.add(egui::Button::new("Max").small().selected(max));
                     chosen(&flat_out, max, "Max");
                     if flat_out
-                        .on_hover_text("F4 - as fast as this computer can run it")
+                        .on_hover_text("F4 — as fast as this computer can run it")
                         .clicked()
                     {
                         self.speed_to(Speed::Unthrottled, None);
@@ -2802,7 +2802,7 @@ impl App {
         });
         if library.find(self.pending_dos).is_none() {
             ui.small(format!(
-                "Not here yet. Run `trs80 dos fetch {}`, or `trs80 dos add {} <file>`.",
+                "Not here yet. Run trs80 dos fetch {}, or trs80 dos add {} <file>.",
                 self.pending_dos.name(),
                 self.pending_dos.name()
             ));
@@ -5315,6 +5315,39 @@ mod tests {
             "these have no glyph and would render as replacement boxes:\n  {}",
             missing.join("\n  ")
         );
+    }
+
+    /// One dash, " — ", the ellipsis character, and no Markdown backticks: egui prints a
+    /// backtick as one. Tips said "F5 - the RESET button" where Settings said " — ", and
+    /// Settings wrote flags in backticks. The one backtick allowed is the key of that name.
+    ///
+    /// Read with the glyph test's scanner, which follows a literal onto its next line: a
+    /// backtick on the second line of one was missed by reading line by line.
+    #[test]
+    fn the_window_writes_dashes_ellipses_and_flags_one_way() {
+        // Built from characters, which the scanner does not read, so it does not find itself.
+        let hyphen: String = [' ', '-', ' '].iter().collect();
+        let dots: String = ['.', '.', '.'].iter().collect();
+        let mut said = Vec::new();
+        // The window's own files: the other crates' text is theirs, Markdown the chat reads
+        // included.
+        let own = GLYPH_SOURCES
+            .iter()
+            .filter(|(name, _)| !name.starts_with("trs80-"));
+        for (name, src) in own {
+            // The text inside literals, line by line.
+            let mut lines = std::collections::BTreeMap::<usize, String>::new();
+            for (line, ch) in string_literal_chars(src) {
+                lines.entry(line).or_default().push(ch);
+            }
+            for (line, text) in lines {
+                let backtick = text.contains('`') && text != "`";
+                if backtick || text.contains(&hyphen) || text.contains(&dots) {
+                    said.push(format!("{name}:{line} {text}"));
+                }
+            }
+        }
+        assert!(said.is_empty(), "{said:#?}");
     }
 
     /// The characters inside string literals, with the line each is on.

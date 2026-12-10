@@ -809,7 +809,7 @@ private fun ErrorsPane(out: Build?, onGo: (Build.Problem) -> Unit) {
             }
             if (out.truncated > 0) {
                 Text(
-                    "... and ${out.truncated} more, not listed",
+                    "… and ${out.truncated} more, not listed",
                     color = colors.error,
                     fontSize = 11.sp,
                 )

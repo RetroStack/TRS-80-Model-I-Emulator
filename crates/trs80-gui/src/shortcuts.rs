@@ -249,7 +249,7 @@ pub(crate) fn of(command: Command) -> Option<&'static Shortcut> {
 /// "Cmd+P - pause the machine".
 pub(crate) fn tip(command: Command, tip: &str, mac: bool) -> String {
     match of(command) {
-        Some(s) => format!("{} - {tip}", s.text(mac)),
+        Some(s) => format!("{} — {tip}", s.text(mac)),
         None => tip.to_owned(),
     }
 }
@@ -315,11 +315,11 @@ mod tests {
     fn resume_and_pause_name_the_pause_key() {
         assert_eq!(
             tip(Command::Debug(DebugAction::Resume), "run on", false),
-            "Ctrl+P - run on"
+            "Ctrl+P — run on"
         );
         assert_eq!(
             tip(Command::Editor(EditorCommand::Run), "run it", true),
-            "Cmd+R - run it"
+            "Cmd+R — run it"
         );
     }
 
@@ -341,7 +341,7 @@ mod tests {
         );
         assert_eq!(
             tip(Command::Bar(Action::Screenshot), "save the screen", false),
-            "Ctrl+E - save the screen"
+            "Ctrl+E — save the screen"
         );
         assert_eq!(tip(Command::Bar(Action::Power), "power", false), "power");
     }

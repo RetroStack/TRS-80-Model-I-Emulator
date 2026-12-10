@@ -747,7 +747,7 @@ impl App {
                 EditorCommand::Load,
                 ready.build,
                 "assemble it, put it in the machine, and stop at its entry point without \
-                 running it - where stepping through it starts",
+                 running it — where stepping through it starts",
                 "nothing to assemble yet",
             );
             button(
@@ -1147,7 +1147,7 @@ impl App {
         // With no line to go to, the tip is the reason — the same sentence as the status bar's.
         let show_pc = match here {
             Here::Line(_) => "scroll to the line the machine is about to execute".to_owned(),
-            Here::Running => "it is running - pause it to see where it is".to_owned(),
+            Here::Running => "it is running — pause it to see where it is".to_owned(),
             _ => here.note(view.pc, view.stopped.as_ref()),
         };
         // Wrapped, as the bar above it is.
@@ -1159,7 +1159,7 @@ impl App {
                     DebugAction::Resume,
                     paused,
                     if paused {
-                        "let it run on - past the breakpoint it is standing on, if it is"
+                        "let it run on — past the breakpoint it is standing on, if it is"
                     } else {
                         "it is already running"
                     },
@@ -1312,7 +1312,7 @@ impl App {
         if report.truncated > 0 {
             ui.colored_label(
                 crate::theme::warn(ui.visuals()),
-                format!("... and {} more, not listed", report.truncated),
+                format!("… and {} more, not listed", report.truncated),
             );
         }
         // Set after the loop: `report` borrows `self.editor` for as long as the rows are drawn.
@@ -2654,7 +2654,7 @@ mod tests {
         let view = view_at(&app, 0x0049);
         let said = status_text(&mut app, &view);
         assert!(
-            said.contains("paused at 0049 - in the ROM, not in this source"),
+            said.contains("paused at 0049 — in the ROM, not in this source"),
             "{said}"
         );
 

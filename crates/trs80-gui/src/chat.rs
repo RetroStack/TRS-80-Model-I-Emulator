@@ -1049,6 +1049,13 @@ fn kept_note(kept: Option<bool>, store: Option<&str>) -> String {
         (Some(true), Some(store)) => format!("a key is kept in {store}"),
         (Some(true), None) => "a key is kept until the window closes".to_string(),
         (Some(false), Some(store)) => format!("none kept; Save keeps it in {store}"),
+        // Where the keyring is secret-tool, say how to get it: the key was typed again every
+        // run with no word of what would keep it.
+        (Some(false), None) if cfg!(not(any(target_os = "macos", windows))) => {
+            "none kept; with no keyring here, it lasts until the window closes; install \
+             secret-tool (libsecret-tools) to keep it in the system keyring"
+                .to_string()
+        }
         (Some(false), None) => {
             "none kept; with no keyring here, it lasts until the window closes".to_string()
         }
@@ -1309,6 +1316,19 @@ fn stand_in(c: char) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With no keyring, the note on Linux says how to get one: it said only that the key lasts
+    /// until the window closes, and the key was typed again every run.
+    #[test]
+    fn no_keyring_says_how_to_get_one_where_it_can() {
+        let said = kept_note(Some(false), None);
+        assert!(
+            said.starts_with("none kept; with no keyring here"),
+            "{said}"
+        );
+        let linux_like = cfg!(not(any(target_os = "macos", windows)));
+        assert_eq!(said.contains("secret-tool"), linux_like, "{said}");
+    }
     use crate::browser::Pane;
     use crate::testkit::{self, Scratch};
     use egui::accesskit::Role;

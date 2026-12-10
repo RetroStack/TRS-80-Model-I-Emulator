@@ -211,8 +211,8 @@ pub enum MapState {
 pub fn map_note(state: MapState) -> &'static str {
     match state {
         MapState::Live => "",
-        MapState::NotLoaded => "compiled but not loaded - these addresses hold something else",
-        MapState::SourceChanged => "edited since compiling - the line numbers no longer match",
+        MapState::NotLoaded => "compiled but not loaded — these addresses hold something else",
+        MapState::SourceChanged => "edited since compiling — the line numbers no longer match",
         MapState::None => "no addresses: compile it first (a source with INCLUDE cannot be mapped)",
     }
 }
@@ -283,13 +283,13 @@ impl Here {
             Here::Running => return "running".to_owned(),
             Here::Line(line) => return format!("{head} (line {line})"),
             Here::Outside(region) => whereabouts(region),
-            Here::NotLoaded => "compiled but not loaded, so there is no line to show - Load it",
-            Here::Edited => "edited since it was built, so there is no line to show - Load it",
+            Here::NotLoaded => "compiled but not loaded, so there is no line to show — Load it",
+            Here::Edited => "edited since it was built, so there is no line to show — Load it",
             Here::NoMap => {
-                "nothing from this source is loaded, so there is no line to show - Load it"
+                "nothing from this source is loaded, so there is no line to show — Load it"
             }
         };
-        format!("{head} - {why}")
+        format!("{head} — {why}")
     }
 }
 
@@ -703,7 +703,7 @@ fn sentence(report: &Report, went: Went<'_>) -> Said {
     }
     match went {
         Went::Compiled => fine(format!(
-            "assembled {} - {}",
+            "assembled {} — {}",
             bytes(report.bytes),
             report
                 .segments
@@ -1818,8 +1818,9 @@ mod tests {
     /// reader acts on: which line, which part of memory, and what to press.
     ///
     /// Pinned by those words rather than whole strings, so the phrasing can improve without this
-    /// test standing in the way. And ASCII throughout: a desktop window draws these, and a glyph
-    /// its font lacks would come out as a box.
+    /// test standing in the way. And ASCII throughout but for the house dash: a desktop window
+    /// draws these, and a glyph its font lacks would come out as a box. The dash is one it has,
+    /// as the window's own glyph test shows.
     #[test]
     fn every_place_the_processor_can_be_is_said_in_words() {
         let cases: [(Here, u16, &[&str]); 6] = [
@@ -1843,7 +1844,7 @@ mod tests {
             for word in words {
                 assert!(said.contains(word), "{here:?}: {said:?} lacks {word:?}");
             }
-            assert!(said.is_ascii(), "{said:?}");
+            assert!(said.chars().all(|c| c.is_ascii() || c == '—'), "{said:?}");
         }
         for place in [
             Region::Rom,
@@ -1856,7 +1857,7 @@ mod tests {
         ] {
             let said = Here::Outside(place).note(0x1234, None);
             assert!(said.contains("not in this source"), "{said:?}");
-            assert!(said.is_ascii(), "{said:?}");
+            assert!(said.chars().all(|c| c.is_ascii() || c == '—'), "{said:?}");
         }
 
         // The machine's own reason goes first when it stopped itself.
@@ -1924,7 +1925,7 @@ mod tests {
         let said_it = said(&fine.report, Went::Compiled);
         assert!(!said_it.failed, "{said_it:?}");
         assert!(
-            said_it.text.starts_with("assembled 5 bytes - "),
+            said_it.text.starts_with("assembled 5 bytes — "),
             "{said_it:?}"
         );
 
@@ -1983,7 +1984,8 @@ mod tests {
         assert!(!said_it.failed, "{said_it:?}");
         assert!(said_it.text.ends_with(", 1 warning"), "{said_it:?}");
 
-        // The words this adds are ASCII. A refusal quotes the segment's own note, which is the
+        // The words this adds are ASCII but for the house dash, which the window's font has. A
+        // refusal quotes the segment's own note, which is the
         // region's description and may carry a dash the font has; that is the note's business.
         for text in [
             said(&broken.report, Went::Compiled).text,
@@ -1991,7 +1993,7 @@ mod tests {
             said(&fine.report, Went::Loaded(&running, Start::Run)).text,
             said(&fine.report, Went::Loaded(&nowhere, Start::Run)).text,
         ] {
-            assert!(text.is_ascii(), "{text:?}");
+            assert!(text.chars().all(|c| c.is_ascii() || c == '—'), "{text:?}");
         }
     }
 

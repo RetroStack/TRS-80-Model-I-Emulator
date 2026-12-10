@@ -36,6 +36,8 @@
 
 use crate::pulse::{Geometry, Pulses};
 use crate::{TapeError, CPU_HZ, LEVEL_MV};
+use alloc::format;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 /// Ignore further crossings for this long after a pulse, in microseconds.
@@ -47,21 +49,53 @@ pub const WRITE_RATE: u32 = 11_025;
 pub enum WavError {
     NotRiff,
     NoFormatChunk,
+    /// A fmt chunk shorter than the 16 bytes that describe the samples: its size.
+    ShortFormatChunk(u32),
     NoDataChunk,
-    Unsupported { bits: u16, format: u16 },
-    Truncated,
+    Unsupported {
+        bits: u16,
+        format: u16,
+    },
+    /// The file ends inside the chunk that starts at `at`.
+    Truncated {
+        at: usize,
+    },
+}
+
+/// A WAV format code's name, for a message: `17` means nothing to anyone.
+fn format_name(format: u16) -> String {
+    match format {
+        1 => "PCM".to_string(),
+        2 => "MS ADPCM".to_string(),
+        3 => "float".to_string(),
+        6 => "A-law".to_string(),
+        7 => "µ-law".to_string(),
+        17 => "IMA ADPCM".to_string(),
+        0x55 => "MP3".to_string(),
+        n => format!("format {n}"),
+    }
 }
 
 impl core::fmt::Display for WavError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             WavError::NotRiff => write!(f, "not a RIFF/WAVE file"),
-            WavError::NoFormatChunk => write!(f, "no fmt chunk"),
-            WavError::NoDataChunk => write!(f, "no data chunk"),
-            WavError::Unsupported { bits, format } => {
-                write!(f, "unsupported WAV: {bits}-bit, format {format}")
+            WavError::NoFormatChunk => write!(f, "the WAV file has no fmt chunk"),
+            WavError::ShortFormatChunk(n) => write!(
+                f,
+                "the WAV file's fmt chunk is {n} bytes, too short to describe its samples \
+                 (it needs 16)"
+            ),
+            WavError::NoDataChunk => write!(f, "the WAV file has no data chunk"),
+            WavError::Unsupported { bits, format } => write!(
+                f,
+                "the WAV file is {bits}-bit {}, which cannot be read; 8-, 16-, 24- or 32-bit \
+                 PCM, 32- or 64-bit float, and 8-bit A-law or µ-law can",
+                format_name(*format)
+            ),
+            WavError::Truncated { at } => {
+                write!(f, "the WAV file ends partway through a chunk at byte {at}")
             }
-            WavError::Truncated => write!(f, "truncated WAV"),
         }
     }
 }
@@ -97,12 +131,13 @@ pub fn parse(bytes: &[u8]) -> Result<Audio, WavError> {
         let body_start = i + 8;
         let body_end = body_start.saturating_add(size).min(bytes.len());
         match id {
-            b"fmt " if size >= 16 => {
+            b"fmt " if size < 16 => return Err(WavError::ShortFormatChunk(size as u32)),
+            b"fmt " => {
                 // `size` is what the header claims; `body_end` is what is actually
                 // there. Only the latter can be indexed — a chunk that runs off the
                 // end of the file is truncated, not a panic.
                 if body_end - body_start < 16 {
-                    return Err(WavError::Truncated);
+                    return Err(WavError::Truncated { at: i });
                 }
                 let mut format = u16le(bytes, body_start);
                 let channels = u16le(bytes, body_start + 2);
@@ -112,7 +147,7 @@ pub fn parse(bytes: &[u8]) -> Result<Audio, WavError> {
                 // two bytes.
                 if format == 0xFFFE && size >= 40 {
                     if body_end - body_start < 26 {
-                        return Err(WavError::Truncated);
+                        return Err(WavError::Truncated { at: i });
                     }
                     format = u16le(bytes, body_start + 24);
                 }
@@ -361,6 +396,34 @@ pub fn pulses_to_wav(p: &Pulses, g: Geometry) -> Result<Vec<u8>, TapeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A WAV error says it is about a WAV file, names the encoding it could not read and says
+    /// what it reads, and a fmt chunk too short to describe the samples is not reported as
+    /// missing. They said `no fmt chunk`, `format 17`, and `truncated WAV` with no place.
+    #[test]
+    fn a_wav_error_says_what_and_where() {
+        let mut wav = b"RIFF\x00\x00\x00\x00WAVEfmt \x08\x00\x00\x00".to_vec();
+        wav.extend_from_slice(&[0; 8]);
+        assert_eq!(parse(&wav), Err(WavError::ShortFormatChunk(8)));
+        assert_eq!(
+            WavError::NoFormatChunk.to_string(),
+            "the WAV file has no fmt chunk"
+        );
+        let said = WavError::Unsupported {
+            bits: 4,
+            format: 17,
+        }
+        .to_string();
+        assert!(said.contains("4-bit IMA ADPCM"), "{said}");
+        assert!(
+            said.contains("32-bit PCM") && said.contains("A-law"),
+            "{said}"
+        );
+        assert_eq!(
+            WavError::Truncated { at: 12 }.to_string(),
+            "the WAV file ends partway through a chunk at byte 12"
+        );
+    }
     use crate::pulse::{decode, encode_bytes};
     use alloc::vec;
 
@@ -561,13 +624,19 @@ mod tests {
         header.extend_from_slice(b"fmt ");
         header.extend_from_slice(&16u32.to_le_bytes());
         assert_eq!(header.len(), 20);
-        assert_eq!(parse(&header).unwrap_err(), WavError::Truncated);
+        assert!(matches!(
+            parse(&header).unwrap_err(),
+            WavError::Truncated { .. }
+        ));
 
         // Every length from the bare header up to one byte short of a whole fmt body.
         for n in 20..36 {
             let mut f = header.clone();
             f.resize(n, 0);
-            assert_eq!(parse(&f).unwrap_err(), WavError::Truncated, "len {n}");
+            assert!(
+                matches!(parse(&f).unwrap_err(), WavError::Truncated { .. }),
+                "len {n}"
+            );
         }
 
         // WAVE_FORMAT_EXTENSIBLE reads 10 bytes further in, so it has its own window.
@@ -579,11 +648,17 @@ mod tests {
         ext.extend_from_slice(&40u32.to_le_bytes());
         ext.extend_from_slice(&0xFFFEu16.to_le_bytes());
         ext.resize(36, 0);
-        assert_eq!(parse(&ext).unwrap_err(), WavError::Truncated);
+        assert!(matches!(
+            parse(&ext).unwrap_err(),
+            WavError::Truncated { .. }
+        ));
         for n in 36..46 {
             let mut f = ext.clone();
             f.resize(n, 0);
-            assert_eq!(parse(&f).unwrap_err(), WavError::Truncated, "ext len {n}");
+            assert!(
+                matches!(parse(&f).unwrap_err(), WavError::Truncated { .. }),
+                "ext len {n}"
+            );
         }
 
         // Not only short files. `size` is never reconciled with what actually remains,
@@ -610,7 +685,10 @@ mod tests {
 
         whole.extend_from_slice(b"fmt ");
         whole.extend_from_slice(&16u32.to_le_bytes());
-        assert_eq!(parse(&whole).unwrap_err(), WavError::Truncated);
+        assert!(matches!(
+            parse(&whole).unwrap_err(),
+            WavError::Truncated { .. }
+        ));
     }
 
     /// Degrade a recording the way a thirty-year-old tape and a cheap sound card do,

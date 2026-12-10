@@ -123,7 +123,10 @@ impl core::fmt::Display for BasicError {
                 write!(f, "line {line}: BASIC line {number} appears twice")
             }
             BasicError::Truncated { at } => {
-                write!(f, "BASIC program is truncated at offset {at}")
+                write!(
+                    f,
+                    "the BASIC program ends partway through a line at byte {at}"
+                )
             }
             BasicError::NotInCharacterSet { line, character } => write!(
                 f,

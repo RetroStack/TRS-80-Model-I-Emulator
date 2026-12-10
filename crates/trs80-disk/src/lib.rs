@@ -308,7 +308,12 @@ pub enum ImageError {
 impl core::fmt::Display for ImageError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            ImageError::Truncated { at } => write!(f, "image ends mid-structure at byte {at}"),
+            ImageError::Truncated { at } => {
+                write!(
+                    f,
+                    "the disk image ends partway through a structure at byte {at}"
+                )
+            }
             ImageError::BadHeader => f.write_str("not a disk image in this format"),
             ImageError::Unrecognised => {
                 // Listed from the formats themselves, so a new one is named here too.

@@ -69,7 +69,9 @@ pub enum TapeError {
 impl core::fmt::Display for TapeError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            TapeError::Truncated { at } => write!(f, "tape ends mid-record at byte {at}"),
+            TapeError::Truncated { at } => {
+                write!(f, "the tape ends partway through a record at byte {at}")
+            }
             TapeError::Wav(e) => write!(f, "{e}"),
             TapeError::Overflow => f.write_str("the tape's timing runs past what can be counted"),
             TapeError::TooLong { samples } => write!(

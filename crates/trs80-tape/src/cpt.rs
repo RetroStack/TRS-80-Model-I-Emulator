@@ -44,8 +44,10 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Step>, TapeError> {
         let code = u16::from_le_bytes([bytes[i], bytes[i + 1]]);
         i += 2;
         if code == ESCAPE {
+            // The record's start, the escape code, as the stray-byte case below gives: this
+            // gave the byte after the escape.
             if i + 5 > bytes.len() {
-                return Err(TapeError::Truncated { at: i });
+                return Err(TapeError::Truncated { at: i - 2 });
             }
             let value = bytes[i] & 3;
             let delta_us =
@@ -166,7 +168,8 @@ mod tests {
         let mut bytes = alloc::vec![0x08u8, 0x00];
         bytes.extend_from_slice(&ESCAPE.to_le_bytes());
         bytes.extend_from_slice(&[1, 0, 0]);
-        let at = bytes.len() - 3;
+        // The escaped record's start, its escape code.
+        let at = bytes.len() - 5;
         assert_eq!(parse(&bytes), Err(TapeError::Truncated { at }));
         assert!(cpt_to_pulses(&bytes, 0).is_err());
 
@@ -272,10 +275,10 @@ mod tests {
     fn a_truncated_file_is_refused_rather_than_shortened() {
         // A stray final byte: the two-byte code is cut in half.
         assert_eq!(parse(&[0xFF]), Err(TapeError::Truncated { at: 0 }));
-        // An escape whose five-byte body never arrives.
+        // An escape whose five-byte body never arrives, at the escape code.
         assert_eq!(
             parse(&[0xFF, 0xFF, 0x01]),
-            Err(TapeError::Truncated { at: 2 })
+            Err(TapeError::Truncated { at: 0 })
         );
         // Nothing at all is an empty tape, not a damaged one.
         assert_eq!(parse(&[]), Ok(vec![]));

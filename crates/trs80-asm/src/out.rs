@@ -114,7 +114,10 @@ impl core::fmt::Display for CmdError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             CmdError::Truncated { at } => {
-                write!(f, "the file ends inside the record at byte {at}")
+                write!(
+                    f,
+                    "the /CMD file ends partway through a record at byte {at}"
+                )
             }
             CmdError::UnknownRecord { kind, at } => write!(
                 f,

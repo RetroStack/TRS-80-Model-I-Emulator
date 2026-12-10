@@ -19,6 +19,8 @@
 //! robust: it is a single threshold, and the threshold has 100% margin either side.
 
 use crate::{CPU_HZ, SYNC_BYTE};
+use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 /// Pulse geometry. Measured from the ROM, not derived.
@@ -242,10 +244,22 @@ impl core::fmt::Display for Report {
             "{} bits at {} baud (cell {} T-states), ",
             self.bits, self.baud, self.cell_cycles
         )?;
-        match self.dropouts.len() {
-            0 => f.write_str("no dropouts"),
-            1 => write!(f, "1 dropout at {}", self.dropouts[0].0),
-            n => write!(f, "{n} dropouts"),
+        // Where, in seconds from the start of the tape, up to three places: a bare T-state
+        // count said nothing, and two or more said only how many.
+        let at = |instant: u64| format!("{:.2} s", instant as f64 / crate::CPU_HZ as f64);
+        let shown: Vec<String> = self.dropouts.iter().take(3).map(|d| at(d.0)).collect();
+        match (self.dropouts.len(), shown.as_slice()) {
+            (0, _) => f.write_str("no dropouts"),
+            (1, [one]) => write!(f, "1 dropout at {one}"),
+            (n, [rest @ .., last]) if n <= 3 => {
+                write!(f, "{n} dropouts at {} and {last}", rest.join(", "))
+            }
+            (n, shown) => write!(
+                f,
+                "{n} dropouts at {} and {} more",
+                shown.join(", "),
+                n - shown.len()
+            ),
         }
     }
 }
@@ -410,6 +424,33 @@ pub fn decode_bytes(p: &Pulses, hint: Geometry) -> (Vec<u8>, Report) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The report says where the tape drops out, in seconds, up to three places: it gave one
+    /// dropout as a bare T-state count and two or more as a count alone.
+    #[test]
+    fn the_report_says_where_the_tape_drops_out() {
+        use alloc::string::ToString;
+        let report = |dropouts: Vec<(u64, u64)>| Report {
+            pulses: 0,
+            bits: 0,
+            cell_cycles: 3548,
+            baud: 500,
+            dropouts,
+        };
+        let said = report(vec![(3_548_160, 10)]).to_string();
+        assert!(said.ends_with("1 dropout at 2.00 s"), "{said}");
+        let at = |s: u64| (s * crate::CPU_HZ, 10);
+        let said = report(vec![at(1), at(2), at(3)]).to_string();
+        assert!(
+            said.ends_with("3 dropouts at 1.00 s, 2.00 s and 3.00 s"),
+            "{said}"
+        );
+        let said = report(vec![at(1), at(2), at(3), at(4), at(5)]).to_string();
+        assert!(
+            said.ends_with("5 dropouts at 1.00 s, 2.00 s, 3.00 s and 2 more"),
+            "{said}"
+        );
+    }
     use alloc::vec;
 
     /// Instants that run backwards decode to something rather than panic: the gap between

@@ -44,6 +44,14 @@ const MIN_SEGMENT_US: u64 = 4_000;
 /// A gap this long ends a segment.
 const GAP_US: u64 = 30_000;
 
+/// The fewest uneven intervals that make a stretch of noise.
+const MIN_NOISE_INTERVALS: u64 = 3;
+
+/// A note shorter than this beside noise is part of the noise. Toggling at random holds an
+/// interval steady for a few crossings now and then, and each of those read as a little note
+/// splitting one stretch of noise into several.
+const FRAGMENT_US: u64 = 12_000;
+
 fn cycles_to_us(c: u64) -> u64 {
     c * 1_000_000 / CPU_HZ
 }
@@ -85,48 +93,48 @@ pub fn segment(levels: &[(u64, u8)], limit: usize) -> Vec<Segment> {
         return Vec::new();
     }
 
-    // Group into runs whose crossing interval holds steady.
+    // Group into runs whose crossing interval holds steady. A run too short to be a note is
+    // irregular, and irregular runs next to each other gather into one stretch of noise:
+    // each used to end at the first uneven interval, too short to keep, so audio that never
+    // settled read as silence.
     let mut segments: Vec<Segment> = Vec::new();
-    let mut run_start = crossings[0];
-    let mut run_period = crossings[1] - crossings[0];
-    let mut run_count = 1u64;
-    let mut steady = true;
-    let mut last = crossings[0];
+    let mut noise = Noise::default();
+    let mut run = Run::at(crossings[0]);
+    let gap_cycles = cycles_to_us_inv(GAP_US);
 
     for w in crossings.windows(2) {
         let gap = w[1] - w[0];
-        let within = gap * 4 > run_period * 3 && gap * 3 < run_period * 4;
-        if gap > cycles_to_us_inv(GAP_US) || !within {
-            push_segment(
-                &mut segments,
-                run_start,
-                last,
-                run_period,
-                run_count,
-                steady,
-            );
-            run_start = w[1];
-            run_period = gap.max(1);
-            run_count = 1;
-            steady = true;
-        } else {
+        if gap > gap_cycles {
+            // A silence ends whatever was playing, noise included.
+            run.close(&mut segments, &mut noise, &crossings);
+            noise.flush(&mut segments, &crossings);
+            run = Run::at(w[1]);
+        } else if run.period == 0 {
+            // The first interval of a run is its pitch.
+            run.period = gap;
+            run.count += 1;
+        } else if gap * 4 > run.period * 3 && gap * 3 < run.period * 4 {
             // Smooth the estimate so slow vibrato does not split a note in two.
-            run_period = (run_period * 3 + gap) / 4;
-            run_count += 1;
-            steady &= within;
+            run.period = (run.period * 3 + gap) / 4;
+            run.count += 1;
+        } else {
+            run.close(&mut segments, &mut noise, &crossings);
+            // The crossing that ended the old run begins the new one, so the new run's first
+            // period is in it. Started a crossing later, it lost that period.
+            run = Run {
+                start: w[0],
+                last: w[0],
+                period: gap,
+                count: 2,
+            };
         }
-        last = w[1];
+        run.last = w[1];
     }
-    push_segment(
-        &mut segments,
-        run_start,
-        last,
-        run_period,
-        run_count,
-        steady,
-    );
+    run.close(&mut segments, &mut noise, &crossings);
+    noise.flush(&mut segments, &crossings);
 
     segments.retain(|s| s.dur_us >= MIN_SEGMENT_US);
+    absorb_fragments(&mut segments);
     merge_similar(&mut segments);
     cap(&mut segments, limit);
     segments
@@ -175,6 +183,73 @@ fn cycles_to_us_inv(us: u64) -> u64 {
     us * CPU_HZ / 1_000_000
 }
 
+/// Crossings whose interval has held steady, from `start` to `last`.
+struct Run {
+    start: u64,
+    last: u64,
+    /// The smoothed interval, or 0 before the run has one.
+    period: u64,
+    count: u64,
+}
+
+impl Run {
+    fn at(crossing: u64) -> Run {
+        Run {
+            start: crossing,
+            last: crossing,
+            period: 0,
+            count: 1,
+        }
+    }
+
+    /// End the run: a note if it held for three crossings and long enough to be heard,
+    /// otherwise part of the noise around it.
+    fn close(&self, out: &mut Vec<Segment>, noise: &mut Noise, crossings: &[u64]) {
+        let heard = self.last - self.start >= cycles_to_us_inv(MIN_SEGMENT_US);
+        if self.count >= 3 && heard {
+            noise.flush(out, crossings);
+            push_segment(out, self.start, self.last, self.period, self.count, true);
+        } else {
+            noise.take(self.start, self.last);
+        }
+    }
+}
+
+/// Irregular runs gathered into one stretch, from the first crossing to the last.
+#[derive(Default)]
+struct Noise(Option<(u64, u64)>);
+
+impl Noise {
+    fn take(&mut self, start: u64, last: u64) {
+        let from = self.0.map_or(start, |(s, _)| s);
+        self.0 = Some((from, last));
+    }
+
+    /// End the stretch as one [`Kind::Noise`] segment, at the mean rate its crossings came.
+    fn flush(&mut self, out: &mut Vec<Segment>, crossings: &[u64]) {
+        let Some((start, end)) = self.0.take() else {
+            return;
+        };
+        if end <= start {
+            return;
+        }
+        let first = crossings.partition_point(|&c| c < start);
+        let past = crossings.partition_point(|&c| c <= end);
+        let intervals = (past - first).saturating_sub(1) as u64;
+        // An uneven interval or two between two notes is the change from one to the other,
+        // not noise.
+        if intervals < MIN_NOISE_INTERVALS {
+            return;
+        }
+        out.push(Segment {
+            start_us: cycles_to_us(start),
+            dur_us: cycles_to_us(end - start),
+            hz: (intervals * CPU_HZ / (end - start)) as u32,
+            kind: Kind::Noise,
+        });
+    }
+}
+
 fn push_segment(
     out: &mut Vec<Segment>,
     start: u64,
@@ -196,6 +271,32 @@ fn push_segment(
             Kind::Noise
         },
     });
+}
+
+/// Fold noise next to noise, and a note shorter than [`FRAGMENT_US`] next to noise, into one
+/// stretch of noise, at the mean rate across it.
+fn absorb_fragments(segments: &mut Vec<Segment>) {
+    let fragment = |s: &Segment| s.kind == Kind::Tone && s.dur_us < FRAGMENT_US;
+    let mut i = 0;
+    while i + 1 < segments.len() {
+        let (a, b) = (segments[i], segments[i + 1]);
+        let adjacent = b.start_us.saturating_sub(a.start_us + a.dur_us) < GAP_US;
+        let joins = adjacent
+            && ((a.kind == Kind::Noise && (b.kind == Kind::Noise || fragment(&b)))
+                || (fragment(&a) && b.kind == Kind::Noise));
+        if joins {
+            let weighed = u64::from(a.hz) * a.dur_us + u64::from(b.hz) * b.dur_us;
+            segments[i] = Segment {
+                start_us: a.start_us,
+                dur_us: b.start_us + b.dur_us - a.start_us,
+                hz: (weighed / (a.dur_us + b.dur_us).max(1)) as u32,
+                kind: Kind::Noise,
+            };
+            segments.remove(i + 1);
+        } else {
+            i += 1;
+        }
+    }
 }
 
 /// Fold together adjacent segments within a semitone or so of each other, so a note
@@ -264,6 +365,46 @@ mod tests {
             t += half * 2;
         }
         out
+    }
+
+    /// Toggling at no steady interval is noise, and is reported as one stretch of it. Each
+    /// run ended at the first uneven interval and was too short to keep, so audio that never
+    /// settled read as silence.
+    #[test]
+    fn toggling_at_random_is_one_stretch_of_noise() {
+        let mut seed = 0x2545_F491u32;
+        let mut t = 0u64;
+        let mut levels = Vec::new();
+        let mut hi = true;
+        while t < 300 * CPU_HZ / 1000 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            t += 100 + u64::from(seed >> 16) % 2_000;
+            levels.push((t, if hi { 2 } else { 0 }));
+            hi = !hi;
+        }
+        let segs = segment(&levels, 8);
+        let longest = segs
+            .iter()
+            .max_by_key(|s| s.dur_us)
+            .expect("something was heard");
+        assert_eq!(longest.kind, Kind::Noise, "{segs:?}");
+        assert!(longest.dur_us * 10 >= 300_000 * 8, "{segs:?}");
+        assert!(longest.hz > 0, "{segs:?}");
+    }
+
+    /// A note that follows another starts at its own first crossing, with its first period in
+    /// it. It began a crossing late, seeded with the interval between the two notes.
+    #[test]
+    fn a_second_note_starts_where_the_first_ends() {
+        let mut levels = square(1000, 100, 0, 2, 0);
+        let from = levels.last().unwrap().0 + CPU_HZ / 2000;
+        levels.extend(square(2000, 100, from, 2, 0));
+        let segs = segment(&levels, 8);
+        assert_eq!(segs.len(), 2, "{segs:?}");
+        // The second note's first upward crossing: half a period in, where it goes back up
+        // from 0 V to rest.
+        let first = (from + CPU_HZ / 4000) * 1_000_000 / CPU_HZ;
+        assert!(segs[1].start_us.abs_diff(first) <= 1, "{segs:?}");
     }
 
     #[test]

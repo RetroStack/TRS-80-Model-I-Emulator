@@ -295,7 +295,9 @@ pub fn decode(p: &Pulses, hint: Geometry) -> (Bits, Report) {
                 // would otherwise skip past, so a dropout landing there has to be
                 // checked here or it goes unreported.
                 if after.saturating_sub(next) > cell * 3 {
-                    report.dropouts.push((next, after.saturating_sub(next)));
+                    if !leader_follows(pulses, i + 2, cell) {
+                        report.dropouts.push((next, after.saturating_sub(next)));
+                    }
                 } else {
                     track(&mut cell, after.saturating_sub(t));
                 }
@@ -304,7 +306,9 @@ pub fn decode(p: &Pulses, hint: Geometry) -> (Bits, Report) {
         } else {
             bits.push(false);
             if gap > cell * 3 {
-                report.dropouts.push((t, gap));
+                if !leader_follows(pulses, i + 1, cell) {
+                    report.dropouts.push((t, gap));
+                }
             } else {
                 track(&mut cell, gap);
             }
@@ -316,6 +320,24 @@ pub fn decode(p: &Pulses, hint: Geometry) -> (Bits, Report) {
     report.cell_cycles = cell;
     report.baud = (CPU_HZ / cell.max(1)) as u32;
     (bits, report)
+}
+
+/// How many whole cells in a row after a silence make it the gap before another file: 32 bytes
+/// of a leader's zeros. A leader runs to 256; data with 32 zero bytes straight after a
+/// dropout is not a thing a tape holds by chance.
+const LEADER_CELLS: usize = 256;
+
+/// Whether the pulses from `at` open with a leader, every interval a whole cell: what follows
+/// the silence between two files, where a dropout resumes in the middle of the data. Without
+/// this, the gap between the files of a multi-file tape was reported as a dropout.
+fn leader_follows(pulses: &[u64], at: usize, cell: u64) -> bool {
+    let Some(run) = pulses.get(at..at + LEADER_CELLS + 1) else {
+        return false;
+    };
+    run.windows(2).all(|w| {
+        let gap = w[1].saturating_sub(w[0]);
+        gap * 10 >= cell * 7 && gap * 10 <= cell * 13
+    })
 }
 
 /// Estimate the cell period from the tape itself, so the speed is discovered rather
@@ -393,6 +415,28 @@ mod tests {
     /// Instants that run backwards decode to something rather than panic: the gap between
     /// them was taken unchecked. Every source in the crate makes them run forwards; a caller
     /// building a timeline by hand might not.
+    /// The silence between two files on one tape, ended by the second file's leader, is not
+    /// a dropout. It was reported as one, so every tape of more than one file looked damaged.
+    #[test]
+    fn the_gap_between_two_files_is_not_a_dropout() {
+        let g = Geometry::BAUD_500;
+        let mut file = vec![0u8; 64];
+        file.extend_from_slice(&[0xA5, 0x55, 0x41, 0x42, 0x43]);
+        let first = encode_bytes(&file, &g, 0);
+        let after = first.instants.last().copied().unwrap() + 2 * CPU_HZ;
+        let mut both = first.instants.clone();
+        both.extend(encode_bytes(&file, &g, after).instants);
+        let (_, report) = decode(&Pulses::new(both), g);
+        assert!(!report.suspicious(), "{:?}", report.dropouts);
+
+        // A gap in the middle of the data, with no leader after it, still is.
+        let mut cut = first.instants.clone();
+        let tail: Vec<u64> = cut.split_off(first.len() - 20);
+        cut.extend(tail.iter().map(|t| t + CPU_HZ / 10));
+        let (_, report) = decode(&Pulses::new(cut), g);
+        assert!(report.suspicious());
+    }
+
     #[test]
     fn instants_that_run_backwards_do_not_panic_the_decoder() {
         let _ = decode(

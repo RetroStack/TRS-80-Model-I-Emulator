@@ -59,6 +59,33 @@ data class Flash(val stop: Long = 0, val changed: Set<String> = emptySet(), val 
     }
 }
 
+/**
+ * When a stop's changes were first drawn, so they light for [Flash.ms] from then, as Rust says,
+ * and not again. The pills lit a stop's changes every time they appeared, so switching tabs or
+ * opening the debugger again lit an old stop's changes for another second and a half.
+ *
+ * One for the app, shared by every set of pills: the editor's tab and the debugger sheet show the
+ * same stop.
+ */
+class FlashSeen {
+    private var stop = Long.MIN_VALUE
+    private var at = 0L
+
+    /** How long [flash] has left to light at [now], in milliseconds: all of it the first time. */
+    @Synchronized
+    fun left(flash: Flash, now: Long): Long {
+        if (flash.stop != stop) {
+            stop = flash.stop
+            at = now
+        }
+        return (at + flash.ms - now).coerceAtLeast(0)
+    }
+
+    companion object {
+        val app = FlashSeen()
+    }
+}
+
 /** What a word in the source holds: its place and length in UTF-16 units, and what to show. */
 @Immutable
 data class Tip(val start: Int, val len: Int, val text: String) {

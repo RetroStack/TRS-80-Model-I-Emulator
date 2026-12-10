@@ -29,7 +29,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import android.os.SystemClock
 import org.retrostack.trs80.Flash
+import org.retrostack.trs80.FlashSeen
 import org.retrostack.trs80.Machine
 import org.retrostack.trs80.RegisterCell
 import org.retrostack.trs80.RegisterGroup
@@ -51,10 +53,14 @@ fun RegisterPills(groups: List<RegisterGroup>, flash: Flash, modifier: Modifier 
         Machine.syntaxPalette(dark).getOrNull(REGISTER)?.takeIf { it != 0 }?.let { Color(it) }
     }
     var lit by remember { mutableStateOf(emptySet<String>()) }
-    // From the moment a new stop is seen, for as long as Rust says, and then plain again.
+    // From the moment a new stop is first seen, for as long as Rust says, and then plain again:
+    // seen again later, only what is left of that time.
     LaunchedEffect(flash.stop) {
-        lit = flash.changed
-        delay(flash.ms)
+        val left = FlashSeen.app.left(flash, SystemClock.uptimeMillis())
+        if (left > 0) {
+            lit = flash.changed
+            delay(left)
+        }
         lit = emptySet()
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {

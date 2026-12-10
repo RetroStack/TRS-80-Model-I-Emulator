@@ -51,6 +51,29 @@ struct Flash: Equatable {
     }
 }
 
+/// When a stop's changes were first drawn, so they light for `ms` from then, as Rust says, and
+/// not again. The pills lit a stop's changes every time they appeared, so switching tabs or
+/// opening the debugger again lit an old stop's changes for another second and a half.
+///
+/// One for the app, shared by every set of pills: the editor's tab and the debugger sheet show
+/// the same stop.
+@MainActor
+final class FlashSeen {
+    static let app = FlashSeen()
+
+    private var stop = Int.min
+    private var at: TimeInterval = 0
+
+    /// How long `flash` has left to light at `now`, in milliseconds: all of it the first time.
+    func left(_ flash: Flash, now: TimeInterval) -> Int {
+        if flash.stop != stop {
+            stop = flash.stop
+            at = now
+        }
+        return max(0, Int(((at + Double(flash.ms) / 1000) - now) * 1000))
+    }
+}
+
 /// What a word in the source holds: its place and length in UTF-16 units, and what to show.
 struct Tip: Equatable {
     let start: Int

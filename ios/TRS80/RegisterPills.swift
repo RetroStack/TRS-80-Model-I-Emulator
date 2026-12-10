@@ -39,10 +39,16 @@ struct RegisterPills: View {
                 }
             }
         }
-        // From the moment a new stop is seen, for as long as Rust says, and then plain again.
+        // From the moment a new stop is first seen, for as long as Rust says, and then plain
+        // again: seen again later, only what is left of that time.
         .task(id: flash.stop) {
+            let left = FlashSeen.app.left(flash, now: ProcessInfo.processInfo.systemUptime)
+            guard left > 0 else {
+                lit = []
+                return
+            }
             lit = flash.changed
-            try? await Task.sleep(for: .milliseconds(flash.ms))
+            try? await Task.sleep(for: .milliseconds(left))
             if !Task.isCancelled { lit = [] }
         }
     }

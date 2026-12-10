@@ -384,7 +384,10 @@ pub fn detokenize_body(body: &[u8], t: &Tokens) -> String {
     let mut out = String::with_capacity(body.len() * 2);
     for &b in body {
         if b < 0x80 {
-            out.push(b as char);
+            // 5Bh is the up arrow in this character set, which is what `^` tokenises to
+            // inside a string, a REM or DATA as well as the operator. LIST shows it as `^`,
+            // and so does this: it came back as `[`.
+            out.push(if b == 0x5B { '^' } else { b as char });
             continue;
         }
         match b {
@@ -670,6 +673,9 @@ mod tests {
             "DATA 1,2,3:PRINT",
             "A$=LEFT$(B$,3)+MID$(C$,2,4)",
             "POKE 16526,0:X=USR(0)",
+            // `^` inside a string and a REM is the same byte as the operator, the up arrow,
+            // and comes back as `^`, as LIST shows it. It came back as `[`.
+            "PRINT\"2^3\":REM A^B",
         ] {
             let body = tokenize_body(src, &t);
             assert_eq!(detokenize_body(&body, &t), src, "round trip of {src:?}");

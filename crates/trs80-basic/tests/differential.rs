@@ -68,6 +68,7 @@ const CORPUS: &[&str] = &[
     "10 PRINT TAB(10)\"X\";TAB(20)\"Y\"",
     "10 POKE 16526,0:X=USR(0)",
     "10 A=2^3:B=A*2/4-1",
+    "10 PRINT\"2^3\":REM A^B",
     "10 GO TO 100",
     // GOTO is the only keyword CRUNCH looks through a blank for. GOSUB is the entry
     // right after it in the table, and TAB( the one a real program is most likely to

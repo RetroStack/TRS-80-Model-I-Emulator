@@ -719,3 +719,41 @@ fn the_models_code_comes_to_the_transcript_as_code() {
     );
     session.shutdown();
 }
+
+/// When earlier turns are left out to fit the model's context, the person is told, once a
+/// question: the model no longer sees them. They went without a word, and the model forgot
+/// work the transcript still showed.
+#[test]
+fn leaving_out_earlier_turns_is_said_once_a_question() {
+    let provider = Provider::Ollama;
+    let session = machine(Speed::Unthrottled);
+    let mut chat = Chat::new(setup(provider), factory(&session));
+    let left_out = |chat: &Chat| {
+        chat.rows()
+            .iter()
+            .filter(|r| matches!(r, Row::Note(n) if n.contains("left out")))
+            .count()
+    };
+
+    // A first question too long to send again beside a second.
+    let long = "X".repeat(crate::transcript::budget(provider, 0));
+    let (ticket, _, _) = ask_offline(&mut chat, &long);
+    chat.done(ticket, Ok((200, saying(provider, "Noted."))));
+    assert_eq!(left_out(&chat), 0, "nothing was left out yet");
+
+    // The second leaves the first out, and says so; a call in the same question does not
+    // say it again.
+    let (ticket, _, _) = ask_offline(&mut chat, "Where is PC?");
+    assert_eq!(left_out(&chat), 1, "notes saying so");
+    chat.done(
+        ticket,
+        Ok((
+            200,
+            calling(provider, &[("trs80_state", json!({"what": ["cpu"]}))]),
+        )),
+    );
+    let (ticket, _, _) = reply_job(&mut chat);
+    chat.done(ticket, Ok((200, saying(provider, "In the ROM."))));
+    assert_eq!(left_out(&chat), 1, "notes saying so");
+    session.shutdown();
+}

@@ -157,6 +157,10 @@ pub struct Chat {
     seen: Seen,
     /// The source as it was before the model's first change since the person last typed.
     undo: Option<String>,
+    /// How many of the oldest turns the last request left out to fit the model's context,
+    /// and whether this question has said so.
+    left_out: usize,
+    left_out_said: bool,
     checked: Check,
     check_ticket: Option<u64>,
     listing: Listing,
@@ -183,6 +187,8 @@ impl Chat {
             skills: Skills::new(),
             seen: Seen::default(),
             undo: None,
+            left_out: 0,
+            left_out_said: false,
             checked: Check::Idle,
             check_ticket: None,
             listing: Listing::Idle,
@@ -311,6 +317,7 @@ impl Chat {
         self.rows.push(Row::You(prompt.to_string()));
         self.busy = true;
         self.rounds = 0;
+        self.left_out_said = false;
         self.send();
         self.touch();
         true
@@ -357,6 +364,17 @@ impl Chat {
                 .map(|t| t.name.len() + t.description.len() + t.schema.to_string().len())
                 .sum::<usize>();
         let from = transcript::kept_from(&self.turns, transcript::budget(provider, fixed));
+        // The model forgets what is left out while the transcript still shows it, so the person
+        // is told, once a question, when more is left out than before. It went without a word.
+        if from > self.left_out && !self.left_out_said {
+            self.rows.push(Row::Note(format!(
+                "earlier parts of this conversation were left out to fit {}'s context; the \
+                 model no longer sees them",
+                self.setup.model.trim()
+            )));
+            self.left_out_said = true;
+        }
+        self.left_out = from;
         let conversation = Conversation {
             model: &self.setup.model,
             system: &system,
@@ -566,6 +584,8 @@ impl Chat {
         self.turns.clear();
         self.rows.clear();
         self.rounds = 0;
+        self.left_out = 0;
+        self.left_out_said = false;
         self.seen.clear();
         self.undo = None;
         self.worker.fresh();

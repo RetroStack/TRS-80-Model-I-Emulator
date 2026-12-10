@@ -262,6 +262,10 @@ pub struct MemReq {
     /// `"hex"` (default), `"rle"`, `"b64"`, `"u16"`, `"text"` or `"disasm"`.
     #[serde(default, rename = "as")]
     pub format: Option<String>,
+    /// Search instead of reading: `"TEXT"` in quotes, `=7D00` for a 16-bit value, or hex
+    /// bytes, from `addr` through `len` bytes, or through the whole space without `len`.
+    #[serde(default)]
+    pub find: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -296,7 +300,8 @@ pub struct DebugReq {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FileReq {
-    /// `"save"`, `"load"`, `"list"`, `"drop"`, `"eject"`, `"record"` or `"stop"`.
+    /// `"save"`, `"load"`, `"list"`, `"drop"`, `"eject"`, `"record"`, `"stop"`, or `"new"`
+    /// for a blank disk.
     pub op: String,
     /// `"checkpoint"` (default) or `"snapshot"` for machine state; `"bas"` for a BASIC
     /// program, tokenised and written straight into memory; `"asm"` for Z80 source,
@@ -730,6 +735,7 @@ pub fn maximal_requests() -> Vec<(&'static str, serde_json::Value)> {
                 len: Some(0),
                 data: s(),
                 format: s(),
+                find: s(),
             },
         ),
         v(

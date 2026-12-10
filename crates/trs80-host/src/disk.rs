@@ -334,11 +334,51 @@ impl DiskHost {
     }
 }
 
+/// A new blank disk for `drive`, as this machine would format one: TRSDOS's plan in double
+/// density when a doubler is fitted and single when not, with the drive's own track count;
+/// in the container the path's extension names, else JV1 for single density and DMK for
+/// double, as `trs80 disk new` chooses. The window, the CLI and the agent each had a rule.
+pub fn blank_for(cfg: &trs80_core::MachineConfig, drive: usize, path: &Path) -> (Layout, Format) {
+    let ei = cfg.ei.as_ref();
+    let double = ei.is_some_and(|ei| ei.disk.doubler != trs80_core::config::Doubler::None);
+    let base = if double {
+        Layout::TRSDOS_DD
+    } else {
+        Layout::TRSDOS_SD
+    };
+    let tracks = ei
+        .and_then(|ei| ei.disk.drives.get(drive))
+        .map_or(base.tracks, |d| d.tracks);
+    let format = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .and_then(Format::from_extension)
+        .unwrap_or(if double { Format::Dmk } else { Format::Jv1 });
+    (Layout { tracks, ..base }, format)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use trs80_core::{DiskConfig, EiConfig, MachineConfig, Roms};
     use trs80_disk::{jv1, Density};
+
+    /// A blank disk follows the machine: double density in DMK with a doubler, the drive's own
+    /// tracks, and the container a path's extension names over either.
+    #[test]
+    fn a_blank_disk_follows_the_machine() {
+        let mut cfg = MachineConfig::preset("ei-48k-doubler").unwrap();
+        cfg.ei.as_mut().unwrap().disk.drives[0].tracks = 40;
+        let (layout, format) = blank_for(&cfg, 0, Path::new("x.dsk"));
+        assert_eq!(
+            (layout.density, layout.tracks, format),
+            (Density::Double, 40, Format::Dmk)
+        );
+        assert_eq!(blank_for(&cfg, 0, Path::new("x.jv3")).1, Format::Jv3);
+        let plain = MachineConfig::preset("ei-48k-disk").unwrap();
+        let (layout, format) = blank_for(&plain, 0, Path::new("x.dsk"));
+        assert_eq!((layout.density, format), (Density::Single, Format::Jv1));
+    }
 
     fn machine() -> Machine {
         let cfg = MachineConfig {

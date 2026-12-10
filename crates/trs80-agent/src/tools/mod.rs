@@ -942,6 +942,36 @@ impl Agent {
     fn mem(&mut self, r: MemReq) -> Result<Response, ToolError> {
         let addr = encode::addr("addr", &r.addr)?;
 
+        // A search from `addr`, through `len` bytes or the whole space, in the syntax the
+        // window's and the phones' Find boxes take. The search existed; no tool reached it.
+        if let Some(what) = &r.find {
+            let needle = crate::browse::Needle::parse(what).ok_or_else(|| {
+                bad("find takes \"TEXT\" in quotes, =WORD for a 16-bit value, or hex bytes")
+            })?;
+            let to = match r.len {
+                Some(0) => return Err(bad("len 0 searches nothing")),
+                Some(n) => addr.wrapping_add(n - 1),
+                None => addr.wrapping_sub(1),
+            };
+            const MOST: usize = 32;
+            let hits = self.session.with(move |ctx| {
+                crate::browse::find(&needle, addr, to, MOST + 1, |a| ctx.machine.peek(a))
+            });
+            let shown: Vec<String> = hits.iter().take(MOST).map(|a| format!("{a:04X}")).collect();
+            let text = if shown.is_empty() {
+                format!("not found in {addr:04X}-{to:04X}")
+            } else if hits.len() > MOST {
+                format!("found at {} and more; narrow addr and len", shown.join(" "))
+            } else {
+                format!("found at {}", shown.join(" "))
+            };
+            return Ok(Response {
+                data: None,
+                header: self.header(""),
+                body: Body::Text(text),
+            });
+        }
+
         if let Some(hex) = &r.data {
             let bytes = encode::parse_hex(hex)
                 .ok_or_else(|| bad("data must be an even number of hex digits"))?;

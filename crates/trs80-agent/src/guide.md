@@ -230,6 +230,9 @@ prints them.
 saves it somewhere else. Loading works out the container from the file's contents
 — JV1, JV3 and DMK all travel as `.dsk` — and saving goes by the extension. A machine
 with no floppy controller refuses a disk: start one that has, such as `ei-48k-disk`.
+`op:"new"` formats a blank one at `path` and puts it in: the drive's own tracks, double
+density when a doubler is fitted, and the container the extension names (JV1 for single
+density and DMK for double when it names none).
 
 What the machine writes stays in memory until the disk is ejected, so a checkpoint
 taken with `trs80_file op:"save" kind:"checkpoint"` really does undo disk writes as
@@ -241,7 +244,9 @@ data register — which is what the real one does. Hold `BREAK` while it boots t
 skip the disk and reach BASIC.
 
 `trs80_mem` formats: `hex` (default), `rle` (collapses runs — use it for large
-reads of mostly-empty RAM), `b64`, `u16`, `text`, `disasm`.
+reads of mostly-empty RAM), `b64`, `u16`, `text`, `disasm`. `find` searches instead, from
+`addr` through `len` bytes or the whole space: `"SCORE"` in quotes for text, `=7D00` for a
+16-bit value, or hex bytes; it lists up to 32 addresses.
 
 ## The media library
 

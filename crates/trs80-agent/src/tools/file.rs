@@ -668,6 +668,33 @@ impl Agent {
                 let wrote = super::request::wrote(replaced);
                 format!("{wrote} {shown} as {}", format.name())
             }
+            // A freshly formatted disk, written to `path` and put in the drive, as this machine
+            // formats one (`trs80_host::disk::blank_for`). The window and the CLI could make one
+            // and the agent could not. An existing file is kept unless `force`.
+            ("new", "disk") => {
+                let path = super::request::need_path(&r, "new disk")?;
+                let drive = check_drive(r.drive)?;
+                let shown = path.display().to_string();
+                let force = r.force;
+                let cfg = self.session.with(|ctx| ctx.machine.config().clone());
+                let (layout, format) = trs80_host::disk::blank_for(&cfg, drive, &path);
+                self.session
+                    .with(move |ctx| {
+                        let m = &mut ctx.machine;
+                        ctx.disk
+                            .insert_blank(m, drive, &path, &layout, format, force)
+                    })
+                    .map_err(|e| bad(e.to_string()))?;
+                let density = match layout.density {
+                    trs80_disk::Density::Single => "single",
+                    trs80_disk::Density::Double => "double",
+                };
+                format!(
+                    "drive{drive}: blank {}-track {density}-density disk at {shown} ({})",
+                    layout.tracks,
+                    format.name()
+                )
+            }
             ("eject", "disk") => {
                 let drive = check_drive(r.drive)?;
                 let wrote = self
@@ -756,7 +783,9 @@ impl Agent {
             // an unknown *op* into a verb slot and named no ops at all, and `cannot save
             // a bogus` blamed the operation when it was the kind that was not recognised.
             (op, k) => {
-                const OPS: [&str; 7] = ["save", "load", "list", "drop", "eject", "record", "stop"];
+                const OPS: [&str; 8] = [
+                    "save", "load", "list", "drop", "eject", "record", "stop", "new",
+                ];
                 const KINDS: [&str; 11] = [
                     "checkpoint",
                     "snapshot",

@@ -104,7 +104,8 @@ pub fn tool_schemas() -> Value {
                     "addr": {"type": "string", "description": "decimal, 0x3C00, &H3C00, 3C00h or $3C00"},
                     "len": {"type": "integer"},
                     "data": {"type": "string", "description": "hex bytes to write"},
-                    "as": {"type": "string", "enum": ["hex", "rle", "b64", "base64", "u16", "text", "disasm", "dis"]}
+                    "as": {"type": "string", "enum": ["hex", "rle", "b64", "base64", "u16", "text", "disasm", "dis"]},
+                    "find": {"type": "string", "description": "search from addr: \"TEXT\", =WORD or hex bytes"}
                 },
                 "required": ["addr"]
             }
@@ -141,7 +142,7 @@ pub fn tool_schemas() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "op": {"type": "string", "enum": ["save", "load", "list", "drop", "eject", "record", "stop"]},
+                    "op": {"type": "string", "enum": ["save", "load", "list", "drop", "eject", "record", "stop", "new"]},
                     "kind": {"type": "string", "enum": ["checkpoint", "snapshot", "bas", "asm", "cmd", "cas", "wav", "cpt", "tape", "disk", "media"], "description": "tape picks the container from the path; a disk's is read from its contents"},
                     "name": {"type": "string", "description": "checkpoint name, start address for save:asm/cmd, or media label"},
                     "path": {"type": "string"},
@@ -799,11 +800,14 @@ mod tests {
     #[test]
     fn the_tool_schemas_stay_within_budget() {
         let json = tool_schemas().to_string();
-        // Roughly four characters per token for dense JSON, so this is ~1640 tokens. Raised
+        // Roughly four characters per token for dense JSON, so this is ~1670 tokens. Raised
         // from 6350 on purpose, once: the `media` kind and the seven typed keys `trs80_file`
-        // always sent were missing from the schemas, and no client could see them.
+        // always sent were missing from the schemas, and no client could see them. Raised
+        // from 6600 for `trs80_mem`'s `find`, `trs80_file`'s `stop` and `new`, and the
+        // `unreadable` key, about 115 characters: a search, a way to end a recording and a
+        // blank disk the window and the CLI already offered, and a failure no longer hidden.
         assert!(
-            json.len() < 6600,
+            json.len() < 6700,
             "tool schemas are {} chars, over the budget",
             json.len()
         );

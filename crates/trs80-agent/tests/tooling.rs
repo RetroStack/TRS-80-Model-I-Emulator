@@ -2437,3 +2437,70 @@ fn a_media_folder_that_cannot_be_read_is_named() {
         "{data}"
     );
 }
+
+/// A blank disk is made and put in a drive, as this machine formats one: JV1 for a `.dsk` on
+/// a machine without a doubler. An existing file is kept unless forced. The window and
+/// `trs80 disk new` could make one; the agent could not.
+#[test]
+fn a_blank_disk_is_made_and_put_in_a_drive() {
+    let s = Session::spawn(
+        MachineConfig::preset("ei-48k-disk").unwrap(),
+        Roms::embedded(),
+        Speed::Unthrottled,
+    )
+    .unwrap();
+    let mut a = rooted(s);
+    let _ = std::fs::remove_file(tmp("blank-new.dsk"));
+    let new = || {
+        Request::Trs80File(FileReq {
+            op: "new".into(),
+            kind: Some("disk".into()),
+            path: Some("blank-new.dsk".into()),
+            drive: Some(0),
+            ..Default::default()
+        })
+    };
+    let made = call(&mut a, new());
+    assert!(made.contains("blank") && made.contains("JV1"), "{made}");
+    let len = std::fs::metadata(tmp("blank-new.dsk")).unwrap().len();
+    // Ten 256-byte sectors on each of the drive's own tracks, 40 on this preset.
+    let tracks = MachineConfig::preset("ei-48k-disk")
+        .unwrap()
+        .ei
+        .unwrap()
+        .disk
+        .drives[0]
+        .tracks;
+    assert_eq!(len, u64::from(tracks) * 10 * 256);
+    assert!(
+        a.dispatch(new()).is_err(),
+        "a disk that is there was formatted over"
+    );
+    let _ = std::fs::remove_file(tmp("blank-new.dsk"));
+}
+
+/// Memory is searched as the window's Find box searches it: text in the machine's display
+/// codes, a 16-bit word or bytes, from an address through a length. Nothing could search.
+#[test]
+fn memory_is_searched_from_an_address() {
+    let mut a = booted();
+    load_asm(
+        &mut a,
+        "        ORG 7D00H\nSTART:  LD HL,7D00H\n        RET\nMSG:    DB 'SCORE'\n        END START\n",
+    );
+    let mut find = |what: &str| {
+        call(
+            &mut a,
+            Request::Trs80Mem(MemReq {
+                addr: "0x7D00".into(),
+                len: Some(16),
+                find: Some(what.into()),
+                ..Default::default()
+            }),
+        )
+    };
+    assert!(find("\"SCORE\"").contains("7D04"), "text");
+    assert!(find("=7D00").contains("7D01"), "word");
+    assert!(find("21 00 7D").contains("7D00"), "bytes");
+    assert!(find("\"NOWHERE\"").contains("not found"), "missing");
+}

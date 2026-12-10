@@ -515,7 +515,7 @@ impl Chat {
                 self.waiting
                     .insert(ticket, Waiting::Call { generation, index });
                 if let Err(call) = self.worker.call(generation, ticket, call.clone()) {
-                    self.answer(index, failed(&call, "the machine's worker has stopped"));
+                    self.answer(index, failed(&call, trs80_host::MACHINE_STOPPED));
                 }
             }
             Kind::Editor => {

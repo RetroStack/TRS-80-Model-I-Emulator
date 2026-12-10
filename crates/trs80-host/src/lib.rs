@@ -81,7 +81,7 @@ pub enum HostError {
     Config(ConfigError),
     /// The machine thread has ended: shut down, or panicked, when this carries what the panic
     /// said.
-    #[error("the emulator thread has stopped{}", why_suffix(.0))]
+    #[error("the emulated machine stopped{}", why_suffix(.0))]
     Disconnected(Option<String>),
     #[error(transparent)]
     Disk(#[from] crate::disk::DiskError),
@@ -851,6 +851,10 @@ pub fn step_over_returns(m: &trs80_core::Machine, pc: u16) -> Option<Vec<u16>> {
     }
 }
 
+/// What every front end says when the machine's thread has ended, as `SessionError::Disconnected`
+/// does: it was said five ways, the thread, the worker, the machine.
+pub const MACHINE_STOPPED: &str = "the emulated machine stopped";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -878,10 +882,7 @@ mod tests {
             .to_string();
         assert!(first.contains("a mistake, on purpose"), "{first}");
         let later = s.try_with(|_| 1).unwrap_err().to_string();
-        assert!(
-            later.starts_with("the emulator thread has stopped"),
-            "{later}"
-        );
+        assert!(later.starts_with(crate::MACHINE_STOPPED), "{later}");
         assert!(later.contains("a mistake, on purpose"), "{later}");
     }
 

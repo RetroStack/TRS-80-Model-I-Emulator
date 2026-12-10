@@ -104,7 +104,7 @@ fn fetch(request: &Fetch) -> Result<Vec<u8>, String> {
     static TOOL: OnceLock<Option<Downloader>> = OnceLock::new();
     let tool = TOOL
         .get_or_init(downloader)
-        .ok_or("there is no curl, wget or PowerShell here to fetch with")?;
+        .ok_or(trs80_host::fetch::none_found())?;
     match &request.body {
         Some(body) => tool.post(&request.url, body, Progress::Quiet),
         None => tool.get(&request.url, Progress::Quiet),

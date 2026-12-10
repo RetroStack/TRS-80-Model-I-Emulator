@@ -3620,7 +3620,7 @@ mod tests {
 
         let loaded = json(e.assemble(LOOP, 0x7D00, true, false));
         assert_eq!(
-            loaded["said"], "loaded 6 bytes, stopped at 7D00 - step or continue",
+            loaded["said"], "loaded 6 bytes, stopped at 7D00 — Step or Resume",
             "{loaded}"
         );
 

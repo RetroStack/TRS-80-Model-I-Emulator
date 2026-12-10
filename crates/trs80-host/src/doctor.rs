@@ -75,9 +75,7 @@ pub fn report(f: &Facts) -> String {
         "downloads",
         vec![match crate::fetch::downloader() {
             Some(d) => format!("{}, for the RetroStore and the skills", d.name()),
-            None => {
-                "none of curl, wget or PowerShell was found: nothing can be downloaded".to_string()
-            }
+            None => format!("{}: nothing can be downloaded", crate::fetch::none_found()),
         }],
     );
 

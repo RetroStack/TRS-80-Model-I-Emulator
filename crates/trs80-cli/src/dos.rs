@@ -247,7 +247,7 @@ fn fetch(lib: &DosLibrary, a: FetchArgs) -> Result<()> {
             dos.size(),
             dos.sha256()
         );
-        bail!("no curl, wget or PowerShell on PATH");
+        bail!("{}", trs80_host::fetch::none_found());
     };
 
     crate::say(&format!("fetching {} from {}", dos.title(), spec.url));

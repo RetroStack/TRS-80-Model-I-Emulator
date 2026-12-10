@@ -602,6 +602,17 @@ pub(crate) fn system_program(name: &str) -> std::ffi::OsString {
 }
 
 /// The last thing a program said, reading `streams` in order as one: its reason for failing.
+/// What to say when [`downloader`] finds nothing: the tools it looks for on this system, as
+/// one sentence. It named PowerShell everywhere, though it is looked for on Windows alone, and
+/// was worded three ways.
+pub fn none_found() -> &'static str {
+    if cfg!(windows) {
+        "no curl, wget or PowerShell was found"
+    } else {
+        "no curl or wget was found"
+    }
+}
+
 pub(crate) fn last_said(streams: &[&[u8]]) -> Option<String> {
     streams.iter().rev().find_map(|s| {
         String::from_utf8_lossy(s)
@@ -621,6 +632,14 @@ impl Drop for Temp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With no downloader, the sentence names only what this system would have used: it named
+    /// PowerShell everywhere, though it is looked for on Windows alone, and said it three ways.
+    #[test]
+    fn no_downloader_names_what_this_system_would_use() {
+        assert_eq!(none_found().contains("PowerShell"), cfg!(windows));
+        assert!(none_found().starts_with("no curl"), "{}", none_found());
+    }
 
     /// wget and PowerShell say why a transfer failed. wget ran with `-q`, which hid its error
     /// lines, and PowerShell's last line was the least telling of its error record.

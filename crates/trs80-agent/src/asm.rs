@@ -727,7 +727,8 @@ fn sentence(report: &Report, went: Went<'_>) -> Said {
             let wrote = bytes(loaded.wrote);
             fine(match (loaded.started, start) {
                 (Some(at), Start::AtEntry) => {
-                    format!("loaded {wrote}, stopped at {at:04X} - step or continue")
+                    // The debugger's own buttons, with the house dash.
+                    format!("loaded {wrote}, stopped at {at:04X} — Step or Resume")
                 }
                 (Some(at), _) => format!("loaded {wrote}, running at {at:04X}"),
                 // Leave never sends it anywhere, so there is nothing missing to mention.
@@ -1938,7 +1939,7 @@ mod tests {
         let said_it = said(&fine.report, Went::Loaded(&held, Start::AtEntry));
         assert_eq!(
             said_it.text,
-            "loaded 5 bytes, stopped at 7D00 - step or continue"
+            "loaded 5 bytes, stopped at 7D00 — Step or Resume"
         );
         let running = Loaded {
             started: Some(0x7D00),

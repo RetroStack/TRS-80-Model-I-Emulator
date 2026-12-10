@@ -180,7 +180,8 @@ fn work(
                     Err(payload) => {
                         agent = None;
                         let why = format!(
-                            "the machine stopped during that call ({})",
+                            "{} during that call ({})",
+                            trs80_host::MACHINE_STOPPED,
                             panic_text(&*payload)
                         );
                         let said = trouble(&call, "did not finish", &why);

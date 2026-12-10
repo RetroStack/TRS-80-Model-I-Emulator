@@ -297,9 +297,7 @@ impl Agent {
             // unlike `bas` and `asm` it can only arrive as a path — `source` is a
             // `String`.
             ("load", "cmd") => {
-                let Some(path) = &r.path else {
-                    return Err(bad("load cmd needs a path"));
-                };
+                let path = &super::request::need_path(&r, "load cmd")?;
                 let bytes = super::request::read_file(path)?;
                 let image = trs80_asm::out::read_cmd(&bytes)
                     .map_err(|e| bad(format!("{}: {e}", path.display())))?;

@@ -40,10 +40,7 @@ struct TRS80App: App {
     private func start() {
         guard machine == nil else { return }
         defer { tried = true }
-        let look = Look(
-            green: UserDefaults.standard.bool(forKey: "green"),
-            scanlines: UserDefaults.standard.bool(forKey: "scanlines")
-        )
+        let look = Look.saved(in: .standard)
         let config = UserDefaults.standard.string(forKey: "config") ?? ""
         guard let started = Machine(config: config, look: look) else {
             // A saved machine that this build refuses — because a preset was renamed, or

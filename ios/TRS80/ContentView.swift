@@ -7,8 +7,8 @@ struct ContentView: View {
     let machine: Machine
     let audio: Audio
 
-    @AppStorage("green") private var green = false
-    @AppStorage("scanlines") private var scanlines = false
+    @AppStorage("green") private var green = Look().green
+    @AppStorage("scanlines") private var scanlines = Look().scanlines
     @AppStorage("sound") private var soundWanted = false
     /// The machine someone last chose, so the app comes back as they left it.
     @AppStorage("config") private var savedConfig = ""

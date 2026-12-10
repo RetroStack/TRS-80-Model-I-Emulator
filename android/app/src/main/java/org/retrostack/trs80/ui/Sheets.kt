@@ -418,12 +418,12 @@ fun SettingsSheet(
 
         Heading("Display")
         Toggle(
-            "Green screen",
+            "Green phosphor",
             "For anyone who had a monitor rather than a television",
             look.green,
         ) { onLook(look.copy(green = it)) }
         Toggle(
-            "Scanlines",
+            "Scanline gaps",
             "A softening between scans, half a dot tall — not a fence",
             look.scanlines,
         ) { onLook(look.copy(scanlines = it)) }

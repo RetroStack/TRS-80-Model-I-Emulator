@@ -188,8 +188,8 @@ class MainActivity : ComponentActivity() {
 
         val prefs = getSharedPreferences("trs80", MODE_PRIVATE)
         val look = Look(
-            green = prefs.getBoolean("green", false),
-            scanlines = prefs.getBoolean("scanlines", false),
+            green = prefs.getBoolean("green", Look().green),
+            scanlines = prefs.getBoolean("scanlines", Look().scanlines),
         )
         // The machine someone last chose, so the app comes back as they left it. Empty
         // means the default 16K, which is what most Model I software assumed.

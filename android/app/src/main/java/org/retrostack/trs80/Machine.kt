@@ -32,9 +32,12 @@ data class Status(
     val speed: Double = 1.0,
 )
 
-/** How the picture is tinted and whether it is scanned. */
+/**
+ * How the picture is tinted and whether it is scanned. The defaults are a first launch's, as the
+ * desktop's: the gaps on, the phosphor white. The phones started with the gaps off.
+ */
 @Immutable
-data class Look(val green: Boolean = false, val scanlines: Boolean = false)
+data class Look(val green: Boolean = false, val scanlines: Boolean = true)
 
 /**
  * Where the editor starts: [origin], where a source with no `ORG` of its own is assembled, and

@@ -95,7 +95,7 @@ struct SettingsSheet: View {
                     Toggle(isOn: $look.green) {
                         Label {
                             VStack(alignment: .leading) {
-                                Text("Green screen")
+                                Text("Green phosphor")
                                 Text("For anyone who had a monitor rather than a television")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
@@ -103,7 +103,7 @@ struct SettingsSheet: View {
                     }
                     Toggle(isOn: $look.scanlines) {
                         VStack(alignment: .leading) {
-                            Text("Scanlines")
+                            Text("Scanline gaps")
                             Text("A softening between scans, half a dot tall — not a fence")
                                 .font(.caption).foregroundStyle(.secondary)
                         }

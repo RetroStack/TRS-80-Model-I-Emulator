@@ -17,10 +17,20 @@ struct Status: Equatable {
     var speed: Double = 1
 }
 
-/// How the picture is tinted and whether it is scanned.
+/// How the picture is tinted and whether it is scanned. The defaults are a first launch's, as the
+/// desktop's: the gaps on, the phosphor white. The phones started with the gaps off.
 struct Look: Equatable {
     var green = false
-    var scanlines = false
+    var scanlines = true
+
+    /// The look kept in `defaults`, and a first launch's where nothing is kept yet: `bool(forKey:)`
+    /// reads a missing key as off.
+    static func saved(in defaults: UserDefaults) -> Look {
+        Look(
+            green: defaults.object(forKey: "green") as? Bool ?? Look().green,
+            scanlines: defaults.object(forKey: "scanlines") as? Bool ?? Look().scanlines
+        )
+    }
 }
 
 /// An address as the bridge takes it. The machine's address space is sixteen bits and the bridge

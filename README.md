@@ -348,6 +348,26 @@ the media library and the RetroStore, the assembler and its chat, and the debugg
 built from this repository: see [android/README.md](android/README.md) and
 [ios/README.md](ios/README.md) for what each does, how to build it and how it is tested.
 
+**What each one remembers.** The desktop window writes its choices into `trs80.toml` when the
+window closes, if General's "Save these settings when the window closes" is ticked, or when
+"Save settings now" is pressed. The phones keep theirs in the app's own preferences the moment
+they change.
+
+| | Desktop window | Android and iOS |
+|---|---|---|
+| The machine | yes | yes |
+| Scanline gaps and green phosphor | yes | yes |
+| Sound on or off | yes | yes |
+| The speed | yes | no: each launch starts at 1x |
+| The disks and tapes in the drives | yes, while the files are still there | no: the drives start empty; the library keeps the files |
+| ROM and character-generator files, folders | yes | none to name: the ROM is built in |
+| What the RS-232 card is plugged into | yes | nothing to plug it into |
+| The game pad's keys, and whether the drawn keyboard is out | no game pad or drawn keyboard | yes |
+| The chat's provider, model and address | yes, as Save is pressed, when a settings file is kept | yes, as Save is pressed |
+| The chat's key | the system keyring | the Android Keystore or the iOS Keychain |
+
+A first launch has the scanline gaps on and the phosphor white everywhere.
+
 ## For an agent
 
 ```json

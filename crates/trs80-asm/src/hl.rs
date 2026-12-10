@@ -203,16 +203,10 @@ pub fn spans(line: &str) -> Vec<Span> {
 /// An identifier in an operand slot: a register, a flag, or a name.
 ///
 /// The condition-before-register order on a branch is the assembler's own rule, not a
-/// guess. `Pass::line` computes `let branch = matches!(word, "JP" | "JR" | "CALL" | "RET")`
-/// and hands it to `operands` for exactly this reason: `RET C` returns on carry, while
-/// `LD C,5` loads a register, and the only thing that tells them apart is the mnemonic.
+/// guess: [`inst::takes_condition`], which `Pass::line` asks too. `RET C` returns on carry,
+/// while `LD C,5` loads a register, and the only thing that tells them apart is the mnemonic.
 fn classify_operand(operation: Option<&str>, first: bool, text: &str) -> Kind {
-    let branch = operation.is_some_and(|m| {
-        matches!(
-            m.to_ascii_uppercase().as_str(),
-            "JP" | "JR" | "CALL" | "RET"
-        )
-    });
+    let branch = operation.is_some_and(inst::takes_condition);
     if branch && first && inst::cond(text).is_some() {
         return Kind::Condition;
     }
@@ -315,9 +309,8 @@ mod tests {
     /// **The rule that needs the assembler's own answer.** `C` is a register or a flag
     /// depending entirely on the mnemonic in front of it.
     ///
-    /// `Pass::line` computes `let branch = matches!(word, "JP" | "JR" | "CALL" | "RET")` for
-    /// exactly this reason and hands it to `operands`. Getting it wrong here would colour
-    /// `RET C` as if it returned a register.
+    /// `Pass::line` asks `inst::takes_condition` for exactly this reason and hands the answer
+    /// to `operands`. Getting it wrong here would colour `RET C` as if it returned a register.
     #[test]
     fn a_condition_is_told_from_a_register_by_its_mnemonic() {
         assert_eq!(coloured("\tRET\tC")[1], ("C", Kind::Condition));

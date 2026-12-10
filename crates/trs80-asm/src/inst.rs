@@ -105,6 +105,32 @@ impl Reg16 {
 }
 
 pub const COND: [&str; 8] = ["NZ", "Z", "NC", "C", "PO", "PE", "P", "M"];
+
+/// Every mnemonic this assembler encodes, for telling labels from instructions. Beside the
+/// tables and the match in [`encode`] that define the set, and checked against them.
+pub(crate) const MNEMONICS: &[&str] = &[
+    "LD", "PUSH", "POP", "EX", "EXX", "ADD", "ADC", "SUB", "SBC", "AND", "XOR", "OR", "CP", "INC",
+    "DEC", "DAA", "CPL", "NEG", "CCF", "SCF", "NOP", "HALT", "DI", "EI", "IM", "RLCA", "RLA",
+    "RRCA", "RRA", "RLC", "RL", "RRC", "RR", "SLA", "SRA", "SLL", "SRL", "RLD", "RRD", "BIT",
+    "SET", "RES", "JP", "JR", "DJNZ", "CALL", "RET", "RETI", "RETN", "RST", "IN", "OUT", "LDI",
+    "LDIR", "LDD", "LDDR", "CPI", "CPIR", "CPD", "CPDR", "INI", "INIR", "IND", "INDR", "OUTI",
+    "OTIR", "OUTD", "OTDR",
+];
+
+/// Whether `name` is an instruction this assembler encodes, in any case.
+pub(crate) fn is_mnemonic(name: &str) -> bool {
+    MNEMONICS.contains(&name.to_ascii_uppercase().as_str())
+}
+
+/// Whether a condition, rather than a register, comes first in this mnemonic's operands. That is
+/// what tells `RET C`, which returns on carry, from `LD C,5`, which loads a register: only the
+/// mnemonic in front says which `C` it is. The pass and the highlighter both ask.
+pub(crate) fn takes_condition(mnemonic: &str) -> bool {
+    matches!(
+        mnemonic.to_ascii_uppercase().as_str(),
+        "JP" | "JR" | "CALL" | "RET"
+    )
+}
 const R8_NAMES: [&str; 8] = ["B", "C", "D", "E", "H", "L", "(HL)", "A"];
 const ALU: [&str; 8] = ["ADD", "ADC", "SUB", "SBC", "AND", "XOR", "OR", "CP"];
 const ROT: [&str; 8] = ["RLC", "RRC", "RL", "RR", "SLA", "SRA", "SLL", "SRL"];
@@ -740,6 +766,43 @@ impl Op {
             Op::PortC => "(C)".to_string(),
             Op::I => "I".to_string(),
             Op::R => "R".to_string(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The list that tells a label from an instruction and the encoder that knows the
+    /// instructions are one set. The list lived in lib.rs with nothing checking it against the
+    /// encoder, so an instruction added to one could be missing from the other.
+    #[test]
+    fn every_listed_mnemonic_is_one_the_encoder_knows() {
+        for m in MNEMONICS {
+            let e = encode(m, &Op::None, &Op::None, &Op::None, 0, false);
+            assert!(
+                !e.is_err_and(|e| e.message.starts_with("unknown instruction")),
+                "{m}"
+            );
+        }
+        let tables = ALU.iter().chain(&ROT);
+        let named = BLOCK.iter().chain(&SIMPLE).map(|(n, _)| n);
+        for name in tables.chain(named) {
+            assert!(MNEMONICS.contains(name), "{name} is encoded but not listed");
+        }
+        assert!(is_mnemonic("ldir") && !is_mnemonic("DB") && !is_mnemonic("LOOP"));
+    }
+
+    /// The branches whose first operand is a condition: one rule for the pass, which decides
+    /// what `RET C` means, and the highlighter, which colours it. Each wrote its own.
+    #[test]
+    fn a_condition_comes_first_only_on_a_branch() {
+        for m in ["JP", "jr", "Call", "RET"] {
+            assert!(takes_condition(m), "{m}");
+        }
+        for m in ["LD", "DJNZ", "RST", "PUSH"] {
+            assert!(!takes_condition(m), "{m}");
         }
     }
 }

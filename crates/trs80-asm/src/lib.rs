@@ -465,8 +465,8 @@ pub(crate) fn is_label(
         return false;
     }
     let ignored = IGNORED.contains(&word.trim_start_matches('.').to_ascii_uppercase().as_str());
-    let code_follows = next.is_some_and(|n| is_mnemonic(n) || is_directive(n));
-    let known = (is_directive(word) && !(ignored && code_follows)) || is_mnemonic(word);
+    let code_follows = next.is_some_and(|n| inst::is_mnemonic(n) || is_directive(n));
+    let known = (is_directive(word) && !(ignored && code_follows)) || inst::is_mnemonic(word);
     !known
 }
 
@@ -1047,10 +1047,7 @@ impl Pass {
         }
 
         let start = self.pc;
-        let branch = matches!(
-            word.to_ascii_uppercase().as_str(),
-            "JP" | "JR" | "CALL" | "RET"
-        );
+        let branch = inst::takes_condition(&word);
         let (a, b, c) = self.operands(&mut p, syms, branch)?;
         if !p.at_end() {
             return Err("trailing text after the operands".into());
@@ -1430,20 +1427,6 @@ impl Parser<'_> {
     fn toks_at(&self, i: usize) -> Option<&Tok> {
         self.slice().get(i).map(|s| &s.tok)
     }
-}
-
-/// Every mnemonic this assembler knows, for telling labels from instructions.
-fn is_mnemonic(name: &str) -> bool {
-    const NAMES: &[&str] = &[
-        "LD", "PUSH", "POP", "EX", "EXX", "ADD", "ADC", "SUB", "SBC", "AND", "XOR", "OR", "CP",
-        "INC", "DEC", "DAA", "CPL", "NEG", "CCF", "SCF", "NOP", "HALT", "DI", "EI", "IM", "RLCA",
-        "RLA", "RRCA", "RRA", "RLC", "RL", "RRC", "RR", "SLA", "SRA", "SLL", "SRL", "RLD", "RRD",
-        "BIT", "SET", "RES", "JP", "JR", "DJNZ", "CALL", "RET", "RETI", "RETN", "RST", "IN", "OUT",
-        "LDI", "LDIR", "LDD", "LDDR", "CPI", "CPIR", "CPD", "CPDR", "INI", "INIR", "IND", "INDR",
-        "OUTI", "OTIR", "OUTD", "OTDR",
-    ];
-    let u = name.to_ascii_uppercase();
-    NAMES.contains(&u.as_str())
 }
 
 #[cfg(test)]

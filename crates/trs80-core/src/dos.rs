@@ -66,9 +66,11 @@ impl Dos {
 
     /// The double-density adapter this system expects, if any.
     ///
-    /// All three of these are single-density Model I systems, so all three want none —
-    /// but a TRSDOS 2.7 entry would want one, and the field is what stops `--dos` from
-    /// silently building a machine the disk cannot boot.
+    /// All three of these are single-density Model I systems, so all three want none: `--dos`
+    /// knows single-density systems only. TRSDOS 2.7DD, which boots on either doubler, is
+    /// not in the catalogue, since a Percom build and a Radio Shack build would each need an
+    /// image verified as these are. The field is what would stop `--dos` from silently
+    /// building a machine such a disk cannot boot.
     pub const fn doubler(self) -> Doubler {
         match self {
             Dos::Ldos | Dos::Trsdos23 | Dos::Newdos80 => Doubler::None,

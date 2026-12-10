@@ -429,7 +429,8 @@ schema budget is unchanged. Two are worth calling out:
   overlay, so a checkpoint really does undo them, and reach the file on eject or a
   write-back; at the end of a session they are kept only with `--save-disks` or the
   General tab's write-back tick, and are otherwise discarded with a warning.
-  TRSDOS 2.3 boots to `DOS READY`; TRSDOS 2.7DD boots on either doubler.
+  TRSDOS 2.3 boots to `DOS READY`; TRSDOS 2.7DD boots on either doubler, from a disk
+  of your own: `--dos` and `dos fetch` know only the single-density systems.
 - **The RS-232-C card**: an HD6402 and a COM8116 on `E8`–`EB`, with the Expansion
   Interface decoding eight ports and the card claiming four. Both directions run at
   their own baud rate, the frame format changes how long a character takes, and

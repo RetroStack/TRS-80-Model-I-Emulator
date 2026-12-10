@@ -394,7 +394,9 @@ impl Fdc {
             // The low nibble picks conditions to interrupt on; with none set the command
             // simply stops the controller without raising anything. `I3` is now; `I2` is
             // each index pulse, not now. The ready transitions `I1` and `I0` are taken as
-            // now, as before.
+            // now. On this board READY is the drive-select latch (`Z46A`), which the
+            // controller sees only as each access hands it `select`, so it has no edge of its
+            // own to wait for; a driver that asks for one is answered at once.
             self.intrq_at = if cmd & 0x0B != 0 {
                 cycle
             } else {
@@ -529,16 +531,20 @@ impl Fdc {
         let mut elapsed = steps * rate;
         if verify {
             elapsed += ms(SETTLE_MS);
-            // A verify reads the next ID field and checks it names the track the register
-            // claims. An empty drive fails, which is one way software finds out there is
-            // nothing to read.
+            // A verify reads ID fields, at the density this controller reads, until one names
+            // the track the register claims. An empty drive fails, which is one way software
+            // finds out there is nothing to read, and so does a track in the other density:
+            // an FD1771 cannot read MFM at all. It took the first ID field whatever its
+            // density.
             let want = self.chips[self.active as usize].track;
             let side = self.side;
+            let density = self.density();
             let ok = present
-                && self.drives[n]
-                    .track(side)
-                    .and_then(|t| t.sector_at(0))
-                    .is_some_and(|f| !f.id_crc_error && f.id.track == want);
+                && self.drives[n].track(side).is_some_and(|t| {
+                    (0..t.idams.len())
+                        .filter_map(|i| t.sector_at(i))
+                        .any(|f| f.density == density && !f.id_crc_error && f.id.track == want)
+                });
             if !ok {
                 self.chip_mut().status |= status::SEEK_ERROR;
             }

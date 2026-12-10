@@ -278,6 +278,14 @@ impl Fdc {
         let sector = self.chips[self.active as usize].sector;
         let track = self.chips[self.active as usize].track;
         let side = self.side;
+        // The FD1791's side compare: with `C` (bit 1) set, an ID field must name side `S`
+        // (bit 3). The FD1771 has neither; its bit 3 is `B`, which asks for non-IBM sector
+        // lengths, and those are not modelled: a sector is as long as its ID's size code says,
+        // as JV3 and DMK store it.
+        let compare = match self.active {
+            Controller::Fd1791 if cmd & 0x02 != 0 => Some((cmd >> 3) & 1),
+            _ => None,
+        };
 
         // From where the head is, not from the index hole: two sectors sharing a number
         // must come back in the order they pass under it. The ID field has to name the
@@ -286,7 +294,7 @@ impl Fdc {
         let from = self.drives[n].next_idam(side, cycle, byte_time(density));
         let Some((found, mark)) = self.drives[n]
             .track(side)
-            .and_then(|t| usable(t, from, track, sector, density, writing))
+            .and_then(|t| usable(t, from, track, sector, compare, density, writing))
         else {
             // Five revolutions of looking, then RECORD NOT FOUND — which is also what an
             // empty drive produces, because there is nothing to find.
@@ -573,12 +581,13 @@ fn usable(
     from: usize,
     track: u8,
     sector: u8,
+    side: Option<u8>,
     density: Density,
     writing: bool,
 ) -> Option<(FoundSector, usize)> {
     let mut at = from;
     for _ in 0..t.idams.len() {
-        let found = t.find_on(at, track, sector, None, density)?;
+        let found = t.find_on(at, track, sector, side, density)?;
         let mark = match found.dam {
             Some((off, _)) => Some(off as usize),
             None if writing => t.write_mark_at(&found),
@@ -1092,6 +1101,63 @@ mod tests {
             );
             assert_eq!(track.read_sector_data(&found).unwrap()[0], 0x40 | sector);
         }
+    }
+
+    /// The FD1791 compares each ID field's side byte with the command's `S` when its `C` is
+    /// set, and passes over a sector from the other side. It compared nothing, so a read
+    /// asking for side 1 found side 0's sector.
+    #[test]
+    fn a_1791_read_that_compares_the_side_passes_over_the_other_side() {
+        let mut f = fdc_with(crate::config::Doubler::Percom);
+        f.set_controller(Controller::Fd1791);
+        over(&mut f, 1);
+        let mut cycle = 0u64;
+        f.write(REG_COMMAND, 0xF4, cycle, SEL0);
+        feed(&mut f, &mfm_format(1, 18), &mut cycle);
+        let mut cycle = settle(&f, cycle);
+
+        // C set and S = 1: every ID on this track says side 0.
+        f.write(REG_SECTOR, 3, cycle, SEL0);
+        f.write(REG_COMMAND, 0x8A, cycle, SEL0);
+        let done = settle(&f, cycle);
+        assert!(
+            f.status(done, SEL0) & status::NOT_FOUND != 0,
+            "side 1 read as side 0"
+        );
+
+        // C set and S = 0: found.
+        cycle = done;
+        f.write(REG_SECTOR, 3, cycle, SEL0);
+        f.write(REG_COMMAND, 0x82, cycle, SEL0);
+        let out = drain(&mut f, 256, &mut cycle);
+        assert_eq!(out[0], 0x43);
+    }
+
+    /// A verify reads ID fields at the density its controller reads. The FD1771 cannot read
+    /// an MFM track at all, so a Seek with verify onto one fails; it took the first ID field
+    /// whatever its density, and passed. The FD1791 verifies the same track.
+    #[test]
+    fn an_fd1771_verify_on_an_mfm_track_is_a_seek_error() {
+        let mut f = fdc_with(crate::config::Doubler::Percom);
+        f.set_controller(Controller::Fd1791);
+        over(&mut f, 1);
+        let mut cycle = 0u64;
+        f.write(REG_COMMAND, 0xF4, cycle, SEL0);
+        feed(&mut f, &mfm_format(1, 18), &mut cycle);
+        let cycle = settle(&f, cycle);
+
+        let verify = |f: &mut Fdc, cycle: u64| {
+            f.write(REG_TRACK, 1, cycle, SEL0);
+            f.write(REG_DATA, 1, cycle, SEL0);
+            f.write(REG_COMMAND, 0x14, cycle, SEL0);
+            let done = settle(f, cycle);
+            (f.status(done, SEL0) & status::SEEK_ERROR, done)
+        };
+        f.set_controller(Controller::Fd1771);
+        let (error, done) = verify(&mut f, cycle);
+        assert_ne!(error, 0, "the FD1771 verified an MFM track");
+        f.set_controller(Controller::Fd1791);
+        assert_eq!(verify(&mut f, done).0, 0, "the FD1791 could not verify it");
     }
 
     /// Formatting a cylinder the image does not have. Blank disks have thirty-five tracks

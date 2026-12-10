@@ -139,10 +139,11 @@ pub struct Emu {
     /// the thumb is, and whether a button is down. Everything that turns that into keys is in
     /// [`crate::pad`], where a test can reach it.
     pad: pad::Pad,
-    /// The stick's keys and the buttons' keys, kept apart so that moving the stick cannot
-    /// release a button the other thumb is holding.
+    /// The stick's keys, and which buttons are down, by index, kept apart so that moving the
+    /// stick cannot release a button the other thumb is holding. What is posted is the two
+    /// together: a key the stick and a button both hold is let go when neither does.
     stick_held: u64,
-    buttons_held: u64,
+    buttons_down: u64,
     /// The RetroStore, as far as it has been fetched.
     ///
     /// Held here so that what to fetch next, what each title needs and whether this machine
@@ -285,7 +286,7 @@ impl Emu {
             breaks: SourceBreaks::default(),
             pad: pad::Pad::default(),
             stick_held: 0,
-            buttons_held: 0,
+            buttons_down: 0,
             store: trs80_retrostore::Store::new(),
             flash: Default::default(),
             names: Names::default(),
@@ -994,33 +995,32 @@ impl Emu {
     /// `dy` is negative upwards — screen coordinates, which is what both platforms' touch
     /// APIs hand over.
     pub fn pad_stick(&mut self, dx: f32, dy: f32) {
-        let next = self.pad.stick_mask(dx, dy, self.stick_held);
-        self.change(self.stick_held, next);
-        self.stick_held = next;
+        let before = self.pad_lit();
+        self.stick_held = self.pad.stick_mask(dx, dy, self.stick_held);
+        self.change(before, self.pad_lit());
     }
 
     /// One of the buttons under the right thumb. `index` 0 is the bottom one.
     pub fn pad_button(&mut self, index: usize, down: bool) {
-        let Some(button) = self.pad.buttons.get(index) else {
+        if index >= self.pad.buttons.len() || index >= 64 {
             return;
-        };
-        let bit = 1u64 << (button.code & 63);
-        let next = if down {
-            self.buttons_held | bit
+        }
+        let before = self.pad_lit();
+        let bit = 1u64 << index;
+        if down {
+            self.buttons_down |= bit;
         } else {
-            self.buttons_held & !bit
-        };
-        self.change(self.buttons_held, next);
-        self.buttons_held = next;
+            self.buttons_down &= !bit;
+        }
+        self.change(before, self.pad_lit());
     }
 
     /// Everything the pad is holding, released. For a thumb that left the screen, and for the
     /// app going to the background.
     pub fn pad_release(&mut self) {
-        self.change(self.stick_held, 0);
-        self.change(self.buttons_held, 0);
+        self.change(self.pad_lit(), 0);
         self.stick_held = 0;
-        self.buttons_held = 0;
+        self.buttons_down = 0;
     }
 
     /// What the pad is holding, for the app to draw pressed.
@@ -1029,7 +1029,14 @@ impl Emu {
     /// posted — including the second key of a diagonal, which no gesture handler would know
     /// about on its own.
     pub fn pad_lit(&self) -> u64 {
-        self.stick_held | self.buttons_held
+        let buttons = self
+            .pad
+            .buttons
+            .iter()
+            .enumerate()
+            .filter(|&(n, _)| n < 64 && self.buttons_down & (1 << n) != 0)
+            .fold(0, |keys, (_, b)| keys | 1u64 << (b.code & 63));
+        self.stick_held | buttons
     }
 
     /// Post the difference between two masks, and nothing else.
@@ -1075,7 +1082,7 @@ impl Emu {
         // And what the pad remembers holding: left set, the same direction or button pressed
         // again changed nothing, so it posted nothing.
         self.stick_held = 0;
-        self.buttons_held = 0;
+        self.buttons_down = 0;
     }
 
     /// Type a string, with the key-down and key-up timings the ROM expects, and say what was
@@ -4240,6 +4247,39 @@ mod tests {
         e.note(Some(note.clone()));
         assert_eq!(e.take_note(), Some(note));
         assert_eq!(e.take_note(), None, "once");
+        e.shutdown();
+    }
+
+    /// A key the stick and a button both hold stays held until both let go, and so does one two
+    /// buttons hold. Each was posted on its own, on one plane, so letting go of a button mapped
+    /// to UP let UP go while the stick still held it up.
+    #[test]
+    fn a_key_held_twice_on_the_pad_stays_held_until_both_let_go() {
+        const UP: u8 = 51;
+        let mut e = emu("pad-shared");
+        e.pad.buttons[0].code = UP;
+        e.pad.buttons[1].code = UP;
+        let up_held = |e: &Emu| {
+            e.session.with(|c| {
+                c.machine.run_cycles(20_000);
+                c.machine.peek(0x3840) & 0x08 != 0
+            })
+        };
+        e.pad_stick(0.0, -1.0);
+        e.pad_button(0, true);
+        e.pad_button(0, false);
+        assert_ne!(e.pad_lit() & (1 << UP), 0, "the stick still holds UP");
+        assert!(up_held(&e), "and so does the machine");
+        e.pad_stick(0.0, 0.0);
+        assert!(!up_held(&e));
+
+        e.pad_button(0, true);
+        e.pad_button(1, true);
+        e.pad_button(0, false);
+        assert!(up_held(&e), "the second button still holds UP");
+        e.pad_button(1, false);
+        assert!(!up_held(&e));
+        assert_eq!(e.pad_lit(), 0);
         e.shutdown();
     }
 

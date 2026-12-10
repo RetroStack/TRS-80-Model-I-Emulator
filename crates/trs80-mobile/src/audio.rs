@@ -42,7 +42,8 @@ pub const RING_FRAMES: usize = 8192;
 /// The shared half: the buffer and its two indices.
 ///
 /// `write` is only ever advanced by the machine thread and `read` only by the audio
-/// thread, which is what makes this sound without a lock.
+/// thread, which is what makes this sound without a lock. A flush, from the app's thread,
+/// asks the audio thread to skip ahead rather than moving `read` itself.
 pub struct Ring {
     /// `UnsafeCell` would be the textbook choice; a boxed slice of `AtomicU32` holding
     /// bit patterns keeps the whole thing in safe Rust for the price of one `to_bits`
@@ -51,6 +52,12 @@ pub struct Ring {
     buf: Box<[std::sync::atomic::AtomicU32]>,
     write: AtomicUsize,
     read: AtomicUsize,
+    /// Where a flush asked the reader to skip to, the write index when it was asked, and
+    /// whether one is waiting. `flush` stored `read` itself, where a pull under way could
+    /// store its own over it: the stale tail played on, and a push between the two filled
+    /// the ring past what it holds.
+    flush_to: AtomicUsize,
+    flush_asked: AtomicBool,
     /// Frames the producer had to throw away. Never reset; the app reports the delta.
     dropped: AtomicU64,
     rate: u32,
@@ -64,6 +71,8 @@ impl Ring {
                 .collect(),
             write: AtomicUsize::new(0),
             read: AtomicUsize::new(0),
+            flush_to: AtomicUsize::new(0),
+            flush_asked: AtomicBool::new(false),
             dropped: AtomicU64::new(0),
             rate,
         })
@@ -73,16 +82,34 @@ impl Ring {
         self.rate
     }
 
+    /// Where playing starts: the read index, or where a flush waiting for the reader will
+    /// move it, which is what is left to play.
+    fn start(&self) -> usize {
+        let read = self.read.load(Ordering::Acquire);
+        if self.flush_asked.load(Ordering::Acquire) {
+            let to = self.flush_to.load(Ordering::Acquire);
+            if to.wrapping_sub(read) <= RING_FRAMES {
+                return to;
+            }
+        }
+        read
+    }
+
     fn queued(&self) -> usize {
         self.write
             .load(Ordering::Acquire)
-            .wrapping_sub(self.read.load(Ordering::Acquire))
+            .wrapping_sub(self.start())
     }
 
     fn free(&self) -> usize {
         // One slot is always held back, so a full ring is distinguishable from an empty
-        // one without a third index.
-        RING_FRAMES - 1 - self.queued().min(RING_FRAMES - 1)
+        // one without a third index. Counted from `read`, not from a flush the reader has
+        // yet to take up: until it has, a pull under way may still be reading those slots.
+        let held = self
+            .write
+            .load(Ordering::Acquire)
+            .wrapping_sub(self.read.load(Ordering::Acquire));
+        RING_FRAMES - 1 - held.min(RING_FRAMES - 1)
     }
 
     pub fn dropped(&self) -> u64 {
@@ -95,8 +122,19 @@ impl Ring {
     /// The consumer side. Safe to call from a real-time audio callback: no lock, no
     /// allocation, no syscall.
     pub fn pull(&self, out: &mut [f32]) -> usize {
-        let read = self.read.load(Ordering::Relaxed);
-        let have = self.queued().min(out.len());
+        let mut read = self.read.load(Ordering::Relaxed);
+        if self.flush_asked.swap(false, Ordering::Acquire) {
+            let to = self.flush_to.load(Ordering::Relaxed);
+            // Forward only: a pull that ran past the place already played what it skips.
+            if to.wrapping_sub(read) <= RING_FRAMES {
+                read = to;
+            }
+        }
+        let have = self
+            .write
+            .load(Ordering::Acquire)
+            .wrapping_sub(read)
+            .min(out.len());
         for (i, slot) in out.iter_mut().take(have).enumerate() {
             let at = read.wrapping_add(i) % RING_FRAMES;
             *slot = f32::from_bits(self.buf[at].load(Ordering::Relaxed));
@@ -107,13 +145,14 @@ impl Ring {
 
     /// Throw away everything queued — for a pause, or a reset.
     ///
-    /// Called from the app's thread rather than from either end of the ring, which is
-    /// why it moves `read` rather than `write`: the consumer can safely skip forward
-    /// past samples that are already written, whereas rewinding the producer would race
-    /// with a push in flight.
+    /// Called from the app's thread rather than from either end of the ring, which is why
+    /// it asks the consumer to skip forward, past samples already written, rather than
+    /// moving an index itself: rewinding the producer would race with a push in flight,
+    /// and moving `read` raced with a pull storing its own. The next pull takes it up.
     pub fn flush(&self) {
-        self.read
-            .store(self.write.load(Ordering::Acquire), Ordering::Release);
+        self.flush_to
+            .store(self.write.load(Ordering::Acquire), Ordering::Relaxed);
+        self.flush_asked.store(true, Ordering::Release);
     }
 }
 
@@ -286,6 +325,51 @@ mod tests {
         let mut out = [0.0f32; 5];
         assert_eq!(ring.pull(&mut out), 5);
         assert_eq!(out, [1.0, 2.0, 3.0, 4.0, 5.0]);
+    }
+
+    /// A flush racing a pull and a push leaves the ring whole: it never holds more than it can,
+    /// and a flush with nothing pushed after it leaves nothing to play. `flush` stored the read
+    /// index from the app's thread, where a pull could be about to store its own over it, so
+    /// the stale tail played on, and a push between the two filled the ring past what it holds.
+    #[test]
+    fn a_flush_racing_a_pull_and_a_push_keeps_the_ring_whole() {
+        let ring = Ring::new(44_100);
+        let stop = Arc::new(AtomicBool::new(false));
+        let worst = Arc::new(AtomicUsize::new(0));
+        let producer = {
+            let (ring, stop, worst) = (Arc::clone(&ring), Arc::clone(&stop), Arc::clone(&worst));
+            std::thread::spawn(move || {
+                let mut sink = RingSink(ring);
+                while !stop.load(Ordering::Relaxed) {
+                    sink.push(&[1.0; 512]);
+                    worst.fetch_max(sink.queued(), Ordering::Relaxed);
+                }
+            })
+        };
+        let consumer = {
+            let (ring, stop) = (Arc::clone(&ring), Arc::clone(&stop));
+            std::thread::spawn(move || {
+                let mut out = vec![0.0f32; 300];
+                while !stop.load(Ordering::Relaxed) {
+                    ring.pull(&mut out);
+                }
+            })
+        };
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while std::time::Instant::now() < until {
+            ring.flush();
+        }
+        stop.store(true, Ordering::Relaxed);
+        producer.join().unwrap();
+        consumer.join().unwrap();
+        let worst = worst.load(Ordering::Relaxed);
+        assert!(
+            worst < RING_FRAMES,
+            "the ring held {worst} of {RING_FRAMES}"
+        );
+        ring.flush();
+        let mut out = vec![0.0f32; 64];
+        assert_eq!(ring.pull(&mut out), 0, "a flush left frames to play");
     }
 
     /// Flushing drops what is queued without disturbing the producer.

@@ -2322,13 +2322,16 @@ impl App {
                             ui.multiply_opacity(0.45);
                         }
                         ui.add(
-                            egui::Slider::new(&mut ratio, 0.1..=20.0)
-                                .logarithmic(true)
-                                .show_value(false)
-                                // Fill the rail up to the handle. Two cues rather than one:
-                                // the groove says "there is a track here" and the fill says
-                                // "and it is set this far along".
-                                .trailing_fill(true),
+                            egui::Slider::new(
+                                &mut ratio,
+                                trs80_host::Speed::SLIDER_LOW..=trs80_host::Speed::SLIDER_HIGH,
+                            )
+                            .logarithmic(true)
+                            .show_value(false)
+                            // Fill the rail up to the handle. Two cues rather than one:
+                            // the groove says "there is a track here" and the fill says
+                            // "and it is set this far along".
+                            .trailing_fill(true),
                         )
                     })
                     .inner

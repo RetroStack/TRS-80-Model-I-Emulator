@@ -19,6 +19,14 @@ pub enum Speed {
 impl Speed {
     pub const AUTHENTIC: Speed = Speed::Ratio(1.0);
 
+    /// The speed slider's low end, as every front end draws it: a tenth of real speed, on a
+    /// logarithmic scale up to [`SLIDER_HIGH`](Self::SLIDER_HIGH). Max is a switch beside the
+    /// slider rather than its far end. The window uses these; both phones' contract tests pin
+    /// their sliders to them.
+    pub const SLIDER_LOW: f64 = 0.1;
+    /// The speed slider's high end: twenty times real speed.
+    pub const SLIDER_HIGH: f64 = 20.0;
+
     /// What `parse` accepts, for a caller refusing something else. Kept beside the
     /// parser so the two cannot drift.
     pub const ACCEPTS: &'static str =

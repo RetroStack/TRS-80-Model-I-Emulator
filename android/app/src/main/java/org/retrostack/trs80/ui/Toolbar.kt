@@ -365,10 +365,14 @@ fun IconButton(
  * running as fast as it can is a different mode, not a faster speed, and putting it on
  * the scale means it can be reached by accident with a thumb.
  */
+/** The speed slider's ends: the host's `Speed::SLIDER_LOW` and `SLIDER_HIGH`, pinned by a test. */
+internal const val SLIDER_LOW = 0.1
+internal const val SLIDER_HIGH = 20.0
+
 @Composable
 private fun SpeedGroup(speed: Double, onSpeed: (Double) -> Unit) {
     val max = speed <= 0.0
-    val shown = if (max) 20.0 else speed
+    val shown = if (max) SLIDER_HIGH else speed
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             if (max) "Max" else "${format(shown)}x",
@@ -380,9 +384,9 @@ private fun SpeedGroup(speed: Double, onSpeed: (Double) -> Unit) {
         Spacer(Modifier.width(6.dp))
         val speedName = stringResource(R.string.speed)
         Slider(
-            value = log10(shown.coerceIn(0.1, 20.0)).toFloat(),
+            value = log10(shown.coerceIn(SLIDER_LOW, SLIDER_HIGH)).toFloat(),
             onValueChange = { onSpeed(10.0.pow(it.toDouble())) },
-            valueRange = -1f..log10(20.0).toFloat(),
+            valueRange = log10(SLIDER_LOW).toFloat()..log10(SLIDER_HIGH).toFloat(),
             modifier = Modifier
                 .width(140.dp)
                 .semantics {

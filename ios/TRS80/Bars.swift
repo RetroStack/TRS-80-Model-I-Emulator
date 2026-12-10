@@ -322,8 +322,12 @@ struct SpeedControl: View {
     let speed: Double
     let onSpeed: (Double) -> Void
 
+    /// The slider's ends: the host's `Speed::SLIDER_LOW` and `SLIDER_HIGH`, pinned by a test.
+    static let low = 0.1
+    static let high = 20.0
+
     private var isMax: Bool { speed <= 0 }
-    private var shown: Double { isMax ? 20 : speed }
+    private var shown: Double { isMax ? Self.high : speed }
 
     var body: some View {
         HStack(spacing: 6) {
@@ -334,10 +338,10 @@ struct SpeedControl: View {
 
             Slider(
                 value: Binding(
-                    get: { log10(min(max(shown, 0.1), 20)) },
+                    get: { log10(min(max(shown, Self.low), Self.high)) },
                     set: { onSpeed(pow(10, $0)) }
                 ),
-                in: -1...log10(20)
+                in: log10(Self.low)...log10(Self.high)
             )
             .frame(width: 130)
             .accessibilityLabel("Speed")

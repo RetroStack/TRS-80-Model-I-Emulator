@@ -461,4 +461,17 @@ class LampTest {
         assertEquals(Lamp.Section.MACHINE, Lamp.RS232.section)
         assertEquals(Lamp.Section.MACHINE, Lamp.LOWERCASE.section)
     }
+
+    /**
+     * The speed slider runs between the host's two ends, which the desktop's slider uses too.
+     * Both apps and the window each wrote 0.1 and 20 out.
+     */
+    @Test
+    fun `the speed slider runs between the host's ends`() {
+        val pacer = File("../../crates/trs80-host/src/pacer.rs").readText()
+        fun end(name: String): Double =
+            Regex("""pub const $name: f64 = ([0-9.]+);""").find(pacer)!!.groupValues[1].toDouble()
+        assertEquals(end("SLIDER_LOW"), org.retrostack.trs80.ui.SLIDER_LOW, 0.0)
+        assertEquals(end("SLIDER_HIGH"), org.retrostack.trs80.ui.SLIDER_HIGH, 0.0)
+    }
 }

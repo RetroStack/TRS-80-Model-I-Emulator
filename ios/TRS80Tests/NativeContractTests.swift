@@ -639,6 +639,20 @@ struct LibraryTests {
         #expect(Native.lampCount == Lamp.allCases.count)
     }
 
+    /// The speed slider runs between the host's two ends, which the desktop's slider uses too.
+    /// Both apps and the window each wrote 0.1 and 20 out.
+    @Test("The speed slider runs between the host's ends")
+    func speedSliderEnds() throws {
+        let pacer = try String(
+            contentsOf: NativeContractTests.sharedDirectory
+                .deletingLastPathComponent()
+                .appendingPathComponent("trs80-host/src/pacer.rs"),
+            encoding: .utf8
+        )
+        #expect(pacer.contains("pub const SLIDER_LOW: f64 = \(SpeedControl.low);"))
+        #expect(pacer.contains("pub const SLIDER_HIGH: f64 = \(SpeedControl.high);"))
+    }
+
     /// The presets and the keyboard answer with no machine at all.
     ///
     /// Which is what lets a first-run screen offer a choice before one has been started.

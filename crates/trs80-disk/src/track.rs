@@ -74,6 +74,16 @@ impl FoundSector {
     }
 }
 
+/// What Write Sector writes ahead of a data field it lays down: the bytes it lets pass after
+/// the ID's CRC, then the zeros and the `A1` syncs before the mark. Both land the mark well
+/// inside the search below, so the next read finds it.
+const fn laid_field(density: Density) -> (usize, usize, usize) {
+    match density {
+        Density::Single => (11, 6, 0),
+        Density::Double => (22, 12, 3),
+    }
+}
+
 /// How far past an ID field a controller keeps looking for the data address mark
 /// before giving up and calling it a lost sector.
 ///
@@ -288,6 +298,42 @@ impl Track {
     }
 
     /// Read a sector's data field.
+    /// Where Write Sector puts this sector's data address mark: over the one already there,
+    /// or, after an ID field with no data field, where the controller lays one down. It counts
+    /// a gap past the ID's CRC (11 bytes in FM, 22 in MFM), then writes zeros (6, or 12 and
+    /// three `A1` syncs) and the mark. `None` when the field and its CRC would run off the
+    /// end of the track.
+    pub fn write_mark_at(&self, found: &FoundSector) -> Option<usize> {
+        let at = match found.dam {
+            Some((off, _)) => off as usize,
+            None => {
+                let id = self.idams.get(found.index)?.offset as usize;
+                let (gap, zeros, syncs) = laid_field(found.density);
+                id + 7 + gap + zeros + syncs
+            }
+        };
+        (at + 1 + found.id.len() + 2 <= self.bytes.len()).then_some(at)
+    }
+
+    /// Lay down the start of a data field after an ID field that has none, as Write Sector
+    /// does: the zeros, the syncs in MFM, and `mark`. The data and its CRC follow through
+    /// [`write_sector_data`](Self::write_sector_data). Whether the field fits; a sector that
+    /// already has a mark is left as it is.
+    pub fn lay_data_mark(&mut self, found: &FoundSector, mark: Dam) -> bool {
+        if found.dam.is_some() {
+            return true;
+        }
+        let Some(at) = self.write_mark_at(found) else {
+            return false;
+        };
+        let (_, zeros, syncs) = laid_field(found.density);
+        let from = at - syncs - zeros;
+        self.bytes[from..from + zeros].fill(0);
+        self.bytes[from + zeros..at].fill(A1);
+        self.bytes[at] = mark.byte();
+        true
+    }
+
     pub fn read_sector_data(&self, found: &FoundSector) -> Option<&[u8]> {
         let start = found.data_start()? as usize;
         let end = start + found.id.len();
@@ -329,6 +375,51 @@ impl Track {
 mod tests {
     use super::*;
     use alloc::vec;
+
+    /// Write Sector lays a data field down after an ID field that has none, where the
+    /// controller writes one: after the gap it counts, its zeros and, in MFM, the syncs.
+    #[test]
+    fn a_missing_data_field_is_laid_down_where_the_controller_writes_it() {
+        use crate::geometry::{blank_track, Layout};
+        for (layout, cylinder, gap) in [(Layout::TRSDOS_SD, 0, 17), (Layout::TRSDOS_DD, 1, 37)] {
+            let mut track = blank_track(&layout, cylinder, 0);
+            let (mark, _) = track.sector_at(0).unwrap().dam.unwrap();
+            track.bytes[mark as usize] = 0;
+            let found = track.sector_at(0).unwrap();
+            assert!(found.dam.is_none());
+
+            let id = track.idams[0].offset as usize;
+            assert_eq!(track.write_mark_at(&found), Some(id + 7 + gap));
+            assert!(track.lay_data_mark(&found, Dam::Fb));
+            let found = track.sector_at(0).unwrap();
+            assert_eq!(found.dam, Some(((id + 7 + gap) as u16, Dam::Fb)));
+            let data = vec![0x3C; found.id.len()];
+            track.write_sector_data(&found, &data);
+            assert_eq!(track.read_sector_data(&found).unwrap(), &data[..]);
+            assert!(!track.data_crc_error(&found), "{layout:?}");
+        }
+    }
+
+    /// A data field that would run off the end of the track is not laid down at all.
+    #[test]
+    fn a_data_field_that_would_run_off_the_track_is_not_laid() {
+        use crate::geometry::{blank_track, Layout};
+        let mut track = blank_track(&Layout::TRSDOS_SD, 0, 0);
+        let last = track.idams.len() - 1;
+        let id = track.idams[last].offset as usize;
+        let (mark, _) = track.sector_at(last).unwrap().dam.unwrap();
+        track.bytes[mark as usize] = 0;
+        track.bytes.truncate(id + 7 + 17 + 100);
+        let found = track.sector_at(last).unwrap();
+        assert!(found.dam.is_none());
+        assert_eq!(track.write_mark_at(&found), None);
+        assert!(!track.lay_data_mark(&found, Dam::Fb));
+        assert_eq!(
+            track.bytes.len(),
+            id + 7 + 17 + 100,
+            "it wrote past the end"
+        );
+    }
 
     /// The check value every CRC-16/CCITT implementation is measured against.
     #[test]

@@ -225,8 +225,10 @@ impl Fdc {
         self.precompensation
     }
 
-    /// `/MR` from `/SYSRES`. The chip resets and restores the head.
-    pub fn reset(&mut self) {
+    /// `/MR` from `/SYSRES`. The chip resets, and its Restore homes the drives the select
+    /// latch has selected, `select`: a reset leaves that latch alone, and a drive it does not
+    /// select never sees the steps.
+    pub fn reset(&mut self, select: u8) {
         self.chips = [Regs::restored(); 2];
         self.active = Controller::Fd1771;
         self.side = 0;
@@ -234,8 +236,10 @@ impl Fdc {
         self.busy_until = 0;
         self.intrq_at = u64::MAX;
         self.transfer = None;
-        for d in &mut self.drives {
-            d.seek_to(0);
+        for (n, d) in self.drives.iter_mut().enumerate() {
+            if select & (1 << n) != 0 {
+                d.seek_to(0);
+            }
         }
     }
 
@@ -253,6 +257,22 @@ impl Fdc {
     /// The next moment anything observable changes, for the run loop to bound on.
     pub fn next_wake(&self) -> u64 {
         self.intrq_at
+    }
+
+    /// When INTRQ next rises for a Force Interrupt waiting on the index (`I2`): the start of
+    /// the selected drive's next pulse. Never, when the last command was not one, or there is
+    /// no disk turning under a selected head to pulse.
+    fn on_index(&self, cycle: u64, select: u8) -> u64 {
+        let cmd = self.chip().command;
+        if cmd & 0xF0 != 0xD0 || cmd & 0x04 == 0 {
+            return u64::MAX;
+        }
+        match self.selected(select).map(|n| &self.drives[n]) {
+            Some(d) if d.spec.present && d.loaded() => {
+                cycle - d.angle(cycle) + crate::disk::CYCLES_PER_REVOLUTION
+            }
+            _ => u64::MAX,
+        }
     }
 
     fn busy(&self, cycle: u64) -> bool {
@@ -287,8 +307,9 @@ impl Fdc {
                 // Reading the status register clears INTRQ. This is the WD contract and
                 // the only thing that stops a handler re-entering for ever, because the
                 // Expansion Interface's own D6 buffer is not a latch and cannot clear
-                // anything itself.
-                self.intrq_at = u64::MAX;
+                // anything itself. A Force Interrupt on the index raises it again at the
+                // next pulse.
+                self.intrq_at = self.on_index(cycle, select);
                 self.status(cycle, select)
             }
             REG_TRACK => self.chip().track,
@@ -371,8 +392,14 @@ impl Fdc {
             regs.type1 = true;
             regs.status &= !(status::BUSY | status::DRQ);
             // The low nibble picks conditions to interrupt on; with none set the command
-            // simply stops the controller without raising anything.
-            self.intrq_at = if cmd & 0x0F != 0 { cycle } else { u64::MAX };
+            // simply stops the controller without raising anything. `I3` is now; `I2` is
+            // each index pulse, not now. The ready transitions `I1` and `I0` are taken as
+            // now, as before.
+            self.intrq_at = if cmd & 0x0B != 0 {
+                cycle
+            } else {
+                self.on_index(cycle, select)
+            };
             return;
         }
         if self.busy(cycle) {
@@ -414,8 +441,13 @@ impl Fdc {
         // never finds home. Its steps go nowhere, and nothing ever reads where they went.
         let present = self.drives[n].spec.present;
         let steps: u64;
+        // Seek steps from what the track register says towards the data register, one step
+        // at a time; it never knows where the head really is.
+        let (track_reg, target) = {
+            let r = &self.chips[self.active as usize];
+            (r.track, r.data)
+        };
         {
-            let target = self.chips[self.active as usize].data;
             let was_inwards = self.chips[self.active as usize].stepped_in;
             let drive = &mut self.drives[n];
             match cmd & 0xF0 {
@@ -430,8 +462,10 @@ impl Fdc {
                     drive.seek_to(0);
                 }
                 0x10 => {
-                    steps = (target as i16 - drive.head() as i16).unsigned_abs() as u64;
-                    drive.seek_to(target);
+                    steps = u64::from(target.abs_diff(track_reg));
+                    for _ in 0..steps {
+                        drive.step(target > track_reg);
+                    }
                 }
                 0x20 | 0x30 => {
                     steps = 1;
@@ -455,9 +489,20 @@ impl Fdc {
             r.head_loaded = head;
             r.status = 0;
             match cmd & 0xF0 {
-                0x00 if !present => r.status |= status::SEEK_ERROR,
-                0x00 => r.track = 0,
-                0x10 => r.track = r.data,
+                0x00 if !present => {
+                    r.stepped_in = false;
+                    r.status |= status::SEEK_ERROR;
+                }
+                0x00 => {
+                    r.stepped_in = false;
+                    r.track = 0;
+                }
+                0x10 => {
+                    if target != track_reg {
+                        r.stepped_in = target > track_reg;
+                    }
+                    r.track = r.data;
+                }
                 0x40 | 0x50 => {
                     r.stepped_in = true;
                     if update {
@@ -748,6 +793,82 @@ mod tests {
         assert_eq!(f.track_register(), 17);
     }
 
+    /// Seek steps the head by the difference between the data and track registers. The chip
+    /// never knows where the head is, only what its track register says, so a register that
+    /// is wrong takes the head somewhere else, and a verify then says so.
+    ///
+    /// The head went straight to the data register's track, so a lying track register was
+    /// quietly put right.
+    #[test]
+    fn seek_steps_by_the_difference_between_the_registers() {
+        let mut f = fdc();
+        f.drives[0].seek_to(17);
+        f.write(REG_TRACK, 0, 0, SEL0);
+        f.write(REG_DATA, 17, 0, SEL0);
+        f.write(REG_COMMAND, 0x10, 0, SEL0);
+        assert_eq!(
+            f.drives[0].head(),
+            34,
+            "the head went to the register's track"
+        );
+        assert_eq!(f.track_register(), 17);
+    }
+
+    /// A Step goes the way the last Seek or Restore went, as well as the last Step In or Step
+    /// Out. Those two never set it, so after a Restore a Step carried on inwards.
+    #[test]
+    fn seek_and_restore_set_the_direction_a_step_takes() {
+        let mut f = fdc();
+        f.write(REG_COMMAND, 0x40, 0, SEL0); // step in
+        let t = settle(&f, 0);
+        f.write(REG_COMMAND, 0x00, t, SEL0); // restore
+        let t = settle(&f, t);
+        f.write(REG_COMMAND, 0x20, t, SEL0); // step, against the outer stop
+        assert_eq!(f.drives[0].head(), 0, "a step after a restore went inwards");
+
+        let t = settle(&f, t);
+        f.drives[0].seek_to(20);
+        f.write(REG_TRACK, 20, t, SEL0);
+        f.write(REG_COMMAND, 0x50, t, SEL0); // step in, to 21
+        let t = settle(&f, t);
+        f.write(REG_DATA, 10, t, SEL0);
+        f.write(REG_COMMAND, 0x10, t, SEL0); // seek outwards, to 10
+        let t = settle(&f, t);
+        f.write(REG_COMMAND, 0x20, t, SEL0); // step: outwards again
+        assert_eq!(
+            f.drives[0].head(),
+            9,
+            "a step after an outward seek went inwards"
+        );
+    }
+
+    /// Force Interrupt with `I2` set interrupts at each index pulse; `I3` is the immediate
+    /// one. Any condition bit raised INTRQ the moment the command was written.
+    #[test]
+    fn force_interrupt_on_index_waits_for_the_pulse() {
+        let mut f = fdc();
+        let mid = CYCLES_PER_REVOLUTION / 2;
+        f.write(REG_COMMAND, 0xD4, mid, SEL0);
+        assert!(!f.intrq(mid), "INTRQ rose mid-revolution");
+        assert!(!f.intrq(CYCLES_PER_REVOLUTION - 1));
+        assert!(
+            f.intrq(CYCLES_PER_REVOLUTION),
+            "the index pulse raised nothing"
+        );
+        assert_eq!(f.next_wake(), CYCLES_PER_REVOLUTION);
+        // Every pulse: reading the status clears it until the next one.
+        f.read(REG_COMMAND, CYCLES_PER_REVOLUTION, SEL0);
+        assert!(!f.intrq(CYCLES_PER_REVOLUTION + 1));
+        assert!(
+            f.intrq(2 * CYCLES_PER_REVOLUTION),
+            "only the first pulse interrupted"
+        );
+
+        let later = 2 * CYCLES_PER_REVOLUTION + mid;
+        f.write(REG_COMMAND, 0xD8, later, SEL0);
+        assert!(f.intrq(later), "I3 is immediate");
+    }
+
     #[test]
     fn step_in_and_out_remember_the_direction() {
         let mut f = fdc();
@@ -824,10 +945,26 @@ mod tests {
         f.drives[0].seek_to(12);
         f.write(REG_TRACK, 12, 0, SEL0);
         f.set_controller(Controller::Fd1791);
-        f.reset();
+        f.reset(SEL0);
         assert_eq!(f.controller(), Controller::Fd1771);
         assert_eq!(f.track_register(), 0);
         assert_eq!(f.drives[0].head(), 0);
+    }
+
+    /// `/MR` makes the chip run a Restore, and a Restore steps only the drive the select latch
+    /// has selected, which a reset leaves alone. Every head was sent home.
+    #[test]
+    fn a_reset_homes_only_the_selected_drive() {
+        let mut f = Fdc::new([DriveSpec::FITTED; 4], Doubler::None);
+        f.drives[0].seek_to(12);
+        f.drives[1].seek_to(20);
+        f.reset(0x02);
+        assert_eq!(f.drives[1].head(), 0);
+        assert_eq!(
+            f.drives[0].head(),
+            12,
+            "a drive the latch had not selected moved"
+        );
     }
 
     #[test]

@@ -17,8 +17,9 @@ use crate::disk::drive::{CYCLES_PER_BYTE_FM, CYCLES_PER_BYTE_MFM};
 use crate::disk::CYCLES_PER_REVOLUTION;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
+use trs80_disk::track::FoundSector;
 use trs80_disk::track::{crc16, A1};
-use trs80_disk::{Dam, Density};
+use trs80_disk::{Dam, Density, Track};
 
 /// How many revolutions the chip will wait for a sector before giving up.
 const SEARCH_REVOLUTIONS: u64 = 5;
@@ -103,6 +104,11 @@ pub(super) struct Transfer {
     /// Where the CRC accumulator was last preset, during a `Write Track`.
     crc_from: Option<usize>,
     lost: bool,
+    /// The drive and side it started on, where a write lands however the select latch has
+    /// moved since. Not in a snapshot, whose layout it would change: a transfer restored from
+    /// one goes to the selected drive, as every transfer did.
+    #[serde(skip)]
+    on: Option<(usize, u8)>,
 }
 
 impl Transfer {
@@ -263,6 +269,11 @@ impl Fdc {
             );
             return;
         }
+        // The chip checks the tab before it looks for anything.
+        if writing && self.drives[n].write_protected() {
+            self.fail(cycle + settle, status::WRITE_PROTECT);
+            return;
+        }
         let density = self.density();
         let sector = self.chips[self.active as usize].sector;
         let track = self.chips[self.active as usize].track;
@@ -273,9 +284,9 @@ impl Fdc {
         // track in the register too, as on the chip, so a head that is not where the
         // register says finds nothing.
         let from = self.drives[n].next_idam(side, cycle, byte_time(density));
-        let Some(found) = self.drives[n]
+        let Some((found, mark)) = self.drives[n]
             .track(side)
-            .and_then(|t| t.find_on(from, track, sector, None, density))
+            .and_then(|t| usable(t, from, track, sector, density, writing))
         else {
             // Five revolutions of looking, then RECORD NOT FOUND — which is also what an
             // empty drive produces, because there is nothing to find.
@@ -286,19 +297,11 @@ impl Fdc {
             return;
         };
 
-        if writing && self.drives[n].write_protected() {
-            self.fail(cycle + settle, status::WRITE_PROTECT);
-            return;
-        }
-
         let len = found.id.len();
         let byte_time = byte_time(density);
-        // Where in the revolution this sector's data field is, and so when the first
-        // byte can be handed over.
-        let at = found
-            .data_start()
-            .map_or(0, |d| d as usize)
-            .saturating_add(1);
+        // Where in the revolution this sector's data field is, or a write will put it, and
+        // so when the first byte can be handed over.
+        let at = mark + 2;
         let first = self.drives[n].arrival(cycle + settle, at, byte_time);
 
         let (kind, buf, settled) = if writing {
@@ -337,6 +340,7 @@ impl Fdc {
             write_dam,
             crc_from: None,
             lost: false,
+            on: Some((n, side)),
         });
     }
 
@@ -441,6 +445,7 @@ impl Fdc {
             write_dam: Dam::Fb,
             crc_from: None,
             lost: false,
+            on: Some((n, side)),
         });
     }
 
@@ -508,15 +513,21 @@ impl Fdc {
         let Some(t) = self.transfer.take() else {
             return;
         };
-        let Some(n) = self.selected(select) else {
+        let Some((n, side)) =
+            t.on.or_else(|| self.selected(select).map(|n| (n, self.side)))
+        else {
             self.transfer = Some(t);
             return;
         };
-        let side = self.side;
         match t.kind {
             Xfer::WriteSector if t.pos > 0 => {
                 if let Some(track) = self.drives[n].track_mut(side) {
-                    if let Some(found) = track.sector_at(t.sector_index) {
+                    // A sector with no data field gets one: the chip writes the mark itself.
+                    // `type2` only arms a write where it fits.
+                    let laid = track
+                        .sector_at(t.sector_index)
+                        .is_some_and(|found| track.lay_data_mark(&found, t.write_dam));
+                    if let Some(found) = track.sector_at(t.sector_index).filter(|_| laid) {
                         track.write_sector_data(&found, &t.buf);
                         // The command's own bits chose the mark, so it is laid down after
                         // the data and the CRC is taken again over both.
@@ -553,6 +564,34 @@ impl Fdc {
     }
 }
 
+/// The next ID field naming `track` and `sector` that a Read Sector or Write Sector can use,
+/// from `from` round once, and where its data address mark is or will be. A read needs a data
+/// field after the ID and passes over one without; a write lays its own, so it needs only the
+/// room to.
+fn usable(
+    t: &Track,
+    from: usize,
+    track: u8,
+    sector: u8,
+    density: Density,
+    writing: bool,
+) -> Option<(FoundSector, usize)> {
+    let mut at = from;
+    for _ in 0..t.idams.len() {
+        let found = t.find_on(at, track, sector, None, density)?;
+        let mark = match found.dam {
+            Some((off, _)) => Some(off as usize),
+            None if writing => t.write_mark_at(&found),
+            None => None,
+        };
+        if let Some(mark) = mark {
+            return Some((found, mark));
+        }
+        at = found.index + 1;
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -561,6 +600,7 @@ mod tests {
     use crate::disk::DriveSpec;
     use alloc::sync::Arc;
     use trs80_disk::geometry::{blank_track, Layout};
+    use trs80_disk::jv1;
     use trs80_disk::{DiskImage, Track};
 
     /// A machine with a doubler and a blank double-density disk in drive 0, parked on a
@@ -791,6 +831,100 @@ mod tests {
             !f.drives[0].dirty(),
             "a refused write still touched the disk"
         );
+    }
+
+    /// Write Sector checks the write-protect tab before it looks for the sector, so a
+    /// protected disk says so at once. It looked first: a missing sector on a protected disk
+    /// spent five revolutions and said RECORD NOT FOUND.
+    #[test]
+    fn write_protect_is_checked_before_the_search() {
+        let mut f = fdc();
+        f.drives[0].set_write_protect(true);
+        f.write(REG_SECTOR, 99, 0, SEL0);
+        f.write(REG_COMMAND, 0xA8, 0, SEL0);
+        let done = settle(&f, 0);
+        assert_eq!(done, 0, "it searched first");
+        let s = f.status(done, SEL0);
+        assert!(s & status::WRITE_PROTECT != 0, "{s:02X}");
+        assert_eq!(s & status::NOT_FOUND, 0, "{s:02X}");
+    }
+
+    /// A write lands on the drive it was started on. A Write Sector the CPU stops feeding is
+    /// put down when the next access finds it run out, and that was on whichever drive was
+    /// selected by then, or nowhere with none.
+    #[test]
+    fn an_abandoned_write_lands_on_the_drive_it_was_started_on() {
+        const SEL1: u8 = 0x02;
+        let mut f = Fdc::new(
+            [
+                DriveSpec::FITTED,
+                DriveSpec::FITTED,
+                DriveSpec::NONE,
+                DriveSpec::NONE,
+            ],
+            crate::config::Doubler::None,
+        );
+        f.drives[0].insert(Arc::new(jv1::blank(35)));
+        f.drives[1].insert(Arc::new(jv1::blank(35)));
+        let mut cycle = 0u64;
+        f.write(REG_SECTOR, 3, cycle, SEL0);
+        f.write(REG_COMMAND, 0xAC, cycle, SEL0);
+        feed(&mut f, &[0x5A; 10], &mut cycle);
+        let run_out = f.busy_until;
+        f.read(REG_COMMAND, run_out, SEL1);
+        assert!(!f.drives[1].dirty(), "drive 1 took drive 0's write");
+        let track = f.drives[0].track(0).unwrap();
+        let found = track.find(0, 3, None, Density::Single).unwrap();
+        assert_eq!(&track.read_sector_data(&found).unwrap()[..10], &[0x5A; 10]);
+    }
+
+    /// Take the data address mark off a sector of drive 0's track 0, leaving its ID field.
+    fn without_its_data_mark(f: &mut Fdc, sector: u8) {
+        let track = f.drives[0].track_mut(0).unwrap();
+        let found = track.find(0, sector, None, Density::Single).unwrap();
+        let (mark, _) = found.dam.unwrap();
+        track.bytes[mark as usize] = 0x00;
+        let found = track.find(0, sector, None, Density::Single).unwrap();
+        assert!(found.dam.is_none(), "another mark is in reach");
+    }
+
+    /// A sector with an ID field and no data field cannot be read: it is not found. It read
+    /// as 256 zeros with a CRC error.
+    #[test]
+    fn a_sector_with_no_data_field_is_not_found() {
+        let mut f = fdc();
+        without_its_data_mark(&mut f, 3);
+        f.write(REG_SECTOR, 3, 0, SEL0);
+        f.write(REG_COMMAND, 0x88, 0, SEL0);
+        let done = settle(&f, 0);
+        let s = f.status(done, SEL0);
+        assert!(s & status::NOT_FOUND != 0, "{s:02X}");
+        assert_eq!(s & status::CRC_ERROR, 0, "{s:02X}");
+    }
+
+    /// Write Sector lays down the whole data field, mark and all, so a sector with none can
+    /// be written and then read. It reported success and stored nothing.
+    #[test]
+    fn a_write_lays_down_a_missing_data_field() {
+        let mut f = fdc();
+        without_its_data_mark(&mut f, 3);
+        let mut cycle = 0u64;
+        f.write(REG_SECTOR, 3, cycle, SEL0);
+        f.write(REG_COMMAND, 0xA8, cycle, SEL0);
+        let data: Vec<u8> = (0..256).map(|i| i as u8).collect();
+        feed(&mut f, &data, &mut cycle);
+        let s = f.status(cycle, SEL0);
+        assert_eq!(
+            s & (status::BUSY | status::LOST_DATA | status::NOT_FOUND),
+            0,
+            "{s:02X}"
+        );
+
+        f.write(REG_SECTOR, 3, cycle, SEL0);
+        f.write(REG_COMMAND, 0x88, cycle, SEL0);
+        assert_eq!(drain(&mut f, 256, &mut cycle), data);
+        let s = f.status(cycle, SEL0);
+        assert_eq!(s & (status::CRC_ERROR | status::NOT_FOUND), 0, "{s:02X}");
     }
 
     /// Repeating Read Address walks the track, because "next" means next.

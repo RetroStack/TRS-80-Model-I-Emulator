@@ -290,8 +290,13 @@ impl Machine {
         // `/Clr` is tied high), the drive-select latch it clears, and the timer
         // flip-flops (`Z26A`/`Z26B`, resets tied high too) are all untouched: the
         // motors keep turning through a reset and a pending timer interrupt survives it.
+        let select = self
+            .hw
+            .ei
+            .as_ref()
+            .map_or(0, |ei| ei.drive_select(self.hw.cycle));
         if let Some(fdc) = &mut self.hw.fdc {
-            fdc.reset();
+            fdc.reset(select);
         }
         // Scripted typing ends with the power, but a key already down lets go: its release
         // was still in the queue, and dropping that with the rest left the key held in its

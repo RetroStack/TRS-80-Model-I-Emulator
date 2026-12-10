@@ -169,7 +169,7 @@ mod tests {
         let mut f = fdc_with(Doubler::RadioShack);
         f.write(REG_SECTOR, TANDY_1791, 0, SEL0);
         f.write(REG_SECTOR, TANDY_SIDE1, 0, SEL0);
-        f.reset();
+        f.reset(SEL0);
         assert_eq!(f.controller(), Controller::Fd1771);
         assert_eq!(f.side(), 0);
     }

@@ -248,10 +248,7 @@ pub fn tip(
                 lines.push(format!("recording to deck {deck}, not yet saved"));
             }
             if cas.dropped > 0 {
-                lines.push(format!(
-                    "{} transitions lost — this recording is short and cannot be saved",
-                    cas.dropped
-                ));
+                lines.push(crate::text::transitions_lost(cas.dropped));
             }
         }
         Which::Printer => {

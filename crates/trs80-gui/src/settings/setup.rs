@@ -545,7 +545,7 @@ impl App {
             ui.add(
                 egui::TextEdit::singleline(&mut self.program_path)
                     .desired_width(280.0)
-                    .hint_text("path to a .bas, .asm or .cmd"),
+                    .hint_text("path to a .bas, .asm, .z80 or .cmd"),
             );
             if ui.small_button("Browse…").clicked() {
                 if let Some(p) = App::browse("Program", "program", &["cmd", "bas", "asm", "z80"]) {

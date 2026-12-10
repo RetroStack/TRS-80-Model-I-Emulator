@@ -910,6 +910,25 @@ impl App {
         }
     }
 
+    /// Start the program in memory at `addr`, leaving it running. What went wrong comes back
+    /// in words for people.
+    fn start_at(&mut self, addr: &str) -> Result<(), String> {
+        let mut agent =
+            trs80_agent::Agent::new(self.session.clone(), &self.roms).map_err(|e| e.to_string())?;
+        agent
+            .dispatch(trs80_agent::Request::Trs80Run(Box::new(
+                trs80_agent::RunReq {
+                    start: Some(addr.to_string()),
+                    ms: Some(0.0),
+                    echo: Some("none".into()),
+                    ..Default::default()
+                },
+            )))
+            .map_err(|e| e.for_people())?;
+        self.drawn = None;
+        Ok(())
+    }
+
     /// Carry out a shortcut, as the toolbar or debugger button it stands for would.
     pub(crate) fn shortcut(
         &mut self,
@@ -966,17 +985,15 @@ impl App {
             }
         }
         let pressed = |k: egui::Key| ctx.input(|i| i.key_pressed(k));
-        if pressed(egui::Key::F1) {
-            self.speed_to(Speed::Ratio(0.25), Some("quarter speed"));
-        }
-        if pressed(egui::Key::F2) {
-            self.speed_to(Speed::AUTHENTIC, Some("authentic 1.774 MHz"));
-        }
-        if pressed(egui::Key::F3) {
-            self.speed_to(Speed::Ratio(4.0), Some("four times speed"));
-        }
-        if pressed(egui::Key::F4) {
-            self.speed_to(Speed::Unthrottled, Some("unthrottled"));
+        for (key, speed) in [
+            (egui::Key::F1, Speed::Ratio(0.25)),
+            (egui::Key::F2, Speed::AUTHENTIC),
+            (egui::Key::F3, Speed::Ratio(4.0)),
+            (egui::Key::F4, Speed::Unthrottled),
+        ] {
+            if pressed(key) {
+                self.speed_to(speed, speed_said(speed));
+            }
         }
         if pressed(egui::Key::F5) {
             self.session.reset(false);
@@ -1113,7 +1130,7 @@ impl App {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.tape_path[deck])
                             .desired_width(150.0)
-                            .hint_text("path to a .cas"),
+                            .hint_text("path to a .cas, .cpt or .wav"),
                     );
                     if ui.small_button("Browse…").clicked() {
                         if let Some(p) =
@@ -1185,7 +1202,7 @@ impl App {
         if cas.dropped > 0 {
             ui.colored_label(
                 crate::theme::warn(ui.visuals()),
-                format!("{} transitions lost — recording incomplete", cas.dropped),
+                crate::text::transitions_lost(cas.dropped),
             );
         }
         // Arming a capture with no way to write it out left the recording reachable only
@@ -1622,24 +1639,9 @@ impl App {
     /// the run, nothing is pushed and nothing is restored. That is what `--start` does,
     /// and it is what a game loop needs.
     pub(crate) fn run_from_address(&mut self, addr: &str) {
-        let mut agent = match trs80_agent::Agent::new(self.session.clone(), &self.roms) {
-            Ok(a) => a,
-            Err(e) => return self.fail(e.to_string()),
-        };
-        let outcome = agent.dispatch(trs80_agent::Request::Trs80Run(Box::new(
-            trs80_agent::RunReq {
-                start: Some(addr.to_string()),
-                ms: Some(0.0),
-                echo: Some("none".into()),
-                ..Default::default()
-            },
-        )));
-        match outcome {
-            Ok(_) => {
-                self.drawn = None;
-                self.say(format!("started at {addr}"));
-            }
-            Err(e) => self.fail(e.for_people()),
+        match self.start_at(addr) {
+            Ok(()) => self.say(format!("started at {addr}")),
+            Err(why) => self.fail(why),
         }
     }
 
@@ -1852,16 +1854,26 @@ impl App {
                 // one thing anyone wants next has to happen here: from this program's own
                 // entry, never one left over from the program before it.
                 if start && !self.status.as_ref().is_some_and(|s| s.failed()) {
+                    // Added to what the load said, warnings included, never in place of it.
+                    let loaded = self
+                        .status
+                        .as_ref()
+                        .map_or(String::new(), |s| s.text.clone());
                     match entry {
-                        Some(entry) => self.run_from_address(&format!("0x{entry:04X}")),
+                        Some(entry) => {
+                            let addr = format!("0x{entry:04X}");
+                            match self.start_at(&addr) {
+                                Ok(()) => self.say(added(&loaded, &format!("started at {addr}"))),
+                                Err(why) => self.fail(why),
+                            }
+                        }
                         None => {
-                            let loaded = self.status.as_ref().map_or("", |s| &s.text);
                             let next = if kind == "bas" {
                                 "type RUN to start it"
                             } else {
                                 "not started: it names no entry point"
                             };
-                            self.say(format!("{loaded} — {next}"));
+                            self.say(added(&loaded, next));
                         }
                     }
                 }
@@ -1938,14 +1950,11 @@ impl App {
         kept
     }
 
-    /// Put a disk in a drive and say so.
+    /// Put a disk in a drive and say so, taking out whatever was there first.
     ///
     /// A disk inserted into a running machine is not booted by it: the ROM reads track 0
     /// sector 0 once, about 151,000 T-states into power-on, and never looks again. So the
-    /// message names the reset, and it is the *hard* reset — "Restart machine" replaces
-    /// the machine wholesale and takes every disk out with it, which would undo the
-    /// insert that had just happened.
-    /// Put a disk in, taking out whatever was there first.
+    /// message for drive 0 names the RESET button, F5, which boots it.
     ///
     /// Through `eject` — flush then discard — never a bare `insert`: `DiskHost::insert`
     /// overwrites the drive's path and format without writing anything back, so swapping
@@ -1953,7 +1962,34 @@ impl App {
     /// first is the same thing the Storage tab's Eject button does, and it reports whether
     /// it wrote so the message can say so. Returns whether the disk went in.
     pub(crate) fn insert_disk(&mut self, drive: usize, path: std::path::PathBuf) -> bool {
-        let shown = path.display().to_string();
+        // F5 only for drive 0, the one the ROM boots from: on any other drive it would reboot
+        // from drive 0 and end the session the disk was put in for.
+        let boot = if drive == 0 {
+            " — press F5 to boot it"
+        } else {
+            ""
+        };
+        match self.put_disk(drive, path) {
+            Ok(said) => {
+                self.say(format!("{said}{boot}"));
+                true
+            }
+            Err(why) => {
+                self.fail(why);
+                false
+            }
+        }
+    }
+
+    /// Put a disk in, as [`Self::insert_disk`] does, and give back the sentence that says so,
+    /// or why it did not go in. A boot adds to the sentence rather than replacing it, so what
+    /// came out and whether it was written back are still said.
+    pub(crate) fn put_disk(
+        &mut self,
+        drive: usize,
+        path: std::path::PathBuf,
+    ) -> Result<String, String> {
+        // Named by its file, in and out: an empty drive's message named the whole path.
         let name = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -1975,27 +2011,14 @@ impl App {
                 .map(|()| ctx.disk.holder(&path, drive));
             Ok::<_, trs80_host::DiskError>((out, wrote, put))
         });
-        // F5 only for drive 0, the one the ROM boots from: on any other drive it would reboot
-        // from drive 0 and end the session the disk was put in for.
-        let boot = if drive == 0 {
-            " — press F5 to boot it"
-        } else {
-            ""
-        };
         // A file already in another drive goes in write-protected, which is worth saying.
         let held = |holder: Option<usize>| match holder {
             Some(n) => format!(", write-protected because drive {n} holds the same file"),
             None => String::new(),
         };
         match outcome {
-            Ok((None, _, Ok(holder))) => {
-                let held = held(holder);
-                self.say(format!("drive {drive}: {shown}{held}{boot}"))
-            }
-            Ok((None, _, Err(e))) => {
-                self.fail(format!("drive {drive}: {e}"));
-                return false;
-            }
+            Ok((None, _, Ok(holder))) => Ok(format!("drive {drive}: {name}{}", held(holder))),
+            Ok((None, _, Err(e))) => Err(format!("drive {drive}: {e}")),
             // Only the failure was said, so the drive was empty with nothing to say why.
             Ok((Some(old), wrote, Err(e))) => {
                 let kept = if wrote {
@@ -2003,24 +2026,19 @@ impl App {
                 } else {
                     ""
                 };
-                self.fail(format!(
+                Err(format!(
                     "drive {drive}: {old} was taken out{kept} and {name} did not go in: {e}"
-                ));
-                return false;
+                ))
             }
             Ok((Some(old), wrote, Ok(holder))) => {
                 let kept = if wrote { ", changes written back" } else { "" };
-                let held = held(holder);
-                self.say(format!(
-                    "drive {drive}: {name} replaced {old}{kept}{held}{boot}"
+                Ok(format!(
+                    "drive {drive}: {name} replaced {old}{kept}{}",
+                    held(holder)
                 ))
             }
-            Err(e) => {
-                self.fail(format!("drive {drive}: {e}"));
-                return false;
-            }
+            Err(e) => Err(format!("drive {drive}: {e}")),
         }
-        true
     }
 
     /// The path field and its two buttons, shown under an empty drive.
@@ -2347,7 +2365,7 @@ impl App {
                         .on_hover_text("F2 — the authentic speed, 1.774 MHz")
                         .clicked()
                     {
-                        self.speed_to(Speed::AUTHENTIC, None);
+                        self.speed_to(Speed::AUTHENTIC, speed_said(Speed::AUTHENTIC));
                     }
                     let max = matches!(view.speed, Speed::Unthrottled);
                     let flat_out = ui.add(egui::Button::new("Max").small().selected(max));
@@ -2356,7 +2374,7 @@ impl App {
                         .on_hover_text("F4 — as fast as this computer can run it")
                         .clicked()
                     {
-                        self.speed_to(Speed::Unthrottled, None);
+                        self.speed_to(Speed::Unthrottled, speed_said(Speed::Unthrottled));
                     }
                 });
             },
@@ -2777,7 +2795,7 @@ impl App {
                             dos,
                             // Say which are actually here, so a disabled-looking choice
                             // is explained rather than mysterious.
-                            format!("{} {}", dos.name(), if here { "" } else { "(missing)" }),
+                            dos_label(dos, here),
                         );
                     }
                 });
@@ -2801,11 +2819,7 @@ impl App {
             }
         });
         if library.find(self.pending_dos).is_none() {
-            ui.small(format!(
-                "Not here yet. Run trs80 dos fetch {}, or trs80 dos add {} <file>.",
-                self.pending_dos.name(),
-                self.pending_dos.name()
-            ));
+            ui.small(dos_hint(self.pending_dos, self.disk_dir.trim()));
         }
         ui.separator();
 
@@ -3448,6 +3462,50 @@ fn app_icon() -> egui::IconData {
         width: SIDE,
         height: SIDE,
     }
+}
+
+/// What a speed key or button says it did. F1 to F4 said it and the toolbar's 1x and Max, which
+/// make the same change, said nothing. The slider, dragged through every speed, says nothing.
+fn speed_said(speed: Speed) -> Option<&'static str> {
+    match speed {
+        Speed::Ratio(0.25) => Some("quarter speed"),
+        Speed::Ratio(1.0) => Some("authentic 1.774 MHz"),
+        Speed::Ratio(4.0) => Some("four times speed"),
+        Speed::Unthrottled => Some("unthrottled"),
+        _ => None,
+    }
+}
+
+/// `more` added to what `said` shows: the end of its first line, the one the status bar has room
+/// for. A load's reply runs to a second line, and what was added after that was never seen. The
+/// rest follows, for the message's hover text.
+fn added(said: &str, more: &str) -> String {
+    match said.split_once('\n') {
+        Some((head, rest)) => format!("{head} — {more}\n{rest}"),
+        None if said.is_empty() => more.to_owned(),
+        None => format!("{said} — {more}"),
+    }
+}
+
+/// A system in the DOS picker, and whether its image is here. It ended in a space when it was.
+fn dos_label(dos: Dos, here: bool) -> String {
+    match here {
+        true => dos.name().to_owned(),
+        false => format!("{} (missing)", dos.name()),
+    }
+}
+
+/// How to get a system that is not here. With a folder typed on the Storage tab, the commands
+/// name it: without, they put the image in the default folder, where this window did not look
+/// first.
+fn dos_hint(dos: Dos, folder: &str) -> String {
+    let into = match folder {
+        "" => String::new(),
+        dir if dir.contains(char::is_whitespace) => format!(" --disk-dir \"{dir}\""),
+        dir => format!(" --disk-dir {dir}"),
+    };
+    let name = dos.name();
+    format!("Not here yet. Run trs80 dos fetch {name}{into}, or trs80 dos add {name} <file>{into}.")
 }
 
 #[cfg(test)]
@@ -4880,6 +4938,85 @@ mod tests {
         app.session.pause();
         assert_eq!(app.snapshot().speed, Speed::Ratio(4.0));
         app.session.shutdown();
+    }
+
+    /// "Load and start" keeps what the load said and adds that it started: the start's line
+    /// replaced the load's, and with it any warning the load had.
+    #[test]
+    fn load_and_start_keeps_what_the_load_said() {
+        let dir = Scratch::new("load-and-keep");
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Unthrottled);
+        let src = dir.0.join("prog.asm");
+        std::fs::write(&src, "\tORG\t7D00h\nstart:\tJR\tstart\n\tEND\tstart\n").unwrap();
+        app.load_program(&src);
+        let loaded = said(&app);
+        app.accept_file(src, true);
+        // Added to the first line, the one the status bar shows: a load's reply runs to a
+        // second, and what came after it was never seen.
+        let now = said(&app);
+        let first = now.lines().next().unwrap_or("");
+        assert!(first.ends_with(" — started at 0x7D00"), "{now}");
+        assert_eq!(now.replacen(" — started at 0x7D00", "", 1), loaded);
+        app.session.shutdown();
+    }
+
+    /// A disk is named by its file going in and coming out. An empty drive's message named the
+    /// whole path, and a swap only the file.
+    #[test]
+    fn a_disk_is_named_by_its_file_in_and_out() {
+        let dir = Scratch::new("named");
+        let mut app = testkit::app(trs80_core::MachineConfig::ei_48k_disk(), Speed::Unthrottled);
+        assert!(app.insert_disk(0, dir.disk("game.dsk")));
+        assert_eq!(said(&app), "drive 0: game.dsk — press F5 to boot it");
+        assert!(app.insert_disk(0, dir.disk("other.dsk")));
+        assert_eq!(
+            said(&app),
+            "drive 0: other.dsk replaced game.dsk — press F5 to boot it"
+        );
+        app.session.shutdown();
+    }
+
+    /// The toolbar's 1x and Max say what F2 and F4 say: they changed the speed without a word.
+    #[test]
+    fn the_speed_buttons_say_what_the_keys_say() {
+        use egui_kittest::kittest::Queryable;
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Ratio(0.25));
+        let press = |app: &mut App, label: &str| {
+            let view = (**app.session.view()).clone();
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(300.0, 80.0))
+                .build_ui(|ui| app.speed_group(ui, &view));
+            harness.run();
+            harness.get_by_label(label).click();
+            harness.run();
+        };
+        press(&mut app, "1x");
+        assert_eq!(said(&app), "authentic 1.774 MHz");
+        press(&mut app, "Max");
+        assert_eq!(said(&app), "unthrottled");
+        app.session.shutdown();
+    }
+
+    /// The DOS row names a system without a trailing space, and its hint names the folder this
+    /// window looks in when one is typed: the command it gave put the image somewhere else.
+    #[test]
+    fn the_dos_row_names_systems_and_where_they_go() {
+        assert_eq!(dos_label(Dos::Ldos, true), "ldos");
+        assert_eq!(dos_label(Dos::Ldos, false), "ldos (missing)");
+        assert_eq!(
+            dos_hint(Dos::Ldos, ""),
+            "Not here yet. Run trs80 dos fetch ldos, or trs80 dos add ldos <file>."
+        );
+        let hint = dos_hint(Dos::Ldos, "/my disks");
+        assert!(hint.starts_with("Not here yet."), "{hint}");
+        assert!(
+            hint.contains("trs80 dos fetch ldos --disk-dir \"/my disks\""),
+            "{hint}"
+        );
+        assert!(
+            hint.contains("trs80 dos add ldos <file> --disk-dir \"/my disks\""),
+            "{hint}"
+        );
     }
 
     /// "Load and start" starts only a program that names where to start.

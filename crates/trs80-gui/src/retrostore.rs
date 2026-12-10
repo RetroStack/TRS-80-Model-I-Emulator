@@ -290,11 +290,14 @@ impl App {
             Action::Boot => {
                 // Named as saved: a copy the machine has written to keeps the title's name,
                 // and this one went in beside it.
-                let saved = path.file_name().map(|n| n.to_string_lossy().into_owned());
-                if self.insert_disk(0, path) {
-                    // The RESET button, which boots whatever is in drive 0.
-                    self.session.reset(false);
-                    self.say(format!("drive 0: {}, booting", saved.unwrap_or(name)));
+                // What the insert says is kept, what came out included, and the boot added.
+                match self.put_disk(0, path) {
+                    Ok(said) => {
+                        // The RESET button, which boots whatever is in drive 0.
+                        self.session.reset(false);
+                        self.say(format!("{said}, booting"));
+                    }
+                    Err(why) => self.fail(why),
                 }
             }
         }
@@ -583,6 +586,24 @@ mod tests {
         app.store_load("d", Action::Boot);
         assert_eq!(said(&app), "drive 0: Game d (2).dsk, booting");
         assert_eq!(std::fs::read(dir.0.join("Game d.dsk")).unwrap(), b"played");
+        app.session.shutdown();
+    }
+
+    /// Booting over a disk says what came out, as putting one in does: the boot's line
+    /// replaced the insert's.
+    #[test]
+    fn booting_over_a_disk_says_what_came_out() {
+        let dir = Scratch::new("boot-over");
+        let blank = trs80_disk::geometry::blank_image(&trs80_disk::Layout::TRSDOS_SD);
+        let disk = trs80_disk::Format::Jv1.write(&blank).unwrap();
+        let mut app = app(MachineConfig::ei_48k_disk(), store_of(Some(disk)), &dir);
+        app.store.pump(&egui::Context::default());
+        assert!(app.insert_disk(0, dir.disk("other.dsk")));
+        app.store_load("d", Action::Boot);
+        assert_eq!(
+            said(&app),
+            "drive 0: Game d.dsk replaced other.dsk, booting"
+        );
         app.session.shutdown();
     }
 

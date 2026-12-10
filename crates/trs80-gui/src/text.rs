@@ -42,8 +42,27 @@ pub(crate) fn controller_readout(disk: &DiskView) -> String {
     )
 }
 
+/// A recording that lost transitions, as the lamp and the cassette panel say it: the panel
+/// said "recording incomplete" beside a Save that refuses it.
+pub(crate) fn transitions_lost(n: u64) -> String {
+    format!(
+        "{n} transitions lost — this recording is short and cannot be saved; Stop and record again"
+    )
+}
+
 #[cfg(test)]
 mod tests {
+    /// A recording that lost transitions says it cannot be saved and what to do, in one
+    /// sentence wherever it is shown: the cassette panel said "recording incomplete" beside a
+    /// Save that refuses it, and the lamp said it another way.
+    #[test]
+    fn a_recording_that_lost_transitions_says_what_to_do() {
+        let said = super::transitions_lost(143);
+        assert!(said.starts_with("143 transitions lost"), "{said}");
+        assert!(said.contains("cannot be saved"), "{said}");
+        assert!(said.contains("Stop and record again"), "{said}");
+    }
+
     /// One phrase per concept in what the window says. A disk written to and not yet in its
     /// file was "modified", "written to and not saved", "was written to and has not been
     /// saved" and "has unwritten changes"; a recording was "still armed", "still running" and
@@ -59,6 +78,7 @@ mod tests {
             concat!("still ", "armed"),
             concat!("recording is still ", "running"),
             concat!("recording in ", "progress"),
+            concat!("recording ", "incomplete"),
             concat!("\"hal", "ted\""),
         ];
         let mut said = Vec::new();

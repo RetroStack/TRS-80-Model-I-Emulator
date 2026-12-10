@@ -15,8 +15,23 @@ use trs80_host::MachineView;
 /// How many bytes a row shows. Sixteen is what every dump in the project has used, and a person
 /// who reads hex reads it in sixteens.
 const WIDTH: u16 = 16;
-/// How many rows a page holds. Enough to fill the panel at its default height without scrolling.
+/// The fewest rows a page holds: enough to fill the panel at its default height. A taller panel
+/// holds more; see [`page_rows`].
 const ROWS: u16 = 8;
+
+/// The room the pane keeps under its grid, for the values, the find field and the watch.
+const BELOW_GRID: f32 = 190.0;
+
+/// How many rows of memory fit in `free` points, at `row` points a row: never fewer than
+/// [`ROWS`], and at most a quarter of a kilobyte's worth more. It was eight whatever the height.
+fn page_rows(free: f32, row: f32) -> u16 {
+    let fit = ((free - BELOW_GRID) / row.max(1.0)).floor();
+    if fit.is_finite() {
+        (fit as u16).clamp(ROWS, 64)
+    } else {
+        64
+    }
+}
 
 /// What the memory pane remembers between frames.
 pub(crate) struct Memory {
@@ -34,6 +49,8 @@ pub(crate) struct Memory {
     /// The low and high ends of a range to watch, as typed.
     pub(crate) watch_lo: String,
     pub(crate) watch_hi: String,
+    /// How many rows the page holds, from the pane's height at the last frame.
+    pub(crate) rows: u16,
 }
 
 impl Default for Memory {
@@ -48,7 +65,21 @@ impl Default for Memory {
             found: None,
             watch_lo: String::new(),
             watch_hi: String::new(),
+            rows: ROWS,
         }
+    }
+}
+
+#[cfg(test)]
+mod page_tests {
+    /// A taller pane holds more rows of memory, and never fewer than it always had. It showed
+    /// eight rows whatever its height.
+    #[test]
+    fn a_taller_pane_holds_more_rows() {
+        let row = 20.0;
+        assert_eq!(super::page_rows(100.0, row), super::ROWS);
+        assert!(super::page_rows(900.0, row) > super::page_rows(500.0, row));
+        assert!(super::page_rows(f32::INFINITY, row) <= 64);
     }
 }
 
@@ -135,6 +166,12 @@ impl App {
     pub(crate) fn memory_pane(&mut self, ui: &mut egui::Ui, view: &MachineView) {
         let ram_top = view.config.ram.top();
         let mut jump_to: Option<u16> = None;
+        // A row is a line of small buttons: the monospace line and the space between rows.
+        let row = ui.text_style_height(&egui::TextStyle::Monospace)
+            + ui.spacing().button_padding.y * 2.0
+            + ui.spacing().item_spacing.y;
+        self.editor.memory.rows = page_rows(ui.available_height(), row);
+        let rows = self.editor.memory.rows;
 
         ui.horizontal(|ui| {
             ui.label("At");
@@ -144,10 +181,10 @@ impl App {
                 jump_to = Some(at);
             }
             if ui.button("<").on_hover_text("the page before").clicked() {
-                jump_to = Some(m.at.wrapping_sub(WIDTH * ROWS));
+                jump_to = Some(m.at.wrapping_sub(WIDTH * rows));
             }
             if ui.button(">").on_hover_text("the page after").clicked() {
-                jump_to = Some(m.at.wrapping_add(WIDTH * ROWS));
+                jump_to = Some(m.at.wrapping_add(WIDTH * rows));
             }
             ui.separator();
             // The three places anybody debugging actually wants to look.
@@ -173,7 +210,7 @@ impl App {
         let (at, cursor) = (self.editor.memory.at, self.editor.memory.cursor);
         let page = self
             .session
-            .with(move |c| browse::page(at, ROWS, WIDTH, ram_top, |a| c.machine.peek(a)));
+            .with(move |c| browse::page(at, rows, WIDTH, ram_top, |a| c.machine.peek(a)));
         let values = self
             .session
             .with(move |c| browse::values(cursor, ram_top, |a| c.machine.peek(a)));
@@ -285,7 +322,7 @@ impl App {
             m.at_text = format!("{at:04X}");
             // A page change that lands off the cursor puts the cursor at the top of the page, so
             // the values block always describes something that is on screen.
-            let end = at.wrapping_add(WIDTH * ROWS);
+            let end = at.wrapping_add(WIDTH * rows);
             let on_page = if at <= end {
                 m.cursor >= at && m.cursor < end
             } else {

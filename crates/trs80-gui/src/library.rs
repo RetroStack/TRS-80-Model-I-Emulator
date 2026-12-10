@@ -135,8 +135,8 @@ impl App {
     fn media_hint(&self, media: &Media, path: &std::path::Path) -> String {
         match media {
             Media::Program("bas") => {
-                "tokenised straight into memory — the machine must be at READY. Type RUN \
-                 to start it"
+                "NEW is typed first, then the program is tokenised straight into memory, so the \
+                 machine must be running, at READY. Type RUN to start it"
                     .into()
             }
             Media::Program(_) => {
@@ -428,8 +428,10 @@ impl App {
         let places = self.media_places(&labels);
 
         ui.separator();
+        // As tall as the window leaves room for, and never shorter than it was: a fixed 320
+        // points meant a larger window added empty space instead of rows.
         egui::ScrollArea::vertical()
-            .max_height(320.0)
+            .max_height(ui.available_height().max(320.0))
             .show(ui, |ui| {
                 let mut group = "";
                 for (label, media, bytes) in &rows {
@@ -498,6 +500,75 @@ pub(crate) fn human(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A taller window shows more of the library. The list scrolled inside 320 points however
+    /// large the window was made, so enlarging it added empty space instead of rows.
+    #[test]
+    fn a_taller_window_shows_more_of_the_library() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::NodeT as _;
+        let dir = crate::testkit::Scratch::new("tall-library");
+        for n in 0..60 {
+            std::fs::write(dir.0.join(format!("game{n:02}.cas")), [0u8; 64]).unwrap();
+        }
+        let mut app = crate::testkit::app_with(
+            trs80_core::MachineConfig::base_16k(),
+            trs80_host::Speed::Paused,
+            vec![dir.0.clone()],
+            None,
+        );
+        app.media_scan_now();
+        let mut shown = |height: f32| {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(700.0, height))
+                .build_ui(|ui| app.media_folder(ui));
+            harness.run();
+            let nodes: Vec<(Role, Option<String>, egui::Rect)> = harness
+                .root()
+                .children_recursive()
+                .map(|n| {
+                    let a = n.accesskit_node();
+                    (a.role(), a.label().map(|l| l.to_string()), n.rect())
+                })
+                .collect();
+            // One "Insert in deck 0" a row: the names are the labels' values, not names.
+            let rows: Vec<egui::Rect> = nodes
+                .iter()
+                .filter(|(_, l, _)| l.as_deref() == Some("Insert in deck 0"))
+                .map(|(_, _, r)| *r)
+                .collect();
+            // egui lays out the rows the list clips, too, so only the rows inside the list's
+            // own area count: the smallest region holding the first row.
+            let list = nodes
+                .iter()
+                .filter(|(role, _, r)| *role == Role::Unknown && r.contains_rect(rows[0]))
+                .map(|(_, _, r)| *r)
+                .min_by(|a, b| a.height().total_cmp(&b.height()))
+                .expect("the list");
+            rows.iter().filter(|r| r.max.y <= list.max.y).count()
+        };
+        let (short, tall) = (shown(600.0), shown(1000.0));
+        assert!(tall > short, "{short} rows at 600 points, {tall} at 1000");
+        app.session.shutdown();
+    }
+
+    /// The library's hint for a `.bas` says what the load does, as the refusal on a paused
+    /// machine does: `NEW` is typed first, then the program goes into memory. The hint said only
+    /// "tokenised straight into memory", and the refusal's reason read as another mechanism.
+    #[test]
+    fn loading_basic_is_explained_one_way() {
+        let app = crate::testkit::app(
+            trs80_core::MachineConfig::base_16k(),
+            trs80_host::Speed::Paused,
+        );
+        let hint = app.media_hint(
+            &trs80_host::Media::Program("bas"),
+            std::path::Path::new("x.bas"),
+        );
+        assert!(hint.contains("NEW is typed first"), "{hint}");
+        assert!(hint.contains("running"), "{hint}");
+        app.session.shutdown();
+    }
+
     /// A paused machine greys "Load and start", saying why, rather than offering it and then
     /// refusing it.
     #[test]

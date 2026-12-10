@@ -205,8 +205,10 @@ impl App {
         let cfg = self.session.view().config.clone();
         let waiting = !self.model.changes().is_empty();
         let mut pressed = None;
+        // As tall as the window leaves room for: 420 points held about four titles however
+        // large the window was made.
         egui::ScrollArea::vertical()
-            .max_height(420.0)
+            .max_height(ui.available_height().max(420.0))
             .show(ui, |ui| {
                 for title in &titles {
                     let loading = self.store.store.loading(&title.id, &cfg);

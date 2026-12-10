@@ -228,8 +228,10 @@ impl App {
                     (listing, next)
                 });
                 let listing = marked(&listing, view.pc, &view.breaks);
+                // What the window leaves after the memory dump and its controls below, and never
+                // less than the 220 points it always had.
                 egui::ScrollArea::vertical()
-                    .max_height(220.0)
+                    .max_height((ui.available_height() - 240.0).max(220.0))
                     .id_salt("disasm")
                     .show(ui, |ui| ui.monospace(listing));
                 ui.horizontal(|ui| {
@@ -316,7 +318,7 @@ impl App {
                     trs80_agent::encode::hex_dump(at, &c.machine.read_bytes(at, 128))
                 });
                 egui::ScrollArea::vertical()
-                    .max_height(160.0)
+                    .max_height(ui.available_height().max(160.0))
                     .id_salt("mem")
                     .show(ui, |ui| ui.monospace(dump));
             });

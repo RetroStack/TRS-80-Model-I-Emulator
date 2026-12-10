@@ -870,6 +870,20 @@ impl App {
         Ok(())
     }
 
+    /// The buffer as the program a load just put in the machine: built at the origin a load with
+    /// none given uses, as that load built it, and marked as in the machine. The gutter shows its
+    /// addresses and a mark arms at once; both waited for the editor's own Load. A source with an
+    /// `INCLUDE` gets no map, as the editor's own builds give none.
+    pub(crate) fn editor_map_as_loaded(&mut self) {
+        let origin = trs80_asm::Options::default().origin;
+        let ram_top = self.session.with(|ctx| ctx.machine.config().ram.top());
+        let built = trs80_agent::asm::build(&self.editor.text, origin, ram_top, None);
+        self.editor.breaks.built(&built.report);
+        if built.loadable() {
+            self.editor.breaks.loaded(&self.session);
+        }
+    }
+
     /// Assemble what is in the buffer, and hand it to the machine as `start` asks.
     fn editor_compile(&mut self, start: Option<trs80_agent::asm::Start>) {
         let typed = self.editor.origin.trim();

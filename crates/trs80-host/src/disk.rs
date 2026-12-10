@@ -10,7 +10,7 @@
 
 use std::path::{Path, PathBuf};
 use trs80_core::Machine;
-use trs80_disk::{detect, DiskImage, Format, ImageError, Layout};
+use trs80_disk::{detect, Density, DiskImage, Format, ImageError, Layout};
 
 #[derive(Debug)]
 pub enum DiskError {
@@ -355,6 +355,19 @@ pub fn blank_for(cfg: &trs80_core::MachineConfig, drive: usize, path: &Path) -> 
         .and_then(Format::from_extension)
         .unwrap_or(if double { Format::Dmk } else { Format::Jv1 });
     (Layout { tracks, ..base }, format)
+}
+
+/// A blank disk's shape in words, for a reply or a status line: "40-track double-density DMK".
+pub fn blank_words(layout: &Layout, format: Format) -> String {
+    let density = match layout.density {
+        Density::Single => "single",
+        Density::Double => "double",
+    };
+    format!(
+        "{}-track {density}-density {}",
+        layout.tracks,
+        format.name()
+    )
 }
 
 #[cfg(test)]

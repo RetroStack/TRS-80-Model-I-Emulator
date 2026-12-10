@@ -289,13 +289,39 @@ impl App {
                             }
                         }
                     });
-                    if ui
-                        .radio(matches!(now, RamFill::Random { .. }), "random")
-                        .on_hover_text("what a real machine holds at power-on, and what a program that reads uninitialised memory will trip over")
-                        .clicked()
-                    {
-                        self.model.set(Edit::RamFill(RamFill::Random { seed: 1 }));
-                    }
+                    ui.horizontal(|ui| {
+                        let seed = match now {
+                            RamFill::Random { seed } => seed,
+                            _ => 1,
+                        };
+                        // Clicked while already random it keeps the seed: a machine loaded with
+                        // seed 42 was set back to 1, and nothing could set another.
+                        if ui
+                            .radio(matches!(now, RamFill::Random { .. }), "random")
+                            .on_hover_text("what a real machine holds at power-on, and what a program that reads uninitialised memory will trip over")
+                            .clicked()
+                        {
+                            self.model.set(Edit::RamFill(RamFill::Random { seed }));
+                        }
+                        if matches!(now, RamFill::Random { .. }) {
+                            let mut v = seed;
+                            let r = ui
+                                .add(egui::DragValue::new(&mut v))
+                                .on_hover_text("the same seed fills RAM the same way at every power-on");
+                            r.widget_info(|| {
+                                let mut info = egui::WidgetInfo::labeled(
+                                    egui::WidgetType::DragValue,
+                                    r.enabled(),
+                                    "Random seed",
+                                );
+                                info.value = Some(v as f64);
+                                info
+                            });
+                            if r.changed() {
+                                self.model.set(Edit::RamFill(RamFill::Random { seed: v }));
+                            }
+                        }
+                    });
                 });
                 ui.end_row();
         });
@@ -1292,6 +1318,29 @@ mod tests {
                 "no picker named {name}: {pickers:?}"
             );
         }
+        app.session.shutdown();
+    }
+
+    /// Clicking "random" when RAM is already random keeps its seed, and the seed has a field
+    /// of its own. Every click set seed 1, and nothing could set another.
+    #[test]
+    fn a_random_fill_keeps_its_seed_and_the_seed_can_be_edited() {
+        use egui_kittest::kittest::Queryable;
+        let mut app = crate::testkit::app(MachineConfig::base_16k(), Speed::Paused);
+        app.model.set(Edit::RamFill(RamFill::Random { seed: 42 }));
+        {
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(700.0, 1400.0))
+                .build_ui(|ui| app.machine_tab(ui));
+            harness.run();
+            harness.get_by_label("random").click();
+            harness.run();
+            assert!(
+                harness.query_by_label("Random seed").is_some(),
+                "no seed field"
+            );
+        }
+        assert_eq!(app.model.config().ram_fill, RamFill::Random { seed: 42 });
         app.session.shutdown();
     }
 

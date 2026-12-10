@@ -2119,7 +2119,14 @@ fn gui(args: GuiArgs) -> Result<()> {
         media,
         started,
         save_to,
-        kept(&args.machine),
+        trs80_gui::Keep {
+            // A `.asm` on `--load` is in the machine already; the window shows it in its editor.
+            source: args
+                .load
+                .clone()
+                .filter(|p| trs80_host::media::program_kind(p) == Some("asm")),
+            ..kept(&args.machine)
+        },
         long_version(),
     )
     .map_err(window_failed);
@@ -2158,6 +2165,7 @@ fn kept(m: &MachineArgs) -> trs80_gui::Keep {
     trs80_gui::Keep {
         record: m.record.clone(),
         serial_log: m.serial_log.clone(),
+        source: None,
     }
 }
 

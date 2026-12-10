@@ -1530,9 +1530,12 @@ impl App {
                 // most likely to want to read next, so it goes into the editor too. Only a
                 // source: a `.cmd` has nothing to show and a `.bas` is tokenised, not text.
                 if kind == "asm" {
-                    if let Err(why) = self.editor_preload(path) {
-                        note.push_str(" - ");
-                        note.push_str(&why);
+                    match self.editor_preload(path) {
+                        Err(why) => {
+                            note.push_str(" - ");
+                            note.push_str(&why);
+                        }
+                        Ok(()) => self.editor_map_as_loaded(),
                     }
                 }
                 self.say(note);
@@ -1984,9 +1987,20 @@ impl App {
             // that does not exist — and the button spent the rest of its life greyed out
             // looking broken. It asks where to put the disk now, like every other
             // control in this window that makes a file.
+            // What this drive gets, said before it is made: the drive's own tracks, and double
+            // density when a doubler is fitted.
+            let (layout, format) = trs80_host::disk::blank_for(
+                &self.session.view().config,
+                drive,
+                std::path::Path::new("drive.dsk"),
+            );
+            let made = trs80_host::disk::blank_words(&layout, format);
             if ui
                 .button("New blank…")
-                .on_hover_text("format an empty 35-track single-density disk and insert it")
+                .on_hover_text(format!(
+                    "format an empty {made} disk and insert it; a .dmk, .jv3 or .jv1 name \
+                     picks that container instead"
+                ))
                 .clicked()
             {
                 let suggested = if typed.is_empty() {
@@ -1994,7 +2008,8 @@ impl App {
                 } else {
                     typed.clone()
                 };
-                if let Some(p) = App::browse_new("New blank disk", "disk", &["dsk"], &suggested) {
+                let kinds = ["dsk", "dmk", "jv3", "jv1"];
+                if let Some(p) = App::browse_new("New blank disk", "disk", &kinds, &suggested) {
                     // The dialog asks about replacing a file it can see, but not every
                     // portal does, and a mistyped name over a system disk is not
                     // recoverable. `insert_blank` refuses an existing path unless forced;
@@ -2038,18 +2053,19 @@ impl App {
     fn make_blank(&mut self, drive: usize, path: &std::path::Path, force: bool) {
         let p = path.to_path_buf();
         match self.session.with(move |ctx| {
-            ctx.disk.insert_blank(
-                &mut ctx.machine,
-                drive,
-                &p,
-                &trs80_host::DiskLayout::TRSDOS_SD,
-                trs80_host::DiskFormat::Jv1,
-                force,
-            )
+            // As this machine formats one, and in the container the name asks for. It was
+            // always a 35-track single-density JV1, whatever the drive, the doubler or the name.
+            let (layout, format) = trs80_host::disk::blank_for(ctx.machine.config(), drive, &p);
+            ctx.disk
+                .insert_blank(&mut ctx.machine, drive, &p, &layout, format, force)
+                .map(|()| trs80_host::disk::blank_words(&layout, format))
         }) {
-            Ok(()) => {
+            Ok(made) => {
                 self.disk_path[drive] = path.display().to_string();
-                self.say(format!("drive {drive}: blank disk at {}", path.display()));
+                self.say(format!(
+                    "drive {drive}: blank {made} disk at {}",
+                    path.display()
+                ));
             }
             Err(e) => self.fail(e.to_string()),
         }
@@ -2994,6 +3010,7 @@ pub fn run(
     let report = std::rc::Rc::clone(&save_disks);
     let kept = std::rc::Rc::new(std::cell::Cell::new(Kept::default()));
     let kept_report = std::rc::Rc::clone(&kept);
+    let source = keep.source.clone();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             // The `+ 280` was the side panel's allowance, and there is no side panel
@@ -3026,6 +3043,13 @@ pub fn run(
             app.not_saving = not_saving;
             app.recovery = trs80_host::files::user_dir().map(|d| d.join("unsaved.asm"));
             app.recover_editor();
+            // After the recovered buffer, which is unsaved work and wins: `editor_preload` leaves
+            // a touched editor alone.
+            if let Some(path) = source {
+                if app.editor_preload(&path).is_ok() {
+                    app.editor_map_as_loaded();
+                }
+            }
             app.last_exit = trs80_host::files::user_dir().map(|d| d.join(last_exit::LAST_EXIT));
             app.recall_last_exit();
             let marker = trs80_host::files::user_dir().map(|d| d.join("welcomed"));
@@ -3255,6 +3279,9 @@ pub struct Keep {
     pub record: Option<std::path::PathBuf>,
     /// `--serial-log`: where the serial transcript goes.
     pub serial_log: Option<std::path::PathBuf>,
+    /// `--load` of a `.asm`: already in the machine, so the editor shows it and maps it as
+    /// loaded, as a source loaded from the window is. It never reached the editor.
+    pub source: Option<std::path::PathBuf>,
 }
 
 /// Which of [`Keep`] the window dealt with on its way out.
@@ -3304,6 +3331,59 @@ fn app_icon() -> egui::IconData {
 mod tests {
     use super::*;
     use trs80_host::screen::is_dim_row;
+
+    /// A new blank disk follows the machine: double density in DMK with a doubler fitted, on
+    /// the drive's own 40 tracks; and a `.jv3` name gets a JV3. It was always a 35-track
+    /// single-density JV1, whatever the drive, the doubler or the name.
+    #[test]
+    fn a_new_blank_disk_follows_the_drive_and_the_doubler() {
+        let mut cfg = trs80_core::MachineConfig::preset("ei-48k-doubler").unwrap();
+        cfg.ei.as_mut().unwrap().disk.drives[0].tracks = 40;
+        let mut app = crate::testkit::app(cfg, trs80_host::Speed::Paused);
+        let s = crate::testkit::Scratch::new("blank");
+        let dsk = s.0.join("dd.dsk");
+        app.make_blank(0, &dsk, false);
+        let (format, image) = trs80_disk::detect::parse(&std::fs::read(&dsk).unwrap()).unwrap();
+        assert_eq!(format, trs80_disk::Format::Dmk);
+        assert_eq!(image.tracks(), 40);
+        // Track 0 stays single density on a double-density disk, so the boot ROM can read it.
+        let track = image.track(1, 0).unwrap();
+        assert_eq!(track.density(), trs80_disk::Density::Double);
+        let jv3 = s.0.join("other.jv3");
+        app.make_blank(1, &jv3, false);
+        let (format, _) = trs80_disk::detect::parse(&std::fs::read(&jv3).unwrap()).unwrap();
+        assert_eq!(format, trs80_disk::Format::Jv3);
+        app.session.shutdown();
+    }
+
+    /// A source loaded from a file is mapped as the program it just put in the machine: the
+    /// map is live, and a mark set on a line arms a breakpoint there at once. Both waited for
+    /// the editor's own Load.
+    #[test]
+    fn a_loaded_source_is_mapped_as_loaded() {
+        let mut app = crate::testkit::app(
+            trs80_core::MachineConfig::base_16k(),
+            trs80_host::Speed::Paused,
+        );
+        let s = crate::testkit::Scratch::new("asm-map");
+        let src = s.0.join("prog.asm");
+        std::fs::write(
+            &src,
+            "        ORG 7D00H\nSTART:  LD A,1\nAGAIN:  INC A\n        JR AGAIN\n        END START\n",
+        )
+        .unwrap();
+        app.accept_file(src, false);
+        assert_eq!(
+            app.editor.breaks.state(),
+            trs80_agent::asm::MapState::Live,
+            "{}",
+            crate::testkit::said(&app)
+        );
+        app.editor.breaks.toggle(3, &app.session);
+        let armed = app.session.with(|ctx| ctx.machine.breakpoints.list());
+        assert!(!armed.is_empty(), "the mark armed nothing");
+        app.session.shutdown();
+    }
 
     /// The app icon's text is drawn in the screen's phosphor, so a change to one has to be a
     /// change to both: `trs80-icon` is `no_std` and cannot ask the host.
@@ -3931,6 +4011,7 @@ mod tests {
         app.keep(Keep {
             record: Some(tape.clone()),
             serial_log: Some(log.clone()),
+            source: None,
         });
         assert_eq!(
             app.record_to,

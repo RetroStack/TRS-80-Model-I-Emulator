@@ -685,15 +685,8 @@ impl Agent {
                             .insert_blank(m, drive, &path, &layout, format, force)
                     })
                     .map_err(|e| bad(e.to_string()))?;
-                let density = match layout.density {
-                    trs80_disk::Density::Single => "single",
-                    trs80_disk::Density::Double => "double",
-                };
-                format!(
-                    "drive{drive}: blank {}-track {density}-density disk at {shown} ({})",
-                    layout.tracks,
-                    format.name()
-                )
+                let made = trs80_host::disk::blank_words(&layout, format);
+                format!("drive{drive}: blank {made} disk at {shown}")
             }
             ("eject", "disk") => {
                 let drive = check_drive(r.drive)?;

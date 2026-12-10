@@ -240,6 +240,9 @@ data class MemoryPage(
     }
 }
 
+/** Where F6 and F7 keep the quick save: the library's `QUICK_SLOT`, which moves an older one here. */
+internal const val QUICK_SLOT = "saves/quick.state"
+
 /**
  * The emulator, owned by the app.
  *

@@ -662,7 +662,8 @@ impl App {
                     .hint_text("path to a .state"),
             );
             if ui.small_button("Browse…").clicked() {
-                if let Some(p) = App::browse("Saved state", "state", &["state"]) {
+                // A phone's quick save from before 0.2.0 is a `.snap`: the same thing.
+                if let Some(p) = App::browse("Saved state", "state", &["state", "snap"]) {
                     self.state_path = p.display().to_string();
                 }
             }

@@ -286,14 +286,17 @@ paste them into the issue with what you did.
 1. Set a development team in the target's Signing & Capabilities.
 2. `xcodebuild -scheme TRS80 -archivePath build/TRS80.xcarchive archive`, then export and
    upload from Xcode's Organizer.
-3. App Privacy: no tracking, no analytics, no identifiers. The RetroStore tab's requests
+3. Keep the archive's `dSYMs` folder per version: a crash report is read against it, and
+   the Rust library's line tables are in it (`debug = "line-tables-only"` in
+   `rust/Cargo.toml`).
+4. App Privacy: no tracking, no analytics, no identifiers. The RetroStore tab's requests
    carry nothing but what to list and which title to fetch. The Chat tab sends what the
    person types, their source and what the tools read from the machine to the AI provider
    they choose. Guideline 5.1.2(i) asks that data shared with a third-party AI be disclosed,
    and permitted before it is sent: the settings name the provider and what goes to it beside
    the key, and nothing is sent until the person saves them. The privacy policy has to say the
    same.
-4. `ITSAppUsesNonExemptEncryption` is already `false` in `Info.plist`, so no export
+5. `ITSAppUsesNonExemptEncryption` is already `false` in `Info.plist`, so no export
    compliance questionnaire appears on every upload.
 
 The emulator ships Radio Shack's Level II ROM, which is what makes it a Model I rather than

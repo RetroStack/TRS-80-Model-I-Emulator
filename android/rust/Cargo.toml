@@ -69,3 +69,6 @@ codegen-units = 1
 # and throws it to Kotlin as a RuntimeException, and the chat worker's own catch works.
 # The emulator is a tight interpreter loop; size is not the constraint here.
 opt-level = 3
+# Line tables, so a native crash in a store report can be read: the packaged library is still
+# stripped, and the tables go to the bundle's native-debug-symbols (see the README's Releasing).
+debug = "line-tables-only"

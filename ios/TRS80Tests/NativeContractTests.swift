@@ -122,6 +122,15 @@ struct NativeContractTests {
 
     /// A missing colour does not fail: it is read as black, so a colour renamed on one side only
     /// would draw black legends on black keys.
+    /// A slot the library does not know would leave a save made before the rename where Load
+    /// never looks.
+    @Test("The quick slot is the one the library names")
+    func quickSlot() throws {
+        let emu = try Self.shared("src/emu.rs")
+        let named = try Regex(#"pub const QUICK_SLOT: &str = "([^"]+)";"#).matchesAsStrings(in: emu, group: 1)
+        #expect(named == [Machine.quickSlot])
+    }
+
     @Test("The keyboard's colours are read by the names the library writes")
     func keyboardColours() throws {
         let emu = try Self.shared("src/emu.rs")

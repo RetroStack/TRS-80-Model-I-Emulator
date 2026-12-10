@@ -562,7 +562,7 @@ private fun Emulator(
     val disksDirty = Lamp.disksDirty(lamps)
     // Whether there is a quick save to load: Load waits for one.
     var quickSaved by remember(machine) {
-        mutableStateOf(File(machine.root, "saves/quick.snap").exists())
+        mutableStateOf(File(machine.root, QUICK_SLOT).exists())
     }
 
     // A hardware keyboard's function keys and Ctrl+P, doing what the toolbar's buttons do, by
@@ -575,10 +575,10 @@ private fun Emulator(
                 Shortcut.FOUR_TIMES -> machine.setSpeed(4.0)
                 Shortcut.MAX_SPEED -> machine.setSpeed(0.0)
                 Shortcut.RESET -> machine.reset(hard = false)
-                Shortcut.QUICK_SAVE -> if (machine.saveState("saves/quick.snap")) quickSaved = true
+                Shortcut.QUICK_SAVE -> if (machine.saveState(QUICK_SLOT)) quickSaved = true
                 // The toolbar's Load waits for a save; the key says why it did nothing.
                 Shortcut.QUICK_LOAD -> if (quickSaved) {
-                    machine.loadState("saves/quick.snap")
+                    machine.loadState(QUICK_SLOT)
                 } else {
                     machine.fail("nothing has been saved to load yet: F6 saves")
                 }
@@ -607,8 +607,8 @@ private fun Emulator(
                     details = machine.details()
                     sheet = Sheet.MEDIA
                 },
-                onSaveState = { if (machine.saveState("saves/quick.snap")) quickSaved = true },
-                onLoadState = { machine.loadState("saves/quick.snap") },
+                onSaveState = { if (machine.saveState(QUICK_SLOT)) quickSaved = true },
+                onLoadState = { machine.loadState(QUICK_SLOT) },
                 onWriteDisks = { machine.flushDisks() },
                 // Handed straight to the app the person chooses: the picture is otherwise in the
             // app's private storage, where nothing else can reach it.

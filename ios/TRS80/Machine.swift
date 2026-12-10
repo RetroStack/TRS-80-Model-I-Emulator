@@ -210,6 +210,9 @@ struct MemoryPage: Equatable {
 /// properties a view actually read.
 @Observable
 final class Machine {
+    /// Where F6 and F7 keep the quick save: the library's `QUICK_SLOT`, which moves an older one
+    /// here.
+    static let quickSlot = "saves/quick.state"
 
     private(set) var status = Status()
     private(set) var lamps: [Lamp.State] = Lamp.unpack([])

@@ -95,7 +95,7 @@ struct ContentView: View {
     @State private var quickSaved: Bool? = nil
     private var hasQuickSave: Bool {
         quickSaved ?? FileManager.default.fileExists(
-            atPath: machine.root.appendingPathComponent("saves/quick.snap").path)
+            atPath: machine.root.appendingPathComponent(Machine.quickSlot).path)
     }
 
     var body: some View {
@@ -267,8 +267,8 @@ struct ContentView: View {
                     refreshPanels()
                     sheet = .media
                 },
-                onSaveState: { if machine.saveState("saves/quick.snap") { quickSaved = true } },
-                onLoadState: { machine.loadState("saves/quick.snap") },
+                onSaveState: { if machine.saveState(Machine.quickSlot) { quickSaved = true } },
+                onLoadState: { machine.loadState(Machine.quickSlot) },
                 onWriteDisks: {
                     machine.flushDisks()
                     refreshPanels()
@@ -375,11 +375,11 @@ struct ContentView: View {
         case .fourTimes: machine.setSpeed(4)
         case .maxSpeed: machine.setSpeed(0)
         case .reset: machine.reset(hard: false)
-        case .quickSave: if machine.saveState("saves/quick.snap") { quickSaved = true }
+        case .quickSave: if machine.saveState(Machine.quickSlot) { quickSaved = true }
         // The toolbar's Load waits for a save; the key says why it did nothing.
         case .quickLoad:
             if hasQuickSave {
-                machine.loadState("saves/quick.snap")
+                machine.loadState(Machine.quickSlot)
             } else {
                 machine.fail("nothing has been saved to load yet: F6 saves")
             }

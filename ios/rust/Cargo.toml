@@ -59,3 +59,6 @@ codegen-units = 1
 # Swift binary keeps its own unwinder, and aborting inside a `catch_unwind` at the ABI
 # boundary would turn a recoverable mistake into a crash report.
 opt-level = 3
+# Line tables, so a crash report can be read: they go to the archive's dSYM, and the app Xcode
+# ships is stripped (see the README's Releasing).
+debug = "line-tables-only"

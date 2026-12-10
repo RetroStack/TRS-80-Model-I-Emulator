@@ -240,6 +240,7 @@ impl Emu {
     /// `root` is the app's storage directory: media, snapshots and anything written back
     /// live under it, and it is the only place this object will read or write.
     pub fn new(cfg: MachineConfig, root: PathBuf, look: Look) -> Result<Emu, String> {
+        move_old_quick_slot(&root);
         Emu::build(cfg, root, look, Vec::new(), Vec::new()).map(|(emu, _)| emu)
     }
 
@@ -2617,6 +2618,26 @@ pub(crate) fn take_name(name: &str) -> String {
     }
 }
 
+/// Where F6 and F7 keep the quick save: a `.state`, as the desktop names a saved state, so a
+/// file copied between them reads as what it is. Both apps take the name from here, which their
+/// contract tests check.
+pub const QUICK_SLOT: &str = "saves/quick.state";
+
+/// Where builds before 0.2.0 kept it.
+const OLD_QUICK_SLOT: &str = "saves/quick.snap";
+
+/// Move a quick save an older build left under [`OLD_QUICK_SLOT`] to [`QUICK_SLOT`], so it still
+/// loads. The machine description saved beside it is `quick.json` under either name. A file
+/// already at the new name is never replaced.
+fn move_old_quick_slot(root: &std::path::Path) {
+    let (old, new) = (root.join(OLD_QUICK_SLOT), root.join(QUICK_SLOT));
+    if old.is_file() && !new.exists() {
+        if let Err(e) = std::fs::rename(&old, &new) {
+            trs80_host::diag::warn(format!("{}: {e}", old.display()));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2692,6 +2713,29 @@ mod tests {
             "{}",
             e.diagnostics()
         );
+    }
+
+    /// A quick save an older build kept as `quick.snap` is moved to the name the apps now use,
+    /// `.state` as the desktop names one, when a machine starts. One already there is left alone.
+    #[test]
+    fn an_older_quick_save_is_moved_to_its_new_name() {
+        let root = temp_root("quick-slot");
+        std::fs::create_dir_all(root.join("saves")).unwrap();
+        std::fs::write(root.join("saves/quick.snap"), b"older").unwrap();
+        let emu = Emu::new(MachineConfig::base_16k(), root.clone(), Look::default()).unwrap();
+        assert_eq!(std::fs::read(root.join(QUICK_SLOT)).unwrap(), b"older");
+        assert!(!root.join("saves/quick.snap").exists());
+        drop(emu);
+
+        std::fs::write(root.join("saves/quick.snap"), b"stray").unwrap();
+        let emu = Emu::new(MachineConfig::base_16k(), root.clone(), Look::default()).unwrap();
+        assert_eq!(std::fs::read(root.join(QUICK_SLOT)).unwrap(), b"older");
+        assert_eq!(
+            std::fs::read(root.join("saves/quick.snap")).unwrap(),
+            b"stray"
+        );
+        drop(emu);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn emu(name: &str) -> Emu {

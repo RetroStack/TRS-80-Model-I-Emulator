@@ -289,7 +289,11 @@ app's version, the device and the machine. Paste them into the issue with what y
 2. Sign it with an upload key you keep outside this repository. `.gitignore` refuses
    `*.jks`, `*.keystore` and `keystore.properties` so that one cannot be committed by
    accident.
-3. The Play Console needs a privacy policy URL even for an app that collects nothing.
+3. Keep, per version, `app/build/outputs/mapping/release/mapping.txt` and
+   `app/build/outputs/native-debug-symbols/release/native-debug-symbols.zip`. The bundle
+   carries both to the Play Console, which reads crashes with them; a crash reported any
+   other way is read with the kept copy.
+4. The Play Console needs a privacy policy URL even for an app that collects nothing.
    For the Data Safety form: no analytics and no identifiers. The RetroStore tab's requests
    carry nothing but what to list and which title to fetch. The Chat tab sends what the
    person types, their source and what the tools read from the machine to the provider they

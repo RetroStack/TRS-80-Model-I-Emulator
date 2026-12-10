@@ -79,6 +79,9 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            // The native library's symbols go into the bundle for the Play Console, which reads
+            // a native crash with them; the library on the device is stripped all the same.
+            ndk { debugSymbolLevel = "FULL" }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

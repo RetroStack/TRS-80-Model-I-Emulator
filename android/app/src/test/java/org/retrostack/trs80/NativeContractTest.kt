@@ -37,6 +37,18 @@ class NativeContractTest {
     private val abi: String by lazy { File("../../crates/trs80-mobile/src/abi.rs").readText() }
 
     /** `pub const NAME: i32 = 7;`, in the mobile crate's `abi.rs`. */
+    /**
+     * The quick slot F6 and F7 use is the one the library moves an older save to. A slot the
+     * library does not know would leave a save made before the rename where Load never looks.
+     */
+    @Test
+    fun `the quick slot is the one the library names`() {
+        val emu = File("../../crates/trs80-mobile/src/emu.rs").readText()
+        val m = Regex("""pub const QUICK_SLOT: &str = "([^"]+)";""").find(emu)
+        assertTrue("QUICK_SLOT is not declared in emu.rs", m != null)
+        assertEquals(m!!.groupValues[1], QUICK_SLOT)
+    }
+
     private fun rustConst(name: String): Int {
         val m = Regex("""const\s+$name\s*:\s*i32\s*=\s*(\d+)\s*;""").find(abi)
         assertTrue("$name is not declared in abi.rs", m != null)

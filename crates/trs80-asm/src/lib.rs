@@ -196,6 +196,33 @@ pub type IncludeResolver = alloc::boxed::Box<dyn FnMut(&str) -> Result<String, S
 /// How deep one `INCLUDE` may sit inside another before the chain is refused.
 const MAX_INCLUDE_DEPTH: usize = 8;
 
+/// How many `INCLUDE`s one assembly may splice in all, and how many lines it may come to. The
+/// depth limit alone let ten files that each include themselves ten times ask the host for a
+/// hundred million reads.
+const MAX_INCLUDES: usize = 256;
+const MAX_LINES: usize = 200_000;
+
+/// What one assembly's `INCLUDE`s have used of [`MAX_INCLUDES`], and whether they ran out.
+#[derive(Default)]
+struct Spliced {
+    includes: usize,
+    stopped: bool,
+}
+
+/// Whether an `INCLUDE` name has a Windows device in it: `CON`, `NUL`, `COM1` and the rest
+/// name no file in any folder, with or without an extension, and reading `CON` waits on the
+/// keyboard for ever. String work, like [`include_names_a_neighbour`].
+fn include_names_a_device(name: &str) -> bool {
+    name.split(['/', '\\']).any(|part| {
+        let stem = part.split('.').next().unwrap_or(part).to_ascii_uppercase();
+        let numbered = |prefix: &str| {
+            stem.strip_prefix(prefix)
+                .is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit() && n != "0")
+        };
+        matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered("COM") || numbered("LPT")
+    })
+}
+
 /// Whether an `INCLUDE` name is one a host may safely resolve.
 ///
 /// A source file is data, and a downloaded `.asm` is data from a stranger. Every host
@@ -400,7 +427,16 @@ pub(crate) fn is_directive(name: &str) -> bool {
 pub fn assemble(src: &str, mut opts: Options) -> Result<Assembly, Vec<Diagnostic>> {
     let mut lines = Vec::new();
     let mut errors = Vec::new();
-    flatten(src, &mut opts, &mut lines, &mut errors, 0, None);
+    let mut spliced = Spliced::default();
+    flatten(
+        src,
+        &mut opts,
+        &mut lines,
+        &mut errors,
+        &mut spliced,
+        0,
+        None,
+    );
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -637,10 +673,27 @@ fn flatten(
     opts: &mut Options,
     out: &mut Vec<SrcLine>,
     errors: &mut Vec<Diagnostic>,
+    spliced: &mut Spliced,
     depth: usize,
     file: Option<&str>,
 ) {
     for (i, text) in src.lines().enumerate() {
+        if spliced.stopped {
+            return;
+        }
+        if out.len() >= MAX_LINES {
+            errors.push(Diagnostic {
+                line: i + 1,
+                col: None,
+                len: 0,
+                severity: Severity::Error,
+                message: format!("the source comes to more than {MAX_LINES} lines"),
+                source: text.to_string(),
+                file: file.map(String::from),
+            });
+            spliced.stopped = true;
+            return;
+        }
         let toks = match lex::line(text) {
             Ok(t) => t,
             Err(e) => {
@@ -680,10 +733,42 @@ fn flatten(
                     source: text.to_string(),
                     file: file.map(String::from),
                 });
-                continue;
+                // A chain this deep is a file including itself, and every other INCLUDE at
+                // this depth would say so again: one is enough.
+                spliced.stopped = true;
+                return;
             }
 
             let path = String::from_utf8_lossy(name).into_owned();
+            if include_names_a_device(&path) {
+                errors.push(Diagnostic {
+                    line: i + 1,
+                    col: at,
+                    len: 0,
+                    severity: Severity::Error,
+                    message: format!("INCLUDE \"{path}\" names a Windows device, not a file"),
+                    source: text.to_string(),
+                    file: file.map(String::from),
+                });
+                continue;
+            }
+            spliced.includes += 1;
+            if spliced.includes > MAX_INCLUDES {
+                errors.push(Diagnostic {
+                    line: i + 1,
+                    col: at,
+                    len: 0,
+                    severity: Severity::Error,
+                    message: format!(
+                        "more than {MAX_INCLUDES} INCLUDEs in one assembly; does a file \
+                         include itself?"
+                    ),
+                    source: text.to_string(),
+                    file: file.map(String::from),
+                });
+                spliced.stopped = true;
+                return;
+            }
             if !include_names_a_neighbour(&path) {
                 errors.push(Diagnostic {
                     line: i + 1,
@@ -707,7 +792,7 @@ fn flatten(
                 ),
             };
             match body {
-                Ok(body) => flatten(&body, opts, out, errors, depth + 1, Some(&path)),
+                Ok(body) => flatten(&body, opts, out, errors, spliced, depth + 1, Some(&path)),
                 Err(why) => errors.push(Diagnostic {
                     line: i + 1,
                     col: at,
@@ -741,6 +826,8 @@ struct Pass {
     line_pc: BTreeMap<usize, u16>,
     line_addr: Vec<LineAddr>,
     done: bool,
+    /// The segment being emitted has run past FFFF. It stops growing there.
+    wrapped: bool,
 }
 
 impl Pass {
@@ -757,6 +844,7 @@ impl Pass {
             line_pc: BTreeMap::new(),
             line_addr: Vec::new(),
             done: false,
+            wrapped: false,
         }
     }
 
@@ -772,16 +860,36 @@ impl Pass {
             self.started = true;
         }
         let seg = self.segments.last_mut().unwrap();
-        seg.bytes.extend_from_slice(bytes);
+        // A segment holds the address space at most once. Past that it would land on itself,
+        // and left to grow it took a further 64K a `DS` line, on both passes.
+        let room = 0x10000 - seg.bytes.len();
+        if bytes.len() > room {
+            self.wrapped = true;
+        }
+        seg.bytes.extend_from_slice(&bytes[..bytes.len().min(room)]);
         self.pc = self.pc.wrapping_add(bytes.len() as u16);
     }
 
     fn set_org(&mut self, addr: u16) {
         self.pc = addr;
         self.started = false;
+        self.wrapped = false;
     }
 
+    /// Assemble one line, and refuse it if it ran the segment past FFFF: said once, on the
+    /// line that did it.
     fn line(&mut self, l: &SrcLine, syms: &mut Symbols) -> Result<(), AsmError> {
+        let was = self.wrapped;
+        self.line_body(l, syms)?;
+        if self.wrapped && !was {
+            return Err(AsmError::from(
+                "this runs past FFFF and would wrap round to 0000; start the rest with its own ORG",
+            ));
+        }
+        Ok(())
+    }
+
+    fn line_body(&mut self, l: &SrcLine, syms: &mut Symbols) -> Result<(), AsmError> {
         if self.done || l.toks.is_empty() {
             self.record(l, &[]);
             return Ok(());
@@ -928,7 +1036,7 @@ impl Pass {
         match u.as_str() {
             "ORG" => {
                 let v = p.expr(&mut ctx)?;
-                self.set_org(v.0 as u16);
+                self.set_org(inst::imm16(v)?);
                 Ok(Vec::new())
             }
             "EQU" => {
@@ -952,15 +1060,10 @@ impl Pass {
                             p.pos += 1;
                             bytes.extend_from_slice(&s);
                         } else {
-                            let v = p.expr(&mut ctx)?;
-                            bytes.push(v.0 as u8);
+                            bytes.push(inst::imm8(p.expr(&mut ctx)?)?);
                         }
                     } else {
-                        let v = p.expr(&mut ctx)?;
-                        if !(-128..=255).contains(&v.0) {
-                            return Err(format!("{} does not fit in a byte", v.0).into());
-                        }
-                        bytes.push(v.0 as u8);
+                        bytes.push(inst::imm8(p.expr(&mut ctx)?)?);
                     }
                     if !p.eat_punct(',') {
                         break;
@@ -973,7 +1076,7 @@ impl Pass {
                 let mut bytes = Vec::new();
                 loop {
                     let v = p.expr(&mut ctx)?;
-                    bytes.extend_from_slice(&(v.0 as u16).to_le_bytes());
+                    bytes.extend_from_slice(&inst::imm16(v)?.to_le_bytes());
                     if !p.eat_punct(',') {
                         break;
                     }
@@ -983,11 +1086,13 @@ impl Pass {
             }
             "DS" | "DEFS" => {
                 let n = p.expr(&mut ctx)?.0;
-                if !(0..=0x10000).contains(&n) {
+                // FFFF at most: a line's byte count is 16 bits, and a 10000h block took the
+                // whole address space while leaving the address where it was.
+                if !(0..=0xFFFF).contains(&n) {
                     return Err(format!("DS {n} is not a sensible size").into());
                 }
                 let fill = if p.eat_punct(',') {
-                    p.expr(&mut ctx)?.0 as u8
+                    inst::imm8(p.expr(&mut ctx)?)?
                 } else {
                     0
                 };
@@ -1015,7 +1120,7 @@ impl Pass {
             "END" => {
                 if !p.at_end() {
                     let v = p.expr(&mut ctx)?;
-                    self.entry = Some(v.0 as u16);
+                    self.entry = Some(inst::imm16(v)?);
                 }
                 self.done = true;
                 let _ = l;
@@ -1190,7 +1295,9 @@ impl Pass {
             self.line_addr.push(LineAddr {
                 line: l.number,
                 pc: addr,
-                len: bytes.len() as u16,
+                // A `DB` line's string has no length limit; a count past 16 bits is pinned
+                // rather than wrapped to a length the map documents as never 0.
+                len: u16::try_from(bytes.len()).unwrap_or(u16::MAX),
             });
         }
         let mut hex = String::new();
@@ -1841,6 +1948,83 @@ mod tests {
         assert!(err(&signs).contains("nested too deeply"));
         // A depth real assembly actually uses still works.
         assert_eq!(asm(" DB ((((1+2))))*2\n"), vec![6]);
+    }
+
+    /// One assembly splices at most so many `INCLUDE`s, so files that include themselves
+    /// stop at once with a reason. The depth limit alone let ten self-includes a level ask
+    /// the host for some hundred million reads.
+    #[test]
+    fn an_include_that_multiplies_stops_with_a_reason() {
+        let reads = alloc::rc::Rc::new(core::cell::Cell::new(0usize));
+        let counted = reads.clone();
+        let opts = Options {
+            origin: 0,
+            include: Some(alloc::boxed::Box::new(move |_: &str| {
+                counted.set(counted.get() + 1);
+                Ok(" INCLUDE \"self.asm\"\n".repeat(10))
+            })),
+        };
+        let errs = assemble(" INCLUDE \"self.asm\"\n", opts).expect_err("it never ends");
+        assert!(
+            reads.get() <= MAX_INCLUDE_DEPTH + 1,
+            "{} reads",
+            reads.get()
+        );
+        assert_eq!(errs.len(), 1, "said once: {errs:?}");
+        assert!(errs[0].message.contains("nested"), "{}", errs[0]);
+
+        // As wide as it likes but no deeper: the count stops it.
+        let opts = Options {
+            origin: 0,
+            include: Some(alloc::boxed::Box::new(|_: &str| Ok(" NOP\n".to_string()))),
+        };
+        let wide = " INCLUDE \"leaf.asm\"\n".repeat(MAX_INCLUDES + 1);
+        let errs = assemble(&wide, opts).expect_err("too many");
+        assert_eq!(errs.len(), 1, "said once: {errs:?}");
+        assert!(errs[0].message.contains("INCLUDEs"), "{}", errs[0]);
+    }
+
+    /// `INCLUDE "CON"` names the Windows console, not a file: reading it waits on the keyboard
+    /// for ever. The device names are refused in any component, with or without an extension.
+    #[test]
+    fn an_include_naming_a_windows_device_is_refused() {
+        for name in ["CON", "con.asm", "lib/NUL", "COM1", "lpt9.txt", "aux"] {
+            let said = err(&format!(" INCLUDE \"{name}\"\n"));
+            assert!(said.contains("device"), "{name}: {said}");
+        }
+        assert!(include_names_a_neighbour("console.asm"));
+        assert!(include_names_a_neighbour("com10.asm"));
+    }
+
+    /// Code that runs past FFFF wraps round to 0000 and lands on itself; it is refused rather
+    /// than left to grow, which it did, a 64K block a line.
+    #[test]
+    fn code_that_wraps_past_ffff_is_refused() {
+        let said = err(" ORG 0\n DS 65535\n DS 65535\n");
+        assert!(said.contains("FFFF"), "{said}");
+        // Filling the address space exactly is not a wrap.
+        let a = assemble(" ORG 0\n DS 65535\n DB 1\n", Options::default()).unwrap();
+        assert_eq!(a.image.segments[0].bytes.len(), 0x10000);
+    }
+
+    /// A value too big for its directive is refused with the encoder's own words, where it
+    /// was cut down to fit: `DW 70000` stored 1170h and `ORG 17D00h` started at 7D00h.
+    #[test]
+    fn a_value_too_big_for_its_directive_is_refused() {
+        for (src, says) in [
+            (" DB 'A'+300\n", "does not fit in a byte"),
+            (" DW 70000\n", "does not fit in a word"),
+            (" ORG 17D00H\n NOP\n", "does not fit in a word"),
+            (" DS 2,300\n", "does not fit in a byte"),
+            (" DS 10000H\n", "is not a sensible size"),
+            (" NOP\n END 17D00H\n", "does not fit in a word"),
+        ] {
+            let said = err(src);
+            assert!(said.contains(says), "{src:?}: {said}");
+        }
+        assert_eq!(asm(" DW -1\n"), vec![0xFF, 0xFF]);
+        assert_eq!(asm(" DB 'A'+1\n"), vec![0x42]);
+        assert_eq!(asm(" DS 2,-1\n"), vec![0xFF, 0xFF]);
     }
 
     #[test]

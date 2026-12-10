@@ -183,7 +183,7 @@ fn bad(m: impl Into<String>) -> EncResult {
     Err(crate::AsmError::from(m.into()))
 }
 
-fn imm8(v: Value) -> Result<u8, String> {
+pub(crate) fn imm8(v: Value) -> Result<u8, String> {
     let n = v.0;
     if (-128..=255).contains(&n) {
         Ok(n as u8)
@@ -192,7 +192,7 @@ fn imm8(v: Value) -> Result<u8, String> {
     }
 }
 
-fn imm16(v: Value) -> Result<u16, String> {
+pub(crate) fn imm16(v: Value) -> Result<u16, String> {
     let n = v.0;
     if (-32768..=65535).contains(&n) {
         Ok(n as u16)

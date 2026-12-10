@@ -195,6 +195,7 @@ fn detokenize(a: DetokenizeArgs) -> Result<()> {
 
 fn run(a: BasicRunArgs) -> Result<()> {
     let src = crate::read_text(&a.source)?;
+    a.machine.warn_unused_media_dir("basic run");
     let (session, mut agent) = crate::booted_agent(&a.machine, true)?;
     // Ended like every other session, whichever way the steps go: this used to end with
     // a bare shutdown, so `--record`, `--serial-log` and `--save-disks` did nothing.

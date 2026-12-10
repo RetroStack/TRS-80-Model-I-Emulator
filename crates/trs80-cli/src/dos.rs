@@ -3,10 +3,14 @@
 //! The images themselves are not shipped with this emulator. What is shipped is knowing
 //! that they exist, what each one needs from the machine, and where each is archived, so
 //! that `--dos ldos` either works or says exactly what to do next.
+//!
+//! The search path is the one `--dos` uses: `--disk-dir`, else the `disk_dir` a settings file
+//! saves (`./trs80.toml`, or the file `--config` names), then `$TRS80_DISK_DIR`, then
+//! `./disks`.
 
 use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use trs80_core::Dos;
 use trs80_host::{files, DosError, DosLibrary};
 
@@ -14,9 +18,16 @@ use trs80_host::{files, DosError, DosLibrary};
 pub struct DosArgs {
     #[command(subcommand)]
     pub op: DosOp,
-    /// Look here first, before $TRS80_DISK_DIR and ./disks.
+    /// Look here first, before $TRS80_DISK_DIR and ./disks. In place of the folder a
+    /// settings file saves.
     #[arg(long, value_name = "DIR", global = true)]
     pub disk_dir: Option<PathBuf>,
+    /// Read the saved folder from this file instead of looking for ./trs80.toml.
+    #[arg(long = "config", value_name = "FILE", global = true)]
+    pub config: Option<PathBuf>,
+    /// Ignore any saved settings, including ./trs80.toml.
+    #[arg(long, global = true)]
+    pub no_config: bool,
 }
 
 #[derive(Subcommand)]
@@ -81,19 +92,25 @@ pub struct AddArgs {
     pub force: bool,
 }
 
-fn library(disk_dir: &Option<PathBuf>) -> DosLibrary {
-    let lib = DosLibrary::from_env();
-    match disk_dir {
-        Some(d) => lib.with_dir(d.clone()),
-        None => lib,
-    }
+/// The search path, and the settings file its first folder came from, when it came from one.
+/// The flag wins over the saved folder, as it does for `--dos`.
+fn library(args: &DosArgs) -> Result<(DosLibrary, Option<PathBuf>)> {
+    let saved = crate::saved_settings(args.config.as_deref(), args.no_config)?
+        .and_then(|(file, s)| Some((s.folders.disk_dir?, file)))
+        .filter(|_| args.disk_dir.is_none());
+    let first = args
+        .disk_dir
+        .clone()
+        .or_else(|| saved.as_ref().map(|(d, _)| d.clone()));
+    let lib = DosLibrary::from_env().with_dir_opt(first);
+    Ok((lib, saved.map(|(_, file)| file)))
 }
 
 pub fn dos(args: DosArgs) -> Result<()> {
-    let lib = library(&args.disk_dir);
+    let (lib, saved_in) = library(&args)?;
     match args.op {
         DosOp::List => list(&lib),
-        DosOp::Where => where_(&lib),
+        DosOp::Where => where_(&lib, saved_in.as_deref()),
         DosOp::Add(a) => add(&lib, a),
         DosOp::Fetch(a) => fetch(&lib, a),
     }
@@ -124,12 +141,16 @@ fn list(lib: &DosLibrary) -> Result<()> {
     Ok(())
 }
 
-fn where_(lib: &DosLibrary) -> Result<()> {
+fn where_(lib: &DosLibrary, saved_in: Option<&Path>) -> Result<()> {
     println!("Searched in order:");
-    for dir in lib.dirs() {
+    for (i, dir) in lib.dirs().iter().enumerate() {
         let exists = dir.is_dir();
+        let from = match (i, saved_in) {
+            (0, Some(file)) => format!("  (saved in {})", file.display()),
+            _ => String::new(),
+        };
         println!(
-            "  {}{}",
+            "  {}{from}{}",
             dir.display(),
             if exists { "" } else { "  (not there)" }
         );
@@ -143,7 +164,11 @@ fn where_(lib: &DosLibrary) -> Result<()> {
             }
         }
     }
-    println!("\nSet {} to change this.", trs80_host::dos::DISK_DIR_VAR);
+    println!(
+        "\n--disk-dir comes first, else the disk_dir a settings file saves; then ${}, then \
+         ./disks.",
+        trs80_host::dos::DISK_DIR_VAR
+    );
     Ok(())
 }
 
@@ -168,6 +193,23 @@ fn add(lib: &DosLibrary, a: AddArgs) -> Result<()> {
         format.name(),
         image.tracks()
     );
+    // Copied either way: another release may be just what someone wants. But `--dos` boots
+    // it with what is known about the catalogued one, so say when it is not that one.
+    let got = trs80_core::sha256::hex(&bytes);
+    if bytes.len() == dos.size() && got == dos.sha256() {
+        println!("It matches the catalogue: sha256 {got}");
+    } else {
+        eprintln!(
+            "trs80: this is not the catalogued image of {}, and --dos {} boots it with what is \
+             known about that one\n  expected {} bytes, sha256 {}\n  got      {} bytes, \
+             sha256 {got}",
+            dos.title(),
+            dos.name(),
+            dos.size(),
+            dos.sha256(),
+            bytes.len()
+        );
+    }
     Ok(())
 }
 

@@ -158,7 +158,8 @@ reads: the key does not exist.
 **A folder of your own** is a separate thing: `--media-dir`, then `$TRS80_MEDIA_DIR`, then
 `./media`, crawled a few levels deep for anything the machine reads — tapes, disks, `.cmd`
 programs and `.asm` source. `trs80 media list` shows what it found and `trs80 media where`
-shows where it looked. Point `--media-dir` at a folder of games and the
+shows where it looked. Both, and `trs80 dos`, also search the folder a settings file saves,
+as the window does: `./trs80.toml`, or the file `--config` names; `--no-config` leaves it out. Point `--media-dir` at a folder of games and the
 **Media** button on the window's toolbar lists them, the browser view gets the same list,
 and an agent reaches them with `trs80_file kind:"media"`. A row loads with one click: a
 tape replaces whatever is in the deck, and a disk is written back to the file it came from

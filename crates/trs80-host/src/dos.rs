@@ -86,12 +86,7 @@ impl DosLibrary {
     /// Split with `split_paths`, so a Windows user writes `;` and a Unix user `:` without
     /// either having to know that.
     pub fn from_env() -> DosLibrary {
-        let mut dirs: Vec<PathBuf> = match std::env::var_os(DISK_DIR_VAR) {
-            Some(v) => std::env::split_paths(&v)
-                .filter(|p| !p.as_os_str().is_empty())
-                .collect(),
-            None => Vec::new(),
-        };
+        let mut dirs = crate::files::env_dirs(DISK_DIR_VAR);
         dirs.push(PathBuf::from("disks"));
         DosLibrary { dirs }
     }
@@ -100,6 +95,15 @@ impl DosLibrary {
     pub fn with_dir(mut self, dir: impl Into<PathBuf>) -> DosLibrary {
         self.dirs.insert(0, dir.into());
         self
+    }
+
+    /// [`with_dir`](Self::with_dir) when there is a directory, for a flag or a saved folder
+    /// that may not have been given.
+    pub fn with_dir_opt(self, dir: Option<PathBuf>) -> DosLibrary {
+        match dir {
+            Some(d) => self.with_dir(d),
+            None => self,
+        }
     }
 
     pub fn dirs(&self) -> &[PathBuf] {

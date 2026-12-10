@@ -6,10 +6,14 @@
 //!
 //! Headless on purpose: this is how the crawl is checked on a build with no window, and
 //! how an agent or a script sees the library without opening one.
+//!
+//! The search path is the window's: `--media-dir`, else the `media_dir` a settings file
+//! saves (`./trs80.toml`, or the file `--config` names), then `$TRS80_MEDIA_DIR`, then
+//! `./media`.
 
 use anyhow::Result;
 use clap::{Args, Subcommand};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use trs80_host::{Media, MediaLibrary};
 
 #[derive(Args)]
@@ -20,6 +24,12 @@ pub struct MediaArgs {
     // command, and nobody has to remember which.
     #[arg(long, value_name = "DIR", global = true)]
     media_dir: Option<PathBuf>,
+    /// Read the saved folder from this file instead of looking for ./trs80.toml.
+    #[arg(long = "config", value_name = "FILE", global = true)]
+    config: Option<PathBuf>,
+    /// Ignore any saved settings, including ./trs80.toml.
+    #[arg(long, global = true)]
+    no_config: bool,
     #[command(subcommand)]
     command: MediaCommand,
 }
@@ -32,19 +42,25 @@ enum MediaCommand {
     Where,
 }
 
-fn library(media_dir: &Option<PathBuf>) -> MediaLibrary {
-    let lib = MediaLibrary::from_env();
-    match media_dir {
-        Some(d) => lib.with_dir(d.clone()),
-        None => lib,
-    }
+/// The search path, and the settings file its first folder came from, when it came from one.
+/// The flag wins over the saved folder, as it does in the window.
+fn library(args: &MediaArgs) -> Result<(MediaLibrary, Option<PathBuf>)> {
+    let saved = crate::saved_settings(args.config.as_deref(), args.no_config)?
+        .and_then(|(file, s)| Some((s.folders.media_dir?, file)))
+        .filter(|_| args.media_dir.is_none());
+    let first = args
+        .media_dir
+        .clone()
+        .or_else(|| saved.as_ref().map(|(d, _)| d.clone()));
+    let lib = MediaLibrary::from_env().with_dir_opt(first);
+    Ok((lib, saved.map(|(_, file)| file)))
 }
 
 pub fn media(args: MediaArgs) -> Result<()> {
-    let lib = library(&args.media_dir);
+    let (lib, saved_in) = library(&args)?;
     match args.command {
         MediaCommand::List => list(&lib),
-        MediaCommand::Where => where_(&lib),
+        MediaCommand::Where => where_(&lib, saved_in.as_deref()),
     }
 }
 
@@ -96,12 +112,13 @@ fn list(lib: &MediaLibrary) -> Result<()> {
     Ok(())
 }
 
-fn where_(lib: &MediaLibrary) -> Result<()> {
+fn where_(lib: &MediaLibrary, saved_in: Option<&Path>) -> Result<()> {
     println!(
-        "Media (--media-dir, then ${}, then ./media):",
+        "Media (--media-dir, else the media_dir a settings file saves; then ${}, then \
+         ./media):",
         trs80_host::media::MEDIA_DIR_VAR
     );
-    for dir in lib.dirs() {
+    for (i, dir) in lib.dirs().iter().enumerate() {
         // Each directory scanned alone, so the count beside it is what *it* holds rather
         // than a share of a total.
         let here = MediaLibrary::from_dirs(vec![dir.clone()]).scan();
@@ -111,6 +128,10 @@ fn where_(lib: &MediaLibrary) -> Result<()> {
             String::from("nothing loadable")
         } else {
             format!("{} file(s)", here.total)
+        };
+        let state = match (i, saved_in) {
+            (0, Some(file)) => format!("{state}  (saved in {})", file.display()),
+            _ => state,
         };
         println!("  {:<50} {state}", dir.display());
     }

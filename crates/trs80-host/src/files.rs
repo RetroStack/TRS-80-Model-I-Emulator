@@ -135,9 +135,35 @@ fn user_dir_from(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     Some(base.join("trs80"))
 }
 
+/// The folders a search-path variable names, in order: split the platform's way, so a
+/// Windows user writes `;` and a Unix user `:`, with empty entries dropped.
+pub(crate) fn env_dirs(var: &str) -> Vec<PathBuf> {
+    split_dirs(std::env::var_os(var))
+}
+
+fn split_dirs(value: Option<OsString>) -> Vec<PathBuf> {
+    match value {
+        Some(v) => std::env::split_paths(&v)
+            .filter(|p| !p.as_os_str().is_empty())
+            .collect(),
+        None => Vec::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An empty entry in a search path is no folder: `a::b` is two, not three.
+    #[test]
+    fn a_search_path_skips_empty_entries() {
+        let joined = std::env::join_paths(["a", "", "b"]).unwrap();
+        assert_eq!(
+            split_dirs(Some(joined)),
+            vec![PathBuf::from("a"), PathBuf::from("b")]
+        );
+        assert!(split_dirs(None).is_empty());
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("trs80-files-{name}-{}", std::process::id()));

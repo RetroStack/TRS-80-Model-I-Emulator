@@ -24,13 +24,15 @@ pub fn binary() -> PathBuf {
 ///
 /// A `trs80.toml` in the developer's working directory, or one a test leaves behind, must not
 /// decide the answer, the same reason the media tests clear `TRS80_MEDIA_DIR` rather than merely
-/// leaving it unset. Only the five machine-bearing subcommands take the flag.
+/// leaving it unset. The five machine-bearing subcommands take the flag, and `dos` and
+/// `media`, which read the saved folders; a test that names `--config` gets that file instead.
 pub fn hermetic(args: &[&str]) -> Vec<String> {
     let mut out: Vec<String> = args.iter().map(|s| s.to_string()).collect();
     if matches!(
         args.first().copied(),
-        Some("run" | "gui" | "mcp" | "serve" | "tool")
-    ) {
+        Some("run" | "gui" | "mcp" | "serve" | "tool" | "dos" | "media")
+    ) && !args.contains(&"--config")
+    {
         out.push("--no-config".into());
     }
     out

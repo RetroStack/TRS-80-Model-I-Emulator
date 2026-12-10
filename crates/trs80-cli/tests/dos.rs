@@ -277,3 +277,62 @@ fn an_explicit_directory_comes_first() {
         "the flag's directory is not searched first:\n{out}"
     );
 }
+
+/// A disk folder saved in a settings file is searched, as `--dos` and the window search it,
+/// and `where` says which file it came from. `dos` read only the flag and the environment,
+/// so `dos where` could not explain what `--dos` found.
+#[test]
+fn a_saved_disk_folder_is_searched_and_named() {
+    let s = Scratch::new("dos", "saved");
+    let saved = s.join("saved");
+    let elsewhere = s.join("env");
+    std::fs::create_dir_all(&saved).unwrap();
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::write(saved.join("ldos-5.3.1.dsk"), vec![0xE5u8; 35 * 10 * 256]).unwrap();
+    let config = s.write(
+        "trs80.toml",
+        format!("[folders]\ndisk_dir = '{}'\n", saved.display()).as_bytes(),
+    );
+    let config = config.to_str().unwrap();
+    let env = elsewhere.to_str().unwrap();
+
+    let (out, ok) = trs80(env, &["dos", "where", "--config", config]);
+    assert!(ok, "{out}");
+    assert!(out.contains(&saved.display().to_string()), "{out}");
+    assert!(out.contains("saved in"), "{out}");
+    assert!(out.contains("--disk-dir"), "{out}");
+
+    let ldos = |out: &str| {
+        out.lines()
+            .find(|l| l.trim_start().starts_with("ldos"))
+            .unwrap_or_default()
+            .to_string()
+    };
+    let (out, ok) = trs80(env, &["dos", "list", "--config", config]);
+    assert!(ok, "{out}");
+    assert!(ldos(&out).contains("here"), "{out}");
+    let (out, ok) = trs80(env, &["dos", "list"]);
+    assert!(ok, "{out}");
+    assert!(
+        ldos(&out).contains("missing"),
+        "--no-config still searched it:\n{out}"
+    );
+}
+
+/// An image that is not the catalogued one is still copied, and said to be different:
+/// `--dos` boots it with what is known about the catalogued one.
+#[test]
+fn adding_an_image_that_is_not_the_catalogued_one_says_so() {
+    let s = Scratch::new("dos", "add-other");
+    let image = place(&s, "other.dsk");
+    let disks = s.join("disks");
+    std::fs::create_dir_all(&disks).unwrap();
+    let (out, ok) = trs80(
+        disks.to_str().unwrap(),
+        &["dos", "add", "ldos", image.to_str().unwrap()],
+    );
+    assert!(ok, "{out}");
+    assert!(out.contains("not the catalogued image"), "{out}");
+    assert!(out.contains("expected") && out.contains("got"), "{out}");
+    assert!(disks.join("ldos-5.3.1.dsk").is_file(), "not copied:\n{out}");
+}

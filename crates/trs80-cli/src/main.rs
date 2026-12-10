@@ -289,6 +289,33 @@ struct MachineArgs {
     disks_said: bool,
 }
 
+/// The settings `trs80 dos` and `trs80 media` take their folders from: the file `--config`
+/// names, else `./trs80.toml`, else none.
+///
+/// They only list and fetch, so they look where the window and `--dos` look, and `where`
+/// can explain what those found. A named file that will not parse is an error; one merely
+/// found is reported and skipped, as `run` does.
+pub(crate) fn saved_settings(
+    config: Option<&Path>,
+    no_config: bool,
+) -> Result<Option<(PathBuf, trs80_host::Settings)>> {
+    if no_config {
+        return Ok(None);
+    }
+    if let Some(path) = config {
+        let found = trs80_host::Settings::read(path)?;
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        return Ok(Some((path, found)));
+    }
+    match trs80_host::Settings::discover() {
+        Ok(found) => Ok(found),
+        Err(e) => {
+            eprintln!("trs80: ignoring the saved settings: {e}");
+            Ok(None)
+        }
+    }
+}
+
 /// Which commands look for `./trs80.toml` without being told to.
 ///
 /// The window, and `run`. Not `mcp`, `serve` or `tool`: those are pointed at a working
@@ -507,6 +534,17 @@ impl MachineArgs {
     /// The saved settings, if this run has any.
     fn saved(&self) -> Option<&trs80_host::Settings> {
         self.settings.as_ref()
+    }
+
+    /// Say that `--media-dir` did nothing, for a command that offers no media library. Only
+    /// the window, `serve`, `mcp` and `tool` show one; the others took the flag in silence.
+    pub(crate) fn warn_unused_media_dir(&self, command: &str) {
+        if self.media_dir.is_some() {
+            eprintln!(
+                "trs80: --media-dir does nothing for `{command}`: only the window, `serve`, \
+                 `mcp` and `tool` offer the media library"
+            );
+        }
     }
 
     /// The settings the window should start from, and save back.
@@ -843,12 +881,8 @@ impl MachineArgs {
 
     /// The catalogue search path this command line implies.
     fn dos_library(&self) -> trs80_host::DosLibrary {
-        let lib = trs80_host::DosLibrary::from_env();
         let saved = self.saved().and_then(|c| c.folders.disk_dir.clone());
-        match self.disk_dir.clone().or(saved) {
-            Some(d) => lib.with_dir(d),
-            None => lib,
-        }
+        trs80_host::DosLibrary::from_env().with_dir_opt(self.disk_dir.clone().or(saved))
     }
 
     /// The media search path the desktop window offers.
@@ -859,13 +893,9 @@ impl MachineArgs {
     /// off loopback, so what it offers must be something someone named on purpose.
     #[cfg(feature = "gui")]
     fn media_library(&self) -> trs80_host::MediaLibrary {
-        let lib = trs80_host::MediaLibrary::from_env();
         // The saved folder reaches this one and deliberately not `agent_media_library`.
         let saved = self.saved().and_then(|c| c.folders.media_dir.clone());
-        match self.media_dir.clone().or(saved) {
-            Some(d) => lib.with_dir(d),
-            None => lib,
-        }
+        trs80_host::MediaLibrary::from_env().with_dir_opt(self.media_dir.clone().or(saved))
     }
 
     /// The media library an *agent* may be shown, which is not the same thing.
@@ -1859,6 +1889,7 @@ fn load_file(
 }
 
 fn run(args: RunArgs) -> Result<()> {
+    args.machine.warn_unused_media_dir("run");
     let (session, mut agent) = booted_agent(&args.machine, !args.no_boot)?;
     // The session ends properly whichever way the steps go. A step that failed used to
     // return straight past the teardown, so a tape or disk the machine had already

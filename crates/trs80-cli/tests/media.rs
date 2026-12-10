@@ -251,3 +251,33 @@ fn a_segment_with_no_ram_under_it_is_reported() {
     assert!(ok, "{text}");
     assert!(!text.contains("did not store"), "{text}");
 }
+
+/// A media folder saved in a settings file is the window's, so `media list` finds what is in
+/// it and `media where` names it with the file. Neither read the settings at all.
+#[test]
+fn a_saved_media_folder_is_searched_and_named() {
+    let s = Scratch::new("media", "saved");
+    let saved = s.join("saved");
+    s.write("saved/game.cmd", &cmd_file(0x7000, &[0xC9], 0x7000));
+    let config = s.write(
+        "trs80.toml",
+        format!("[folders]\nmedia_dir = '{}'\n", saved.display()).as_bytes(),
+    );
+    let config = config.to_str().unwrap();
+    let (out, ok) = trs80(None, &["media", "where", "--config", config]);
+    assert!(ok, "{out}");
+    assert!(out.contains(&saved.display().to_string()), "{out}");
+    assert!(out.contains("saved in"), "{out}");
+    let (out, ok) = trs80(None, &["media", "list", "--config", config]);
+    assert!(ok, "{out}");
+    assert!(out.contains("game.cmd"), "{out}");
+}
+
+/// `--media-dir` offers a library to the window, `serve`, `mcp` and `tool`. `run` shows none,
+/// so it says the flag did nothing rather than taking it in silence.
+#[test]
+fn media_dir_on_run_says_it_does_nothing() {
+    let (out, ok) = trs80(None, &["run", "--no-boot", "--media-dir", "/nowhere"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("--media-dir does nothing"), "{out}");
+}

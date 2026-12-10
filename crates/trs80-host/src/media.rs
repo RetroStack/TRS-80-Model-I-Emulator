@@ -314,6 +314,15 @@ impl MediaLibrary {
         self
     }
 
+    /// [`with_dir`](Self::with_dir) when there is a directory, for a flag or a saved folder
+    /// that may not have been given.
+    pub fn with_dir_opt(self, dir: Option<PathBuf>) -> MediaLibrary {
+        match dir {
+            Some(d) => self.with_dir(d),
+            None => self,
+        }
+    }
+
     pub fn dirs(&self) -> &[PathBuf] {
         &self.dirs
     }
@@ -517,12 +526,7 @@ pub fn place(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
 
 /// The directories `$TRS80_MEDIA_DIR` names, in order.
 fn named_dirs() -> Vec<PathBuf> {
-    match std::env::var_os(MEDIA_DIR_VAR) {
-        Some(v) => std::env::split_paths(&v)
-            .filter(|p| !p.as_os_str().is_empty())
-            .collect(),
-        None => Vec::new(),
-    }
+    crate::files::env_dirs(MEDIA_DIR_VAR)
 }
 
 fn file_name(path: &Path) -> String {

@@ -443,10 +443,6 @@ impl Ctx {
             a.muted = muted;
         }
     }
-
-    pub fn muted(&self) -> bool {
-        self.audio.as_ref().is_none_or(|a| a.muted)
-    }
 }
 
 type Job = Box<dyn FnOnce(&mut Ctx) + Send>;
@@ -718,14 +714,6 @@ impl Session {
         self.post(move |ctx| {
             ctx.machine.breakpoints.toggle(addr);
         });
-    }
-
-    /// Disarm every breakpoint.
-    ///
-    /// Takes them all, including any an agent set — which is why a caller that owns a set of
-    /// them should remove its own rather than reach for this.
-    pub fn clear_breaks(&self) {
-        self.post(|ctx| ctx.machine.breakpoints.clear());
     }
 
     /// Watch a range for reads or writes, or stop watching it.

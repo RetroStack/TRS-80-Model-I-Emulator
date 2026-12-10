@@ -83,9 +83,6 @@ pub struct DeckState {
     /// restarting the window silently emptied both decks.
     pub path: Option<PathBuf>,
     pub label: String,
-    /// Reserved, and never read, as the core's `Deck::write_protect` is: recording never
-    /// writes onto the tape in a deck, so a tab would have nothing to protect.
-    pub write_protect: bool,
 }
 
 impl DeckState {
@@ -253,6 +250,7 @@ impl TapeHost {
     }
 
     /// Level changes in the capture window, oldest first.
+    #[cfg(test)]
     pub fn captured(&self) -> &[(u64, u8)] {
         &self.capture
     }
@@ -320,11 +318,6 @@ impl TapeHost {
 
     pub fn dropped(&self) -> u64 {
         self.dropped
-    }
-
-    pub fn clear(&mut self) {
-        self.capture.clear();
-        self.dropped = 0;
     }
 }
 

@@ -109,10 +109,6 @@ impl AudioBridge {
         b
     }
 
-    pub fn sample_rate(&self) -> u32 {
-        self.sink.sample_rate()
-    }
-
     /// Recompute the resampling ratio for a speed, or report that we should be silent.
     fn set_speed(&mut self, speed: Speed) -> bool {
         let ratio = match speed {

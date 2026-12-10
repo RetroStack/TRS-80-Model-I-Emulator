@@ -91,7 +91,6 @@ mod tests {
         DeckState {
             path: Some(name.into()),
             label: name.into(),
-            write_protect: false,
         }
     }
 

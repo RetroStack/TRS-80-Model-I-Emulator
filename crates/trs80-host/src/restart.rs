@@ -303,7 +303,6 @@ mod tests {
         decks[0] = DeckState {
             path: Some(PathBuf::from("/tapes/game.cas")),
             label: "game.cas".into(),
-            write_protect: false,
         };
         let p = RestartPlan::of(
             &Default::default(),
@@ -328,7 +327,6 @@ mod tests {
         decks[1] = DeckState {
             path: Some(PathBuf::from("/tapes/second.cas")),
             label: "second.cas".into(),
-            ..DeckState::default()
         };
         let p = RestartPlan::of(
             &Default::default(),

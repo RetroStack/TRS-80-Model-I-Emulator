@@ -93,7 +93,7 @@ impl Container {
 /// in the workspace goes through.
 pub fn write_tape(bytes: &[u8], to: Container, g: Geometry) -> Result<Vec<u8>> {
     match to.tape() {
-        Some(f) => Ok(f.encode(bytes, g)),
+        Some(f) => Ok(f.encode(bytes, g)?),
         None => bail!("{} is not a tape container", to.name()),
     }
 }

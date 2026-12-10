@@ -61,6 +61,10 @@ pub enum TapeError {
     Truncated { at: usize },
     /// A `.wav` that could not be read, and why.
     Wav(WavError),
+    /// A `.cpt` whose timeline runs past what a count of T-states can hold.
+    Overflow,
+    /// A tape too long for a `.wav`, which counts its samples in 32 bits.
+    TooLong { samples: u64 },
 }
 
 impl core::fmt::Display for TapeError {
@@ -68,6 +72,11 @@ impl core::fmt::Display for TapeError {
         match self {
             TapeError::Truncated { at } => write!(f, "tape ends mid-record at byte {at}"),
             TapeError::Wav(e) => write!(f, "{e}"),
+            TapeError::Overflow => f.write_str("the tape's timing runs past what can be counted"),
+            TapeError::TooLong { samples } => write!(
+                f,
+                "the tape would take {samples} samples, more than a .wav can hold"
+            ),
         }
     }
 }

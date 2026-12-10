@@ -35,7 +35,7 @@
 //! hardware, which is the whole point of having an emulator.
 
 use crate::pulse::{Geometry, Pulses};
-use crate::{CPU_HZ, LEVEL_MV};
+use crate::{TapeError, CPU_HZ, LEVEL_MV};
 use alloc::vec::Vec;
 
 /// Ignore further crossings for this long after a pulse, in microseconds.
@@ -274,7 +274,7 @@ pub fn wav_to_pulses(bytes: &[u8]) -> Result<Pulses, WavError> {
 /// becomes 138, the 0.85 V excursion becomes 255, and 0 V becomes 0. xtrs writes 127
 /// for rest rather than 138; either decodes correctly here, because the reader
 /// normalises with AGC rather than trusting absolute levels.
-pub fn pulses_to_wav(p: &Pulses, g: Geometry) -> Vec<u8> {
+pub fn pulses_to_wav(p: &Pulses, g: Geometry) -> Result<Vec<u8>, TapeError> {
     let rate = WRITE_RATE as u64;
     let level = |mv: i16| -> u8 { (mv as i32 * 255 / LEVEL_MV[1] as i32).clamp(0, 255) as u8 };
     let rest = level(LEVEL_MV[0]);
@@ -282,8 +282,19 @@ pub fn pulses_to_wav(p: &Pulses, g: Geometry) -> Vec<u8> {
     let low = level(LEVEL_MV[2]);
 
     let half = g.pulse_width / 2;
-    let total_cycles = p.end() + g.cell_zero * 4;
-    let n = (total_cycles * rate / CPU_HZ) as usize + 1;
+    // Counted before anything is allocated: a `.wav` counts its samples in 32 bits, and a
+    // tape a hundred long records long asked for gigabytes and then wrote a length cut to
+    // fit the header.
+    let samples = p
+        .end()
+        .checked_add(g.cell_zero * 4)
+        .and_then(|cycles| cycles.checked_mul(rate))
+        .map(|n| n / CPU_HZ + 1)
+        .ok_or(TapeError::Overflow)?;
+    if samples > u64::from(u32::MAX - 44) {
+        return Err(TapeError::TooLong { samples });
+    }
+    let n = samples as usize;
     let mut pcm = alloc::vec![rest; n];
 
     for &instant in &p.instants {
@@ -315,7 +326,7 @@ pub fn pulses_to_wav(p: &Pulses, g: Geometry) -> Vec<u8> {
     out.extend_from_slice(b"data");
     out.extend_from_slice(&data_len.to_le_bytes());
     out.extend_from_slice(&pcm);
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -323,6 +334,17 @@ mod tests {
     use super::*;
     use crate::pulse::{decode, encode_bytes};
     use alloc::vec;
+
+    /// A tape too long for a `.wav` is refused before anything is allocated. A hundred of a
+    /// `.cpt`'s longest records asked for gigabytes, and wrote a length cut to 32 bits.
+    #[test]
+    fn a_tape_too_long_for_a_wav_is_refused_at_once() {
+        let far = Pulses::new(vec![100 * u64::from(u32::MAX) * CPU_HZ / 1_000_000]);
+        assert!(matches!(
+            pulses_to_wav(&far, Geometry::BAUD_500),
+            Err(TapeError::TooLong { .. })
+        ));
+    }
 
     const PAYLOAD: [u8; 8] = [0x00, 0xA5, 0xD3, 0xD3, 0xD3, b'A', 0x5A, 0xFF];
 
@@ -355,7 +377,7 @@ mod tests {
         let g = Geometry::BAUD_500;
         let bytes = leader_and_payload();
         let p = encode_bytes(&bytes, &g, 20_000);
-        let wav = pulses_to_wav(&p, g);
+        let wav = pulses_to_wav(&p, g).unwrap();
         let back = wav_to_pulses(&wav).unwrap();
         let (bits, report) = decode(&back, g);
         assert!(report.dropouts.is_empty(), "{report:?}");
@@ -372,7 +394,8 @@ mod tests {
         let mono8 = pulses_to_wav(
             &encode_bytes(&leader_and_payload(), &Geometry::BAUD_500, 20_000),
             Geometry::BAUD_500,
-        );
+        )
+        .unwrap();
         let a = parse(&mono8).unwrap();
 
         // Re-encode the same signal as 16-bit stereo and check it decodes the same.
@@ -481,7 +504,7 @@ mod tests {
         let g = Geometry::BAUD_500;
         let bytes = leader_and_payload();
         let p = encode_bytes(&bytes, &g, 20_000);
-        let wav = pulses_to_wav(&p, g);
+        let wav = pulses_to_wav(&p, g).unwrap();
         let audio = parse(&wav).unwrap();
 
         let mut noisy = Vec::with_capacity(audio.samples.len());
@@ -527,7 +550,7 @@ mod tests {
     #[test]
     fn polarity_inversion_is_handled() {
         let g = Geometry::BAUD_500;
-        let wav = pulses_to_wav(&encode_bytes(&leader_and_payload(), &g, 20_000), g);
+        let wav = pulses_to_wav(&encode_bytes(&leader_and_payload(), &g, 20_000), g).unwrap();
         let audio = parse(&wav).unwrap();
 
         let mut out = Vec::new();

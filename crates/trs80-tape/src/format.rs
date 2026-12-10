@@ -71,19 +71,20 @@ impl Format {
     ///
     /// A `.cas` gets its leader back: decoding begins at the sync byte, the only place byte
     /// alignment is knowable, and a `.cas` without one is a file no deck can lock onto.
-    pub fn from_pulses(self, p: &Pulses, g: Geometry) -> Vec<u8> {
-        match self {
+    /// A tape too long for a `.wav` is refused rather than allocated.
+    pub fn from_pulses(self, p: &Pulses, g: Geometry) -> Result<Vec<u8>, TapeError> {
+        Ok(match self {
             Format::Cas => file::with_leader(&cas::pulses_to_cas(p, g).0),
             Format::Cpt => cpt::pulses_to_cpt(p, g),
-            Format::Wav => wav::pulses_to_wav(p, g),
-        }
+            Format::Wav => wav::pulses_to_wav(p, g)?,
+        })
     }
 
     /// A file in this container holding the tape byte stream `cas`, at `g`'s speed, after
     /// [`LEAD_IN`] of silence. A `.cas` is the stream itself.
-    pub fn encode(self, cas: &[u8], g: Geometry) -> Vec<u8> {
+    pub fn encode(self, cas: &[u8], g: Geometry) -> Result<Vec<u8>, TapeError> {
         match self {
-            Format::Cas => cas.to_vec(),
+            Format::Cas => Ok(cas.to_vec()),
             other => other.from_pulses(&cas::cas_to_pulses(cas, g, LEAD_IN), g),
         }
     }
@@ -145,7 +146,7 @@ mod tests {
         let stream = system_tape(b"HELLO", &[(0x7D00, vec![0x3E, 0x2A, 0xC9])], 0x7D00);
         for g in [Geometry::BAUD_500, Geometry::BAUD_250] {
             for f in Format::ALL {
-                let file = f.encode(&stream, g);
+                let file = f.encode(&stream, g).expect("encodes");
                 let back = f.decode(&file, g).expect("decodes");
                 assert_eq!(back.bytes, stream, "{} at {} baud", f.name(), g.baud());
                 assert_eq!(back.report.is_some(), f != Format::Cas, "{}", f.name());
@@ -158,8 +159,8 @@ mod tests {
     #[test]
     fn a_truncated_container_is_refused_with_one_error_type() {
         let stream = system_tape(b"HELLO", &[(0x7D00, vec![0xC9])], 0x7D00);
-        let cpt = Format::Cpt.encode(&stream, Geometry::BAUD_500);
-        let wav = Format::Wav.encode(&stream, Geometry::BAUD_500);
+        let cpt = Format::Cpt.encode(&stream, Geometry::BAUD_500).unwrap();
+        let wav = Format::Wav.encode(&stream, Geometry::BAUD_500).unwrap();
         let refused: [(Format, &[u8]); 2] = [
             (Format::Cpt, &cpt[..cpt.len() - 1]),
             (Format::Wav, &wav[..12]),

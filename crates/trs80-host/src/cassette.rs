@@ -281,7 +281,7 @@ impl TapeHost {
         let pulses = trs80_tape::pulses_from_levels(
             levels.iter().map(|&(c, l)| (c.saturating_sub(origin), l)),
         );
-        Ok(encode(&pulses, format))
+        encode(&pulses, format).map_err(TapeError::Codec)
     }
 
     /// Write a recording to a path, choosing the container from its extension.
@@ -338,7 +338,7 @@ pub fn playback_speed(system: &[u8]) -> Geometry {
 
 /// Encode a pulse timeline into a container, as the machine wrote it at 500 baud. A `.cas`
 /// gets its leader back: see [`Format::from_pulses`].
-pub fn encode(p: &Pulses, format: Format) -> Vec<u8> {
+pub fn encode(p: &Pulses, format: Format) -> Result<Vec<u8>, trs80_tape::TapeError> {
     format.from_pulses(p, Geometry::BAUD_500)
 }
 

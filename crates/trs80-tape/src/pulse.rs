@@ -282,7 +282,9 @@ pub fn decode(p: &Pulses, hint: Geometry) -> (Bits, Report) {
             bits.push(false);
             break;
         };
-        let gap = next - t;
+        // Saturating, as each difference below: a timeline someone built that runs backwards
+        // reads as no gap at all rather than panicking.
+        let gap = next.saturating_sub(t);
 
         if gap * 10 < cell * 7 {
             // Closer to half a cell than to a whole one: this is a data pulse, so the
@@ -292,10 +294,10 @@ pub fn decode(p: &Pulses, hint: Geometry) -> (Bits, Report) {
                 // The second half of a 1 cell is the only interval the `i += 2` step
                 // would otherwise skip past, so a dropout landing there has to be
                 // checked here or it goes unreported.
-                if after - next > cell * 3 {
-                    report.dropouts.push((next, after - next));
+                if after.saturating_sub(next) > cell * 3 {
+                    report.dropouts.push((next, after.saturating_sub(next)));
                 } else {
-                    track(&mut cell, after - t);
+                    track(&mut cell, after.saturating_sub(t));
                 }
             }
             i += 2;
@@ -387,6 +389,17 @@ pub fn decode_bytes(p: &Pulses, hint: Geometry) -> (Vec<u8>, Report) {
 mod tests {
     use super::*;
     use alloc::vec;
+
+    /// Instants that run backwards decode to something rather than panic: the gap between
+    /// them was taken unchecked. Every source in the crate makes them run forwards; a caller
+    /// building a timeline by hand might not.
+    #[test]
+    fn instants_that_run_backwards_do_not_panic_the_decoder() {
+        let _ = decode(
+            &Pulses::new(vec![1_000, 500, 2_000, 1_500]),
+            Geometry::BAUD_500,
+        );
+    }
 
     #[test]
     fn bits_round_trip_through_bytes() {

@@ -93,9 +93,18 @@ pub fn cpt_to_pulses(bytes: &[u8], lead_in: u64) -> Result<Pulses, TapeError> {
     let mut t_us: u64 = 0;
     let mut prev = 0u8;
     for s in parse(bytes)? {
-        t_us += s.delta_us as u64;
+        // Checked: a few thousand of the longest records run the timeline past a `u64` of
+        // T-states, which panicked a debug build and ran instants backwards in a release one.
+        t_us = t_us
+            .checked_add(u64::from(s.delta_us))
+            .ok_or(TapeError::Overflow)?;
         if prev == 1 && s.value == 2 {
-            instants.push(lead_in + t_us * CPU_HZ / 1_000_000);
+            let at = t_us
+                .checked_mul(CPU_HZ)
+                .map(|t| t / 1_000_000)
+                .and_then(|t| t.checked_add(lead_in))
+                .ok_or(TapeError::Overflow)?;
+            instants.push(at);
         }
         prev = s.value;
     }
@@ -113,8 +122,18 @@ pub fn pulses_to_cpt(p: &Pulses, g: Geometry) -> Vec<u8> {
     for &instant in &p.instants {
         let at_us = instant * 1_000_000 / CPU_HZ;
         let start = at_us.saturating_sub(half_us);
+        // A gap longer than one record holds is written as several at rest, rather than cut
+        // to 32 bits and the rest of the tape moved earlier.
+        let mut gap = start.saturating_sub(cursor_us);
+        while gap > u64::from(u32::MAX) {
+            steps.push(Step {
+                delta_us: u32::MAX,
+                value: 0,
+            });
+            gap -= u64::from(u32::MAX);
+        }
         steps.push(Step {
-            delta_us: start.saturating_sub(cursor_us) as u32,
+            delta_us: gap as u32,
             value: 1,
         });
         steps.push(Step {
@@ -185,6 +204,51 @@ mod tests {
         assert_eq!(&bytes[..2], &[0xFF, 0xFF], "escape marker");
         assert_eq!(bytes.len(), 2 + 5 + 2);
         assert_eq!(parse(&bytes).unwrap(), steps);
+    }
+
+    /// Escape records of the longest delta, enough of them to run the timeline past what a
+    /// `u64` of T-states can count, then one pulse.
+    fn endless(records: usize) -> Vec<u8> {
+        let mut steps = alloc::vec![
+            Step {
+                delta_us: u32::MAX,
+                value: 0,
+            };
+            records
+        ];
+        steps.push(Step {
+            delta_us: 1,
+            value: 1,
+        });
+        steps.push(Step {
+            delta_us: 1,
+            value: 2,
+        });
+        write(&steps)
+    }
+
+    /// A `.cpt` whose timeline runs past what can be counted is refused. Summed unchecked,
+    /// 3,000 of the longest records overflowed: a panic in a debug build, and in a release
+    /// build instants that ran backwards.
+    #[test]
+    fn a_timeline_past_counting_is_refused() {
+        assert_eq!(cpt_to_pulses(&endless(3_000), 0), Err(TapeError::Overflow));
+        assert_eq!(cpt_to_pulses(&endless(10), 0).map(|p| p.len()), Ok(1));
+    }
+
+    /// A gap longer than one record can hold is written as several, not cut to 32 bits: a
+    /// tape with a pulse 80 minutes in came back with it a few minutes in.
+    #[test]
+    fn a_gap_longer_than_a_record_survives() {
+        let at = 80 * 60 * CPU_HZ;
+        let cpt = pulses_to_cpt(&Pulses::new(alloc::vec![at]), Geometry::BAUD_500);
+        let back = cpt_to_pulses(&cpt, 0).unwrap();
+        assert_eq!(back.len(), 1);
+        assert!(
+            back.instants[0].abs_diff(at) < 4,
+            "{} vs {at}",
+            back.instants[0]
+        );
     }
 
     #[test]

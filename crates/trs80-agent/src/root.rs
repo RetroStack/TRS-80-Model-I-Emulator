@@ -111,7 +111,7 @@ impl Root {
             // A link that does resolve is not this case: it takes the branch above and
             // `canonicalize` follows it, so a link pointing out is caught and one
             // pointing to a real file inside the root keeps working.
-            if std::fs::symlink_metadata(&joined).is_ok() {
+            if !link_stays_inside(&joined, &self.0) {
                 return Err(RootError::Escapes);
             }
             let parent = joined.parent().ok_or(RootError::Escapes)?;
@@ -128,6 +128,14 @@ impl Root {
             None => real,
         })
     }
+}
+
+/// Whether `path`, when it is a link, leads to something inside `root`, which is canonical. A link
+/// that leads out, or to nothing, does not: whatever reads or writes through it follows it there.
+/// A path that is not a link is not this question, and answers true.
+pub fn link_stays_inside(path: &Path, root: &Path) -> bool {
+    let is_link = std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
+    !is_link || path.canonicalize().is_ok_and(|real| real.starts_with(root))
 }
 
 #[cfg(test)]

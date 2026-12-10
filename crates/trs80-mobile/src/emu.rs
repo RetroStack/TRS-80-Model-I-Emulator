@@ -1263,6 +1263,12 @@ impl Emu {
                 }
             }
         }
+        // And the file itself, where it is a link: the folder holding it was checked, but a link
+        // in that folder leading out, or to nothing, was followed by whatever read or wrote it.
+        // The agent's sandbox refuses both, by the same rule.
+        if !trs80_agent::root::link_stays_inside(&norm, &root) {
+            return Err(format!("{name}: outside this app's storage"));
+        }
         Ok(norm)
     }
 
@@ -4290,6 +4296,33 @@ mod tests {
         e.note(Some(note.clone()));
         assert_eq!(e.take_note(), Some(note));
         assert_eq!(e.take_note(), None, "once");
+        e.shutdown();
+    }
+
+    /// A link in the app's storage that leads out of it, or to nothing, is refused, as the agent's
+    /// sandbox refuses it. Only the folder holding a file was checked, so a link beside the
+    /// disks was followed by whatever read or wrote it.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_out_of_the_storage_or_to_nothing_is_refused() {
+        let e = emu("links");
+        let outside = temp_root("links-outside");
+        std::fs::write(outside.join("far.cas"), b"x").unwrap();
+        std::fs::write(e.root.join("near.cas"), b"x").unwrap();
+        std::os::unix::fs::symlink(outside.join("far.cas"), e.root.join("out.cas")).unwrap();
+        std::os::unix::fs::symlink(e.root.join("gone.cas"), e.root.join("dangling.cas")).unwrap();
+        std::os::unix::fs::symlink(e.root.join("near.cas"), e.root.join("inside.cas")).unwrap();
+        assert!(e.resolve("out.cas").is_err(), "a link out was followed");
+        assert!(
+            e.resolve("dangling.cas").is_err(),
+            "a link to nothing was followed"
+        );
+        assert!(
+            e.resolve("inside.cas").is_ok(),
+            "a link that stays inside still works"
+        );
+        assert!(e.resolve("near.cas").is_ok());
+        assert!(e.resolve("new.cas").is_ok(), "a file not written yet");
         e.shutdown();
     }
 

@@ -15,13 +15,17 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub enum RamSize {
     /// 4K, `4000–4FFF`. Level II expects more; this is really a Level I size.
+    #[serde(alias = "4K", alias = "4k")]
     K4,
     /// 16K, `4000–7FFF`. The standard Level II machine, no Expansion Interface needed.
     #[default]
+    #[serde(alias = "16K", alias = "16k")]
     K16,
     /// 32K, `4000–BFFF`. The upper 16K lives in the Expansion Interface.
+    #[serde(alias = "32K", alias = "32k")]
     K32,
     /// 48K, `4000–FFFF`. The upper 32K lives in the Expansion Interface.
+    #[serde(alias = "48K", alias = "48k")]
     K48,
 }
 
@@ -110,11 +114,19 @@ impl DiskConfig {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub enum Doubler {
     #[default]
+    #[serde(alias = "none")]
     None,
     /// Percom: two commands the FD1771 does not define, written to `37EC`.
+    #[serde(alias = "percom")]
     Percom,
     /// Radio Shack 26-1143: the top bits of a write to `37EE`, which is otherwise the
     /// sector register — and is why this one can also reach side 1.
+    #[serde(
+        alias = "radioshack",
+        alias = "radio-shack",
+        alias = "tandy",
+        alias = "26-1143"
+    )]
     RadioShack,
 }
 
@@ -210,10 +222,13 @@ pub enum CharGenJumper {
     /// a stock single-generator machine looks like, since there is no flip-flop to
     /// select anything else.
     #[default]
+    #[serde(alias = "a", alias = "generator-a")]
     GeneratorA,
     /// `JP4` grounds `/S`, holding the flip-flop set: generator B, always.
+    #[serde(alias = "b", alias = "generator-b")]
     GeneratorB,
     /// Both asynchronous inputs left idle, so port `FF` bit 7 selects on every write.
+    #[serde(alias = "switchable", alias = "port-ff", alias = "portff")]
     Switchable,
 }
 
@@ -280,8 +295,10 @@ pub enum PrinterConfig {
     /// No printer attached: the status port never reports ready, so `LPRINT` hangs,
     /// exactly as on a real machine with nothing plugged in.
     #[default]
+    #[serde(alias = "off")]
     Off,
     /// Always ready; bytes are emitted as [`crate::MachineEvent::PrinterByte`].
+    #[serde(alias = "capture")]
     Capture,
 }
 

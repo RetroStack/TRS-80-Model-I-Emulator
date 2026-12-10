@@ -479,6 +479,31 @@ mod tests {
     /// surrogate). `write` panicked on one, and on the way out of the window that panic also
     /// skipped writing the disks back.
     #[cfg(unix)]
+    /// A hand-edited `[machine]` table can spell the RAM size, the doubler, the jumper and the
+    /// printer as the flags and the window do. Only the code's own names were read, so
+    /// `ram = "48K"` made the whole file a parse error, and every setting in it was ignored.
+    #[test]
+    fn the_machine_table_takes_the_flags_spellings() {
+        let mut cfg = MachineConfig::ei_48k();
+        cfg.ei.as_mut().unwrap().disk.doubler = trs80_core::Doubler::RadioShack;
+        cfg.video.chargen = trs80_core::CharGenJumper::Switchable;
+        cfg.printer = trs80_core::PrinterConfig::Capture;
+        let s = Settings {
+            machine: Machine::from(&cfg),
+            ..Settings::default()
+        };
+        let text = toml::to_string_pretty(&s).unwrap();
+        let hand = text
+            .replace("\"K48\"", "\"48K\"")
+            .replace("\"RadioShack\"", "\"radioshack\"")
+            .replace("\"Switchable\"", "\"switchable\"")
+            .replace("\"Capture\"", "\"capture\"");
+        assert_eq!(hand.matches('"').count(), text.matches('"').count());
+        assert_ne!(hand, text, "nothing was respelled");
+        let back = Settings::parse(Path::new("t.toml"), &hand).unwrap();
+        assert_eq!(back.machine, s.machine);
+    }
+
     #[test]
     fn a_path_toml_cannot_hold_is_an_error_not_a_panic() {
         use std::os::unix::ffi::OsStrExt;

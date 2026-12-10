@@ -141,8 +141,9 @@ A command-line flag always beats the file, so `trs80 gui --preset base-16k` is a
 whatever the file says. `--config FILE` names another file and `--no-config` ignores the
 lot. Machine flags, `--config` and `--no-config` go after a subcommand (`gui`, `run`, `mcp`,
 `serve` or `tool`); a bare `trs80` takes none. The `[machine]` table is the emulator's own machine description written out
-verbatim, so it spells sizes the way the code does — `ram = "K48"`, not `"48K"` — and it
-is rewritten whole on each save, so comments added by hand do not survive. Something the
+verbatim, so it is written with the code's names — `ram = "K48"` — but reads the flags'
+spellings too: `ram = "48K"`, `doubler = "radioshack"`, `chargen = "switchable"`. It is
+rewritten whole on each save, so comments added by hand do not survive. Something the
 file names that is no longer any good, such as a ROM that was moved or a misspelled speed,
 is reported and passed over, so the emulator still starts; a moved file's path is kept for
 when it comes back. In a file named with `--config`, a bad value is an error instead.

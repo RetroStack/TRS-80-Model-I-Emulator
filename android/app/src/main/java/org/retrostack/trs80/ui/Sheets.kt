@@ -1252,6 +1252,8 @@ fun DebuggerSheet(machine: Machine, onClose: () -> Unit) {
             // The editor's strip draws the same five.
             DebugControls(machine, paused, atPc = true, onAtPc = { at = "" })
         }
+        // A halted processor and dropped audio frames: read every frame and shown nowhere.
+        debug.condition?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
 
         Heading("Registers")
         RegisterPills(debug.groups, debug.flash)

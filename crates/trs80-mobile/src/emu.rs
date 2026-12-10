@@ -613,6 +613,15 @@ impl Emu {
             "machine",
             format!("{}\n{}", v.config.describe(), self.config_json()),
         );
+        // Crackling, counted: what a report about the sound needs.
+        section(
+            "audio",
+            format!(
+                "on: {}\nframes dropped: {}",
+                self.audio_on(),
+                self.audio_dropped()
+            ),
+        );
         let mut media: Vec<String> = v
             .disk
             .drives
@@ -2369,6 +2378,24 @@ impl Emu {
     /// One crossing for the whole strip — the marks, the line to highlight, why the machine
     /// stopped, the registers and the watches — asked for while the editor is open, rather than
     /// a call per item on a panel that refreshes as the machine runs.
+    /// What the debugger says beyond the registers: a halted processor, which looks like a
+    /// hung emulator, and audio frames dropped, which is what crackling is. Both apps read the
+    /// two every frame and showed neither.
+    fn condition(halted: bool, dropped: u64) -> Option<String> {
+        let mut said = Vec::new();
+        if halted {
+            said.push("HALTED: the CPU waits for an interrupt, or for RESET".to_string());
+        }
+        if dropped > 0 {
+            said.push(format!(
+                "{dropped} audio frame{} dropped: normal above 1x, but climbing at 1x means the \
+                 sound is not being fed fast enough",
+                if dropped == 1 { "" } else { "s" }
+            ));
+        }
+        (!said.is_empty()).then(|| said.join("; "))
+    }
+
     pub fn debug_json(&self) -> String {
         // Read once and used for everything below, so no field describes a running machine while
         // another describes a stopped one — which the grace on `paused` would otherwise allow.
@@ -2406,6 +2433,8 @@ impl Emu {
             // Whether the marks can be trusted, and if not, one sentence saying why.
             "live": state == MapState::Live,
             "note": trs80_agent::asm::map_note(state),
+            // A halted processor and dropped audio frames, in words, or null: see `condition`.
+            "condition": Self::condition(v.halted, self.audio_dropped()),
             // The same registers as named groups, for a readout drawn as pills, and which of them
             // the last stop changed: lit for `ms` from when `stop` first moves on.
             "groups": v.regs.groups(),
@@ -2636,6 +2665,29 @@ mod tests {
             "printout cleared"
         );
         assert_eq!(e.readout(TEXT_PRINTOUT, 0, 0).unwrap(), "");
+    }
+
+    /// The debugger says when the processor is halted and how many audio frames were dropped,
+    /// and the diagnostics count them: both apps read the two every frame and showed neither,
+    /// so a halted program looked like a hung emulator and crackling had no number.
+    #[test]
+    fn the_debugger_says_halted_and_dropped_audio() {
+        assert_eq!(Emu::condition(false, 0), None);
+        let halted = Emu::condition(true, 0).unwrap();
+        assert!(halted.starts_with("HALTED"), "{halted}");
+        let dropped = Emu::condition(false, 3).unwrap();
+        assert!(dropped.contains("3 audio frames dropped"), "{dropped}");
+        assert!(Emu::condition(true, 1)
+            .unwrap()
+            .contains("; 1 audio frame dropped"));
+        let e = emu("condition");
+        let debug: serde_json::Value = serde_json::from_str(&e.debug_json()).unwrap();
+        assert!(debug.get("condition").is_some(), "{debug}");
+        assert!(
+            e.diagnostics().contains("frames dropped"),
+            "{}",
+            e.diagnostics()
+        );
     }
 
     fn emu(name: &str) -> Emu {

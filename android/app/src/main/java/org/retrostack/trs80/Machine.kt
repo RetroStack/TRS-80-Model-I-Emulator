@@ -21,7 +21,6 @@ import java.nio.ByteOrder
 data class Status(
     val cycles: Long = 0,
     val pc: Int = 0,
-    val sp: Int = 0,
     val halted: Boolean = false,
     val paused: Boolean = false,
     val wide: Boolean = false,
@@ -159,6 +158,8 @@ data class Debug(
     val place: String = "",
     /** Which stop this is, so each is followed once; null while running. Only ever compared. */
     val rest: String? = null,
+    /** A halted processor and dropped audio frames, in the bridge's words; null when neither. */
+    val condition: String? = null,
 ) {
     /** A watched range; [write] true for writes, false for reads. */
     data class Watch(val lo: Int, val hi: Int, val write: Boolean)
@@ -186,6 +187,7 @@ data class Debug(
                 },
                 place = o.optString("place"),
                 rest = if (o.isNull("rest")) null else o.optString("rest"),
+                condition = if (o.isNull("condition")) null else o.optString("condition"),
             )
         }
     }
@@ -364,7 +366,7 @@ class Machine private constructor(
             _status.value = Status(
                 cycles = longs[0],
                 pc = longs[1].toInt(),
-                sp = longs[2].toInt(),
+                // longs[2] is SP, which nothing here reads: the debugger has its own.
                 halted = longs[3] != 0L,
                 paused = longs[4] != 0L,
                 wide = longs[5] != 0L,

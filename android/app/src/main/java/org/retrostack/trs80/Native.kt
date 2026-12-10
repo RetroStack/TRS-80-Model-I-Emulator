@@ -84,7 +84,8 @@ object Native {
      * Two pre-allocated arrays rather than an object, for the same reason the frame goes
      * into a direct buffer: this is on the draw path.
      *
-     * `longs` is cycles, PC, SP, halted, paused, wide, vramVersion, audioDropped.
+     * `longs` is cycles, PC, SP (unread: the debugger has its own), halted, paused, wide,
+     * vramVersion, audioDropped.
      * `doubles` is emulated milliseconds, measured MHz, speed (0.0 meaning Max).
      */
     external fun nativeStatus(handle: Long, longs: LongArray, doubles: DoubleArray): Boolean

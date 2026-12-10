@@ -907,6 +907,11 @@ struct DebuggerSheet: View {
                         DebugControls(machine: machine, paused: paused, atPC: true) { from = "" }
                         Spacer()
                     }
+                    // A halted processor and dropped audio frames: read every frame and shown
+                    // nowhere.
+                    if let condition = machine.debug().condition {
+                        Text(condition).font(.caption).foregroundStyle(.red)
+                    }
                 }
 
                 Section("Registers") {

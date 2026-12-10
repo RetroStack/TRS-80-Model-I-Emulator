@@ -6,7 +6,6 @@ import TRS80Core
 struct Status: Equatable {
     var cycles: UInt64 = 0
     var pc: Int = 0
-    var sp: Int = 0
     var halted = false
     var paused = false
     var wide = false
@@ -106,6 +105,8 @@ struct Debug: Equatable {
     var place = ""
     /// Which stop this is, so each is followed once; nil while running. Only ever compared.
     var rest: String?
+    /// A halted processor and dropped audio frames, in the bridge's words; nil when neither.
+    var condition: String?
 
     /// A watched range; `write` true for writes, false for reads.
     struct Watch: Equatable, Hashable {
@@ -136,7 +137,8 @@ struct Debug: Equatable {
                 )
             },
             place: o["place"] as? String ?? "",
-            rest: o["rest"] as? String
+            rest: o["rest"] as? String,
+            condition: o["condition"] as? String
         )
     }
 }
@@ -364,7 +366,7 @@ final class Machine {
         status = Status(
             cycles: longs[0],
             pc: Int(longs[1]),
-            sp: Int(longs[2]),
+            // longs[2] is SP, which nothing here reads: the debugger has its own.
             halted: longs[3] != 0,
             paused: longs[4] != 0,
             wide: longs[5] != 0,

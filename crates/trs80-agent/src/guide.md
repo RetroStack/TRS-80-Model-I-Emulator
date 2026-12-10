@@ -41,6 +41,7 @@ After the state, a note says how the call ended, when there is something to say:
 | `breakpoint=7D03`, `watch=3C00` | the run stopped there, on a breakpoint or a watched address |
 | `halted` | the run ended because the processor halted |
 | `paused before the run ended` | something else paused the machine part way |
+| `cancelled` | another caller, such as the window, the chat or another agent, started a run before this one ended; one run goes at a time, so try again once it is done |
 | `returned` | a `call` came back to its caller |
 | `no-return` | a `call` ran out of time without returning; the machine is put back as it was |
 | `wrote=12` | `trs80_mem` wrote that many bytes |

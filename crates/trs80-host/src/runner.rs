@@ -318,8 +318,9 @@ fn start_run(
     // behind it, which is what a caller retrying after a timeout expects.
     if let Some(old) = pending.take() {
         // A cancelled run still has to be put back: its teardown is what undoes
-        // whatever its setup did.
-        finish(ctx, old, StopReason::Deadline);
+        // whatever its setup did. It is told it was cancelled: told it ran out of time, a
+        // caller another one cut short reported a timeout that never happened.
+        finish(ctx, old, StopReason::Cancelled);
     }
 
     // The setup and the run happen together, with no slice between them; that is the

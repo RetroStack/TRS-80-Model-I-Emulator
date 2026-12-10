@@ -51,8 +51,8 @@ pub use request::*;
 // `bad` and the small validators are part of the contract, not of the dispatcher,
 // but every handler here reaches for them.
 use request::{
-    bad, check_container, check_deck, check_drive, disk_format_of, parse_reg, parse_reg8,
-    TIMEOUT_NOTE,
+    bad, check_container, check_deck, check_drive, disk_format_of, parse_reg, parse_reg8, Waited,
+    CANCELLED_NOTE, TIMEOUT_NOTE,
 };
 
 /// How long a run, call or key wait may take when the request names no limit, in emulated
@@ -448,6 +448,8 @@ impl Agent {
             // Someone else paused the machine before the run ended: a person pressing Pause,
             // or a phone app going to the background. The header says `paused` too.
             StopReason::Paused => "paused before the run ended".into(),
+            // The window, the chat or another agent started a run of its own.
+            StopReason::Cancelled => CANCELLED_NOTE.into(),
         };
         if let Some(pc) = start {
             // In the header rather than the body, so `echo:"none"` stays free.
@@ -600,6 +602,10 @@ impl Agent {
                 "called {entry:04X}, but the machine was paused after {ran} cycles, before it \
                  returned (the call was abandoned there; the machine is back as it was)"
             ),
+            StopReason::Cancelled => format!(
+                "called {entry:04X}, but another caller started a run after {ran} cycles, \
+                 before it returned (the call was abandoned there; the machine is back as it was)"
+            ),
         };
         text.push('\n');
         // Deliberately one compact line rather than the three `Registers::text` gives: this is a
@@ -639,6 +645,7 @@ impl Agent {
             StopReason::Halted => "halted",
             StopReason::Deadline => "no-return",
             StopReason::Paused => "paused",
+            StopReason::Cancelled => CANCELLED_NOTE,
         };
         Ok(Response {
             data: None,
@@ -718,8 +725,8 @@ impl Agent {
         // ...then wait for the machine to react, if asked. A wait that ran out of time
         // says so in the header, as `trs80_run`'s does: it used to come back the same way
         // as one that found what it was waiting for.
-        let satisfied = match r.settle.as_deref().unwrap_or("idle") {
-            "none" => true,
+        let waited = match r.settle.as_deref().unwrap_or("idle") {
+            "none" => Waited::Found,
             // The literal reading: stop the moment the text is anywhere on screen.
             // Rarely what you want after typing, because the text you are waiting for
             // is usually already up there from last time.
@@ -735,7 +742,7 @@ impl Agent {
                     }),
                     timeout,
                 ))?;
-                !matches!(out.reason, StopReason::Deadline)
+                Waited::of(&out.reason)
             }
             // The default: wait until the machine is back at its input loop, and if
             // `until_text` was given, until the text is showing *as well*.
@@ -751,7 +758,7 @@ impl Agent {
         let body = self.echo(r.echo.as_deref().unwrap_or("tail"))?;
         Ok(Response {
             data: None,
-            header: self.header(if satisfied { "" } else { TIMEOUT_NOTE }),
+            header: self.header(waited.note()),
             body,
         })
     }
@@ -760,17 +767,22 @@ impl Agent {
     /// is on screen too. Retries because "idle" can be reached more than once: BASIC
     /// pauses at the input loop between the lines of a multi-statement command.
     ///
-    /// Says whether it got there, or ran out of `timeout` first.
-    fn settle_idle(&mut self, needle: Option<&str>, timeout: u64) -> Result<bool, ToolError> {
+    /// Says whether it got there, ran out of `timeout` first, or was cut short by another
+    /// caller's run.
+    fn settle_idle(&mut self, needle: Option<&str>, timeout: u64) -> Result<Waited, ToolError> {
         let idle = StopSet::new().with(Stop::Idle {
             quiet_cycles: CYCLES_PER_FRAME * 6,
         });
         let mut budget = timeout;
         loop {
             let out = self.session.run(RunRequest::until(idle.clone(), budget))?;
+            let waited = Waited::of(&out.reason);
             let Some(text) = needle else {
-                return Ok(!matches!(out.reason, StopReason::Deadline));
+                return Ok(waited);
             };
+            if let Waited::Cancelled = waited {
+                return Ok(waited);
+            }
             let found = self.session.with({
                 let text = text.to_string();
                 move |ctx| {
@@ -780,11 +792,11 @@ impl Agent {
                 }
             });
             if found {
-                return Ok(true);
+                return Ok(Waited::Found);
             }
             budget = budget.saturating_sub(out.cycles_run.max(1));
             if budget == 0 {
-                return Ok(false);
+                return Ok(Waited::OutOfTime);
             }
         }
     }
@@ -1436,6 +1448,7 @@ impl Agent {
                                     StopReason::Deadline => "ran out of time",
                                     StopReason::Halted => "executed HALT",
                                     StopReason::Paused => "the machine was paused",
+                                    StopReason::Cancelled => "another caller started a run",
                                     _ => "stopped",
                                 }
                             ),

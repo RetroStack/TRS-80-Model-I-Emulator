@@ -1897,6 +1897,38 @@ fn a_disk_already_in_a_drive_goes_into_another_write_protected() {
     let _ = std::fs::remove_file(tmp(&path));
 }
 
+/// A call that another caller's run cuts short says so, not that it never returned.
+///
+/// With the chat, an agent and the browser sharing one machine, a second run cancels the
+/// first. The call was told it ran out of time and reported "did NOT return within" the ten
+/// minutes it had been given, after a fraction of a second.
+#[test]
+fn a_call_another_caller_cuts_short_says_so() {
+    let mut a = booted();
+    // JR $ — a routine that never returns.
+    a.session
+        .with(|ctx| ctx.machine.write_bytes(0x7D00, &[0x18, 0xFE]));
+    let other = a.session.clone();
+    let calling = std::thread::spawn(move || {
+        call(
+            &mut a,
+            Request::Trs80Run(Box::new(RunReq {
+                call: Some("0x7D00".into()),
+                ms: Some(600_000.0),
+                ..Default::default()
+            })),
+        )
+    });
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    other
+        .run(trs80_host::RunRequest::for_cycles(1_000))
+        .unwrap();
+    let said = calling.join().unwrap();
+    assert!(said.contains("another caller started a run"), "{said}");
+    assert!(said.contains(" cancelled"), "the header says so: {said}");
+    other.shutdown();
+}
+
 /// `call` takes the tighter of `ms` and `timeout_ms`, as `run` does.
 ///
 /// `run` was changed to use both; `call` still used `timeout_ms.or(ms)`, so

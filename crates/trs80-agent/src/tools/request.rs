@@ -369,6 +369,38 @@ pub enum Body {
 /// to be two string literals in two files, which is the shape a drift bug takes.
 pub(crate) const TIMEOUT_NOTE: &str = "timeout";
 
+/// The header's note for a run or a wait that another caller's run cut short.
+pub(crate) const CANCELLED_NOTE: &str = "cancelled";
+
+/// How a wait for the machine ended, for the reply's header.
+pub(crate) enum Waited {
+    /// What it waited for came: the text showed, or the machine went idle.
+    Found,
+    /// Its time ran out first.
+    OutOfTime,
+    /// Another caller started a run of its own, which ends this one.
+    Cancelled,
+}
+
+impl Waited {
+    pub(crate) fn of(reason: &trs80_core::StopReason) -> Waited {
+        match reason {
+            trs80_core::StopReason::Deadline => Waited::OutOfTime,
+            trs80_core::StopReason::Cancelled => Waited::Cancelled,
+            _ => Waited::Found,
+        }
+    }
+
+    /// The header's note: nothing when the wait found what it was waiting for.
+    pub(crate) fn note(&self) -> &'static str {
+        match self {
+            Waited::Found => "",
+            Waited::OutOfTime => TIMEOUT_NOTE,
+            Waited::Cancelled => CANCELLED_NOTE,
+        }
+    }
+}
+
 impl Response {
     /// Whether the run this answers hit its ceiling rather than its condition.
     ///

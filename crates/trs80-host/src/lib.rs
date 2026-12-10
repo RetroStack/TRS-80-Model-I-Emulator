@@ -1526,6 +1526,34 @@ mod tests {
         s.shutdown();
     }
 
+    /// A run that another caller's run cancels is told so, not told it ran out of time.
+    ///
+    /// One run goes at a time, and a second cancels the first. The first was ended with
+    /// `Deadline`, the same as a real timeout, so with the chat, an agent and the browser
+    /// sharing one machine, a call another caller cut short after a moment read as "did NOT
+    /// return within" however long it had been given.
+    #[test]
+    fn a_run_another_caller_cancels_is_told_so() {
+        let s = session(Speed::AUTHENTIC);
+        let first = running(&s, Pace::AsConfigured);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let second = s
+            .run(RunRequest {
+                stops: StopSet::new(),
+                max_cycles: Machine::ms_to_cycles(10.0),
+                pace: Pace::AsConfigured,
+            })
+            .unwrap();
+        let out = first.join().unwrap();
+        assert_eq!(out.reason, StopReason::Cancelled);
+        assert_eq!(
+            second.reason,
+            StopReason::Deadline,
+            "the second ran its course"
+        );
+        s.shutdown();
+    }
+
     /// A turbo run puts the speed back when it ends, but not over a choice made meanwhile.
     ///
     /// It restored the speed it found, which threw away a Pause, a Resume or a new speed that

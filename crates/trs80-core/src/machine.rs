@@ -119,6 +119,10 @@ pub enum StopReason {
     /// a slice at a time ends a run with it, rather than leave the run waiting on a machine
     /// that is not going anywhere.
     Paused,
+    /// Another caller asked for a run before this one ended, and one run goes at a time. Never
+    /// returned by the machine itself; a host that takes runs from more than one caller ends
+    /// the earlier run with it, so its caller is not told it ran out of time.
+    Cancelled,
 }
 
 impl StopReason {
@@ -135,7 +139,8 @@ impl StopReason {
             StopReason::Deadline
             | StopReason::Condition(_)
             | StopReason::Halted
-            | StopReason::Paused => None,
+            | StopReason::Paused
+            | StopReason::Cancelled => None,
         }
     }
 }

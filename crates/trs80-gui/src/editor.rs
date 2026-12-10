@@ -36,7 +36,7 @@ use crate::shortcuts::EditorCommand;
 use crate::{App, WARN};
 use egui::text::LayoutJob;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use trs80_agent::asm::{Here, Rest, Said, Went};
 use trs80_asm::hl::{self, Kind};
@@ -346,8 +346,52 @@ fn hash(bytes: &[u8]) -> u64 {
 
 /// The text size, and the gutter's.
 const FONT: f32 = 13.0;
-/// Room for five digits and a four-digit address, which covers every source anyone has.
-const GUTTER: f32 = 86.0;
+/// Room for the breakpoint dot, five digits and a four-digit address, which covers every
+/// source anyone has.
+const GUTTER: f32 = 96.0;
+/// The breakpoint dot's radius.
+const DOT_R: f32 = 4.0;
+
+/// Where the gutter draws, from its left edge.
+#[derive(Clone, Copy, Debug)]
+struct GutterColumns {
+    /// The breakpoint dot's centre.
+    dot: f32,
+    /// The right edge of the line number.
+    number: f32,
+    /// The right edge of the address.
+    address: f32,
+}
+
+/// The gutter's columns for a monospace digit `digit` wide and an address digit `small` wide.
+/// The dot has a lane of its own, left of the numbers: drawn at +10 with the numbers ending at
+/// +34, it covered the first digit of every line from 100 on, and a five-digit number ran out
+/// of the gutter altogether.
+fn gutter_columns(digit: f32, small: f32) -> GutterColumns {
+    let dot = 8.0;
+    let number = dot + DOT_R + 4.0 + 5.0 * digit;
+    GutterColumns {
+        dot,
+        number,
+        address: number + 6.0 + 4.0 * small,
+    }
+}
+
+/// Where a dialog for the editor's source starts, and the name it offers: beside `source`,
+/// offering its name, or in `media` offering program.asm. Save as offered program.asm in
+/// whatever folder the system chose, whatever was open.
+fn dialog_start(source: Option<&Path>, media: Option<&Path>) -> (Option<PathBuf>, String) {
+    let dir = source
+        .and_then(Path::parent)
+        .filter(|p| !p.as_os_str().is_empty())
+        .or(media)
+        .map(Path::to_path_buf);
+    let name = source.and_then(Path::file_name).map_or_else(
+        || "program.asm".to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    (dir, name)
+}
 
 /// What each kind of run is drawn in: [`hl::LIGHT`] or [`hl::DARK`], the phones' palette too.
 ///
@@ -972,11 +1016,15 @@ impl App {
     }
 
     fn editor_open(&mut self) {
-        let Some(path) = rfd::FileDialog::new()
+        let media = self.library().destination().map(Path::to_path_buf);
+        let (dir, _) = dialog_start(self.editor.path.as_deref(), media.as_deref());
+        let mut dialog = rfd::FileDialog::new()
             .set_title("Open assembly source")
-            .add_filter("assembly", &["asm", "z80", "s", "mac"])
-            .pick_file()
-        else {
+            .add_filter("assembly", &["asm", "z80", "s", "mac"]);
+        if let Some(dir) = dir {
+            dialog = dialog.set_directory(dir);
+        }
+        let Some(path) = dialog.pick_file() else {
             return;
         };
         self.editor_open_path(path);
@@ -1029,11 +1077,18 @@ impl App {
     fn editor_save(&mut self, ask: bool) {
         let path = match (&self.editor.path, ask) {
             (Some(p), false) => Some(p.clone()),
-            _ => rfd::FileDialog::new()
-                .set_title("Save assembly source")
-                .add_filter("assembly", &["asm"])
-                .set_file_name("program.asm")
-                .save_file(),
+            _ => {
+                let media = self.library().destination().map(Path::to_path_buf);
+                let (dir, name) = dialog_start(self.editor.path.as_deref(), media.as_deref());
+                let mut dialog = rfd::FileDialog::new()
+                    .set_title("Save assembly source")
+                    .add_filter("assembly", &["asm"])
+                    .set_file_name(name);
+                if let Some(dir) = dir {
+                    dialog = dialog.set_directory(dir);
+                }
+                dialog.save_file()
+            }
         };
         let Some(path) = path else { return };
         // Whole or not at all: a save cut short must not leave the source truncated.
@@ -1751,6 +1806,7 @@ fn paint_gutter(
     // A hair smaller, because a four-digit address next to a five-digit line number in the same
     // size reads as one eight-digit number.
     let small = egui::FontId::monospace(FONT - 2.0);
+    let cols = ui.fonts(|f| gutter_columns(f.glyph_width(&font, '0'), f.glyph_width(&small, '0')));
     let mut clicked = None;
     for (n, row) in out.galley.rows.iter().enumerate() {
         let line = n as u32 + 1;
@@ -1759,7 +1815,7 @@ fn paint_gutter(
             continue;
         }
         painter.text(
-            egui::pos2(band.left() + 34.0, y),
+            egui::pos2(band.left() + cols.number, y),
             egui::Align2::RIGHT_CENTER,
             line.to_string(),
             font.clone(),
@@ -1769,7 +1825,7 @@ fn paint_gutter(
         // has always left room for and nothing has ever drawn in.
         if let Some(at) = marks.addr_of(line) {
             painter.text(
-                egui::pos2(band.left() + 80.0, y),
+                egui::pos2(band.left() + cols.address, y),
                 egui::Align2::RIGHT_CENTER,
                 format!("{at:04X}"),
                 small.clone(),
@@ -1777,7 +1833,11 @@ fn paint_gutter(
             );
         }
         if marks.broken(line) {
-            painter.circle_filled(egui::pos2(band.left() + 10.0, y), 4.0, marks.dot_colour(ui));
+            painter.circle_filled(
+                egui::pos2(band.left() + cols.dot, y),
+                DOT_R,
+                marks.dot_colour(ui),
+            );
         }
         // The click, resolved against the row the pointer is actually over rather than by
         // dividing by the font size: a row that the font substituted into is not `FONT` tall.
@@ -1796,8 +1856,8 @@ fn paint_gutter(
         // Where a dot would go, shown faintly under the pointer before anything is clicked.
         if !marks.broken(line) && marks.hover.is_some_and(over) {
             painter.circle_stroke(
-                egui::pos2(band.left() + 10.0, y),
-                4.0,
+                egui::pos2(band.left() + cols.dot, y),
+                DOT_R,
                 egui::Stroke::new(1.0_f32, dim),
             );
         }
@@ -1850,6 +1910,47 @@ impl Marks<'_> {
 mod tests {
     use super::*;
     use crate::testkit;
+
+    /// The breakpoint dot has a lane of its own left of a five-digit line number, and the
+    /// numbers and addresses fit the gutter. The dot was drawn at +10, over the first digit of
+    /// every line from 100 on.
+    #[test]
+    fn the_breakpoint_dot_clears_a_five_digit_line_number() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(Default::default(), |_| {});
+        let width = |size: f32| ctx.fonts(|f| f.glyph_width(&egui::FontId::monospace(size), '0'));
+        let (digit, small) = (width(FONT), width(FONT - 2.0));
+        let at = gutter_columns(digit, small);
+        assert!(
+            at.dot + DOT_R < at.number - 5.0 * digit,
+            "{at:?}, digit {digit}"
+        );
+        assert!(
+            at.number < at.address - 4.0 * small,
+            "{at:?}, digit {small}"
+        );
+        assert!(at.address <= GUTTER, "{at:?}");
+    }
+
+    /// Open and Save as start beside the source in the editor, offering its name; with none,
+    /// in the media folder, offering program.asm. Save as always offered program.asm in
+    /// whatever folder the system chose.
+    #[test]
+    fn the_dialogs_start_beside_the_source() {
+        let media = std::path::Path::new("/media");
+        assert_eq!(
+            dialog_start(Some(std::path::Path::new("/src/game.asm")), Some(media)),
+            (Some(PathBuf::from("/src")), "game.asm".to_string())
+        );
+        assert_eq!(
+            dialog_start(None, Some(media)),
+            (Some(PathBuf::from("/media")), "program.asm".to_string())
+        );
+        assert_eq!(
+            dialog_start(Some(std::path::Path::new("program.asm")), None),
+            (None, "program.asm".to_string())
+        );
+    }
 
     /// The editor's colours are the ones it drew before the palette was shared with the phones:
     /// sixteen of them, written out here as they were written out in `colour`.

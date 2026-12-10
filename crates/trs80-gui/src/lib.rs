@@ -2219,23 +2219,31 @@ impl App {
                 let mut ratio = match view.speed {
                     Speed::Ratio(r) => r,
                     // `max` and `paused` are not points on this scale. The handle parks at
-                    // 1x while the readout below says what is really happening — which is
-                    // a pre-existing wrinkle, more visible up here, and fixing it properly
-                    // means a control with three states rather than a slider.
+                    // 1x, dimmed, and the Max button below is shown chosen: the handle alone
+                    // said 1x while the machine ran flat out.
                     _ => 1.0,
                 };
+                let in_use = toolbar::slider_in_use(view.speed, view.paused);
                 if ui
-                    .add(
-                        egui::Slider::new(&mut ratio, 0.1..=20.0)
-                            .logarithmic(true)
-                            .show_value(false)
-                            // Fill the rail up to the handle. Two cues rather than one:
-                            // the groove says "there is a track here" and the fill says
-                            // "and it is set this far along".
-                            .trailing_fill(true),
-                    )
+                    .scope(|ui| {
+                        if !in_use {
+                            ui.multiply_opacity(0.45);
+                        }
+                        ui.add(
+                            egui::Slider::new(&mut ratio, 0.1..=20.0)
+                                .logarithmic(true)
+                                .show_value(false)
+                                // Fill the rail up to the handle. Two cues rather than one:
+                                // the groove says "there is a track here" and the fill says
+                                // "and it is set this far along".
+                                .trailing_fill(true),
+                        )
+                    })
+                    .inner
                     .on_hover_text(if view.paused {
                         "paused: moving this resumes the machine at the speed it is set to"
+                    } else if !in_use {
+                        "running at Max, which is not on this scale: moving this sets a speed again"
                     } else {
                         "speed — F1 quarter · F2 authentic · F3 four times · F4 unthrottled"
                     })
@@ -2251,15 +2259,32 @@ impl App {
                             "{} — the MHz on the status bar is what it is actually managing",
                             view.speed.label()
                         ));
-                    if ui
-                        .small_button("1x")
+                    // Shown chosen when they are the speed, so the three states read at a glance:
+                    // a ratio on the slider, 1x, or Max.
+                    // egui's Button draws `selected` but does not say it, so each says so itself.
+                    let chosen = |r: &egui::Response, on: bool, name: &str| {
+                        r.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::WidgetType::Button,
+                                r.enabled(),
+                                on,
+                                name,
+                            )
+                        });
+                    };
+                    let authentic = matches!(view.speed, Speed::Ratio(r) if r == 1.0);
+                    let one = ui.add(egui::Button::new("1x").small().selected(authentic));
+                    chosen(&one, authentic, "1x");
+                    if one
                         .on_hover_text("F2 - the authentic speed, 1.774 MHz")
                         .clicked()
                     {
                         self.speed_to(Speed::AUTHENTIC, None);
                     }
-                    if ui
-                        .small_button("Max")
+                    let max = matches!(view.speed, Speed::Unthrottled);
+                    let flat_out = ui.add(egui::Button::new("Max").small().selected(max));
+                    chosen(&flat_out, max, "Max");
+                    if flat_out
                         .on_hover_text("F4 - as fast as this computer can run it")
                         .clicked()
                     {
@@ -3331,6 +3356,37 @@ fn app_icon() -> egui::IconData {
 mod tests {
     use super::*;
     use trs80_host::screen::is_dim_row;
+
+    /// Running at Max, the Max button is shown chosen and the slider is not in use; at 1x, the
+    /// 1x button is. The slider's handle sat at 1x whatever the speed, and nothing was chosen.
+    #[test]
+    fn the_speed_control_shows_which_speed_is_chosen() {
+        use egui_kittest::kittest::{NodeT as _, Queryable};
+        let mut app = crate::testkit::app(
+            trs80_core::MachineConfig::base_16k(),
+            trs80_host::Speed::Paused,
+        );
+        let mut view = (**app.session.view()).clone();
+        view.paused = false;
+        for (speed, chosen, other) in [
+            (Speed::Unthrottled, "Max", "1x"),
+            (Speed::AUTHENTIC, "1x", "Max"),
+        ] {
+            view.speed = speed;
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(300.0, 80.0))
+                .build_ui(|ui| app.speed_group(ui, &view));
+            harness.run();
+            let is = |label: &str| harness.get_by_label(label).accesskit_node().toggled();
+            use egui::accesskit::Toggled;
+            assert_eq!(is(chosen), Some(Toggled::True), "{speed:?}: {chosen}");
+            assert_eq!(is(other), Some(Toggled::False), "{speed:?}: {other}");
+        }
+        assert!(!toolbar::slider_in_use(Speed::Unthrottled, false));
+        assert!(!toolbar::slider_in_use(Speed::AUTHENTIC, true));
+        assert!(toolbar::slider_in_use(Speed::AUTHENTIC, false));
+        app.session.shutdown();
+    }
 
     /// A new blank disk follows the machine: double density in DMK with a doubler fitted, on
     /// the drive's own 40 tracks; and a `.jv3` name gets a JV3. It was always a 35-track

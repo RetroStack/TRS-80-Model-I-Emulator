@@ -147,6 +147,13 @@ impl Edit {
     }
 }
 
+/// Which named machine `cfg` is, if it is one: the same RAM and the same Expansion Interface.
+fn preset_of(cfg: &MachineConfig) -> Option<&'static str> {
+    MachineConfig::PRESETS.iter().copied().find(|name| {
+        MachineConfig::preset(name).is_some_and(|p| p.ram == cfg.ram && p.ei == cfg.ei)
+    })
+}
+
 /// One line of "this is what Apply will do".
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Change {
@@ -437,6 +444,11 @@ impl Model {
 
     /// Whether this row differs from the machine that is running.
     pub fn differs(&self, field: Field) -> bool {
+        // "Start from" has no change of its own: it is marked when the machine it names is not
+        // the running one's. Nothing was ever emitted for it, so the mark could never light.
+        if field == Field::Preset {
+            return preset_of(&self.running.config) != preset_of(&self.pending.config);
+        }
         self.changes().iter().any(|c| c.field == field)
     }
 
@@ -482,10 +494,7 @@ impl Model {
 
     /// Which named machine this is, if it is one.
     pub fn matched_preset(&self) -> Option<&'static str> {
-        MachineConfig::PRESETS.iter().copied().find(|name| {
-            MachineConfig::preset(name)
-                .is_some_and(|p| p.ram == self.pending.config.ram && p.ei == self.pending.config.ei)
-        })
+        preset_of(&self.pending.config)
     }
 
     /// The preset this was built from, if it has since been edited away from it.
@@ -964,6 +973,18 @@ mod tests {
                 .filter(|k| k.describe() == j.describe());
             assert_eq!(same.count(), 1, "{j:?}");
         }
+    }
+
+    /// "Start from" is marked when the machine it names is not the running one's, as every
+    /// other row is when it changed. No change was ever emitted for it, so it never lit.
+    #[test]
+    fn the_start_from_row_is_marked_when_another_machine_is_picked() {
+        let mut m = model();
+        assert!(!m.differs(Field::Preset));
+        m.set(Edit::Preset("ei-48k"));
+        assert!(m.differs(Field::Preset));
+        m.revert();
+        assert!(!m.differs(Field::Preset));
     }
 
     /// Nothing edited, nothing to apply.

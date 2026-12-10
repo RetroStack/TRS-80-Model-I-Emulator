@@ -28,6 +28,12 @@ use crate::WARN;
 /// The size of one button. Wide enough for a five-character caption at [`CAPTION`],
 /// which `every_caption_fits_its_button` holds us to.
 pub(crate) const BUTTON: egui::Vec2 = egui::vec2(40.0, 46.0);
+
+/// Whether the speed slider is what sets the speed now: not at Max, which is no point on its
+/// scale, and not paused. When it is not, it is drawn dimmed and its handle says nothing.
+pub(crate) fn slider_in_use(speed: trs80_host::Speed, paused: bool) -> bool {
+    matches!(speed, trs80_host::Speed::Ratio(_)) && !paused
+}
 /// The square the icon is drawn in, at the top of the button.
 pub(crate) const ICON_BOX: f32 = 22.0;
 /// The caption, under the icon. Small on purpose: it names a button whose icon has

@@ -126,7 +126,7 @@ final class Audio {
             } catch {
                 Diag.warn("sound: the engine would not start again: \(error.localizedDescription)")
                 stop()
-                machine.fail("sound stopped: the audio output would not start again; tap the sound lamp to try")
+                machine.fail(String(localized: "sound stopped: the audio output would not start again; tap the sound lamp to try"))
             }
         case .rebuild:
             Diag.warn("sound: the media services were reset; building the engine again")

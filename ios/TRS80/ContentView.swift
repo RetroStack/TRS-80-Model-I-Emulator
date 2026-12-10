@@ -296,7 +296,7 @@ struct ContentView: View {
                             if let text = UIPasteboard.general.string, !text.isEmpty {
                                 machine.type(text)
                             } else {
-                                machine.fail("nothing has been copied to paste")
+                                machine.fail(String(localized: "nothing has been copied to paste"))
                             }
                         }
                     }
@@ -382,7 +382,7 @@ struct ContentView: View {
             if hasQuickSave {
                 machine.loadState(Machine.quickSlot)
             } else {
-                machine.fail("nothing has been saved to load yet: F6 saves")
+                machine.fail(String(localized: "nothing has been saved to load yet: F6 saves"))
             }
         case .pauseResume: machine.status.paused ? machine.resume() : machine.pause()
         }

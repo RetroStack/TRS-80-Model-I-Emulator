@@ -473,7 +473,7 @@ struct EditorView: View {
         machine.edited(newDocument: true)
         asked += 1
         model.build = nil
-        say("a new source")
+        say(String(localized: "a new source"))
     }
 
     /// Put `file` in the buffer in place of what is there.

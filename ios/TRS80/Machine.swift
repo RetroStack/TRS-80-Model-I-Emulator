@@ -513,7 +513,7 @@ final class Machine {
         let text = name.withCString {
             Native.takingString(trs80_read_source(h, $0))
         }
-        if text == nil { failed("that file could not be read") }
+        if text == nil { failed(String(localized: "that file could not be read")) }
         return text
     }
 
@@ -526,7 +526,7 @@ final class Machine {
                 trs80_write_source(h, n, t)
             }
         }
-        if !ok { failed("that file could not be written") }
+        if !ok { failed(String(localized: "that file could not be written")) }
         return ok
     }
 
@@ -599,7 +599,7 @@ final class Machine {
         if let said = text.withCString({ Native.takingString(trs80_type(h, $0)) }) {
             say(said)
         } else {
-            failed("nothing was typed")
+            failed(String(localized: "nothing was typed"))
         }
     }
 
@@ -610,10 +610,10 @@ final class Machine {
         call { trs80_reset($0, hard) }
         // Power clears memory, one tap from the toolbar: the library keeps what was there.
         if hard {
-            say("power cycled: memory cleared")
+            say(String(localized: "power cycled: memory cleared"))
             offerUndo("power cycle")
         } else {
-            say("RESET button (warm start)")
+            say(String(localized: "RESET button (warm start)"))
         }
     }
 
@@ -738,7 +738,7 @@ final class Machine {
               let data = json.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else {
-            failed("that program could not be loaded")
+            failed(String(localized: "that program could not be loaded"))
             return nil
         }
         say(object["said"] as? String ?? "loaded \(name)")
@@ -757,7 +757,7 @@ final class Machine {
             Native.takingString(trs80_screenshot(h, $0))
         }
         guard let path else {
-            failed("the screenshot could not be written")
+            failed(String(localized: "the screenshot could not be written"))
             return nil
         }
         let url = URL(fileURLWithPath: path)
@@ -897,7 +897,7 @@ final class Machine {
                 address.withCString { a in trs80_chat_setup(h, p, m, a) }
             }
         }
-        if !ok { failed("the chat could not begin") }
+        if !ok { failed(String(localized: "the chat could not begin")) }
         return ok
     }
 
@@ -993,7 +993,7 @@ final class Machine {
         let ok = provider.withCString { p in
             address.withCString { a in trs80_chat_ask_provider(h, p, a, list) }
         }
-        if !ok { failed("that provider is not known") }
+        if !ok { failed(String(localized: "that provider is not known")) }
     }
 
     // MARK: - Panels
@@ -1092,7 +1092,7 @@ final class Machine {
         guard let h = handle else { return false }
         let said = config.withCString { trs80_reconfigure(h, $0) }
         guard let text = Native.takingString(said) else {
-            failed("that machine could not be built")
+            failed(String(localized: "that machine could not be built"))
             return false
         }
         say(text)
@@ -1146,7 +1146,7 @@ final class Machine {
         guard let h = handle else { return false }
         let said = id.withCString { Native.takingString(body(h, $0)) }
         guard let said else {
-            failed("that did not work")
+            failed(String(localized: "that did not work"))
             return false
         }
         say(said)
@@ -1171,7 +1171,7 @@ final class Machine {
             Native.takingString(trs80_file(h, op.rawValue, Int32(index), $0))
         }
         guard let said else {
-            failed("that did not work")
+            failed(String(localized: "that did not work"))
             return false
         }
         if !quiet { say(said) }

@@ -157,7 +157,15 @@ impl Store {
                 match answer.and_then(|b| api::catalogue(&b).map_err(|e| e.to_string())) {
                     Ok(titles) => {
                         self.catalogue = Phase::Got(());
-                        self.titles = titles.into_iter().map(Entry::new).collect();
+                        // One entry for each id, the first. Every job is keyed by id, so a
+                        // second copy was never answered: the lookup found the first, the queue
+                        // kept picking the second, and it was asked for again for ever.
+                        let mut seen = std::collections::HashSet::new();
+                        self.titles = titles
+                            .into_iter()
+                            .filter(|t| seen.insert(t.id.clone()))
+                            .map(Entry::new)
+                            .collect();
                     }
                     Err(why) => self.catalogue = Phase::Failed(why),
                 }
@@ -408,6 +416,40 @@ mod tests {
                 _ => b"\x89PNG".to_vec(),
             };
             store.done(fetch.ticket, Ok(reply));
+        }
+    }
+
+    /// A title the catalogue lists twice is one title, fetched once. Looked up by id, the
+    /// first copy took every answer while the queue kept picking the second, so the second
+    /// was asked for again each time a slot freed, for ever, and no title after it was fetched.
+    #[test]
+    fn a_title_listed_twice_is_fetched_once() {
+        let mut store = Store::new();
+        let cfg = MachineConfig::base_16k();
+        store.open();
+        let first = store.next_request().unwrap();
+        store.done(first.ticket, Ok(catalogue(&["a", "a", "b"])));
+        let mut asked = 0;
+        while let Some(fetch) = store.next_request() {
+            asked += 1;
+            assert!(asked < 50, "still asking after {asked} requests");
+            let reply = match fetch.url.rsplit('/').next().unwrap() {
+                "fetchMediaImageRefs" => refs(),
+                "fetchMediaImages" => program(),
+                _ => b"\x89PNG".to_vec(),
+            };
+            store.done(fetch.ticket, Ok(reply));
+        }
+        assert_eq!(
+            store.titles().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            ["a", "b"]
+        );
+        for id in ["a", "b"] {
+            assert!(
+                matches!(store.loading(id, &cfg), Loading::Judged(_)),
+                "{id}: {:?}",
+                store.loading(id, &cfg)
+            );
         }
     }
 

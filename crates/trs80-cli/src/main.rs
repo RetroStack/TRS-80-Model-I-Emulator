@@ -110,7 +110,7 @@ enum Command {
     Dos(dos::DosArgs),
     /// List the tapes, disks and programs in the media folder.
     Media(media::MediaArgs),
-    /// List the machine presets.
+    /// List machine presets, character generators and modification flags.
     Presets,
     /// Report what this computer gives the emulator: the settings file, the folders, the
     /// downloader, the keyring, the sound output and the ROM. Reads only; writes and sends
@@ -785,6 +785,33 @@ impl MachineArgs {
                     )
                 })
         };
+
+        // Two flags that choose the same thing, typed together: one wins, and the other was
+        // ignored in silence. Said once a run, as an unknown ROM is.
+        static OVERRIDES: std::sync::Once = std::sync::Once::new();
+        OVERRIDES.call_once(|| {
+            for (both, wins, loses) in [
+                (
+                    self.rom.is_some() && self.rom_image.is_some(),
+                    "--rom",
+                    "--rom-image",
+                ),
+                (
+                    self.charset.is_some() && self.charset_set.is_some(),
+                    "--charset",
+                    "--charset-set",
+                ),
+                (
+                    self.charset_b.is_some() && self.charset_b_set.is_some(),
+                    "--charset-b",
+                    "--charset-b-set",
+                ),
+            ] {
+                if both {
+                    eprintln!("trs80: {wins} overrides {loses}, which is ignored");
+                }
+            }
+        });
 
         // Flags or whatever was saved, a pair at a time: a flag naming either half of a pair
         // sets the whole pair, so a typed `--charset-set` is not beaten by a saved charset
@@ -1684,6 +1711,54 @@ fn main() -> Result<()> {
     }
 }
 
+/// A reply, for a person: its body, and how a run ended in words when it did not simply
+/// finish. The header (`ok t=… v=… cur=… idle`) is written for a model; only `tool` prints it.
+pub(crate) fn for_people(out: &trs80_agent::Response) -> String {
+    let body = out.body_text();
+    let ended = out.header.split_whitespace().skip(1).find_map(|t| match t {
+        "no-return" | "timeout" => Some("it had not finished when the time ran out"),
+        "breakpoint" => Some("it stopped at a breakpoint"),
+        "watch" => Some("a watchpoint stopped it"),
+        "halted" => Some("the CPU halted"),
+        "cancelled" => Some("another run cancelled it"),
+        _ => None,
+    });
+    match ended {
+        Some(e) if body.is_empty() => e.to_string(),
+        Some(e) => format!("{body}\n({e})"),
+        None => body,
+    }
+}
+
+/// How a wait ended, for a person: when, in emulated time, and whether the time ran out first.
+fn waited(out: &trs80_agent::Response) -> String {
+    let at = out
+        .header
+        .split_whitespace()
+        .find_map(|t| t.strip_prefix("t="))
+        .map_or("?", |t| t.trim_end_matches("ms"));
+    if out.timed_out() {
+        format!("the wait ran out of time at {at} ms of emulated time")
+    } else {
+        format!("reached at {at} ms of emulated time")
+    }
+}
+
+/// The line `serve` prints for its address: a link that works when pasted. A wildcard bind,
+/// `0.0.0.0` or `::`, is no address a browser can open, so its line says what goes there.
+fn link_line(addr: std::net::SocketAddr, token: Option<&str>) -> String {
+    let link = match token {
+        Some(t) => format!("http://{addr}/?token={t}"),
+        None => format!("http://{addr}"),
+    };
+    let swap = if addr.ip().is_unspecified() {
+        format!(" (put this machine's address in place of {})", addr.ip())
+    } else {
+        String::new()
+    };
+    format!("{link} — live screen and POST /tool{swap}")
+}
+
 /// Say something about the run on stderr, every line starting `trs80: ` as the warnings do.
 /// stdout is the screen, or the protocol, and nothing else.
 pub(crate) fn say(text: &str) {
@@ -1873,7 +1948,7 @@ fn load_file(
     if kind == "asm" || kind == "bas" {
         req.source = Some(read_text(path)?);
         let out = agent.dispatch(trs80_agent::Request::Trs80File(req))?;
-        return Ok((out.to_text(), out.entry()));
+        return Ok((for_people(&out), out.entry()));
     }
 
     // The other four kinds are opened by the agent, and `Root::resolve` refuses an
@@ -1885,7 +1960,7 @@ fn load_file(
     // file's own parent, which is the trick `App::load_program` uses for the same reason.
     // The root is put back whichever way that goes: the next call is someone else's.
     let out = agent.file_at(path, req)?;
-    Ok((out.to_text(), out.entry()))
+    Ok((for_people(&out), out.entry()))
 }
 
 fn run(args: RunArgs) -> Result<()> {
@@ -1932,7 +2007,7 @@ fn run_steps(args: &RunArgs, session: &Session, agent: &mut Agent) -> Result<boo
         Some(req) => {
             let out = agent.dispatch(trs80_agent::Request::Trs80Run(Box::new(req)))?;
             // To stderr, so `--no-screen` consumers keep stdout to themselves.
-            say(&out.header);
+            say(&waited(&out));
             timed_out = out.timed_out();
         }
         None => {
@@ -1951,7 +2026,7 @@ fn run_steps(args: &RunArgs, session: &Session, agent: &mut Agent) -> Result<boo
                 ..Default::default()
             },
         )))?;
-        println!("{}", out.to_text());
+        println!("{}", for_people(&out));
     }
 
     let stdout = std::io::stdout();
@@ -2215,12 +2290,9 @@ fn serve(args: ServeArgs) -> Result<()> {
     // the operator copies a link that works, rather than being told a header to set by
     // hand in a browser that cannot set one.
     if addr.ip().is_loopback() {
-        println!("http://{addr} — live screen and POST /tool");
+        println!("{}", link_line(addr, None));
     } else {
-        println!(
-            "http://{addr}/?token={} — live screen and POST /tool",
-            server.token()
-        );
+        println!("{}", link_line(addr, Some(server.token())));
         eprintln!(
             "trs80: {} is not loopback — anyone with that link can drive this machine \
              and read and write files under {}.",
@@ -2246,6 +2318,7 @@ fn serve(args: ServeArgs) -> Result<()> {
             );
         }
     }
+    eprintln!("trs80: Ctrl-C stops the server and ends the session");
     // The server runs until Ctrl-C or SIGTERM, and then the session ends like any other.
     // Nothing caught either before, so the process died in the accept loop and the
     // teardown after it never ran: `--save-disks`, `--record` and `--serial-log` did
@@ -2273,6 +2346,12 @@ fn serve(args: ServeArgs) -> Result<()> {
 }
 
 fn tool(args: ToolArgs) -> Result<()> {
+    if args.calls.is_empty() {
+        eprintln!(
+            "trs80: no calls were given, so nothing was done; pass each as JSON, as in \
+             trs80 tool '{{\"tool\":\"trs80_screen\"}}'"
+        );
+    }
     let (session, mut agent) = booted_agent(&args.machine, !args.no_boot)?;
 
     let mut failed = false;
@@ -2344,6 +2423,24 @@ fn unescape(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A wildcard bind is no address a browser can open, so its line says what to put there;
+    /// a loopback link is pasted as it is.
+    #[test]
+    fn a_wildcard_bind_says_to_put_this_machines_address_in() {
+        let any: std::net::SocketAddr = "0.0.0.0:8080".parse().unwrap();
+        let line = link_line(any, Some("abc"));
+        assert!(
+            line.starts_with("http://0.0.0.0:8080/?token=abc "),
+            "{line}"
+        );
+        assert!(line.contains("this machine's address"), "{line}");
+        let here: std::net::SocketAddr = "127.0.0.1:8080".parse().unwrap();
+        assert_eq!(
+            link_line(here, None),
+            "http://127.0.0.1:8080 — live screen and POST /tool"
+        );
+    }
 
     /// The help says what a person needs. Rationale written for the next programmer showed up
     /// in `--help`: `base()`, `default_value`, why `--media-dir` is `global`. `tool` said it

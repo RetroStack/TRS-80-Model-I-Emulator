@@ -196,3 +196,105 @@ fn a_file_that_is_replaced_is_said_to_be() {
         assert!(again.contains("trs80: replaced "), "{args:?}: {again}");
     }
 }
+
+/// Everything one command said, stdout and stderr together, and whether it succeeded.
+fn said(args: &[&str]) -> (String, bool) {
+    let out = Command::new(binary())
+        .args(args)
+        .env_remove("TRS80_LOG")
+        .output()
+        .expect("the trs80 binary runs");
+    (
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ),
+        out.status.success(),
+    )
+}
+
+/// What `run`, `asm --run` and `basic run` print is for a person. The agent's header,
+/// `ok t=… v=… cur=… idle`, is written for a model, and only `tool` prints it.
+#[test]
+fn run_asm_and_basic_print_no_protocol_header() {
+    let dir = Scratch::new("diag", "header");
+    let bas = dir.join("prog.bas");
+    std::fs::write(&bas, "10 PRINT 1\n").unwrap();
+    let asm = dir.join("prog.asm");
+    std::fs::write(
+        &asm,
+        "        ORG 7D00H\nSTART:  LD A,42\n        RET\n        END START\n",
+    )
+    .unwrap();
+    let (bas, asm) = (bas.to_str().unwrap(), asm.to_str().unwrap());
+    for args in [
+        vec![
+            "run",
+            "--no-config",
+            "--no-screen",
+            "--until",
+            "idle",
+            "--load",
+            bas,
+        ],
+        vec!["asm", asm, "--run", "--no-config"],
+        vec!["basic", "run", bas, "--no-config"],
+    ] {
+        let (out, ok) = said(&args);
+        assert!(ok, "{args:?}: {out}");
+        assert!(
+            !out.contains("ok t="),
+            "{args:?} printed the header:\n{out}"
+        );
+    }
+}
+
+/// A flag that only shapes what another asks for says so when that other is missing; of two
+/// that choose the same thing, the one that wins says so; and `tool` with no calls says it did
+/// nothing. All of these were taken in silence, and each still runs as before.
+#[test]
+fn a_flag_that_does_nothing_says_so() {
+    let dir = Scratch::new("diag", "no-effect");
+    let asm = dir.join("prog.asm");
+    std::fs::write(&asm, "        ORG 7D00H\nSTART:  RET\n        END START\n").unwrap();
+    let (out, ok) = said(&[
+        "asm",
+        asm.to_str().unwrap(),
+        "--type",
+        "X",
+        "--format",
+        "cas",
+        "--name",
+        "PROG",
+    ]);
+    assert!(ok, "{out}");
+    for line in [
+        "--type has no effect without --run",
+        "--format has no effect without -o",
+        "--name has no effect without -o",
+    ] {
+        assert!(out.contains(line), "no {line:?} in\n{out}");
+    }
+
+    let charset = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../roms/char/character_set_16.bin"
+    );
+    let (out, ok) = said(&[
+        "run",
+        "--no-config",
+        "--no-boot",
+        "--no-screen",
+        "--charset",
+        charset,
+        "--charset-set",
+        "8",
+    ]);
+    assert!(ok, "{out}");
+    assert!(out.contains("--charset overrides --charset-set"), "{out}");
+
+    let (out, ok) = said(&["tool", "--no-config", "--no-boot"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("no calls were given"), "{out}");
+}

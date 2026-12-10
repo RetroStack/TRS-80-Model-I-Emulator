@@ -212,7 +212,7 @@ fn run_steps(a: &BasicRunArgs, src: String, session: &Session, agent: &mut Agent
         source: Some(src),
         ..Default::default()
     }))?;
-    println!("{}", loaded.to_text());
+    println!("{}", crate::for_people(&loaded));
 
     let typed: Vec<String> = if !a.r#type.is_empty() {
         a.r#type.iter().map(|t| crate::unescape(t)).collect()

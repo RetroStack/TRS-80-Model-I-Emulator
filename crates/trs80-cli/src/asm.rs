@@ -50,6 +50,22 @@ pub struct AsmArgs {
 
 pub fn asm(args: AsmArgs) -> Result<()> {
     let src = crate::read_text(&args.source)?;
+    // Each of these only shapes what another flag asks for, and alone was ignored in silence.
+    // Said rather than refused, so a command that worked still does.
+    for (alone, flag, needs) in [
+        (!args.r#type.is_empty() && !args.run, "--type", "--run"),
+        (
+            args.format.is_some() && args.out.is_none(),
+            "--format",
+            "-o",
+        ),
+        (args.name.is_some() && args.out.is_none(), "--name", "-o"),
+        (args.baud != 500 && args.out.is_none(), "--baud", "-o"),
+    ] {
+        if alone {
+            eprintln!("trs80: {flag} has no effect without {needs}");
+        }
+    }
 
     let mut opts = trs80_asm::Options {
         origin: match &args.org {
@@ -204,7 +220,7 @@ fn call_it(args: &AsmArgs, src: &str, session: &Session, agent: &mut Agent) -> R
         source: Some(src.to_string()),
         ..Default::default()
     }))?;
-    println!("{}", loaded.to_text());
+    println!("{}", crate::for_people(&loaded));
 
     for text in &args.r#type {
         crate::type_text(agent, crate::unescape(text), None)?;
@@ -220,7 +236,7 @@ fn call_it(args: &AsmArgs, src: &str, session: &Session, agent: &mut Agent) -> R
                 echo: Some("none".into()),
                 ..Default::default()
             })))?;
-            println!("{}", out.to_text());
+            println!("{}", crate::for_people(&out));
         }
         None => println!("no entry point, so nothing was called; add END <label or address>"),
     }

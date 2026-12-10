@@ -132,25 +132,17 @@ impl Agent {
                 // the same move `--load` makes for an absolute path, and for the same
                 // reason: `Root` refuses one, so the root goes to the file rather than
                 // the file coming to the root.
-                let (Some(dir), Some(file)) = (path.parent(), path.file_name()) else {
-                    return Err(bad(format!("{label}: no directory to load from")));
-                };
                 let inner = FileReq {
                     op: "load".into(),
-                    kind: Some(concrete_kind(&media, &path).into()),
-                    path: Some(std::path::PathBuf::from(file)),
+                    // A file with no loader was refused above.
+                    kind: Some(media.load_kind(&path).unwrap_or("cas").into()),
                     deck: r.deck,
                     drive: r.drive,
                     r#type: r.r#type,
                     force: r.force,
                     ..Default::default()
                 };
-                let root = crate::root::Root::new(dir)
-                    .map_err(|e| bad(format!("{}: {e}", dir.display())))?;
-                let was = self.set_root(root);
-                let out = self.file(inner);
-                self.set_root(was);
-                let out = out?;
+                let out = self.file_at(&path, inner)?;
                 data = out.data.clone();
                 // The body alone: `to_text` prepends the header, and this reply gets one
                 // of its own on the way out, so using it would nest two.
@@ -752,26 +744,6 @@ fn problem_line(p: &crate::asm::Problem) -> String {
         }
     }
     out
-}
-
-fn concrete_kind(media: &trs80_host::Media, path: &std::path::Path) -> &'static str {
-    match media {
-        trs80_host::Media::Program(kind) => kind,
-        trs80_host::Media::Disk => "disk",
-        trs80_host::Media::Tape => match path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or_default()
-            .to_ascii_lowercase()
-            .as_str()
-        {
-            "wav" => "wav",
-            "cpt" => "cpt",
-            _ => "cas",
-        },
-        // Both are refused before this is reached.
-        _ => "cas",
-    }
 }
 
 /// The search path, for an error that has to be actionable.

@@ -1719,35 +1719,23 @@ fn boot_basic(session: &Session) -> Result<()> {
 /// library. This used to be a second copy of it here, held in step by a test that
 /// hard-coded the answers a third time and could not see this function at all.
 fn load_kind(path: &Path) -> Result<&'static str> {
-    Ok(match trs80_host::Media::of_path(path) {
-        trs80_host::Media::Program(kind) => kind,
-        // A tape's container is its extension, and `check_container` in the agent
-        // validates the two against each other — so the kind is the extension.
-        trs80_host::Media::Tape => match path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or_default()
-            .to_ascii_lowercase()
-            .as_str()
-        {
-            "wav" => "wav",
-            "cpt" => "cpt",
-            _ => "cas",
-        },
+    let media = trs80_host::Media::of_path(path);
+    match (&media, media.load_kind(path)) {
         // A disk goes in a drive, not into memory.
-        trs80_host::Media::Disk => bail!(
+        (trs80_host::Media::Disk, _) => bail!(
             "{}: that is a disk image. Put it in a drive with --disk0",
             path.display()
         ),
+        (_, Some(kind)) => Ok(kind),
         // A `.bin` used to be treated as a tape, which meant it was put in the deck and
         // reported as "loaded" while doing nothing at all. Why a file cannot load is the
         // library's sentence, so the two cannot disagree.
-        other @ (trs80_host::Media::Raw | trs80_host::Media::Unknown(_)) => bail!(
+        (other, None) => bail!(
             "{}: {}",
             path.display(),
             other.why_not().unwrap_or_default()
         ),
-    })
+    }
 }
 
 /// Load one file into a booted machine, choosing how by its extension unless
@@ -1796,16 +1784,8 @@ fn load_file(
     // *model* can reach, and the window already takes this position for its own file
     // dialog. So the path, made absolute above, is loaded through an agent rooted at the
     // file's own parent, which is the trick `App::load_program` uses for the same reason.
-    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
-        bail!("{} does not name a file", path.display());
-    };
-    req.path = Some(PathBuf::from(name));
-    let root = Root::new(dir).with_context(|| format!("opening {}", dir.display()))?;
-    let was = agent.set_root(root);
-    let out = agent.dispatch(trs80_agent::Request::Trs80File(req));
-    // Put the root back whichever way that went: the next call is someone else's.
-    agent.set_root(was);
-    let out = out?;
+    // The root is put back whichever way that goes: the next call is someone else's.
+    let out = agent.file_at(path, req)?;
     Ok((out.to_text(), out.entry()))
 }
 

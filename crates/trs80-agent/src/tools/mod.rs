@@ -24,6 +24,8 @@
 
 use crate::encode::{self, PixelStyle};
 use crate::root::Root;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use trs80_core::keyboard::InputSource;
 use trs80_core::video::ROWS;
@@ -105,6 +107,41 @@ pub struct Agent {
     media: Option<trs80_host::MediaLibrary>,
 }
 
+/// [`Agent::file_at`] for a caller with no agent of its own to lend: one is made for the call,
+/// rooted at the file's folder.
+pub fn file_at(
+    session: Session,
+    roms: &Roms,
+    path: &Path,
+    mut req: FileReq,
+) -> Result<Response, ToolError> {
+    let (root, name) = rooted_at(path)?;
+    req.path = Some(name);
+    Agent::with_root(session, roms, root)?.file(req)
+}
+
+/// A file's folder and its name. A bare name is in the working folder, `.`: its parent is "",
+/// which cannot be opened as a folder. `None` for a path that names no file, such as `/`.
+pub fn folder_and_name(path: &Path) -> Option<(&Path, &OsStr)> {
+    let file = path.file_name()?;
+    let dir = path.parent()?;
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+    Some((dir, file))
+}
+
+/// A root at `path`'s folder, and the name to ask it for.
+fn rooted_at(path: &Path) -> Result<(Root, PathBuf), ToolError> {
+    let Some((dir, name)) = folder_and_name(path) else {
+        return Err(bad(format!("{} does not name a file", path.display())));
+    };
+    let root = Root::new(dir).map_err(|e| bad(format!("{}: {e}", dir.display())))?;
+    Ok((root, PathBuf::from(name)))
+}
+
 impl Agent {
     /// An agent whose file tool reaches the directory the process started in.
     pub fn new(session: Session, roms: &Roms) -> Result<Self, ToolError> {
@@ -154,6 +191,23 @@ impl Agent {
     /// when they are done, so a model's reach is unchanged by anyone else's use of it.
     pub fn set_root(&mut self, root: Root) -> Root {
         std::mem::replace(&mut self.root, root)
+    }
+
+    /// Carry out `req` on the file at `path`, with the root moved to the file's own folder for
+    /// the call and put back afterwards, whichever way the call went.
+    ///
+    /// The way to open a file a *person* named, on a command line or in a dialog: `Root`
+    /// refuses an absolute path, so the root goes to the file rather than the file coming to the
+    /// root. `req.path` becomes the bare name. The CLI's `--load`, the media library's load and
+    /// the desktop's and the phones' dialogs each wrote this out, and worded its failures their
+    /// own ways.
+    pub fn file_at(&mut self, path: &Path, mut req: FileReq) -> Result<Response, ToolError> {
+        let (root, name) = rooted_at(path)?;
+        req.path = Some(name);
+        let was = self.set_root(root);
+        let out = self.file(req);
+        self.set_root(was);
+        out
     }
 
     /// The screen as pixels, for a caller that wants the bitmap rather than a reply.

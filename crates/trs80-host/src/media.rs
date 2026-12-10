@@ -104,6 +104,19 @@ impl Media {
         }
     }
 
+    /// The agent's `kind` for loading this file: a program's own kind, `disk`, or a tape's
+    /// container as [`crate::TapeFormat`] names it. `None` for a file with no loader, which
+    /// [`Media::why_not`] explains. The CLI's `--load` and the agent's media library each had a
+    /// copy of this, tape arm and all.
+    pub fn load_kind(&self, path: &Path) -> Option<&'static str> {
+        match self {
+            Media::Program(kind) => Some(kind),
+            Media::Disk => Some("disk"),
+            Media::Tape => Some(crate::tape_format_of(path).extension()),
+            Media::Raw | Media::Unknown(_) => None,
+        }
+    }
+
     /// Why it cannot be loaded, naming what it is and what would load: the one wording the
     /// library, the CLI's `--load`, an upload and a file dropped on the window all give,
     /// each with its own file name in front. Each used to have a sentence of its own.

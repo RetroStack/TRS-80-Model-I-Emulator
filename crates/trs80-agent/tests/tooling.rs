@@ -1958,3 +1958,56 @@ fn step_over_rst_08_returns_after_the_inline_byte() {
     assert!(said.contains("stepped over to 7D02"), "{said}");
     a.session.shutdown();
 }
+
+/// A file a person named is opened with the root moved to its folder, and the root comes back
+/// afterwards, on a failure as well as a success: a model's reach must not be left wherever
+/// the last dialog pointed.
+#[test]
+fn a_file_opened_where_it_is_leaves_the_root_where_it_was() {
+    let mut a = agent();
+    let home = a.root().path().to_path_buf();
+    let away = std::env::temp_dir().join(format!("trs80-file-at-{}", std::process::id()));
+    std::fs::create_dir_all(&away).unwrap();
+    std::fs::write(away.join("ok.asm"), " ORG 7D00H\nGO RET\n END GO\n").unwrap();
+
+    let load = |kind: &str| FileReq {
+        op: "load".into(),
+        kind: Some(kind.into()),
+        ..Default::default()
+    };
+    let r = a.file_at(&away.join("ok.asm"), load("asm")).expect("loads");
+    assert_eq!(r.entry(), Some(0x7D00));
+    assert_eq!(a.root().path(), home, "put back after a success");
+
+    let e = a
+        .file_at(&away.join("missing.asm"), load("asm"))
+        .expect_err("there is no such file");
+    assert!(e.to_string().contains("missing.asm"), "{e}");
+    assert_eq!(a.root().path(), home, "put back after a failure");
+
+    let e = a
+        .file_at(&away.join("gone").join("x.asm"), load("asm"))
+        .expect_err("there is no such folder");
+    assert!(e.to_string().contains("gone"), "{e}");
+    assert_eq!(
+        a.root().path(),
+        home,
+        "and when the folder cannot be opened"
+    );
+    let _ = std::fs::remove_dir_all(&away);
+}
+
+/// A bare file name is in the folder the process was started in: its parent is "", which
+/// cannot be opened as a folder, so a Load, Save or Load file of one failed in the window.
+#[test]
+fn a_bare_file_name_is_in_the_working_folder() {
+    use std::path::Path;
+    let parts = |p: &str| {
+        trs80_agent::folder_and_name(Path::new(p)).map(|(d, f)| (d.to_path_buf(), f.to_owned()))
+    };
+    assert_eq!(parts("game.bas"), Some((".".into(), "game.bas".into())));
+    assert_eq!(parts("a/b.state"), Some(("a".into(), "b.state".into())));
+    assert_eq!(parts("/x/y"), Some(("/x".into(), "y".into())));
+    assert_eq!(parts("/"), None);
+    assert_eq!(parts(""), None);
+}

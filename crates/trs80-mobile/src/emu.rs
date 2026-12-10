@@ -1402,20 +1402,12 @@ impl Emu {
         if kind == "bas" && self.status().paused {
             return Err("the machine is paused — resume it first".into());
         }
-        let (Some(dir), Some(file)) = (path.parent(), path.file_name()) else {
-            return Err(format!("{name}: no directory to load from"));
+        let req = trs80_agent::FileReq {
+            op: "load".into(),
+            kind: Some(kind.into()),
+            ..Default::default()
         };
-        let root =
-            trs80_agent::root::Root::new(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let mut agent = trs80_agent::Agent::with_root(self.session.clone(), &self.roms, root)
-            .map_err(|e| e.to_string())?;
-        let reply = agent
-            .dispatch(trs80_agent::Request::Trs80File(trs80_agent::FileReq {
-                op: "load".into(),
-                kind: Some(kind.into()),
-                path: Some(file.into()),
-                ..Default::default()
-            }))
+        let reply = trs80_agent::file_at(self.session.clone(), &self.roms, &path, req)
             // Worded for a person: the agent's refusal offers a model `type:true`.
             .map_err(|e| e.for_people())?;
         Ok((reply.body_text(), reply.entry()))

@@ -406,19 +406,6 @@ impl Status {
     }
 }
 
-/// A file's folder and its name, for rooting an agent at the folder and passing it the name. A
-/// bare name is in the working folder, `.`: its parent is "", which cannot be opened.
-pub(crate) fn dir_and_name(path: &std::path::Path) -> Option<(&std::path::Path, &std::ffi::OsStr)> {
-    let file = path.file_name()?;
-    let dir = path.parent()?;
-    let dir = if dir.as_os_str().is_empty() {
-        std::path::Path::new(".")
-    } else {
-        dir
-    };
-    Some((dir, file))
-}
-
 /// How long a success or a warning stays up. Long enough to read, short enough not to become
 /// part of the furniture. A failure stays until it is replaced or opened.
 const STATUS_LIFETIME: std::time::Duration = std::time::Duration::from_secs(8);
@@ -1354,20 +1341,12 @@ impl App {
     /// rather than reaching for `postcard` here keeps the wire format — and the version
     /// peek that reads it back — in one place.
     fn state_file(&mut self, path: &std::path::Path, op: &str) -> Result<String, String> {
-        let Some((dir, file)) = dir_and_name(path) else {
-            return Err(format!("{}: no directory to write to", path.display()));
+        let req = trs80_agent::FileReq {
+            op: op.into(),
+            kind: Some("snapshot".into()),
+            ..Default::default()
         };
-        let root =
-            trs80_agent::root::Root::new(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let mut agent = trs80_agent::Agent::with_root(self.session.clone(), &self.roms, root)
-            .map_err(|e| e.to_string())?;
-        agent
-            .dispatch(trs80_agent::Request::Trs80File(trs80_agent::FileReq {
-                op: op.into(),
-                kind: Some("snapshot".into()),
-                path: Some(file.into()),
-                ..Default::default()
-            }))
+        trs80_agent::file_at(self.session.clone(), &self.roms, path, req)
             .map(|r| r.to_text().trim().to_string())
             .map_err(|e| e.for_people())
     }
@@ -1540,31 +1519,12 @@ impl App {
             self.fail("loading BASIC types NEW first, so the machine has to be running");
             return None;
         }
-        let Some((dir, file)) = dir_and_name(path) else {
-            self.fail(format!("{}: no directory to load from", path.display()));
-            return None;
-        };
-        let root = match trs80_agent::root::Root::new(dir) {
-            Ok(r) => r,
-            Err(e) => {
-                self.fail(format!("{}: {e}", dir.display()));
-                return None;
-            }
-        };
-        let mut agent = match trs80_agent::Agent::with_root(self.session.clone(), &self.roms, root)
-        {
-            Ok(a) => a,
-            Err(e) => {
-                self.fail(e.to_string());
-                return None;
-            }
-        };
-        let outcome = agent.dispatch(trs80_agent::Request::Trs80File(trs80_agent::FileReq {
+        let req = trs80_agent::FileReq {
             op: "load".into(),
             kind: Some(kind.into()),
-            path: Some(file.into()),
             ..Default::default()
-        }));
+        };
+        let outcome = trs80_agent::file_at(self.session.clone(), &self.roms, path, req);
         match outcome {
             Ok(reply) => {
                 // A `.asm` or a `/CMD` reports where to start, which is the next thing
@@ -4595,20 +4555,6 @@ mod tests {
         assert!(!msg.contains("started at"), "{msg}");
         assert!(msg.contains("not started"), "and says why: {msg}");
         app.session.shutdown();
-    }
-
-    /// A bare file name is in the folder the window was started in: its parent is "", which
-    /// cannot be opened as a folder, so Load, Save to file and Load file all failed.
-    #[test]
-    fn a_bare_file_name_is_in_the_working_folder() {
-        use std::path::Path;
-        let parts =
-            |p: &str| dir_and_name(Path::new(p)).map(|(d, f)| (d.to_path_buf(), f.to_owned()));
-        assert_eq!(parts("game.bas"), Some((".".into(), "game.bas".into())));
-        assert_eq!(parts("a/b.state"), Some(("a".into(), "b.state".into())));
-        assert_eq!(parts("/x/y"), Some(("/x".into(), "y".into())));
-        assert_eq!(parts("/"), None);
-        assert_eq!(parts(""), None);
     }
 
     /// Picking a second tape replaces the first, rather than refusing.

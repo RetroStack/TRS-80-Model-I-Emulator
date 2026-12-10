@@ -121,6 +121,23 @@ pub struct Server {
     open: Arc<AtomicUsize>,
     /// How long a request's head may take; [`HEAD_TIME`] but for tests.
     head_time: Duration,
+    /// Where each answered request is told, when the operator asked: method, path, status,
+    /// and why for a refusal. Never a query, a header or a body, which is where tokens ride.
+    log: Option<LogSink>,
+}
+
+/// Where [`Server::with_log`] tells each request.
+type LogSink = Box<dyn Fn(&str) + Send + Sync>;
+
+thread_local! {
+    /// What this connection asked and was answered, for the request log. Each connection has
+    /// a thread of its own, so this is that connection's.
+    static ASKED: std::cell::RefCell<(String, String)> = const {
+        std::cell::RefCell::new((String::new(), String::new()))
+    };
+    static ANSWERED: std::cell::RefCell<(u16, String)> = const {
+        std::cell::RefCell::new((0, String::new()))
+    };
 }
 
 /// One of the [`MAX_CONNECTIONS`] places, given back when the connection's thread ends.
@@ -229,6 +246,7 @@ impl Server {
             stopping: Arc::new(AtomicBool::new(false)),
             open: Arc::new(AtomicUsize::new(0)),
             head_time: HEAD_TIME,
+            log: None,
         }
     }
 
@@ -262,6 +280,15 @@ impl Server {
     ///
     /// `remote` additionally allows an upload from off loopback; without it such a
     /// request is refused and names the flag that would permit it.
+    /// Tell `sink` about every request answered: method, path, status, and why for a
+    /// refusal. Off unless asked for. The screen and `/tool`, which the page asks for several
+    /// times a second, are told only when they fail, or they would bury everything else.
+    /// `trs80 serve --log-requests`.
+    pub fn with_log(mut self, sink: impl Fn(&str) + Send + Sync + 'static) -> Self {
+        self.log = Some(Box::new(sink));
+        self
+    }
+
     pub fn with_uploads(mut self, dir: UploadDir, remote: bool) -> Self {
         self.uploads = Some(dir);
         self.remote_uploads = remote;
@@ -394,13 +421,33 @@ impl Server {
     fn answer(&self, stream: TcpStream) {
         let spare = stream.try_clone().ok();
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.handle(stream)));
+        let mut ended = None;
         match ran {
             Ok(Ok(())) => {}
-            Ok(Err(e)) => diag::debug(|| format!("http connection ended: {e}")),
+            Ok(Err(e)) => {
+                diag::debug(|| format!("http connection ended: {e}"));
+                ended = Some(e.to_string());
+            }
             Err(_) => {
                 if let Some(mut s) = spare {
                     let _ = reply(&mut s, 500, "text/plain; charset=utf-8", STOPPED.as_bytes());
                 }
+            }
+        }
+        if let Some(log) = &self.log {
+            let (method, path) = ASKED.with(|a| a.borrow().clone());
+            let (status, why) = ANSWERED.with(|a| a.borrow().clone());
+            // The page asks for these several times a second, so they are told when they fail.
+            let polled =
+                status < 400 && matches!(path.as_str(), "/screen.png" | "/screen.txt" | "/tool");
+            match (status, ended) {
+                (0, Some(e)) if !method.is_empty() => {
+                    log(&format!("http {method} {path} unanswered: {e}"))
+                }
+                (0, _) => {}
+                _ if polled => {}
+                (_, _) if why.is_empty() => log(&format!("http {method} {path} {status}")),
+                (_, _) => log(&format!("http {method} {path} {status}: {why}")),
             }
         }
     }
@@ -420,6 +467,8 @@ impl Server {
         // the bundled page requests, cache-busting every frame, so its picture had
         // never once loaded.
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
+        // For the request log: the route, never the query, which is where the token rides.
+        ASKED.with(|a| *a.borrow_mut() = (diag::clean(method), diag::clean(path)));
         // Who is asking, from the kernel rather than from anything the request says.
         let peer = stream.peer_addr().ok().map(|a| a.ip());
         // Not the two the page polls several times a second, which would bury everything
@@ -538,6 +587,16 @@ impl Server {
                     .as_bytes(),
             ),
             ("GET", "/favicon.ico") => reply(&mut stream, 404, "text/plain", b"not found"),
+            // Which build is answering, for someone chasing a page that says "disconnected".
+            // Behind the same check as the rest: it says what this machine runs.
+            ("GET", "/version") => reply(
+                &mut stream,
+                200,
+                "application/json",
+                serde_json::json!({"name": "trs80", "version": env!("CARGO_PKG_VERSION")})
+                    .to_string()
+                    .as_bytes(),
+            ),
             ("GET", "/screen.txt") => {
                 let text =
                     self.agent()
@@ -724,6 +783,15 @@ fn refuse(stream: &mut TcpStream, status: u16, body: &[u8]) -> std::io::Result<(
 }
 
 fn reply(stream: &mut TcpStream, status: u16, mime: &str, body: &[u8]) -> std::io::Result<()> {
+    // For the request log: the status, and for a refusal its reason, which these bodies are.
+    ANSWERED.with(|a| {
+        let why = if status >= 400 {
+            diag::clean(String::from_utf8_lossy(body).lines().next().unwrap_or(""))
+        } else {
+            String::new()
+        };
+        *a.borrow_mut() = (status, why);
+    });
     // Every status this server actually sends, by name. "Error" covered three of
     // them — 403, 413 and 500 — and a client logging the status line learned only
     // that something had gone wrong, not whether it was refused, too big, or broken.
@@ -796,6 +864,92 @@ mod tests {
 
     /// A server bound to every interface is woken through loopback, which is always
     /// reachable; connecting to the unspecified address does not work everywhere.
+    /// `GET /version` names the build, behind the same check as every route. With the request
+    /// log on, a refusal is one line naming the route and why, and never the token it carried.
+    /// Nothing named the build, and a refusal was told only to the client.
+    #[test]
+    fn the_version_is_answered_and_a_refusal_is_logged_without_its_token() {
+        let session = Session::spawn(
+            MachineConfig::base_16k(),
+            Roms::embedded(),
+            Speed::Unthrottled,
+        )
+        .unwrap();
+        let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+        let kept = Arc::clone(&lines);
+        let server = Server::new(session.clone(), &Roms::embedded())
+            .unwrap()
+            .with_log(move |line: &str| kept.lock().unwrap().push(line.to_string()));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || server.serve(listener));
+        let get = |path: &str, host: &str| -> String {
+            let mut s = TcpStream::connect(addr).unwrap();
+            write!(s, "GET {path} HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
+            let mut out = Vec::new();
+            let _ = s.read_to_end(&mut out);
+            String::from_utf8_lossy(&out).into_owned()
+        };
+
+        let v = get("/version", "127.0.0.1");
+        assert!(v.starts_with("HTTP/1.1 200"), "{v}");
+        let version = format!("\"version\":\"{}\"", env!("CARGO_PKG_VERSION"));
+        assert!(v.contains(&version), "{v}");
+
+        // Not loopback by its Host, so a token is needed, and this one is a guess.
+        let refused = get("/version?token=guessed-token", "evil.example");
+        assert!(refused.starts_with("HTTP/1.1 403"), "{refused}");
+        let mut said = Vec::new();
+        for _ in 0..100 {
+            said = lines.lock().unwrap().clone();
+            if said.iter().any(|l| l.contains(" 403")) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let refusals: Vec<&String> = said.iter().filter(|l| l.contains(" 403")).collect();
+        assert_eq!(refusals.len(), 1, "{said:?}");
+        assert!(refusals[0].contains("GET /version"), "{said:?}");
+        assert!(
+            !said.iter().any(|l| l.contains("guessed-token")),
+            "{said:?}"
+        );
+        session.shutdown();
+    }
+
+    /// On a touchscreen the page's buttons and picker are at least 44 px tall, and its help
+    /// text is at least 4.5:1 against the page. They were about 27 px and 4.1:1.
+    #[test]
+    fn the_page_is_sized_for_fingers_and_its_help_can_be_read() {
+        let coarse = PAGE
+            .split("@media (pointer: coarse)")
+            .nth(1)
+            .expect("a rule for touchscreens");
+        assert!(coarse.contains("min-height: 44px"), "{coarse}");
+        let colour = |name: &str| -> [f64; 3] {
+            let at = PAGE.find(&format!("{name}: #")).expect(name) + name.len() + 3;
+            let hex = &PAGE[at..at + 6];
+            let mut c = [0.0; 3];
+            for (i, v) in c.iter_mut().enumerate() {
+                let x = f64::from(u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()) / 255.0;
+                *v = if x <= 0.03928 {
+                    x / 12.92
+                } else {
+                    ((x + 0.055) / 1.055).powf(2.4)
+                };
+            }
+            c
+        };
+        let lum = |c: [f64; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        let (fg, bg) = (lum(colour("--faint")), lum(colour("--ground")));
+        let ratio = (fg.max(bg) + 0.05) / (fg.min(bg) + 0.05);
+        assert!(ratio >= 4.5, "the help text is {ratio:.2}:1");
+        assert!(
+            PAGE.contains("color: var(--faint)"),
+            "the help text uses it"
+        );
+    }
+
     #[test]
     fn a_wildcard_bind_is_woken_through_loopback() {
         assert_eq!(

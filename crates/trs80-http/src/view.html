@@ -4,10 +4,28 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TRS-80 Model I</title>
 <style>
-  :root { color-scheme: dark; }
+  /* Every colour once. The help text's is lighter than it was, #6f7568 at 4.1:1 against the
+     page, below the 4.5:1 text needs: #858b7e is 5.6:1. */
+  :root {
+    color-scheme: dark;
+    --ground: #0b0c0a;
+    --ink: #9aa094;
+    --lit: #6f9a6f;
+    --glow: #1a2a1a;
+    --key: #16180f;
+    --key-edge: #2a2e22;
+    --key-hover: #1e2115;
+    --note: #b0a06a;
+    --error: #ff9a7a;
+    --faint: #858b7e;
+    --field: #10120f;
+    --field-ink: #c8d0c0;
+    --field-edge: #33382e;
+    --button: #1a1e17;
+  }
   body {
     margin: 0; min-height: 100vh; display: grid; place-items: center;
-    background: #0b0c0a; color: #9aa094;
+    background: var(--ground); color: var(--ink);
     font: 13px ui-monospace, SFMono-Regular, Menlo, monospace;
   }
   main { display: grid; gap: 12px; justify-items: center; }
@@ -15,7 +33,7 @@
   /* `outline`, never `box-shadow`: the screen spends its shadow on the CRT glow
      below, and a focus rule setting `box-shadow` would replace it rather than add
      to it. An outline also follows the border radius and costs no layout. */
-  #frame:focus-within { outline: 2px solid #6f9a6f; outline-offset: 5px }
+  #frame:focus-within { outline: 2px solid var(--lit); outline-offset: 5px }
   /* The active raster is very nearly square and each dot is about half as wide as
      it is tall, so the 384x192 image is drawn into a square box. */
   #screen {
@@ -23,7 +41,7 @@
     width: min(90vw, 76vh); aspect-ratio: 1 / 1;
     background: #000; border-radius: 6px;
     image-rendering: pixelated;
-    box-shadow: 0 0 60px #1a2a1a inset, 0 4px 30px #0006;
+    box-shadow: 0 0 60px var(--glow) inset, 0 4px 30px #0006;
   }
   /* The real keyboard. It covers the screen so that a click — or a tap, which is
      the whole point on a phone — lands on an editable element and opens the soft
@@ -41,40 +59,48 @@
   #kbd { font-size: 16px }
   #media select { font-size: 16px }
   #keys button {
-    font: inherit; letter-spacing: .1em; color: #9aa094;
-    background: #16180f; border: 1px solid #2a2e22; border-radius: 5px;
+    font: inherit; letter-spacing: .1em; color: var(--ink);
+    background: var(--key); border: 1px solid var(--key-edge); border-radius: 5px;
     padding: 5px 14px; cursor: pointer;
   }
-  #keys button:hover { background: #1e2115 }
+  #keys button:hover { background: var(--key-hover) }
   #arrows { display: flex; gap: 8px }
   #arrows button {
-    font: inherit; color: #9aa094; background: #16180f; border: 1px solid #2a2e22;
+    font: inherit; color: var(--ink); background: var(--key); border: 1px solid var(--key-edge);
     border-radius: 5px; min-width: 44px; min-height: 36px; cursor: pointer;
   }
-  #arrows button:hover { background: #1e2115 }
+  #arrows button:hover { background: var(--key-hover) }
   footer { display: grid; gap: 6px; justify-items: center; letter-spacing: .04em }
-  #pill { color: #6f9a6f }
-  #note { color: #b0a06a; min-height: 1em }
+  #pill { color: var(--lit) }
+  #note { color: var(--note); min-height: 1em }
   /* An error looks like one, and says so in words too, for readers who cannot tell the
      colours apart. */
-  #note.error { color: #ff9a7a }
+  #note.error { color: var(--error) }
   /* Announced but not drawn: see the two status regions below. */
   .sr-only {
     position: absolute; width: 1px; height: 1px; overflow: hidden;
     clip-path: inset(50%); white-space: nowrap;
   }
-  details { max-width: min(90vw, 76vh); color: #6f7568 }
+  details { max-width: min(90vw, 76vh); color: var(--faint) }
   summary { cursor: pointer }
   details p { margin: 8px 0 0; line-height: 1.6 }
   details dl { margin: 8px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 12px }
-  details dt { color: #9aa094 }
+  details dt { color: var(--ink) }
   details dd { margin: 0 }
-  #media select { max-width: 60%; font: inherit; background: #10120f; color: #c8d0c0;
-    border: 1px solid #33382e; border-radius: 4px; padding: 3px 4px }
-  #media button { font: inherit; background: #1a1e17; color: #c8d0c0;
-    border: 1px solid #33382e; border-radius: 4px; padding: 3px 10px; cursor: pointer }
+  #media select { max-width: 60%; font: inherit; background: var(--field); color: var(--field-ink);
+    border: 1px solid var(--field-edge); border-radius: 4px; padding: 3px 4px }
+  #media button { font: inherit; background: var(--button); color: var(--field-ink);
+    border: 1px solid var(--field-edge); border-radius: 4px; padding: 3px 10px; cursor: pointer }
   #media button[disabled] { opacity: .5; cursor: default }
-  #media #why { color: #9aa094 }
+  #media #why { color: var(--ink) }
+  /* A finger is about 44 px across: on a touchscreen the buttons and the picker are that
+     tall, and further apart, so BREAK is not CLEAR by a slip. */
+  @media (pointer: coarse) {
+    #keys { gap: 14px }
+    #keys button, #media select, #media button { min-height: 44px }
+    #keys button { padding: 8px 16px }
+    #media button { padding: 8px 14px }
+  }
 </style>
 <main>
   <div id="frame">
@@ -376,7 +402,9 @@
       if (r.error) return say(r.error, 'error');
       say((r.body && r.body.text) || 'loaded');
       bump();
-      if (!action(item).start) return;
+      // What comes next is typing (SYSTEM, CLOAD, RUN), so the keys go back to the machine,
+      // as after BREAK and CLEAR. They stayed on this button, and the typing went nowhere.
+      if (!action(item).start) return kbd.focus();
       if (!r.data || r.data.entry == null) {
         return say('loaded, but it names no entry point, so nothing was started');
       }
@@ -384,6 +412,7 @@
       // agent refused it, and the program sat loaded and stopped without a word.
       const s = await tool({ tool: 'trs80_run', start: '0x' + r.data.entry.toString(16), ms: 0 });
       if (s.error) say(s.error, 'error');
+      else kbd.focus();
     } catch (e) {
       console.warn('trs80:', e);
       say('could not reach the emulator', 'error');
@@ -715,11 +744,33 @@
   let fastUntil = 0;
   function bump() { fastUntil = Date.now() + 1000; }
 
+  // One frame at a time: the next is asked for once this one has arrived or failed, or after
+  // five seconds. Setting `src` again while a frame was loading aborted it, so over a slow link
+  // the picture froze on the last frame that made it through.
+  function nextFrame() {
+    return new Promise(done => {
+      const settled = () => {
+        img.removeEventListener('load', settled);
+        img.removeEventListener('error', settled);
+        done();
+      };
+      img.addEventListener('load', settled);
+      img.addEventListener('error', settled);
+      setTimeout(settled, 5000);
+      // Cache-bust so the browser re-fetches rather than showing a stale frame. The
+      // token rides in the query because an <img> cannot send a header, and off-loopback
+      // every route needs it.
+      img.src = '/screen.png?token=' + TOKEN + '&t=' + Date.now();
+    });
+  }
+
   async function tick() {
-    // Cache-bust so the browser re-fetches rather than showing a stale frame. The
-    // token rides in the query because an <img> cannot send a header, and off-loopback
-    // every route needs it.
-    img.src = '/screen.png?token=' + TOKEN + '&t=' + Date.now();
+    const drawn = nextFrame();
+    await readState();
+    await drawn;
+  }
+
+  async function readState() {
     try {
       const j = await tool({ tool: 'trs80_state', what: ['cpu', 'config'] });
       show(j.header ?? j.error ?? '');
@@ -749,6 +800,10 @@
     loadLibrary().catch(() => {});
     probeUpload().catch(() => {});
     for (;;) {
+      // A tab nobody is looking at asks for nothing, frames or state, until it is shown again.
+      while (document.hidden) {
+        await new Promise(r => document.addEventListener('visibilitychange', r, { once: true }));
+      }
       await tick();
       await new Promise(r => setTimeout(r, Date.now() < fastUntil ? 80 : 200));
     }

@@ -34,6 +34,7 @@ server.serve(std::net::TcpListener::bind("127.0.0.1:8080").unwrap()).unwrap();
 | `GET /` | a page that polls the screen, renders it, and types into it, embedded from `src/view.html` |
 | `GET /screen.png` | the current screen as a PNG |
 | `GET /screen.txt` | the current screen as text |
+| `GET /version` | `{"name": "trs80", "version": …}`, which build is answering |
 | `POST /tool` | one tool call, JSON in and JSON out |
 
 A tool reply is `{"header": …, "body": {"text": …} | {"image": …, "mime": …} | {}}`, with

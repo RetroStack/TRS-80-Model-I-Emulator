@@ -1614,6 +1614,10 @@ struct ServeArgs {
     /// start of every run — an upload is a thing you are doing now, not a collection.
     #[arg(long, value_name = "DIR")]
     upload_dir: Option<PathBuf>,
+    /// Say each request on stderr: method, path, status, and why for a refusal. Never a
+    /// token or a body. The screen and tool calls, which the page polls, only when they fail.
+    #[arg(long)]
+    log_requests: bool,
 }
 
 #[derive(Args)]
@@ -2281,6 +2285,9 @@ fn serve(args: ServeArgs) -> Result<()> {
         agent = agent.with_media(library);
     }
     let mut server = trs80_http::Server::with_agent(agent);
+    if args.log_requests {
+        server = server.with_log(|line| eprintln!("trs80: {line}"));
+    }
     if let Some(up) = uploads {
         println!("uploads are written to {}", up.path().display());
         server = server.with_uploads(up, args.remote_uploads());

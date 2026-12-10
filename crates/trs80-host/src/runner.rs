@@ -34,6 +34,35 @@ struct PendingRun {
     after: Option<Job>,
 }
 
+impl PendingRun {
+    /// Keep the run's dates true to the clock across a job that moved it from `before` to
+    /// `after`, each a cycle count and a keyboard-poll count. A restore can put the clock back
+    /// past the run's start, which left the run beginning in the future; its dates go back by
+    /// as much, so what it has run and what it has left stay what they were. A job that runs
+    /// the machine forward is part of the run, as it always was.
+    fn clock_moved(&mut self, before: (u64, u64), after: (u64, u64)) {
+        let back = before.0.saturating_sub(after.0);
+        if back == 0 {
+            return;
+        }
+        self.started_at = self.started_at.saturating_sub(back);
+        self.deadline = self.deadline.saturating_sub(back);
+        self.polls_at_start = self
+            .polls_at_start
+            .saturating_sub(before.1.saturating_sub(after.1));
+    }
+}
+
+/// Run a mailbox job, keeping a pending run's dates true if it puts the clock back.
+fn serve(ctx: &mut Ctx, pending: &mut Option<PendingRun>, job: Job) {
+    let clock = |ctx: &Ctx| (ctx.machine.cycles(), ctx.machine.hw.keyboard_polls);
+    let before = clock(ctx);
+    job(ctx);
+    if let Some(p) = pending {
+        p.clock_moved(before, clock(ctx));
+    }
+}
+
 pub(crate) fn run(
     machine: Machine,
     speed: Speed,
@@ -95,7 +124,7 @@ pub(crate) fn run(
         // 1. Drain the mailbox without blocking.
         loop {
             match rx.try_recv() {
-                Ok(Envelope::Job(job)) => job(&mut ctx),
+                Ok(Envelope::Job(job)) => serve(&mut ctx, &mut pending, job),
                 Ok(Envelope::Run(jobs, req, reply)) => {
                     start_run(&mut ctx, &mut pending, jobs, req, reply)
                 }
@@ -458,6 +487,47 @@ pub(crate) fn build_view(
 mod tests {
     use super::*;
     use trs80_core::{MachineConfig, Roms};
+
+    /// A run whose dates are the only thing a test looks at.
+    fn dated(started_at: u64, deadline: u64, polls_at_start: u64) -> PendingRun {
+        let (reply, _) = crossbeam_channel::bounded(1);
+        PendingRun {
+            stops: StopSet::new(),
+            deadline,
+            reply,
+            started_at,
+            polls_at_start,
+            overrides: false,
+            after: None,
+        }
+    }
+
+    /// A job that puts the clock back, as a restore does, takes a pending run's dates back
+    /// with it, so what it has run and what it has left stay what they were. Left alone, the
+    /// run began in the future: an idle stop could not come true until the clock caught up,
+    /// and `cycles - started_at` underflowed.
+    #[test]
+    fn a_clock_put_back_under_a_pending_run_takes_its_dates_back_too() {
+        let mut p = dated(5_000, 9_000, 40);
+        p.clock_moved((7_000, 50), (6_000, 45));
+        assert_eq!(
+            (p.started_at, p.deadline, p.polls_at_start),
+            (4_000, 8_000, 35)
+        );
+
+        // Back past its start: it began no earlier than power-on.
+        let mut p = dated(5_000, 9_000, 40);
+        p.clock_moved((7_000, 50), (1_000, 0));
+        assert_eq!((p.started_at, p.deadline, p.polls_at_start), (0, 3_000, 0));
+
+        // A job that runs the machine forward is part of the run, as it always was.
+        let mut p = dated(5_000, 9_000, 40);
+        p.clock_moved((7_000, 50), (8_000, 60));
+        assert_eq!(
+            (p.started_at, p.deadline, p.polls_at_start),
+            (5_000, 9_000, 40)
+        );
+    }
 
     /// The activity stamps survive the trip from the CPU into the published view.
     ///

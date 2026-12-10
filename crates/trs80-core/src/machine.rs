@@ -664,7 +664,9 @@ impl Machine {
     fn outcome(&self, start: u64, reason: StopReason) -> RunOutcome {
         RunOutcome {
             reason,
-            cycles_run: self.cpu.cycles - start,
+            // A run dated after the clock has run nothing. The host re-dates a pending run
+            // when a restore puts the clock back, but a caller that does not must not panic.
+            cycles_run: self.cpu.cycles.saturating_sub(start),
             cycles: self.cpu.cycles,
         }
     }
@@ -784,9 +786,16 @@ impl Machine {
         // already been reported. Taken from the hardware wholesale, a restore dropped every
         // watch set since the checkpoint and brought back ones taken away.
         let watch = core::mem::take(&mut self.hw.watch);
+        // Nor is the outbox the machine's. What was queued at the checkpoint has been
+        // collected since, and restoring it handed it over a second time: a printed byte
+        // printed twice. What is queued now happened, and still goes out.
+        let events = core::mem::take(&mut self.hw.events);
+        let dropped = core::mem::take(&mut self.hw.events_dropped);
         let fill = self.hw.cfg.ram_fill;
         self.hw = snap.hw.clone();
         self.hw.watch = watch;
+        self.hw.events = events;
+        self.hw.events_dropped = dropped;
         self.hw.cfg.ram_fill = fill;
         self.hw.watch_hit = None;
         // ROM is excluded from snapshots — it is identical for every machine with
@@ -1257,6 +1266,35 @@ mod tests {
             mismatch.contains("RAM") && mismatch.contains("ROM"),
             "{mismatch}"
         );
+    }
+
+    /// A restore brings back the machine, not its outbox. The events queued at the
+    /// checkpoint were collected after it, so restoring them handed them over a second time:
+    /// a byte the printer had already printed, printed again.
+    #[test]
+    fn a_restore_does_not_hand_over_collected_events_again() {
+        let mut m = Machine::new(crate::MachineConfig::base_16k(), crate::Roms::embedded())
+            .expect("a valid machine");
+        m.reset();
+        m.drain_events();
+        m.hw.events.push_back(MachineEvent::PrinterByte(0x41));
+        let snap = m.snapshot();
+        let collected = m.drain_events();
+        assert!(matches!(collected[..], [MachineEvent::PrinterByte(0x41)]));
+        m.restore(&snap).expect("its own snapshot");
+        assert!(m.drain_events().is_empty(), "the printed byte came back");
+    }
+
+    /// A run dated after the clock, as a pending run is when a restore puts the clock back
+    /// past its start, has run nothing. Counting it as `cycles - start` underflowed.
+    #[test]
+    fn a_run_dated_after_the_clock_has_run_nothing() {
+        let mut m = Machine::new(crate::MachineConfig::base_16k(), crate::Roms::embedded())
+            .expect("a valid machine");
+        m.reset();
+        let now = m.cycles();
+        let out = m.run_slice(&StopSet::new(), now + 1_000, now + 5_000_000, 0);
+        assert_eq!(out.cycles_run, 0);
     }
 
     #[test]

@@ -72,3 +72,6 @@ egui_kittest = { version = "=0.32.3", default-features = false }
 # as before; turning it on there would buy screen-reader support at the cost of the
 # AccessKit platform adapters, which is a decision of its own and not this test's to make.
 eframe = { version = "=0.32.3", default-features = false, features = ["accesskit"] }
+
+[lints]
+workspace = true

@@ -24,7 +24,6 @@
 //! None of it is hand-derived from T-state tables.
 
 #![no_std]
-#![forbid(unsafe_code)]
 
 extern crate alloc;
 

@@ -46,3 +46,9 @@ default = ["gui", "audio", "accessibility"]
 gui = ["dep:trs80-gui"]
 accessibility = ["trs80-gui?/accessibility"]
 audio = ["dep:trs80-audio", "trs80-gui?/audio"]
+
+# Not the workspace's lints, which forbid unsafe code outright: the Windows console check in
+# `console.rs` calls kernel32, the one unsafe code in the workspace. Denied here as well, and
+# allowed in that module alone, so nothing else in the crate can use it.
+[lints.rust]
+unsafe_code = "deny"

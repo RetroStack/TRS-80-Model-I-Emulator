@@ -8,3 +8,6 @@ repository.workspace = true
 description = "TRS-80 cassette codecs: pulse timelines, CAS/CPT/WAV containers, and tape file framing"
 
 [dependencies]
+
+[lints]
+workspace = true

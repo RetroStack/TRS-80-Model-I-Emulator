@@ -11,3 +11,6 @@ description = "Level II BASIC tokenizer and detokenizer for the TRS-80 Model I"
 
 [dev-dependencies]
 trs80-core = { workspace = true }
+
+[lints]
+workspace = true

@@ -17,3 +17,6 @@ serde_json = { workspace = true }
 # Tests only: the schema checks and the contention harness build a real machine.
 # The server itself reaches one through trs80-agent.
 trs80-core = { workspace = true }
+
+[lints]
+workspace = true

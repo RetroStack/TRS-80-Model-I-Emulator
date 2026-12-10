@@ -31,3 +31,6 @@ postcard = { workspace = true }
 # bytes, so the cassette round-trips need them. No cycle — trs80-tape knows nothing
 # about the machine.
 trs80-tape = { workspace = true }
+
+[lints]
+workspace = true

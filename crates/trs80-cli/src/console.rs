@@ -20,6 +20,8 @@ pub fn release_own() {
 }
 
 #[cfg(windows)]
+// The one place the crate allows unsafe code (see its manifest): two calls into kernel32.
+#[allow(unsafe_code)]
 mod windows {
     // kernel32, which every Windows process has loaded: no crate needed for two calls.
     #[link(name = "kernel32")]

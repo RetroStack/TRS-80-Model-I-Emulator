@@ -12,3 +12,6 @@ description = "Z80 assembler for the TRS-80 Model I, covering the undocumented i
 [dev-dependencies]
 trs80-z80 = { workspace = true }
 trs80-core = { workspace = true }
+
+[lints]
+workspace = true

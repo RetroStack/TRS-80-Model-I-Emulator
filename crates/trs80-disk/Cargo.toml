@@ -12,3 +12,6 @@ repository.workspace = true
 # these types and has to survive a snapshot. It still knows nothing about the machine —
 # the dependency runs trs80-core -> trs80-disk and never the other way.
 serde = { workspace = true }
+
+[lints]
+workspace = true

@@ -9,3 +9,6 @@ description = "The application's icon: a TRS-80 Model I on a desk, drawn once an
 
 [dependencies]
 trs80-core = { workspace = true }
+
+[lints]
+workspace = true

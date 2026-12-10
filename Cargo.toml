@@ -30,6 +30,15 @@ rust-version = "1.85"
 license = "MIT"
 repository = "https://github.com/RetroStack/TRS-80-Model-I-Emulator"
 
+# The lints every member takes, with `[lints] workspace = true` in its own manifest, so a new
+# crate gets them by copying any other.
+[workspace.lints.rust]
+# No unsafe code. The emulator, the codecs and the servers need none, and forbidding it here
+# holds that for every crate, rather than for the six that said so at their roots. trs80-cli
+# alone denies instead, for its Windows console check (see its manifest). The phone bridges are
+# workspaces of their own and keep theirs.
+unsafe_code = "forbid"
+
 [workspace.dependencies]
 trs80-z80 = { path = "crates/trs80-z80" }
 trs80-core = { path = "crates/trs80-core" }

@@ -5,8 +5,6 @@
 //! use (`3C00h`, `0A5h`), so output can be pasted more or less straight into an
 //! assembler.
 
-extern crate alloc;
-
 use alloc::format;
 use alloc::string::{String, ToString};
 

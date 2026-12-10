@@ -344,8 +344,10 @@ pub fn encode(mnemonic: &str, a: &Op, b: &Op, c: &Op, pc: u16, resolved: bool) -
                 }
                 _ => return bad(format!("{m} takes a target")),
             };
-            let from = pc.wrapping_add(2) as i32;
-            let mut delta = imm16(target)? as i32 - from;
+            // Measured round the top of memory, as the program counter runs: `JR` at FFF0h
+            // reaches 0005h, 19 bytes on.
+            let from = pc.wrapping_add(2);
+            let mut delta = i32::from(imm16(target)?.wrapping_sub(from) as i16);
             if !(-128..=127).contains(&delta) {
                 if resolved {
                     return bad(format!(

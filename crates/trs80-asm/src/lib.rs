@@ -556,24 +556,29 @@ pub fn assemble(src: &str, mut opts: Options) -> Result<Assembly, Vec<Diagnostic
     // carries both happily, so that refusal is one format's limit rather than a fact
     // about the image, and the warning is what covers the rest.
     let mut warnings = pass2.warnings;
-    // Sorted by address, carrying the first line that emits into each segment, so the
-    // warning points at the bytes themselves rather than at a bare address. That line
-    // rather than the `ORG` above it: `line_pc` records where a line's own output
-    // starts, and an `ORG` emits nothing.
+    // Sorted by address, carrying the line that wrote each segment's first byte, so the
+    // warning points at the bytes themselves rather than at a bare address or the `ORG`
+    // above them. Looking the line up by address found the first line anywhere at it,
+    // which could be another segment's.
     let mut spans: Vec<(u16, u32, Option<usize>)> = pass2
         .segments
         .iter()
-        .filter(|s| !s.bytes.is_empty())
-        .map(|s| {
-            let at = lines
-                .iter()
-                .position(|l| pass2.line_pc.get(&l.index) == Some(&s.org));
-            (s.org, s.org as u32 + s.bytes.len() as u32, at)
-        })
+        .zip(&pass2.segment_lines)
+        .filter(|(s, _)| !s.bytes.is_empty())
+        .map(|(s, &at)| (s.org, s.org as u32 + s.bytes.len() as u32, Some(at)))
         .collect();
     spans.sort_unstable();
-    for w in spans.windows(2) {
-        let (earlier, later) = (w[0], w[1]);
+    // Each span is checked against the furthest reach of everything before it, not only the
+    // span sorted next to it: two short blocks inside one long one are both overlaps.
+    let mut reach: Option<(u16, u32, Option<usize>)> = None;
+    for later in spans {
+        let Some(earlier) = reach else {
+            reach = Some(later);
+            continue;
+        };
+        if later.1 > earlier.1 {
+            reach = Some(later);
+        }
         if (later.0 as u32) < earlier.1 {
             let message = format!(
                 "these bytes start at {:04X}, inside the {:04X}-{:04X} written earlier; \
@@ -807,6 +812,16 @@ fn flatten(
                 });
                 continue;
             }
+            // A label on the line names where the included code starts.
+            if pos > 0 {
+                out.push(SrcLine {
+                    index: out.len(),
+                    number: i + 1,
+                    file: file.map(String::from),
+                    text: text.to_string(),
+                    toks: toks[..pos].to_vec(),
+                });
+            }
             let body = match opts.include.as_mut() {
                 Some(f) => f(&path),
                 None => Err(
@@ -851,6 +866,10 @@ struct Pass {
     done: bool,
     /// The segment being emitted has run past FFFF. It stops growing there.
     wrapped: bool,
+    /// The line being assembled, as its index into the spliced lines.
+    current: usize,
+    /// For each segment, the line that wrote its first byte.
+    segment_lines: Vec<usize>,
 }
 
 impl Pass {
@@ -868,6 +887,8 @@ impl Pass {
             line_addr: Vec::new(),
             done: false,
             wrapped: false,
+            current: 0,
+            segment_lines: Vec::new(),
         }
     }
 
@@ -880,6 +901,7 @@ impl Pass {
                 org: self.pc,
                 bytes: Vec::new(),
             });
+            self.segment_lines.push(self.current);
             self.started = true;
         }
         let seg = self.segments.last_mut().unwrap();
@@ -903,6 +925,7 @@ impl Pass {
     /// line that did it.
     fn line(&mut self, l: &SrcLine, syms: &mut Symbols) -> Result<(), AsmError> {
         let was = self.wrapped;
+        self.current = l.index;
         self.line_body(l, syms)?;
         if self.wrapped && !was {
             return Err(AsmError::from(
@@ -926,7 +949,13 @@ impl Pass {
         if let Some(Tok::Ident(name)) = p.peek().cloned() {
             let col0 = l.toks[0].col == 0;
             let colon = matches!(l.toks.get(1).map(|s| &s.tok), Some(Tok::Punct(':')));
-            let known = is_directive(&name) || is_mnemonic(&name);
+            // `TITLE`, `NAME`, `LIST` and the rest take no label, but in column zero ahead of
+            // an instruction they are one, as any other word there would be.
+            let ignored =
+                IGNORED.contains(&name.trim_start_matches('.').to_ascii_uppercase().as_str());
+            let code_follows =
+                matches!(l.toks.get(1).map(|s| &s.tok), Some(Tok::Ident(n)) if is_mnemonic(n));
+            let known = (is_directive(&name) && !(ignored && code_follows)) || is_mnemonic(&name);
             if colon || (col0 && !known) {
                 p.pos += 1;
                 if colon {
@@ -1619,6 +1648,57 @@ mod tests {
             .unwrap()
             .warnings
             .is_empty());
+    }
+
+    /// An overlap is found against everything written before it, not only the span sorted
+    /// next to it, and is blamed on the line that wrote its first byte. Two short blocks
+    /// inside one long one gave one warning; and the line blamed was the first anywhere at
+    /// that address, which can be another segment's.
+    #[test]
+    fn every_overlap_is_found_and_blamed_on_its_own_line() {
+        let src = " ORG 5000h\n DS 100h\n ORG 5010h\n DB 1\n ORG 5020h\n DB 2\n";
+        let a = assemble(src, Options::default()).unwrap();
+        let lines: Vec<usize> = a.warnings.iter().map(|w| w.line).collect();
+        assert_eq!(lines, [4, 6], "{:?}", a.warnings);
+
+        let again = " ORG 5000h\nHERE: NOP\n ORG 5000h\n DB 1\n";
+        let a = assemble(again, Options::default()).unwrap();
+        let lines: Vec<usize> = a.warnings.iter().map(|w| w.line).collect();
+        assert_eq!(lines, [4], "{:?}", a.warnings);
+    }
+
+    /// A relative branch reaches across FFFF to 0000, as the program counter does. It was
+    /// measured without the wrap and refused as 65,000 bytes away.
+    #[test]
+    fn a_relative_branch_reaches_across_the_top_of_memory() {
+        assert_eq!(asm(" ORG 0FFF0h\n JR 0005h\n"), vec![0x18, 0x13]);
+        assert_eq!(asm(" ORG 0002h\n DJNZ 0FFF0h\n"), vec![0x10, 0xEC]);
+        assert!(err(" ORG 1000h\n JR 9000h\n").contains("outside"));
+    }
+
+    /// A label written on an `INCLUDE` line names where the included code starts. It was
+    /// dropped with the rest of the line.
+    #[test]
+    fn a_label_on_an_include_line_is_defined() {
+        let opts = Options {
+            origin: 0x7000,
+            include: Some(alloc::boxed::Box::new(|_: &str| Ok(" NOP\n".to_string()))),
+        };
+        let a = assemble(" NOP\nLIB: INCLUDE \"lib.asm\"\n JP LIB\n", opts).unwrap();
+        assert_eq!(
+            a.image.segments[0].bytes,
+            vec![0x00, 0x00, 0xC3, 0x01, 0x70]
+        );
+    }
+
+    /// `TITLE`, `NAME`, `LIST` and the like are directives, but in column zero ahead of an
+    /// instruction they are a label, as any other word there is. They swallowed the line.
+    #[test]
+    fn a_directive_word_in_column_zero_ahead_of_an_instruction_is_a_label() {
+        let a = assemble("LIST NOP\n JP LIST\n", Options::default()).unwrap();
+        assert_eq!(a.image.segments[0].bytes, vec![0x00, 0xC3, 0x00, 0x7D]);
+        // As directives they are still ignored.
+        assert!(assemble("TITLE 'demo'\nNAME DEMO\n NOP\n", Options::default()).is_ok());
     }
 
     #[test]

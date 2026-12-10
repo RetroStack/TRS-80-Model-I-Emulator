@@ -213,6 +213,10 @@ struct Spliced {
 /// name no file in any folder, with or without an extension, and reading `CON` waits on the
 /// keyboard for ever. String work, like [`include_names_a_neighbour`].
 ///
+/// The same rule as `trs80_core::names::is_windows_device`, which the media library and the
+/// store share. This crate depends on nothing, so it keeps its own copy, and a test holds the
+/// two together.
+///
 /// Each part is read the way Windows reads it: up to the first `.` or `:`, with trailing
 /// spaces dropped, so `CON .asm` and `con:` are the console too. `CONIN$` and `CONOUT$` are
 /// devices as well, and `COM` and `LPT` take a superscript digit as readily as a plain one.
@@ -2155,6 +2159,42 @@ mod tests {
         }
         assert!(include_names_a_neighbour("console.asm"));
         assert!(include_names_a_neighbour("com10.asm"));
+    }
+
+    /// The device rule here is the one the media library and the store share, spelling for
+    /// spelling, so the three cannot drift apart.
+    #[test]
+    fn the_device_rule_is_the_one_the_rest_of_the_workspace_shares() {
+        for name in [
+            "CON",
+            "con.asm",
+            "NUL",
+            "aux",
+            "PRN.txt",
+            "COM1",
+            "lpt9.txt",
+            "CON ",
+            "nul .asm",
+            "con:",
+            "CON.",
+            "CONIN$",
+            "conout$.asm",
+            "COM\u{b9}",
+            "lpt\u{b3}.txt",
+            "console.asm",
+            "com10.asm",
+            "COM0",
+            "nullify",
+            "LPT",
+            "lib",
+            "prn_1",
+        ] {
+            assert_eq!(
+                include_names_a_device(name),
+                trs80_core::names::is_windows_device(name),
+                "{name:?}"
+            );
+        }
     }
 
     /// Code that runs past FFFF wraps round to 0000 and lands on itself; it is refused rather

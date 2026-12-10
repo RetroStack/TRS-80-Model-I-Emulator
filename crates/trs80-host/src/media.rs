@@ -445,9 +445,16 @@ impl MediaLibrary {
 /// write leaves no half-written file for the library to list.
 ///
 /// `name` is a file name, not a path: one with a separator in it, or a leading dot, is refused.
+/// So is one Windows would read as something else: a `:` (a drive, or a stream beside the
+/// file), a control character, or a device such as `NUL.cmd`.
 pub fn place(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
     use std::io::{Error, ErrorKind};
-    if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\']) {
+    if name.is_empty()
+        || name.starts_with('.')
+        || name.contains(['/', '\\', ':'])
+        || name.chars().any(char::is_control)
+        || trs80_core::names::is_windows_device(name)
+    {
         return Err(Error::new(
             ErrorKind::InvalidInput,
             format!("{name:?} is not a file name"),
@@ -630,7 +637,21 @@ mod tests {
     #[test]
     fn only_a_file_name_is_placed() {
         let dir = scratch("place-names");
-        for name in ["", ".hidden", "../up.cmd", "a/b.cmd", "a\\b.cmd"] {
+        for name in [
+            "",
+            ".hidden",
+            "../up.cmd",
+            "a/b.cmd",
+            "a\\b.cmd",
+            // A drive, a stream, a device and a control character: on Windows the first
+            // drops the folder, the second writes beside the file, the third goes nowhere.
+            "C:x.cmd",
+            "a.cmd:s",
+            "NUL.cmd",
+            "con .bas",
+            "a\0b.cmd",
+            "tab\there.cmd",
+        ] {
             assert!(place(&dir, name, b"x").is_err(), "{name:?}");
         }
     }

@@ -259,14 +259,7 @@ fn name(title: &str, ext: &str) -> String {
     }
     // `CON`, `NUL` and the rest are devices on Windows, with any extension after them.
     let first = stem.split('.').next().unwrap_or_default().trim_end();
-    const RESERVED: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
-    let port = |p: &str| {
-        (first.len() == 4)
-            && first[..3].eq_ignore_ascii_case(p)
-            && first.as_bytes()[3].is_ascii_digit()
-            && first.as_bytes()[3] != b'0'
-    };
-    if RESERVED.iter().any(|r| first.eq_ignore_ascii_case(r)) || port("COM") || port("LPT") {
+    if trs80_core::names::is_windows_device(first) {
         stem.insert(first.len(), '_');
     }
     format!("{stem}.{ext}")

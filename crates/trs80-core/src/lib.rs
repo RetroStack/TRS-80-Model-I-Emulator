@@ -40,6 +40,7 @@ pub mod disk;
 pub mod dos;
 pub mod keyboard;
 pub mod machine;
+pub mod names;
 pub mod regs;
 pub mod roms;
 pub mod serial;

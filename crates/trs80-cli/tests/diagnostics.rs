@@ -298,3 +298,19 @@ fn a_flag_that_does_nothing_says_so() {
     assert!(ok, "{out}");
     assert!(out.contains("no calls were given"), "{out}");
 }
+
+/// A port already taken says to pick another with `--bind`: it said only "binding ADDR:
+/// Address already in use".
+#[test]
+fn a_taken_port_says_to_bind_another() {
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = taken.local_addr().unwrap().to_string();
+    let out = Command::new(binary())
+        .args(["serve", "--no-config", "--bind", &addr])
+        .output()
+        .expect("the trs80 binary runs");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{said}");
+    assert!(said.contains("--bind"), "{said}");
+    drop(taken);
+}

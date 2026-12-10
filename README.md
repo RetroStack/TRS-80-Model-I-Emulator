@@ -270,7 +270,7 @@ file when the disk is ejected in the window or written back with the toolbar's W
 the write-back re-encodes the image in the container it came in. When a session ends, writes
 that never reached the file are discarded, with a warning naming the drives, unless
 `--save-disks` was given or the General tab's "Write disks with unsaved changes back to their
-files" tick is on; `--save-disks false` overrides a saved setting. `--doubler percom|tandy` fits a
+files" tick is on; `--save-disks false` overrides a saved setting. `--doubler percom|radioshack` fits a
 double-density adapter; without one the FD1771 cannot see an MFM track at all, which is
 what the hardware does.
 

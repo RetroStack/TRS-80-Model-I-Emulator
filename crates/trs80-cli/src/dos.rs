@@ -265,7 +265,12 @@ fn fetch(lib: &DosLibrary, a: FetchArgs) -> Result<()> {
         .filter(|text| !text.is_empty());
 
     let image = match spec.member {
-        Some(m) => crate::zip::extract(&downloaded, m, dos.size())?,
+        Some(m) => crate::zip::extract(&downloaded, m, dos.size()).with_context(|| {
+            format!(
+                "{} did not send the archive expected; the site may have changed",
+                spec.url
+            )
+        })?,
         None => downloaded,
     };
 

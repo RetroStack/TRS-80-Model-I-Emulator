@@ -492,3 +492,42 @@ fn a_named_config_is_honoured_by_basic_run_and_asm_run() {
     );
     assert!(!ok, "a named file that is not there must fail: {out}");
 }
+
+/// `mcp`, `serve` and `tool` leave `./trs80.toml` unread on purpose, and now say so on stderr:
+/// a 48K machine saved in the window came back as a 16K one with no word why. stdout, the
+/// protocol's channel for `mcp`, is the same with the file as without it.
+#[test]
+fn a_command_that_leaves_the_settings_file_unread_says_so() {
+    let dir = Scratch::new("unread", "settings");
+    let call = |dir: &Path| {
+        Command::new(binary())
+            .args(["tool", r#"{"tool":"trs80_state","what":["config"]}"#])
+            .current_dir(dir)
+            .env_remove("TRS80_MEDIA_DIR")
+            .env_remove("TRS80_DISK_DIR")
+            .output()
+            .expect("the trs80 binary runs")
+    };
+    let without = call(dir.path());
+    settings(&dir, EI_48K);
+    let with = call(dir.path());
+    let said = String::from_utf8_lossy(&with.stderr);
+    assert!(
+        said.contains("trs80: ./trs80.toml is not read by `tool`; pass --config ./trs80.toml"),
+        "{said}"
+    );
+    // All but the header's emulated time, which a boot does not repeat to the millisecond.
+    let shown = |out: &[u8]| -> String {
+        String::from_utf8_lossy(out)
+            .split(' ')
+            .filter(|word| !word.starts_with("t="))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    assert_eq!(
+        shown(&with.stdout),
+        shown(&without.stdout),
+        "stdout changed"
+    );
+    assert!(!String::from_utf8_lossy(&without.stderr).contains("is not read by"));
+}

@@ -239,9 +239,13 @@ struct MachineArgs {
     // command line, and every later run would rewrite its images.
     #[arg(help_heading = "Tapes and disks", long, num_args = 0..=1, default_missing_value = "true")]
     save_disks: Option<bool>,
-    /// Fit a double-density adapter: `percom` or `tandy`. Implies a controller. `none`
-    /// takes out one the machine already has.
-    #[arg(help_heading = "Tapes and disks", long, value_name = "PERCOM|TANDY")]
+    /// Fit a double-density adapter: `percom` or `radioshack` (`tandy` reads as that too).
+    /// Implies a controller. `none` takes out one the machine already has.
+    #[arg(
+        help_heading = "Tapes and disks",
+        long,
+        value_name = "NONE|PERCOM|RADIOSHACK"
+    )]
     doubler: Option<String>,
     /// Fit the RS-232 card and plug it into something: `loopback`, `tcp:HOST:PORT`,
     /// `listen:PORT`, or `none` for a card with nothing on the other end. Beats the
@@ -401,6 +405,21 @@ impl MachineArgs {
     /// parse is a hard error, because the user asked for it by name; a file merely *found*
     /// is reported and skipped, since it was written by the emulator itself and refusing
     /// to start over it would strand someone with no idea the file exists.
+    /// Say, on stderr, that a `./trs80.toml` here is left unread, for a command that does not
+    /// go looking for one: someone who saved a 48K machine in the window got a 16K one from
+    /// `mcp` with no word why. stdout, the protocol's channel for `mcp`, is untouched.
+    fn say_unread_settings(&self, command: &str) {
+        if !self.no_config
+            && self.config_file.is_none()
+            && std::path::Path::new("trs80.toml").is_file()
+        {
+            eprintln!(
+                "trs80: ./trs80.toml is not read by `{command}`; pass --config ./trs80.toml \
+                 to use it"
+            );
+        }
+    }
+
     fn load_settings(&mut self, discover: bool) -> Result<()> {
         if self.no_config {
             return Ok(());
@@ -1668,14 +1687,17 @@ fn main() -> Result<()> {
         }
         Some(Command::Mcp(mut a)) => {
             a.machine.load_settings(discover)?;
+            a.machine.say_unread_settings("mcp");
             mcp(a)
         }
         Some(Command::Tool(mut a)) => {
             a.machine.load_settings(discover)?;
+            a.machine.say_unread_settings("tool");
             tool(a)
         }
         Some(Command::Serve(mut a)) => {
             a.machine.load_settings(discover)?;
+            a.machine.say_unread_settings("serve");
             serve(a)
         }
         // These take the machine flags when they boot a machine, so a settings file named
@@ -2271,8 +2293,12 @@ fn serve(args: ServeArgs) -> Result<()> {
         boot(&session)?;
         session.set_speed(was);
     }
-    let listener = std::net::TcpListener::bind(&args.bind)
-        .with_context(|| format!("binding {}", args.bind))?;
+    let listener = std::net::TcpListener::bind(&args.bind).with_context(|| {
+        format!(
+            "binding {}; pass --bind with another address or port",
+            args.bind
+        )
+    })?;
     let addr = listener.local_addr()?;
     let keep = session.clone();
 
@@ -2478,6 +2504,20 @@ mod tests {
             link_line(here, None),
             "http://127.0.0.1:8080 — live screen and POST /tool"
         );
+    }
+
+    /// `--doubler` is described by the names the settings file and the window print:
+    /// `radioshack`, which `tandy` also reads as. The help said `PERCOM|TANDY`.
+    #[test]
+    fn the_doubler_help_names_what_is_printed() {
+        use clap::CommandFactory;
+        let help = Cli::command()
+            .find_subcommand_mut("run")
+            .unwrap()
+            .render_long_help()
+            .to_string();
+        assert!(help.contains("NONE|PERCOM|RADIOSHACK"), "{help}");
+        assert!(!help.contains("PERCOM|TANDY"), "{help}");
     }
 
     /// The help says what a person needs. Rationale written for the next programmer showed up

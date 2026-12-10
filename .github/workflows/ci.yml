@@ -23,6 +23,9 @@ jobs:
   test:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    env:
+      # SingleStepTests/z80, at the commit the conformance vectors are fetched from.
+      SST_COMMIT: ebe1875d48f374bcfd4b505d8eb8ee751568b5f7
     strategy:
       fail-fast: false
       matrix:
@@ -57,30 +60,35 @@ jobs:
             libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev \
             libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev
 
-      # The conformance vectors. Roughly 1.5 GB of JSON, sparse-cloned and cached on
+      # The conformance vectors. Roughly 1.5 GB of JSON, sparse-fetched and cached on
       # the upstream commit so a warm run costs a restore rather than a clone.
+      #
+      # At one commit, SST_COMMIT, rather than upstream's latest: a new commit there is a
+      # change here, as a pinned action is, and a commit that cannot be fetched fails the
+      # job. It is the commit the vectors were last checked against.
       #
       # Without this step single_step_vectors prints SKIPPED and *passes*, which is
       # how the README could claim 1,604,000 vectors all pass while CI had never run
       # one. Z80_STRICT below makes a missing fixture a failure rather than a shrug,
       # so this cannot quietly go back to being decorative.
-      - name: SingleStepTests commit
-        id: sst
-        shell: bash
-        run: echo "sha=$(git ls-remote https://github.com/SingleStepTests/z80.git HEAD | cut -f1)" >> "$GITHUB_OUTPUT"
       - name: Cache the conformance vectors
         id: sst-cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: tests/fixtures/z80-single-step
-          key: sst-${{ steps.sst.outputs.sha }}
+          key: sst-${{ env.SST_COMMIT }}
       - name: Fetch the conformance vectors
         if: steps.sst-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
-          git clone --depth 1 --filter=blob:none --sparse \
-            https://github.com/SingleStepTests/z80.git tests/fixtures/z80-single-step
-          cd tests/fixtures/z80-single-step && git sparse-checkout set v1
+          set -eu
+          git init -q tests/fixtures/z80-single-step
+          cd tests/fixtures/z80-single-step
+          git remote add origin https://github.com/SingleStepTests/z80.git
+          git sparse-checkout set v1
+          git fetch -q --depth 1 --filter=blob:none origin "$SST_COMMIT"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$SST_COMMIT"
 
       - run: cargo build --workspace --release --locked
       - run: cargo test --workspace --release --locked --no-fail-fast

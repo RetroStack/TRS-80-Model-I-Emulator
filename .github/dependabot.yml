@@ -1,0 +1,46 @@
+# Proposes the commits that keep pins current. Every action here is pinned to a SHA, so that
+# an update is a commit someone reviews; this is what writes those commits. cargo audit only
+# finds problems, and only in the root lockfile; this watches the bridges' lockfiles and the
+# Android build as well. Weekly and grouped, so each ecosystem is one pull request at a time.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      cargo:
+        patterns: ["*"]
+
+  # The phone bridges are workspaces of their own, each with its own lockfile.
+  - package-ecosystem: cargo
+    directory: /android/rust
+    schedule:
+      interval: weekly
+    groups:
+      android-rust:
+        patterns: ["*"]
+
+  - package-ecosystem: cargo
+    directory: /ios/rust
+    schedule:
+      interval: weekly
+    groups:
+      ios-rust:
+        patterns: ["*"]
+
+  - package-ecosystem: gradle
+    directory: /android
+    schedule:
+      interval: weekly
+    groups:
+      gradle:
+        patterns: ["*"]

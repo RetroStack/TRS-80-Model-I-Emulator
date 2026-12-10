@@ -30,6 +30,17 @@
 /recording.cas
 /screenshot.png
 
+# Signing material and secrets, anywhere in the tree. android/ and ios/ ignore their own as
+# well; these catch one saved at the root or in a crate by mistake.
+*.jks
+*.keystore
+keystore.properties
+*.p12
+*.p8
+*.pem
+*.mobileprovision
+.env
+
 # Claude Code's per-machine settings: which MCP servers this checkout enables.
 # Local to whoever cloned it, never shared.
 .claude/settings.local.json

@@ -20,6 +20,11 @@ jobs:
   build:
     name: ${{ matrix.target }}${{ matrix.headless && ' (headless)' || '' }}
     runs-on: ${{ matrix.os }}
+    # A named toolchain, not whatever stable is that day, so a release can be built again
+    # from its inputs. Through RUSTUP_TOOLCHAIN, as the MSRV job does, because
+    # rust-toolchain.toml would otherwise pick stable over the one installed below.
+    env:
+      RUSTUP_TOOLCHAIN: "1.97.1"
     strategy:
       fail-fast: false
       matrix:
@@ -57,11 +62,12 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
         with:
-          toolchain: stable
+          toolchain: "1.97.1"
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
-        with:
-          key: ${{ matrix.target }}-${{ matrix.headless }}
+      # No build cache: a release is built from its sources alone, not from what an
+      # earlier run left behind.
+      - name: Toolchain
+        run: rustc -Vv
 
       - name: System packages
         if: runner.os == 'Linux' && !matrix.headless

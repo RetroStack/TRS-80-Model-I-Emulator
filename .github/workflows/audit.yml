@@ -45,10 +45,11 @@ jobs:
           key: audit
 
       # From crates.io rather than through an action, so this workflow depends on
-      # nothing that is not already pinned above. `--locked` builds it from its own
-      # lockfile, so the tool cannot change under a rerun either.
+      # nothing that is not already pinned above. `--version` names the release and
+      # `--locked` builds it from that release's own lockfile, so the tool cannot change
+      # under a rerun either: a newer cargo-audit is a change here, as an action is.
       - name: Install cargo-audit
-        run: cargo install --locked cargo-audit
+        run: cargo install --locked cargo-audit --version 0.23.0
 
       # A vulnerability fails the job; unmaintained and yanked crates are printed but
       # do not, which is `cargo audit`'s own default and the right split here. Most

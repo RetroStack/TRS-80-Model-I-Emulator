@@ -169,7 +169,7 @@ data class Debug(
 
     companion object {
         fun of(json: String): Debug {
-            val o = runCatching { JSONObject(json) }.getOrDefault(JSONObject())
+            val o = Readout.obj("debugger", json)
             val breaks = o.optJSONArray("breaks") ?: JSONArray()
             val watches = o.optJSONArray("watches") ?: JSONArray()
             return Debug(
@@ -218,7 +218,7 @@ data class MemoryPage(
 
     companion object {
         fun of(json: String): MemoryPage {
-            val o = runCatching { JSONObject(json) }.getOrDefault(JSONObject())
+            val o = Readout.obj("memory page", json)
             val rows = o.optJSONArray("rows") ?: JSONArray()
             val v = o.optJSONObject("values") ?: JSONObject()
             return MemoryPage(
@@ -863,8 +863,12 @@ class Machine private constructor(
          */
         fun start(context: Context, config: String, look: Look): Machine {
             val root = context.filesDir.apply { mkdirs() }
-            File(root, "media").mkdirs()
-            File(root, "saves").mkdirs()
+            // Said when one cannot be made: it surfaced later as an unrelated failure to add a
+            // file or to save.
+            for (name in listOf("media", "saves")) {
+                val folder = File(root, name)
+                if (!folder.mkdirs() && !folder.isDirectory) Diag.warn("${folder.path} could not be made")
+            }
             val handle = Native.nativeNew(root.absolutePath, config, look.green, look.scanlines)
             val machine = Machine(handle, root)
             machine._look.value = look
@@ -961,17 +965,13 @@ class Machine private constructor(
          * own labels, colouring every one of them leaves nothing uncoloured to read against.
          */
         fun syntaxPalette(dark: Boolean): IntArray {
-            val o = runCatching {
-                JSONObject(Native.nativeText(0L, Native.Text.SYNTAX, 0, 0) ?: "{}")
-            }.getOrDefault(JSONObject())
+            val o = Readout.obj("syntax palette", Native.nativeText(0L, Native.Text.SYNTAX, 0, 0))
             val arr = o.optJSONArray(if (dark) "dark" else "light") ?: JSONArray()
             return IntArray(arr.length()) { arr.optLong(it).toInt() }
         }
 
         fun assignable(): List<Assignable> {
-            val arr = runCatching {
-                JSONArray(Native.nativeText(0L, Native.Text.PAD_KEYS, 0, 0) ?: "[]")
-            }.getOrDefault(JSONArray())
+            val arr = Readout.arr("pad keys", Native.nativeText(0L, Native.Text.PAD_KEYS, 0, 0))
             return (0 until arr.length()).map {
                 val o = arr.getJSONObject(it)
                 Assignable(o.optInt("code"), o.optString("label", "?"))
@@ -1109,7 +1109,7 @@ class Machine private constructor(
              * this only has to survive the library not answering at all.
              */
             fun of(json: String): Pad {
-                val o = runCatching { JSONObject(json) }.getOrDefault(JSONObject())
+                val o = Readout.obj("pad", json)
                 val s = o.optJSONObject("stick") ?: JSONObject()
                 val b = o.optJSONArray("buttons") ?: JSONArray()
                 return Pad(

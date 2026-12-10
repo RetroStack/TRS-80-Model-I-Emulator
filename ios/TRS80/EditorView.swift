@@ -834,7 +834,7 @@ struct Build {
     }
 
     static func of(_ json: String) -> Build {
-        let top = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
+        let top = Readout.object("build", json) ?? [:]
         let r = top["report"] as? [String: Any] ?? [:]
         let problems = r["problems"] as? [[String: Any]] ?? []
         let segments = r["segments"] as? [[String: Any]] ?? []

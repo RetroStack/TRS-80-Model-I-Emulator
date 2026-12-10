@@ -43,9 +43,7 @@ struct StoreRows: Equatable {
     }
 
     static func of(_ json: String) -> StoreRows {
-        guard let data = json.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return StoreRows() }
+        guard let object = Readout.object("store", json) else { return StoreRows() }
         let titles = (object["titles"] as? [[String: Any]] ?? []).map { t in
             Title(
                 id: t["id"] as? String ?? "",
@@ -109,7 +107,11 @@ final class StoreModel {
         for title in rows.titles where title.picture && !read.contains(title.id) {
             guard let png = machine.storePicture(title.id) else { continue }
             read.insert(title.id)
-            pictures[title.id] = UIImage(data: png)
+            // Said once, as `read` keeps it from being tried again: the row showed no picture
+            // and nothing said why.
+            let picture = UIImage(data: png)
+            if picture == nil { Diag.warn("the picture for store title \(title.id) could not be decoded") }
+            pictures[title.id] = picture
         }
     }
 

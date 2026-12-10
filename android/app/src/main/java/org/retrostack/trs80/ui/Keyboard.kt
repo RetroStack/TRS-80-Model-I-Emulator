@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import org.retrostack.trs80.Machine
+import org.retrostack.trs80.Readout
 
 /**
  * The machine's own keyboard, drawn.
@@ -113,8 +114,10 @@ fun Keyboard(
     modifier: Modifier = Modifier,
 ) {
     val layout = remember {
-        runCatching { Machine.keyboard() }
-            .getOrDefault(Machine.Layout(1, emptyList(), DEAD_PALETTE))
+        runCatching { Machine.keyboard() }.getOrElse {
+            Readout.failed("keyboard", it)
+            Machine.Layout(1, emptyList(), DEAD_PALETTE)
+        }
     }
     val capDp = capHeight(column, reserved, layout.rows.size.coerceAtLeast(1))
     val shifted = shift.on

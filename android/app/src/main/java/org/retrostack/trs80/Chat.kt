@@ -28,7 +28,7 @@ data class ChatProvider(
 ) {
     companion object {
         fun all(json: String): List<ChatProvider> {
-            val all = runCatching { JSONArray(json) }.getOrDefault(JSONArray())
+            val all = Readout.arr("chat providers", json)
             return (0 until all.length()).map { i ->
                 val o = all.getJSONObject(i)
                 ChatProvider(
@@ -205,7 +205,7 @@ data class ChatState(
 
     companion object {
         fun of(json: String): ChatState {
-            val o = runCatching { JSONObject(json) }.getOrDefault(JSONObject())
+            val o = Readout.obj("chat", json)
             val rows = o.optJSONArray("rows") ?: JSONArray()
             val setup = o.optJSONObject("setup") ?: JSONObject()
             return ChatState(
@@ -263,8 +263,38 @@ data class ChatState(
 suspend fun carry(job: ChatJob.Fetch, key: String?): ChatReply =
     withContext(Dispatchers.IO) { exchange(job, key) }
 
-/** [carry], on the calling thread. */
+/** [carry], on the calling thread, leaving one debug line about it: see [requestLine]. */
 fun exchange(job: ChatJob.Fetch, key: String?): ChatReply {
+    val started = System.nanoTime()
+    val answer = runCatching { exchangeOnce(job, key) }
+    Diag.debug {
+        val ms = (System.nanoTime() - started) / 1_000_000
+        requestLine(job.method, job.url, answer, ms, job.body?.size ?: 0)
+    }
+    return answer.getOrThrow()
+}
+
+/**
+ * One line about a request: where it went and what came of it. Never a header, a body, the key
+ * or a URL's query, which is where a key would be; a failure is named by its kind and words,
+ * dropped when they quote an address.
+ */
+internal fun requestLine(method: String, url: String, answer: Result<ChatReply>, ms: Long, sent: Int): String {
+    val place = runCatching {
+        val u = URL(url)
+        val port = if (u.port >= 0) ":${u.port}" else ""
+        "${u.protocol}://${u.host}$port${u.path}"
+    }.getOrDefault("an unreadable address")
+    return answer.fold(
+        { r -> "fetch $method $place: ${r.status} in $ms ms, $sent bytes sent, ${r.body.size} back" },
+        { e ->
+            val words = e.message?.takeUnless { "://" in it }?.let { ": $it" } ?: ""
+            "fetch $method $place: failed in $ms ms: ${e.javaClass.simpleName}$words"
+        },
+    )
+}
+
+private fun exchangeOnce(job: ChatJob.Fetch, key: String?): ChatReply {
     val url = URL(job.url)
     check(url.protocol == "https" || (job.cleartext && url.protocol == "http")) {
         "${url.host} may only be reached over https"

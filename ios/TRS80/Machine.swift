@@ -46,8 +46,7 @@ struct EditorStart: Equatable {
     let template: String
 
     static func of(_ json: String) -> EditorStart {
-        let parsed = try? JSONSerialization.jsonObject(with: Data(json.utf8))
-        let o = parsed as? [String: Any] ?? [:]
+        let o = Readout.object("editor start", json) ?? [:]
         return EditorStart(
             origin: o["origin"] as? Int ?? 0,
             template: o["template"] as? String ?? ""
@@ -68,8 +67,7 @@ struct MediaKind: Equatable {
 
     /// The table, keyed by lower-case extension.
     static func table(_ json: String) -> [String: MediaKind] {
-        let parsed = try? JSONSerialization.jsonObject(with: Data(json.utf8))
-        let rows = parsed as? [String: [String: Any]] ?? [:]
+        let rows = Readout.object("media kinds", json) as? [String: [String: Any]] ?? [:]
         return rows.mapValues { row in
             MediaKind(
                 kind: row["kind"] as? String ?? "",
@@ -126,7 +124,7 @@ struct Debug: Equatable {
     }
 
     static func of(_ json: String) -> Debug {
-        let o = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
+        let o = Readout.object("debugger", json) ?? [:]
         return Debug(
             paused: o["paused"] as? Bool ?? false,
             pc: o["pc"] as? Int ?? 0,
@@ -175,7 +173,7 @@ struct MemoryPage: Equatable {
     }
 
     static func of(_ json: String) -> MemoryPage {
-        let o = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
+        let o = Readout.object("memory page", json) ?? [:]
         let v = o["values"] as? [String: Any] ?? [:]
         return MemoryPage(
             at: o["at"] as? Int ?? 0,
@@ -315,11 +313,17 @@ final class Machine {
     /// machine — which is what most Model I software assumed.
     init?(config: String, look: Look) {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        // Said when one cannot be made: it surfaced later as an unrelated failure to add a file,
+        // to save or to take a picture of the screen.
         for folder in ["media", "saves", "shots"] {
-            try? FileManager.default.createDirectory(
-                at: documents.appendingPathComponent(folder),
-                withIntermediateDirectories: true
-            )
+            do {
+                try FileManager.default.createDirectory(
+                    at: documents.appendingPathComponent(folder),
+                    withIntermediateDirectories: true
+                )
+            } catch {
+                Diag.warn("the \(folder) folder could not be made: \(error.localizedDescription)")
+            }
         }
         self.root = documents
         self.look = look
@@ -467,8 +471,7 @@ final class Machine {
         /// Rust has already repaired the stored blob by the time this sees it — this only has
         /// to survive the library not answering at all.
         static func of(_ json: String) -> Pad {
-            let o = (try? JSONSerialization.jsonObject(with: Data(json.utf8)))
-                as? [String: Any] ?? [:]
+            let o = Readout.object("pad", json) ?? [:]
             let s = o["stick"] as? [String: Any] ?? [:]
             let b = o["buttons"] as? [[String: Any]] ?? []
             return Pad(
@@ -833,8 +836,9 @@ final class Machine {
 
     /// What Setup offers that is not on or off, by list: what to show and what to send back.
     static let setupChoices: [String: [(says: String, value: Any)]] = {
-        let text = Native.takingString(trs80_text(nil, Native.Text.setupChoices.rawValue, 0, 0)) ?? "{}"
-        let parsed = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] ?? [:]
+        let parsed = Readout.object(
+            "setup choices", Native.takingString(trs80_text(nil, Native.Text.setupChoices.rawValue, 0, 0))
+        ) ?? [:]
         return parsed.mapValues { list in
             (list as? [[String: Any]] ?? []).map { (says: $0["says"] as? String ?? "", value: $0["value"] ?? NSNull()) }
         }
@@ -842,8 +846,7 @@ final class Machine {
 
     /// Which engine this is: version and commit, snapshot format and target, where to report.
     static func about() -> [String] {
-        let text = Native.takingString(trs80_text(nil, Native.Text.about.rawValue, 0, 0)) ?? "{}"
-        let o = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] ?? [:]
+        let o = Readout.object("about", Native.takingString(trs80_text(nil, Native.Text.about.rawValue, 0, 0))) ?? [:]
         return [
             "engine \(o["engine"] as? String ?? "?"), commit \(o["commit"] as? String ?? "unknown")",
             "snapshot format \(o["snapshot"] as? Int ?? 0), built for \(o["target"] as? String ?? "?")",
@@ -856,15 +859,14 @@ final class Machine {
     /// a hand-built interface with `drives: []` was refused on every Apply.
     /// What each switch on Setup is, a sentence under its name, as Android says it too.
     static let setupCaptions: [String: String] = {
-        let text = Native.takingString(trs80_text(nil, Native.Text.setupChoices.rawValue, 0, 0)) ?? "{}"
-        let parsed = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
+        let parsed = Readout.object(
+            "setup choices", Native.takingString(trs80_text(nil, Native.Text.setupChoices.rawValue, 0, 0))
+        )
         return parsed?["captions"] as? [String: String] ?? [:]
     }()
 
     static func fittings() -> [String: Any] {
-        let text = Native.takingString(trs80_text(nil, Native.Text.fittings.rawValue, 0, 0)) ?? "{}"
-        let parsed = try? JSONSerialization.jsonObject(with: Data(text.utf8))
-        return parsed as? [String: Any] ?? [:]
+        Readout.object("fittings", Native.takingString(trs80_text(nil, Native.Text.fittings.rawValue, 0, 0))) ?? [:]
     }
 
     /// Where the editor starts, from the assembler and the agent: read once.
@@ -997,8 +999,8 @@ final class Machine {
     // MARK: - Panels
 
     func details() -> [String: Any] {
-        guard let json = text(.details), let data = json.data(using: .utf8) else { return [:] }
-        return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        guard let json = text(.details) else { return [:] }
+        return Readout.object("details", json) ?? [:]
     }
 
     func configJSON() -> String { text(.config) ?? "{}" }

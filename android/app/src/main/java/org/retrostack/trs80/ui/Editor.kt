@@ -66,6 +66,7 @@ import org.retrostack.trs80.Diag
 import org.retrostack.trs80.EditorKey
 import org.retrostack.trs80.editorKeyOf
 import org.retrostack.trs80.Machine
+import org.retrostack.trs80.Readout
 import org.retrostack.trs80.Status
 import java.io.File
 
@@ -910,7 +911,7 @@ data class Build(
 
     companion object {
         fun of(json: String): Build {
-            val top = runCatching { JSONObject(json) }.getOrDefault(JSONObject())
+            val top = Readout.obj("build", json)
             val r = top.optJSONObject("report") ?: JSONObject()
             val problems = r.optJSONArray("problems")
             val segments = r.optJSONArray("segments")

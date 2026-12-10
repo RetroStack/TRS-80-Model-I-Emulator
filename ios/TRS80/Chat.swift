@@ -15,7 +15,7 @@ struct ChatProvider: Equatable, Identifiable {
     let openList: Bool
 
     static func all(_ json: String) -> [ChatProvider] {
-        let rows = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [[String: Any]] ?? []
+        let rows = Readout.rows("chat providers", json) ?? []
         return rows.map { o in
             ChatProvider(
                 id: o["id"] as? String ?? "",
@@ -178,8 +178,7 @@ struct ChatState: Equatable {
     }
 
     static func of(_ json: String) -> ChatState {
-        guard let o = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any]
-        else { return ChatState() }
+        guard let o = Readout.object("chat", json) else { return ChatState() }
         let setup = o["setup"] as? [String: Any] ?? [:]
         return ChatState(
             version: (o["version"] as? NSNumber)?.uint64Value ?? 0,

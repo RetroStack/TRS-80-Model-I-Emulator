@@ -51,7 +51,7 @@ data class StoreRows(
 
     companion object {
         fun of(json: String): StoreRows {
-            val o = runCatching { JSONObject(json) }.getOrDefault(JSONObject())
+            val o = Readout.obj("store", json)
             val titles = o.optJSONArray("titles") ?: JSONArray()
             return StoreRows(
                 status = o.optString("status", "fetching"),

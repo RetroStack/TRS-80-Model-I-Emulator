@@ -21,14 +21,16 @@ internal object Diag {
 
     /** Whether debug lines were asked for. */
     val verbose: Boolean
-        get() = Log.isLoggable(TAG, Log.DEBUG)
+        get() = runCatching { Log.isLoggable(TAG, Log.DEBUG) }.getOrDefault(false)
 
+    // Never a reason for the call that logs to fail: off a device, as under the JVM tests,
+    // `android.util.Log` is a stub that throws.
     fun warn(msg: String, cause: Throwable? = null) {
-        Log.w(TAG, msg, cause)
+        runCatching { Log.w(TAG, msg, cause) }
     }
 
     /** A line built only when debug lines were asked for. */
     inline fun debug(msg: () -> String) {
-        if (verbose) Log.d(TAG, msg())
+        if (verbose) runCatching { Log.d(TAG, msg()) }
     }
 }

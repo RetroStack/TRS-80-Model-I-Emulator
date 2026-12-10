@@ -200,9 +200,7 @@ enum Native {
     /// The sentence is the core's own, derived from the configuration, so a machine list
     /// on a phone cannot claim something the machine will not do.
     static func presets() -> [(name: String, describes: String)] {
-        guard let json = takingString(trs80_text(nil, Text.presets.rawValue, 0, 0)),
-              let data = json.data(using: .utf8),
-              let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
+        guard let rows = Readout.rows("presets", takingString(trs80_text(nil, Text.presets.rawValue, 0, 0)))
         else { return [] }
         return rows.compactMap { row in
             guard let name = row["name"] as? String,
@@ -248,9 +246,7 @@ enum Native {
     /// From the same table the drawn keyboard is built from, so the picker cannot offer a key
     /// the matrix does not have — and cannot miss one it does.
     static func assignable() -> [Assignable] {
-        guard let json = takingString(trs80_text(nil, Text.padKeys.rawValue, 0, 0)),
-              let data = json.data(using: .utf8),
-              let items = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
+        guard let items = Readout.rows("pad keys", takingString(trs80_text(nil, Text.padKeys.rawValue, 0, 0)))
         else { return [] }
         return items.compactMap { item in
             guard let code = item["code"] as? Int else { return nil }
@@ -291,9 +287,7 @@ enum Native {
     /// decide what is on it.
     static func keyboard() -> Layout {
         let dead = Layout(width: 1, rows: [], palette: deadLayoutPalette)
-        guard let json = takingString(trs80_text(nil, Text.keyboard.rawValue, 0, 0)),
-              let data = json.data(using: .utf8),
-              let top = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard let top = Readout.object("keyboard", takingString(trs80_text(nil, Text.keyboard.rawValue, 0, 0))),
               let rows = top["rows"] as? [[[String: Any]]]
         else { return dead }
 
@@ -376,9 +370,7 @@ enum Native {
     /// bare identifiers and the punctuation get, because colouring every label in a language
     /// made mostly of the reader's own labels leaves nothing uncoloured to read against.
     static func syntaxPalette(dark: Bool) -> [UIColor?] {
-        guard let json = takingString(trs80_text(nil, Text.syntax.rawValue, 0, 0)),
-              let data = json.data(using: .utf8),
-              let top = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard let top = Readout.object("syntax palette", takingString(trs80_text(nil, Text.syntax.rawValue, 0, 0))),
               let row = top[dark ? "dark" : "light"] as? [NSNumber]
         else { return [] }
         // Through `NSNumber` rather than casting the array to `[UInt32]` outright: these are

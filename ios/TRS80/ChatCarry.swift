@@ -63,8 +63,43 @@ enum ChatCarrier {
         return URLSession(configuration: config)
     }()
 
-    /// Carry `job`, with `key` in the header it names, if it names one.
+    /// Carry `job`, with `key` in the header it names, if it names one, leaving one debug line
+    /// about it: see ``requestLine(method:url:ms:sent:answer:)``.
     static func carry(_ job: ChatFetch, key: String?) async throws -> (status: Int, body: Data) {
+        let started = Date()
+        let answer: Result<(status: Int, body: Data), Error>
+        do {
+            answer = .success(try await carryOnce(job, key: key))
+        } catch {
+            answer = .failure(error)
+        }
+        Diag.debug(requestLine(
+            method: job.method, url: job.url, ms: Int(Date().timeIntervalSince(started) * 1000),
+            sent: job.body?.count ?? 0, answer: answer
+        ))
+        return try answer.get()
+    }
+
+    /// One line about a request: where it went and what came of it. Never a header, a body, the
+    /// key or a URL's query, which is where a key would be.
+    static func requestLine(
+        method: String, url: URL, ms: Int, sent: Int, answer: Result<(status: Int, body: Data), Error>
+    ) -> String {
+        var place = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        place?.user = nil
+        place?.password = nil
+        place?.query = nil
+        place?.fragment = nil
+        let at = place?.string ?? "an unreadable address"
+        switch answer {
+        case .success(let reply):
+            return "fetch \(method) \(at): \(reply.status) in \(ms) ms, \(sent) bytes sent, \(reply.body.count) back"
+        case .failure(let error):
+            return "fetch \(method) \(at): failed in \(ms) ms: \(error.localizedDescription)"
+        }
+    }
+
+    private static func carryOnce(_ job: ChatFetch, key: String?) async throws -> (status: Int, body: Data) {
         let scheme = job.url.scheme?.lowercased()
         guard scheme == "https" || (job.cleartext && scheme == "http") else {
             throw ChatError("\(job.url.host ?? "that address") may only be reached over https")

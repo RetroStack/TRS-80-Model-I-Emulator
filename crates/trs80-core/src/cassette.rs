@@ -236,6 +236,9 @@ pub struct Deck {
     seen: u64,
     /// Identity of the tape `pos` refers to; zero when the deck is empty.
     tape_id: u64,
+    /// Reserved, and never read. A Model I has no way to sense a cassette's write-protect
+    /// tab, and recording never writes onto the tape in a deck: a take goes to a new file.
+    /// Kept because it is part of the snapshot's layout.
     pub write_protect: bool,
 
     /// Index of the first pulse after `seen`. A pure accelerator.

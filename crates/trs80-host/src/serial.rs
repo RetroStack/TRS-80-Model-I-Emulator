@@ -276,8 +276,8 @@ pub struct SerialHost {
     received: Vec<u8>,
     /// Bytes that fell off the front of `received`.
     received_dropped: u64,
-    /// Bytes the machine sent that no peer got: written after one hung up, or left unsent
-    /// when it did.
+    /// Bytes the machine sent that no peer got: written after one hung up, left unsent when it
+    /// did, or dropped by the card because a slice sent more than it holds.
     lost: u64,
     /// The spelling the card was last plugged in with, `none` for nothing, and `None` if
     /// nothing has plugged it in this run. A window saving its settings keeps it, so the
@@ -321,6 +321,7 @@ impl SerialHost {
         let cycle = m.cpu.cycles;
         let sent = card.take_sent();
         keep(&mut self.transcript, &mut self.dropped, &sent);
+        self.lost += card.take_dropped();
 
         match &mut self.endpoint {
             Endpoint::None => {}
@@ -702,6 +703,19 @@ mod tests {
         assert!(host.said[0].ends_with("connected"), "{:?}", host.said);
         assert!(host.said[1].contains("closed"), "{:?}", host.said);
         assert!(host.said[2].ends_with("connected"), "{:?}", host.said);
+    }
+
+    /// What the card had to drop, because a slice sent more than it holds, is counted as lost,
+    /// as a byte sent to nobody is. The card counted it, and nothing read the count.
+    #[test]
+    fn what_the_card_drops_is_counted_as_lost() {
+        let mut m = machine();
+        let mut host = SerialHost::default();
+        for _ in 0..4100 {
+            m.hw.io_write(0xEB, b'x');
+        }
+        host.pump(&mut m);
+        assert_eq!(host.lost(), 4, "the card holds 4096");
     }
 
     /// A dialled peer that hangs up leaves the line closed, and says so, and what the

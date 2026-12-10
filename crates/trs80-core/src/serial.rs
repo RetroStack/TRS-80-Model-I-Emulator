@@ -20,6 +20,13 @@
 //! every driver that polls for readiness before sending. Of the values a stub could
 //! return it is the one that hangs rather than the one that fails.
 //!
+//! # A reset leaves the card as it was
+//!
+//! `/SYSRES` reaches the card on `J10`, but the modem-control latch's `/Mr` is tied high, so it
+//! keeps `DTR`, `RTS` and the transmit gate through a reset. Whether the line reaches the UART's
+//! master reset (pin 21) is not on the drawing, so the UART is left as it was too, and
+//! [`Machine::reset`](crate::Machine::reset) does not touch the card.
+//!
 //! # Nothing here can interrupt
 //!
 //! `/INT` reaches the card on `J10`, so it *can* pull the line — but sheet 1 of the
@@ -68,7 +75,9 @@ pub mod status {
     pub const DATA_RECEIVED: u8 = 0x80;
     pub const TX_BUFFER_EMPTY: u8 = 0x40;
     pub const OVERRUN: u8 = 0x20;
+    /// Never set: the host hands the card bytes, not a line, so no frame can arrive broken.
     pub const FRAMING_ERROR: u8 = 0x10;
+    /// Never set, for the same reason: a byte from the host has no parity bit to be wrong.
     pub const PARITY_ERROR: u8 = 0x08;
     pub const UNDRIVEN: u8 = 0x07;
 }
@@ -172,7 +181,8 @@ impl Serial {
             if self.holding.is_some() {
                 self.overrun = true;
             }
-            self.holding = Some(b);
+            // No more bits than the word has: the UART assembles only those from the line.
+            self.holding = Some(b & self.word_mask());
             self.rx_at += self.rx_frame();
         }
     }
@@ -239,11 +249,17 @@ impl Serial {
                         self.tx.pop_front();
                         self.tx_dropped += 1;
                     }
-                    self.tx.push_back(value);
+                    // Only the word's bits go out: the UART shifts out no more than that.
+                    self.tx.push_back(value & self.word_mask());
                 }
                 self.tx_until = cycle.max(self.tx_until) + self.tx_frame();
             }
         }
+    }
+
+    /// The bits a word has, as the format sets it: five to eight.
+    fn word_mask(&self) -> u8 {
+        0xFF >> (3 - ((self.format & format::WORD_LEN) >> 5))
     }
 
     fn status(&self, cycle: u64) -> u8 {
@@ -278,9 +294,16 @@ impl Serial {
         self.tx.drain(..).collect()
     }
 
-    /// How many sent bytes were dropped because nobody collected them.
+    /// How many sent bytes were dropped because nobody collected them, since the count was
+    /// last taken.
     pub fn dropped(&self) -> u64 {
         self.tx_dropped
+    }
+
+    /// Take the count of dropped bytes, leaving it at nought: for a host that counts them
+    /// itself.
+    pub fn take_dropped(&mut self) -> u64 {
+        core::mem::take(&mut self.tx_dropped)
     }
 
     /// Hold the modem inputs — `CTS`, `DSR`, `CD`, `RI` — where a host says they are.
@@ -352,6 +375,24 @@ mod tests {
         assert_eq!(s.read(0xE8, 0), modem::UNDRIVEN);
         s.set_modem(modem::CTS | modem::DSR);
         assert_eq!(s.read(0xE8, 0), modem::UNDRIVEN | modem::CTS | modem::DSR);
+    }
+
+    /// A word of five to seven bits carries only its own bits, both ways: the UART shifts out
+    /// the low bits of what is written, and assembles no more than that from the line. 0xFF
+    /// went out and came in whole whatever the word length.
+    #[test]
+    fn a_short_word_carries_only_its_own_bits() {
+        let mut s = card();
+        // Seven bits, no parity, one stop bit.
+        s.write(0xEA, 0x40 | format::PARITY_INHIBIT, 0);
+        s.write(0xEB, 0xFF, 0);
+        assert_eq!(s.take_sent(), [0x7F]);
+        s.receive(0xFF, 0);
+        assert_eq!(s.read(0xEB, 1_000_000), 0x7F);
+        // Five bits.
+        s.write(0xEA, format::PARITY_INHIBIT, 1_000_000);
+        s.write(0xEB, 0xFF, 1_000_000);
+        assert_eq!(s.take_sent(), [0x1F]);
     }
 
     /// Clearing `TX_GATE` holds the line in a break, so what the UART shifts out meanwhile

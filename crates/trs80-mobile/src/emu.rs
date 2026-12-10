@@ -81,10 +81,13 @@ pub struct Status {
 ///
 /// `0.0` is Max — the app's slider runs 0.1 to 20 and then has a Max detent past the
 /// end, which is the desktop window's arrangement too.
-fn speed_of(ratio: f64) -> Speed {
-    match ratio {
-        r if r <= 0.0 => Speed::Unthrottled,
-        r => Speed::Ratio(r),
+/// The speed a slider's ratio asks for: 0 or less is flat out, and a ratio the pacer cannot keep
+/// (NaN, or outside what [`Speed::from_ratio`] takes) is no speed at all.
+fn speed_of(ratio: f64) -> Option<Speed> {
+    if ratio <= 0.0 {
+        Some(Speed::Unthrottled)
+    } else {
+        Speed::from_ratio(ratio)
     }
 }
 
@@ -1129,9 +1132,13 @@ impl Emu {
         self.asked = Some(Instant::now());
     }
 
+    /// A ratio the pacer cannot keep is ignored: the machine goes on at the speed it has.
     pub fn set_speed(&mut self, ratio: f64) {
+        let Some(speed) = speed_of(ratio) else {
+            return;
+        };
         self.speed = ratio.max(0.0);
-        self.session.set_speed(speed_of(ratio));
+        self.session.set_speed(speed);
     }
 
     // ---- sound ----------------------------------------------------------------------
@@ -4059,6 +4066,26 @@ mod tests {
 
     /// A request says whose key goes in it and in which header, and never holds one. With a key
     /// in it, it never follows a redirect.
+    /// A speed the pacer cannot keep is ignored, and the machine goes on at the one it has. A
+    /// NaN, or a ratio such as 1e-300, reached `Duration::from_secs_f64` and panicked the
+    /// machine thread; the slider sends only 0.1 to 20 today, so it waited for the first caller
+    /// that did not.
+    #[test]
+    fn a_speed_the_pacer_cannot_keep_is_ignored() {
+        let mut e = emu("bad-speed");
+        e.set_speed(2.0);
+        for bad in [f64::NAN, 1e-300, 1e300] {
+            e.set_speed(bad);
+            assert_eq!(
+                e.session.with(|c| c.pacer.speed()),
+                Speed::Ratio(2.0),
+                "{bad}"
+            );
+        }
+        e.set_speed(0.0);
+        assert_eq!(e.session.with(|c| c.pacer.speed()), Speed::Unthrottled);
+    }
+
     #[test]
     fn a_chat_request_names_whose_key_it_needs_and_carries_none() {
         let mut e = emu("chat-request");

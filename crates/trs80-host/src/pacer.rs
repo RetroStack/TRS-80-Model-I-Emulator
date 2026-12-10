@@ -31,19 +31,22 @@ impl Speed {
             "authentic" | "real" | "realtime" | "1x" => Some(Speed::AUTHENTIC),
             other => {
                 let n = other.strip_suffix('x').unwrap_or(other);
-                // Bounded at both ends, not just above zero. `sleep_until` divides by
-                // the ratio and hands the result to `Duration::from_secs_f64`, which
-                // panics on a value too large for a Duration — so `--speed 1e-300`
-                // parsed cleanly and then killed the machine thread on the first
-                // slice. The bounds are far outside anything useful: 1e-6 is a
-                // millionth of authentic speed, where one emulated second takes
-                // eleven days, and past 1e6 the sleep rounds to nothing anyway.
-                n.parse::<f64>()
-                    .ok()
-                    .filter(|r| (1e-6..=1e6).contains(r))
-                    .map(Speed::Ratio)
+                n.parse::<f64>().ok().and_then(Speed::from_ratio)
             }
         }
+    }
+
+    /// A multiple of authentic speed, if it is one the pacer can keep: 1e-6 to 1e6.
+    ///
+    /// Bounded at both ends, not just above zero, and never NaN. `sleep_until` divides by the
+    /// ratio and hands the result to `Duration::from_secs_f64`, which panics on a value too
+    /// large for a Duration, so `--speed 1e-300` parsed cleanly and then killed the machine
+    /// thread on the first slice. The bounds are far outside anything useful: 1e-6 is a
+    /// millionth of authentic speed, where one emulated second takes eleven days, and past
+    /// 1e6 the sleep rounds to nothing anyway. The parser and the phones' slider both come
+    /// through here.
+    pub fn from_ratio(ratio: f64) -> Option<Speed> {
+        (1e-6..=1e6).contains(&ratio).then_some(Speed::Ratio(ratio))
     }
 
     /// What to write down so [`Speed::parse`] gives this speed back.
@@ -126,8 +129,13 @@ impl Pacer {
         self.speed == Speed::Paused
     }
 
+    /// The speed the machine has been running at, smoothed: none while paused.
     pub fn measured_mhz(&self) -> f64 {
-        self.measured_mhz
+        if self.is_paused() {
+            0.0
+        } else {
+            self.measured_mhz
+        }
     }
 
     pub fn set_speed(&mut self, speed: Speed, cycles: u64) {
@@ -140,6 +148,10 @@ impl Pacer {
     pub fn resync(&mut self, cycles: u64) {
         self.cycle_origin = cycles;
         self.time_origin = Instant::now();
+        // The readout's window starts again too. Reaching back across a pause, or a change of
+        // speed, its first sample after counted the time the machine was not running.
+        self.last_sample = self.time_origin;
+        self.last_sample_cycles = cycles;
     }
 
     /// The cycle this slice should reach.
@@ -224,6 +236,34 @@ fn slice_for(speed: Speed) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The readout says nothing while paused, and the truth as soon as the machine runs again.
+    /// It kept the last speed through a pause, then dipped after it: the first sample's window
+    /// reached back across the whole pause.
+    #[test]
+    fn the_readout_is_nothing_while_paused_and_true_after() {
+        let quarter = CPU_HZ / 4;
+        let mut p = Pacer::new(Speed::AUTHENTIC, 0);
+        std::thread::sleep(Duration::from_millis(260));
+        p.sleep_until(quarter);
+        let before = p.measured_mhz();
+        assert!(before > 0.5, "{before}");
+
+        p.set_speed(Speed::Paused, quarter);
+        assert_eq!(p.measured_mhz(), 0.0, "a paused machine runs at no speed");
+        std::thread::sleep(Duration::from_millis(1500));
+
+        // The same quarter of a second's work in the same time: the same speed, give or take
+        // a busy machine's sleep. Counted from before the pause it read a fraction of that.
+        p.set_speed(Speed::AUTHENTIC, quarter);
+        std::thread::sleep(Duration::from_millis(260));
+        p.sleep_until(quarter * 2);
+        assert!(
+            p.measured_mhz() >= before * 0.8,
+            "dipped after the pause: {} after {before}",
+            p.measured_mhz()
+        );
+    }
 
     #[test]
     fn speed_parses_the_forms_a_user_would_type() {

@@ -288,11 +288,16 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
             plain,
             true,
         ),
-        // Pause has no hotkey, so its tooltip must not invent one.
+        // Pause has no hotkey, so its tooltip must not invent one. A tip each: Resume kept
+        // Pause's, which said what the other button did.
         button(
             if bar.paused { Icon::Play } else { Icon::Pause },
             if bar.paused { "Resume" } else { "Pause" },
-            "stop the machine where it is; resuming picks it up in the same place",
+            if bar.paused {
+                "let the machine run again from where it stopped"
+            } else {
+                "stop the machine where it is; Resume picks it up in the same place"
+            },
             Action::PauseResume,
             plain,
             true,
@@ -302,9 +307,9 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
         Slot::Gap(GROUP_GAP),
         // What goes in and comes out.
         button(
-            Icon::Cassette,
+            Icon::Media,
             "Media",
-            "F8 - the media folder, with a filter",
+            "F8 - the media folder, with a filter, and the RetroStore",
             Action::Media,
             held(bar.media_open),
             true,
@@ -340,7 +345,7 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
             "Write",
             match bar.disks_dirty {
                 true => "save every modified disk to the file it came from, without ejecting",
-                false => "no mounted disk has changes that are not in its file already",
+                false => "nothing to write: every mounted disk matches its file",
             },
             Action::WriteDisks,
             plain,
@@ -452,6 +457,33 @@ pub(crate) fn width(slots: &[Slot]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Media has a picture of its own and names the RetroStore it also holds; Pause and Resume
+    /// each say what they do; Write with nothing to write says so plainly. Media borrowed the
+    /// cassette lamp's picture, Resume kept Pause's tip, and Write's was a double negative.
+    #[test]
+    fn each_button_says_what_it_does() {
+        let item = |bar: Bar, action: Action| {
+            slots(bar)
+                .into_iter()
+                .find_map(|s| match s {
+                    Slot::Button(i) if i.action == action => Some(i),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let media = item(Bar::default(), Action::Media);
+        assert_ne!(media.icon, Icon::Cassette);
+        assert!(media.tip.contains("RetroStore"), "{}", media.tip);
+        let pause = item(Bar::default(), Action::PauseResume);
+        let paused = Bar {
+            paused: true,
+            ..Bar::default()
+        };
+        assert_ne!(pause.tip, item(paused, Action::PauseResume).tip);
+        let write = item(Bar::default(), Action::WriteDisks);
+        assert!(!write.tip.contains("not in"), "{}", write.tip);
+    }
 
     /// What the bar reads as, left to right, with `|` for a gap.
     fn reading(bar: Bar) -> String {

@@ -340,10 +340,17 @@ pub fn tip(
             }
         }
     }
-    lines.push(format!(
-        "a readout of the running machine, not a setting · click to open {}",
-        which.tab().title()
-    ));
+    // Sound is switched in that tab, so it is no "readout, not a setting"; the others are.
+    lines.push(match which {
+        Which::Sound => format!(
+            "click to open {}, where the sound is switched on and off",
+            which.tab().title()
+        ),
+        _ => format!(
+            "a readout of the running machine, not a setting · click to open {}",
+            which.tab().title()
+        ),
+    });
     lines.join("\n")
 }
 

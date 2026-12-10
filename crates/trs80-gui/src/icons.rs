@@ -54,6 +54,8 @@ pub(crate) enum Icon {
     AtPc,
     // The assembler.
     Listing,
+    // The media folder and the RetroStore: a folder, not the cassette lamp's picture.
+    Media,
     // The editor's panel: which way it will go when pressed.
     ChevronDown,
     ChevronUp,
@@ -62,7 +64,7 @@ pub(crate) enum Icon {
 impl Icon {
     /// Every icon, so a test can walk them and the `match` in [`shapes`] cannot rot.
     #[cfg(test)]
-    pub(crate) const ALL: [Icon; 24] = [
+    pub(crate) const ALL: [Icon; 25] = [
         Icon::Pause,
         Icon::Play,
         Icon::Reset,
@@ -85,6 +87,7 @@ impl Icon {
         Icon::Over,
         Icon::AtPc,
         Icon::Listing,
+        Icon::Media,
         Icon::ChevronDown,
         Icon::ChevronUp,
     ];
@@ -450,6 +453,21 @@ pub(crate) fn shapes(
             v
         }
         // A V, pointing the way the panel will go: down to fold it away, up to bring it back.
+        // A folder with its tab, and the lip of the front where the files sit.
+        Icon::Media => vec![
+            egui::Shape::closed_line(
+                vec![
+                    u(r, 0.08, 0.22),
+                    u(r, 0.40, 0.22),
+                    u(r, 0.48, 0.32),
+                    u(r, 0.92, 0.32),
+                    u(r, 0.92, 0.80),
+                    u(r, 0.08, 0.80),
+                ],
+                stroke,
+            ),
+            line(u(r, 0.08, 0.42), u(r, 0.92, 0.42)),
+        ],
         Icon::ChevronDown => vec![egui::Shape::line(
             vec![u(r, 0.20, 0.36), u(r, 0.50, 0.66), u(r, 0.80, 0.36)],
             stroke,

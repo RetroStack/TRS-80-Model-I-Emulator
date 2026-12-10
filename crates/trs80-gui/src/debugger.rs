@@ -133,12 +133,23 @@ impl App {
                                 "point the listing below at whatever the machine is about to execute",
                             ),
                         ] {
-                            let hit = crate::toolbar::icon_button(
-                                ui,
-                                action.icon(),
-                                action.caption(),
-                                crate::toolbar::State::default(),
-                            );
+                            // Off when it would do nothing, as on the assembler's strip: Resume
+                            // while running, Pause while stopped. Both were always on.
+                            let enabled = match action {
+                                DebugAction::Resume => view.paused,
+                                DebugAction::Pause => !view.paused,
+                                _ => true,
+                            };
+                            let hit = ui
+                                .add_enabled_ui(enabled, |ui| {
+                                    crate::toolbar::icon_button(
+                                        ui,
+                                        action.icon(),
+                                        action.caption(),
+                                        crate::toolbar::State::default(),
+                                    )
+                                })
+                                .inner;
                             use crate::shortcuts::{Command, MAC};
                             crate::tip(ui, &hit, &crate::shortcuts::tip(Command::Debug(action), tip, MAC));
                             if hit.clicked() {
@@ -349,6 +360,27 @@ mod tests {
     use crate::testkit;
     use egui_kittest::Harness;
     use trs80_host::Speed;
+
+    /// Resume is off while the machine runs and Pause while it is stopped, as on the assembler's
+    /// strip. Both were always on, one of them doing nothing.
+    #[test]
+    fn resume_and_pause_are_off_when_they_would_do_nothing() {
+        use egui_kittest::kittest::{NodeT as _, Queryable};
+        let mut app = crate::testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        app.show_debugger = true;
+        let mut view = (**app.session.view()).clone();
+        for paused in [false, true] {
+            view.paused = paused;
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(700.0, 500.0))
+                .build(|ctx| app.debugger_window(ctx, &view));
+            harness.run();
+            let off = |label: &str| harness.get_by_label(label).accesskit_node().is_disabled();
+            assert_eq!(off("Resume"), !paused, "running: {}", !paused);
+            assert_eq!(off("Pause"), paused, "running: {}", !paused);
+        }
+        app.session.shutdown();
+    }
 
     /// Each debug button is an action with one caption, the same on the debugger and on the
     /// assembler's strip, which called Resume "Continue" and At PC "Show PC"; and what it asks

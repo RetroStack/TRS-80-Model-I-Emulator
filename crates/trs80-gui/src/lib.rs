@@ -537,6 +537,17 @@ pub(crate) fn named(picker: &egui::Response, name: &str, choice: &str) {
     });
 }
 
+/// `name` cut to `most` characters, the last an ellipsis, and whether it was cut: a cut name
+/// says so, and its whole self goes in a tip. Names were cut at 16 with nothing to say so.
+pub(crate) fn clipped(name: &str, most: usize) -> (String, bool) {
+    if name.chars().count() <= most {
+        return (name.to_string(), false);
+    }
+    let mut shown: String = name.chars().take(most.saturating_sub(1)).collect();
+    shown.push('…');
+    (shown, true)
+}
+
 /// Give a tick box its row's name with its caption: "Drive 2 on the cable", where a screen
 /// reader heard "on the cable" four times over and "fitted" four more.
 pub(crate) fn ticked(tick: &egui::Response, on: bool, name: &str) {
@@ -1026,8 +1037,11 @@ impl App {
             ui.horizontal(|ui| {
                 match &cas.decks[deck] {
                     Some((name, pos)) => {
-                        let short: String = name.chars().take(16).collect();
-                        ui.label(format!("{deck}. {short}  {pos:.1}s"));
+                        let (short, cut) = clipped(name, 16);
+                        let shown = ui.label(format!("{deck}. {short}  {pos:.1}s"));
+                        if cut {
+                            shown.on_hover_text(name.as_str());
+                        }
                     }
                     None => {
                         ui.label(format!("{deck}. (empty)"));
@@ -2432,24 +2446,32 @@ impl App {
         ui.monospace(format!("{:>7.1}s emulated", view.millis / 1000.0))
             .on_hover_text("time as the machine experiences it, which runs at the speed set on the toolbar rather than at the clock on the wall");
         ui.separator();
-        ui.monospace(format!("PC {:04X}", view.pc));
+        ui.monospace(format!("PC {:04X}", view.pc))
+            .on_hover_text("the program counter: the address of the instruction the Z80 runs next");
         // Without this a halted machine is indistinguishable from a running
         // one: the PC stops moving, but so does an idle ROM loop, and
         // `measured_mhz` keeps reporting a healthy clock because a halted CPU
         // still runs M1 cycles. The agent's header has always said "halted";
         // the window did not.
         if view.halted {
-            ui.colored_label(crate::theme::warn(ui.visuals()), "HALTED");
+            ui.colored_label(crate::theme::warn(ui.visuals()), "HALTED")
+                .on_hover_text("the CPU ran HALT and waits for an interrupt, or for RESET");
         }
         ui.separator();
         ui.monospace(format!(
             "{} {}",
             view.config.ram.label(),
             if view.config.has_ei() { "+EI" } else { "" }
-        ));
+        ))
+        .on_hover_text(if view.config.has_ei() {
+            "the RAM fitted, and +EI: the Expansion Interface is fitted"
+        } else {
+            "the RAM fitted; no Expansion Interface"
+        });
         if view.running_job {
             ui.separator();
-            ui.colored_label(crate::theme::accent(ui.visuals()), "agent running");
+            ui.colored_label(crate::theme::accent(ui.visuals()), "agent running")
+                .on_hover_text("a tool call from an agent or the chat is running the machine");
         }
         // Offered for a few seconds after Power or a quick load, beside what they said.
         if self.undo_live() {
@@ -2567,7 +2589,8 @@ impl App {
                 // focusable widget lets Tab park focus on it, after which
                 // `wants_keyboard_input()` is true and `handle_input` silences the
                 // machine with nothing on screen to show why.
-                let size = egui::vec2(lamps::BOX_W, ui.spacing().interact_size.y);
+                // Square at least: 18 points tall was a small thing to aim a click at.
+                let size = egui::vec2(lamps::BOX_W, ui.spacing().interact_size.y.max(lamps::BOX_W));
                 let (rect, hit) = ui.allocate_exact_size(size, egui::Sense::CLICK);
                 // The lamps say what the machine has; a screen reader should hear that
                 // too, and a painted icon carries no text of its own.
@@ -2736,13 +2759,24 @@ impl App {
                 continue;
             };
             ui.horizontal(|ui| {
-                let short: String = slot.label.chars().take(16).collect();
+                let (short, cut) = clipped(&slot.label, 16);
                 let selected = disk.select & (1 << drive) != 0;
-                ui.label(format!(
+                // In words: a bare `*` said nothing about what it marked.
+                let shown = ui.label(format!(
                     "{drive}. {short}  track {}{}",
                     slot.track,
-                    if selected { "  *" } else { "" }
+                    if selected { "  in use" } else { "" }
                 ));
+                let mut tip = Vec::new();
+                if cut {
+                    tip.push(slot.label.clone());
+                }
+                if selected {
+                    tip.push("in use: the drive the controller has selected now".to_string());
+                }
+                if !tip.is_empty() {
+                    shown.on_hover_text(tip.join("\n"));
+                }
                 if ui
                     .small_button("Eject")
                     .on_hover_text("writes changes back to the file it came from")
@@ -3356,6 +3390,42 @@ fn app_icon() -> egui::IconData {
 mod tests {
     use super::*;
     use trs80_host::screen::is_dim_row;
+
+    /// A name cut to fit says so with an ellipsis, and the whole name goes in its tip. Names
+    /// were cut at 16 characters with nothing to say they had been.
+    #[test]
+    fn a_name_cut_to_fit_says_so() {
+        assert_eq!(clipped("short.dsk", 16), ("short.dsk".to_string(), false));
+        let (shown, cut) = clipped("a-rather-long-disk-name.dsk", 16);
+        assert!(cut);
+        assert_eq!(shown.chars().count(), 16);
+        assert!(shown.ends_with('…'), "{shown}");
+    }
+
+    /// The status bar's lamps are at least 22 points tall, as they are wide: they were 18, and
+    /// they are what a click opens the machine's settings from.
+    #[test]
+    fn the_lamps_are_big_enough_to_click() {
+        use egui_kittest::kittest::NodeT as _;
+        let mut app = testkit::app(trs80_core::MachineConfig::ei_48k(), Speed::Paused);
+        let view = (**app.session.view()).clone();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(400.0, 60.0))
+            .build_ui(|ui| app.lamp_row(ui, &view));
+        harness.run();
+        let lamps: Vec<egui::Rect> = harness
+            .root()
+            .children_recursive()
+            .map(|n| n.rect())
+            .filter(|r| r.width() > 0.0)
+            .collect();
+        assert!(lamps.len() >= lamps::Which::ALL.len(), "{lamps:?}");
+        for rect in lamps {
+            assert!(rect.height() >= 22.0, "{rect:?}");
+        }
+        drop(harness);
+        app.session.shutdown();
+    }
 
     /// Running at Max, the Max button is shown chosen and the slider is not in use; at 1x, the
     /// 1x button is. The slider's handle sat at 1x whatever the speed, and nothing was chosen.

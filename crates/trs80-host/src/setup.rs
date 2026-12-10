@@ -171,6 +171,9 @@ pub struct Change {
 pub struct Coercion {
     pub what: String,
     pub why: &'static str,
+    /// The row it changed. Editing that row by hand drops the note: the choice is then the
+    /// person's own.
+    pub field: Field,
 }
 
 pub struct Model {
@@ -241,9 +244,23 @@ impl Model {
     /// Move one control, then let the others give way around it.
     pub fn set(&mut self, edit: Edit) {
         let touched = edit.field();
-        self.coercions.clear();
+        // The notes stay until Apply or Revert: cleared on every edit, the note that said why
+        // the interface had been fitted went as soon as anything else was ticked. A preset is a
+        // new machine, and a row edited by hand is the person's own choice, so those go.
+        if touched == Field::Preset {
+            self.coercions.clear();
+        } else {
+            self.coercions.retain(|c| c.field != touched);
+        }
         self.apply(edit);
         self.coerce(touched);
+        // Once each, however often the same thing was done again.
+        let mut seen: Vec<String> = Vec::new();
+        self.coercions.retain(|c| {
+            let new = !seen.contains(&c.what);
+            seen.push(c.what.clone());
+            new
+        });
     }
 
     fn apply(&mut self, edit: Edit) {
@@ -362,6 +379,7 @@ impl Model {
             self.coercions.push(Coercion {
                 what: String::from("set the jumper so port FF bit 7 selects"),
                 why: "a second generator the machine cannot select is not fitted at all",
+                field: Field::Chargen,
             });
         }
 
@@ -375,12 +393,14 @@ impl Model {
                 self.coercions.push(Coercion {
                     what: format!("RAM {} to 16K", was.label()),
                     why: "everything above 0x7FFF is on the Expansion Interface bus",
+                    field: Field::Ram,
                 });
             } else {
                 cfg.ei = Some(EiConfig::default());
                 self.coercions.push(Coercion {
                     what: String::from("fitted the Expansion Interface"),
                     why: "everything above 0x7FFF is on its bus",
+                    field: Field::Ei,
                 });
             }
         }
@@ -393,6 +413,7 @@ impl Model {
             self.coercions.push(Coercion {
                 what: String::from("stopped capturing printer output"),
                 why: "the printer card lives on the Expansion Interface",
+                field: Field::Printer,
             });
         }
 
@@ -405,6 +426,7 @@ impl Model {
             self.coercions.push(Coercion {
                 what: String::from("fitted the printer card"),
                 why: "there has to be a port for the bytes to come out of",
+                field: Field::Printer,
             });
         }
 
@@ -414,12 +436,14 @@ impl Model {
                 self.coercions.push(Coercion {
                     what: String::from("removed the doubler"),
                     why: "it sits between the controller and the drives",
+                    field: Field::Doubler,
                 });
             } else {
                 ei.disk.fitted = true;
                 self.coercions.push(Coercion {
                     what: String::from("fitted the floppy controller"),
                     why: "the doubler sits between it and the drives",
+                    field: Field::Controller,
                 });
             }
         }
@@ -433,6 +457,7 @@ impl Model {
             self.coercions.push(Coercion {
                 what: String::from("fitted drive 0"),
                 why: "a controller with no drive has nothing to boot from",
+                field: Field::Drive(0),
             });
         }
         if !ei.disk.fitted {
@@ -468,26 +493,42 @@ impl Model {
 
     /// True things worth saying that do not make the machine illegal.
     pub fn warnings(&self) -> Vec<&'static str> {
+        self.placed_warnings().into_iter().map(|(_, w)| w).collect()
+    }
+
+    /// [`warnings`](Self::warnings), each with the row it is about, so a form can show it
+    /// there: the jumper's was printed a tab away from the jumper.
+    pub fn placed_warnings(&self) -> Vec<(Field, &'static str)> {
         let mut out = Vec::new();
         let disk = self.disk();
         if disk.fitted {
-            out.push(
+            out.push((
+                Field::Controller,
                 "a disk system with no system disk in drive 0 hangs at power-on, \
                  exactly as the real one does",
-            );
+            ));
         }
         if disk.fitted && !disk.drives.iter().any(|d| d.present) {
-            out.push("a floppy controller with no drive on its cable has nothing to boot from");
+            out.push((
+                Field::Drive(0),
+                "a floppy controller with no drive on its cable has nothing to boot from",
+            ));
         }
         if !self.pending.config.has_ei() {
-            out.push("without the Expansion Interface there is no interrupt source at all");
+            out.push((
+                Field::Ei,
+                "without the Expansion Interface there is no interrupt source at all",
+            ));
         }
         let has_b = !matches!(
             self.pending.charset_b,
             CharSource::Empty | CharSource::AsStarted
         );
         if has_b && self.pending.config.video.chargen == CharGenJumper::GeneratorA {
-            out.push("with the jumper on A, the generator in socket B can never be selected");
+            out.push((
+                Field::Chargen,
+                "with the jumper on A, the generator in socket B can never be selected",
+            ));
         }
         out
     }
@@ -882,6 +923,35 @@ mod tests {
             "{:?}",
             m.warnings()
         );
+    }
+
+    /// A coercion's note stays until Apply or Revert: asking for 48K fits the interface, and
+    /// ticking the lowercase mod after it took the note away before anything was applied.
+    /// Editing the field a note is about drops that note, since the choice is then the
+    /// person's own.
+    #[test]
+    fn a_coercions_note_stays_until_apply_or_revert() {
+        let ei_note = |m: &Model| {
+            m.coercions()
+                .iter()
+                .filter(|c| c.what == "fitted the Expansion Interface")
+                .count()
+        };
+        let mut m = model();
+        m.set(Edit::Ram(RamSize::K48));
+        m.set(Edit::Lowercase(true));
+        assert_eq!(ei_note(&m), 1, "{:?}", m.coercions());
+        m.set(Edit::Ram(RamSize::K32));
+        assert_eq!(ei_note(&m), 1, "once, however often: {:?}", m.coercions());
+        m.set(Edit::Ei(false));
+        assert_eq!(
+            ei_note(&m),
+            0,
+            "the interface was taken out by hand: {:?}",
+            m.coercions()
+        );
+        m.revert();
+        assert!(m.coercions().is_empty());
     }
 
     /// The jumper put on A stays on A with a second generator fitted. It was moved back to

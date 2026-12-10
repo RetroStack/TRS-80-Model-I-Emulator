@@ -428,6 +428,8 @@ impl App {
             }
         });
 
+        self.warnings_about(ui, |f| f == Field::Ei);
+
         if self.model.disk().fitted {
             Self::group(ui, "Drives");
             Self::grid("machine-drives").show(ui, |ui| {
@@ -472,8 +474,16 @@ impl App {
             });
         }
 
-        for w in self.model.warnings() {
-            ui.small(w);
+        self.warnings_about(ui, |f| matches!(f, Field::Controller | Field::Drive(_)));
+    }
+
+    /// The hardware warnings about the rows `about` picks, under those rows. They were printed
+    /// together at the foot of the Machine tab, the jumper's a tab away from the jumper.
+    fn warnings_about(&self, ui: &mut egui::Ui, about: impl Fn(Field) -> bool) {
+        for (field, w) in self.model.placed_warnings() {
+            if about(field) {
+                ui.colored_label(crate::theme::warn(ui.visuals()), w);
+            }
         }
     }
 
@@ -775,6 +785,7 @@ impl App {
                 }
                 ui.end_row();
             });
+        self.warnings_about(ui, |f| f == Field::Chargen);
 
         Self::group(ui, "Timing");
         Self::grid("video-timing").show(ui, |ui| {
@@ -917,13 +928,15 @@ impl App {
                 "Full screen"
             })
             .on_hover_text(
-                "the Full button on the toolbar does this too, and is the one to use: \
-                 macOS puts a full-screen window on a Space of its own, so this window \
-                 is on a different Space and out of reach from inside it. Esc will not \
-                 leave it either — Esc is BREAK on this machine.",
+                "Settings closes first: macOS gives a full-screen window a Space of its own. \
+                 The toolbar's Full leaves it; Esc is BREAK.",
             )
             .clicked()
         {
+            // Closed first, rather than left on the other Space out of reach.
+            if !full {
+                self.show_setup = false;
+            }
             crate::set_fullscreen(ui.ctx(), !full);
         }
 
@@ -1112,12 +1125,19 @@ impl App {
         if changes.is_empty() {
             self.confirm_restart = false;
         }
-        for c in self.model.coercions() {
-            ui.colored_label(
-                crate::theme::warn(ui.visuals()),
-                format!("{} — {}", c.what, c.why),
-            );
-        }
+        // In a scroll of their own, as the change list is: kept until Apply, the notes can
+        // grow, and the footer did not scroll, so a long list pushed Apply off the window.
+        egui::ScrollArea::vertical()
+            .id_salt("setup-coercions")
+            .max_height(80.0)
+            .show(ui, |ui| {
+                for c in self.model.coercions() {
+                    ui.colored_label(
+                        crate::theme::warn(ui.visuals()),
+                        format!("{} — {}", c.what, c.why),
+                    );
+                }
+            });
 
         if changes.is_empty() {
             ui.horizontal(|ui| {
@@ -1135,12 +1155,17 @@ impl App {
         ))
         .default_open(true)
         .show(ui, |ui| {
-            for c in &changes {
-                // "to", not an arrow: `→` is in Hack alone, so in this proportional
-                // label it rendered as a box — "RAM: 16K ◻ 48K". A word cannot go
-                // missing from a font.
-                ui.small(format!("{}: {} to {}", c.what, c.from, c.to));
-            }
+            egui::ScrollArea::vertical()
+                .id_salt("setup-changes")
+                .max_height(120.0)
+                .show(ui, |ui| {
+                    for c in &changes {
+                        // "to", not an arrow: `→` is in Hack alone, so in this proportional
+                        // label it rendered as a box — "RAM: 16K ◻ 48K". A word cannot go
+                        // missing from a font.
+                        ui.small(format!("{}: {} to {}", c.what, c.from, c.to));
+                    }
+                });
         });
 
         if let Err(e) = self.model.can_apply() {
@@ -1205,6 +1230,54 @@ mod tests {
     use egui_kittest::Harness;
     use trs80_core::MachineConfig;
     use trs80_host::Speed;
+
+    /// Full screen on the Display tab closes Settings first. On macOS a full-screen window is a
+    /// Space of its own, and Settings was left on the other one, out of reach; the tip said not
+    /// to use the button at all.
+    #[test]
+    fn full_screen_closes_settings_first() {
+        use egui_kittest::kittest::Queryable;
+        let mut app = crate::testkit::app(MachineConfig::base_16k(), Speed::Paused);
+        app.show_setup = true;
+        let view = (**app.session.view()).clone();
+        {
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(700.0, 900.0))
+                .build_ui(|ui| app.display_tab(ui, &view));
+            harness.run();
+            harness.get_by_label("Full screen").click();
+            harness.run();
+        }
+        assert!(!app.show_setup);
+        app.session.shutdown();
+    }
+
+    /// A hardware warning sits with the row it is about. The jumper's was printed at the foot
+    /// of the Machine tab, a tab away from the jumper.
+    #[test]
+    fn the_jumpers_warning_is_with_the_jumper() {
+        let mut app = crate::testkit::app(MachineConfig::base_16k(), Speed::Paused);
+        app.model.set(Edit::CharSetB(CharSource::Builtin(
+            trs80_core::CharSet::Kana,
+        )));
+        app.model.set(Edit::Chargen(CharGenJumper::GeneratorA));
+        let mut says = |video: bool| {
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(900.0, 1600.0))
+                .build_ui(|ui| {
+                    if video {
+                        app.video_tab(ui)
+                    } else {
+                        app.machine_tab(ui)
+                    }
+                });
+            harness.run();
+            crate::testkit::text(&harness, crate::testkit::any).contains("socket B")
+        };
+        assert!(says(true), "on the Video tab, with the jumper");
+        assert!(!says(false), "not on the Machine tab");
+        app.session.shutdown();
+    }
 
     /// The tabs of each kind sit together, in the order the module doc gives the kinds: how the
     /// emulator behaves, what the machine is, what is done to it now. Display and Input sat

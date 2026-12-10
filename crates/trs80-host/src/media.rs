@@ -120,6 +120,21 @@ impl Media {
     /// Why it cannot be loaded, naming what it is and what would load: the one wording the
     /// library, the CLI's `--load`, an upload and a file dropped on the window all give,
     /// each with its own file name in front. Each used to have a sentence of its own.
+    /// The heading a person would look for it under: `Programs`, or `Program` for one.
+    pub fn heading(&self, plural: bool) -> &'static str {
+        match (self, plural) {
+            (Media::Program(_), true) => "Programs",
+            (Media::Program(_), false) => "Program",
+            (Media::Tape, true) => "Tapes",
+            (Media::Tape, false) => "Tape",
+            (Media::Disk, true) => "Disks",
+            (Media::Disk, false) => "Disk",
+            (Media::Raw, true) => "Raw images",
+            (Media::Raw, false) => "Raw image",
+            (Media::Unknown(_), _) => "Other",
+        }
+    }
+
     pub fn why_not(&self) -> Option<String> {
         /// What does load, for a file that is none of it.
         const READS: &str = "tapes are .cas, .wav and .cpt, disks .dsk, .dmk, .jv1 and \
@@ -196,6 +211,18 @@ fn program_name(kind: &str) -> &'static str {
         "bas" => "a BASIC program",
         "cmd" => "a /CMD program",
         _ => "a program",
+    }
+}
+
+/// A size as people write it: bytes under a kilobyte, whole kilobytes under a megabyte, and
+/// megabytes to one place above.
+pub fn human_size(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.0} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
     }
 }
 
@@ -572,6 +599,21 @@ mod tests {
         assert_eq!(extension(Path::new("GAME.CMD")), "cmd");
         assert_eq!(extension(Path::new("dir.d/readme")), "");
         assert_eq!(crate::media::extension(Path::new("a.Bas")), "bas");
+    }
+
+    /// Sizes read as people write them, and each kind has the heading a person would look
+    /// under, one or many. The window and the CLI each had a copy of both.
+    #[test]
+    fn sizes_and_headings_read_as_people_write_them() {
+        assert_eq!(human_size(512), "512 B");
+        assert_eq!(human_size(2048), "2 KB");
+        assert_eq!(human_size(3 * 1024 * 1024), "3.0 MB");
+        assert_eq!(Media::Program("asm").heading(true), "Programs");
+        assert_eq!(Media::Tape.heading(true), "Tapes");
+        assert_eq!(Media::Disk.heading(true), "Disks");
+        assert_eq!(Media::Raw.heading(true), "Raw images");
+        assert_eq!(Media::Raw.heading(false), "Raw image");
+        assert_eq!(Media::Unknown("txt".into()).heading(true), "Other");
     }
 
     #[test]

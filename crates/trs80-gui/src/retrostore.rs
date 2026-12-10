@@ -13,12 +13,12 @@
 //! button that switches the machine to one that can, through the same pending edits and
 //! restart the Setup window uses, so a switch is a change a person could have made there.
 
-use crate::library::human;
 use crate::settings::model::Edit;
 use crate::{App, Request};
 use std::collections::HashMap;
 use std::sync::{mpsc, Arc, OnceLock};
 use trs80_host::fetch::{downloader, Downloader, Progress};
+use trs80_host::media::human_size as human;
 use trs80_retrostore::{Action, Fetch, Loading, Status, Store, Switch, Title, Verdict};
 
 /// How a request travels: given one, its bytes, or why there are none.

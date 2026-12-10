@@ -437,11 +437,11 @@ impl App {
                 for (label, media, bytes) in &rows {
                     if media.tag() != group {
                         group = media.tag();
-                        App::group(ui, heading(media));
+                        App::group(ui, media.heading(true));
                     }
                     ui.horizontal(|ui| {
                         ui.add_sized([300.0, 18.0], egui::Label::new(label.as_str()).truncate());
-                        ui.add_sized([70.0, 18.0], egui::Label::new(human(*bytes)));
+                        ui.add_sized([70.0, 18.0], egui::Label::new(trs80_host::media::human_size(*bytes)));
                         if let Some(place) = places.get(label) {
                             ui.weak(place);
                         }
@@ -475,26 +475,6 @@ impl App {
                     });
                 }
             });
-    }
-}
-
-fn heading(media: &Media) -> &'static str {
-    match media {
-        Media::Program(_) => "Programs",
-        Media::Tape => "Tapes",
-        Media::Disk => "Disks",
-        Media::Raw => "Raw images",
-        Media::Unknown(_) => "Other",
-    }
-}
-
-pub(crate) fn human(bytes: u64) -> String {
-    if bytes < 1024 {
-        format!("{bytes} B")
-    } else if bytes < 1024 * 1024 {
-        format!("{:.0} KB", bytes as f64 / 1024.0)
-    } else {
-        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
     }
 }
 
@@ -676,23 +656,5 @@ mod tests {
         assert!(found, "the answer was never taken");
         assert!(app.media_scanning.is_none());
         app.session.shutdown();
-    }
-
-    use super::*;
-
-    /// Each kind gets the heading a person would look under.
-    #[test]
-    fn every_kind_has_a_heading() {
-        assert_eq!(heading(&Media::Program("asm")), "Programs");
-        assert_eq!(heading(&Media::Tape), "Tapes");
-        assert_eq!(heading(&Media::Disk), "Disks");
-        assert_eq!(heading(&Media::Raw), "Raw images");
-    }
-
-    #[test]
-    fn sizes_read_as_people_write_them() {
-        assert_eq!(human(512), "512 B");
-        assert_eq!(human(2048), "2 KB");
-        assert_eq!(human(3 * 1024 * 1024), "3.0 MB");
     }
 }

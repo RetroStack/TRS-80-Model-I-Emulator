@@ -14,7 +14,7 @@
 use anyhow::Result;
 use clap::{Args, Subcommand};
 use std::path::{Path, PathBuf};
-use trs80_host::{Media, MediaLibrary};
+use trs80_host::MediaLibrary;
 
 #[derive(Args)]
 pub struct MediaArgs {
@@ -87,12 +87,12 @@ fn list(lib: &MediaLibrary) -> Result<()> {
         // program otherwise read as six unrelated things.
         if item.media.tag() != group {
             group = item.media.tag();
-            println!("\n{}s:", heading(&item.media));
+            println!("\n{}s:", item.media.heading(false));
         }
         println!(
             "  {:<width$}  {:>9}{}",
             item.label,
-            human(item.bytes),
+            trs80_host::media::human_size(item.bytes),
             match item.media.why_not() {
                 Some(why) => format!("  — {why}"),
                 None => String::new(),
@@ -148,24 +148,4 @@ fn where_(lib: &MediaLibrary, saved_in: Option<&Path>) -> Result<()> {
         trs80_host::dos::DISK_DIR_VAR
     );
     Ok(())
-}
-
-fn heading(media: &Media) -> &'static str {
-    match media {
-        Media::Program(_) => "Program",
-        Media::Tape => "Tape",
-        Media::Disk => "Disk",
-        Media::Raw => "Raw image",
-        Media::Unknown(_) => "Other",
-    }
-}
-
-fn human(bytes: u64) -> String {
-    if bytes < 1024 {
-        format!("{bytes} B")
-    } else if bytes < 1024 * 1024 {
-        format!("{:.0} KB", bytes as f64 / 1024.0)
-    } else {
-        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
-    }
 }

@@ -107,7 +107,54 @@ pub const CHAR_ROM_LEN: usize = 1024;
 pub const ROM_A_LEN: usize = 8 * 1024;
 /// How much of ROM B is wired: its first 4K, at `2000–2FFF`. The rest is padding.
 pub const ROM_B_USED: usize = 4 * 1024;
+/// The system ROMs this program knows, by the SHA-256 of the whole image as `roms/system/`
+/// ships them, and what [`Roms::identify`] calls each.
+const KNOWN: [(&str, &str); 8] = [
+    (
+        "5515d95d7c19058400a2e91c6930bb557035db5ce093bd96fd017f795c346776",
+        "Level II BASIC v1.3",
+    ),
+    (
+        "f65ccdcd40459071f1a2dc9091716e0306699f9ab756772329df3c4df9c62fe6",
+        "Level II BASIC v1.3, keyboard-bounce patch",
+    ),
+    (
+        "3cd3824d2ac2743750d2179951ed812794302b885ccb4f98aa2579b352c4b00e",
+        "Level II BASIC v1.2",
+    ),
+    (
+        "edc7cc6e71d023070af2adc1c604f1c90a91f72dc5d1d80da811474522689d0c",
+        "Level II BASIC v1.1b",
+    ),
+    (
+        "bbaecc976710cc3c5ee163c8e3bfb2c6a5bc136d623a352afd841b3742c2540e",
+        "Level II BASIC v1.1a",
+    ),
+    (
+        "37246e1441b12863918a11de563716933e50ca553df8e6a29d4931b2b49435e8",
+        "Level II BASIC v1.0",
+    ),
+    (
+        "74040b583672571038c8239695148194b073333cc7808c952cfecf2a78a20f8c",
+        "Level I BASIC",
+    ),
+    (
+        "39117af56bf683c1f68697ba77dca6811a07d695c5ec8de0d88724848b3deab4",
+        "the diagnostic ROM",
+    ),
+];
+
 impl Roms {
+    /// Which of the system ROMs this program knows `system` is, by its SHA-256, or `None` for
+    /// one it does not know. A dump that is not one of them still runs; this only names it.
+    pub fn identify(system: &[u8]) -> Option<&'static str> {
+        let digest = crate::sha256::hex(system);
+        KNOWN
+            .iter()
+            .find(|(sum, _)| *sum == digest)
+            .map(|&(_, name)| name)
+    }
+
     /// The Level II v1.3 ROMs and character generator shipped with this crate.
     ///
     /// Having them built in means every binary and every test can construct a working

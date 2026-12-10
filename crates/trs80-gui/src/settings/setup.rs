@@ -687,9 +687,11 @@ impl App {
             (Some([a, b]), _) => {
                 ui.small(format!("A: {}", a.display()));
                 ui.small(format!("B: {}", b.display()));
+                ui.small(self.rom_named().to_string());
             }
             (None, Some(p)) => {
                 ui.small(format!("Combined image: {}", p.display()));
+                ui.small(self.rom_named().to_string());
             }
             (None, None) => {
                 ui.small("Level II BASIC v1.3, built in.");

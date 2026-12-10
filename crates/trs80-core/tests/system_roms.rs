@@ -54,6 +54,22 @@ const LEVEL_TWO: [SystemRom; 6] = [
 
 const LEVEL1: SystemRom = rom!("level1");
 
+/// Each image in `roms/system/` is named by its SHA-256, and one byte changed is not one.
+/// Nothing said which ROM was running: the setup window showed a path, and the README
+/// listed md5 prefixes a person could not check a dump against.
+#[test]
+fn each_system_rom_is_named_and_a_changed_one_is_not() {
+    let mut names = std::collections::HashSet::new();
+    for rom in ALL {
+        let name = trs80_core::Roms::identify(rom.image)
+            .unwrap_or_else(|| panic!("{} is not named", rom.name));
+        assert!(names.insert(name), "{name} names two images");
+        let mut changed = rom.image.to_vec();
+        changed[0x100] ^= 1;
+        assert_eq!(trs80_core::Roms::identify(&changed), None, "{}", rom.name);
+    }
+}
+
 // ---- what each ROM says when it starts -------------------------------------------
 
 /// The ready prompt is ROM-specific, and code that matches on `MEM SIZE` works on two

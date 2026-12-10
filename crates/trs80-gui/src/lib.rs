@@ -361,6 +361,8 @@ pub(crate) struct App {
     /// ROM files the process was launched with, which folder a flag named. Anything the
     /// window does not itself own comes back out of this.
     pub(crate) started: trs80_host::Settings,
+    /// What the system ROM the window started with is: see [`App::rom_named`].
+    pub(crate) rom_named: std::cell::OnceCell<String>,
     /// Where the settings are written, absolute. `None` for a run that owns no file —
     /// `--no-config`, or `trs80 mcp --gui`, which never writes one.
     pub(crate) save_to: Option<std::path::PathBuf>,
@@ -676,6 +678,7 @@ impl App {
             chat,
             flash: Default::default(),
             started,
+            rom_named: Default::default(),
             save_to,
             save_on_exit,
         };

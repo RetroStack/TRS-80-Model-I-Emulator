@@ -51,6 +51,22 @@ ROM B contribution is only the lower half of the ROM B dump.
 The claim that v1.1a, v1.1b and v1.2 share a ROM A, and that the patched build differs
 from v1.3 in ROM A alone, is what these checksums confirm.
 
+The full SHA-256 of each image, to check a dump with `sha256sum` or `shasum -a 256`. These
+are the values the emulator names a ROM by: `trs80 doctor`, the setup window's System ROM
+group and its About text say which one is running, and a ROM file that is none of them is
+said to be so once at startup, and run anyway.
+
+| File | SHA-256 |
+|---|---|
+| `diagnostic.bin` | `39117af56bf683c1f68697ba77dca6811a07d695c5ec8de0d88724848b3deab4` |
+| `level1.bin` | `74040b583672571038c8239695148194b073333cc7808c952cfecf2a78a20f8c` |
+| `level2-v1.0.bin` | `37246e1441b12863918a11de563716933e50ca553df8e6a29d4931b2b49435e8` |
+| `level2-v1.1a.bin` | `bbaecc976710cc3c5ee163c8e3bfb2c6a5bc136d623a352afd841b3742c2540e` |
+| `level2-v1.1b.bin` | `edc7cc6e71d023070af2adc1c604f1c90a91f72dc5d1d80da811474522689d0c` |
+| `level2-v1.2.bin` | `3cd3824d2ac2743750d2179951ed812794302b885ccb4f98aa2579b352c4b00e` |
+| `level2-v1.3-patched.bin` | `f65ccdcd40459071f1a2dc9091716e0306699f9ab756772329df3c4df9c62fe6` |
+| `level2-v1.3.bin` | `5515d95d7c19058400a2e91c6930bb557035db5ce093bd96fd017f795c346776` |
+
 ## ROM facts worth not re-deriving
 
 These are the things that get asserted from memory and turn out to be wrong. Each is

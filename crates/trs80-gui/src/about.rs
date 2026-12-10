@@ -99,10 +99,26 @@ impl App {
     fn rom_source(&self) -> String {
         let roms = &self.started.roms;
         match (&roms.system, &roms.system_image) {
-            (Some([a, b]), _) => format!("{} and {}", a.display(), b.display()),
-            (None, Some(image)) => image.display().to_string(),
+            (Some([a, b]), _) => {
+                format!("{} and {}: {}", a.display(), b.display(), self.rom_named())
+            }
+            (None, Some(image)) => format!("{}: {}", image.display(), self.rom_named()),
             (None, None) => "built in: Level II BASIC v1.3".to_string(),
         }
+    }
+
+    /// What the system ROM the window started with is, read from its files the first time
+    /// it is asked and kept: they are read at startup and do not change until a restart.
+    pub(crate) fn rom_named(&self) -> &str {
+        self.rom_named.get_or_init(|| {
+            let roms = &self.started.roms;
+            trs80_host::settings::system_rom_name(
+                roms.system
+                    .as_ref()
+                    .map(|[a, b]| [a.as_path(), b.as_path()]),
+                roms.system_image.as_deref(),
+            )
+        })
     }
 
     /// The General tab's About group.

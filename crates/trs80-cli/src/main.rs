@@ -716,10 +716,22 @@ impl MachineArgs {
 
     /// Where the system ROM comes from, in words, for `trs80 doctor`.
     fn rom_source(&self) -> String {
+        let named = |pair: Option<[&Path; 2]>, image: Option<&Path>| {
+            trs80_host::settings::system_rom_name(pair, image)
+        };
         match self.system_rom_files() {
-            (Some(pair), _) => format!("{} and {}", pair[0].display(), pair[1].display()),
-            (None, Some(image)) => image.display().to_string(),
-            (None, None) => "built in: Level II BASIC v1.3".to_string(),
+            (Some(pair), _) if pair.len() == 2 => format!(
+                "{} and {}: {}",
+                pair[0].display(),
+                pair[1].display(),
+                named(Some([pair[0].as_path(), pair[1].as_path()]), None)
+            ),
+            (None, Some(image)) => format!(
+                "{}: {}",
+                image.display(),
+                named(None, Some(image.as_path()))
+            ),
+            _ => "built in: Level II BASIC v1.3".to_string(),
         }
     }
 
@@ -781,6 +793,25 @@ impl MachineArgs {
                 charset_alt: None,
             },
         };
+        // Said once a run: a dump that is not one of the images this program knows still
+        // runs, and may be just what the person wants, but they should know it is not one.
+        if Roms::identify(&roms.system).is_none() {
+            let named = match (&rom_pair, &rom_image) {
+                (Some(p), _) => p
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(" and "),
+                (None, Some(p)) => p.display().to_string(),
+                (None, None) => String::new(),
+            };
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            ONCE.call_once(|| {
+                eprintln!(
+                    "trs80: {named} is not a system ROM this program knows; starting it anyway"
+                )
+            });
+        }
         match (&charset_b_file, &charset_b_named) {
             (Some(p), _) => roms = roms.with_alt_charset(&read(p)?),
             (None, Some(s)) => roms = roms.with_alt_charset(&named(s)?),

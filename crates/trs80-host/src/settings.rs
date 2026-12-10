@@ -191,6 +191,30 @@ pub struct RomFiles {
     pub charset_b_set: Option<String>,
 }
 
+/// What the system ROM in `pair` (ROM A and ROM B) or `image` is: the name of one this
+/// program knows, by its SHA-256; that it is not one it knows; or why it could not be read.
+/// With neither, the built-in ROM.
+pub fn system_rom_name(pair: Option<[&Path; 2]>, image: Option<&Path>) -> String {
+    let read =
+        |p: &Path| std::fs::read(p).map_err(|e| format!("{} could not be read: {e}", p.display()));
+    let system = match (pair, image) {
+        (Some([a, b]), _) => read(a).and_then(|a| {
+            let b = read(b)?;
+            trs80_core::Roms::from_split(&a, &b, &[])
+                .map(|r| r.system)
+                .map_err(|e| e.to_string())
+        }),
+        (None, Some(p)) => read(p),
+        (None, None) => return String::from("Level II BASIC v1.3"),
+    };
+    match system {
+        Ok(s) => trs80_core::Roms::identify(&s)
+            .unwrap_or("not a system ROM this program knows")
+            .to_string(),
+        Err(e) => e,
+    }
+}
+
 /// Where to look for disks and media.
 ///
 /// Only the window's own picker reads `media_dir` from here. The agent's library is built
@@ -479,6 +503,30 @@ mod tests {
     /// surrogate). `write` panicked on one, and on the way out of the window that panic also
     /// skipped writing the disks back.
     #[cfg(unix)]
+    /// A ROM file is named for what it holds, or said not to be one this program knows, or
+    /// why it could not be read.
+    #[test]
+    fn a_system_rom_file_is_named_for_what_it_holds() {
+        let dir = std::env::temp_dir().join(format!("trs80-rom-name-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let v12 = dir.join("v12.bin");
+        let image = include_bytes!("../../../roms/system/level2-v1.2.bin");
+        std::fs::write(&v12, image).unwrap();
+        assert_eq!(system_rom_name(None, Some(&v12)), "Level II BASIC v1.2");
+        let mut changed = image.to_vec();
+        changed[0] ^= 1;
+        let odd = dir.join("odd.bin");
+        std::fs::write(&odd, changed).unwrap();
+        assert_eq!(
+            system_rom_name(None, Some(&odd)),
+            "not a system ROM this program knows"
+        );
+        let gone = dir.join("gone.bin");
+        assert!(system_rom_name(None, Some(&gone)).contains("could not be read"));
+        assert_eq!(system_rom_name(None, None), "Level II BASIC v1.3");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A hand-edited `[machine]` table can spell the RAM size, the doubler, the jumper and the
     /// printer as the flags and the window do. Only the code's own names were read, so
     /// `ram = "48K"` made the whole file a parse error, and every setting in it was ignored.

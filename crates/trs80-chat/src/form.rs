@@ -36,6 +36,9 @@ pub struct Form {
     pub address: String,
     pub model: String,
     saving: Saving,
+    /// The key as it was when Save was pressed: what the check carries, and what is kept once
+    /// it passes, whatever the field says by then.
+    checking: String,
     /// What the form last had to say, and whether it is a failure.
     said: Option<(String, bool)>,
 }
@@ -139,12 +142,13 @@ impl Settings {
         std::mem::take(&mut self.applied)
     }
 
-    /// The key typed in the form for `provider`, which a check carries before it is kept.
+    /// The key typed in the form for `provider`, which a check carries before it is kept: as it
+    /// was when Save was pressed, and nothing once the form is not checking.
     pub fn typed_key(&self, provider: Provider) -> Option<String> {
         self.form
             .as_ref()
-            .filter(|f| f.provider == provider)
-            .map(|f| f.key.trim().to_string())
+            .filter(|f| f.provider == provider && f.saving == Saving::Checking)
+            .map(|f| f.checking.clone())
     }
 
     // ---- Ollama off this machine ---------------------------------------------------------------
@@ -221,6 +225,7 @@ impl Settings {
             address: s.address.clone(),
             model: s.model.clone(),
             saving: Saving::Idle,
+            checking: String::new(),
             said: self.key_trouble.remove(&s.provider).map(|why| (why, true)),
         });
         self.showing(s.provider, chat);
@@ -383,6 +388,7 @@ impl Settings {
         }
         form.said = None;
         form.saving = Saving::Checking;
+        form.checking = key;
         chat.check(provider, form.address.trim());
     }
 
@@ -407,7 +413,7 @@ impl Settings {
         if form.saving != Saving::Checking {
             return;
         }
-        let (provider, key) = (form.provider, form.key.trim().to_string());
+        let (provider, key) = (form.provider, form.checking.clone());
         let verdict = match chat.check_state() {
             Check::Passed(p) if *p == provider => Ok(()),
             Check::Failed(p, why) if *p == provider => Err(why.clone()),
@@ -584,6 +590,28 @@ mod tests {
         assert_eq!(s.kept(Provider::OpenAi), Some(true));
         assert!(s.take_applied());
         assert!(!s.take_applied(), "said once");
+    }
+
+    /// The key kept is the one checked. The field could be edited while its check was out, and
+    /// the key was read from it again when the check was carried and when it passed: one never
+    /// checked was kept.
+    #[test]
+    fn the_key_kept_is_the_one_checked_whatever_the_field_says_by_then() {
+        let mut s = Settings::new(setup(Provider::OpenAi, "gpt-5"), vec![]);
+        let mut c = chat(s.setup().clone());
+        s.open(&mut c);
+        s.next_want();
+        s.form_mut().unwrap().key = " sk-checked ".into();
+        s.save(&mut c);
+        s.form_mut().unwrap().key = "sk-never-checked".into();
+        let (ticket, _) = fetch(&mut c);
+        assert_eq!(s.typed_key(Provider::OpenAi).as_deref(), Some("sk-checked"));
+        c.done(ticket, Ok((200, b"{\"data\":[]}".to_vec())));
+        s.pump(&mut c);
+        assert_eq!(
+            s.next_want(),
+            Some(Want::Keep(Provider::OpenAi, "sk-checked".into()))
+        );
     }
 
     /// A key whose check fails is kept nowhere, and the form says why.

@@ -787,7 +787,10 @@ impl ChatTab {
                         if form.provider.keyed() {
                             let label = ui.label("Key");
                             ui.horizontal(|ui| {
-                                ui.add(
+                                // Held while Save is checking, so what is kept is what was
+                                // checked, and the field does not seem to say otherwise.
+                                ui.add_enabled(
+                                    idle,
                                     egui::TextEdit::singleline(&mut form.key)
                                         .password(true)
                                         .hint_text(form.provider.key_hint())
@@ -798,7 +801,8 @@ impl ChatTab {
                             });
                         } else {
                             let label = ui.label("Address");
-                            ui.add(
+                            ui.add_enabled(
+                                idle,
                                 egui::TextEdit::singleline(&mut form.address)
                                     .hint_text(OLLAMA_ADDRESS)
                                     .desired_width(240.0),

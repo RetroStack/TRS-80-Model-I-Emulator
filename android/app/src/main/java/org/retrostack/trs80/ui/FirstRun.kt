@@ -10,6 +10,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
+import org.retrostack.trs80.R
 
 /**
  * What the first launch says, once. The machine asks MEM SIZE? and waits, and nothing said what
@@ -35,7 +37,7 @@ fun FirstRunTip(onDismiss: () -> Unit, modifier: Modifier = Modifier) {
                 Modifier.weight(1f, fill = false),
                 style = MaterialTheme.typography.bodySmall,
             )
-            TextButton(onClick = onDismiss) { Text("Got it") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.got_it)) }
         }
     }
 }

@@ -69,6 +69,8 @@ import org.retrostack.trs80.Machine
 import org.retrostack.trs80.Readout
 import org.retrostack.trs80.Status
 import java.io.File
+import androidx.compose.ui.res.stringResource
+import org.retrostack.trs80.R
 
 /**
  * What the editor keeps while it is closed.
@@ -249,6 +251,7 @@ internal fun savesWithoutAsking(named: Boolean, exists: Boolean): Boolean = name
 @Composable
 fun EditorHandle(onClose: () -> Unit) {
     val keyboard = LocalSoftwareKeyboardController.current
+    val closeName = stringResource(R.string.close_the_editor)
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         BottomSheetDefaults.DragHandle()
         Box(
@@ -261,7 +264,7 @@ fun EditorHandle(onClose: () -> Unit) {
                     keyboard?.hide()
                     onClose()
                 }
-                .semantics { contentDescription = "Close the editor" },
+                .semantics { contentDescription = closeName },
             contentAlignment = Alignment.Center,
         ) {
             val ink = MaterialTheme.colorScheme.onSurfaceVariant
@@ -447,18 +450,18 @@ fun EditorSheet(
         }
         AlertDialog(
             onDismissRequest = { answer(Answer.CANCEL) },
-            title = { Text("Unsaved changes") },
+            title = { Text(stringResource(R.string.unsaved_changes)) },
             text = {
                 Text(
                     "${state.name.substringAfterLast('/')} has changes that are not saved. " +
                         "$replacing replaces them.",
                 )
             },
-            confirmButton = { TextButton(onClick = { answer(Answer.SAVE) }) { Text("Save") } },
+            confirmButton = { TextButton(onClick = { answer(Answer.SAVE) }) { Text(stringResource(R.string.save)) } },
             dismissButton = {
                 Row {
-                    TextButton(onClick = { answer(Answer.CANCEL) }) { Text("Cancel") }
-                    TextButton(onClick = { answer(Answer.DISCARD) }) { Text("Discard") }
+                    TextButton(onClick = { answer(Answer.CANCEL) }) { Text(stringResource(R.string.cancel)) }
+                    TextButton(onClick = { answer(Answer.DISCARD) }) { Text(stringResource(R.string.discard)) }
                 }
             },
         )
@@ -469,15 +472,15 @@ fun EditorSheet(
         val target = savedAsName(typed)
         AlertDialog(
             onDismissRequest = { naming = null },
-            title = { Text("Save as") },
+            title = { Text(stringResource(R.string.save_as)) },
             text = {
                 Column {
-                    Text("A name for the source, kept in src/.")
+                    Text(stringResource(R.string.a_name_for_the_source_kept_in_src))
                     OutlinedTextField(
                         value = typed,
                         onValueChange = { naming = it },
                         singleLine = true,
-                        placeholder = { Text("game") },
+                        placeholder = { Text(stringResource(R.string.game)) },
                     )
                     if (target != null && File(machine.root, target).exists()) {
                         Text(
@@ -492,9 +495,9 @@ fun EditorSheet(
                 TextButton(enabled = target != null, onClick = {
                     naming = null
                     target?.let(::write)
-                }) { Text("Save") }
+                }) { Text(stringResource(R.string.save)) }
             },
-            dismissButton = { TextButton(onClick = { naming = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { naming = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 
@@ -553,13 +556,13 @@ fun EditorSheet(
         top = {
             Column(Modifier.padding(top = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Assembler", style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.assembler), style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick = {
                         if (opensNow(state.unsaved)) startNew() else waiting = Pending.New
-                    }) { Text("New") }
-                    TextButton(enabled = !state.blank, onClick = { naming = "" }) { Text("Save as") }
-                    OutlinedButton(enabled = state.unsaved, onClick = { save() }) { Text("Save") }
+                    }) { Text(stringResource(R.string.new_label)) }
+                    TextButton(enabled = !state.blank, onClick = { naming = "" }) { Text(stringResource(R.string.save_as)) }
+                    OutlinedButton(enabled = state.unsaved, onClick = { save() }) { Text(stringResource(R.string.save)) }
                 }
 
                 Row(
@@ -578,7 +581,7 @@ fun EditorSheet(
                                 .filter { it in '0'..'9' || it in 'A'..'F' }
                                 .take(4)
                         },
-                        label = { Text("Origin") },
+                        label = { Text(stringResource(R.string.origin)) },
                         placeholder = { Text("%04X".format(ORIGIN)) },
                         singleLine = true,
                         modifier = Modifier.width(104.dp),
@@ -586,13 +589,13 @@ fun EditorSheet(
                     // Nothing to assemble in an empty buffer.
                     val ready = !state.blank
                     Button(enabled = ready, onClick = { build(inject = false, run = false) }) {
-                        Text("Compile")
+                        Text(stringResource(R.string.compile))
                     }
                     Button(enabled = ready, onClick = { build(inject = true, run = false) }) {
-                        Text("Load")
+                        Text(stringResource(R.string.load))
                     }
                     Button(enabled = ready, onClick = { build(inject = true, run = true) }) {
-                        Text("Compile & run")
+                        Text(stringResource(R.string.compile_run))
                     }
                 }
 

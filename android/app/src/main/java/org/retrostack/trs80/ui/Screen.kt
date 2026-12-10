@@ -22,6 +22,8 @@ import org.retrostack.trs80.Native
 import java.nio.ByteBuffer
 import kotlin.math.min
 import kotlin.math.roundToInt
+import androidx.compose.ui.res.stringResource
+import org.retrostack.trs80.R
 
 /**
  * The tube.
@@ -59,9 +61,10 @@ fun Screen(machine: Machine, modifier: Modifier = Modifier, generation: Long) {
     // reader nothing. Read from Rust only when the semantics are asked for, which is when a
     // screen reader is listening, and again with each new frame.
     val text = remember(generation) { lazy { machine.screenText() } }
+    val screenName = stringResource(R.string.trs_80_screen)
     Canvas(
         modifier.fillMaxSize().semantics {
-            contentDescription = "TRS-80 screen"
+            contentDescription = screenName
             stateDescription = text.value
         },
     ) {

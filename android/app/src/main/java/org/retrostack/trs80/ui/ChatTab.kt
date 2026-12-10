@@ -76,6 +76,8 @@ import org.retrostack.trs80.Machine
 import org.retrostack.trs80.Native
 import org.retrostack.trs80.UnreadableJob
 import org.retrostack.trs80.carry
+import androidx.compose.ui.res.stringResource
+import org.retrostack.trs80.R
 
 /** Where a Save has got. */
 enum class Saving { IDLE, CHECKING, KEEPING }
@@ -516,9 +518,9 @@ fun ChatPane(chat: ChatTabState, onFocus: (Boolean) -> Unit, onSent: () -> Unit)
                 TextButton(onClick = {
                     askingClear = false
                     chat.clear()
-                }) { Text("Clear", color = colors.error) }
+                }) { Text(stringResource(R.string.clear), color = colors.error) }
             },
-            dismissButton = { TextButton(onClick = { askingClear = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { askingClear = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
     val list = rememberLazyListState()
@@ -555,7 +557,7 @@ fun ChatPane(chat: ChatTabState, onFocus: (Boolean) -> Unit, onSent: () -> Unit)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(8.dp))
-                        Text("working", color = colors.onSurfaceVariant, fontSize = 13.sp)
+                        Text(stringResource(R.string.working), color = colors.onSurfaceVariant, fontSize = 13.sp)
                     }
                 }
             }
@@ -581,16 +583,16 @@ fun ChatPane(chat: ChatTabState, onFocus: (Boolean) -> Unit, onSent: () -> Unit)
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (state.busy) {
-                OutlinedButton(onClick = chat::stop) { Text("Stop") }
+                OutlinedButton(onClick = chat::stop) { Text(stringResource(R.string.stop)) }
             } else {
-                OutlinedButton(enabled = chat.prompt.isNotBlank(), onClick = ::send) { Text("Send") }
+                OutlinedButton(enabled = chat.prompt.isNotBlank(), onClick = ::send) { Text(stringResource(R.string.send)) }
             }
-            if (state.undo) OutlinedButton(onClick = chat::undo) { Text("Undo AI edit") }
+            if (state.undo) OutlinedButton(onClick = chat::undo) { Text(stringResource(R.string.undo_ai_edit)) }
             OutlinedButton(
                 enabled = state.rows.isNotEmpty() && !state.busy,
                 onClick = { askingClear = true },
             ) {
-                Text("Clear")
+                Text(stringResource(R.string.clear))
             }
         }
     }
@@ -651,23 +653,23 @@ fun ChatSettings(chat: ChatTabState) {
                 TextButton(onClick = {
                     askingForget = false
                     chat.forget()
-                }) { Text("Forget", color = colors.error) }
+                }) { Text(stringResource(R.string.forget), color = colors.error) }
             },
-            dismissButton = { TextButton(onClick = { askingForget = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { askingForget = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
     AlertDialog(
         onDismissRequest = chat::close,
-        title = { Text("Chat settings") },
-        confirmButton = { TextButton(enabled = idle, onClick = chat::save) { Text("Save") } },
-        dismissButton = { TextButton(onClick = chat::close) { Text("Close") } },
+        title = { Text(stringResource(R.string.chat_settings)) },
+        confirmButton = { TextButton(enabled = idle, onClick = chat::save) { Text(stringResource(R.string.save)) } },
+        dismissButton = { TextButton(onClick = chat::close) { Text(stringResource(R.string.close)) } },
         text = {
             Column(
                 Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Picker(
-                    label = "Provider",
+                    label = stringResource(R.string.provider),
                     shown = provider.name,
                     choices = chat.providers.map { it.id to it.name },
                     onPick = chat::showing,
@@ -677,7 +679,7 @@ fun ChatSettings(chat: ChatTabState) {
                     OutlinedTextField(
                         value = form.key,
                         onValueChange = { form.key = it },
-                        label = { Text("Key") },
+                        label = { Text(stringResource(R.string.key)) },
                         placeholder = { Text(provider.hint) },
                         singleLine = true,
                         // Shown on asking, to check a paste: it was always masked.
@@ -707,8 +709,8 @@ fun ChatSettings(chat: ChatTabState) {
                     OutlinedTextField(
                         value = form.address,
                         onValueChange = { form.address = it },
-                        label = { Text("Address") },
-                        placeholder = { Text("http://192.168.1.20:11434") },
+                        label = { Text(stringResource(R.string.address)) },
+                        placeholder = { Text(stringResource(R.string.http_192_168_1_20_11434)) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                         modifier = Modifier.fillMaxWidth(),
@@ -725,13 +727,13 @@ fun ChatSettings(chat: ChatTabState) {
                     Text(text, color = if (failed) colors.error else colors.onSurface, fontSize = 13.sp)
                 }
                 if (provider.keyed && kept == true) {
-                    TextButton(enabled = idle, onClick = { askingForget = true }) { Text("Forget key") }
+                    TextButton(enabled = idle, onClick = { askingForget = true }) { Text(stringResource(R.string.forget_key)) }
                 }
                 val skills = chat.state.skills
                 Text(skills.note, color = colors.onSurfaceVariant, fontSize = 12.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(enabled = skills.check, onClick = chat::checkSkills) {
-                        Text("Check for updates")
+                        Text(stringResource(R.string.check_for_updates))
                     }
                     skills.download?.let { label ->
                         TextButton(onClick = chat::downloadSkills) { Text(label) }
@@ -749,7 +751,7 @@ private fun ModelPicker(chat: ChatTabState, form: ChatForm) {
     val list = chat.state.models.takeIf { it.provider == form.provider }
     if (list?.state == "listed" && list.models.isNotEmpty()) {
         Picker(
-            label = "Model",
+            label = stringResource(R.string.model),
             shown = form.model.ifEmpty { "choose one" },
             choices = list.models.map { it.id to it.name },
             onPick = { form.model = it },
@@ -760,20 +762,20 @@ private fun ModelPicker(chat: ChatTabState, form: ChatForm) {
     OutlinedTextField(
         value = form.model,
         onValueChange = { form.model = it },
-        label = { Text("Model") },
-        placeholder = { Text("a model's id") },
+        label = { Text(stringResource(R.string.model)) },
+        placeholder = { Text(stringResource(R.string.a_model_s_id)) },
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )
     when (list?.state) {
         "listing" -> Busy("listing the models")
         "listed" -> {
-            Text("None of its models can call tools.", fontSize = 12.sp)
+            Text(stringResource(R.string.none_of_its_models_can_call_tools), fontSize = 12.sp)
             if (list.why.isNotEmpty()) Text(list.why, fontSize = 12.sp)
         }
         "failed" -> {
             Text(list.why, color = colors.error, fontSize = 12.sp)
-            TextButton(onClick = chat::listAgain) { Text("Try again") }
+            TextButton(onClick = chat::listAgain) { Text(stringResource(R.string.try_again)) }
         }
     }
 }

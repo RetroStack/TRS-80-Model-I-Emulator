@@ -48,6 +48,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.retrostack.trs80.Debug
 import org.retrostack.trs80.Machine
+import androidx.compose.ui.res.stringResource
+import org.retrostack.trs80.R
 
 /**
  * The memory browser and the watch list, in the editor below the source.
@@ -211,19 +213,21 @@ fun MemoryPane(machine: Machine, memory: MemoryState, debug: Debug) {
                     memory.cursor = it
                 }
             },
-            label = { Text("At") },
+            label = { Text(stringResource(R.string.at)) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
             modifier = Modifier.width(96.dp),
         )
         // Named, or a screen reader says "less than" and "greater than".
+        val previousName = stringResource(R.string.previous_page)
+        val nextName = stringResource(R.string.next_page)
         TextButton(
             onClick = { memory.go(memory.at - BROWSER_WIDTH * BROWSER_ROWS) },
-            modifier = Modifier.semantics { contentDescription = "Previous page" },
+            modifier = Modifier.semantics { contentDescription = previousName },
         ) { Text("<") }
         TextButton(
             onClick = { memory.go(memory.at + BROWSER_WIDTH * BROWSER_ROWS) },
-            modifier = Modifier.semantics { contentDescription = "Next page" },
+            modifier = Modifier.semantics { contentDescription = nextName },
         ) { Text(">") }
         // The three places anybody debugging actually wants to look.
         TextButton(onClick = { memory.go(debug.pc) }) { Text("PC") }
@@ -281,14 +285,14 @@ fun MemoryPane(machine: Machine, memory: MemoryState, debug: Debug) {
             color = colors.onSurfaceVariant,
             modifier = Modifier.weight(1f),
         )
-        TextButton(onClick = { memory.go(page.word) }) { Text("Follow") }
+        TextButton(onClick = { memory.go(page.word) }) { Text(stringResource(R.string.follow)) }
     }
 
     Row(verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(
             value = memory.needle,
             onValueChange = { memory.needle = it },
-            label = { Text("Find: 3E 05, \"SCORE\" or =7D00") },
+            label = { Text(stringResource(R.string.find_3e_05_score_or_7d00)) },
             singleLine = true,
             modifier = Modifier.weight(1f),
         )
@@ -307,7 +311,7 @@ fun MemoryPane(machine: Machine, memory: MemoryState, debug: Debug) {
                 },
                 onFailure = { memory.found = it.message ?: "that cannot be looked for" },
             )
-        }) { Text("Next") }
+        }) { Text(stringResource(R.string.next)) }
     }
     memory.found?.let { Text(it, fontSize = 11.sp, color = colors.onSurfaceVariant) }
 }
@@ -323,7 +327,7 @@ fun MemoryPane(machine: Machine, memory: MemoryState, debug: Debug) {
 fun WatchPane(machine: Machine, memory: MemoryState, debug: Debug, onChanged: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     if (debug.watches.isEmpty()) {
-        Text("Nothing is watched.", fontSize = 12.sp, color = colors.onSurfaceVariant)
+        Text(stringResource(R.string.nothing_is_watched), fontSize = 12.sp, color = colors.onSurfaceVariant)
     }
     debug.watches.forEach { w ->
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -336,7 +340,7 @@ fun WatchPane(machine: Machine, memory: MemoryState, debug: Debug, onChanged: ()
             TextButton(onClick = {
                 machine.watch(w.lo, w.hi, w.write, on = false)
                 onChanged()
-            }) { Text("Remove") }
+            }) { Text(stringResource(R.string.remove)) }
         }
     }
 
@@ -344,7 +348,7 @@ fun WatchPane(machine: Machine, memory: MemoryState, debug: Debug, onChanged: ()
         OutlinedTextField(
             value = memory.watchLo,
             onValueChange = { memory.watchLo = hexOnly(it) },
-            label = { Text("From") },
+            label = { Text(stringResource(R.string.from)) },
             singleLine = true,
             modifier = Modifier.weight(1f),
         )
@@ -352,7 +356,7 @@ fun WatchPane(machine: Machine, memory: MemoryState, debug: Debug, onChanged: ()
             value = memory.watchHi,
             onValueChange = { memory.watchHi = hexOnly(it) },
             // One address is the common case, so an empty "to" means just "from".
-            label = { Text("To (blank for one)") },
+            label = { Text(stringResource(R.string.to_blank_for_one)) },
             singleLine = true,
             modifier = Modifier.weight(1f),
         )
@@ -371,11 +375,11 @@ fun WatchPane(machine: Machine, memory: MemoryState, debug: Debug, onChanged: ()
         Button(enabled = fresh(write = true), onClick = {
             machine.watch(lo!!, hi!!, write = true, on = true)
             onChanged()
-        }) { Text("Watch writes") }
+        }) { Text(stringResource(R.string.watch_writes)) }
         Button(enabled = fresh(write = false), onClick = {
             machine.watch(lo!!, hi!!, write = false, on = true)
             onChanged()
-        }) { Text("Watch reads") }
+        }) { Text(stringResource(R.string.watch_reads)) }
     }
     Text(
         "It stops on the instruction after the one that touched the range. Watches are part of " +

@@ -37,6 +37,8 @@ import org.retrostack.trs80.Machine
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
+import androidx.compose.ui.res.stringResource
+import org.retrostack.trs80.R
 
 /**
  * A two-handed game pad, drawn over the screen.
@@ -156,10 +158,11 @@ private fun Stick(
     val ink = Color.White.copy(alpha = alpha)
     val dim = Color.White.copy(alpha = alpha * 0.35f)
 
+    val joystickName = stringResource(R.string.joystick)
     Box(
         modifier
             .semantics {
-                contentDescription = "joystick"
+                contentDescription = joystickName
                 val tx = ((thumb shr 16) and 0xFFFF).toShort() / 1000f
                 val ty = (thumb and 0xFFFF).toShort() / 1000f
                 stateDescription = stickDirection(tx, ty, pad.deadZone)

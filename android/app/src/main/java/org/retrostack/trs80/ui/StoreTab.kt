@@ -50,6 +50,8 @@ import org.retrostack.trs80.Machine
 import org.retrostack.trs80.StoreRows
 import org.retrostack.trs80.UnreadableJob
 import org.retrostack.trs80.carry
+import androidx.compose.ui.res.stringResource
+import org.retrostack.trs80.R
 
 /**
  * What the RetroStore tab keeps while the media sheet is closed, and the requests it carries.
@@ -125,7 +127,7 @@ fun StoreTab(store: StoreState, onLoad: (String) -> Unit, onSwitch: (String) -> 
     when (rows.status) {
         "failed" -> {
             Text(rows.why, color = colors.error, modifier = Modifier.padding(vertical = 8.dp))
-            Button(onClick = { store.open(again = true) }) { Text("Try again") }
+            Button(onClick = { store.open(again = true) }) { Text(stringResource(R.string.try_again)) }
         }
 
         "ready" -> {
@@ -137,7 +139,7 @@ fun StoreTab(store: StoreState, onLoad: (String) -> Unit, onSwitch: (String) -> 
                     modifier = Modifier.weight(1f),
                 )
                 if (rows.retry) {
-                    TextButton(onClick = { store.open(again = true) }) { Text("Try again") }
+                    TextButton(onClick = { store.open(again = true) }) { Text(stringResource(R.string.try_again)) }
                 }
             }
             // Hundreds of titles, and nothing to find one by.
@@ -145,8 +147,8 @@ fun StoreTab(store: StoreState, onLoad: (String) -> Unit, onSwitch: (String) -> 
             OutlinedTextField(
                 value = filter,
                 onValueChange = { filter = it },
-                label = { Text("Filter") },
-                placeholder = { Text("part of a name or an author") },
+                label = { Text(stringResource(R.string.filter)) },
+                placeholder = { Text(stringResource(R.string.part_of_a_name_or_an_author)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
             )
@@ -181,7 +183,7 @@ fun StoreTab(store: StoreState, onLoad: (String) -> Unit, onSwitch: (String) -> 
         ) {
             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
             Spacer(Modifier.width(12.dp))
-            Text("Asking retrostore.org for its Model I titles…")
+            Text(stringResource(R.string.asking_retrostore_org_for_its_model_i_titles_more))
         }
     }
 }
@@ -246,8 +248,8 @@ private fun StoreRow(
             ) {
                 when (title.state) {
                     "ready" -> Button(onClick = onLoad) { Text(title.button ?: "Load") }
-                    "waiting" -> OutlinedButton(onClick = {}, enabled = false) { Text("Fetching…") }
-                    else -> OutlinedButton(onClick = {}, enabled = false) { Text("Load") }
+                    "waiting" -> OutlinedButton(onClick = {}, enabled = false) { Text(stringResource(R.string.fetching_more)) }
+                    else -> OutlinedButton(onClick = {}, enabled = false) { Text(stringResource(R.string.load)) }
                 }
                 if (title.state == "blocked" && title.switch != null) {
                     Button(onClick = onSwitch) { Text(title.switch) }

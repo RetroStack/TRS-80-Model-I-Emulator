@@ -48,6 +48,8 @@ import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import java.util.Locale
+import androidx.compose.ui.res.stringResource
+import org.retrostack.trs80.R
 
 /**
  * The bar of things that do something.
@@ -205,8 +207,8 @@ fun Toolbar(
                 .padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(Icon.POWER, "Power", onPower, label = "Power off and on")
-            IconButton(Icon.RESET, "Reset", onReset, label = "Reset button")
+            IconButton(Icon.POWER, stringResource(R.string.power), onPower, label = stringResource(R.string.power_off_and_on))
+            IconButton(Icon.RESET, stringResource(R.string.reset), onReset, label = stringResource(R.string.reset_button))
             // Resume, as the desktop and the debug controls say it: it was Run here.
             IconButton(
                 if (paused) Icon.PLAY else Icon.PAUSE,
@@ -226,7 +228,7 @@ fun Toolbar(
             if (plan.more.isNotEmpty()) {
                 MoreMenu(plan.more.reversed(), ::action, ::enabled)
             }
-            IconButton(Icon.GEAR, "Settings", onSettings)
+            IconButton(Icon.GEAR, stringResource(R.string.settings), onSettings)
         }
     }
 }
@@ -237,7 +239,7 @@ private fun MoreMenu(tools: List<Tool>, action: (Tool) -> () -> Unit, enabled: (
     var open by remember { mutableStateOf(false) }
     val ink = MaterialTheme.colorScheme.onSurfaceVariant
     Box {
-        IconButton(Icon.MORE, "More", { open = true })
+        IconButton(Icon.MORE, stringResource(R.string.more), { open = true })
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             tools.forEach { tool ->
                 DropdownMenuItem(
@@ -376,6 +378,7 @@ private fun SpeedGroup(speed: Double, onSpeed: (Double) -> Unit) {
             textAlign = TextAlign.End,
         )
         Spacer(Modifier.width(6.dp))
+        val speedName = stringResource(R.string.speed)
         Slider(
             value = log10(shown.coerceIn(0.1, 20.0)).toFloat(),
             onValueChange = { onSpeed(10.0.pow(it.toDouble())) },
@@ -383,7 +386,7 @@ private fun SpeedGroup(speed: Double, onSpeed: (Double) -> Unit) {
             modifier = Modifier
                 .width(140.dp)
                 .semantics {
-                    contentDescription = "Speed"
+                    contentDescription = speedName
                     stateDescription = speedSays(speed)
                 },
             colors = SliderDefaults.colors(
@@ -394,8 +397,9 @@ private fun SpeedGroup(speed: Double, onSpeed: (Double) -> Unit) {
             ),
         )
         Spacer(Modifier.width(4.dp))
+        val maxName = stringResource(R.string.max_speed)
         Text(
-            "Max",
+            stringResource(R.string.max),
             style = Mono,
             color = if (max) MaterialTheme.colorScheme.primary
             else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -405,7 +409,7 @@ private fun SpeedGroup(speed: Double, onSpeed: (Double) -> Unit) {
                 .clip(RoundedCornerShape(4.dp))
                 // A switch, on at Max: a tap there goes back to 1x.
                 .toggleable(value = max, role = Role.Switch) { onSpeed(if (max) 1.0 else 0.0) }
-                .semantics { contentDescription = "Max speed" }
+                .semantics { contentDescription = maxName }
                 .padding(horizontal = 10.dp, vertical = 12.dp),
             textAlign = TextAlign.Center,
         )

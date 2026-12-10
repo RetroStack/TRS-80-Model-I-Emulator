@@ -71,6 +71,8 @@ import org.retrostack.trs80.Look
 import org.retrostack.trs80.Machine
 import org.retrostack.trs80.MediaKind
 import java.util.Locale
+import androidx.compose.ui.res.stringResource
+import org.retrostack.trs80.R
 
 /**
  * The sheets: settings, media, and the debugger.
@@ -151,7 +153,7 @@ fun PadSheet(machine: Machine, pad: Machine.Pad, onPad: (Machine.Pad) -> Unit) {
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
-        Text("Game pad", style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.game_pad), style = MaterialTheme.typography.titleMedium)
 
         Toggle(
             "Show the pad",
@@ -174,18 +176,18 @@ fun PadSheet(machine: Machine, pad: Machine.Pad, onPad: (Machine.Pad) -> Unit) {
             pad.diagonals,
         ) { store(pad.copy(diagonals = it)) }
 
-        Heading("Size and opacity")
-        Amount("Size", pad.scale, 70..140) { store(pad.copy(scale = it)) }
-        Amount("Opacity", pad.opacity, 20..100) { store(pad.copy(opacity = it)) }
-        Amount("Dead zone", pad.deadZone, 10..50) { store(pad.copy(deadZone = it)) }
+        Heading(stringResource(R.string.size_and_opacity))
+        Amount(stringResource(R.string.size), pad.scale, 70..140) { store(pad.copy(scale = it)) }
+        Amount(stringResource(R.string.opacity), pad.opacity, 20..100) { store(pad.copy(opacity = it)) }
+        Amount(stringResource(R.string.dead_zone), pad.deadZone, 10..50) { store(pad.copy(deadZone = it)) }
 
-        Heading("What the stick does")
-        Assign("Up", pad.stick.up) { picking = "up" }
-        Assign("Down", pad.stick.down) { picking = "down" }
-        Assign("Left", pad.stick.left) { picking = "left" }
-        Assign("Right", pad.stick.right) { picking = "right" }
+        Heading(stringResource(R.string.what_the_stick_does))
+        Assign(stringResource(R.string.up), pad.stick.up) { picking = "up" }
+        Assign(stringResource(R.string.down), pad.stick.down) { picking = "down" }
+        Assign(stringResource(R.string.left), pad.stick.left) { picking = "left" }
+        Assign(stringResource(R.string.right), pad.stick.right) { picking = "right" }
 
-        Heading("What the buttons do")
+        Heading(stringResource(R.string.what_the_buttons_do))
         pad.buttons.forEachIndexed { i, button ->
             // Named by where the thumb finds them, not by their index: "button 1" means
             // nothing when you are looking at two circles.
@@ -294,8 +296,8 @@ private fun KeyPicker(
     // the app has exactly one `ModalBottomSheet`, in `MainActivity`, which owns all of them.
     AlertDialog(
         onDismissRequest = onClose,
-        confirmButton = { TextButton(onClick = onClose) { Text("Cancel") } },
-        title = { Text("Pick a key") },
+        confirmButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) } },
+        title = { Text(stringResource(R.string.pick_a_key)) },
         text = {
             Column(
                 Modifier
@@ -306,10 +308,11 @@ private fun KeyPicker(
                 OutlinedTextField(
                     value = typed,
                     onValueChange = { typed = it },
-                    placeholder = { Text("Find a key") },
+                    placeholder = { Text(stringResource(R.string.find_a_key)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                val assignedWord = stringResource(R.string.assigned)
                 keysMatching(keys, typed).forEach { key ->
                     val chosen = key.code == current
                     Text(
@@ -317,7 +320,7 @@ private fun KeyPicker(
                         Modifier
                             .fillMaxWidth()
                             .clickable { onPick(key) }
-                            .semantics { if (chosen) stateDescription = "assigned" }
+                            .semantics { if (chosen) stateDescription = assignedWord }
                             .padding(vertical = 10.dp),
                         color = if (chosen) MaterialTheme.colorScheme.primary else Color.Unspecified,
                     )
@@ -415,9 +418,9 @@ fun SettingsSheet(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
-        Text("Settings", style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.settings), style = MaterialTheme.typography.titleMedium)
 
-        Heading("Display")
+        Heading(stringResource(R.string.display))
         Toggle(
             "Green phosphor",
             "For anyone who had a monitor rather than a television",
@@ -430,7 +433,7 @@ fun SettingsSheet(
         ) { onLook(look.copy(scanlines = it)) }
 
         // The same switch as the speaker lamp, which was the only one.
-        Heading("Sound")
+        Heading(stringResource(R.string.sound))
         Toggle(
             "Sound",
             "What the cassette port plays, through the speaker. The speaker lamp on the " +
@@ -441,10 +444,10 @@ fun SettingsSheet(
         HorizontalDivider(Modifier.padding(vertical = 10.dp))
 
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Heading("Machine")
+            Heading(stringResource(R.string.machine))
             Spacer(Modifier.weight(1f))
             Box {
-                OutlinedButton(onClick = { presetsOpen = true }) { Text("Presets") }
+                OutlinedButton(onClick = { presetsOpen = true }) { Text(stringResource(R.string.presets)) }
                 DropdownMenu(presetsOpen, onDismissRequest = { presetsOpen = false }) {
                     presets.forEach { (name, describes) ->
                         // What it is first, its id under it: an id like ei-48k-doubler led.
@@ -506,7 +509,7 @@ fun SettingsSheet(
                 ei.optBoolean("rtc", true),
                 rowOf(Lamp.CLOCK),
             ) { set("rtc", it) }
-            Pick("Printer", choices["printers"].orEmpty(), printer, rowOf(Lamp.PRINTER)) {
+            Pick(stringResource(R.string.printer), choices["printers"].orEmpty(), printer, rowOf(Lamp.PRINTER)) {
                 set("printer", it)
             }
             Toggle(
@@ -646,10 +649,10 @@ internal fun applyLabel(changes: Int): String = when (changes) {
 fun DiscardSetup(onDiscard: () -> Unit, onKeep: () -> Unit) {
     AlertDialog(
         onDismissRequest = onKeep,
-        title = { Text("Discard the changes to this machine?") },
-        text = { Text("They have not been applied, so the machine is as it was.") },
-        confirmButton = { TextButton(onClick = onDiscard) { Text("Discard") } },
-        dismissButton = { TextButton(onClick = onKeep) { Text("Keep editing") } },
+        title = { Text(stringResource(R.string.discard_the_changes_to_this_machine)) },
+        text = { Text(stringResource(R.string.they_have_not_been_applied_so_the_machine_is_as)) },
+        confirmButton = { TextButton(onClick = onDiscard) { Text(stringResource(R.string.discard)) } },
+        dismissButton = { TextButton(onClick = onKeep) { Text(stringResource(R.string.keep_editing)) } },
     )
 }
 
@@ -750,9 +753,9 @@ fun MediaSheet(
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Media", style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.media), style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.weight(1f))
-            if (tab == MediaTab.LIBRARY) Button(onClick = onPick) { Text("Add a file…") }
+            if (tab == MediaTab.LIBRARY) Button(onClick = onPick) { Text(stringResource(R.string.add_a_file_more)) }
         }
         MediaTabs(tab, onTab)
 
@@ -771,7 +774,7 @@ fun MediaSheet(
             return@Column
         }
 
-        Heading("Drives")
+        Heading(stringResource(R.string.drives))
         if (!diskFitted) {
             Text(
                 "No floppy controller fitted. Switch one on in Settings — the controller " +
@@ -811,7 +814,7 @@ fun MediaSheet(
             }
         }
 
-        Heading("Decks")
+        Heading(stringResource(R.string.decks))
         for (i in 0 until (decks?.length() ?: 0)) {
             val d = decks!!.getJSONObject(i)
             // Deck 1 only where an Expansion Interface can select it.
@@ -836,7 +839,7 @@ fun MediaSheet(
         )
         PrinterRow(details.optJSONObject("printout"), machine::printout, machine::clearPrintout)
 
-        Heading("Library")
+        Heading(stringResource(R.string.library))
         // While a picked or opened file is copied in: a large .wav took long enough that the
         // sheet looked as if nothing had happened.
         addingLine(adding)?.let { line ->
@@ -897,7 +900,7 @@ fun MediaSheet(
                         onValueChange = { typed = it },
                         singleLine = true,
                         enabled = held == null,
-                        label = { Text("New name") },
+                        label = { Text(stringResource(R.string.new_name)) },
                     )
                     // Why Rename is greyed, said as it is typed.
                     if (problem != null && typed != file.name || held != null) {
@@ -920,9 +923,9 @@ fun MediaSheet(
                         else machine.fail("${file.name} could not be renamed")
                         onFilesChanged()
                     },
-                ) { Text("Rename") }
+                ) { Text(stringResource(R.string.rename)) }
             },
-            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 
@@ -943,7 +946,7 @@ fun MediaSheet(
                         if (file.delete()) machine.say("deleted ${file.name}")
                         else machine.fail("${file.name} could not be deleted")
                         onFilesChanged()
-                    }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                    }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
                 }
             },
             dismissButton = {
@@ -1015,7 +1018,7 @@ private fun RecordingRow(
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Record", style = Mono, modifier = Modifier.width(64.dp))
+            Text(stringResource(R.string.record), style = Mono, modifier = Modifier.width(64.dp))
             Text(
                 cassette?.optString("recordingLine").orEmpty(),
                 Modifier.weight(1f),
@@ -1023,11 +1026,11 @@ private fun RecordingRow(
                 color = colors.onSurfaceVariant,
             )
             if (recording) {
-                OutlinedButton(onClick = onStop) { Text("Stop") }
+                OutlinedButton(onClick = onStop) { Text(stringResource(R.string.stop)) }
             } else {
                 OutlinedButton(onClick = {
                     if (recordAsks(unsaved, recording)) asking = true else onRecord()
-                }) { Text("Record") }
+                }) { Text(stringResource(R.string.record)) }
             }
         }
         if (unsaved && !recording) {
@@ -1044,21 +1047,21 @@ private fun RecordingRow(
                 Button(enabled = file != null, onClick = {
                     file?.let(onSave)
                     typed = ""
-                }) { Text("Save") }
+                }) { Text(stringResource(R.string.save)) }
             }
         }
     }
     if (asking) {
         AlertDialog(
             onDismissRequest = { asking = false },
-            text = { Text("Record again? The take that was not saved is thrown away.") },
+            text = { Text(stringResource(R.string.record_again_the_take_that_was_not_saved_is_thro)) },
             confirmButton = {
                 TextButton(onClick = {
                     asking = false
                     onRecord()
-                }) { Text("Record", color = colors.error) }
+                }) { Text(stringResource(R.string.record), color = colors.error) }
             },
-            dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { asking = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 }
@@ -1075,7 +1078,7 @@ private fun PrinterRow(printout: JSONObject?, text: () -> String, onClear: () ->
     val dropped = printout.optLong("dropped")
     // Read again only when the count moves, not every time the sheet redraws.
     val shown = remember(held, dropped) { text() }
-    Heading("Printer")
+    Heading(stringResource(R.string.printer))
     Text(
         printout.optString("line"),
         fontSize = 12.sp,
@@ -1091,7 +1094,7 @@ private fun PrinterRow(printout: JSONObject?, text: () -> String, onClear: () ->
                 .verticalScroll(rememberScrollState()),
         )
     }
-    OutlinedButton(enabled = held > 0, onClick = onClear) { Text("Clear") }
+    OutlinedButton(enabled = held > 0, onClick = onClear) { Text(stringResource(R.string.clear)) }
 }
 
 /** Which of the media sheet's two tabs is showing. */
@@ -1136,7 +1139,7 @@ private fun Slot(
             TextButton(onClick = act) { Text(caption) }
         }
         if (holding != null) {
-            OutlinedButton(onClick = onEject) { Text("Eject") }
+            OutlinedButton(onClick = onEject) { Text(stringResource(R.string.eject)) }
         }
     }
 }
@@ -1193,7 +1196,7 @@ private fun LibraryRow(
             Button(onClick = { onLoad(action, choice.into) }) { Text(choice.says) }
             if (choice.choosable) {
                 Box {
-                    TextButton(onClick = { choosing = true }) { Text("Other…") }
+                    TextButton(onClick = { choosing = true }) { Text(stringResource(R.string.other_more)) }
                     DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
                         for ((slot, says) in choice.targets) {
                             DropdownMenuItem(text = { Text(says) }, onClick = {
@@ -1225,12 +1228,12 @@ private fun LibraryRow(
         // Share, Export and Delete: the only ways a file leaves the app's private storage. And
         // Rename, so a library is not stuck with the names files arrived with.
         Box {
-            IconButton(Icon.MORE, "More", { menu = true })
+            IconButton(Icon.MORE, stringResource(R.string.more), { menu = true })
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text("Share") }, onClick = { menu = false; onShare() })
-                DropdownMenuItem(text = { Text("Export…") }, onClick = { menu = false; onExport() })
-                DropdownMenuItem(text = { Text("Rename…") }, onClick = { menu = false; onRename() })
-                DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; onDelete() })
+                DropdownMenuItem(text = { Text(stringResource(R.string.share)) }, onClick = { menu = false; onShare() })
+                DropdownMenuItem(text = { Text(stringResource(R.string.export_more)) }, onClick = { menu = false; onExport() })
+                DropdownMenuItem(text = { Text(stringResource(R.string.rename_more)) }, onClick = { menu = false; onRename() })
+                DropdownMenuItem(text = { Text(stringResource(R.string.delete)) }, onClick = { menu = false; onDelete() })
             }
         }
     }
@@ -1294,7 +1297,7 @@ fun DebuggerSheet(machine: Machine, onClose: () -> Unit) {
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Debugger", style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.debugger), style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.weight(1f))
             // The editor's strip draws the same five.
             DebugControls(machine, paused, atPc = true, onAtPc = { at = "" })
@@ -1302,26 +1305,26 @@ fun DebuggerSheet(machine: Machine, onClose: () -> Unit) {
         // A halted processor and dropped audio frames: read every frame and shown nowhere.
         debug.condition?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
 
-        Heading("Registers")
+        Heading(stringResource(R.string.registers))
         RegisterPills(debug.groups, debug.flash)
 
-        Heading("Disassembly")
+        Heading(stringResource(R.string.disassembly))
         OutlinedTextField(
             value = at,
             // Hex digits only, as the memory pane keeps them: any letter got in, and a field
             // that did not read as hex silently showed PC instead.
             onValueChange = { at = hexOnly(it) },
-            label = { Text("From (hex, blank for PC)") },
+            label = { Text(stringResource(R.string.from_hex_blank_for_pc)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
         Text(listing, style = Mono)
 
-        Heading("Memory")
+        Heading(stringResource(R.string.memory))
         OutlinedTextField(
             value = memAt,
             onValueChange = { memAt = hexOnly(it) },
-            label = { Text("At (hex)") },
+            label = { Text(stringResource(R.string.at_hex)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -1337,6 +1340,6 @@ fun DebuggerSheet(machine: Machine, onClose: () -> Unit) {
         )
 
         Spacer(Modifier.padding(6.dp))
-        OutlinedButton(onClick = onClose) { Text("Close") }
+        OutlinedButton(onClick = onClose) { Text(stringResource(R.string.close)) }
     }
 }

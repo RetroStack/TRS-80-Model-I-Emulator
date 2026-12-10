@@ -88,6 +88,7 @@ import org.retrostack.trs80.ui.StoreState
 import org.retrostack.trs80.ui.Toolbar
 import org.retrostack.trs80.ui.Trs80Theme
 import java.io.File
+import androidx.compose.ui.res.stringResource
 
 /**
  * Whether the file in an intent is opened: only when it is new. A recreation the manifest does
@@ -648,7 +649,7 @@ private fun Emulator(
                 )
                 DropdownMenu(expanded = pasting, onDismissRequest = { pasting = false }) {
                     DropdownMenuItem(
-                        text = { Text("Paste into the machine") },
+                        text = { Text(stringResource(R.string.paste_into_the_machine)) },
                         onClick = {
                             pasting = false
                             val text = clipboard.getText()?.text

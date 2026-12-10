@@ -20,6 +20,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.retrostack.trs80.BuildConfig
 import org.retrostack.trs80.Machine
+import androidx.compose.ui.res.stringResource
+import org.retrostack.trs80.R
 
 /*
  * Which build this is, and what a maintainer asks for first.
@@ -70,7 +72,7 @@ fun AboutBlock(machine: Machine) {
     val engine = remember { runCatching { Machine.about() }.getOrDefault(emptyList()) }
     var said by remember { mutableStateOf<String?>(null) }
     Column(Modifier.padding(top = 12.dp)) {
-        Heading("About")
+        Heading(stringResource(R.string.about))
         for (line in app + engine) {
             Text(line, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -86,7 +88,7 @@ fun AboutBlock(machine: Machine) {
                 }
             },
             modifier = Modifier.padding(top = 6.dp),
-        ) { Text("Copy diagnostics") }
+        ) { Text(stringResource(R.string.copy_diagnostics)) }
         said?.let {
             Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

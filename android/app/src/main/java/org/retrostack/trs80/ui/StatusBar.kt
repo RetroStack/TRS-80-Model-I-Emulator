@@ -51,6 +51,8 @@ import org.retrostack.trs80.Lamp
 import org.retrostack.trs80.Machine
 import org.retrostack.trs80.Status
 import java.util.Locale
+import androidx.compose.ui.res.stringResource
+import org.retrostack.trs80.R
 
 /**
  * The readout: what the machine is, and what it is doing.
@@ -133,7 +135,7 @@ private fun RowScope.Readouts(
     // Offered for a few seconds after Power or a load, which threw memory away.
     if (undo != null) {
         Spacer(Modifier.width(8.dp))
-        TextButton(onClick = onUndo) { Text("Undo", style = Mono) }
+        TextButton(onClick = onUndo) { Text(stringResource(R.string.undo), style = Mono) }
     }
 
     // Whatever happened last, truncated rather than allowed to push the lamps off the
@@ -151,7 +153,7 @@ private fun RowScope.Readouts(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .weight(1f)
-                .clickable(onClickLabel = "show recent messages", onClick = onMessage)
+                .clickable(onClickLabel = stringResource(R.string.show_recent_messages), onClick = onMessage)
                 .semantics { liveRegion = LiveRegionMode.Polite },
         )
     } else {
@@ -190,7 +192,7 @@ fun MessagesDialog(history: List<Machine.Message>, onDismiss: () -> Unit) {
     val now = System.nanoTime()
     AlertDialog(
         onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
         dismissButton = {
             TextButton(
                 onClick = {
@@ -198,9 +200,9 @@ fun MessagesDialog(history: List<Machine.Message>, onDismiss: () -> Unit) {
                     board?.setPrimaryClip(ClipData.newPlainText("TRS-80 messages", messagesText(history, now)))
                 },
                 enabled = history.isNotEmpty(),
-            ) { Text("Copy") }
+            ) { Text(stringResource(R.string.copy)) }
         },
-        title = { Text("Recent messages") },
+        title = { Text(stringResource(R.string.recent_messages)) },
         text = {
             Column(
                 Modifier
@@ -208,7 +210,7 @@ fun MessagesDialog(history: List<Machine.Message>, onDismiss: () -> Unit) {
                     .heightIn(max = 380.dp)
                     .verticalScroll(rememberScrollState()),
             ) {
-                if (history.isEmpty()) Text("Nothing has been said yet.")
+                if (history.isEmpty()) Text(stringResource(R.string.nothing_has_been_said_yet))
                 history.asReversed().forEach { m ->
                     Text(
                         ago(now - m.at),
@@ -249,6 +251,7 @@ fun LampRow(lamps: List<Lamp.State>, onLamp: (Lamp) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Lamp.entries.forEachIndexed { i, lamp ->
             val state = lamps.getOrElse(i) { Lamp.State(Lamp.Level.IDLE, false) }
+            val soundName = stringResource(R.string.sound_lamp)
             // Amber *replaces* the level's colour rather than blending with it: a flash
             // has to be legible over all four levels, and `Absent` is a 0.3 alpha, so a
             // blend would land somewhere different for every lamp.
@@ -264,7 +267,7 @@ fun LampRow(lamps: List<Lamp.State>, onLamp: (Lamp) -> Unit) {
                         role = Role.Switch,
                         onValueChange = { onLamp(lamp) },
                     )
-                    .semantics { contentDescription = "sound" }
+                    .semantics { contentDescription = soundName }
             } else {
                 Modifier
                     .clickable(

@@ -300,6 +300,7 @@ pub fn format_track_mixed(
     }
 
     for (i, &(id, dam, density)) in sectors.iter().enumerate() {
+        let sector_from = bytes.len();
         // An address mark's offset is a `u16`, so a track long enough to push one past
         // 65,535 cannot describe it. Stopping is the only honest option: truncating the
         // offset wraps it to near the start of the track, where `sector_at` decodes gap
@@ -341,8 +342,15 @@ pub fn format_track_mixed(
             }
         }
 
-        // Data field: the mark, blank data, and its CRC.
+        // Data field: the mark, blank data, and its CRC. The mark's offset is 16 bits too, so a
+        // sector whose ID fitted but whose mark would not is taken back off, and the track
+        // ends before it, as it does for an ID that would not fit.
         let dam_at = bytes.len();
+        if dam_at > usize::from(u16::MAX) {
+            bytes.truncate(sector_from);
+            idams.pop();
+            break;
+        }
         bytes.push(dam.byte());
         let len = id.len();
         bytes.extend(core::iter::repeat_n(data_fill, len));

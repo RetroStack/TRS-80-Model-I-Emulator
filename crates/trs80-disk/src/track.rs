@@ -149,7 +149,9 @@ impl Track {
         let mut dam = None;
         for k in 1..=budget {
             let off = at + 7 + k as usize;
-            if off >= self.bytes.len() {
+            // A mark's offset is 16 bits, as an ID field's is: one past that cannot be
+            // described, and cut down it named bytes near the start of the track.
+            if off >= self.bytes.len() || off > usize::from(u16::MAX) {
                 break;
             }
             if let Some(d) = Dam::from_byte(self.bytes[off]) {
@@ -375,6 +377,32 @@ impl Track {
 mod tests {
     use super::*;
     use alloc::vec;
+
+    /// A data address mark past the 16-bit offsets a track records is not found, rather than
+    /// found at its offset cut to 16 bits, which landed near the start of the track: the
+    /// sector's data was then read from, and written over, the wrong bytes.
+    #[test]
+    fn a_data_mark_past_64k_is_not_found_at_a_wrapped_offset() {
+        let id = 65_520usize;
+        let mut bytes = vec![0xFF; 66_000];
+        let field = [IDAM, 0, 0, 0, 1];
+        bytes[id..id + 5].copy_from_slice(&field);
+        bytes[id + 5..id + 7].copy_from_slice(&crc16(&field).to_be_bytes());
+        bytes[id + 24] = Dam::Fb.byte();
+        let track = Track::new(
+            bytes,
+            vec![crate::Idam {
+                offset: id as u16,
+                density: Density::Single,
+            }],
+        );
+        let found = track.sector_at(0).expect("the ID field is there");
+        assert!(
+            found.dam.is_none_or(|(mark, _)| usize::from(mark) > id),
+            "{:?}",
+            found.dam
+        );
+    }
 
     /// Write Sector lays a data field down after an ID field that has none, where the
     /// controller writes one: after the gap it counts, its zeros and, in MFM, the syncs.

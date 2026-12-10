@@ -160,7 +160,9 @@ impl Program {
         let mut out = Vec::new();
         let mut addr = txttab;
         for line in &self.lines {
-            let next = addr.wrapping_add(5 + line.body.len() as u16);
+            // Wrapping, as the address does: a line past 64K has no true link, and
+            // [`Injection::prepare`] refuses a program with one before building it.
+            let next = addr.wrapping_add((5 + line.body.len()) as u16);
             out.extend_from_slice(&next.to_le_bytes());
             out.extend_from_slice(&line.number.to_le_bytes());
             out.extend_from_slice(&line.body);
@@ -469,14 +471,17 @@ impl Injection {
     /// `slack` is room left for the stack and string space; BASIC needs somewhere to
     /// run, and a program that exactly fills memory will fail in confusing ways.
     pub fn prepare(p: &Program, txttab: u16, memsiz: u16, slack: u16) -> Result<Injection, TooBig> {
-        let image = p.image_at(txttab);
-        let end = txttab as u32 + image.len() as u32;
-        if end + slack as u32 > memsiz as u32 {
+        // Measured before the image is built: a line too long for its 16-bit link cannot be
+        // linked at all, and building it first overflowed the link's arithmetic.
+        let size = p.lines.iter().map(|l| 5 + l.body.len() as u64).sum::<u64>() + 2;
+        let end = u64::from(txttab) + size;
+        if end + u64::from(slack) > u64::from(memsiz) {
             return Err(TooBig {
-                needed: end + slack as u32,
+                needed: u32::try_from(end + u64::from(slack)).unwrap_or(u32::MAX),
                 available: memsiz as u32,
             });
         }
+        let image = p.image_at(txttab);
         Ok(Injection { txttab, image })
     }
 
@@ -507,6 +512,19 @@ impl core::error::Error for TooBig {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A line longer than its 16-bit link can span is refused as too big, not linked: the
+    /// link's arithmetic overflowed and panicked for a body a few bytes short of 64K.
+    #[test]
+    fn a_line_too_long_to_link_is_too_big_rather_than_a_panic() {
+        let p = Program {
+            lines: vec![Line {
+                number: 10,
+                body: vec![b' '; 65_533],
+            }],
+        };
+        assert!(Injection::prepare(&p, 0x42E9, 0xFFFF, 0).is_err());
+    }
     use alloc::string::ToString;
     use alloc::vec;
 

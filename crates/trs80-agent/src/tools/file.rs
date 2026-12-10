@@ -187,7 +187,7 @@ impl Agent {
                 self.seen = None; // its screen version no longer matches ours
                 format!("restored {name:?}")
             }
-            ("list", _) => self.session.with(|ctx| {
+            ("list", "checkpoint") => self.session.with(|ctx| {
                 if ctx.checkpoints.is_empty() {
                     "no checkpoints".into()
                 } else {
@@ -198,9 +198,17 @@ impl Agent {
                         .join(" ")
                 }
             }),
-            ("drop", _) => {
+            ("drop", "checkpoint") => {
                 let n = name.clone();
-                self.session.with(move |ctx| ctx.checkpoints.remove(&n));
+                // Said when there was nothing to drop: "dropped" for a name never saved reads
+                // as success to a caller that misspelled it.
+                if self
+                    .session
+                    .with(move |ctx| ctx.checkpoints.remove(&n))
+                    .is_none()
+                {
+                    return Err(ToolError::NoCheckpoint(name));
+                }
                 format!("dropped {name:?}")
             }
             ("save", "snapshot") => {
@@ -638,8 +646,8 @@ impl Agent {
                     format!("wrote {n} bytes to {shown}")
                 }
             }
-            // Not "drop": that already means deleting a checkpoint.
-            ("eject", _) => {
+            // Not "drop": that already means deleting a checkpoint. A tape's kinds, or none.
+            ("eject", k) if tape_kind(k) || r.kind.is_none() => {
                 let deck = check_deck(r.deck)?;
                 self.session.with(move |ctx| {
                     let m = &mut ctx.machine;
@@ -647,7 +655,7 @@ impl Agent {
                 });
                 format!("deck{deck} ejected")
             }
-            ("record", _) => {
+            ("record", k) if tape_kind(k) || r.kind.is_none() => {
                 let deck = check_deck(r.deck)?;
                 self.session.with(move |ctx| {
                     let now = ctx.machine.cycles();
@@ -776,6 +784,11 @@ pub fn snapshot_from(bytes: &[u8]) -> Result<trs80_core::Snapshot, String> {
         Ok(_) => {}
     }
     postcard::from_bytes(bytes).map_err(|_| NOT_A_STATE.to_string())
+}
+
+/// Whether `kind` names a tape, which is what `eject` and `record` act on.
+fn tape_kind(kind: &str) -> bool {
+    matches!(kind, "cas" | "wav" | "cpt" | "tape")
 }
 
 #[cfg(test)]

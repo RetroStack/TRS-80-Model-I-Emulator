@@ -1,7 +1,7 @@
 //! The tape, assembler, BASIC and audio surfaces, end to end through the dispatcher.
 
 use trs80_agent::root::Root;
-use trs80_agent::{Agent, FileReq, KeyReq, MemReq, Request, RunReq, StateReq};
+use trs80_agent::{Agent, DebugReq, FileReq, KeyReq, MemReq, Request, RunReq, StateReq};
 use trs80_core::{MachineConfig, Roms};
 use trs80_host::{Session, Speed};
 
@@ -1958,6 +1958,140 @@ fn a_call_another_caller_cuts_short_says_so() {
     assert!(said.contains("another caller started a run"), "{said}");
     assert!(said.contains(" cancelled"), "the header says so: {said}");
     other.shutdown();
+}
+
+/// `drop` and `list` are for checkpoints, and `eject` and `record` for tapes: an op given a
+/// kind it does nothing to is refused. `drop` with `kind:"disk"` deleted the checkpoint
+/// called `default` and said `dropped "default"`; and dropping a checkpoint that was never
+/// there said the same.
+#[test]
+fn an_op_is_refused_for_a_kind_it_does_nothing_to() {
+    let mut a = booted();
+    call(
+        &mut a,
+        Request::Trs80File(FileReq {
+            op: "save".into(),
+            ..Default::default()
+        }),
+    );
+    let refused = a.dispatch(Request::Trs80File(FileReq {
+        op: "drop".into(),
+        kind: Some("disk".into()),
+        ..Default::default()
+    }));
+    assert!(refused.is_err(), "drop of a disk was accepted");
+    let kept = call(
+        &mut a,
+        Request::Trs80File(FileReq {
+            op: "list".into(),
+            ..Default::default()
+        }),
+    );
+    assert!(kept.contains("default"), "the checkpoint went: {kept}");
+    let gone = a.dispatch(Request::Trs80File(FileReq {
+        op: "drop".into(),
+        name: Some("never-saved".into()),
+        ..Default::default()
+    }));
+    assert!(gone.is_err(), "a checkpoint that was not there was dropped");
+    for op in ["eject", "record"] {
+        let refused = a.dispatch(Request::Trs80File(FileReq {
+            op: op.into(),
+            kind: Some("snapshot".into()),
+            ..Default::default()
+        }));
+        assert!(refused.is_err(), "{op} of a snapshot was accepted");
+    }
+}
+
+/// `call` runs until the routine returns, so it is refused alongside what it would ignore.
+/// With `pause:true` it paused the machine and answered `ok` without calling anything.
+#[test]
+fn call_is_refused_alongside_what_it_would_ignore() {
+    let mut a = booted();
+    for extra in [
+        RunReq {
+            pause: Some(true),
+            ..Default::default()
+        },
+        RunReq {
+            until_text: Some("READY".into()),
+            ..Default::default()
+        },
+        RunReq {
+            until: Some("idle".into()),
+            ..Default::default()
+        },
+        RunReq {
+            since: Some(1),
+            ..Default::default()
+        },
+    ] {
+        let req = RunReq {
+            call: Some("0x7D00".into()),
+            ..extra
+        };
+        let said = a.dispatch(Request::Trs80Run(Box::new(req.clone())));
+        assert!(said.is_err(), "{req:?} was accepted");
+    }
+}
+
+/// A write that memory does not keep is reported. `wrote=N` came back for bytes written to ROM
+/// or to RAM the machine does not have, where nothing was stored.
+#[test]
+fn a_write_memory_does_not_keep_is_reported() {
+    let mut a = booted();
+    let said = call(
+        &mut a,
+        Request::Trs80Mem(MemReq {
+            addr: "0x9000".into(),
+            data: Some("AABB".into()),
+            ..Default::default()
+        }),
+    );
+    assert!(said.contains("not_stored=9000-9001"), "{said}");
+    let kept = call(
+        &mut a,
+        Request::Trs80Mem(MemReq {
+            addr: "0x7D00".into(),
+            data: Some("AABB".into()),
+            ..Default::default()
+        }),
+    );
+    assert!(
+        kept.contains("wrote=2") && !kept.contains("not_stored"),
+        "{kept}"
+    );
+}
+
+/// A watch whose end comes before its start is refused: it armed a range that could never
+/// fire and answered "watching 7D10-7D00".
+#[test]
+fn a_reversed_watch_is_refused() {
+    let mut a = booted();
+    let said = a.dispatch(Request::Trs80Debug(DebugReq {
+        op: "watch".into(),
+        addr: Some("0x7D10".into()),
+        end: Some("0x7D00".into()),
+        ..Default::default()
+    }));
+    assert!(said.is_err(), "a reversed range was armed");
+}
+
+/// The `delta` echo trims its rows, as a screen read does: it kept every row's trailing
+/// blanks, sixty-four characters a row whatever was on it.
+#[test]
+fn the_delta_echo_is_trimmed() {
+    let mut a = booted();
+    let said = call(
+        &mut a,
+        Request::Trs80Key(KeyReq {
+            text: Some("PRINT 1\n".into()),
+            echo: Some("delta".into()),
+            ..Default::default()
+        }),
+    );
+    assert!(said.lines().all(|l| !l.ends_with(' ')), "{said:?}");
 }
 
 /// `call` takes the tighter of `ms` and `timeout_ms`, as `run` does.

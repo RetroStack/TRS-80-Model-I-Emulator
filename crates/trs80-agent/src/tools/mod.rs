@@ -349,6 +349,19 @@ impl Agent {
                 .ok_or_else(|| bad(format!("unknown speed {s:?}; use {}", Speed::ACCEPTS)))?;
             self.session.set_speed(speed);
         }
+        // `call` runs until the routine returns. Given a pause it paused and answered without
+        // calling; given a condition or a screen version it ignored them.
+        if r.call.is_some()
+            && (r.pause == Some(true)
+                || r.until.is_some()
+                || r.until_text.is_some()
+                || r.since.is_some())
+        {
+            return Err(bad(
+                "call runs until the routine returns; it takes no pause, until, until_text or \
+                 since — wait for the machine in a run of its own",
+            ));
+        }
         if r.pause == Some(true) {
             self.session.pause();
             return Ok(Response {
@@ -813,8 +826,11 @@ impl Agent {
             ))),
             "delta" => {
                 let since = self.seen.map(|(v, _)| v);
+                // Trimmed, as a screen read is by default: the derived `Default` says false,
+                // where the wire's default says true.
                 self.screen(ScreenReq {
                     since,
+                    trim: true,
                     ..Default::default()
                 })
                 .map(|r| r.body)
@@ -926,11 +942,21 @@ impl Agent {
             let bytes = encode::parse_hex(hex)
                 .ok_or_else(|| bad("data must be an even number of hex digits"))?;
             let n = bytes.len();
-            self.session
-                .with(move |ctx| ctx.machine.write_bytes(addr, &bytes));
+            // Read back in the same turn: ROM, and RAM the machine does not have, keep nothing
+            // of a write, and `wrote=N` alone read as success.
+            let lost = self.session.with(move |ctx| {
+                ctx.machine.write_bytes(addr, &bytes);
+                let back = ctx.machine.read_bytes(addr, bytes.len());
+                encode::differing_ranges(addr, &bytes, &back)
+            });
+            let note = if lost.is_empty() {
+                format!("wrote={n}")
+            } else {
+                format!("wrote={n} not_stored={lost}")
+            };
             return Ok(Response {
                 data: None,
-                header: self.header(&format!("wrote={n}")),
+                header: self.header(&note),
                 body: Body::Empty,
             });
         }
@@ -1501,6 +1527,13 @@ impl Agent {
             "watch" => {
                 let a = addr.ok_or_else(|| bad("watch needs an address"))?;
                 let b = end.unwrap_or(a);
+                // A range that ends before it starts never fires, and "watching 7D10-7D00"
+                // read as though it would.
+                if b < a {
+                    return Err(bad(format!(
+                        "end {b:04X} comes before addr {a:04X}; give the lower address as addr"
+                    )));
+                }
                 let write = r.write.unwrap_or(true);
                 self.session.with(move |ctx| {
                     let w = &mut ctx.machine.hw.watch;

@@ -69,6 +69,37 @@ pub fn commas(n: u64) -> String {
     out
 }
 
+/// Where `got` differs from `want`, both read from `addr` on, as ranges such as
+/// `9000-9003,9010`; empty when every byte matches. What a write to ROM, or to memory the
+/// machine does not have, leaves behind.
+pub fn differing_ranges(addr: u16, want: &[u8], got: &[u8]) -> String {
+    let shown = |(from, to): (u16, u16)| {
+        if from == to {
+            format!("{from:04X}")
+        } else {
+            format!("{from:04X}-{to:04X}")
+        }
+    };
+    let mut out: Vec<String> = Vec::new();
+    let mut run: Option<(u16, u16)> = None;
+    for (i, (w, g)) in want.iter().zip(got).enumerate() {
+        let at = addr.wrapping_add(i as u16);
+        match (w != g, run) {
+            (true, Some((from, to))) if to.wrapping_add(1) == at => run = Some((from, at)),
+            (true, open) => {
+                out.extend(open.map(shown));
+                run = Some((at, at));
+            }
+            (false, open) => {
+                out.extend(open.map(shown));
+                run = None;
+            }
+        }
+    }
+    out.extend(run.map(shown));
+    out.join(",")
+}
+
 /// Decode a hex string, tolerating spaces and commas between bytes.
 pub fn parse_hex(s: &str) -> Option<Vec<u8>> {
     let cleaned: String = s

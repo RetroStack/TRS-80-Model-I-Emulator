@@ -45,6 +45,7 @@ After the state, a note says how the call ended, when there is something to say:
 | `returned` | a `call` came back to its caller |
 | `no-return` | a `call` ran out of time without returning; the machine is put back as it was |
 | `wrote=12` | `trs80_mem` wrote that many bytes |
+| `not_stored=9000-9003` | those bytes of the write did not stay: ROM, or memory the machine does not have |
 | `region=0,0,64,16` | `trs80_screen` read that region, as `col,row,w,h` |
 
 ## Booting

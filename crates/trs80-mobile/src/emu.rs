@@ -256,9 +256,7 @@ impl Emu {
         tapes: Vec<(usize, PathBuf)>,
     ) -> Result<(Emu, usize), String> {
         let roms = Roms::embedded();
-        let chargen = CharGen::new(&roms).ok_or_else(|| {
-            "this build has no character generator, so there is nothing to draw with".to_string()
-        })?;
+        let chargen = CharGen::new(&roms).map_err(|e| e.to_string())?;
         let unread = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let count = std::sync::Arc::clone(&unread);
         let session = Session::spawn_with(cfg, roms.clone(), Speed::AUTHENTIC, move |ctx| {

@@ -159,7 +159,7 @@ impl Agent {
             session,
             seen: None,
             symbols: crate::symbols::Overlay::default(),
-            chargen: CharGen::new(roms).ok_or_else(|| bad("character ROM must be 1024 bytes"))?,
+            chargen: CharGen::new(roms).map_err(|e| bad(e.to_string()))?,
             root,
             media: None,
             program: None,

@@ -45,7 +45,7 @@
 //! display-code to Unicode mapping rather than a readout of whatever glyphs are
 //! installed, so the text view of a screen is the same either way.
 
-use crate::config::{CharGenJumper, VideoConfig};
+use crate::config::{CharGenJumper, ConfigError, VideoConfig};
 use crate::roms::Roms;
 use alloc::string::String;
 use alloc::vec;
@@ -123,14 +123,17 @@ pub struct CharGen {
 }
 
 impl CharGen {
-    /// Build from a machine's ROM set. `None` if either image is not 1024 bytes.
-    pub fn new(roms: &Roms) -> Option<Self> {
+    /// Build from a machine's ROM set. Refused, saying which image and how big it is, if
+    /// either is not 1024 bytes.
+    pub fn new(roms: &Roms) -> Result<Self, ConfigError> {
         let a = CharRom::new(&roms.charset)?;
         let b = match &roms.charset_alt {
-            Some(bytes) => Some(CharRom::new(bytes)?),
+            Some(bytes) => {
+                Some(CharRom::new(bytes).map_err(|_| ConfigError::AltCharRomSize(bytes.len()))?)
+            }
             None => None,
         };
-        Some(CharGen { a, b })
+        Ok(CharGen { a, b })
     }
 
     /// A machine with a single generator.
@@ -153,9 +156,12 @@ impl CharGen {
 }
 
 impl CharRom {
-    pub fn new(bytes: &[u8]) -> Option<Self> {
-        let rows: [u8; 1024] = bytes.try_into().ok()?;
-        Some(CharRom { rows })
+    /// One generator's image, refused with its size unless it is 1024 bytes.
+    pub fn new(bytes: &[u8]) -> Result<Self, ConfigError> {
+        let rows: [u8; 1024] = bytes
+            .try_into()
+            .map_err(|_| ConfigError::CharRomSize(bytes.len()))?;
+        Ok(CharRom { rows })
     }
 
     /// One scanline of a glyph, as five pixels in bits 4..0.
@@ -688,6 +694,31 @@ fn block_char(mask: u8, enc: TextEncoding) -> char {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A generator of the wrong size says which one and how big it was. The constructors gave
+    /// only `None`, so each caller made up a message: the agent's named no size, and the
+    /// phones' blamed a build with no generator at all.
+    #[test]
+    fn a_wrong_sized_generator_says_which_and_how_big() {
+        let roms = |charset: usize, alt: Option<usize>| Roms {
+            system: vec![0; crate::roms::SYSTEM_ROM_LEN],
+            charset: vec![0; charset],
+            charset_alt: alt.map(|n| vec![0; n]),
+        };
+        assert_eq!(
+            CharGen::new(&roms(10, None)),
+            Err(crate::config::ConfigError::CharRomSize(10))
+        );
+        assert_eq!(
+            CharGen::new(&roms(1024, Some(10))),
+            Err(crate::config::ConfigError::AltCharRomSize(10))
+        );
+        assert!(CharGen::new(&roms(1024, Some(1024))).is_ok());
+        assert_eq!(
+            CharRom::new(&[0; 3]),
+            Err(crate::config::ConfigError::CharRomSize(3))
+        );
+    }
 
     /// `1B`-`1F` are the arrows and the underscore on a lowercase-modded machine, as `5B`-`5F`
     /// are. The fold to `40`-`5F` came after the arrows were matched, so they read as spaces.

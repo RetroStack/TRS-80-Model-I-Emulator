@@ -44,13 +44,16 @@ jobs:
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-22.04
             headless: true
+          # 22.04, as for x86_64, so both ask for the same glibc: built on 24.04 the arm64
+          # binaries wanted 2.39, past the 2.35 the README promises, and would not start on
+          # Debian 12 or Ubuntu 22.04. The glibc check below holds every Linux build to it.
           - target: aarch64-unknown-linux-gnu
-            os: ubuntu-24.04-arm
+            os: ubuntu-22.04-arm
           # install-binary.sh derives this name for any arm64 Linux with
           # TRS80_HEADLESS=1, and it is the container case the notes below advertise.
           # Without the row the script asked for an asset that was never built.
           - target: aarch64-unknown-linux-gnu
-            os: ubuntu-24.04-arm
+            os: ubuntu-22.04-arm
             headless: true
           - target: x86_64-pc-windows-msvc
             os: windows-2022
@@ -86,6 +89,24 @@ jobs:
           # matrix entry was only a label on the filename. Now a mismatch fails.
           TARGET: ${{ matrix.target }}
         run: cargo build --release --locked --target "$TARGET" -p trs80-cli $HEADLESS
+
+      # The oldest glibc the README promises, 2.35 (Ubuntu 22.04's). A binary built against
+      # a newer one asks for symbols an older system does not have, and fails only when
+      # someone runs it there.
+      - name: glibc floor
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          FLOOR: "2.35"
+        run: |
+          need=$(objdump -T "target/$TARGET/release/trs80" | grep -o 'GLIBC_[0-9.]*' \
+            | sed 's/GLIBC_//' | sort -Vu | tail -1)
+          echo "the binary needs glibc $need; the floor is $FLOOR"
+          if [ "$(printf '%s\n%s\n' "$FLOOR" "$need" | sort -V | tail -1)" != "$FLOOR" ]; then
+            echo "::error::the binary needs glibc $need, past the floor of $FLOOR"
+            exit 1
+          fi
 
       # A binary that builds but cannot boot the ROM is not worth publishing, and this
       # is the last point at which that is cheap to find out.

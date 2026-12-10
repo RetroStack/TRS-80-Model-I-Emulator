@@ -34,7 +34,8 @@ $ cargo run --release -p trs80-cli -- run --type '10 FOR I=1 TO 5\n' \
 `scripts/install-binary.ps1` on Windows. Both fetch the right release asset into `bin/`,
 and check it against the release's `SHA256SUMS` before unpacking it. A release that
 publishes none (v0.1.0 is one) is refused unless `TRS80_ALLOW_UNVERIFIED=1` says otherwise;
-[bin/README.md](bin/README.md) lists the other variables they read. The checksums sit in the
+[bin/README.md](bin/README.md) lists the other variables they read. To report a security
+problem, see [SECURITY.md](SECURITY.md). The checksums sit in the
 release beside the archives, so they catch a damaged or mismatched download, not a release
 whose archive and checksum were both replaced. From 0.2.0 each archive also carries a build
 attestation, which they cannot fake:
@@ -63,7 +64,7 @@ container wants. macOS and Windows need no system packages either way.
 | Platform | What the release binaries need |
 |---|---|
 | macOS | 11 or later, Apple silicon or Intel. The binaries are not notarised: one downloaded with a browser is blocked until `xattr -d com.apple.quarantine trs80`; `scripts/install-binary.sh` fetches with curl, which does not mark it. |
-| Linux | x86_64 or arm64 with glibc 2.35 or later (Ubuntu 22.04 and its contemporaries; the arm64 build wants Ubuntu 24.04's). The window needs a display, ALSA and OpenGL; `TRS80_HEADLESS=1` fetches the build that needs none. |
+| Linux | x86_64 or arm64 with glibc 2.35 or later (Ubuntu 22.04, Debian 12 and their contemporaries). The window needs a display, ALSA and OpenGL; `TRS80_HEADLESS=1` fetches the build that needs none. |
 | Windows | 10 or later, x86_64; Windows on ARM runs it under emulation. SmartScreen may ask: More info, Run anyway. |
 | Android | 8.0 (API 26) or later. |
 | iOS and iPadOS | 17.0 or later. |

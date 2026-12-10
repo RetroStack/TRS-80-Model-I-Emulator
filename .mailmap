@@ -1,0 +1,5 @@
+# One identity for the history. The early commits were made before user.email was set, so git
+# took an address from the machine's name; these map them to the one used since. The history
+# itself stays as it was published.
+Marcel Erz <info@retrostack.org> RetroStack <retrostack@macbookpro.lan>
+Marcel Erz <info@retrostack.org> RetroStack <retrostack@Marcels-MacBook-Pro.local>

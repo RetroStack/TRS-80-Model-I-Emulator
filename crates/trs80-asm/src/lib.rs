@@ -426,6 +426,29 @@ impl Ctx for EvalCtx<'_> {
 /// Directives that take no label and produce no bytes.
 const IGNORED: &[&str] = &["TITLE", "PAGE", "SUBTTL", "PSECT", "NAME", "LIST", "NOLIST"];
 
+/// Whether the first word on a line, `word`, is a label: written before a `:`, or at the left
+/// margin and neither a directive nor a mnemonic. `TITLE`, `NAME`, `LIST` and the rest of
+/// [`IGNORED`] take no label, but at the margin ahead of an instruction or a directive,
+/// `next`, they are one: `NAME EQU 1` defines NAME. The assembler and the highlighter both
+/// ask this, so they cannot disagree.
+pub(crate) fn is_label(
+    word: &str,
+    at_margin: bool,
+    colon_follows: bool,
+    next: Option<&str>,
+) -> bool {
+    if colon_follows {
+        return true;
+    }
+    if !at_margin {
+        return false;
+    }
+    let ignored = IGNORED.contains(&word.trim_start_matches('.').to_ascii_uppercase().as_str());
+    let code_follows = next.is_some_and(|n| is_mnemonic(n) || is_directive(n));
+    let known = (is_directive(word) && !(ignored && code_follows)) || is_mnemonic(word);
+    !known
+}
+
 pub(crate) fn is_directive(name: &str) -> bool {
     let u = name.trim_start_matches('.').to_ascii_uppercase();
     matches!(
@@ -949,14 +972,11 @@ impl Pass {
         if let Some(Tok::Ident(name)) = p.peek().cloned() {
             let col0 = l.toks[0].col == 0;
             let colon = matches!(l.toks.get(1).map(|s| &s.tok), Some(Tok::Punct(':')));
-            // `TITLE`, `NAME`, `LIST` and the rest take no label, but in column zero ahead of
-            // an instruction they are one, as any other word there would be.
-            let ignored =
-                IGNORED.contains(&name.trim_start_matches('.').to_ascii_uppercase().as_str());
-            let code_follows =
-                matches!(l.toks.get(1).map(|s| &s.tok), Some(Tok::Ident(n)) if is_mnemonic(n));
-            let known = (is_directive(&name) && !(ignored && code_follows)) || is_mnemonic(&name);
-            if colon || (col0 && !known) {
+            let next = match l.toks.get(1).map(|s| &s.tok) {
+                Some(Tok::Ident(n)) => Some(n.as_str()),
+                _ => None,
+            };
+            if is_label(&name, col0, colon, next) {
                 p.pos += 1;
                 if colon {
                     p.pos += 1;
@@ -1697,6 +1717,8 @@ mod tests {
     fn a_directive_word_in_column_zero_ahead_of_an_instruction_is_a_label() {
         let a = assemble("LIST NOP\n JP LIST\n", Options::default()).unwrap();
         assert_eq!(a.image.segments[0].bytes, vec![0x00, 0xC3, 0x00, 0x7D]);
+        // Ahead of a directive too: `NAME EQU 5` defines NAME.
+        assert_eq!(asm("NAME EQU 5\n DB NAME\n"), vec![5]);
         // As directives they are still ignored.
         assert!(assemble("TITLE 'demo'\nNAME DEMO\n NOP\n", Options::default()).is_ok());
     }

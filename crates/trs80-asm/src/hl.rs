@@ -12,22 +12,20 @@
 //! So the rules here are the assembler's rules, reached through the assembler's own
 //! functions, and pinned by tests in both directions.
 //!
-//! # It classifies by position, not by a table of mnemonics
+//! # It classifies by position, with the assembler's label rule
 //!
-//! There is no list of Z80 mnemonics anywhere in this crate — they are spread across
-//! `SIMPLE`, `BLOCK`, `ROT`, `ALU` and two large `match` arms in [`crate::inst`], and
-//! assembling one needs its operands. Writing a list here to check against would be exactly
-//! the second description this module exists to avoid.
-//!
-//! It is also unnecessary, because assembly is positional and a person reads it that way: at
-//! the left margin or before a colon is a label, the slot after that is the operation, and
-//! everything after *that* is operands. An unknown mnemonic is therefore still coloured as a
-//! mnemonic, which is right — it is in the operation slot, and the error list is what says it
-//! does not exist. Colouring it as a stray symbol would be the editor arguing with itself.
+//! Assembly is positional and a person reads it that way: a label, then the operation, then
+//! operands. Whether the first word is a label is the assembler's own question, asked through
+//! `is_label`: before a colon it is one, and at the left margin it is one unless it is a
+//! directive or a mnemonic, so an unindented `ORG` or `LD` is the operation. The slot after
+//! any label is the operation, and everything after *that* is operands. An unknown mnemonic
+//! is therefore still coloured as a mnemonic, which is right — it is in the operation slot,
+//! and the error list is what says it does not exist. Colouring it as a stray symbol would
+//! be the editor arguing with itself.
 
 use crate::inst;
-use crate::is_directive;
 use crate::lex::{self, PieceKind};
+use crate::{is_directive, is_label};
 use alloc::vec::Vec;
 
 /// What a run of source is.
@@ -149,12 +147,15 @@ pub fn spans(line: &str) -> Vec<Span> {
     if let Some(&first) = real.first() {
         let p = pieces[first];
         if p.kind == PieceKind::Ident {
-            let next_is_colon = real.get(1).map(|&i| pieces[i]).is_some_and(|n| {
-                n.kind == PieceKind::Punct && &line[n.start..n.start + n.len] == ":"
-            });
-            // At the left margin, or followed by a colon. Both are how a label is written,
-            // and a line indented with neither is an instruction with no label.
-            if p.start == 0 || next_is_colon {
+            let next = real.get(1).map(|&i| pieces[i]);
+            let next_text = next.map(|n| &line[n.start..n.start + n.len]);
+            let next_is_colon =
+                next.is_some_and(|n| n.kind == PieceKind::Punct) && next_text == Some(":");
+            let next_word = next.filter(|n| n.kind == PieceKind::Ident).and(next_text);
+            let word = &line[p.start..p.start + p.len];
+            // Followed by a colon, or at the left margin and not an operation: the
+            // assembler's rule, so a line the assembler reads as `ORG` is coloured as one.
+            if is_label(word, p.start == 0, next_is_colon, next_word) {
                 labelled = Some(first);
             }
         }
@@ -256,6 +257,19 @@ mod tests {
 
     /// Every span as `(text, kind)`, which is what a test about colouring actually wants to
     /// read. Asserting on offsets would be asserting on arithmetic done twice.
+    /// A word at the left margin is a label only by the assembler's rule: not when it is a
+    /// directive or a mnemonic. Every first word at the margin was coloured as a label, so an
+    /// unindented `ORG 7D00h` showed as a label, and `LD A,5` coloured `A` as the operation.
+    #[test]
+    fn the_margin_word_is_a_label_only_where_the_assembler_says() {
+        assert_eq!(coloured("ORG 7D00h")[0], ("ORG", Kind::Directive));
+        assert_eq!(coloured("LD A,5")[0], ("LD", Kind::Mnemonic));
+        assert_eq!(coloured("LD A,5")[1], ("A", Kind::Register));
+        assert_eq!(coloured("LOOP NOP")[0], ("LOOP", Kind::Label));
+        assert_eq!(coloured("LIST NOP")[0], ("LIST", Kind::Label));
+        assert_eq!(coloured("TITLE 'demo'")[0], ("TITLE", Kind::Directive));
+    }
+
     fn coloured(line: &str) -> Vec<(&str, Kind)> {
         spans(line)
             .into_iter()

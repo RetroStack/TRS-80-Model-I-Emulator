@@ -17,6 +17,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -193,7 +196,16 @@ fun PadSheet(machine: Machine, pad: Machine.Pad, onPad: (Machine.Pad) -> Unit) {
     }
 
     picking?.let { slot ->
-        KeyPicker(keys, onClose = { picking = null }) { chosen ->
+        val current = when {
+            slot == "up" -> pad.stick.up
+            slot == "down" -> pad.stick.down
+            slot == "left" -> pad.stick.left
+            slot == "right" -> pad.stick.right
+            slot.startsWith("button") ->
+                pad.buttons.getOrNull(slot.removePrefix("button").toInt())?.code
+            else -> null
+        }
+        KeyPicker(keys, current, onClose = { picking = null }) { chosen ->
             picking = null
             store(
                 when {
@@ -258,12 +270,25 @@ private fun Assign(label: String, code: Int, onPick: () -> Unit) {
  * The list comes from Rust, built from the same table the drawn keyboard is, so it cannot
  * offer a key that does not exist and cannot miss one that does.
  */
+/** The keys whose names hold `typed`, ignoring case; all of them for nothing typed. */
+fun keysMatching(keys: List<Machine.Assignable>, typed: String): List<Machine.Assignable> =
+    keys.filter { typed.isBlank() || it.label.contains(typed.trim(), ignoreCase = true) }
+
+/** The row shown while a file is copied into the library, or null when none is. */
+fun addingLine(name: String?): String? = name?.let { "Adding $it…" }
+
+/**
+ * The key picker: about sixty keys, filtered by what is typed, with the one assigned now marked.
+ * It marked nothing and could only be scrolled.
+ */
 @Composable
 private fun KeyPicker(
     keys: List<Machine.Assignable>,
+    current: Int?,
     onClose: () -> Unit,
     onPick: (Machine.Assignable) -> Unit,
 ) {
+    var typed by remember { mutableStateOf("") }
     // A dialog and not a second bottom sheet: this one opens from inside the pad sheet, and
     // the app has exactly one `ModalBottomSheet`, in `MainActivity`, which owns all of them.
     AlertDialog(
@@ -277,13 +302,23 @@ private fun KeyPicker(
                     .heightIn(max = 380.dp)
                     .verticalScroll(rememberScrollState()),
             ) {
-                keys.forEach { key ->
+                OutlinedTextField(
+                    value = typed,
+                    onValueChange = { typed = it },
+                    placeholder = { Text("Find a key") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                keysMatching(keys, typed).forEach { key ->
+                    val chosen = key.code == current
                     Text(
-                        key.label,
+                        if (chosen) "${key.label}  ✓" else key.label,
                         Modifier
                             .fillMaxWidth()
                             .clickable { onPick(key) }
+                            .semantics { if (chosen) stateDescription = "assigned" }
                             .padding(vertical = 10.dp),
+                        color = if (chosen) MaterialTheme.colorScheme.primary else Color.Unspecified,
                     )
                 }
             }
@@ -677,6 +712,7 @@ fun MediaSheet(
     onSwitched: () -> Unit,
     onClose: () -> Unit,
     onFilesChanged: () -> Unit,
+    adding: String? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -800,7 +836,16 @@ fun MediaSheet(
         PrinterRow(details.optJSONObject("printout"), machine::printout, machine::clearPrintout)
 
         Heading("Library")
-        if (files.isEmpty()) {
+        // While a picked or opened file is copied in: a large .wav took long enough that the
+        // sheet looked as if nothing had happened.
+        addingLine(adding)?.let { line ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(line, fontSize = 12.sp)
+            }
+        }
+        if (files.isEmpty() && adding == null) {
             Text(
                 "Nothing here yet. Add a tape, a disk or a program with the button above.",
                 fontSize = 12.sp,

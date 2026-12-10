@@ -654,6 +654,17 @@ fun EditorSheet(
                         }
                     },
                     update = {
+                        // A light or dark switch while the editor is open: the colours were set
+                        // once, when the view was made, and stayed as they were.
+                        val palette = Machine.syntaxPalette(dark)
+                        if (!it.palette.contentEquals(palette)) {
+                            it.paint(
+                                colors.onSurface.toArgb(),
+                                colors.onSurfaceVariant.toArgb(),
+                                colors.error.toArgb(),
+                            )
+                            it.palette = palette
+                        }
                         it.breaks = debug.breaks.toSet()
                         it.live = debug.live
                         it.current = debug.line

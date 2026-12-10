@@ -155,6 +155,9 @@ private val OPENED = setOf("disk", "tape", "program")
  *   the background, the editor's buffer can: `onStop` keeps it in a draft, put back at the next
  *   start when it is newer than the source it was typed over.
  */
+/** The file being copied into the library, by either way in, for the Media sheet to show. */
+internal val addingFile = mutableStateOf<String?>(null)
+
 class MainActivity : ComponentActivity() {
 
     private var machine: Machine? = null
@@ -290,7 +293,13 @@ class MainActivity : ComponentActivity() {
                     m.fail(it)
                     return@runCatching
                 }
-                val inside = copyIntoLibrary(this@MainActivity, uri, name, m) ?: return@runCatching
+                addingFile.value = name
+                val copied = try {
+                    copyIntoLibrary(this@MainActivity, uri, name, m)
+                } finally {
+                    addingFile.value = null
+                }
+                val inside = copied ?: return@runCatching
                 when (kind?.kind) {
                     "disk" -> m.insertDisk(0, inside)
                     "tape" -> m.insertTape(0, inside)
@@ -515,7 +524,13 @@ private fun Emulator(
             runCatching {
                 // The provider's name for it: the URI's last segment is often a document id
                 // with no extension. See `libraryName`.
-                copyIntoLibrary(context, uri, displayName(context, uri), machine)
+                val name = displayName(context, uri)
+                addingFile.value = name
+                try {
+                    copyIntoLibrary(context, uri, name, machine)
+                } finally {
+                    addingFile.value = null
+                }
                 files = library(machine.root)
             }.onFailure { machine.fail(it.message ?: "that file could not be added") }
         }
@@ -831,6 +846,7 @@ private fun Emulator(
                     onSwitched = { onConfigChanged(machine.configJson()) },
                     onClose = { sheet = null },
                     onFilesChanged = { files = library(machine.root) },
+                    adding = addingFile.value,
                 )
 
                 Sheet.DEBUGGER -> DebuggerSheet(

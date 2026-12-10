@@ -20,7 +20,8 @@
     <!--
         A Model I is a landscape machine: 64 characters by 16 lines is 4 : 1, and on a
         phone held upright the picture would be a strip with the keyboard below it. The
-        activity asks for landscape and lets a tablet keep both.
+        activity asks for landscape, either way up, on phones and tablets alike: the toolbar
+        and the drawn keyboard are laid out for the wide side.
     -->
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 

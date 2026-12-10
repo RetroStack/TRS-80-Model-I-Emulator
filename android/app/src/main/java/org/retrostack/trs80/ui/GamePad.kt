@@ -27,12 +27,14 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import org.retrostack.trs80.Machine
+import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -118,6 +120,27 @@ fun BoxScope.GamePad(
     )
 }
 
+/**
+ * Where the stick is held, in words for TalkBack: "centred" inside the dead zone, else up, down,
+ * left, right or two of them. It said only "joystick".
+ */
+fun stickDirection(dx: Float, dy: Float, deadZone: Int): String {
+    val dead = deadZone.coerceIn(10, 50) / 100f
+    if (dx * dx + dy * dy < dead * dead) return "centred"
+    // An axis counts when it is at least half the other's lean, as eight ways need.
+    val vertical = when {
+        dy < 0 && -dy >= abs(dx) / 2 -> "up"
+        dy > 0 && dy >= abs(dx) / 2 -> "down"
+        else -> null
+    }
+    val horizontal = when {
+        dx < 0 && -dx >= abs(dy) / 2 -> "left"
+        dx > 0 && dx >= abs(dy) / 2 -> "right"
+        else -> null
+    }
+    return listOfNotNull(vertical, horizontal).joinToString(" and ")
+}
+
 /** The eight-way stick: a ring, a hub, and the thumb's own position drawn on top. */
 @Composable
 private fun Stick(
@@ -135,7 +158,12 @@ private fun Stick(
 
     Box(
         modifier
-            .semantics { contentDescription = "joystick" }
+            .semantics {
+                contentDescription = "joystick"
+                val tx = ((thumb shr 16) and 0xFFFF).toShort() / 1000f
+                val ty = (thumb and 0xFFFF).toShort() / 1000f
+                stateDescription = stickDirection(tx, ty, pad.deadZone)
+            }
             .drawBehind {
                 val r = min(size.width, size.height) / 2f
                 val centre = Offset(size.width / 2f, size.height / 2f)

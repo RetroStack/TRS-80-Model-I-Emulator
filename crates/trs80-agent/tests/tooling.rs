@@ -2225,3 +2225,115 @@ fn a_bare_file_name_is_in_the_working_folder() {
     assert_eq!(parts("/"), None);
     assert_eq!(parts(""), None);
 }
+
+fn debug(a: &mut Agent, op: &str, addr: Option<&str>, end: Option<&str>) -> String {
+    call(
+        a,
+        Request::Trs80Debug(DebugReq {
+            op: op.into(),
+            addr: addr.map(Into::into),
+            end: end.map(Into::into),
+            ..Default::default()
+        }),
+    )
+}
+
+/// A watch is listed by `breaks` and taken back by its address, one range at a time; a bare
+/// `unwatch` still clears them all. `unwatch` cleared every range whatever it was given, and
+/// nothing listed them, so a watch armed and forgotten stopped runs with no way to see why.
+#[test]
+fn a_watch_is_listed_and_removed_on_its_own() {
+    let mut a = agent();
+    debug(&mut a, "watch", Some("0x3C00"), Some("0x3FFF"));
+    debug(&mut a, "watch", Some("0x7D00"), None);
+    let listed = debug(&mut a, "breaks", None, None);
+    assert!(listed.contains("watch 3C00-3FFF w"), "{listed}");
+    assert!(listed.contains("watch 7D00-7D00 w"), "{listed}");
+
+    let removed = debug(&mut a, "unwatch", Some("0x7D00"), None);
+    assert!(removed.contains("7D00"), "{removed}");
+    let listed = debug(&mut a, "breaks", None, None);
+    assert!(listed.contains("watch 3C00-3FFF w"), "{listed}");
+    assert!(!listed.contains("7D00"), "{listed}");
+
+    debug(&mut a, "unwatch", None, None);
+    let listed = debug(&mut a, "breaks", None, None);
+    assert!(!listed.contains("watch"), "{listed}");
+}
+
+/// `stop` ends a recording, as the window's Stop does: the deck no longer shows REC, and a
+/// save writes the take recorded before it, not what the machine wrote afterwards. Nothing
+/// could stop one: the deck stayed armed, and a save wrote everything since arming.
+#[test]
+fn a_recording_is_stopped_and_the_save_keeps_only_its_take() {
+    let name = "stopped.cas";
+    let path = tmp(name);
+    let _ = std::fs::remove_file(&path);
+    let mut a = booted();
+    call(
+        &mut a,
+        Request::Trs80File(FileReq {
+            op: "load".into(),
+            kind: Some("bas".into()),
+            source: Some("10 PRINT\"TAPE\"\n".into()),
+            ..Default::default()
+        }),
+    );
+    let csave = |a: &mut Agent| {
+        call(
+            a,
+            Request::Trs80Key(KeyReq {
+                text: Some("CSAVE\"T\"\n".into()),
+                timeout_ms: Some(60_000.0),
+                echo: Some("none".into()),
+                ..Default::default()
+            }),
+        )
+    };
+    let tape = |a: &mut Agent| {
+        call(
+            a,
+            Request::Trs80State(StateReq {
+                what: Some(vec!["tape".into()]),
+                ms: None,
+            }),
+        )
+    };
+    let file = |a: &mut Agent, op: &str| {
+        call(
+            a,
+            Request::Trs80File(FileReq {
+                op: op.into(),
+                deck: Some(0),
+                ..Default::default()
+            }),
+        )
+    };
+
+    file(&mut a, "record");
+    assert!(tape(&mut a).contains("REC"), "{}", tape(&mut a));
+    csave(&mut a);
+    let stopped = file(&mut a, "stop");
+    assert!(stopped.contains("stopped"), "{stopped}");
+    assert!(!tape(&mut a).contains("REC"), "{}", tape(&mut a));
+    csave(&mut a);
+    let saved = call(
+        &mut a,
+        Request::Trs80File(FileReq {
+            op: "save".into(),
+            kind: Some("cas".into()),
+            path: Some(name.into()),
+            ..Default::default()
+        }),
+    );
+    assert!(saved.contains("wrote"), "{saved}");
+
+    // A BASIC file opens with the sync byte and three D3s: one program, not two.
+    let bytes = std::fs::read(&path).unwrap();
+    let starts = bytes
+        .windows(4)
+        .filter(|w| *w == [0xA5, 0xD3, 0xD3, 0xD3])
+        .count();
+    assert_eq!(starts, 1, "the take holds {starts} programs");
+    let _ = std::fs::remove_file(&path);
+}

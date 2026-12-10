@@ -135,7 +135,7 @@ What it sounded like: `{"tool":"trs80_state","what":["audio"],"ms":2000}` answer
 lines of segmented tones, or `audio silent`; an agent cannot hear a waveform. Tapes:
 `trs80_file op:"load" kind:"tape" path:…` puts one in a deck, and the reply says how the
 machine loads it, read from the tape: `CLOAD` for BASIC, `SYSTEM` and its name for machine
-code (raise `timeout_ms` — a tape plays at 500 baud), and `op:"record"` then `op:"save" kind:"tape"`
+code (raise `timeout_ms` — a tape plays at 500 baud), and `op:"record"`, `op:"stop"` when it is done, then `op:"save" kind:"tape"`
 writes what the ROM recorded.
 
 A save writes a new file and renames it into place, so a file of that name is replaced

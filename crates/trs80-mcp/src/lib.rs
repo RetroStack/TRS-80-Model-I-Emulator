@@ -141,7 +141,7 @@ pub fn tool_schemas() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "op": {"type": "string", "enum": ["save", "load", "list", "drop", "eject", "record"]},
+                    "op": {"type": "string", "enum": ["save", "load", "list", "drop", "eject", "record", "stop"]},
                     "kind": {"type": "string", "enum": ["checkpoint", "snapshot", "bas", "asm", "cmd", "cas", "wav", "cpt", "tape", "disk", "media"], "description": "tape picks the container from the path; a disk's is read from its contents"},
                     "name": {"type": "string", "description": "checkpoint name, start address for save:asm, or media label"},
                     "path": {"type": "string"},

@@ -663,11 +663,27 @@ impl Agent {
                 });
                 format!("deck{deck} armed for recording")
             }
+            // The take ends here, as the window's Stop ends it: a save afterwards writes what
+            // was recorded between arming and now. Nothing could stop one, so a save wrote
+            // everything since arming. A tape's kinds, or none.
+            ("stop", k) if tape_kind(k) || r.kind.is_none() => {
+                let was = self.session.with(|ctx| {
+                    let was = ctx.tape.recording;
+                    ctx.tape.disarm();
+                    was
+                });
+                match was {
+                    Some(deck) => {
+                        format!("deck{deck} stopped recording; save a tape kind to keep the take")
+                    }
+                    None => return Err(bad("nothing is recording; op \"record\" arms a deck")),
+                }
+            }
             // Which half is wrong decides the message. `cannot nope a checkpoint` pasted
             // an unknown *op* into a verb slot and named no ops at all, and `cannot save
             // a bogus` blamed the operation when it was the kind that was not recognised.
             (op, k) => {
-                const OPS: [&str; 6] = ["save", "load", "list", "drop", "eject", "record"];
+                const OPS: [&str; 7] = ["save", "load", "list", "drop", "eject", "record", "stop"];
                 const KINDS: [&str; 11] = [
                     "checkpoint",
                     "snapshot",

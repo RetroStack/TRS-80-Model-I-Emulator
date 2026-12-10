@@ -280,7 +280,8 @@ pub struct StateReq {
 #[serde(deny_unknown_fields)]
 pub struct DebugReq {
     /// `"break"`, `"unbreak"`, `"breaks"`, `"clear"`, `"step"`, `"over"`, `"trace"`,
-    /// `"watch"`, `"unwatch"`.
+    /// `"watch"`, `"unwatch"` (one range with `addr`, every range without). `"breaks"` lists the
+    /// watches too.
     pub op: String,
     #[serde(default)]
     pub addr: Option<String>,
@@ -295,7 +296,7 @@ pub struct DebugReq {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FileReq {
-    /// `"save"`, `"load"`, `"list"`, `"drop"`, `"eject"` or `"record"`.
+    /// `"save"`, `"load"`, `"list"`, `"drop"`, `"eject"`, `"record"` or `"stop"`.
     pub op: String,
     /// `"checkpoint"` (default) or `"snapshot"` for machine state; `"bas"` for a BASIC
     /// program, tokenised and written straight into memory; `"asm"` for Z80 source,

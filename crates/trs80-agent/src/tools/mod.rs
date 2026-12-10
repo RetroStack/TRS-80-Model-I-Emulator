@@ -1276,7 +1276,11 @@ impl Agent {
                         if c.recording == Some(i) { " REC" } else { "" }
                     )),
                     // Deck 1 is the Expansion Interface's: without one it is not there.
-                    None if cfg.has_deck(i) => out.push_str(&format!("deck{i} empty\n")),
+                    // Recording into an empty deck is the usual case, and said nothing.
+                    None if cfg.has_deck(i) => out.push_str(&format!(
+                        "deck{i} empty{}\n",
+                        if c.recording == Some(i) { " REC" } else { "" }
+                    )),
                     None => {}
                 }
             }
@@ -1411,14 +1415,21 @@ impl Agent {
             }
             "breaks" => self.session.with(|ctx| {
                 let list = ctx.machine.breakpoints.list();
-                if list.is_empty() {
-                    "no breakpoints".into()
+                let mut out = if list.is_empty() {
+                    String::from("no breakpoints")
                 } else {
                     list.iter()
                         .map(|a| format!("{a:04X}"))
                         .collect::<Vec<_>>()
                         .join(" ")
+                };
+                // The watches too, a line each: nothing listed them, so a watch armed and
+                // forgotten stopped runs with no way to see why.
+                for (lo, hi, write) in ctx.machine.hw.watch.list() {
+                    let rw = if write { "w" } else { "r" };
+                    out.push_str(&format!("\nwatch {lo:04X}-{hi:04X} {rw}"));
                 }
+                out
             }),
             "clear" => {
                 self.session.with(|ctx| {
@@ -1548,10 +1559,28 @@ impl Agent {
                     if write { "writes" } else { "reads" }
                 )
             }
-            "unwatch" => {
-                self.session.with(|ctx| ctx.machine.hw.watch.clear());
-                "watchpoints cleared".into()
-            }
+            // One range, as it was armed, when an address is given; every range when not. It
+            // cleared every range whatever it was given.
+            "unwatch" => match addr {
+                Some(a) => {
+                    let b = end.unwrap_or(a);
+                    let write = r.write.unwrap_or(true);
+                    let was = self
+                        .session
+                        .with(move |ctx| ctx.machine.hw.watch.remove(a, b, write));
+                    let what = if write { "writes" } else { "reads" };
+                    if !was {
+                        return Err(bad(format!(
+                            "nothing watches {a:04X}-{b:04X} for {what}; `breaks` lists what does"
+                        )));
+                    }
+                    format!("stopped watching {a:04X}-{b:04X} for {what}")
+                }
+                None => {
+                    self.session.with(|ctx| ctx.machine.hw.watch.clear());
+                    "watchpoints cleared".into()
+                }
+            },
             other => return Err(unknown("debug op", other, &DEBUG_OPS)),
         };
 

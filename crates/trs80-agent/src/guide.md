@@ -83,7 +83,9 @@ block and a transfer address at the end:
 ```
 
 It replies with the bytes, the segment count and `entry=` when the file has one, which is
-the address to `start` at. Binary, so it takes `path` and not `source`.
+the address to `start` at. Binary, so it takes `path` and not `source`. `op:"save"
+kind:"cmd" path:"game.cmd"` writes one: the last program `load asm` or `load cmd` put in
+memory, or, with `name` (a start address) and `len`, that much memory as it is now.
 
 ```json
 {"tool":"trs80_run","start":"0x7D00","until_text":"SCORE"}

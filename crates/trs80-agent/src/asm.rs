@@ -766,6 +766,11 @@ pub struct Built {
 }
 
 impl Built {
+    /// The program as assembled, to write out again; `None` when it did not assemble.
+    pub fn image(&self) -> Option<&trs80_asm::Image> {
+        self.image.as_ref()
+    }
+
     /// Whether [`load`] would have anything to do.
     pub fn loadable(&self) -> bool {
         self.image.is_some() && self.report.all_lands()

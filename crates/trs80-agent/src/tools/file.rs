@@ -75,6 +75,13 @@ impl Agent {
                         })
                     })
                     .collect();
+                // Folders the crawl could not open, said rather than left out: a permissions
+                // problem otherwise reads as a short list, or as nothing found.
+                let unreadable: Vec<String> = scan
+                    .unreadable
+                    .iter()
+                    .map(|d| d.display().to_string())
+                    .collect();
                 data = Some(serde_json::json!({
                     "items": rows,
                     "total": scan.total,
@@ -83,9 +90,15 @@ impl Agent {
                         .iter()
                         .map(|d| d.display().to_string())
                         .collect::<Vec<_>>(),
+                    "unreadable": unreadable,
                 }));
+                let could_not = if unreadable.is_empty() {
+                    String::new()
+                } else {
+                    format!("\ncould not read: {}", unreadable.join(", "))
+                };
                 if scan.items.is_empty() {
-                    format!("no media found. Searched {}", show_dirs(library))
+                    format!("no media found. Searched {}{could_not}", show_dirs(library))
                 } else {
                     let mut lines: Vec<String> = scan
                         .items
@@ -106,7 +119,7 @@ impl Agent {
                     if scan.truncated() {
                         lines.push(format!("showing {} of {}", scan.items.len(), scan.total));
                     }
-                    lines.join("\n")
+                    lines.join("\n") + &could_not
                 }
             }
             ("load", "media") => {
@@ -290,6 +303,7 @@ impl Agent {
                 let bytes = super::request::read_file(path)?;
                 let image = trs80_asm::out::read_cmd(&bytes)
                     .map_err(|e| bad(format!("{}: {e}", path.display())))?;
+                self.program = Some(image.clone());
                 let mut wrote = 0usize;
                 // Where the bytes did not stick. `write_bytes` goes through `poke`,
                 // which drops a write to ROM or to RAM that is not fitted and says
@@ -337,6 +351,64 @@ impl Agent {
                     "loaded {wrote} bytes in {} segment(s){entry}{missing}",
                     image.segments.len()
                 )
+            }
+            // The container `load cmd` reads, written: the last program `load asm` or `load
+            // cmd` put in memory, as it was loaded; or, given `name` (a start address) and
+            // `len`, that much memory as it is now, entered at its start.
+            ("save", "cmd") => {
+                let Some(path) = &r.path else {
+                    return Err(bad("save cmd needs a path"));
+                };
+                let image = match &r.name {
+                    Some(s) => {
+                        let start = crate::encode::addr("start address (name)", s)?;
+                        let len = r.len.filter(|&n| n > 0).ok_or_else(|| {
+                            bad("save cmd from a start address (name) needs len, the bytes to write")
+                        })?;
+                        if usize::from(start) + usize::from(len) > 0x10000 {
+                            return Err(bad(format!(
+                                "{start:04X} plus {len} bytes runs past FFFF"
+                            )));
+                        }
+                        let bytes = self.session.with(move |ctx| {
+                            (0..len)
+                                .map(|i| ctx.machine.peek(start.wrapping_add(i)))
+                                .collect::<Vec<u8>>()
+                        });
+                        trs80_asm::Image {
+                            segments: vec![trs80_asm::Segment { org: start, bytes }],
+                            entry: Some(start),
+                        }
+                    }
+                    None => self.program.clone().ok_or_else(|| {
+                        bad(
+                            "nothing to save: load asm or load cmd first, or give name (a start \
+                             address) and len",
+                        )
+                    })?,
+                };
+                // The name a /CMD carries, from the file's own: six characters, as the format
+                // keeps them.
+                let stem = path
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_ascii_uppercase())
+                    .unwrap_or_default();
+                let bytes = trs80_asm::out::cmd(&image, &stem).map_err(|e| bad(e.to_string()))?;
+                let n: usize = image.segments.iter().map(|s| s.bytes.len()).sum();
+                data = Some(serde_json::json!({
+                    "entry": image.entry,
+                    "bytes": n,
+                    "segments": image.segments.len(),
+                }));
+                let entry = image
+                    .entry
+                    .map(|e| format!(" entry={e:04X}"))
+                    .unwrap_or_default();
+                if super::request::write_file(path, &bytes)? {
+                    format!("replaced {} with {n} bytes{entry}", path.display())
+                } else {
+                    format!("wrote {n} bytes{entry} to {}", path.display())
+                }
             }
             ("load", "asm") => {
                 let src = match (&r.source, &r.path) {
@@ -402,6 +474,7 @@ impl Agent {
                 // the way the ROM around it already does. Replaces the previous set:
                 // assembling again means the old code is gone.
                 self.symbols.set(crate::asm::labels(&built).iter().cloned());
+                self.program = built.image().cloned();
                 self.seen = None;
 
                 let report = &built.report;

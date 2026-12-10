@@ -105,6 +105,9 @@ pub struct Agent {
     /// `MediaLibrary::from_env_explicit`. Selection is by a label the library's own scan
     /// produced, never by a path, so this adds no way to name a file.
     media: Option<trs80_host::MediaLibrary>,
+    /// The last program `load asm` or `load cmd` put in memory, as it was loaded, for
+    /// `save cmd` to write out.
+    program: Option<trs80_asm::Image>,
 }
 
 /// [`Agent::file_at`] for a caller with no agent of its own to lend: one is made for the call,
@@ -159,6 +162,7 @@ impl Agent {
             chargen: CharGen::new(roms).ok_or_else(|| bad("character ROM must be 1024 bytes"))?,
             root,
             media: None,
+            program: None,
         })
     }
 

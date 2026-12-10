@@ -2337,3 +2337,103 @@ fn a_recording_is_stopped_and_the_save_keeps_only_its_take() {
     assert_eq!(starts, 1, "the take holds {starts} programs");
     let _ = std::fs::remove_file(&path);
 }
+
+fn save_cmd(a: &mut Agent, path: &str, start: Option<&str>, len: Option<u16>) -> String {
+    call(
+        a,
+        Request::Trs80File(FileReq {
+            op: "save".into(),
+            kind: Some("cmd".into()),
+            path: Some(path.into()),
+            name: start.map(Into::into),
+            len,
+            ..Default::default()
+        }),
+    )
+}
+
+/// The last program put in memory is written as a /CMD, which reads back with the same bytes
+/// and entry point, and loads in another machine; given a start and a length, that much memory
+/// as it is now. `save cmd` was refused as "not something that can be done to a cmd".
+#[test]
+fn a_program_is_saved_as_a_cmd_and_loads_back_the_same() {
+    let mut a = booted();
+    load_asm(
+        &mut a,
+        "        ORG 7D00H\nDATA:   DB 1,2,3\nSTART:  LD A,42\n        RET\n        END START\n",
+    );
+    let saved = save_cmd(&mut a, "saved.cmd", None, None);
+    assert!(saved.contains("wrote"), "{saved}");
+    let image = trs80_asm::out::read_cmd(&std::fs::read(tmp("saved.cmd")).unwrap()).unwrap();
+    assert_eq!(image.entry, Some(0x7D03));
+    assert_eq!(image.segments[0].org, 0x7D00);
+    let bytes: Vec<u8> = image
+        .segments
+        .iter()
+        .flat_map(|s| s.bytes.clone())
+        .collect();
+    assert_eq!(bytes, [1, 2, 3, 0x3E, 42, 0xC9]);
+
+    let mut b = booted();
+    let loaded = call(
+        &mut b,
+        Request::Trs80File(FileReq {
+            op: "load".into(),
+            kind: Some("cmd".into()),
+            path: Some("saved.cmd".into()),
+            ..Default::default()
+        }),
+    );
+    assert!(loaded.contains("entry=7D03"), "{loaded}");
+
+    let ranged = save_cmd(&mut a, "range.cmd", Some("0x7D03"), Some(3));
+    assert!(ranged.contains("wrote"), "{ranged}");
+    let image = trs80_asm::out::read_cmd(&std::fs::read(tmp("range.cmd")).unwrap()).unwrap();
+    assert_eq!(image.entry, Some(0x7D03));
+    assert_eq!(image.segments[0].bytes, [0x3E, 42, 0xC9]);
+    let _ = std::fs::remove_file(tmp("saved.cmd"));
+    let _ = std::fs::remove_file(tmp("range.cmd"));
+}
+
+/// A folder in the media library that could not be read is named in the reply and in its
+/// data, as `trs80 media list` names it. It was left out, so a permissions problem read as
+/// a short list.
+#[cfg(unix)]
+#[test]
+fn a_media_folder_that_cannot_be_read_is_named() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch().join("media-unreadable");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("locked")).unwrap();
+    std::fs::write(dir.join("game.cas"), [0u8; 64]).unwrap();
+    let locked = dir.join("locked");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // Someone who reads everything regardless, root in a container, cannot see the case.
+    if std::fs::read_dir(&locked).is_ok() {
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+    let mut a = agent().with_media(trs80_host::MediaLibrary::from_dirs(vec![dir.clone()]));
+    let out = a.dispatch(Request::Trs80File(FileReq {
+        op: "list".into(),
+        kind: Some("media".into()),
+        ..Default::default()
+    }));
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let out = out.unwrap();
+    let text = out.to_text();
+    assert!(
+        text.contains("could not read") && text.contains("locked"),
+        "{text}"
+    );
+    assert!(text.contains("game.cas"), "{text}");
+    let data = out.data.expect("data");
+    let named = data["unreadable"].as_array().expect("an unreadable list");
+    assert!(
+        named
+            .iter()
+            .any(|d| d.as_str().unwrap_or("").contains("locked")),
+        "{data}"
+    );
+}

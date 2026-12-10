@@ -143,7 +143,7 @@ pub fn tool_schemas() -> Value {
                 "properties": {
                     "op": {"type": "string", "enum": ["save", "load", "list", "drop", "eject", "record", "stop"]},
                     "kind": {"type": "string", "enum": ["checkpoint", "snapshot", "bas", "asm", "cmd", "cas", "wav", "cpt", "tape", "disk", "media"], "description": "tape picks the container from the path; a disk's is read from its contents"},
-                    "name": {"type": "string", "description": "checkpoint name, start address for save:asm, or media label"},
+                    "name": {"type": "string", "description": "checkpoint name, start address for save:asm/cmd, or media label"},
                     "path": {"type": "string"},
                     "source": {"type": "string", "description": "program text, for kind bas or asm"},
                     "deck": {"type": "integer", "description": "cassette deck 0 or 1"},
@@ -173,7 +173,8 @@ pub fn tool_schemas() -> Value {
                     "ram_top": {"type": "integer"},
                     "items": {"type": "array"},
                     "total": {"type": "integer"},
-                    "dirs": {"type": "array"}
+                    "dirs": {"type": "array"},
+                    "unreadable": {"type": "array"}
                 }
             }
         }
@@ -727,6 +728,7 @@ mod tests {
             "items",
             "total",
             "dirs",
+            "unreadable",
         ] {
             assert!(declared.contains_key(key), "{key} is not declared");
         }

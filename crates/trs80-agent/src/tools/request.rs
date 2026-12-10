@@ -306,8 +306,9 @@ pub struct FileReq {
     /// the media library, listed with `list` and loaded by label with `load`.
     #[serde(default)]
     pub kind: Option<String>,
-    /// A checkpoint name; for `save asm` the start address; for `load asm` the origin
-    /// to use when the source has no `ORG`; for `load media` the label `list media` gave.
+    /// A checkpoint name; for `save asm` the start address, and for `save cmd` the start
+    /// of the memory to write; for `load asm` the origin to use when the source has no `ORG`;
+    /// for `load media` the label `list media` gave.
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]
@@ -319,7 +320,8 @@ pub struct FileReq {
     /// floppy drives do.
     #[serde(default)]
     pub deck: Option<usize>,
-    /// For `save asm`: how many bytes to disassemble.
+    /// For `save asm`: how many bytes to disassemble. For `save cmd` with a start: how many
+    /// to write.
     #[serde(default)]
     pub len: Option<u16>,
     /// Which floppy drive, 0 to 3. Deliberately not `deck`: a tape deck and a disk

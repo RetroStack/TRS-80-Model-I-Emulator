@@ -404,7 +404,6 @@ dependencies = [
  "png",
  "serde_json",
  "trs80-agent",
- "trs80-core",
  "trs80-icon",
  "trs80-mobile",
 ]

@@ -525,7 +525,6 @@ dependencies = [
  "jni",
  "log",
  "serde_json",
- "trs80-core",
  "trs80-icon",
  "trs80-mobile",
 ]

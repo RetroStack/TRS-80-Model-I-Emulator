@@ -26,9 +26,6 @@ crate-type = ["cdylib", "rlib"]
 # The portable half: what the app does, as ordinary Rust with no platform in it. One crate for
 # both apps, built and tested by the root workspace; this crate converts types and re-exports it.
 trs80-mobile = { path = "../../crates/trs80-mobile" }
-# The machine configuration a bare start falls back to. Everything else this crate reaches
-# goes through `trs80-mobile`, which owns the emulator's other crates.
-trs80-core = { path = "../../crates/trs80-core" }
 # The one reply the boundary builds itself: a program load's message and entry, as JSON.
 serde_json = "1"
 

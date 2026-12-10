@@ -76,6 +76,13 @@ impl DriveState {
     }
 }
 
+/// Whether the file at `path` cannot be written, which leaves its disk write-protected.
+fn read_only(path: &Path) -> bool {
+    std::fs::metadata(path)
+        .map(|md| md.permissions().readonly())
+        .unwrap_or(false)
+}
+
 /// The four drives `Z47`'s select lines can reach.
 #[derive(Default)]
 pub struct DiskHost {
@@ -177,11 +184,8 @@ impl DiskHost {
         self.flush(m, drive)?;
         let shared = self.holder(path, drive).is_some();
         let state = &mut self.drives[drive];
-        let read_only = std::fs::metadata(path)
-            .map(|md| md.permissions().readonly())
-            .unwrap_or(false);
         // The image's own write-protect flag counts too: DMK and JV3 both carry one.
-        let protect = read_only || image.write_protected() || shared;
+        let protect = read_only(path) || image.write_protected() || shared;
 
         state.label = path
             .file_name()
@@ -194,6 +198,26 @@ impl DiskHost {
 
         m.insert_disk(drive, std::sync::Arc::new(image));
         m.set_disk_write_protect(drive, protect);
+        Ok(())
+    }
+
+    /// Write-protect a drive's disk, or take the protection off, keeping the host's record with
+    /// the drive's, so a restart puts the disk back as it was. Off is refused for a file that
+    /// cannot be written: the drive would take writes that could never be put back, and the
+    /// eject that tried would fail.
+    pub fn protect(&mut self, m: &mut Machine, drive: usize, on: bool) -> Result<(), DiskError> {
+        let state = self
+            .drives
+            .get_mut(drive)
+            .filter(|d| d.loaded())
+            .ok_or(DiskError::Empty(drive))?;
+        if let (false, Some(path)) = (on, &state.path) {
+            if read_only(path) {
+                return Err(DiskError::ReadOnlyFile(path.clone()));
+            }
+        }
+        state.write_protect = on;
+        m.set_disk_write_protect(drive, on);
         Ok(())
     }
 

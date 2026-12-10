@@ -1269,17 +1269,9 @@ impl Emu {
     /// Write-protect a drive's disk, or take the protection off, as the desktop's tick does.
     /// The host's record follows, so a restart puts the disk back as it was.
     pub fn protect_disk(&self, drive: usize, on: bool) -> Result<(), String> {
-        self.session.with(move |c| {
-            let state = c
-                .disk
-                .drives
-                .get_mut(drive)
-                .filter(|d| d.loaded())
-                .ok_or_else(|| format!("drive {drive} is empty"))?;
-            state.write_protect = on;
-            c.machine.set_disk_write_protect(drive, on);
-            Ok(())
-        })
+        self.session
+            .with(move |c| c.disk.protect(&mut c.machine, drive, on))
+            .map_err(|e| e.to_string())
     }
 
     /// Format a blank disk as `name` and put it in `drive`: 35 tracks, single density, as the
@@ -2840,6 +2832,31 @@ mod tests {
         let d = details(&bare);
         assert_eq!(d["cassette"]["targets"].as_array().unwrap().len(), 1);
         assert_eq!(d["cassette"]["decks"][1]["usable"], false);
+    }
+
+    /// A disk whose file cannot be written stays write-protected. The protection could be taken
+    /// off, and the drive then took writes that could never be put back: the eject that tried
+    /// failed.
+    #[test]
+    fn a_read_only_disk_cannot_be_unprotected() {
+        let e = Emu::new(
+            MachineConfig::ei_48k_disk(),
+            temp_root("read-only"),
+            Look::default(),
+        )
+        .unwrap();
+        std::fs::create_dir_all(e.root.join("media")).unwrap();
+        e.new_blank_disk(0, "media/fixed.dsk")
+            .expect("a blank disk");
+        let file = e.root.join("media/fixed.dsk");
+        let mut perms = std::fs::metadata(&file).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&file, perms).unwrap();
+        let said = e
+            .protect_disk(0, false)
+            .expect_err("the protection came off a read-only file");
+        assert!(said.contains("fixed.dsk"), "{said}");
+        e.shutdown();
     }
 
     /// A paste says what it typed and what it left out, in the desktop's words, and nothing

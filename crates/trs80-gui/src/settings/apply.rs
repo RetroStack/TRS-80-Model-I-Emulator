@@ -100,6 +100,9 @@ impl App {
         // millisecond. A second mailbox turn to put the disks back would be too late.
         let outcome = self.session.with(move |ctx| {
             let m = Machine::new(cfg, roms).map_err(|e| e.to_string())?;
+            // Each drive's protect tick, to put back with its disk: read from the file again,
+            // a disk came up as the file says, and a tick set by hand was lost.
+            let protected: [bool; 4] = std::array::from_fn(|n| ctx.disk.drives[n].write_protect);
             ctx.machine = m;
             // The new machine holds nothing, so neither do the records of what is in it until
             // something is put back. Only the remounts used to be touched, and a disk in a
@@ -113,7 +116,12 @@ impl App {
             let mut lost = Vec::new();
             for (n, path) in &disks {
                 match ctx.disk.insert(&mut ctx.machine, *n, path) {
-                    Ok(()) => back += 1,
+                    Ok(()) => {
+                        // Refused only for a file that cannot be written, which stays
+                        // protected as it should.
+                        let _ = ctx.disk.protect(&mut ctx.machine, *n, protected[*n]);
+                        back += 1;
+                    }
                     Err(e) => lost.push(format!("drive {n}: {e}")),
                 }
             }

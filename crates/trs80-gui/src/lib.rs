@@ -1807,9 +1807,11 @@ impl App {
         }
     }
 
-    /// A media-library label turned back into a path, if that is what this is.
+    /// A media-library label turned back into a path, if that is what this is. Looked for in
+    /// the library first: a file of the same name where the window started won, so a library
+    /// row could load a different disk.
     pub(crate) fn media_path(&self, path: &std::path::Path) -> Option<std::path::PathBuf> {
-        if path.is_absolute() || path.exists() {
+        if path.is_absolute() {
             return None;
         }
         let dir = self.media_dir.trim();
@@ -1892,8 +1894,12 @@ impl App {
                 true => ctx.disk.eject(m, drive)?,
                 false => false,
             };
-            ctx.disk.insert(m, drive, &path)?;
-            Ok::<_, trs80_host::DiskError>((out, wrote, ctx.disk.holder(&path, drive)))
+            // The old disk is out by now, so a new one that will not go in is said with it.
+            let put = ctx
+                .disk
+                .insert(m, drive, &path)
+                .map(|()| ctx.disk.holder(&path, drive));
+            Ok::<_, trs80_host::DiskError>((out, wrote, put))
         });
         // F5 only for drive 0, the one the ROM boots from: on any other drive it would reboot
         // from drive 0 and end the session the disk was put in for.
@@ -1908,11 +1914,27 @@ impl App {
             None => String::new(),
         };
         match outcome {
-            Ok((None, _, holder)) => {
+            Ok((None, _, Ok(holder))) => {
                 let held = held(holder);
                 self.say(format!("drive {drive}: {shown}{held}{boot}"))
             }
-            Ok((Some(old), wrote, holder)) => {
+            Ok((None, _, Err(e))) => {
+                self.fail(format!("drive {drive}: {e}"));
+                return false;
+            }
+            // Only the failure was said, so the drive was empty with nothing to say why.
+            Ok((Some(old), wrote, Err(e))) => {
+                let kept = if wrote {
+                    ", its changes written back,"
+                } else {
+                    ""
+                };
+                self.fail(format!(
+                    "drive {drive}: {old} was taken out{kept} and {name} did not go in: {e}"
+                ));
+                return false;
+            }
+            Ok((Some(old), wrote, Ok(holder))) => {
                 let kept = if wrote { ", changes written back" } else { "" };
                 let held = held(holder);
                 self.say(format!(
@@ -2700,8 +2722,14 @@ impl App {
                 }
                 let mut protect = slot.write_protect;
                 if ui.checkbox(&mut protect, "protect").changed() {
-                    self.session
-                        .with(move |ctx| ctx.machine.set_disk_write_protect(drive, protect));
+                    // Through the host, which keeps its record with the drive's and will not
+                    // take protection off a file that cannot be written.
+                    let set = self
+                        .session
+                        .with(move |ctx| ctx.disk.protect(&mut ctx.machine, drive, protect));
+                    if let Err(e) = set {
+                        self.fail(format!("drive {drive}: {e}"));
+                    }
                 }
                 if slot.dirty {
                     ui.colored_label(crate::theme::warn(ui.visuals()), "modified");
@@ -3721,6 +3749,71 @@ mod tests {
             "drive 0 is still recorded as holding a disk"
         );
         assert_eq!(app.snapshot().disks[0], None, "and it would be saved");
+        app.session.shutdown();
+    }
+
+    /// A disk protected by hand is still protected after a restart. Put back from its file, it
+    /// came up as the file said, and the tick was lost.
+    #[test]
+    fn a_restart_keeps_a_disks_protect_tick() {
+        use settings::model::Edit;
+        let dir = Scratch::new("restart-protect");
+        let disk = dir.disk("kept.dsk");
+        let mut app = testkit::app(
+            trs80_core::MachineConfig::preset("ei-48k-disk").unwrap(),
+            Speed::Unthrottled,
+        );
+        app.session
+            .with(move |ctx| ctx.disk.insert(&mut ctx.machine, 0, &disk))
+            .expect("the disk goes in");
+        app.session.with(|ctx| {
+            ctx.disk.drives[0].write_protect = true;
+            ctx.machine.set_disk_write_protect(0, true);
+        });
+        app.model.set(Edit::Ram(trs80_core::RamSize::K32));
+        app.apply_pending(false);
+        let protected = app.session.with(|ctx| {
+            trs80_host::disk_view(ctx).drives[0]
+                .as_ref()
+                .map(|d| d.write_protect)
+        });
+        assert_eq!(protected, Some(true), "{}", testkit::said(&app));
+        app.session.shutdown();
+    }
+
+    /// A swap whose new disk will not go in says the old one came out. Only the failure was
+    /// said, so the drive was empty with nothing to say why, and a disk written to had been put
+    /// back without a word.
+    #[test]
+    fn a_swap_that_fails_says_the_old_disk_came_out() {
+        let dir = Scratch::new("swap-fails");
+        let mut app = testkit::app(trs80_core::MachineConfig::ei_48k_disk(), Speed::Paused);
+        assert!(app.insert_disk(0, dir.disk("old.dsk")));
+        assert!(!app.insert_disk(0, dir.0.join("missing.dsk")));
+        let said = testkit::said(&app);
+        assert!(
+            said.contains("old.dsk") && said.contains("missing.dsk"),
+            "{said}"
+        );
+        app.session.shutdown();
+    }
+
+    /// A media-library label is found in the library, even with a file of that name where the
+    /// window started. The file there won, so a library row could load a different disk.
+    #[test]
+    fn a_library_label_is_found_in_the_library_first() {
+        let lib = Scratch::new("label-first");
+        let name = format!("label-first-{}.dsk", std::process::id());
+        std::fs::write(lib.0.join(&name), b"library").unwrap();
+        std::fs::write(&name, b"here").unwrap();
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        app.media_dir = lib.0.display().to_string();
+        let found = app.media_path(std::path::Path::new(&name));
+        let _ = std::fs::remove_file(&name);
+        assert_eq!(
+            found.and_then(|p| p.canonicalize().ok()),
+            lib.0.join(&name).canonicalize().ok()
+        );
         app.session.shutdown();
     }
 

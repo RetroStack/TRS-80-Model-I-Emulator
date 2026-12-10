@@ -13,7 +13,8 @@ use alloc::string::{String, ToString};
 /// One decoded instruction.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Insn {
-    /// Length in bytes, 1..=4.
+    /// Length in bytes: 1 to 4, and up to three more for redundant prefixes in front, which
+    /// decode as part of the instruction they precede, as the CPU runs them.
     pub len: u8,
     /// Rendered assembly text, e.g. `"LD   A,(3C00h)"`.
     pub text: String,
@@ -111,11 +112,14 @@ pub fn disassemble<F: FnMut(u16) -> u8>(pc: u16, read: F) -> Insn {
     let mut ixl = "L";
     let mut indexed = false;
 
+    // A chain of prefixes decodes as one instruction, as the CPU runs it, but at most four
+    // prefixes of one: a longer run lists its first prefix alone, as the byte it is, and the
+    // next line starts one byte on. Folded in whole, a chain of 256 overflowed the length.
+    let run = (0..5)
+        .take_while(|&k| matches!((c.read)(pc.wrapping_add(k)), 0xDD | 0xFD))
+        .count();
     let mut opcode = c.next();
-    // A prefix followed by another prefix is ignored but for its M1 cycle. It is listed as
-    // the byte it is, so an instruction is never longer than four bytes however long a chain
-    // runs: folded in, a chain of 256 overflowed the length.
-    if matches!(opcode, 0xDD | 0xFD) && matches!((c.read)(pc.wrapping_add(1)), 0xDD | 0xFD) {
+    if run > 4 {
         return Insn {
             len: 1,
             text: op("DB", &h8(opcode)),
@@ -438,19 +442,20 @@ pub fn disassemble<F: FnMut(u16) -> u8>(pc: u16, read: F) -> Insn {
 mod tests {
     use super::*;
 
-    /// A prefix followed by another prefix does nothing but cost its M1 cycle, and is listed
-    /// as the byte it is. The chain was folded into the instruction after it, so a long one
-    /// overflowed the one-byte length and the listing lost its place.
+    /// A short prefix chain folds into the instruction it precedes, as the CPU runs it; a run
+    /// of more than four lists its first prefix on its own, as the byte it is. Folded in
+    /// whole, a chain of 256 overflowed the one-byte length and the listing lost its place.
     #[test]
-    fn a_redundant_prefix_is_listed_on_its_own() {
+    fn a_long_prefix_run_is_listed_a_byte_at_a_time() {
         let code = [0xDD, 0xFD, 0x21, 0x00, 0x7D];
-        let first = disassemble(0, |a| code[a as usize]);
-        assert_eq!((first.len, first.text.as_str()), (1, "DB   0DDh"));
-        let next = disassemble(1, |a| code[a as usize]);
-        assert_eq!((next.len, next.text.as_str()), (4, "LD   IY,7D00h"));
+        let short = disassemble(0, |a| code[a as usize]);
+        assert_eq!((short.len, short.text.as_str()), (5, "LD   IY,7D00h"));
 
-        let chain = disassemble(0, |a| if a < 300 { 0xDD } else { 0x00 });
-        assert_eq!(chain.len, 1);
+        let chain = |a: u16| if a < 300 { 0xDD } else { 0x23 };
+        let first = disassemble(0, chain);
+        assert_eq!((first.len, first.text.as_str()), (1, "DB   0DDh"));
+        let last = disassemble(296, chain);
+        assert_eq!((last.len, last.text.as_str()), (5, "INC  IX"));
     }
 
     fn dis(bytes: &[u8]) -> Insn {

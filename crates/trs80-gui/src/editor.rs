@@ -89,6 +89,10 @@ pub(crate) struct Editor {
     pub(crate) said: Option<Said>,
     /// The memory browser's own state.
     pub(crate) memory: crate::browser::Memory,
+    /// What the Errors and Chat tabs held when last shown, so a tab can say it has something
+    /// new: see [`Editor::problems_key`] and `Chat::version`.
+    pub(crate) errors_seen: u64,
+    pub(crate) chat_seen: u64,
     /// The value tip over the source.
     hover: Hover,
 }
@@ -131,6 +135,8 @@ impl Default for Editor {
             panel_open: true,
             said: None,
             memory: crate::browser::Memory::default(),
+            errors_seen: 0,
+            chat_seen: 0,
             hover: Hover::default(),
         }
     }
@@ -415,6 +421,14 @@ pub(crate) const MIN_EDITOR: egui::Vec2 = egui::vec2(560.0, 400.0);
 
 impl Editor {
     /// How many problems the last build found, listed or not: the count on the Errors tab.
+    /// The last build's problems as one number, which changes when a build finds different
+    /// ones: what the Errors tab compares with what it last showed.
+    pub(crate) fn problems_key(&self) -> u64 {
+        self.built
+            .as_ref()
+            .map_or(0, |b| hash(format!("{:?}", b.report.problems).as_bytes()))
+    }
+
     pub(crate) fn problems(&self) -> usize {
         self.built
             .as_ref()
@@ -1910,6 +1924,56 @@ impl Marks<'_> {
 mod tests {
     use super::*;
     use crate::testkit;
+
+    /// A tab with something not yet seen says so: a build's problems while another tab shows,
+    /// until the Errors tab is shown. Nothing cued that Errors or Chat had anything new.
+    #[test]
+    fn a_tab_with_something_unseen_says_so() {
+        use crate::browser::Pane;
+        let mut app = testkit::app(
+            trs80_core::MachineConfig::base_16k(),
+            trs80_host::Speed::Paused,
+        );
+        app.editor.text = "\tNOSUCH\n".into();
+        app.editor_compile(None);
+        assert!(app.editor.problems() > 0);
+        let errors = |app: &mut App| {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(800.0, 40.0))
+                .build_ui(|ui| app.editor_pane_tabs(ui));
+            harness.run();
+            testkit::labels(&harness, testkit::any)
+                .into_iter()
+                .find(|l| l.starts_with("Errors"))
+                .unwrap()
+        };
+        app.editor.panel_open = true;
+        app.editor.pane = Pane::Registers;
+        let unseen = errors(&mut app);
+        assert!(unseen.ends_with("new)"), "{unseen}");
+        app.editor.pane = Pane::Errors;
+        errors(&mut app);
+        app.editor.pane = Pane::Registers;
+        let seen = errors(&mut app);
+        assert!(!seen.contains("new"), "{seen}");
+        app.session.shutdown();
+    }
+
+    /// While the model works, the chat counts the seconds: "working" alone could not tell a
+    /// slow answer from one that had stopped coming.
+    #[test]
+    fn working_counts_the_seconds() {
+        use std::time::Duration;
+        assert_eq!(crate::chat::working(None), "working");
+        assert_eq!(
+            crate::chat::working(Some(Duration::from_millis(400))),
+            "working"
+        );
+        assert_eq!(
+            crate::chat::working(Some(Duration::from_secs(12))),
+            "working, 12 s"
+        );
+    }
 
     /// The breakpoint dot has a lane of its own left of a five-digit line number, and the
     /// numbers and addresses fit the gutter. The dot was drawn at +10, over the first digit of

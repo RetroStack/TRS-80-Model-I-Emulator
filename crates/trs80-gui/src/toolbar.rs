@@ -29,6 +29,11 @@ use crate::WARN;
 /// which `every_caption_fits_its_button` holds us to.
 pub(crate) const BUTTON: egui::Vec2 = egui::vec2(40.0, 46.0);
 
+/// The pending badge: its circle's radius and its text's size. It was 8 points in a 12-point
+/// circle, too small to read.
+const BADGE_R: f32 = 8.0;
+const BADGE_TEXT: f32 = 10.0;
+
 /// Whether the speed slider is what sets the speed now: not at Max, which is no point on its
 /// scale, and not paused. When it is not, it is drawn dimmed and its handle says nothing.
 pub(crate) fn slider_in_use(speed: trs80_host::Speed, paused: bool) -> bool {
@@ -148,7 +153,7 @@ pub(crate) fn icon_button(
         );
         if let Some(n) = state.badge {
             let at = egui::pos2(box_rect.right(), box_rect.top());
-            painter.circle_filled(at, 6.0, WARN);
+            painter.circle_filled(at, BADGE_R, WARN);
             // ASCII, unlike the `•` this replaces — which shipped as a replacement box
             // in warning orange and was reported as "this red square".
             let text = if n > 9 {
@@ -160,7 +165,7 @@ pub(crate) fn icon_button(
                 at,
                 egui::Align2::CENTER_CENTER,
                 text,
-                egui::FontId::proportional(8.0),
+                egui::FontId::proportional(BADGE_TEXT),
                 egui::Color32::BLACK,
             );
         }
@@ -519,6 +524,25 @@ mod tests {
             editor.title()
         );
         assert!(!crate::text::SETUP_WAITING.contains("Setup"));
+    }
+
+    /// The pending badge is large enough to read: its text at least 10 points, and "9+" inside
+    /// its circle. It was 8 points in a 12-point circle.
+    #[test]
+    fn the_pending_badge_can_be_read() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(Default::default(), |_| {});
+        let wide = ctx.fonts(|f| {
+            "9+".chars()
+                .map(|c| f.glyph_width(&egui::FontId::proportional(BADGE_TEXT), c))
+                .sum::<f32>()
+        });
+        const { assert!(BADGE_TEXT >= 10.0) };
+        assert!(
+            wide <= 2.0 * BADGE_R - 2.0,
+            "{wide} in a {} circle",
+            2.0 * BADGE_R
+        );
     }
 
     /// What the bar reads as, left to right, with `|` for a gap.

@@ -125,10 +125,29 @@ impl App {
     pub(crate) fn editor_pane_tabs(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let problems = self.editor.problems();
+            let errors_now = self.editor.problems_key();
+            let chat_now = self.chat.chat.as_ref().map_or(0, trs80_chat::Chat::version);
+            // What the open tab shows is seen.
+            if self.editor.panel_open {
+                match self.editor.pane {
+                    Pane::Errors => self.editor.errors_seen = errors_now,
+                    Pane::Chat => self.editor.chat_seen = chat_now,
+                    _ => {}
+                }
+            }
             for (pane, name) in Pane::ALL {
+                // Something not yet seen says so: nothing cued that a build behind another tab
+                // had found problems, or that an answer had come.
+                let new = match pane {
+                    Pane::Errors => problems > 0 && errors_now != self.editor.errors_seen,
+                    Pane::Chat => chat_now != self.editor.chat_seen,
+                    _ => false,
+                };
                 // The Errors tab says how many, so a build with a warning is not silent.
                 let name = match pane {
+                    Pane::Errors if problems > 0 && new => format!("{name} ({problems}, new)"),
                     Pane::Errors if problems > 0 => format!("{name} ({problems})"),
+                    _ if new => format!("{name} (new)"),
                     _ => name.to_owned(),
                 };
                 // `Sense::CLICK`, never a button's default, which can take the keyboard focus: a

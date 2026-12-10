@@ -179,6 +179,8 @@ pub(crate) struct ChatTab {
     addresses_file: Option<PathBuf>,
     /// Clear or Forget key pressed, waiting for a yes: asked inline, as the disk panel asks.
     asking: Option<Ask>,
+    /// When the question being answered was asked, for the seconds beside "working".
+    asked_at: Option<std::time::Instant>,
     /// Who each question went to, in order: the caption over its answer. Taken as it is asked,
     /// so changing the model later does not relabel what an earlier one said.
     askers: Vec<String>,
@@ -276,6 +278,7 @@ impl ChatTab {
             addresses_file: None,
             asking: None,
             folder: None,
+            asked_at: None,
             askers: Vec::new(),
         }
     }
@@ -765,6 +768,7 @@ impl App {
         // Kept, not sent: it goes once the address has been confirmed.
         let ask_first = send && confirm;
         if send && !confirm && chat.ask(&tab.prompt) {
+            tab.asked_at = Some(std::time::Instant::now());
             tab.askers.push(asked);
             tab.prompt.clear();
         }
@@ -1120,6 +1124,7 @@ fn button(ui: &mut egui::Ui, text: &str, enabled: bool, tip: &str) -> bool {
 fn transcript(ui: &mut egui::Ui, tab: &mut ChatTab) {
     let busy = tab.chat.as_ref().is_some_and(Chat::busy);
     let askers = tab.askers.clone();
+    let asked_at = tab.asked_at;
     let rows = tab.rows(ui.ctx());
     egui::ScrollArea::vertical()
         .id_salt("chat-transcript")
@@ -1155,10 +1160,19 @@ fn transcript(ui: &mut egui::Ui, tab: &mut ChatTab) {
             if busy {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.weak("working");
+                    ui.weak(working(asked_at.map(|t| t.elapsed())));
                 });
             }
         });
+}
+
+/// What the chat says while the model works: "working", and how long once it is a second or
+/// more. "working" alone could not tell a slow answer from one that had stopped coming.
+pub(crate) fn working(elapsed: Option<std::time::Duration>) -> String {
+    match elapsed.map(|d| d.as_secs()) {
+        Some(secs) if secs >= 1 => format!("working, {secs} s"),
+        _ => "working".to_string(),
+    }
 }
 
 /// The caption over a turn, saying whose it is.

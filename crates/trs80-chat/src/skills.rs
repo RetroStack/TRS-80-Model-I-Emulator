@@ -515,9 +515,7 @@ impl Skills {
              When one fits the task, read it with {TOOL}, and the files it names the same way.\n",
             short(&pack.commit)
         );
-        for skill in &pack.index {
-            text.push_str(&format!("\n- {}: {}", skill.name, skill.description));
-        }
+        text.push_str(&listing(&pack.index));
         Some(text)
     }
 
@@ -681,6 +679,47 @@ fn skill_names(tree: &BTreeMap<String, u64>) -> Vec<String> {
         .collect()
 }
 
+/// The longest a skill's name is kept in the index, in characters.
+const NAME_MOST: usize = 64;
+
+/// The longest a skill's description is kept in the index, in characters: a few lines. Every
+/// one goes into the system prompt, and a `SKILL.md` can be 64 KB.
+const DESCRIPTION_MOST: usize = 1024;
+
+/// A skill's name and description as the index keeps them: without control characters, and cut
+/// to [`NAME_MOST`] and [`DESCRIPTION_MOST`] with an ellipsis.
+fn indexed(name: &str, description: &str) -> (String, String) {
+    let clean = |text: &str, most: usize| {
+        let plain: String = text.chars().filter(|c| !c.is_control()).collect();
+        match plain.char_indices().nth(most) {
+            Some((cut, _)) => format!("{}…", &plain[..cut]),
+            None => plain,
+        }
+    };
+    (clean(name, NAME_MOST), clean(description, DESCRIPTION_MOST))
+}
+
+/// The most the list of skills takes of the system prompt, in bytes. Past it the rest are
+/// counted rather than listed.
+const INDEX_MOST: usize = 32 * 1024;
+
+/// The skills, a line each, for the system prompt: no more than [`INDEX_MOST`] of them.
+fn listing(skills: &[Skill]) -> String {
+    let mut out = String::new();
+    for (n, skill) in skills.iter().enumerate() {
+        let line = format!("\n- {}: {}", skill.name, skill.description);
+        if out.len() + line.len() > INDEX_MOST {
+            out.push_str(&format!(
+                "\n- and {} more, not listed here",
+                skills.len() - n
+            ));
+            break;
+        }
+        out.push_str(&line);
+    }
+    out
+}
+
 /// Each skill's name and description, from its `SKILL.md`. One without a description is left
 /// out.
 fn build_index(tree: &BTreeMap<String, u64>, files: &HashMap<String, String>) -> Vec<Skill> {
@@ -690,8 +729,10 @@ fn build_index(tree: &BTreeMap<String, u64>, files: &HashMap<String, String>) ->
             let text = files.get(&format!("{ROOT}{name}/SKILL.md"))?;
             let (fields, _) = front_matter(text);
             let description = fields.get("description").map(|d| plain(d))?;
+            let shown = fields.get("name").cloned().unwrap_or_else(|| name.clone());
+            let (shown, description) = indexed(&shown, &description);
             Some(Skill {
-                name: fields.get("name").cloned().unwrap_or_else(|| name.clone()),
+                name: shown,
                 folder: name,
                 description,
             })
@@ -884,6 +925,42 @@ fn plain(description: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A skill's name and description are kept to a line or two, without control characters,
+    /// before they go into the system prompt: a file of up to 64 KB, for each of up to three
+    /// hundred skills, went in whole.
+    #[test]
+    fn a_skill_is_indexed_by_a_short_plain_line() {
+        let long = "x".repeat(10_000);
+        let name = format!("n\u{1b}[2J{}", "y".repeat(200));
+        let (name, description) = indexed(&name, &format!("does\u{7} {long}"));
+        assert!(name.chars().count() <= NAME_MOST + 1, "{}", name.len());
+        assert!(description.chars().count() <= DESCRIPTION_MOST + 1);
+        assert!(!name.contains('\u{1b}') && !description.contains('\u{7}'));
+        assert!(description.ends_with('…'));
+        assert_eq!(indexed("short", "fine").1, "fine");
+    }
+
+    /// The list of skills has a ceiling of its own: three hundred at their longest would have
+    /// put a third of a megabyte into every request.
+    #[test]
+    fn the_list_of_skills_stops_at_its_ceiling() {
+        let many: Vec<Skill> = (0..300)
+            .map(|n| Skill {
+                name: format!("skill-{n}"),
+                folder: format!("skill-{n}"),
+                description: "d".repeat(DESCRIPTION_MOST),
+            })
+            .collect();
+        let listed = listing(&many);
+        assert!(listed.len() <= INDEX_MOST + 64, "{}", listed.len());
+        assert!(
+            listed.ends_with("more, not listed here"),
+            "{}",
+            &listed[listed.len() - 60..]
+        );
+        assert_eq!(listing(&many[..2]).matches("\n- ").count(), 2);
+    }
 
     const COMMIT: &str = "31886c3aace22793e8ec11d880f015fb171f5172";
     const NEWER: &str = "9f2e4c1b0a8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f";

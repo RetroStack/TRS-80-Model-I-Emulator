@@ -112,8 +112,10 @@ if ! fetch "$URL" "$TMP/trs80.tar.gz"; then
 fi
 
 # Check the archive against the release's own SHA256SUMS before unpacking it. HTTPS
-# already authenticates the transfer, so this is not about the network: it is about
-# the asset itself, which is a separate thing that can be replaced after the fact.
+# already authenticates the transfer, so this is not about the network: it catches an
+# archive that is not the one the release lists, damaged or swapped on its own. It cannot
+# catch both swapped together, since they sit in the same release; the attestation the
+# release workflow makes can, with `gh attestation verify` (see the release notes).
 #
 # Unverified is refused unless TRS80_ALLOW_UNVERIFIED=1 says otherwise: a release with no
 # SHA256SUMS (one published before the file existed), and a system with no sha256sum or

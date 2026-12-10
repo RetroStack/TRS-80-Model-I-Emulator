@@ -34,7 +34,11 @@ $ cargo run --release -p trs80-cli -- run --type '10 FOR I=1 TO 5\n' \
 `scripts/install-binary.ps1` on Windows. Both fetch the right release asset into `bin/`,
 and check it against the release's `SHA256SUMS` before unpacking it. A release that
 publishes none (v0.1.0 is one) is refused unless `TRS80_ALLOW_UNVERIFIED=1` says otherwise;
-[bin/README.md](bin/README.md) lists the other variables they read.
+[bin/README.md](bin/README.md) lists the other variables they read. The checksums sit in the
+release beside the archives, so they catch a damaged or mismatched download, not a release
+whose archive and checksum were both replaced. From 0.2.0 each archive also carries a build
+attestation, which they cannot fake:
+`gh attestation verify <archive> --repo RetroStack/TRS-80-Model-I-Emulator`.
 
 **With Claude** — [RetroStack/TRS-80-Model-I-Claude](https://github.com/RetroStack/TRS-80-Model-I-Claude)
 wraps this emulator so Claude can drive a Model I, and installs the right binary for your

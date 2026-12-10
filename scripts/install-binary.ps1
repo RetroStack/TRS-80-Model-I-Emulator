@@ -70,7 +70,7 @@ try {
     $ProgressPreference = $prior
 
     # Check the archive against the release's own SHA256SUMS before unpacking it, for
-    # the reasons the shell script gives at the same point. A release with none is
+    # the reasons, and with the limit, the shell script gives at the same point. A release with none is
     # refused unless TRS80_ALLOW_UNVERIFIED=1; a file that is present and disagrees is
     # fatal, and so is one that could not be fetched for any other reason.
     $sumsUrl = ($url -replace '/[^/]+$', '/SHA256SUMS')

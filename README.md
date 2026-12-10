@@ -615,7 +615,7 @@ space, so `--rom-image <FILE>` needs nothing but the file:
 | `2` | no floating `a`; still no arrows or `£`, still no descenders |
 | `4` | arrows and `£` arrive |
 | `8` | descenders arrive |
-| `16` | **CG2**, the last one, and the default here |
+| `16` | **CG2**, the last one, and the default here: codes `00`–`1F` drawn as `@` to `_` |
 | `17` | Japanese Kana, for the second socket |
 
 `--rom A B --charset C` loads images from files instead, and `--charset-b D` or

@@ -353,7 +353,7 @@ impl Model {
         {
             self.pending.config.video.chargen = CharGenJumper::Switchable;
             self.coercions.push(Coercion {
-                what: String::from("moved the jumper to switchable"),
+                what: String::from("set the jumper so port FF bit 7 selects"),
                 why: "a second generator the machine cannot select is not fitted at all",
             });
         }
@@ -607,8 +607,8 @@ pub fn changes_between(a: &Build, b: &Build) -> Vec<Change> {
         Field::Chargen,
         // As its row is labelled.
         "Jumper JP4/JP5",
-        a.config.video.chargen.name().into(),
-        b.config.video.chargen.name().into(),
+        a.config.video.chargen.describe().into(),
+        b.config.video.chargen.describe().into(),
     );
     note(
         Field::CharSet,
@@ -940,6 +940,30 @@ mod tests {
         m.set(Edit::Rs232(true));
         assert_eq!(m.diverged_from(), Some("ei-48k"));
         assert_eq!(m.matched_preset(), None);
+    }
+
+    /// The jumper's change is said in words, as its menu shows it. It said "a" to
+    /// "switchable", the settings file's tokens, which mean nothing to someone reading
+    /// what Apply will do.
+    #[test]
+    fn the_jumper_change_is_said_in_words() {
+        let mut m = model();
+        m.set(Edit::Chargen(CharGenJumper::Switchable));
+        let change = m
+            .changes()
+            .into_iter()
+            .find(|c| c.field == Field::Chargen)
+            .expect("a jumper change");
+        assert_eq!(change.what, "Jumper JP4/JP5");
+        assert_eq!(change.from, "generator A only (JP5)");
+        assert_eq!(change.to, "port FF bit 7 selects");
+        for j in CharGenJumper::ALL {
+            assert!(!j.describe().is_empty());
+            let same = CharGenJumper::ALL
+                .iter()
+                .filter(|k| k.describe() == j.describe());
+            assert_eq!(same.count(), 1, "{j:?}");
+        }
     }
 
     /// Nothing edited, nothing to apply.

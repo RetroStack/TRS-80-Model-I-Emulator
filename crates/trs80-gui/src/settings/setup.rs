@@ -714,12 +714,12 @@ impl App {
 
                 self.row(ui, Field::Chargen, "Jumper JP4/JP5");
                 let mut j = self.model.config().video.chargen;
-                let shown = j.name();
+                let shown = j.describe();
                 let picked = egui::ComboBox::from_id_salt("chargen")
-                    .selected_text(j.name())
+                    .selected_text(j.describe())
                     .show_ui(ui, |ui| {
                         for option in CharGenJumper::ALL {
-                            ui.selectable_value(&mut j, option, option.name());
+                            ui.selectable_value(&mut j, option, option.describe());
                         }
                     })
                     .response

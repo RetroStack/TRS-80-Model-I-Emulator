@@ -280,6 +280,16 @@ impl CharGenJumper {
         }
     }
 
+    /// What each position does, for a menu and a change list. [`name`](Self::name) is the
+    /// settings file's and the flag's spelling, and means little on its own.
+    pub const fn describe(self) -> &'static str {
+        match self {
+            CharGenJumper::GeneratorA => "generator A only (JP5)",
+            CharGenJumper::GeneratorB => "generator B only (JP4)",
+            CharGenJumper::Switchable => "port FF bit 7 selects",
+        }
+    }
+
     pub fn parse(s: &str) -> Option<CharGenJumper> {
         match s.trim().to_ascii_lowercase().as_str() {
             "a" | "generator-a" => Some(CharGenJumper::GeneratorA),

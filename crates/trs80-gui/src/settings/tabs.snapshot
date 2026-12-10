@@ -88,7 +88,7 @@
   Label Second generator
   ComboBox Second generator: as started
   Label Jumper JP4/JP5
-  ComboBox Jumper JP4/JP5: a
+  ComboBox Jumper JP4/JP5: generator A only (JP5)
   Label Timing
   Label Wide mode
   CheckBox Wide mode: honour port FF bit 3

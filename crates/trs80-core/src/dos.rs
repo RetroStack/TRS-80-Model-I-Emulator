@@ -58,7 +58,7 @@ impl Dos {
 
     pub const fn describe(self) -> &'static str {
         match self {
-            Dos::Ldos => "the last of the line, 1991. Wants the lowercase modification",
+            Dos::Ldos => "the last of the line, 1991, and wants the lowercase modification",
             Dos::Trsdos23 => "Radio Shack's own, and what a Model I shipped with",
             Dos::Newdos80 => "Apparat's, and where most Model I owners ended up",
         }

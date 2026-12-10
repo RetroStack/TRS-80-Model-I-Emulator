@@ -525,11 +525,12 @@ void trs80_store_open(trs80_t *handle, bool again);
 char *trs80_store_next(trs80_t *handle);
 
 /**
- * The answer to `ticket`. With `why` NULL, it is the `len` bytes at `bytes`, and an empty answer
- * is still an answer, so `bytes` may be NULL when `len` is 0. Otherwise `why` none came.
+ * The answer to `ticket`, as trs80_chat_done's is: with `why` NULL, `status` and the `len` bytes
+ * at `bytes`, whatever the status, and an empty answer is still an answer, so `bytes` may be NULL
+ * when `len` is 0. Otherwise `why` none came.
  */
-void trs80_store_done(trs80_t *handle, uint64_t ticket, const unsigned char *bytes, size_t len,
-                      const char *why);
+void trs80_store_done(trs80_t *handle, uint64_t ticket, int status, const unsigned char *bytes,
+                      size_t len, const char *why);
 
 /**
  * What the tab shows, as JSON: the catalogue's `status`, and each title judged against this

@@ -345,7 +345,7 @@ object Native {
      * The answer to [ticket]: with [why] null, what came back, a null [bytes] read as empty.
      * Otherwise [why] nothing did.
      */
-    external fun nativeStoreDone(handle: Long, ticket: Long, bytes: ByteArray?, why: String?)
+    external fun nativeStoreDone(handle: Long, ticket: Long, status: Int, bytes: ByteArray?, why: String?)
 
     /**
      * What the tab shows, as JSON: the catalogue's `status`, and each title judged against

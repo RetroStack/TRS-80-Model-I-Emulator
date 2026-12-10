@@ -578,13 +578,21 @@ class Machine private constructor(
     fun storeOpen(again: Boolean) = guard { Native.nativeStoreOpen(handle, again) }
 
     /** The next request the store wants made, or null while there is none. */
-    fun storeNext(): StoreFetch? =
-        if (closed) null else Native.nativeStoreNext(handle)?.let { StoreFetch.of(it) }
+    /** The next request the store wants made, in the chat's shape, carried the chat's way. */
+    fun storeNext(): ChatJob? =
+        if (closed) {
+            null
+        } else {
+            Native.nativeStoreNext(handle)?.let { json ->
+                ChatJob.of(json) ?: null.also { Diag.warn("a store request came with no ticket") }
+            }
+        }
 
     /** Hands an answer back: what came, or why nothing did. */
-    fun storeDone(ticket: Long, answer: Result<ByteArray>) = guard {
+    fun storeDone(ticket: Long, answer: Result<ChatReply>) = guard {
+        val reply = answer.getOrNull()
         val why = answer.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
-        Native.nativeStoreDone(handle, ticket, answer.getOrNull(), why)
+        Native.nativeStoreDone(handle, ticket, reply?.status ?: 0, reply?.body, why)
     }
 
     /** What the store's tab shows. */

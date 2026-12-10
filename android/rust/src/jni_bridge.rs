@@ -1298,18 +1298,21 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeStoreDone(
     _class: JClass,
     handle: jlong,
     ticket: jlong,
+    status: jint,
     bytes: JByteArray,
     why: JString,
 ) {
     guarded(&mut env, |env| {
         let emu = emu!(handle);
+        let status = status.clamp(0, u16::MAX as jint) as u16;
         let answer = match (why.is_null(), bytes.is_null()) {
             (false, _) => {
                 Err(rust_string(env, &why).unwrap_or_else(|| "the request failed".into()))
             }
-            (true, true) => Ok(Vec::new()),
+            (true, true) => Ok((status, Vec::new())),
             (true, false) => env
                 .convert_byte_array(&bytes)
+                .map(|body| (status, body))
                 .map_err(|e| format!("the answer could not be read: {e}")),
         };
         emu.store_done(ticket as u64, answer);

@@ -747,25 +747,30 @@ final class Machine {
     func storeOpen(again: Bool) { call { trs80_store_open($0, again) } }
 
     /// The next request the store wants made, or nil while there is none.
-    func storeNext() -> StoreFetch? {
-        guard let h = handle else { return nil }
-        return Native.takingString(trs80_store_next(h))
-            .flatMap(StoreFetch.of)
+    /// In the chat's shape, carried the chat's way.
+    func storeNext() -> ChatJob? {
+        guard let h = handle, let json = Native.takingString(trs80_store_next(h)) else { return nil }
+        guard let job = ChatJob.of(json) else {
+            Diag.warn("a store request came with no ticket")
+            return nil
+        }
+        return job
     }
 
-    /// Hand an answer back: what came, or why nothing did.
-    func storeDone(_ ticket: UInt64, _ answer: Result<Data, Error>) {
+    /// Hand an answer back: its status and what came, whatever the status, or why nothing did.
+    func storeDone(_ ticket: UInt64, _ answer: Result<(status: Int, body: Data), Error>) {
         call { h in
             switch answer {
-            case .success(let data):
-                data.withUnsafeBytes { raw in
+            case .success(let reply):
+                reply.body.withUnsafeBytes { raw in
                     trs80_store_done(
-                        h, ticket, raw.bindMemory(to: UInt8.self).baseAddress, data.count, nil
+                        h, ticket, Int32(clamping: reply.status),
+                        raw.bindMemory(to: UInt8.self).baseAddress, reply.body.count, nil
                     )
                 }
             case .failure(let error):
                 error.localizedDescription.withCString {
-                    trs80_store_done(h, ticket, nil, 0, $0)
+                    trs80_store_done(h, ticket, 0, nil, 0, $0)
                 }
             }
         }

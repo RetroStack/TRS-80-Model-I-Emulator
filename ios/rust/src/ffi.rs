@@ -1093,10 +1093,10 @@ pub unsafe extern "C" fn trs80_store_next(handle: *mut c_void) -> *mut c_char {
     })
 }
 
-/// The answer to request `ticket`. With `why` null, it is the `len` bytes at `bytes`, which may
-/// be null when `len` is 0. Otherwise `why` none came. As with [`trs80_chat_done`], an empty
-/// answer is told apart by `why` rather than by a null `bytes`, which is what an empty buffer
-/// can arrive as.
+/// The answer to request `ticket`, as [`trs80_chat_done`]'s is: with `why` null, `status` and
+/// the `len` bytes at `bytes`, which may be null when `len` is 0, whatever the status. Otherwise
+/// `why` none came. An empty answer is told apart by `why` rather than by a null `bytes`, which
+/// is what an empty buffer can arrive as.
 ///
 /// # Safety
 ///
@@ -1106,16 +1106,18 @@ pub unsafe extern "C" fn trs80_store_next(handle: *mut c_void) -> *mut c_char {
 pub unsafe extern "C" fn trs80_store_done(
     handle: *mut c_void,
     ticket: u64,
+    status: c_int,
     bytes: *const c_uchar,
     len: usize,
     why: *const c_char,
 ) {
     guarded((), || {
         let emu = emu!(handle);
+        let status = status.clamp(0, u16::MAX as c_int) as u16;
         let answer = match (why.is_null(), bytes.is_null()) {
             (false, _) => Err(borrow(why).unwrap_or("the request failed").to_string()),
-            (true, true) => Ok(Vec::new()),
-            (true, false) => Ok(std::slice::from_raw_parts(bytes, len).to_vec()),
+            (true, true) => Ok((status, Vec::new())),
+            (true, false) => Ok((status, std::slice::from_raw_parts(bytes, len).to_vec())),
         };
         emu.store_done(ticket, answer);
     })
@@ -1511,7 +1513,7 @@ mod tests {
             trs80_edited(null, true);
             trs80_watch(null, 0x3C00, 0x3FFF, true, true);
             trs80_store_open(null, false);
-            trs80_store_done(null, 1, std::ptr::null(), 0, std::ptr::null());
+            trs80_store_done(null, 1, 200, std::ptr::null(), 0, std::ptr::null());
             trs80_chat_done(null, 1, 200, std::ptr::null(), 0, std::ptr::null());
             trs80_chat_do(null, CHAT_STOP);
             trs80_chat_do(null, CHAT_SKILLS_DOWNLOAD);
@@ -1888,7 +1890,7 @@ mod tests {
             .as_u64()
             .unwrap();
         // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
-        unsafe { trs80_store_done(handle, ticket, std::ptr::null(), 0, std::ptr::null()) };
+        unsafe { trs80_store_done(handle, ticket, 200, std::ptr::null(), 0, std::ptr::null()) };
         // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         let rows = unsafe { trs80_store_rows(handle) };
         // SAFETY: a non-null string this library returned, not yet freed.
@@ -1938,7 +1940,7 @@ mod tests {
         let ticket = next["ticket"].as_u64().unwrap();
         let why = CString::new("no network").unwrap();
         // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
-        unsafe { trs80_store_done(handle, ticket, std::ptr::null(), 0, why.as_ptr()) };
+        unsafe { trs80_store_done(handle, ticket, 0, std::ptr::null(), 0, why.as_ptr()) };
         // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         let rows = json(unsafe { trs80_store_rows(handle) });
         assert_eq!(rows["why"], "the store could not be reached: no network");
@@ -1977,6 +1979,7 @@ mod tests {
                 trs80_store_done(
                     handle,
                     ticket,
+                    200,
                     reply.as_ptr(),
                     reply.len(),
                     std::ptr::null(),

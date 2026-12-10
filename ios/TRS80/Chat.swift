@@ -56,6 +56,16 @@ enum ChatJob {
     }
 }
 
+extension ChatJob {
+    /// The ticket a job is answered by, whatever it is.
+    var ticket: UInt64 {
+        switch self {
+        case .fetch(let fetch): fetch.ticket
+        case .editor(let ticket), .unreadable(let ticket, _): ticket
+        }
+    }
+}
+
 /// What an unreadable job is answered with: which one, and never what it held.
 struct UnreadableJob: LocalizedError {
     let ticket: UInt64

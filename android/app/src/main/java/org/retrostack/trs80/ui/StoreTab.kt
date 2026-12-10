@@ -44,9 +44,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import org.retrostack.trs80.ChatJob
+import org.retrostack.trs80.Diag
 import org.retrostack.trs80.Machine
 import org.retrostack.trs80.StoreRows
-import org.retrostack.trs80.fetch
+import org.retrostack.trs80.UnreadableJob
+import org.retrostack.trs80.carry
 
 /**
  * What the RetroStore tab keeps while the media sheet is closed, and the requests it carries.
@@ -89,10 +92,17 @@ class StoreState(private val machine: Machine, private val scope: CoroutineScope
     /** Starts every request the store wants made now. Each answer starts the next. */
     private fun pump() {
         while (true) {
-            val request = machine.storeNext() ?: break
-            scope.launch {
-                machine.storeDone(request.ticket, runCatching { fetch(request) })
-                pump()
+            when (val job = machine.storeNext() ?: break) {
+                // Carried as the chat's are, with no key, by the one carrier the app has.
+                is ChatJob.Fetch -> scope.launch {
+                    machine.storeDone(job.ticket, runCatching { carry(job, null) })
+                    pump()
+                }
+                // The ticket and the kind only: never a URL or a body.
+                else -> {
+                    Diag.warn("store request ${job.ticket} could not be read")
+                    machine.storeDone(job.ticket, Result.failure(UnreadableJob(job.ticket)))
+                }
             }
         }
         refresh()

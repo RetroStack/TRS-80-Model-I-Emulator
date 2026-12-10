@@ -150,6 +150,8 @@ pub struct Emu {
     /// has it are all decided in Rust, the same way the desktop window decides them. The app
     /// only carries the requests.
     store: trs80_retrostore::Store,
+    /// The host each of the store's requests went to, by ticket, so a refusal can name it.
+    store_hosts: std::collections::HashMap<u64, String>,
     /// What the machine's last stop changed, for the register readout to light.
     ///
     /// Fed by every debug readout with the published view's own `paused` — not
@@ -288,6 +290,7 @@ impl Emu {
             stick_held: 0,
             buttons_down: 0,
             store: trs80_retrostore::Store::new(),
+            store_hosts: Default::default(),
             flash: Default::default(),
             names: Names::default(),
             chat: None,
@@ -368,6 +371,7 @@ impl Emu {
         // for one of them is exactly this call: starting the store over would throw away the
         // catalogue being looked at.
         next.store = std::mem::take(&mut self.store);
+        next.store_hosts = std::mem::take(&mut self.store_hosts);
         // The names are the source's, not the machine's. The flash starts again: the new machine's
         // first stop has nothing before it to differ from.
         next.names = std::mem::take(&mut self.names);
@@ -1603,20 +1607,55 @@ impl Emu {
     /// once are the store's to decide.
     /// The app carries the bytes over its platform's own HTTP, because this library links no
     /// TLS, and hands the answer to [`Emu::store_done`] with the ticket.
+    ///
+    /// In the shape of the chat's requests (see [`Emu::chat_next`]), with no key, so each app
+    /// carries both with one carrier: a POST when it has a body, a GET when it has none, thirty
+    /// seconds, as the desktop allows. Each app had a carrier of its own for the store, and
+    /// Android's let any scheme through.
     pub fn store_next(&mut self) -> Option<String> {
         let fetch = self.store.next_request()?;
-        let body = fetch.body.as_deref().map(trs80_agent::encode::base64);
+        let host = fetch
+            .url
+            .split("://")
+            .nth(1)
+            .and_then(|rest| rest.split('/').next())
+            .unwrap_or("the store")
+            .to_string();
+        self.store_hosts.insert(fetch.ticket, host);
+        let (method, headers) = match &fetch.body {
+            Some(_) => ("POST", vec![["content-type", "application/octet-stream"]]),
+            None => ("GET", Vec::new()),
+        };
         let json = serde_json::json!({
             "ticket": fetch.ticket,
+            "kind": "fetch",
+            "method": method,
             "url": fetch.url,
-            "body": body,
+            "headers": headers,
+            "body": fetch.body.as_deref().map(trs80_agent::encode::base64),
+            "timeout": 30,
+            "follow": true,
+            "cleartext": false,
             "max_bytes": trs80_host::fetch::FETCH_MOST,
+            "auth": null,
+            "key": "none",
+            "provider": null,
         });
         Some(json.to_string())
     }
 
-    /// The answer to a request: what came back, or why nothing did.
-    pub fn store_done(&mut self, ticket: u64, answer: Result<Vec<u8>, String>) {
+    /// The answer to a request: its status and what came back, or why nothing did. Anything
+    /// but a 200 is a refusal, named by the host it came from: the store answers a request it
+    /// cannot read with a 500 and a page of HTML.
+    pub fn store_done(&mut self, ticket: u64, answer: Result<(u16, Vec<u8>), String>) {
+        let host = self
+            .store_hosts
+            .remove(&ticket)
+            .unwrap_or_else(|| "the store".into());
+        let answer = answer.and_then(|(status, body)| match status {
+            200 => Ok(body),
+            _ => Err(format!("{host} answered {status}")),
+        });
         self.store.done(ticket, answer);
     }
 
@@ -3707,7 +3746,7 @@ mod tests {
         while let Some(next) = e.store_next() {
             let next: serde_json::Value = serde_json::from_str(&next).unwrap();
             let reply = answer(next["url"].as_str().unwrap(), kind, file);
-            e.store_done(next["ticket"].as_u64().unwrap(), Ok(reply));
+            e.store_done(next["ticket"].as_u64().unwrap(), Ok((200, reply)));
         }
     }
 
@@ -4296,6 +4335,48 @@ mod tests {
         e.note(Some(note.clone()));
         assert_eq!(e.take_note(), Some(note));
         assert_eq!(e.take_note(), None, "once");
+        e.shutdown();
+    }
+
+    /// The store's requests go out as the chat's do, so each app carries both with one carrier.
+    /// Each app had a carrier of its own for the store, and Android's let any scheme through.
+    #[test]
+    fn a_store_request_is_a_chat_request() {
+        let mut e = emu("store-shape");
+        e.store_open();
+        let job: serde_json::Value = serde_json::from_str(&e.store_next().unwrap()).unwrap();
+        assert_eq!(job["kind"], "fetch");
+        assert_eq!(job["method"], "POST");
+        assert_eq!(job["key"], "none");
+        assert_eq!(job["cleartext"], false);
+        assert_eq!(job["follow"], true);
+        assert_eq!(job["timeout"], 30);
+        assert!(job["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("https://retrostore.org/"));
+        assert_eq!(
+            job["headers"],
+            serde_json::json!([["content-type", "application/octet-stream"]])
+        );
+        e.shutdown();
+    }
+
+    /// A store request comes back with its status, and anything but a 200 is a refusal that names
+    /// the host it came from, as the apps' own carriers said it.
+    #[test]
+    fn a_store_refusal_names_the_host() {
+        let mut e = emu("store-refused");
+        e.store_open();
+        let job: serde_json::Value = serde_json::from_str(&e.store_next().unwrap()).unwrap();
+        e.store_done(
+            job["ticket"].as_u64().unwrap(),
+            Ok((500, b"<html>".to_vec())),
+        );
+        let rows: serde_json::Value = serde_json::from_str(&e.store_rows()).unwrap();
+        assert_eq!(rows["status"], "failed");
+        let why = rows["why"].as_str().unwrap();
+        assert!(why.contains("retrostore.org answered 500"), "{why}");
         e.shutdown();
     }
 

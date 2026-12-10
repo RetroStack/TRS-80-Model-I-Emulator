@@ -463,14 +463,21 @@ struct StoreRowsTests {
         #expect(title?.switchLabel == nil)
     }
 
-    /// A request's body comes back to the bytes Rust wrote, and a GET has none.
-    @Test("A request's body is decoded from base64")
-    func request() {
-        let post = StoreFetch.of(#"{"ticket":3,"url":"https://retrostore.org/api/listApps","body":"EOgH"}"#)
-        #expect(post?.ticket == 3)
-        #expect(post?.body == Data([0x10, 0xE8, 0x07]))
-        let get = StoreFetch.of(#"{"ticket":4,"url":"https://lh3.googleusercontent.com/p=s160-rp","body":null}"#)
-        #expect(get?.body == nil)
+    /// A store request is read as the chat's are, its body back to the bytes Rust wrote, and a GET
+    /// has none.
+    @Test("A store request is read as a chat request")
+    func request() throws {
+        let post = try #require(ChatJob.of(
+            #"{"ticket":3,"kind":"fetch","method":"POST","url":"https://retrostore.org/api/listApps","#
+                + #""headers":[["content-type","application/octet-stream"]],"body":"EOgH","timeout":30,"#
+                + #""follow":true,"cleartext":false,"max_bytes":67108864,"auth":null,"key":"none","provider":null}"#
+        ))
+        guard case .fetch(let fetch) = post else {
+            Issue.record("read as \(post)")
+            return
+        }
+        #expect(fetch.ticket == 3 && fetch.method == "POST" && fetch.key == "none")
+        #expect(fetch.body == Data([0x10, 0xE8, 0x07]))
     }
 }
 

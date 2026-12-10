@@ -1,27 +1,6 @@
 import Foundation
 import UIKit
 
-/// A request the RetroStore wants made, decoded from `trs80_store_next`.
-struct StoreFetch {
-    let ticket: UInt64
-    let url: URL
-    /// What to POST, or nil for a GET.
-    let body: Data?
-    /// The most the answer may be, in bytes: past it the request fails rather than fill memory.
-    let maxBytes: Int
-
-    static func of(_ json: String) -> StoreFetch? {
-        guard let data = json.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let ticket = (object["ticket"] as? NSNumber)?.uint64Value,
-              let url = (object["url"] as? String).flatMap(URL.init(string:))
-        else { return nil }
-        let body = (object["body"] as? String).flatMap { Data(base64Encoded: $0) }
-        let most = (object["max_bytes"] as? NSNumber)?.intValue ?? 64 << 20
-        return StoreFetch(ticket: ticket, url: url, body: body, maxBytes: most)
-    }
-}
-
 /// The RetroStore tab, decoded from `trs80_store_rows`.
 ///
 /// Decided in Rust (see `emu.rs`) and only drawn here: what has come, what each title needs
@@ -91,42 +70,13 @@ struct StoreRows: Equatable {
     }
 }
 
-/// An answer that was not a 200, said the way the status bar shows a failure.
-struct StoreRefused: LocalizedError {
-    let host: String
-    let status: Int
-    var errorDescription: String? { "\(host) answered \(status)" }
-}
-
-/// Make one of the store's requests over URLSession: a POST when it carries a body, a GET when
-/// it does not.
-///
-/// The Rust library links no TLS, so the bytes travel here and nothing else does: what to ask
-/// for, and what an answer means, are Rust's. URLSession hands a 500 back as data rather than
-/// failing, and the store answers a request it cannot read with a 500 and an HTML page, so
-/// anything but a 200 is made a failure here. The timeout is the desktop's thirty seconds.
-func fetchStore(_ request: StoreFetch) async throws -> Data {
-    var asked = URLRequest(url: request.url, timeoutInterval: 30)
-    if let body = request.body {
-        asked.httpMethod = "POST"
-        asked.httpBody = body
-        asked.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-    }
-    let (bytes, response) = try await URLSession.shared.bytes(for: asked)
-    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-    guard status == 200 else {
-        throw StoreRefused(host: request.url.host ?? "the store", status: status)
-    }
-    return try await readAtMost(bytes, declared: response.expectedContentLength, most: request.maxBytes)
-}
-
 /// What the RetroStore tab keeps while the media sheet is closed, and the requests it carries.
 ///
 /// Held by `ContentView`, as the editor's model is. The sheet is built afresh each time it
 /// opens, and a request cut off when it closed would never be answered, so the store would
 /// wait on it for ever: each request runs in a task of its own rather than the sheet's. What
 /// to fetch next and what has come are Rust's (see `emu.rs`). This carries each request over
-/// `fetchStore` and hands the answer back on the main actor, where every call into the
+/// the chat's carrier and hands the answer back on the main actor, where every call into the
 /// machine is made.
 @MainActor
 @Observable
@@ -165,16 +115,24 @@ final class StoreModel {
 
     /// Start every request the store wants made now. Each answer starts the next.
     private func pump() {
-        while let request = machine.storeNext() {
+        while let job = machine.storeNext() {
+            guard case .fetch(let fetch) = job else {
+                // The ticket only: never a URL or a body.
+                let ticket = job.ticket
+                Diag.warn("store request \(ticket) could not be read")
+                machine.storeDone(ticket, .failure(UnreadableJob(ticket: ticket)))
+                continue
+            }
             Task { [weak self] in
-                let answer: Result<Data, Error>
+                // Carried as the chat's are, with no key, by the one carrier the app has.
+                let answer: Result<(status: Int, body: Data), Error>
                 do {
-                    answer = .success(try await fetchStore(request))
+                    answer = .success(try await ChatCarrier.carry(fetch, key: nil))
                 } catch {
                     answer = .failure(error)
                 }
                 guard let self else { return }
-                self.machine.storeDone(request.ticket, answer)
+                self.machine.storeDone(fetch.ticket, answer)
                 self.pump()
             }
         }

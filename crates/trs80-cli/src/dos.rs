@@ -213,18 +213,17 @@ fn fetch(lib: &DosLibrary, a: FetchArgs) -> Result<()> {
 
     // The archive's own comment is where one of these carries its licence notice, and
     // that notice asks to travel with the software. Printing it is reporting what the
-    // file says, which is the only claim this project makes about any of these.
-    if spec.member.is_some() {
-        if let Some(text) = crate::zip::comment(&downloaded) {
-            let text = text.trim();
-            if !text.is_empty() {
-                println!("\n--- notice carried in the archive ---\n{text}\n---");
-            }
-        }
-    }
+    // file says, which is the only claim this project makes about any of these. Kept until
+    // the image is known to be the right one: nothing from a file off the internet is
+    // printed before it has been checked.
+    let notice = spec
+        .member
+        .and_then(|_| crate::zip::comment(&downloaded))
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty());
 
     let image = match spec.member {
-        Some(m) => crate::zip::extract(&downloaded, m)?,
+        Some(m) => crate::zip::extract(&downloaded, m, dos.size())?,
         None => downloaded,
     };
 
@@ -251,6 +250,9 @@ fn fetch(lib: &DosLibrary, a: FetchArgs) -> Result<()> {
         );
     }
 
+    if let Some(text) = notice {
+        println!("\n--- notice carried in the archive ---\n{text}\n---");
+    }
     crate::disk::write_image(&target, &image, a.force, "replace")?;
     println!("{} is now {}", dos.title(), target.display());
     println!("Run: trs80 run --dos {}", dos.name());

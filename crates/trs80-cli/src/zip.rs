@@ -31,11 +31,20 @@ fn u32_at(b: &[u8], at: usize) -> Result<u32> {
 }
 
 /// The archive's own comment, which is where one of these carries its licence notice.
+///
+/// Without control characters other than line breaks and tabs: it is printed to a terminal,
+/// where an escape sequence from a file off the internet could rewrite what was printed
+/// before it.
 pub fn comment(zip: &[u8]) -> Option<String> {
     let end = find_end(zip).ok()?;
     let len = u16_at(zip, end + 20).ok()? as usize;
     let text = zip.get(end + 22..end + 22 + len)?;
-    Some(String::from_utf8_lossy(text).into_owned())
+    let text = String::from_utf8_lossy(text);
+    Some(
+        text.chars()
+            .filter(|&c| !c.is_control() || c == '\n' || c == '\t')
+            .collect(),
+    )
 }
 
 /// Where the end-of-central-directory record starts.
@@ -54,8 +63,12 @@ fn find_end(zip: &[u8]) -> Result<usize> {
     bail!("not a zip archive: no end-of-central-directory record")
 }
 
-/// Extract one member by name.
-pub fn extract(zip: &[u8], want: &str) -> Result<Vec<u8>> {
+/// Extract one member by name, which is to be `size` bytes.
+///
+/// The size comes from the caller's catalogue, not the archive. A member the archive says is
+/// any other size is refused before anything is inflated, and inflating stops a byte past it:
+/// the archive's own figure, up to 4 GiB, sized a buffer before any of it was checked.
+pub fn extract(zip: &[u8], want: &str, size: usize) -> Result<Vec<u8>> {
     let end = find_end(zip)?;
     let count = u16_at(zip, end + 10)? as usize;
     let mut at = u32_at(zip, end + 16)? as usize;
@@ -79,6 +92,11 @@ pub fn extract(zip: &[u8], want: &str) -> Result<Vec<u8>> {
         .into_owned();
 
         if name == want {
+            if uncompressed != size {
+                bail!(
+                    "{name}: the archive says it is {uncompressed} bytes, and it should be {size}"
+                );
+            }
             return read_member(zip, local, method, compressed, uncompressed, &name);
         }
         seen.push(name);
@@ -109,7 +127,10 @@ fn read_member(
         DEFLATED => {
             use std::io::Read;
             let mut buf = Vec::with_capacity(uncompressed);
+            // A byte past what was claimed is enough to know it is wrong, however much more
+            // the stream would inflate to.
             flate2::read::DeflateDecoder::new(data)
+                .take(uncompressed as u64 + 1)
                 .read_to_end(&mut buf)
                 .with_context(|| format!("{name}: cannot decompress"))?;
             buf
@@ -194,7 +215,7 @@ mod tests {
     fn a_stored_member_comes_back_whole() {
         let body = vec![0xE5u8; 4096];
         let zip = archive(&[("disk.dsk", &body, STORED)]);
-        assert_eq!(extract(&zip, "disk.dsk").unwrap(), body);
+        assert_eq!(extract(&zip, "disk.dsk", body.len()).unwrap(), body);
     }
 
     #[test]
@@ -202,13 +223,13 @@ mod tests {
         // Compressible, so the deflate path is really exercised.
         let body: Vec<u8> = (0..8192u32).map(|i| (i % 251) as u8).collect();
         let zip = archive(&[("a.txt", b"first", STORED), ("disk.dsk", &body, DEFLATED)]);
-        assert_eq!(extract(&zip, "disk.dsk").unwrap(), body);
+        assert_eq!(extract(&zip, "disk.dsk", body.len()).unwrap(), body);
     }
 
     #[test]
     fn a_member_that_is_not_there_lists_what_is() {
         let zip = archive(&[("a.dsk", b"x", STORED), ("b.dsk", b"y", STORED)]);
-        let e = extract(&zip, "c.dsk").unwrap_err().to_string();
+        let e = extract(&zip, "c.dsk", 1).unwrap_err().to_string();
         assert!(e.contains("a.dsk") && e.contains("b.dsk"), "{e}");
     }
 
@@ -217,8 +238,47 @@ mod tests {
         let body = vec![7u8; 2048];
         let zip = archive(&[("disk.dsk", &body, STORED)]);
         let cut = &zip[..zip.len() / 2];
-        assert!(extract(cut, "disk.dsk").is_err());
-        assert!(extract(b"not a zip at all", "disk.dsk").is_err());
+        assert!(extract(cut, "disk.dsk", 2048).is_err());
+        assert!(extract(b"not a zip at all", "disk.dsk", 1).is_err());
+    }
+
+    /// A member that claims another size than the catalogue's is refused before anything is
+    /// inflated: the claim, up to 4 GiB, sized the buffer before any check.
+    #[test]
+    fn a_member_of_another_size_is_refused_unread() {
+        let body = vec![0xE5u8; 4096];
+        let mut zip = archive(&[("disk.dsk", &body, DEFLATED)]);
+        let end = find_end(&zip).unwrap();
+        let dir = u32_at(&zip, end + 16).unwrap() as usize;
+        zip[dir + 24..dir + 28].copy_from_slice(&u32::MAX.to_le_bytes());
+        let e = extract(&zip, "disk.dsk", 4096).unwrap_err().to_string();
+        assert!(e.contains("4294967295") && e.contains("4096"), "{e}");
+    }
+
+    /// A stream that inflates past what its member claims is stopped a byte past the claim.
+    #[test]
+    fn a_member_that_inflates_past_its_claim_is_refused() {
+        let body = vec![0u8; 1 << 20];
+        let mut zip = archive(&[("disk.dsk", &body, DEFLATED)]);
+        let end = find_end(&zip).unwrap();
+        let dir = u32_at(&zip, end + 16).unwrap() as usize;
+        zip[dir + 24..dir + 28].copy_from_slice(&100u32.to_le_bytes());
+        let e = extract(&zip, "disk.dsk", 100).unwrap_err().to_string();
+        assert!(e.contains("expected 100 bytes and got 101"), "{e}");
+    }
+
+    /// The comment, printed to a terminal, keeps its line breaks and loses its escapes.
+    #[test]
+    fn a_comment_is_printed_without_its_control_characters() {
+        let mut zip = archive(&[("disk.dsk", b"body", STORED)]);
+        let text = b"Licence:\n\tshare it\x1b[2J\x07 freely";
+        let n = zip.len();
+        zip[n - 2..].copy_from_slice(&(text.len() as u16).to_le_bytes());
+        zip.extend_from_slice(text);
+        assert_eq!(
+            comment(&zip).as_deref(),
+            Some("Licence:\n\tshare it[2J freely")
+        );
     }
 
     /// An unsupported method is named, not mis-decoded into a plausible wrong file.
@@ -230,7 +290,7 @@ mod tests {
         let dir = u32_at(&zip, end + 16).unwrap() as usize;
         zip[dir + 10..dir + 12].copy_from_slice(&12u16.to_le_bytes());
 
-        let e = extract(&zip, "disk.dsk").unwrap_err().to_string();
+        let e = extract(&zip, "disk.dsk", 4).unwrap_err().to_string();
         assert!(e.contains("12"), "{e}");
         assert!(e.contains("not supported"), "{e}");
     }

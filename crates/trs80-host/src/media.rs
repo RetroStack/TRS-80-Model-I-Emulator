@@ -199,8 +199,8 @@ fn program_name(kind: &str) -> &'static str {
     }
 }
 
-/// Lowercase, without the dot, empty when there is none.
-fn extension(path: &Path) -> String {
+/// A path's extension, lowercase, without the dot, empty when there is none.
+pub fn extension(path: &Path) -> String {
     path.extension()
         .and_then(|e| e.to_str())
         .unwrap_or_default()
@@ -565,6 +565,15 @@ mod tests {
     /// Four surfaces each had their own sentence: the library said a .txt was "not
     /// something this machine reads", the CLI listed the extensions, an upload called a .bin
     /// "not a tape, disk or program", and a file dropped on the window was only described.
+    /// An extension lowercased and without its dot, empty when there is none: one helper, which
+    /// the CLI wrote out again for its containers and for `tape extract`.
+    #[test]
+    fn an_extension_is_lowercase_without_its_dot() {
+        assert_eq!(extension(Path::new("GAME.CMD")), "cmd");
+        assert_eq!(extension(Path::new("dir.d/readme")), "");
+        assert_eq!(crate::media::extension(Path::new("a.Bas")), "bas");
+    }
+
     #[test]
     fn why_a_file_cannot_load_names_it_and_what_would() {
         let raw = Media::of_path(Path::new("game.bin")).why_not().unwrap();

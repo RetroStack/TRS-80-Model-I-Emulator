@@ -45,9 +45,9 @@ impl Container {
         if let Some(tape) = ext.and_then(Format::from_extension) {
             return Ok(Container::of_tape(tape));
         }
-        match ext.map(|e| e.to_ascii_lowercase()).as_deref() {
-            Some("cmd") => Ok(Container::Cmd),
-            Some("bin" | "rom" | "obj") => Ok(Container::Bin),
+        match trs80_host::media::extension(path).as_str() {
+            "cmd" => Ok(Container::Cmd),
+            "bin" | "rom" | "obj" => Ok(Container::Bin),
             _ => anyhow::bail!(
                 "{}: the name does not say what it holds; use .cas, .cpt or .wav for a tape, \
                  .cmd for a /CMD program, or .bin, .rom or .obj for a flat image",

@@ -983,11 +983,9 @@ impl MachineArgs {
         if self.disk0.is_some() {
             bail!("--dos and --disk0 both fill drive 0; pass one of them");
         }
-        let dos = trs80_core::Dos::parse(name)
-            .ok_or_else(|| anyhow::anyhow!("{}", self.dos_library().resolve(name).unwrap_err()))?;
-        let path = self
+        let (dos, path) = self
             .dos_library()
-            .resolve(name)
+            .locate(name)
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         Ok(Some((dos, path)))
     }

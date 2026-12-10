@@ -120,13 +120,22 @@ impl DosLibrary {
 
     /// Turn a name from the command line into a path, or say why not.
     pub fn resolve(&self, name: &str) -> Result<PathBuf, DosError> {
+        self.locate(name).map(|(_, path)| path)
+    }
+
+    /// The system `name` means and its image: [`resolve`](Self::resolve), with the system it
+    /// named, for a caller that needs both.
+    pub fn locate(&self, name: &str) -> Result<(Dos, PathBuf), DosError> {
         let Some(dos) = Dos::parse(name) else {
             return Err(DosError::unknown(name));
         };
-        self.find(dos).ok_or_else(|| DosError::Missing {
-            dos,
-            searched: self.dirs.clone(),
-        })
+        match self.find(dos) {
+            Some(path) => Ok((dos, path)),
+            None => Err(DosError::Missing {
+                dos,
+                searched: self.dirs.clone(),
+            }),
+        }
     }
 
     /// Where a fetched image should be written: the first directory on the path.
@@ -159,6 +168,12 @@ mod tests {
         let lib = DosLibrary::from_dirs(vec![dir.clone()]);
         assert_eq!(lib.find(Dos::Ldos), Some(dir.join(Dos::Ldos.filename())));
         assert_eq!(lib.resolve("ldos").unwrap(), dir.join(Dos::Ldos.filename()));
+        // The system and its image in one answer: the CLI resolved a name twice for the two.
+        assert_eq!(
+            lib.locate("LDOS").unwrap(),
+            (Dos::Ldos, dir.join(Dos::Ldos.filename()))
+        );
+        assert!(matches!(lib.locate("cpm"), Err(DosError::Unknown { .. })));
         // A different system, same directory, still absent.
         assert!(lib.find(Dos::Trsdos23).is_none());
         let _ = std::fs::remove_dir_all(&dir);

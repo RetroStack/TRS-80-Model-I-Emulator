@@ -189,12 +189,7 @@ fn extract(a: ExtractArgs) -> Result<()> {
     let (bytes, _) = stream(&a.input, a.baud)?;
     // `.bas` asks for source; so does `-`, since text is what piping to a terminal
     // can possibly mean and a raw image down stdout is never what was wanted.
-    let want_source = a.out.as_os_str() == "-"
-        || a.out
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.eq_ignore_ascii_case("bas"))
-            .unwrap_or(false);
+    let want_source = a.out.as_os_str() == "-" || trs80_host::media::extension(&a.out) == "bas";
 
     match trs80_tape::file::parse_tape(&bytes) {
         Some(TapeFile::Basic { payload, .. }) => {

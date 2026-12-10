@@ -71,6 +71,22 @@ pub enum Density {
 }
 
 impl Density {
+    /// The word for it, as `--density` takes it: `single` or `double`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Density::Single => "single",
+            Density::Double => "double",
+        }
+    }
+
+    /// How its bits are encoded: `FM` or `MFM`.
+    pub const fn encoding(self) -> &'static str {
+        match self {
+            Density::Single => "FM",
+            Density::Double => "MFM",
+        }
+    }
+
     /// Bytes per revolution at 300 RPM, which is what a track holds.
     pub const fn bytes_per_revolution(self) -> usize {
         match self {
@@ -194,6 +210,23 @@ pub struct DiskImage {
     sides: u8,
 }
 
+/// What [`DiskImage::counts`] finds.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct SectorCounts {
+    /// Sectors whose ID field was found.
+    pub sectors: usize,
+    /// Of those, the single-density ones.
+    pub fm: usize,
+    /// And the double-density ones.
+    pub mfm: usize,
+    /// Sectors whose ID field failed its CRC.
+    pub bad_id: usize,
+    /// Sectors whose ID field is sound and whose data field failed its CRC.
+    pub bad_data: usize,
+    /// Sectors whose data mark is not the ordinary `FB`.
+    pub not_fb: usize,
+}
+
 impl DiskImage {
     pub fn new(tracks: Vec<[Option<Track>; 2]>, sides: u8, write_protect: bool) -> DiskImage {
         DiskImage {
@@ -229,6 +262,40 @@ impl DiskImage {
 
     pub fn write_protected(&self) -> bool {
         self.write_protect
+    }
+
+    /// Every sector an ID field describes, with its track, side and the track it is on, in
+    /// track, side and rotational order: the walk `disk info`, the JV3 writer and the tests
+    /// each wrote out.
+    pub fn sectors(&self) -> impl Iterator<Item = (u8, u8, &Track, track::FoundSector)> + '_ {
+        (0..self.tracks())
+            .flat_map(move |t| {
+                (0..self.sides()).filter_map(move |s| self.track(t, s).map(|tr| (t, s, tr)))
+            })
+            .flat_map(|(t, s, tr)| {
+                (0..tr.idams.len()).filter_map(move |i| tr.sector_at(i).map(|f| (t, s, tr, f)))
+            })
+    }
+
+    /// What a walk of [`sectors`](Self::sectors) finds, as `disk info` reports it.
+    pub fn counts(&self) -> SectorCounts {
+        let mut c = SectorCounts::default();
+        for (_, _, track, f) in self.sectors() {
+            c.sectors += 1;
+            match f.density {
+                Density::Single => c.fm += 1,
+                Density::Double => c.mfm += 1,
+            }
+            if f.id_crc_error {
+                c.bad_id += 1;
+            } else if track.data_crc_error(&f) {
+                c.bad_data += 1;
+            }
+            if f.dam.is_some_and(|(_, d)| d != Dam::Fb) {
+                c.not_fb += 1;
+            }
+        }
+        c
     }
 
     /// A hash of the whole image, for the same reason a tape has one: a drive records
@@ -365,3 +432,32 @@ impl core::fmt::Display for ImageError {
 }
 
 impl core::error::Error for ImageError {}
+
+#[cfg(test)]
+mod walk_tests {
+    use super::*;
+
+    /// An image lists its sectors and counts them, as `disk info` reports them. The CLI, the
+    /// JV3 writer and the real-image tests each walked tracks, sides and ID fields by hand.
+    #[test]
+    fn an_image_lists_its_sectors_and_counts_them() {
+        let image = geometry::blank_image(&Layout::TRSDOS_SD);
+        let walked: Vec<(u8, u8)> = image.sectors().map(|(t, s, _, _)| (t, s)).collect();
+        assert_eq!(walked.len(), 35 * 10);
+        assert_eq!((walked[0], walked[349]), ((0, 0), (34, 0)));
+        let c = image.counts();
+        // The directory track, 17, carries FA in all ten sectors, as TRSDOS 2.3 writes it.
+        assert_eq!(
+            (c.sectors, c.fm, c.mfm, c.bad_id, c.bad_data, c.not_fb),
+            (350, 350, 0, 0, 0, 10)
+        );
+        assert_eq!(
+            (Density::Single.name(), Density::Double.name()),
+            ("single", "double")
+        );
+        assert_eq!(
+            (Density::Single.encoding(), Density::Double.encoding()),
+            ("FM", "MFM")
+        );
+    }
+}

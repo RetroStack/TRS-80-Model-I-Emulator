@@ -121,57 +121,25 @@ fn format_of(path: &Path) -> Option<Format> {
 
 fn info(a: InfoArgs) -> Result<()> {
     let (format, image) = read(&a.input)?;
-    let (mut sectors, mut fm, mut mfm, mut bad_id, mut bad_data) = (0, 0, 0, 0, 0);
-    let mut deleted = 0;
-
-    for t in 0..image.tracks() {
-        for s in 0..image.sides() {
-            let Some(track) = image.track(t, s) else {
-                continue;
-            };
-            for i in 0..track.idams.len() {
-                let Some(f) = track.sector_at(i) else {
-                    continue;
-                };
-                sectors += 1;
-                match f.density {
-                    Density::Single => fm += 1,
-                    Density::Double => mfm += 1,
-                }
-                if f.id_crc_error {
-                    bad_id += 1;
-                } else if track.data_crc_error(&f) {
-                    bad_data += 1;
-                }
-                if let Some((_, dam)) = f.dam {
-                    if dam != trs80_disk::Dam::Fb {
-                        deleted += 1;
-                    }
-                }
-                if a.sectors {
-                    println!(
-                        "  track {t:>2} side {s} sector {:>3}  {:>4} bytes  {}  {}{}{}",
-                        f.id.sector,
-                        f.id.len(),
-                        match f.density {
-                            Density::Single => "FM ",
-                            Density::Double => "MFM",
-                        },
-                        f.dam.map_or("no data", |(_, d)| match d {
-                            trs80_disk::Dam::Fb => "FB",
-                            trs80_disk::Dam::Fa => "FA",
-                            trs80_disk::Dam::F9 => "F9",
-                            trs80_disk::Dam::F8 => "F8",
-                        }),
-                        if f.id_crc_error { "  ID CRC BAD" } else { "" },
-                        if !f.id_crc_error && track.data_crc_error(&f) {
-                            "  DATA CRC BAD"
-                        } else {
-                            ""
-                        },
-                    );
-                }
-            }
+    let c = image.counts();
+    if a.sectors {
+        for (t, s, track, f) in image.sectors() {
+            println!(
+                "  track {t:>2} side {s} sector {:>3}  {:>4} bytes  {:<3}  {}{}{}",
+                f.id.sector,
+                f.id.len(),
+                f.density.encoding(),
+                f.dam.map_or_else(
+                    || "no data".to_string(),
+                    |(_, d)| format!("{:02X}", d.byte())
+                ),
+                if f.id_crc_error { "  ID CRC BAD" } else { "" },
+                if !f.id_crc_error && track.data_crc_error(&f) {
+                    "  DATA CRC BAD"
+                } else {
+                    ""
+                },
+            );
         }
     }
 
@@ -179,8 +147,8 @@ fn info(a: InfoArgs) -> Result<()> {
     println!("  container    {}", format.name());
     println!("  tracks       {}", image.tracks());
     println!("  sides        {}", image.sides());
-    println!("  sectors      {sectors} ({fm} FM, {mfm} MFM)");
-    println!("  marks        {deleted} not FB");
+    println!("  sectors      {} ({} FM, {} MFM)", c.sectors, c.fm, c.mfm);
+    println!("  marks        {} not FB", c.not_fb);
     println!(
         "  write        {}",
         if image.write_protected() {
@@ -189,8 +157,8 @@ fn info(a: InfoArgs) -> Result<()> {
             "enabled"
         }
     );
-    if bad_id > 0 || bad_data > 0 {
-        println!("  bad CRCs     {bad_id} ID, {bad_data} data");
+    if c.bad_id > 0 || c.bad_data > 0 {
+        println!("  bad CRCs     {} ID, {} data", c.bad_id, c.bad_data);
     } else {
         println!("  bad CRCs     none");
     }
@@ -268,7 +236,7 @@ fn new(a: NewArgs) -> Result<()> {
         .map_err(|e| anyhow::anyhow!("cannot write {}: {e}", format.name()))?;
     write_image(&a.output, &bytes, a.force, "overwrite")?;
     println!(
-        "{}: {} tracks{} of {} {} sectors, {} ({} bytes)",
+        "{}: {} tracks{} of {} {}-density sectors, {} ({} bytes)",
         a.output.display(),
         layout.tracks,
         if layout.sides > 1 {
@@ -277,10 +245,7 @@ fn new(a: NewArgs) -> Result<()> {
             String::new()
         },
         layout.sectors,
-        match density {
-            Density::Single => "single-density",
-            Density::Double => "double-density",
-        },
+        density.name(),
         format.name(),
         bytes.len()
     );

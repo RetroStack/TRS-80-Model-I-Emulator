@@ -12,7 +12,7 @@
 //! people's tools, years ago, parse into tracks whose CRCs check out — which no amount
 //! of round-tripping this crate's own output can establish.
 
-use trs80_disk::{detect, Density};
+use trs80_disk::detect;
 
 #[test]
 fn real_images_parse_and_their_crcs_check_out() {
@@ -34,38 +34,17 @@ fn real_images_parse_and_their_crcs_check_out() {
         };
         seen += 1;
 
-        let mut sectors = 0;
-        let mut bad_id = 0;
-        let mut bad_data = 0;
-        let mut densities = (0, 0);
-        for t in 0..image.tracks() {
-            for s in 0..image.sides() {
-                let Some(track) = image.track(t, s) else {
-                    continue;
-                };
-                for i in 0..track.idams.len() {
-                    let Some(f) = track.sector_at(i) else {
-                        continue;
-                    };
-                    sectors += 1;
-                    match f.density {
-                        Density::Single => densities.0 += 1,
-                        Density::Double => densities.1 += 1,
-                    }
-                    if f.id_crc_error {
-                        bad_id += 1;
-                    } else if track.data_crc_error(&f) {
-                        bad_data += 1;
-                    }
-                    // Every sector the ID field describes must actually be there.
-                    if !f.id_crc_error {
-                        assert!(
-                            track.read_sector_data(&f).is_some(),
-                            "{name}: track {t} side {s} sector {} has no data field",
-                            f.id.sector
-                        );
-                    }
-                }
+        let c = image.counts();
+        let (sectors, bad_id, bad_data) = (c.sectors, c.bad_id, c.bad_data);
+        let densities = (c.fm, c.mfm);
+        for (t, s, track, f) in image.sectors() {
+            // Every sector the ID field describes must actually be there.
+            if !f.id_crc_error {
+                assert!(
+                    track.read_sector_data(&f).is_some(),
+                    "{name}: track {t} side {s} sector {} has no data field",
+                    f.id.sector
+                );
             }
         }
 

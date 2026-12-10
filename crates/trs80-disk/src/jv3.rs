@@ -35,9 +35,11 @@ const FLAG_SIDE: u8 = 0x10;
 const FLAG_ERROR: u8 = 0x08;
 /// A short sector written outside the IBM format. The size bits stay authoritative, so
 /// nothing here treats it specially — it is named so the flag is not silently forgotten.
-#[allow(dead_code)]
 const FLAG_NONIBM: u8 = 0x04;
 const FLAG_SIZE: u8 = 0x03;
+// Every bit of a header's flag byte has a name, the one above included.
+const _: () =
+    assert!(FLAG_DENSITY | FLAG_DAM | FLAG_SIDE | FLAG_ERROR | FLAG_NONIBM | FLAG_SIZE == 0xFF);
 
 /// What a free entry's track and sector bytes hold.
 const FREE: u8 = 0xFF;
@@ -281,56 +283,46 @@ pub fn write(image: &DiskImage) -> Result<Vec<u8>, ImageError> {
     // Where the first block's sectors end in `data`, once there are enough to fill it.
     let mut first_data = usize::MAX;
 
-    for t in 0..image.tracks() {
-        for side in 0..image.sides() {
-            let Some(track) = image.track(t, side) else {
-                continue;
-            };
-            for i in 0..track.idams.len() {
-                let Some(found) = track.sector_at(i) else {
-                    continue;
-                };
-                let Some(size_bits) = size_bits_for(found.id.len()) else {
-                    return Err(ImageError::Unrepresentable {
-                        format: "JV3",
-                        why: "a sector that is not 128, 256, 512 or 1024 bytes",
-                    });
-                };
-                // An entry places its sector by the track and side in it, so a sector whose ID
-                // names another track or side would move there on reload, and an ID of FF FF
-                // reads back as a free entry, shifting every later sector's data.
-                if found.id.track == FREE && found.id.sector == FREE {
-                    return Err(ImageError::Unrepresentable {
-                        format: "JV3",
-                        why: "a sector whose ID reads FF FF, which JV3 takes for a free entry",
-                    });
-                }
-                if found.id.track != t || found.id.side != side {
-                    return Err(ImageError::Unrepresentable {
-                        format: "JV3",
-                        why: "a sector whose ID names another track or side than it is on",
-                    });
-                }
-                let dam = found.dam.map_or(Dam::Fb, |(_, d)| d);
-                let mut flags = size_bits | dam.jv3_flags();
-                if found.density == Density::Double {
-                    flags |= FLAG_DENSITY;
-                }
-                if found.id.side == 1 {
-                    flags |= FLAG_SIDE;
-                }
-                if found.id_crc_error || track.data_crc_error(&found) {
-                    flags |= FLAG_ERROR;
-                }
-                headers.push([found.id.track, found.id.sector, flags]);
-                if headers.len() == HEADERS {
-                    first_data = data.len() + found.id.len();
-                }
-                match track.read_sector_data(&found) {
-                    Some(d) => data.extend_from_slice(d),
-                    None => data.resize(data.len() + found.id.len(), 0),
-                }
-            }
+    for (t, side, track, found) in image.sectors() {
+        let Some(size_bits) = size_bits_for(found.id.len()) else {
+            return Err(ImageError::Unrepresentable {
+                format: "JV3",
+                why: "a sector that is not 128, 256, 512 or 1024 bytes",
+            });
+        };
+        // An entry places its sector by the track and side in it, so a sector whose ID
+        // names another track or side would move there on reload, and an ID of FF FF
+        // reads back as a free entry, shifting every later sector's data.
+        if found.id.track == FREE && found.id.sector == FREE {
+            return Err(ImageError::Unrepresentable {
+                format: "JV3",
+                why: "a sector whose ID reads FF FF, which JV3 takes for a free entry",
+            });
+        }
+        if found.id.track != t || found.id.side != side {
+            return Err(ImageError::Unrepresentable {
+                format: "JV3",
+                why: "a sector whose ID names another track or side than it is on",
+            });
+        }
+        let dam = found.dam.map_or(Dam::Fb, |(_, d)| d);
+        let mut flags = size_bits | dam.jv3_flags();
+        if found.density == Density::Double {
+            flags |= FLAG_DENSITY;
+        }
+        if found.id.side == 1 {
+            flags |= FLAG_SIDE;
+        }
+        if found.id_crc_error || track.data_crc_error(&found) {
+            flags |= FLAG_ERROR;
+        }
+        headers.push([found.id.track, found.id.sector, flags]);
+        if headers.len() == HEADERS {
+            first_data = data.len() + found.id.len();
+        }
+        match track.read_sector_data(&found) {
+            Some(d) => data.extend_from_slice(d),
+            None => data.resize(data.len() + found.id.len(), 0),
         }
     }
 

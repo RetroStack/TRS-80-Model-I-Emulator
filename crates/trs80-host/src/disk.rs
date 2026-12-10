@@ -167,7 +167,9 @@ impl DiskHost {
     /// and all: replacing it would throw those writes away, and every caller but the window
     /// (which ejects first) used to do exactly that.
     pub fn insert(&mut self, m: &mut Machine, drive: usize, path: &Path) -> Result<(), DiskError> {
-        if drive >= self.drives.len() {
+        // A drive the machine does not have is refused: with no controller, or off the cable,
+        // the disk reaches nothing, and a caller told it went in would say "loaded".
+        if drive >= self.drives.len() || !m.config().has_drive(drive) {
             return Err(DiskError::NoDrive(drive));
         }
         // Read before anything else changes, so an unreadable file disturbs nothing.
@@ -220,6 +222,11 @@ impl DiskHost {
         format: Format,
         force: bool,
     ) -> Result<(), DiskError> {
+        // Before the file is written: a blank made for a drive that is not there is a file
+        // nobody asked for.
+        if drive >= self.drives.len() || !m.config().has_drive(drive) {
+            return Err(DiskError::NoDrive(drive));
+        }
         may_write(path, force)?;
         let image = trs80_disk::geometry::blank_image(layout);
         let bytes = format.write(&image)?;
@@ -480,13 +487,46 @@ mod tests {
         let found = track.find(0, 2, None, Density::Single).unwrap();
         assert_eq!(track.read_sector_data(&found).unwrap(), &[0xA5; 256]);
 
-        // Another file in the same drive is not held back.
+        // Another file is not held back.
         let other = temp("twice-other.jv1");
         write_blank(&other, Format::Jv1);
-        host.insert(&mut m, 2, &other).unwrap();
-        assert!(!host.drives[2].write_protect);
+        host.eject(&mut m, 1).unwrap();
+        host.insert(&mut m, 1, &other).unwrap();
+        assert!(!host.drives[1].write_protect);
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(&other);
+    }
+
+    /// A drive the machine does not have takes no disk. `insert` checked only that the number
+    /// was under four, so a disk went into a drive with no controller, or one not on the cable,
+    /// and the agent answered "loaded" for a disk nothing could ever read.
+    #[test]
+    fn a_drive_the_machine_lacks_takes_no_disk() {
+        let path = temp("nodrive.jv1");
+        write_blank(&path, Format::Jv1);
+        let mut host = DiskHost::default();
+
+        let mut bare = Machine::new(MachineConfig::base_16k(), Roms::embedded()).unwrap();
+        let refused = host.insert(&mut bare, 0, &path);
+        assert!(matches!(refused, Err(DiskError::NoDrive(0))), "{refused:?}");
+        assert!(!host.drives[0].loaded(), "the host recorded a disk anyway");
+
+        // Two drives on the cable: drive 2 is not one of them.
+        let mut m = machine();
+        let refused = host.insert(&mut m, 2, &path);
+        assert!(matches!(refused, Err(DiskError::NoDrive(2))), "{refused:?}");
+
+        // A blank one is refused before its file is written.
+        let blank = temp("nodrive-blank.jv1");
+        let _ = std::fs::remove_file(&blank);
+        let layout = trs80_disk::geometry::Layout::TRSDOS_SD;
+        let refused = host.insert_blank(&mut m, 3, &blank, &layout, Format::Jv1, false);
+        assert!(matches!(refused, Err(DiskError::NoDrive(3))), "{refused:?}");
+        assert!(
+            !blank.exists(),
+            "the blank was written for a drive that is not there"
+        );
+        let _ = std::fs::remove_file(&path);
     }
 
     /// A disk put in over one with unsaved writes saves those writes first.

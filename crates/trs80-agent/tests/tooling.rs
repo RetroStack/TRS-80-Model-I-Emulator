@@ -1041,7 +1041,8 @@ fn a_disk_can_be_put_in_a_drive_and_taken_out_again() {
 /// The floppy drives were 0-based on both sides all along; tape was the lone exception.
 #[test]
 fn cassette_decks_are_numbered_the_same_way_coming_back() {
-    let mut a = booted();
+    // Deck 1 is the Expansion Interface's, so the machine has one.
+    let mut a = disk_agent();
     let name = "numbering.cas";
     // Any CAS-shaped bytes will do; nothing here reads the tape back.
     std::fs::write(tmp(name), [0u8; 64]).unwrap();

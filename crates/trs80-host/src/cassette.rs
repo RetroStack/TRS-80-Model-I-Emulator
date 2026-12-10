@@ -44,6 +44,8 @@ pub enum TapeError {
         dropped: u64,
     },
     Empty,
+    /// The machine has no such deck: deck 1 is the Expansion Interface's.
+    NoDeck(usize),
     /// A failure with the file it happened to, as `DiskError::Named` carries one: with two
     /// decks and a recording, "No such file or directory" alone does not say which.
     Named(String),
@@ -60,6 +62,10 @@ impl std::fmt::Display for TapeError {
                  so the tape would be silently truncated"
             ),
             TapeError::Empty => write!(f, "nothing was recorded"),
+            TapeError::NoDeck(1) => f.write_str(
+                "deck 1 is on the Expansion Interface, which this machine does not have",
+            ),
+            TapeError::NoDeck(n) => write!(f, "there is no cassette deck {n} on this machine"),
             TapeError::Named(m) => f.write_str(m),
         }
     }
@@ -149,6 +155,10 @@ impl TapeHost {
     ///
     /// A `.cas` plays at the speed the machine's ROM reads: Level I's 250 baud, or 500.
     pub fn insert(&mut self, m: &mut Machine, deck: usize, path: &Path) -> Result<(), TapeError> {
+        // A deck the machine lacks is refused: a tape in it could never play.
+        if !m.config().has_deck(deck) {
+            return Err(TapeError::NoDeck(deck));
+        }
         let image = Self::read_at(path, playback_speed(&m.roms().system))?;
         m.insert_tape(deck, std::sync::Arc::new(image));
         if let Some(d) = self.decks.get_mut(deck) {
@@ -485,6 +495,36 @@ mod tests {
             span(&slow),
             span(&fast)
         );
+    }
+
+    /// A deck the machine does not have takes no tape. Deck 1 is the Expansion Interface's,
+    /// and a tape put in it on a bare machine was accepted and could never play.
+    #[test]
+    fn a_deck_the_machine_lacks_takes_no_tape() {
+        use trs80_core::{MachineConfig, Roms};
+        let dir = std::env::temp_dir().join(format!("trs80-tape-nodeck-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.cas");
+        std::fs::write(&path, trs80_tape::basic_tape(b'T', &[0, 0])).unwrap();
+        let mut bare = Machine::new(MachineConfig::base_16k(), Roms::embedded()).unwrap();
+        let mut h = TapeHost::default();
+        let refused = h.insert(&mut bare, 1, &path).map_err(|e| e.to_string());
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|e| e.contains("Expansion Interface")),
+            "{refused:?}"
+        );
+        assert!(!h.decks[1].loaded(), "the host recorded a tape anyway");
+        h.insert(&mut bare, 0, &path).unwrap();
+
+        let mut fitted = Machine::new(MachineConfig::ei_48k(), Roms::embedded()).unwrap();
+        h.insert(&mut fitted, 1, &path).unwrap();
+        assert!(
+            h.insert(&mut fitted, 2, &path).is_err(),
+            "there is no deck 2"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Level I `CLOADs` a `.cas` from its deck. Every deck played a `.cas` at 500 baud, which

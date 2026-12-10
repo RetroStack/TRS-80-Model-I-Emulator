@@ -299,6 +299,19 @@ pub struct MachineConfig {
 }
 
 impl MachineConfig {
+    /// Whether drive `n` is on this machine: a floppy controller fitted, and that drive on its
+    /// cable. A disk put in any other drive reaches nothing.
+    pub fn has_drive(&self, n: usize) -> bool {
+        self.ei
+            .is_some_and(|e| e.disk.fitted && e.disk.drives.get(n).is_some_and(|d| d.present))
+    }
+
+    /// Whether cassette deck `n` is on this machine: deck 0 always, and deck 1 through the
+    /// Expansion Interface, which is what selects between the two.
+    pub fn has_deck(&self, n: usize) -> bool {
+        n == 0 || (n == 1 && self.ei.is_some())
+    }
+
     /// A bare 16K keyboard unit — no Expansion Interface, and therefore no interrupt
     /// source at all. This is the configuration most Model I software assumed.
     pub fn base_16k() -> Self {

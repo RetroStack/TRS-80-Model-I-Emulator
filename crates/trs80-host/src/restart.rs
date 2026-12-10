@@ -22,6 +22,8 @@ pub enum Lost {
     DriveRemoved(usize, String),
     /// The machine being built has no floppy controller at all.
     ControllerRemoved(usize, String),
+    /// The machine being built has no such deck: deck 1 is the Expansion Interface's.
+    DeckRemoved(usize, String),
 }
 
 impl Lost {
@@ -34,6 +36,10 @@ impl Lost {
             Lost::ControllerRemoved(_, what) => {
                 format!("{what} has nowhere to go: the new machine has no floppy controller")
             }
+            Lost::DeckRemoved(n, what) => format!(
+                "{what} is in deck {n}, which the new machine does not have without the \
+                 Expansion Interface"
+            ),
         }
     }
 }
@@ -102,9 +108,11 @@ impl RestartPlan {
             if !deck.loaded() {
                 continue;
             }
+            let what = deck.label.clone();
             match &deck.path {
+                None => plan.lost.push(Lost::NeverSaved(what)),
+                Some(_) if !next.has_deck(n) => plan.lost.push(Lost::DeckRemoved(n, what)),
                 Some(p) => plan.remount_tapes.push((n, p.clone())),
-                None => plan.lost.push(Lost::NeverSaved(deck.label.clone())),
             }
         }
 
@@ -315,6 +323,31 @@ mod tests {
 
     /// An armed recording does not survive, and the reason is not obvious.
     ///
+    /// A tape in deck 1 cannot come back on a machine without the Expansion Interface, whose
+    /// deck it is: it was remounted into a deck the new machine could not select.
+    #[test]
+    fn a_tape_in_deck_one_is_lost_to_a_machine_without_the_interface() {
+        let mut decks: [DeckState; 2] = Default::default();
+        decks[1] = DeckState {
+            path: Some(PathBuf::from("/tapes/second.cas")),
+            label: "second.cas".into(),
+            ..DeckState::default()
+        };
+        let p = RestartPlan::of(
+            &Default::default(),
+            &[false; 4],
+            &decks,
+            None,
+            &MachineConfig::base_16k(),
+            0,
+            true,
+            false,
+        );
+        assert!(p.remount_tapes.is_empty(), "{p:?}");
+        assert_eq!(p.lost.len(), 1, "{p:?}");
+        assert!(p.lost[0].describe().contains("deck 1"), "{p:?}");
+    }
+
     /// Swapping the machine resets its cycle counter, which the tape host reads as a
     /// rewind and answers by clearing the capture. Whatever has been recorded is gone
     /// before anyone notices, and the exit warning still claims it is unsaved.

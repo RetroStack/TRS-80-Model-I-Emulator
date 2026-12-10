@@ -567,11 +567,9 @@ impl Agent {
                             (None, false) => String::new(),
                         }
                     ),
-                    // A controller with no drive of that number on its cable.
-                    None => format!(
-                        "drive{drive} took the image, but this machine has no drive {drive} \
-                         on its cable to read it"
-                    ),
+                    // Not reached: the host refuses a drive that is not on the cable, with
+                    // "there is no drive N on this machine", before anything goes in.
+                    None => format!("drive{drive} loaded"),
                 }
             }
             ("save", "disk") => {

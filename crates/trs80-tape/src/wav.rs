@@ -1,8 +1,8 @@
 //! WAV: audio in, audio out, and the detector that turns a real recording into pulses.
 //!
 //! **Read liberally, write narrowly.** Anything Audacity can export is accepted —
-//! 8/16/24/32-bit integer, IEEE float, `WAVE_FORMAT_EXTENSIBLE`, mono or stereo, any
-//! rate, chunks in any order. Output is 8-bit unsigned mono at 11025 Hz in a single
+//! 8/16/24/32-bit integer, 32- and 64-bit IEEE float, A-law and mu-law,
+//! `WAVE_FORMAT_EXTENSIBLE`, mono or stereo, any rate, chunks in any order. Output is 8-bit unsigned mono at 11025 Hz in a single
 //! data chunk, because that is the one shape xtrs's reader accepts.
 //!
 //! # Detecting pulses in a real recording
@@ -161,12 +161,41 @@ pub fn parse(bytes: &[u8]) -> Result<Audio, WavError> {
                     f32::from_le_bytes([data[off], data[off + 1], data[off + 2], data[off + 3]]);
                 (f * 32767.0) as i32
             }
+            (3, 64) => {
+                let mut b = [0u8; 8];
+                b.copy_from_slice(&data[off..off + 8]);
+                (f64::from_le_bytes(b) * 32767.0) as i32
+            }
+            (6, 8) => i32::from(alaw(data[off])),
+            (7, 8) => i32::from(ulaw(data[off])),
             _ => return Err(WavError::Unsupported { bits, format }),
         };
         samples.push(v.clamp(i16::MIN as i32, i16::MAX as i32) as i16);
     }
 
     Ok(Audio { rate, samples })
+}
+
+/// A G.711 A-law byte as a 16-bit sample, as the reference decoder gives it.
+fn alaw(byte: u8) -> i16 {
+    let a = byte ^ 0x55;
+    let segment = (a & 0x70) >> 4;
+    let mut t = i32::from(a & 0x0F) << 4;
+    t += match segment {
+        0 => 8,
+        _ => 0x108,
+    };
+    if segment > 1 {
+        t <<= segment - 1;
+    }
+    (if a & 0x80 != 0 { t } else { -t }) as i16
+}
+
+/// A G.711 mu-law byte as a 16-bit sample, as the reference decoder gives it.
+fn ulaw(byte: u8) -> i16 {
+    let u = !byte;
+    let t = ((i32::from(u & 0x0F) << 3) + 0x84) << ((u & 0x70) >> 4);
+    (if u & 0x80 != 0 { 0x84 - t } else { t - 0x84 }) as i16
 }
 
 /// Detect pulses in one polarity. `invert` flips the signal first.
@@ -424,6 +453,93 @@ mod tests {
         let (bits, _) = decode(&p, Geometry::BAUD_500);
         let start = bits.find_sync(0).unwrap() - 8;
         assert_eq!(&bits.to_bytes_from(start)[..7], &PAYLOAD[1..8]);
+    }
+
+    /// A mono WAV of `format` and `bits`, the samples already encoded.
+    fn mono(rate: u32, format: u16, bits: u16, data: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+        out.extend_from_slice(b"WAVEfmt ");
+        out.extend_from_slice(&16u32.to_le_bytes());
+        out.extend_from_slice(&format.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&rate.to_le_bytes());
+        out.extend_from_slice(&(rate * u32::from(bits / 8)).to_le_bytes());
+        out.extend_from_slice(&(bits / 8).to_le_bytes());
+        out.extend_from_slice(&bits.to_le_bytes());
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(data);
+        out
+    }
+
+    /// G.711 mu-law, as the reference encoder writes it.
+    fn ulaw_of(s: i16) -> u8 {
+        let mut x = i32::from(s);
+        let sign = if x < 0 {
+            x = -x;
+            0x80
+        } else {
+            0
+        };
+        x = x.min(32635) + 0x84;
+        let exponent = (0..8).rev().find(|e| x & (1 << (e + 7)) != 0).unwrap_or(0);
+        let mantissa = (x >> (exponent + 3)) & 0x0F;
+        !(sign | (exponent << 4) | mantissa) as u8
+    }
+
+    /// G.711 A-law, as the reference encoder writes it.
+    fn alaw_of(s: i16) -> u8 {
+        let mut x = i32::from(s) >> 3;
+        let mask = if x >= 0 {
+            0xD5
+        } else {
+            x = -x - 1;
+            0x55
+        };
+        let ends = [0x1F, 0x3F, 0x7F, 0xFF, 0x1FF, 0x3FF, 0x7FF, 0xFFF];
+        let Some(seg) = ends.iter().position(|&end| x <= end) else {
+            return 0x7F ^ mask;
+        };
+        let quant = if seg < 2 {
+            (x >> 1) & 0x0F
+        } else {
+            (x >> seg) & 0x0F
+        };
+        (((seg as i32) << 4) | quant) as u8 ^ mask
+    }
+
+    /// The other formats Audacity exports: 64-bit float, A-law and mu-law. All three were
+    /// refused as unsupported, though the module promised anything Audacity can export.
+    #[test]
+    fn sixty_four_bit_float_and_g711_are_accepted() {
+        let mono8 = pulses_to_wav(
+            &encode_bytes(&leader_and_payload(), &Geometry::BAUD_500, 20_000),
+            Geometry::BAUD_500,
+        )
+        .unwrap();
+        let a = parse(&mono8).unwrap();
+        let want = wav_to_pulses(&mono8).unwrap();
+
+        let f64s: Vec<u8> = a
+            .samples
+            .iter()
+            .flat_map(|&s| (f64::from(s) / 32767.0).to_le_bytes())
+            .collect();
+        let ulaw: Vec<u8> = a.samples.iter().map(|&s| ulaw_of(s)).collect();
+        let alaw: Vec<u8> = a.samples.iter().map(|&s| alaw_of(s)).collect();
+        for (name, file) in [
+            ("64-bit float", mono(a.rate, 3, 64, &f64s)),
+            ("mu-law", mono(a.rate, 7, 8, &ulaw)),
+            ("A-law", mono(a.rate, 6, 8, &alaw)),
+        ] {
+            let p = wav_to_pulses(&file).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let (bits, _) = decode(&p, Geometry::BAUD_500);
+            let start = bits.find_sync(0).unwrap() - 8;
+            assert_eq!(&bits.to_bytes_from(start)[..7], &PAYLOAD[1..8], "{name}");
+            assert_eq!(p.len(), want.len(), "{name}: not the same pulses");
+        }
     }
 
     #[test]

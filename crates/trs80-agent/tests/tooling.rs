@@ -1034,6 +1034,36 @@ fn a_disk_can_be_put_in_a_drive_and_taken_out_again() {
     let _ = std::fs::remove_file(tmp(&path));
 }
 
+/// The state lists the drives and decks the machine has, and only those, as empty. A bare
+/// 16K machine was told it had an empty deck 1, which it cannot select.
+#[test]
+fn the_state_lists_only_the_drives_and_decks_there_are() {
+    let mut a = agent();
+    let bare = call(
+        &mut a,
+        Request::Trs80State(StateReq {
+            what: Some(vec!["tape".into()]),
+            ms: None,
+        }),
+    );
+    assert!(
+        bare.contains("deck0 empty") && !bare.contains("deck1"),
+        "{bare}"
+    );
+    let mut d = disk_agent();
+    let fitted = call(
+        &mut d,
+        Request::Trs80State(StateReq {
+            what: Some(vec!["disk".into()]),
+            ms: None,
+        }),
+    );
+    assert!(
+        fitted.contains("drive1 empty") && !fitted.contains("drive2"),
+        "{fitted}"
+    );
+}
+
 /// A deck number in a reply is the number a request would use.
 ///
 /// Input was 0-based and every reply was 1-based, so a model that read `deck2` from a

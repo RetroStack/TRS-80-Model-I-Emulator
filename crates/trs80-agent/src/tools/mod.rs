@@ -1198,7 +1198,9 @@ impl Agent {
             // Through the mailbox rather than off the published view: a machine idling
             // at a prompt may not run a slice for milliseconds, and a caller that has
             // just put a disk in should not be told the drive is empty.
-            let d = self.session.with(|ctx| trs80_host::disk_view(ctx));
+            let (d, cfg) = self
+                .session
+                .with(|ctx| (trs80_host::disk_view(ctx), ctx.machine.config().clone()));
             let d = &d;
             if !d.fitted {
                 out.push_str("no floppy controller fitted\n");
@@ -1217,7 +1219,9 @@ impl Agent {
                             if s.write_protect { " protected" } else { "" },
                             if s.dirty { " modified" } else { "" },
                         )),
-                        None => out.push_str(&format!("drive{i} empty\n")),
+                        // A drive not on the cable is not empty, it is not there.
+                        None if cfg.has_drive(i) => out.push_str(&format!("drive{i} empty\n")),
+                        None => {}
                     }
                 }
                 out.push_str(&format!(
@@ -1232,7 +1236,9 @@ impl Agent {
         if want("tape") {
             // Like the drive arm above, and for the same reason: a deck that has just
             // been loaded is not in the published view yet.
-            let c = self.session.with(|ctx| trs80_host::cassette_view(ctx));
+            let (c, cfg) = self
+                .session
+                .with(|ctx| (trs80_host::cassette_view(ctx), ctx.machine.config().clone()));
             let c = &c;
             for (i, deck) in c.decks.iter().enumerate() {
                 match deck {
@@ -1243,7 +1249,9 @@ impl Agent {
                         pos,
                         if c.recording == Some(i) { " REC" } else { "" }
                     )),
-                    None => out.push_str(&format!("deck{i} empty\n")),
+                    // Deck 1 is the Expansion Interface's: without one it is not there.
+                    None if cfg.has_deck(i) => out.push_str(&format!("deck{i} empty\n")),
+                    None => {}
                 }
             }
             out.push_str(&format!(

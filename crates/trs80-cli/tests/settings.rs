@@ -203,7 +203,8 @@ fn a_tape_remembered_in_deck_one_comes_back() {
         &["tool", "--config", config.to_str().unwrap(), state],
     );
     assert!(ok, "a bare machine still starts: {out}");
-    assert!(out.contains("deck1 empty"), "{out}");
+    // A bare machine has no deck 1, so the state does not list one.
+    assert!(!out.lines().any(|l| l.starts_with("deck1")), "{out}");
     assert!(
         out.contains("deck 1, which needs an Expansion Interface"),
         "{out}"

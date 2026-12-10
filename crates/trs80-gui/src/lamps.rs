@@ -208,8 +208,9 @@ pub fn tip(
                         }
                         // Only for a drive that exists. A drive that is not on the cable
                         // is not "empty", it is absent, and listing it as empty would
-                        // send someone looking for a disk to put in it.
-                        None if i < n => lines.push(format!("drive {i} empty")),
+                        // send someone looking for a disk to put in it. Asked of each drive,
+                        // not counted: with drives 0 and 2, a count named drive 1.
+                        None if cfg.has_drive(i) => lines.push(format!("drive {i} empty")),
                         None => {}
                     }
                 }
@@ -232,7 +233,10 @@ pub fn tip(
             for (i, deck) in cas.decks.iter().enumerate() {
                 match deck {
                     Some((label, at)) => lines.push(format!("deck {i} {label} at {at:.1}s")),
-                    None => lines.push(format!("deck {i} empty")),
+                    // Deck 1 is the Expansion Interface's: without one it is not empty, it is
+                    // not there.
+                    None if cfg.has_deck(i) => lines.push(format!("deck {i} empty")),
+                    None => {}
                 }
             }
             lines.push(format!(
@@ -770,6 +774,41 @@ mod tests {
             !tip.contains("drive 2"),
             "a drive that is not fitted was listed: {tip}"
         );
+    }
+
+    /// Drives are listed by which are on the cable, not by how many: with drives 0 and 2, the
+    /// tip said drive 1 was empty and never mentioned drive 2. And deck 1, which needs the
+    /// Expansion Interface, is not listed as empty on a machine without one.
+    #[test]
+    fn drives_and_decks_are_listed_by_which_are_there() {
+        let mut disk = DiskConfig::TWO_DRIVES;
+        disk.drives[1].present = false;
+        disk.drives[2].present = true;
+        let cfg = MachineConfig {
+            ei: Some(EiConfig {
+                disk,
+                ..EiConfig::default()
+            }),
+            ..MachineConfig::ei_48k()
+        };
+        let d = DiskView {
+            fitted: true,
+            ..DiskView::default()
+        };
+        let none = (
+            CassetteView::default(),
+            PrinterView::default(),
+            SerialView::default(),
+        );
+        let floppy = tip(Which::Floppy, &cfg, &d, &none.0, &none.1, &none.2);
+        assert!(floppy.contains("drive 0 empty"), "{floppy}");
+        assert!(floppy.contains("drive 2 empty"), "{floppy}");
+        assert!(!floppy.contains("drive 1"), "{floppy}");
+
+        let bare = MachineConfig::base_16k();
+        let cassette = tip(Which::Cassette, &bare, &d, &none.0, &none.1, &none.2);
+        assert!(cassette.contains("deck 0 empty"), "{cassette}");
+        assert!(!cassette.contains("deck 1"), "{cassette}");
     }
 
     /// A controller with no drives on the cable must not claim it has some.

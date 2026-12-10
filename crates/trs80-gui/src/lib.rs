@@ -433,6 +433,14 @@ fn first_free_drive(present: &[bool], empty: &[bool]) -> Option<usize> {
 /// Deck 1 is selected by bit 0 of the Expansion Interface's latch at `37E4`, so a machine
 /// without one has exactly one deck — and a tape in the second was a tape the machine
 /// could not read, put there by a control that said it had worked.
+/// Why "Mount in 0" cannot put a system disk in, when the machine has no drive 0 to take one.
+fn mount_blocked(cfg: &trs80_core::MachineConfig) -> Option<&'static str> {
+    (!cfg.has_drive(0)).then_some(
+        "this machine has no drive 0: tick \"Floppy controller\" and drive 0 on the Machine \
+         tab, then Apply",
+    )
+}
+
 fn first_free_deck(empty: &[bool], has_ei: bool) -> Option<usize> {
     let reachable = if has_ei { 2 } else { 1 };
     (0..reachable.min(empty.len())).find(|&n| empty[n])
@@ -2620,9 +2628,15 @@ impl App {
             named(&picked.response, "Operating system", shown);
             let dos = self.pending_dos;
             let found = library.find(dos);
-            let button = ui.add_enabled(found.is_some(), egui::Button::new("Mount in 0"));
+            let blocked = mount_blocked(&self.session.view().config);
+            let button = ui.add_enabled(
+                found.is_some() && blocked.is_none(),
+                egui::Button::new("Mount in 0"),
+            );
+            let about = format!("{} — {}", dos.title(), dos.describe());
             if button
-                .on_hover_text(format!("{} — {}", dos.title(), dos.describe()))
+                .on_hover_text(about.as_str())
+                .on_disabled_hover_text(blocked.unwrap_or(about.as_str()))
                 .clicked()
             {
                 if let Some(path) = found {
@@ -3435,6 +3449,20 @@ mod tests {
         let (browse, said) = browses(trs80_core::MachineConfig::ei_48k());
         assert_eq!(browse, 2, "both decks, with an interface");
         assert!(!said.contains("needs an Expansion Interface"), "{said}");
+    }
+
+    /// "Mount in 0" is offered only where there is a drive 0, and says why not where there is
+    /// none: it put the system disk into a drive the machine did not have.
+    #[test]
+    fn mount_in_0_needs_a_drive_0() {
+        assert!(mount_blocked(&trs80_core::MachineConfig::base_16k()).is_some());
+        let disk = trs80_core::MachineConfig::ei_48k_disk();
+        assert_eq!(mount_blocked(&disk), None);
+        let mut no_zero = disk;
+        if let Some(ei) = &mut no_zero.ei {
+            ei.disk.drives[0].present = false;
+        }
+        assert!(mount_blocked(&no_zero).is_some_and(|why| why.contains("drive 0")));
     }
 
     /// A key held when the window loses focus is let go.

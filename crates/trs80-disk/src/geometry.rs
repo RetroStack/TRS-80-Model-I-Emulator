@@ -210,7 +210,7 @@ pub const fn sector_pitch(density: Density, data_len: usize) -> usize {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LayoutError {
     NoTracks,
-    /// A drive has one head or two. There is no third side to write.
+    /// A disk has one side or two. There is no third to write.
     Sides(u8),
     NoSectors,
     /// Sector numbers are a byte in the ID field, so the last one has to fit in one.
@@ -231,7 +231,7 @@ impl core::fmt::Display for LayoutError {
         match self {
             LayoutError::NoTracks => f.write_str("a disk needs at least one track"),
             LayoutError::Sides(n) => {
-                write!(f, "a drive has one head or two, not {n}")
+                write!(f, "a disk has one side or two, not {n}")
             }
             LayoutError::NoSectors => f.write_str("a track needs at least one sector"),
             LayoutError::SectorNumbers { first, sectors } => write!(
@@ -250,6 +250,8 @@ impl core::fmt::Display for LayoutError {
         }
     }
 }
+
+impl core::error::Error for LayoutError {}
 
 /// Write out a track: gaps, address marks, ID fields, CRCs and blank data fields.
 ///
@@ -475,6 +477,15 @@ pub fn blank_track(layout: &Layout, track: u8, side: u8) -> Track {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A layout's refusal is an error like every other in the core crates, and the side count
+    /// answers the flag that sets it, `--sides`: it said a drive has one "head" or two, and
+    /// with no `Error` the CLI had to rebuild it as a new message.
+    #[test]
+    fn a_layout_refusal_is_an_error_about_sides() {
+        let e: &dyn core::error::Error = &LayoutError::Sides(3);
+        assert_eq!(std::format!("{e}"), "a disk has one side or two, not 3");
+    }
 
     /// The two shipped layouts are valid, and the pitch matches what the header records.
     #[test]

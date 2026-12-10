@@ -144,7 +144,7 @@ fn disk_new_refuses_a_geometry_that_cannot_be_written() {
     };
 
     assert!(bad(&["--sectors", "11"]).contains("a revolution holds"));
-    assert!(bad(&["--sides", "3"]).contains("one head or two"));
+    assert!(bad(&["--sides", "3"]).contains("one side or two"));
     assert!(bad(&["--tracks", "0"]).contains("at least one track"));
     assert!(bad(&["--first-sector", "250", "--sectors", "10"]).contains("runs past 255"));
 

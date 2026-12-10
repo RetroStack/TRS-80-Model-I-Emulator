@@ -245,9 +245,7 @@ fn new(a: NewArgs) -> Result<()> {
     // Before anything is written. `format_track` pads to the track capacity and never
     // refuses, so an over-long track used to be written with its surplus sectors landing
     // on the ones already there and every CRC checking out.
-    layout
-        .validate()
-        .map_err(|e| anyhow::anyhow!("cannot format that disk: {e}"))?;
+    layout.validate().context("cannot format that disk")?;
     let format = match a.format.as_deref() {
         // Case-insensitive, like every other container name the CLI takes: `--format JV1`
         // was refused where `.JV1` on a filename was not.

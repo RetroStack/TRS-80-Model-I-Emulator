@@ -104,19 +104,26 @@ impl App {
                 egui::Window::new("Machine setup")
                     .open(&mut open)
                     .default_width(560.0)
-                    .show(ctx, |ui| {
-                        self.status_line(ui);
-                        self.setup_ui(ui, view)
-                    });
+                    .show(ctx, |ui| self.setup_layout(ui, view));
                 self.show_setup = open;
             } else {
-                egui::TopBottomPanel::bottom("setup-footer").show(ctx, |ui| self.setup_footer(ui));
-                egui::CentralPanel::default().show(ctx, |ui| self.setup_ui(ui, view));
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ctx, |ui| self.setup_layout(ui, view));
                 if ctx.input(|i| i.viewport().close_requested()) {
                     self.show_setup = false;
                 }
             }
         });
+    }
+
+    /// All of Setup: the footer, with the change list, Revert and Apply, and the tabs above it.
+    /// One layout for its own window and for the one drawn inside the main window where there
+    /// is no second, as `editor_layout` is for the assembler: the fallback drew the tabs alone,
+    /// so nothing changed there could be applied.
+    fn setup_layout(&mut self, ui: &mut egui::Ui, view: &MachineView) {
+        egui::TopBottomPanel::bottom("setup-footer").show_inside(ui, |ui| self.setup_footer(ui));
+        egui::CentralPanel::default().show_inside(ui, |ui| self.setup_ui(ui, view));
     }
 
     fn setup_ui(&mut self, ui: &mut egui::Ui, view: &MachineView) {
@@ -1374,6 +1381,30 @@ mod tests {
             app.setup_window(ctx, &view);
         });
         assert!(!app.confirm_restart, "still asking with Setup closed");
+        app.session.shutdown();
+    }
+
+    /// Where there is no second window to open, Setup is drawn inside the main one with its
+    /// footer: the change list, Revert and Apply. The fallback drew the tabs alone, so a change
+    /// made there could never be applied or reverted, and a store switch waiting on Setup's
+    /// question waited for good.
+    #[test]
+    fn setup_drawn_inside_the_main_window_can_apply() {
+        use egui_kittest::kittest::Queryable;
+        let mut app = crate::testkit::app(MachineConfig::ei_48k(), Speed::Paused);
+        app.show_setup = true;
+        app.model.set(Edit::Ram(trs80_core::RamSize::K32));
+        let view = (**app.session.view()).clone();
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(900.0, 800.0))
+            .build(|ctx| {
+                ctx.set_embed_viewports(true);
+                app.setup_window(ctx, &view);
+            });
+        harness.run();
+        assert!(harness.query_by_label("Apply and restart").is_some());
+        assert!(harness.query_by_label("Revert").is_some());
+        drop(harness);
         app.session.shutdown();
     }
 

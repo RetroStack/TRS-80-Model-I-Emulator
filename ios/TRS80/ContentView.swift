@@ -364,6 +364,7 @@ struct ContentView: View {
         guard on != audio.on else { return }
         on ? audio.start() : audio.stop()
         soundWanted = audio.on
+        if on && audio.on { machine.say(Audio.onNote) }
     }
 
     /// A function key or ⌘P from a hardware keyboard, doing what the toolbar's button does, by the

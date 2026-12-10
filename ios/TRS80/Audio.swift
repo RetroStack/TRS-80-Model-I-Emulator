@@ -154,7 +154,9 @@ final class Audio {
             try session.setPreferredIOBufferDuration(0.01)
             try session.setActive(true)
         } catch {
-            machine.fail("this device would not open an audio output")
+            let why = Self.reason(error)
+            Diag.warn("sound: the audio session would not open: \(why)")
+            machine.fail("this device would not open an audio output: \(why)")
             return
         }
 
@@ -187,7 +189,9 @@ final class Audio {
             source = nil
             trs80_audio_port_free(port)
             self.port = nil
-            machine.fail("the audio engine would not start")
+            let why = Self.reason(error)
+            Diag.warn("sound: the audio engine would not start: \(why)")
+            machine.fail("the audio engine would not start: \(why)")
             return
         }
 
@@ -215,6 +219,21 @@ final class Audio {
         // Deactivating tells the system this app has stopped making noise, which is what
         // lets another app's audio come back to full volume. Failing is not worth
         // reporting — the app is on its way out, or the sound has simply been switched off.
-        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+        do {
+            try AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+        } catch {
+            Diag.debug("sound: the session would not deactivate: \(Self.reason(error))")
+        }
     }
+
+    /// The system's reason for a failure, with its domain and code, which a report can be
+    /// searched by: the messages said only which step failed.
+    static func reason(_ error: Error) -> String {
+        let e = error as NSError
+        return "\(e.localizedDescription) (\(e.domain) \(e.code))"
+    }
+
+    /// Said as sound comes on. The session is `.ambient`, so it mixes with other apps, and the
+    /// silent switch mutes it while the lamp reads on.
+    static let onNote = "sound on — the silent switch and the volume still apply"
 }

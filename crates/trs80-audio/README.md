@@ -33,7 +33,7 @@ CI run simply has no audio.
 |---|---|
 | `open` | opens the default output device and returns a boxed `trs80_host::AudioSink` |
 | `CpalSink` | the sink itself; dropping it stops the stream |
-| `AudioError` | `NoDevice`, `Config`, or `Build` |
+| `AudioError` | `NoDevice`, `Config`, `Format`, `Build` or `Thread`: which stage of opening the device failed |
 
 **A dedicated thread owns the stream.** `cpal::Stream` is not `Send` on every backend,
 while the sink has to live on the emulator thread inside `Ctx`. So a thread named

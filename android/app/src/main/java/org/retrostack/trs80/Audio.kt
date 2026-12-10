@@ -92,31 +92,41 @@ class Audio(private val machine: Machine) {
     fun start() {
         if (running) return
         val frames = bufferFrames()
-        val built = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    // `GAME`, not `MEDIA`: it tells the system this is latency-sensitive
-                    // and interruptible, and keeps the emulator out of the "now playing"
-                    // controls, where a beeping BASIC program has no business being.
-                    .setUsage(AudioAttributes.USAGE_GAME)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-                    .setSampleRate(rate)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build()
-            )
-            .setBufferSizeInBytes(frames * 4)
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
-            .build()
+        // Caught: the builder throws for a format or mode the device refuses, and this runs
+        // from onCreate.
+        val built = runCatching {
+            AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        // `GAME`, not `MEDIA`: it tells the system this is latency-sensitive
+                        // and interruptible, and keeps the emulator out of the "now playing"
+                        // controls, where a beeping BASIC program has no business being.
+                        .setUsage(AudioAttributes.USAGE_GAME)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                        .setSampleRate(rate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(frames * 4)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+                .build()
+        }.getOrElse {
+            Diag.warn("sound: the audio output would not open", it)
+            machine.fail("this device would not open an audio output: ${failedBecause(it)}")
+            return
+        }
 
         if (built.state != AudioTrack.STATE_INITIALIZED) {
+            val said = trackRefusal(built.state)
             built.release()
-            machine.fail("this device would not open an audio output")
+            Diag.warn("sound: $said")
+            machine.fail(said)
             return
         }
         val from = machine.audioPort()
@@ -195,4 +205,10 @@ class Audio(private val machine: Machine) {
     }
 
     val on: Boolean get() = running
+}
+
+/** Why a track that was built did not open: the state it was left in. */
+internal fun trackRefusal(state: Int): String {
+    val why = if (state == AudioTrack.STATE_UNINITIALIZED) "it was left uninitialised" else "it was left in state $state"
+    return "this device would not open an audio output: $why"
 }

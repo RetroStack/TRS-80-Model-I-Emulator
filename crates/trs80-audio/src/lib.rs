@@ -26,16 +26,32 @@ const CAPACITY_MS: usize = 200;
 #[derive(Debug)]
 pub enum AudioError {
     NoDevice,
+    /// The device would not say what output it takes.
     Config(String),
+    /// The device takes only samples of a format this cannot write.
+    Format(String),
+    /// The stream would not be built, or would not play.
     Build(String),
+    /// The audio thread would not start, or ended before it said whether the stream played.
+    Thread(String),
 }
 
 impl std::fmt::Display for AudioError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             AudioError::NoDevice => write!(f, "no audio output device"),
-            AudioError::Config(e) => write!(f, "audio configuration: {e}"),
+            AudioError::Config(e) => {
+                write!(
+                    f,
+                    "could not read the audio device's output configuration: {e}"
+                )
+            }
+            AudioError::Format(format) => write!(
+                f,
+                "the audio device takes {format} samples, which this cannot write"
+            ),
             AudioError::Build(e) => write!(f, "could not open the audio device: {e}"),
+            AudioError::Thread(e) => write!(f, "the audio thread did not start: {e}"),
         }
     }
 }
@@ -201,7 +217,7 @@ pub fn open() -> Result<Box<dyn AudioSink>, AudioError> {
     let alive = Arc::new(AtomicBool::new(true));
     let errors = Arc::new(StreamErrors::default());
 
-    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), AudioError>>();
     {
         let ring = Arc::clone(&ring);
         let stop = Arc::clone(&stop);
@@ -245,11 +261,11 @@ pub fn open() -> Result<Box<dyn AudioSink>, AudioError> {
                     cpal::SampleFormat::U64 => {
                         stream::<u64>(&device, &config, &ring, channels, &said)
                     }
-                    other => Err(cpal::BuildStreamError::BackendSpecific {
-                        err: cpal::BackendSpecificError {
-                            description: format!("unsupported sample format {other:?}"),
-                        },
-                    }),
+                    other => {
+                        alive.store(false, Ordering::Relaxed);
+                        let _ = ready_tx.send(Err(AudioError::Format(format!("{other:?}"))));
+                        return;
+                    }
                 };
 
                 let stream = match build.and_then(|s| {
@@ -264,7 +280,7 @@ pub fn open() -> Result<Box<dyn AudioSink>, AudioError> {
                     Ok(s) => s,
                     Err(e) => {
                         alive.store(false, Ordering::Relaxed);
-                        let _ = ready_tx.send(Err(e.to_string()));
+                        let _ = ready_tx.send(Err(AudioError::Build(e.to_string())));
                         return;
                     }
                 };
@@ -279,7 +295,7 @@ pub fn open() -> Result<Box<dyn AudioSink>, AudioError> {
                 drop(stream);
                 alive.store(false, Ordering::Relaxed);
             })
-            .map_err(|e| AudioError::Build(e.to_string()))?;
+            .map_err(|e| AudioError::Thread(e.to_string()))?;
     }
 
     match ready_rx.recv() {
@@ -290,8 +306,10 @@ pub fn open() -> Result<Box<dyn AudioSink>, AudioError> {
             alive,
             errors,
         })),
-        Ok(Err(e)) => Err(AudioError::Build(e)),
-        Err(_) => Err(AudioError::Build("audio thread exited".into())),
+        Ok(Err(e)) => Err(e),
+        Err(_) => Err(AudioError::Thread(
+            "it ended before saying whether the sound played".into(),
+        )),
     }
 }
 
@@ -402,6 +420,31 @@ mod tests {
         r.fill(&mut out, 1);
         assert_eq!(out, [1.0, 2.0, 3.0, 4.0]);
         assert_eq!(r.queued(), 0);
+    }
+
+    /// Each stage of opening the device says which it is. A thread that would not start, a
+    /// format this cannot write and a stream that would not play all read "could not open the
+    /// audio device", and the configuration's failure read "audio configuration".
+    #[test]
+    fn each_failure_names_its_stage() {
+        let said: Vec<String> = [
+            AudioError::NoDevice,
+            AudioError::Config("x".into()),
+            AudioError::Format("F64".into()),
+            AudioError::Build("x".into()),
+            AudioError::Thread("x".into()),
+        ]
+        .iter()
+        .map(|e| e.to_string())
+        .collect();
+        let stages: std::collections::BTreeSet<&str> =
+            said.iter().map(|s| s.split(':').next().unwrap()).collect();
+        assert_eq!(stages.len(), said.len(), "{said:?}");
+        assert!(
+            said[1].starts_with("could not read the audio device's output configuration"),
+            "{said:?}"
+        );
+        assert!(said[2].contains("F64"), "{said:?}");
     }
 
     /// An underrun fades rather than snapping to zero — writing silence into the

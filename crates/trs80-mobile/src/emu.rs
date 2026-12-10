@@ -1253,7 +1253,8 @@ impl Emu {
         let root = self
             .root
             .canonicalize()
-            .map_err(|e| format!("{}: {e}", self.root.display()))?;
+            // Not its path, which is the sandbox's and means nothing on a phone's screen.
+            .map_err(|e| format!("this app's storage could not be read: {e}"))?;
         // `join` with an absolute path returns that path, which is what makes an
         // absolute name land outside the root and be refused two lines down.
         let joined = root.join(Path::new(name));
@@ -2736,6 +2737,21 @@ mod tests {
         );
         drop(emu);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A storage folder that cannot be read is not named by its sandbox path, which is no help
+    /// to anyone reading the message on a phone.
+    #[test]
+    fn unreadable_storage_is_not_named_by_its_path() {
+        let gone = temp_root("storage-gone");
+        let _ = std::fs::remove_dir_all(&gone);
+        let emu = Emu::new(MachineConfig::base_16k(), gone.clone(), Look::default()).unwrap();
+        let why = emu.resolve("game.dsk").unwrap_err();
+        assert!(!why.contains(&*gone.to_string_lossy()), "{why}");
+        assert!(
+            why.starts_with("this app's storage could not be read"),
+            "{why}"
+        );
     }
 
     fn emu(name: &str) -> Emu {

@@ -305,7 +305,7 @@ class MainActivity : ComponentActivity() {
                     "tape" -> m.insertTape(0, inside)
                     else -> m.loadProgram(inside)?.let { m.startAt(it) }
                 }
-            }.onFailure { m.fail(it.message ?: "that file could not be opened") }
+            }.onFailure { m.fail("that file could not be opened: ${failedBecause(it)}") }
         }
     }
 
@@ -532,7 +532,7 @@ private fun Emulator(
                     addingFile.value = null
                 }
                 files = library(machine.root)
-            }.onFailure { machine.fail(it.message ?: "that file could not be added") }
+            }.onFailure { machine.fail("that file could not be added: ${failedBecause(it)}") }
         }
     }
 

@@ -280,8 +280,9 @@ consequences.
 ## When something goes wrong
 
 Messages go to logcat under the tag `trs80`: `adb logcat -s trs80`, and `adb shell setprop
-log.tag.trs80 DEBUG` for more. Settings' About block copies the diagnostics a report needs: the
-app's version, the device and the machine. Paste them into the issue with what you did.
+log.tag.trs80 DEBUG` for more. A key, a prompt, a request's body and a file's contents are never
+logged. Settings' About block copies the diagnostics a report needs: the app's version, the
+device and the machine. Paste them into the issue with what you did.
 
 ## Releasing
 

@@ -1171,11 +1171,30 @@ suspend fun copyIntoLibrary(
     // Read here and placed by the library, which never writes over a file that is there: this
     // used to open media/<name> for writing, truncating a disk the machine had written to.
     val bytes = withContext(Dispatchers.IO) {
-        context.contentResolver.openInputStream(uri).use { input ->
-            requireNotNull(input) { "$safe: nothing to read" }.readBytes()
+        runCatching {
+            context.contentResolver.openInputStream(uri).use { input ->
+                requireNotNull(input) { "nothing to read" }.readBytes()
+            }
         }
+    }.getOrElse {
+        // As iOS says it: the name the person knows, and why.
+        machine.fail("$safe could not be read: ${failedBecause(it)}")
+        return null
     }
     return machine.addToLibrary(safe, bytes)
+}
+
+/**
+ * Why [e] happened, for a person: its message without a path or an address in front, which
+ * is the sandbox's or a provider's and means nothing on a phone's screen; its kind when it
+ * has no message.
+ */
+internal fun failedBecause(e: Throwable): String {
+    val said = e.message?.trim().orEmpty()
+    if (said.isEmpty()) return e.javaClass.simpleName
+    val colon = said.indexOf(": ")
+    val head = if (colon > 0) said.substring(0, colon) else ""
+    return if (head.startsWith("/") || "://" in head) said.substring(colon + 2) else said
 }
 
 /**

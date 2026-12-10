@@ -221,11 +221,13 @@ impl Pad {
         self.buttons.truncate(MAX_BUTTONS);
         for (i, b) in self.buttons.iter_mut().enumerate() {
             if keys::from_code(b.code).is_none() {
-                fixed.push(format!(
-                    "button {} was set to {}, which is not a key",
-                    i + 1,
-                    b.code
-                ));
+                // Named as the sheet names it: Bottom, Top, then by number.
+                let which = match i {
+                    0 => "the bottom button".to_string(),
+                    1 => "the top button".to_string(),
+                    n => format!("button {}", n + 1),
+                };
+                fixed.push(format!("{which} was set to {}, which is not a key", b.code));
                 *b = d
                     .buttons
                     .get(i)
@@ -244,7 +246,7 @@ impl Pad {
             (&mut self.dead_zone, 10, 50, "dead zone"),
         ] {
             if *value < lo || *value > hi {
-                fixed.push(format!("{what} was {value}, outside {lo}..{hi}"));
+                fixed.push(format!("{what} was {value}, outside {lo} to {hi}"));
                 *value = (*value).clamp(lo, hi);
             }
         }
@@ -524,6 +526,31 @@ mod tests {
             p.stick_mask(far.cos(), -far.sin(), right),
             up_right,
             "40 degrees is past the boundary plus its slop"
+        );
+    }
+
+    /// The repair says what it put right in the sheet's words: buttons are "Bottom" and "Top"
+    /// there, which the repair called "button 1" and "button 2", and a range is "20 to 100",
+    /// not Rust's "20..100".
+    #[test]
+    fn a_repair_names_buttons_as_the_sheet_does() {
+        let mut p = Pad {
+            opacity: 5,
+            ..Pad::default()
+        };
+        p.buttons[0].code = 200;
+        let fixed = p.repair();
+        assert!(
+            fixed
+                .iter()
+                .any(|f| f.starts_with("the bottom button was set to 200")),
+            "{fixed:?}"
+        );
+        assert!(
+            fixed
+                .iter()
+                .any(|f| f == "opacity was 5, outside 20 to 100"),
+            "{fixed:?}"
         );
     }
 

@@ -211,6 +211,8 @@ impl DiskImage {
             .as_mut()
     }
 
+    /// How many tracks, 255 at most: every reader refuses an image with more
+    /// ([`ImageError::TooManyTracks`]).
     pub fn tracks(&self) -> u8 {
         self.tracks.len().min(255) as u8
     }
@@ -293,6 +295,8 @@ pub enum ImageError {
     },
     /// More sectors than the container can index.
     TooManySectors { limit: usize },
+    /// More tracks than an image counts: 255 at most, as a track count is a byte.
+    TooManyTracks { tracks: usize },
 }
 
 impl core::fmt::Display for ImageError {
@@ -338,6 +342,12 @@ impl core::fmt::Display for ImageError {
             }
             ImageError::TooManySectors { limit } => {
                 write!(f, "more sectors than the container can index ({limit})")
+            }
+            ImageError::TooManyTracks { tracks } => {
+                write!(
+                    f,
+                    "{tracks} tracks, more than the 255 a disk image can hold"
+                )
             }
         }
     }

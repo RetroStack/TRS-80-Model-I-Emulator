@@ -31,6 +31,10 @@ pub fn parse(bytes: &[u8]) -> Result<DiskImage, ImageError> {
         return Err(ImageError::BadHeader);
     }
     let ntracks = bytes.len() / TRACK_LEN;
+    // The count is a byte; more than 255 was cut to 8 bits.
+    if ntracks > usize::from(u8::MAX) {
+        return Err(ImageError::TooManyTracks { tracks: ntracks });
+    }
     let layout = Layout {
         tracks: ntracks as u8,
         ..Layout::TRSDOS_SD
@@ -111,6 +115,17 @@ mod tests {
     use super::*;
     use crate::Dam;
     use alloc::vec;
+
+    /// A file of more than 255 tracks is refused: its count was cut to 8 bits.
+    #[test]
+    fn more_than_255_tracks_is_refused() {
+        let bytes = vec![0xE5; 256 * TRACK_LEN];
+        assert!(matches!(
+            parse(&bytes),
+            Err(ImageError::TooManyTracks { tracks: 256 })
+        ));
+        assert!(parse(&vec![0xE5; 255 * TRACK_LEN]).is_ok());
+    }
 
     fn sample(tracks: usize) -> Vec<u8> {
         // Every byte identifies its own sector, so a misplaced one is obvious.

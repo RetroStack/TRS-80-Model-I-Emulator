@@ -195,6 +195,13 @@ pub fn parse(bytes: &[u8]) -> Result<DiskImage, ImageError> {
 /// Turn the directory into tracks, preserving the order sectors appear in.
 fn build(entries: &[Entry], bytes: &[u8], write_protect: bool) -> Result<DiskImage, ImageError> {
     let max_track = entries.iter().map(|e| e.id.track).max().unwrap_or(0);
+    // A sector on track FFh makes 256 tracks, which an image cannot count: refused, rather
+    // than read in and left out of every write-back.
+    if max_track == u8::MAX {
+        return Err(ImageError::TooManyTracks {
+            tracks: usize::from(max_track) + 1,
+        });
+    }
     let sides = if entries.iter().any(|e| e.id.side == 1) {
         2
     } else {
@@ -363,6 +370,23 @@ fn emit_block(out: &mut Vec<u8>, headers: &[[u8; 3]], writable: bool) {
 mod tests {
     use super::*;
     use crate::geometry::{blank_track, Layout};
+
+    /// A sector on track FFh makes 256 tracks, one more than an image counts: refused, where
+    /// `tracks()` stopped at 255 and a write-back left that track out.
+    #[test]
+    fn a_sector_on_track_ff_is_refused() {
+        let mut bytes = vec![FREE; BLOCK_LEN];
+        bytes[0..3].copy_from_slice(&[0xFF, 0, 0]);
+        bytes.extend(core::iter::repeat_n(0xE5, in_use_len(0)));
+        assert!(
+            matches!(
+                parse(&bytes),
+                Err(ImageError::TooManyTracks { tracks: 256 })
+            ),
+            "{:?}",
+            parse(&bytes).map(|d| d.tracks())
+        );
+    }
 
     /// A track that claims more sectors than one holds names the track and both counts. It
     /// blamed "the container", which had room for all of them.

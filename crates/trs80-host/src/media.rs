@@ -214,6 +214,15 @@ fn program_name(kind: &str) -> &'static str {
     }
 }
 
+/// What an assembly source can be called. Not [`program_kind`]'s list: that one says what
+/// loads, and an editor opens `.s` and `.mac` sources that nothing loads by extension.
+pub const SOURCE_EXTENSIONS: [&str; 4] = ["asm", "z80", "s", "mac"];
+
+/// Whether `path` names an assembly source, in any case.
+pub fn is_source(path: &Path) -> bool {
+    SOURCE_EXTENSIONS.contains(&extension(path).as_str())
+}
+
 /// A size as people write it: bytes under a kilobyte, whole kilobytes under a megabyte, and
 /// megabytes to one place above.
 pub fn human_size(bytes: u64) -> String {
@@ -614,6 +623,19 @@ mod tests {
         assert_eq!(Media::Raw.heading(true), "Raw images");
         assert_eq!(Media::Raw.heading(false), "Raw image");
         assert_eq!(Media::Unknown("txt".into()).heading(true), "Other");
+    }
+
+    /// An assembly source is named by one list, in any case. The bridge, the window's file
+    /// dialog and both apps each kept their own.
+    #[test]
+    fn a_source_is_any_assembly_extension_in_any_case() {
+        for name in ["a.asm", "B.Z80", "c.s", "D.MAC"] {
+            assert!(is_source(Path::new(name)), "{name}");
+        }
+        for name in ["a.cmd", "b.bas", "asm", "c.asm.txt"] {
+            assert!(!is_source(Path::new(name)), "{name}");
+        }
+        assert_eq!(SOURCE_EXTENSIONS, ["asm", "z80", "s", "mac"]);
     }
 
     #[test]

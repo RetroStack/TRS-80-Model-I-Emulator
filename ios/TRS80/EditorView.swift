@@ -23,8 +23,8 @@ enum PendingSource: Equatable {
     case new
 }
 
-/// What a source can be called, here and in the source strip.
-let sourceExtensions: Set<String> = ["asm", "z80", "s", "mac"]
+/// What a source can be called, here and in the source strip, from the host.
+var sourceExtensions: Set<String> { Machine.editorStart.extensions }
 
 /// What a source given the name `typed` is saved as: a plain file name under `src/`, with `.asm`
 /// added unless it already names an assembly source. Nil for a name that is not a plain file name:
@@ -801,8 +801,8 @@ struct EditorView: View {
     /// Where a source with no `ORG` of its own is assembled, from the assembler.
     private static var origin: Int { Machine.editorStart.origin }
 
-    /// What the template is called until it is saved under a name of its own.
-    static let defaultName = "src/program.asm"
+    /// What the template is called until it is saved under a name of its own, from Rust.
+    static var defaultName: String { Machine.editorStart.name }
 
     /// What a new buffer holds: the agent's template, from Rust, as the desktop's would be.
     static var template: String { Machine.editorStart.template }

@@ -43,10 +43,23 @@ data class Look(val green: Boolean = false, val scanlines: Boolean = true)
  * Where the editor starts: [origin], where a source with no `ORG` of its own is assembled, and
  * [template], what a new buffer holds. From Rust, so neither app keeps a copy of either.
  */
-data class EditorStart(val origin: Int, val template: String) {
+data class EditorStart(
+    val origin: Int,
+    val template: String,
+    /** What an assembly source can be called. */
+    val extensions: Set<String>,
+    /** What the template is called until it is saved under a name of its own. */
+    val name: String,
+) {
     companion object {
         fun of(json: String): EditorStart = org.json.JSONObject(json).let {
-            EditorStart(it.getInt("origin"), it.getString("template"))
+            val exts = it.optJSONArray("extensions")
+            EditorStart(
+                it.getInt("origin"),
+                it.getString("template"),
+                (0 until (exts?.length() ?: 0)).map { i -> exts!!.getString(i) }.toSet(),
+                it.optString("name", "src/program.asm"),
+            )
         }
     }
 }

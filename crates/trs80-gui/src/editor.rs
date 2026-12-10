@@ -1034,7 +1034,7 @@ impl App {
         let (dir, _) = dialog_start(self.editor.path.as_deref(), media.as_deref());
         let mut dialog = rfd::FileDialog::new()
             .set_title("Open assembly source")
-            .add_filter("assembly", &["asm", "z80", "s", "mac"]);
+            .add_filter("assembly", &trs80_host::media::SOURCE_EXTENSIONS);
         if let Some(dir) = dir {
             dialog = dialog.set_directory(dir);
         }

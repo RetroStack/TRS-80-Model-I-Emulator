@@ -44,12 +44,18 @@ func bridgeAddress(_ value: Int) -> Int32 { Int32(value & 0xFFFF) }
 struct EditorStart: Equatable {
     let origin: Int
     let template: String
+    /// What an assembly source can be called.
+    let extensions: Set<String>
+    /// What the template is called until it is saved under a name of its own.
+    let name: String
 
     static func of(_ json: String) -> EditorStart {
         let o = Readout.object("editor start", json) ?? [:]
         return EditorStart(
             origin: o["origin"] as? Int ?? 0,
-            template: o["template"] as? String ?? ""
+            template: o["template"] as? String ?? "",
+            extensions: Set(o["extensions"] as? [String] ?? []),
+            name: o["name"] as? String ?? "src/program.asm"
         )
     }
 }

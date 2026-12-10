@@ -16,21 +16,23 @@ import org.retrostack.trs80.ui.savesWithoutAsking
  * program went over the last one.
  */
 class SaveAsTest {
+    /** The host's list, which the app reads through the bridge the JVM tests do not have. */
+    private val SOURCES = setOf("asm", "z80", "s", "mac")
 
     @Test
     fun `a typed name becomes a source under src`() {
-        assertEquals("src/game.asm", savedAsName("game"))
-        assertEquals("src/game.asm", savedAsName("  game.asm "))
-        assertEquals("src/maze.z80", savedAsName("maze.z80"))
+        assertEquals("src/game.asm", savedAsName("game", SOURCES))
+        assertEquals("src/game.asm", savedAsName("  game.asm ", SOURCES))
+        assertEquals("src/maze.z80", savedAsName("maze.z80", SOURCES))
     }
 
     @Test
     fun `a name that is not a plain file name is refused`() {
-        assertNull(savedAsName(""))
-        assertNull(savedAsName("   "))
-        assertNull(savedAsName("../game"))
-        assertNull(savedAsName("dir/game"))
-        assertNull(savedAsName(".hidden"))
+        assertNull(savedAsName("", SOURCES))
+        assertNull(savedAsName("   ", SOURCES))
+        assertNull(savedAsName("../game", SOURCES))
+        assertNull(savedAsName("dir/game", SOURCES))
+        assertNull(savedAsName(".hidden", SOURCES))
     }
 
     @Test

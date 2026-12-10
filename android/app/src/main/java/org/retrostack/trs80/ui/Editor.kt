@@ -224,11 +224,11 @@ sealed interface Pending {
  * added unless it already names an assembly source. Null for a name that is not a plain file name:
  * empty, a path, or hidden.
  */
-internal fun savedAsName(typed: String): String? {
+internal fun savedAsName(typed: String, extensions: Set<String> = SOURCE_EXTENSIONS): String? {
     val t = typed.trim()
     if (t.isEmpty() || t.startsWith('.') || '/' in t || '\\' in t) return null
     val ext = t.substringAfterLast('.', "").lowercase()
-    return "src/" + if (ext in SOURCE_EXTENSIONS) t else "$t.asm"
+    return "src/" + if (ext in extensions) t else "$t.asm"
 }
 
 /**
@@ -948,11 +948,11 @@ data class Build(
 /** Where a source with no `ORG` of its own is assembled, from the assembler. */
 private val ORIGIN: Int get() = Machine.editorStart.origin
 
-/** What the template is called until it is saved under a name of its own. */
-private const val DEFAULT_NAME = "src/program.asm"
+/** What the template is called until it is saved under a name of its own, from Rust. */
+private val DEFAULT_NAME: String get() = Machine.editorStart.name
 
-/** What an assembly source can be called, here and in the source strip. */
-private val SOURCE_EXTENSIONS = setOf("asm", "z80", "s", "mac")
+/** What an assembly source can be called, here and in the source strip, from the host. */
+private val SOURCE_EXTENSIONS: Set<String> get() = Machine.editorStart.extensions
 
 /** What a new buffer holds: the agent's template, from Rust, as the desktop's would be. */
 private val TEMPLATE: String get() = Machine.editorStart.template

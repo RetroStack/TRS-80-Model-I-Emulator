@@ -9,5 +9,7 @@ struct EditorStartTests {
         #expect(start.origin > 0 && start.origin <= 0xFFFF)
         #expect(start.template.contains("ORG"))
         #expect(start.template.contains("END"))
+        #expect(start.extensions == ["asm", "z80", "s", "mac"])
+        #expect(start.name == "src/program.asm")
     }
 }

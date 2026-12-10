@@ -683,6 +683,9 @@ impl Emu {
         serde_json::json!({
             "origin": trs80_asm::Options::default().origin,
             "template": trs80_agent::asm::TEMPLATE,
+            // What a source can be called, and what the template is called until it is saved.
+            "extensions": trs80_host::media::SOURCE_EXTENSIONS,
+            "name": "src/program.asm",
         })
         .to_string()
     }
@@ -969,19 +972,13 @@ impl Emu {
     /// is: a boundary is the wrong place to keep a rule, because the next entry point added
     /// will not have it.
     fn is_source(path: &std::path::Path) -> Result<(), String> {
-        const EXTS: [&str; 4] = ["asm", "z80", "s", "mac"];
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.to_ascii_lowercase())
-            .unwrap_or_default();
-        if EXTS.contains(&ext.as_str()) {
+        if trs80_host::media::is_source(path) {
             Ok(())
         } else {
             Err(format!(
                 "{}: the editor only opens assembly — {}",
                 path.file_name().and_then(|n| n.to_str()).unwrap_or("?"),
-                EXTS.join(", ")
+                trs80_host::media::SOURCE_EXTENSIONS.join(", ")
             ))
         }
     }
@@ -2867,6 +2864,16 @@ mod tests {
             Some(u64::from(trs80_asm::Options::default().origin))
         );
         assert_eq!(v["template"].as_str(), Some(trs80_agent::asm::TEMPLATE));
+        // What a source can be called, and what the template is called until it is saved: both
+        // apps kept their own copies.
+        let exts: Vec<&str> = v["extensions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|e| e.as_str())
+            .collect();
+        assert_eq!(exts, trs80_host::media::SOURCE_EXTENSIONS);
+        assert_eq!(v["name"].as_str(), Some("src/program.asm"));
     }
 
     #[test]

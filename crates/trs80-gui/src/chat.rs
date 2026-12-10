@@ -179,6 +179,8 @@ pub(crate) struct ChatTab {
     addresses_file: Option<PathBuf>,
     /// Clear or Forget key pressed, waiting for a yes: asked inline, as the disk panel asks.
     asking: Option<Ask>,
+    /// Whether the key field shows what is typed into it, to check a paste.
+    reveal: bool,
     /// When the question being answered was asked, for the seconds beside "working".
     asked_at: Option<std::time::Instant>,
     /// Who each question went to, in order: the caption over its answer. Taken as it is asked,
@@ -278,6 +280,7 @@ impl ChatTab {
             addresses_file: None,
             asking: None,
             folder: None,
+            reveal: false,
             asked_at: None,
             askers: Vec::new(),
         }
@@ -702,6 +705,7 @@ impl App {
         };
         let (busy, undoable, empty) = (chat.busy(), chat.can_undo(), chat.rows().is_empty());
         let (mut send, mut stop, mut undo, mut clear) = (false, false, false, false);
+        let mut copy = false;
         // Clear asks first: one click emptied the conversation and took the only way back to
         // the source before the model's edits with it. It says so while there is one.
         let mut cleared = false;
@@ -733,6 +737,14 @@ impl App {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             // Right to left, so the buttons take their room first and the prompt has the rest.
             clear = button(ui, "Clear", !empty && !busy, "start a new conversation");
+            // For a bug report: nothing could copy the conversation, and Clear threw its error
+            // rows away.
+            copy = button(
+                ui,
+                "Copy",
+                !empty,
+                "copy the conversation as text, each line saying what it is",
+            );
             if undoable {
                 undo = button(
                     ui,
@@ -778,6 +790,9 @@ impl App {
         if clear {
             tab.asking = Some(Ask::Clear);
         }
+        if copy {
+            ui.ctx().copy_text(as_text(chat.rows()));
+        }
         if cleared {
             chat.clear();
             tab.askers.clear();
@@ -804,6 +819,7 @@ impl ChatTab {
             settings,
             chat: Some(chat),
             asking,
+            reveal,
             ..
         } = self
         else {
@@ -850,12 +866,20 @@ impl ChatTab {
                                     .add_enabled(
                                         idle,
                                         egui::TextEdit::singleline(&mut form.key)
-                                            .password(true)
+                                            .password(!*reveal)
                                             .hint_text(form.provider.key_hint())
                                             .desired_width(240.0),
                                     )
                                     .labelled_by(label.id);
                                 entered |= submitted(ui, &field);
+                                // To check a paste: the field was always masked.
+                                let (word, tip) = match *reveal {
+                                    true => ("Hide the key", "mask the key again"),
+                                    false => ("Show the key", "show what was typed, to check it"),
+                                };
+                                if button(ui, word, true, tip) {
+                                    *reveal = !*reveal;
+                                }
                                 ui.small(kept_note(kept, store));
                             });
                         } else {
@@ -1164,6 +1188,24 @@ fn transcript(ui: &mut egui::Ui, tab: &mut ChatTab) {
                 });
             }
         });
+}
+
+/// The conversation as text, for a bug report: a question as `you:`, a call as `> `, a note as
+/// `note:` and a failure as `error:`, the model's prose and code as they are.
+pub(crate) fn as_text(rows: &[Row]) -> String {
+    let mut out = String::new();
+    for row in rows {
+        let line = match row {
+            Row::You(t) => format!("you: {t}"),
+            Row::Prose(t) | Row::Code(t) => t.clone(),
+            Row::Tool(t) => format!("> {t}"),
+            Row::Note(t) => format!("note: {t}"),
+            Row::Error(t) => format!("error: {t}"),
+        };
+        out.push_str(&line);
+        out.push('\n');
+    }
+    out
 }
 
 /// What the chat says while the model works: "working", and how long once it is a second or
@@ -2111,6 +2153,47 @@ mod tests {
         let kept = trs80_host::Settings::read(&file).expect("the file was written");
         assert_eq!(kept.chat.provider.as_deref(), Some("anthropic"));
         assert_eq!(kept.chat.model.as_deref(), Some("claude-next"));
+        harness.state().session.shutdown();
+    }
+
+    /// The conversation copies as text, each row saying what it is, so a failure can go into a
+    /// bug report: nothing could copy it, and Clear threw the error rows away.
+    #[test]
+    fn the_conversation_copies_as_text() {
+        let rows = [
+            Row::You("why does it hang?".into()),
+            Row::Tool("trs80_screen".into()),
+            Row::Prose("It waits for a key.".into()),
+            Row::Code("\tCALL\t0049h".into()),
+            Row::Note("earlier parts were left out".into()),
+            Row::Error("No answer came: timed out".into()),
+        ];
+        assert_eq!(
+            as_text(&rows),
+            "you: why does it hang?\n> trs80_screen\nIt waits for a key.\n\tCALL\t0049h\n\
+             note: earlier parts were left out\nerror: No answer came: timed out\n"
+        );
+    }
+
+    /// The key field can show what was typed into it, to check a paste: it was always masked.
+    #[test]
+    fn the_key_can_be_shown_to_check_a_paste() {
+        let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
+        let mut harness = harness(app(&keys, &net, Default::default()));
+        harness.run();
+        assert!(harness.query_by_role(Role::PasswordInput).is_some());
+        harness.get_by_label("Show the key").click();
+        harness.run();
+        assert!(
+            harness.query_by_role(Role::PasswordInput).is_none(),
+            "shown"
+        );
+        harness.get_by_label("Hide the key").click();
+        harness.run();
+        assert!(
+            harness.query_by_role(Role::PasswordInput).is_some(),
+            "masked again"
+        );
         harness.state().session.shutdown();
     }
 

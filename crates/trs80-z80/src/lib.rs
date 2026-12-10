@@ -59,8 +59,8 @@ pub trait Bus {
     ///
     /// The TRS-80 Model I has no vector hardware at all — nothing drives the bus, so
     /// it floats high and the CPU reads `0xFF`, which in mode 0 is `RST 38h`. That is
-    /// the same address mode 1 uses, which is why the machine works identically in
-    /// either mode.
+    /// the same address mode 1 uses, and the same 13 T-states, which is why the machine
+    /// works identically in either mode.
     fn irq_vector(&mut self) -> u8 {
         0xFF
     }
@@ -398,7 +398,9 @@ impl Cpu {
             // falls back to RST 38h, matching a floating bus.
             0 => {
                 let op = bus.irq_vector();
-                self.cycles += 6;
+                // The `RST` fetched off the bus takes 11, and the acknowledge adds two wait
+                // states: 13 in all, the same as mode 1. Charging 6 here made it 12.
+                self.cycles += 7;
                 let target = if op & 0xC7 == 0xC7 {
                     (op & 0x38) as u16
                 } else {
@@ -485,3 +487,43 @@ pub(crate) static PARITY: [u8; 256] = {
     }
     t
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 256 bytes, mirrored across the address space: room for a stack and nothing else.
+    struct Small([u8; 256]);
+
+    impl Bus for Small {
+        fn read(&mut self, addr: u16) -> u8 {
+            self.0[usize::from(addr & 0xFF)]
+        }
+        fn write(&mut self, addr: u16, val: u8) {
+            self.0[usize::from(addr & 0xFF)] = val;
+        }
+        fn io_read(&mut self, _port: u16) -> u8 {
+            0xFF
+        }
+        fn io_write(&mut self, _port: u16, _val: u8) {}
+    }
+
+    /// An interrupt takes 13 T-states in mode 0, as in mode 1. Zilog's mode 0 acknowledge
+    /// adds two wait states to the `RST` it fetches off the bus, which on the Model I is the
+    /// floating `FF`, `RST 38h`. Mode 0 charged 12.
+    #[test]
+    fn an_interrupt_in_mode_0_takes_as_long_as_one_in_mode_1() {
+        let took = |im| {
+            let mut cpu = Cpu::new();
+            cpu.im = im;
+            cpu.iff1 = true;
+            cpu.sp = 0x0080;
+            cpu.pc = 0x1234;
+            let t = cpu.irq(&mut Small([0; 256]));
+            assert_eq!(cpu.pc, 0x0038, "mode {im}");
+            t
+        };
+        assert_eq!(took(1), 13);
+        assert_eq!(took(0), 13);
+    }
+}

@@ -18,6 +18,7 @@
 
 pub mod chat;
 pub(crate) mod completions;
+pub mod form;
 pub mod history;
 pub(crate) mod messages;
 pub(crate) mod ollama;

@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 trs80-agent = { workspace = true }
+trs80-host = { workspace = true }
 trs80-mcp = { workspace = true }
 serde_json = { workspace = true }
 

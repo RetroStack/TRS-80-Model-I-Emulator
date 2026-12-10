@@ -295,18 +295,26 @@ impl Downloader {
             None => None,
         };
         let mut command = self.command(url, &out.0, sent.as_ref().map(|f| f.0.as_path()), progress);
-        let run = match progress {
-            Progress::Bar => command.status().map(|status| (status, Vec::new())),
-            Progress::Quiet => command
-                .stdout(Stdio::null())
-                .stderr(Stdio::piped())
-                .output()
-                .map(|o| (o.status, o.stderr)),
-        };
-        let (status, said) = run.map_err(|err| FetchError::Run {
+        // A few seconds past the tool's own limit, so the tool's message wins when it keeps
+        // to it, and the clock when it does not.
+        let limit = std::time::Duration::from_secs(u64::from(progress.seconds()) + 5);
+        let run = run_within(&mut command, progress == Progress::Quiet, limit);
+        let (status, said) = match run.map_err(|err| FetchError::Run {
             tool: self.name(),
             err,
-        })?;
+        })? {
+            Some(done) => done,
+            None => {
+                return Err(FetchError::Failed {
+                    url: url.to_string(),
+                    why: Some(format!(
+                        "{} was stopped after {} seconds with no answer",
+                        self.name(),
+                        limit.as_secs()
+                    )),
+                })
+            }
+        };
         if !status.success() {
             return Err(FetchError::Failed {
                 url: url.to_string(),
@@ -351,7 +359,9 @@ impl Downloader {
                 if progress == Progress::Bar {
                     c.arg("--show-progress");
                 }
-                c.arg(format!("--timeout={seconds}"));
+                // `--timeout` is for each network operation, and wget tries twenty times by
+                // default, waiting between: once, so an unreachable server is given up on.
+                c.arg(format!("--timeout={seconds}")).arg("--tries=1");
                 if let Some(body) = body {
                     let mut from = std::ffi::OsString::from("--post-file=");
                     from.push(body);
@@ -515,6 +525,47 @@ pub(crate) fn run_with_input(command: &mut Command, input: &[u8]) -> std::io::Re
     child.wait_with_output()
 }
 
+/// Run a transfer, and stop it if it outlasts `limit`; `None` when it had to be stopped.
+///
+/// curl's `--max-time` bounds a whole transfer, but wget's `--timeout` bounds each network
+/// operation and PowerShell's each read, so either could hold a caller many times its limit:
+/// a store worker, for minutes. `quiet` keeps what the tool says on stderr, for the error;
+/// otherwise it speaks to the terminal, where someone is watching.
+fn run_within(
+    command: &mut Command,
+    quiet: bool,
+    limit: std::time::Duration,
+) -> std::io::Result<Option<(std::process::ExitStatus, Vec<u8>)>> {
+    use std::io::Read;
+    if quiet {
+        command.stdout(Stdio::null()).stderr(Stdio::piped());
+    }
+    let mut child = command.spawn()?;
+    // Read as it comes, on a thread of its own, so a tool with a lot to say cannot fill the
+    // pipe and stall while this waits on it.
+    let said = child.stderr.take().map(|mut e| {
+        std::thread::spawn(move || {
+            let mut v = Vec::new();
+            let _ = e.read_to_end(&mut v);
+            v
+        })
+    });
+    let deadline = std::time::Instant::now() + limit;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break Some(status);
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    let said = said.and_then(|t| t.join().ok()).unwrap_or_default();
+    Ok(status.map(|s| (s, said)))
+}
+
 /// The last thing a program said, reading `streams` in order as one: its reason for failing.
 pub(crate) fn last_said(streams: &[&[u8]]) -> Option<String> {
     streams.iter().rev().find_map(|s| {
@@ -603,12 +654,34 @@ mod tests {
         assert_eq!(last_said(&[b"", b" "]), None);
     }
 
+    /// A transfer that outlasts its limit is stopped, whatever the tool does about its own.
+    #[cfg(unix)]
+    #[test]
+    fn a_transfer_that_outlasts_its_limit_is_stopped() {
+        let started = std::time::Instant::now();
+        let mut slow = Command::new("sleep");
+        slow.arg("30");
+        let run = run_within(&mut slow, true, std::time::Duration::from_secs(1)).unwrap();
+        assert!(run.is_none(), "it ran to the end");
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+
+        let mut quick = Command::new("sh");
+        quick.args(["-c", "echo why >&2; exit 3"]);
+        let (status, said) = run_within(&mut quick, true, std::time::Duration::from_secs(10))
+            .unwrap()
+            .expect("it finished");
+        assert_eq!(status.code(), Some(3));
+        assert_eq!(said, b"why\n");
+    }
+
     #[test]
     fn wget_takes_the_url_after_the_end_of_its_options() {
         let c = Downloader::Wget.command(URL, Path::new("/tmp/out"), None, Progress::Bar);
         let a = args(&c);
         assert_eq!(&a[a.len() - 2..], ["--", URL]);
         assert!(a.contains(&String::from("--timeout=300")));
+        // Once: by default wget tries twenty times, each with its own timeout.
+        assert!(a.contains(&String::from("--tries=1")));
         assert!(a.contains(&String::from("--show-progress")));
         assert!(!a.iter().any(|x| x.starts_with("--post-file")));
     }

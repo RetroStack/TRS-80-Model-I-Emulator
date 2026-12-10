@@ -950,3 +950,134 @@ the rest extends something that was half there.
   - Start a 16K machine after seeding `config` with `{bad`;
   - keys on an iPad in portrait;
   - the dumps in Split View.
+
+### Phase 10 — messages, logging and support, low priority
+
+The low-priority wording, diagnostics and support aids. Every rewording moved the tests that pin
+it in the same commit; fixes are test-first.
+
+**The machine, the codecs and the assembler**
+
+- **A character generator of the wrong size** names which one and how big it was.
+- **The assembler names what it refused.** Instruction forms are written one way, and DS and
+  ALIGN state their ranges. A bad number says what is wrong with it, values are written one way,
+  an overlap says what to do, and the END hint is written once.
+- **The agent says machine events in words,** not as Rust names.
+- **A BASIC program too big** says where it ends, the slack BASIC keeps above it and that the top
+  is MEMSIZ.
+- **A disk layout's refusal is an error like the others,** and it talks of sides.
+- **WAV errors** say what and where. A short format chunk is said as short, truncated input is
+  said one way in every codec, and a tape's dropouts are given in seconds.
+
+**The host, the CLI, the agent and the servers** (observable)
+
+- **An audio stream error is said once and kept.** The agent's audio state says what the device
+  dropped. Opening the device says which stage failed: the configuration, a format it cannot
+  write, the stream, or the thread.
+- **Speeds are described one way** in the help, the docs and the schema. wget and PowerShell say
+  why a transfer failed, and a `--media-dir` that is not there is said.
+- **A RetroStore failure says "could not" once,** and every reason a title is blocked has a
+  subject.
+- **The CLI's help agrees with its parser.** `mcp`, `serve` and `tool` say they leave
+  `./trs80.toml` unread, and a taken port says to bind another.
+- **Every cut list says what it left out.** Break and unbreak say what happened, and the chat's
+  model is not told to use command-line flags.
+- **A machine that stopped, and a missing downloader, are each said one way.** The editor's load
+  line names the debugger's buttons.
+- **The web server names every status it sends** and quotes the Host it refused. A short upload
+  is said to be short, a call's 413 states its limit, and a run with no token says so and prints
+  no token link.
+- **The chat:**
+  - A provider's error keeps its HTTP status.
+  - An unreachable Ollama is asked after at its address.
+  - A GitHub 403 is the rate limit only when it says so.
+  - The skills say a copy in another format, one that cannot be read and one that cannot be
+    written, each as it is.
+
+**The desktop window**
+
+- **One dash, one ellipsis and no Markdown backticks** in everything it draws, checked by a scan
+  that follows a string onto its next line. With no keyring on Linux, the chat settings say how
+  to get one.
+- **A recording that lost transitions is said one way,** with what to do.
+- **The toolbar's 1x and Max say what F2 and F4 say.**
+- **A disk is named by its file in and out.** The store's Boot and the library's Load and start
+  add to what the load said instead of replacing it.
+- **The DOS row has no trailing space,** and its hint names the folder typed on the Storage tab.
+- **The path hints** name every extension they take.
+
+**The phones**
+
+- **The quick save is a `.state`,** as the desktop names one. An older `quick.snap` is moved to
+  it when a machine starts, and the desktop's picker opens either.
+- **Release builds keep line tables** for crash reports, and both READMEs say what to archive
+  per version.
+- **A readout from the library that will not parse is said,** once per readout. So are a folder
+  that cannot be made and a store picture that does not decode. Each request carried leaves one
+  debug line with no header, body, key or query. Android's log never fails the call it
+  describes.
+- **The pad's repairs** name buttons as the sheet does. File errors carry no sandbox path, and
+  Android says a failed add or open as iOS does.
+- **An audio failure** says the system's reason and, on Android, the state the track was left in.
+  iOS says, as sound comes on, that the silent switch still applies.
+- **The chat key's lines** are sentences said one way. iOS says a Keychain status in words.
+- **Android writes numbers with a dot** whatever the phone's locale.
+- **One RetroStore title is "1 title".** iOS's start failure says its headline once. Android
+  says "this device". Both have one name under the icon, and the Max switch reads Max on both.
+- **String catalogues:**
+  - What the Android app draws comes from `strings.xml` (112 strings).
+  - iOS lists its labels and status sentences in `Localizable.xcstrings` (134 keys).
+  - Tests on both keep new literals out.
+- **The lowercase modification and the Expansion Interface** are described one way on every
+  front end, from the core.
+
+**Not done as the cards had it**
+
+- **MSG-60:** the chat's error rows keep "<provider>: <sentence>". Lowercasing a failure would
+  have turned GitHub and Ollama into "gitHub" and "ollama".
+- **MSG-75:** the agent keeps `drive0` and `deck0` as readout keys, and sentences for people say
+  "drive 0". The two whereabouts tables merge in C11.13.
+- **C10.03:** `Tok::Num` keeps showing its value, and `&HZ` stays AND.
+- **C10.07:** a stream error reads "trs80: audio stream: …", and only a device that has gone
+  marks the stream dead.
+- **C10.10:** the agent's root refusals do not name `--file-root`, because the in-app chat sees
+  them too.
+- **C10.11:** a tape unit reads `deck0`, and a boolean `true` or `false`.
+- **LOG-42:** iOS's request line is public, where the card asked for a private path. The paths
+  are the providers' and the store's fixed endpoints, and the query, where a key could be, is
+  dropped.
+- **MSG-77:** the app's name under the icon is "TRS-80" on both. The full name stays in Settings'
+  About and in iOS's bundle name.
+- **MSG-78:** strings with a value in them, and strings built in plain Kotlin that the JVM tests
+  call, stay in code. Sentences both apps share are the library's.
+- **Found already done** on re-checking:
+  - LOG-28's folder cap (C8.15).
+  - LOG-33's summed-up drop (C6.16).
+  - INC-41's version check and its Load that waits for a save.
+  - LOG-44's log sections, and the phones showing the pad's repairs.
+  - Most of MSG-66 and MSG-76: the Sound lamp, the state file's wording, the library cap, Reset
+    and Power speaking, the write-back sentence, the no-settings reason, the provider-aware
+    Save tip and the waiting button's tip.
+  - REV-09's 400 and 411 phrases.
+
+**To check on a device:**
+- **The desktop:**
+  - 1x and Max saying what they did;
+  - Boot from the RetroStore over a disk the machine wrote to;
+  - the DOS hint with a folder typed.
+- **Linux:** the no-keyring note in the chat settings, which CI's Linux job also tests.
+- **Windows:** a PowerShell download that fails.
+- **Both phones:**
+  - a quick save made by an older install, loaded after the update;
+  - the debug lines (`adb shell setprop log.tag.trs80 DEBUG`, or `log stream --level debug`)
+    while the chat or the store makes a request;
+  - every screen, for text that changed by mistake in the move to string resources.
+- **Android:**
+  - a German locale's status bar and sizes;
+  - the name under the icon;
+  - a release bundle's `native-debug-symbols.zip`.
+- **iOS:**
+  - sound switched on with the silent switch set;
+  - the start-failure screen after seeding `config` with `{bad`;
+  - the Max switch;
+  - an archive's dSYMs.

@@ -613,3 +613,72 @@ tabs, Keys, the drawn keyboard (PRINT typed by double-taps), the editor's breakp
 the screen; the hit areas and the lamp row on an upright phone; font scale 2.0 and the largest
 Dynamic Type; the Screen tab while stepping; Back and edge swipes on Android 10 with gesture
 navigation. On Windows: a double-click opens one window, and `trs80 run` still prints.
+
+### Phase 7 — duplication and consistency
+
+Rules that were written two or three times, in the desktop window, the CLI, the agent and the
+phones, now live once, in the lowest crate that can hold them. Behaviour is unchanged except
+where noted.
+
+**Tapes**
+
+- **`trs80_tape::Format`** gives the three tape containers one table and one dispatch, as the
+  disk crate has: names, extensions, the way into and out of each, one lead-in and one error
+  type, with a `.wav` refusal folded into `TapeError`. The host, the agent and the CLI use it
+  instead of their own copies; `tape info` decodes once rather than twice.
+
+**What the front ends draw**
+
+- **Lamps:** which lamp is lit, and why, is decided in `trs80_host::lamps` for the desktop and
+  both phones. Each keeps its own icons, colours and words.
+- **The screen's colours:** the phosphor, green and scanline shading are coloured once, in
+  `trs80_host::screen`; the desktop builds its `Color32`s from the same bytes the phones hand to
+  a bitmap, and the app icon's phosphor is held to it by a test.
+- **The assembler's syntax colours** are one table in `trs80_asm::hl`. **On both phones**,
+  register names in the light-theme editor are now drawn in the darker `B34700` the desktop
+  already used; the old `E36209` measured about 3.5:1 on white.
+
+**Files and loading**
+
+- **The CLI** reads files through `read_file` and `read_text`, beside `write_file`. A missing
+  `--rom-image` or `--disk0` is now named as `reading /path`, not as a quoted Rust string.
+- **Opening a file a person named** goes through `Agent::file_at` (and `trs80_agent::file_at`):
+  the root moves to the file's folder and comes back afterwards, on a failure too. The CLI's
+  `--load`, the media library, the desktop's Load and state files, and the phones' library all
+  use it. A folder that cannot be opened now reads `<folder>: <reason>` everywhere; the CLI said
+  `opening <folder>` with the cause underneath.
+- **`Media::load_kind`** is the one table from a file to the agent's load kind.
+
+**The chat**
+
+- **Provider formats:** Messages, Chat Completions and Ollama share their replay rule, the
+  function-tool JSON, the reply prelude, the kept-field filter and the call-id fallback. The
+  request and reply JSON is byte-identical, checked by a probe against the commit before.
+- **Settings:** the flow (pick a provider, Save as check then keep then use, Forget, the model
+  list, filling a model in, the hint, the Ollama confirmation) is one controller,
+  `trs80_chat::form::Settings`, and the desktop's Chat tab runs on it. A test pins that an Ollama
+  address dressed as this machine (`http://localhost:11434@evil.example`) is never sent anything.
+
+**Structure and tests**
+
+- **The window's restart and settings-file code** moved from `lib.rs` to `settings/apply.rs`.
+- **The CLI's integration tests** share one `binary()`, `hermetic()`, `cmd_file()` and
+  `Scratch`; every scratch folder now cleans up after a failure. The core's tests use their own
+  `common::machine`, and the BASIC differential test takes `TXTTAB` and `VARTAB` from the crate.
+- **Removed from the phones:** the `peek`/`poke` chain and the registers text readout, which
+  nothing called. Text readout 3 stays reserved.
+
+**Not done as the cards had it**
+
+- C7.06's phone half goes to the Lectern rework, which moves the chat form into Settings on
+  every platform: Android's and iOS's Chat pages are to be built on `trs80_chat::form::Settings`
+  there (L5.02 and the iOS equivalent), not ported twice. Until then the phones keep their own
+  hints, key-shape wording and Ollama address.
+- C7.02 put the shared rules in `trs80-host` and `trs80-asm`, as the item cards say, rather than
+  in a new crate as STR-24 suggested.
+- C7.03: the BASIC differential test and the icon crate still copy the core's boot helpers;
+  sharing them needs a test-support feature, which the card marks optional.
+- C7.05: each format's tests keep their own `tools` and `conversation`, which test different
+  tools and models on purpose.
+
+**To check on a device:** the light-theme register colour in both phones' editors.

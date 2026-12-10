@@ -112,9 +112,13 @@ func keyboardHeight(cap: Double, rows: Int) -> Double {
 /// screen 0 to 75 pt tall, about 28 on an iPhone 15. Now the keyboard takes at most 45% of the
 /// column, and never so much that the screen keeps less than 35% of it, down to caps a finger
 /// still hits; below that it is put away rather than shrunk further.
-func capHeight(column: Double, reserved: Double, rows: Int) -> Double {
+///
+/// On a screen `width` points wide, from 700 up, a cap may grow with the width to 64 pt: fixed at
+/// 44 on an iPad, the caps were wide and short, with black bands either side.
+func capHeight(column: Double, reserved: Double, rows: Int, width: Double = 0) -> Double {
     let budget = min(column * 0.45, column * 0.65 - reserved) - 0.5
-    return min(max((budget - keyboardHeight(cap: 0, rows: rows)) / Double(rows), minCap), maxCap)
+    let most = width >= 700 ? min(64, max(maxCap, width / 16)) : maxCap
+    return min(max((budget - keyboardHeight(cap: 0, rows: rows)) / Double(rows), minCap), most)
 }
 
 /// Whether the keyboard is out on a first launch: not on a screen too short for the keyboard and a
@@ -127,6 +131,8 @@ struct KeyboardView: View {
     /// The height of the column the machine is drawn in, and what its bars take of it.
     let column: Double
     let reserved: Double
+    /// The column's width, which lets the caps grow on a wide screen.
+    var width = 0.0
 
     @State private var layout = Native.Layout(width: 1, rows: [], palette: Native.deadLayoutPalette)
     @State private var held: Set<Int32> = []
@@ -134,7 +140,9 @@ struct KeyboardView: View {
     private var shifted: Bool { shift.on }
 
     var body: some View {
-        let capTall = capHeight(column: column, reserved: reserved, rows: max(layout.rows.count, 1))
+        let capTall = capHeight(
+            column: column, reserved: reserved, rows: max(layout.rows.count, 1), width: width
+        )
         VStack(spacing: 3) {
             ForEach(Array(layout.rows.enumerated()), id: \.offset) { _, row in
                 GeometryReader { geometry in

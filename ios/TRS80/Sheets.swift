@@ -929,7 +929,13 @@ struct DebuggerSheet: View {
                             let kept = hexOnly(typed)
                             if kept != typed { from = kept }
                         }
-                    Text(machine.disassemble(from: disassemblyAt, lines: 16)).font(.dump)
+                    // Sideways, not wrapped: in Split View the rows wrapped and the columns
+                    // went out of line.
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        Text(machine.disassemble(from: disassemblyAt, lines: 16))
+                            .font(.dump)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
                 }
 
                 Section("Memory") {
@@ -941,7 +947,11 @@ struct DebuggerSheet: View {
                             let kept = hexOnly(typed)
                             if kept != typed { memoryAt = kept }
                         }
-                    Text(dump(from: memoryAddress)).font(.dump)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        Text(dump(from: memoryAddress))
+                            .font(.dump)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
                 }
             }
             .navigationTitle("Debugger")

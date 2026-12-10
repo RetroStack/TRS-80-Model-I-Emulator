@@ -21,6 +21,13 @@ struct KeyHeightTests {
         }
     }
 
+    /// On a wide screen the caps grow with it: they stayed 44 pt on an iPad, wide and short,
+    /// with black bands either side.
+    @Test func aWideScreenGetsTallerCaps() {
+        #expect(capHeight(column: 1000, reserved: reserved, rows: rows, width: 1024) > 44)
+        #expect(capHeight(column: 1000, reserved: reserved, rows: rows, width: 430) == 44)
+    }
+
     @Test func aPhoneOnItsSideStartsWithTheKeyboardPutAway() {
         #expect(startsWithKeyboard(column: 800))
         #expect(!startsWithKeyboard(column: 350))

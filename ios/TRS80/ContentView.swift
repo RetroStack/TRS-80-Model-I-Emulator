@@ -24,6 +24,7 @@ struct ContentView: View {
     @AppStorage("tipSeen") private var tipSeen = false
     /// The height the machine's column was given, measured.
     @State private var columnHeight = 800.0
+    @State private var columnWidth = 800.0
 
     private var keyboardShown: Bool {
         keyboardChoice == 0 ? startsWithKeyboard(column: columnHeight) : keyboardChoice == 1
@@ -319,7 +320,10 @@ struct ContentView: View {
 
             if keyboardShown {
                 BarRule()
-                KeyboardView(machine: machine, shift: shift, column: columnHeight, reserved: Self.bars)
+                KeyboardView(
+                    machine: machine, shift: shift, column: columnHeight, reserved: Self.bars,
+                    width: columnWidth
+                )
                     .id(machine.released)
             }
 
@@ -343,7 +347,10 @@ struct ContentView: View {
         // iPad's keyboard did nothing.
         .background(KeyCatcher(input: hardware, active: keysActive).allowsHitTesting(false))
         .background(Color(.systemBackground))
-        .onGeometryChange(for: Double.self) { $0.size.height } action: { columnHeight = $0 }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: {
+            columnHeight = $0.height
+            columnWidth = $0.width
+        }
     }
 
     /// What the toolbar, the status bar and the rules between take from the machine's column, in

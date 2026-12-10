@@ -21,7 +21,12 @@ struct TRS80App: App {
                         machine.close()
                     }
             } else if tried {
-                StartupFailure(reason: failure)
+                // Start again at once: the saved machine is already gone, so this is a 16K
+                // machine. It said to open the app again, which meant a force-quit.
+                StartupFailure(reason: failure) {
+                    failure = nil
+                    tried = false
+                }
             } else {
                 // One frame, at most: the machine starts in a few milliseconds and the
                 // ROM's own boot is what takes time after that.
@@ -69,6 +74,14 @@ struct TRS80App: App {
 /// rather than the same failure for ever.
 struct StartupFailure: View {
     let reason: String?
+    var onStart: () -> Void = {}
+
+    /// Which build this is, for a report: the version and the build number.
+    static func version(_ info: [String: Any]) -> String {
+        let short = info["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info["CFBundleVersion"] as? String ?? "?"
+        return "TRS-80 \(short) (\(build))"
+    }
 
     var body: some View {
         VStack(spacing: 12) {
@@ -82,11 +95,18 @@ struct StartupFailure: View {
                     .font(.readout)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
             }
-            Text("The saved machine has been cleared. Open the app again for a 16K machine.")
+            Text("The saved machine has been cleared.")
                 .font(.caption)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
+            Button("Start a 16K machine", action: onStart)
+                .buttonStyle(.borderedProminent)
+            Text(Self.version(Bundle.main.infoDictionary ?? [:]))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
         }
         .padding(32)
     }

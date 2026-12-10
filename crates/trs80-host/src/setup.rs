@@ -345,7 +345,12 @@ impl Model {
             self.pending.charset_b,
             CharSource::Empty | CharSource::AsStarted
         );
-        if has_b && self.pending.config.video.chargen == CharGenJumper::GeneratorA {
+        // Not when the jumper is what was touched: it was put back, so A could not be chosen.
+        // `warnings` says what A means then.
+        if has_b
+            && self.pending.config.video.chargen == CharGenJumper::GeneratorA
+            && touched != Field::Chargen
+        {
             self.pending.config.video.chargen = CharGenJumper::Switchable;
             self.coercions.push(Coercion {
                 what: String::from("moved the jumper to switchable"),
@@ -413,8 +418,10 @@ impl Model {
         }
 
         // A controller with no drive on the cable can never boot, and the CLI fits drive
-        // 0 for the same reason. Policy rather than a rule: `validate` permits it.
-        if ei.disk.fitted && !ei.disk.drives.iter().any(|d| d.present) {
+        // 0 for the same reason. Policy rather than a rule: `validate` permits it, so a drive
+        // that was just unticked stays unticked, and `warnings` says what that means.
+        let drive_touched = matches!(touched, Field::Drive(_));
+        if ei.disk.fitted && !ei.disk.drives.iter().any(|d| d.present) && !drive_touched {
             ei.disk.drives[0].present = true;
             self.coercions.push(Coercion {
                 what: String::from("fitted drive 0"),
@@ -457,8 +464,18 @@ impl Model {
                  exactly as the real one does",
             );
         }
+        if disk.fitted && !disk.drives.iter().any(|d| d.present) {
+            out.push("a floppy controller with no drive on its cable has nothing to boot from");
+        }
         if !self.pending.config.has_ei() {
             out.push("without the Expansion Interface there is no interrupt source at all");
+        }
+        let has_b = !matches!(
+            self.pending.charset_b,
+            CharSource::Empty | CharSource::AsStarted
+        );
+        if has_b && self.pending.config.video.chargen == CharGenJumper::GeneratorA {
+            out.push("with the jumper on A, the generator in socket B can never be selected");
         }
         out
     }
@@ -832,6 +849,55 @@ mod tests {
         assert_eq!(m.config().video.chargen, CharGenJumper::GeneratorA);
         m.set(Edit::CharSetB(CharSource::Builtin(CharSet::Kana)));
         assert_eq!(m.config().video.chargen, CharGenJumper::Switchable);
+    }
+
+    /// Unticking the only drive leaves it unticked. A controller with no drive was given drive 0
+    /// back whatever was touched, so the box could not be cleared. A cable with no drive is
+    /// legal; it is said rather than undone.
+    #[test]
+    fn unticking_the_only_drive_stays_unticked() {
+        let mut m = model();
+        m.set(Edit::Controller(true));
+        assert!(
+            ei(&m).disk.drives[0].present,
+            "the controller came with drive 0"
+        );
+        m.set(Edit::DrivePresent(0, false));
+        assert!(
+            !ei(&m).disk.drives.iter().any(|d| d.present),
+            "drive 0 came back on its own"
+        );
+        assert!(m.can_apply().is_ok());
+        assert!(
+            m.warnings().iter().any(|w| w.contains("no drive")),
+            "{:?}",
+            m.warnings()
+        );
+    }
+
+    /// The jumper put on A stays on A with a second generator fitted. It was moved back to
+    /// switchable whatever was touched, so A could not be chosen; it is said instead that the
+    /// second generator cannot then be selected.
+    #[test]
+    fn the_jumper_put_on_a_stays_on_a() {
+        let mut m = model();
+        m.set(Edit::CharSetB(CharSource::Builtin(CharSet::Kana)));
+        m.set(Edit::Chargen(CharGenJumper::GeneratorA));
+        assert_eq!(m.config().video.chargen, CharGenJumper::GeneratorA);
+        assert!(
+            m.warnings().iter().any(|w| w.contains("socket B")),
+            "{:?}",
+            m.warnings()
+        );
+    }
+
+    /// Fitting a controller on a machine with no interface lists the controller as well as
+    /// the interface, and marks its row.
+    #[test]
+    fn a_controller_fitted_with_the_interface_is_listed_too() {
+        let mut m = model();
+        m.set(Edit::Controller(true));
+        assert!(m.differs(Field::Ei) && m.differs(Field::Controller));
     }
 
     /// Every named machine is reachable and recognisable.

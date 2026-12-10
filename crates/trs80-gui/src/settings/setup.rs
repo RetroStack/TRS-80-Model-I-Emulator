@@ -86,6 +86,8 @@ fn track_label(tracks: u8) -> String {
 impl App {
     pub(crate) fn setup_window(&mut self, ctx: &egui::Context, view: &MachineView) {
         if !self.show_setup {
+            // Closed, it asks nothing: the question stayed, and a later Apply found it asked.
+            self.confirm_restart = false;
             return;
         }
         let id = egui::ViewportId::from_hash_of("trs80-setup");
@@ -1048,6 +1050,11 @@ impl App {
         // repeat the status the same way.
         self.status_line(ui);
         let changes = self.model.changes();
+        // With nothing left to restart for, edited back by hand or reverted, there is nothing
+        // to ask about.
+        if changes.is_empty() {
+            self.confirm_restart = false;
+        }
         for c in self.model.coercions() {
             ui.colored_label(
                 crate::theme::warn(ui.visuals()),
@@ -1338,6 +1345,35 @@ mod tests {
             }
         }
         drop(harness);
+        app.session.shutdown();
+    }
+
+    /// The question before a restart goes when there is nothing left to restart for: the
+    /// change edited back by hand, or Setup closed. It stayed, and a later Apply found it
+    /// already asked.
+    #[test]
+    fn the_restart_question_goes_with_the_changes_and_with_setup() {
+        let mut app = crate::testkit::app(MachineConfig::ei_48k(), Speed::Paused);
+        app.model.set(Edit::Ram(trs80_core::RamSize::K32));
+        app.confirm_restart = true;
+        app.model.set(Edit::Ram(trs80_core::RamSize::K48));
+        assert!(app.model.changes().is_empty());
+        {
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(700.0, 400.0))
+                .build_ui(|ui| app.setup_footer(ui));
+            harness.run();
+        }
+        assert!(!app.confirm_restart, "asked with nothing to restart for");
+
+        app.model.set(Edit::Ram(trs80_core::RamSize::K32));
+        app.confirm_restart = true;
+        app.show_setup = false;
+        let view = (**app.session.view()).clone();
+        let _ = egui::Context::default().run(Default::default(), |ctx| {
+            app.setup_window(ctx, &view);
+        });
+        assert!(!app.confirm_restart, "still asking with Setup closed");
         app.session.shutdown();
     }
 

@@ -63,14 +63,7 @@ impl App {
         }
 
         let (held, dropped) = now;
-        let mut count = match held {
-            0 => "nothing printed yet".to_string(),
-            1 => "1 byte printed".to_string(),
-            n => format!("{n} bytes printed"),
-        };
-        if dropped > 0 {
-            count.push_str(&format!(", and {dropped} before them no longer kept"));
-        }
+        let mut count = trs80_host::printer::PrinterHost::held_line(held, dropped);
         if self.printout.cut {
             count.push_str(" · showing the end; Save writes all of it");
         }

@@ -261,6 +261,12 @@ final class Machine {
         }
     }
 
+    /// The end of what the printer printed, with the printer capturing.
+    func printout() -> String { text(.printout) ?? "" }
+
+    /// Throw the printout away, as tearing off the paper does.
+    func clearPrintout() { file(.clearPrintout, 0, "") }
+
     /// Put the machine back as it was before the last Power or load.
     func undoLast() {
         guard undo != nil else { return }

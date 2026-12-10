@@ -66,6 +66,33 @@ impl PrinterHost {
         out
     }
 
+    /// The end of [`text`](Self::text), at most `most` bytes cut on a character boundary, and
+    /// whether anything was cut: what a screen with room for only so much shows.
+    pub fn tail(&self, most: usize) -> (String, bool) {
+        let text = self.text();
+        if text.len() <= most {
+            return (text, false);
+        }
+        let mut from = text.len() - most;
+        while !text.is_char_boundary(from) {
+            from += 1;
+        }
+        (text[from..].to_string(), true)
+    }
+
+    /// What the printout holds, in the words the desktop's Storage tab and the phones both use.
+    pub fn held_line(held: usize, dropped: u64) -> String {
+        let mut line = match held {
+            0 => "nothing printed yet".to_string(),
+            1 => "1 byte printed".to_string(),
+            n => format!("{n} bytes printed"),
+        };
+        if dropped > 0 {
+            line.push_str(&format!(", and {dropped} before them no longer kept"));
+        }
+        line
+    }
+
     /// Write the printout out as [`text`](Self::text), whole or not at all. Says how many
     /// bytes were printed, which is what a person counted, not how many the file holds.
     pub fn save(&self, path: &std::path::Path) -> std::io::Result<usize> {

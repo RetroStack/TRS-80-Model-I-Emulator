@@ -542,6 +542,8 @@ struct MediaSheet: View {
                 recordingRow
             }
 
+            printerSection
+
             Section("Library") {
                 if files.isEmpty {
                     Text("Nothing here yet. Add a tape, a disk or a program above.")
@@ -566,6 +568,34 @@ struct MediaSheet: View {
                         dismiss()
                     }
                 }
+            }
+        }
+    }
+
+    /// What the printer printed, with the printer set to capture: the end of it, how much, and
+    /// Clear. The phone could set the printer to capture and showed nothing, so LPRINT went
+    /// nowhere anyone could read.
+    @ViewBuilder
+    private var printerSection: some View {
+        let printout = details["printout"] as? [String: Any] ?? [:]
+        if printout["capturing"] as? Bool ?? false {
+            let held = printout["held"] as? Int ?? 0
+            Section("Printer") {
+                Text(printout["line"] as? String ?? "")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                let shown = machine.printout()
+                if !shown.isEmpty {
+                    ScrollView {
+                        Text(shown).font(.readout).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxHeight: 180)
+                }
+                Button("Clear") {
+                    machine.clearPrintout()
+                    onChanged()
+                }
+                .disabled(held == 0)
             }
         }
     }

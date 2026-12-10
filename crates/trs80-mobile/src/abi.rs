@@ -27,6 +27,8 @@ pub const OP_UNPROTECT_DISK: i32 = 12;
 pub const OP_NEW_BLANK_DISK: i32 = 13;
 /// Put the machine back as it was before the last Power or load, within [`UNDO_SECONDS`].
 pub const OP_UNDO: i32 = 14;
+/// Throw the printout away, as tearing off the paper does.
+pub const OP_CLEAR_PRINTOUT: i32 = 15;
 
 /// How long, in seconds, Undo is offered after Power or a load. The apps offer it for this long.
 pub const UNDO_SECONDS: i32 = 10;
@@ -76,6 +78,8 @@ pub const TEXT_DIAGNOSTICS: i32 = 18;
 /// character as a key and whether it is shifted, by the desktop's rules. Needs a machine: a
 /// lowercase letter is shifted only with the lowercase modification fitted.
 pub const TEXT_KEYS: i32 = 19;
+/// The end of what the printer printed, as text. Needs a machine.
+pub const TEXT_PRINTOUT: i32 = 20;
 
 // ---- the chat ------------------------------------------------------------------------------
 
@@ -215,6 +219,10 @@ impl Emu {
                 format!("drive {slot} can be written to")
             }
             OP_UNDO => self.undo()?,
+            OP_CLEAR_PRINTOUT => {
+                self.clear_printout();
+                "printout cleared".to_string()
+            }
             OP_NEW_BLANK_DISK => {
                 self.new_blank_disk(slot, name)?;
                 format!("drive {slot}: a blank disk, {shown}")
@@ -239,6 +247,7 @@ impl Emu {
             TEXT_TAPE_HINT => self.tape_hint(addr.max(0) as usize),
             TEXT_DIAGNOSTICS => self.diagnostics(),
             TEXT_KEYS => self.host_keys_json(),
+            TEXT_PRINTOUT => self.printout(),
             other => return Err(format!("no readout numbered {other}")),
         })
     }

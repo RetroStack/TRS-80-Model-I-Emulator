@@ -14,7 +14,7 @@ and a Compose app.
 | | |
 |---|---|
 | Machine | 4K / 16K / 32K / 48K, with or without an Expansion Interface |
-| Cards | Real-time clock, floppy controller, printer port, RS-232, lowercase modification |
+| Cards | Real-time clock, floppy controller, printer port, RS-232, lowercase modification. With the printer set to capture, what it prints shows in Media. The RS-232 card is fitted but has nothing to plug into on a phone: what a program sends goes nowhere |
 | Display | 64 × 16 with the machine's own dot shape, 32-column wide mode, green-screen and scanline options |
 | Keyboard | The Model I's own layout, drawn to look like it — staggered rows, black caps with both legends printed and a light-grey `ENTER`, on a charcoal panel in the silver case, two `SHIFT` keys, and `@`, `BREAK`, `CLEAR` and the arrows where the machine has them |
 | Game pad | A joystick for the arrows and two buttons over the screen, both reassignable — SPACE and CLEAR by default |

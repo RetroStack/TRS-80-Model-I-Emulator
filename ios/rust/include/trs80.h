@@ -329,6 +329,7 @@ enum {
     TRS80_OP_UNPROTECT_DISK = 12,
     TRS80_OP_NEW_BLANK_DISK = 13,
     TRS80_OP_UNDO = 14,
+    TRS80_OP_CLEAR_PRINTOUT = 15,
 };
 
 /**
@@ -426,6 +427,8 @@ enum {
     TRS80_TEXT_DIAGNOSTICS = 18,
     /** What a hardware keyboard's keys press on this machine, as JSON. */
     TRS80_TEXT_KEYS = 19,
+    /** The end of what the printer printed, as text. */
+    TRS80_TEXT_PRINTOUT = 20,
 };
 
 /** A readout, as text. Caller frees. `addr` and `count` are only used by DISASM. */

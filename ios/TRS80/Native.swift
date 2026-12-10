@@ -76,6 +76,7 @@ enum Native {
         case unprotectDisk = 12
         case newBlankDisk = 13
         case undo = 14
+        case clearPrintout = 15
     }
 
     /// How long Undo is offered after Power or a load: as long as the library takes it back.
@@ -138,6 +139,8 @@ enum Native {
 
         /// What a hardware keyboard's keys press on this machine. Needs a machine.
         case keys = 19
+        /// The end of what the printer printed. Needs a machine.
+        case printout = 20
     }
 
     /// What `trs80_chat_do` does, matching the `CHAT_` constants in the mobile crate's `abi.rs`.

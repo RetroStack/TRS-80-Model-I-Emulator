@@ -453,6 +453,7 @@ object Native {
         const val UNPROTECT_DISK = 12
         const val NEW_BLANK_DISK = 13
         const val UNDO = 14
+        const val CLEAR_PRINTOUT = 15
     }
 
     /** How long Undo is offered after Power or a load: as long as the library takes it back. */
@@ -521,6 +522,9 @@ object Native {
 
         /** What a hardware keyboard's keys press on this machine. Needs a machine. */
         const val KEYS = 19
+
+        /** The end of what the printer printed. Needs a machine. */
+        const val PRINTOUT = 20
     }
 
     /** What [nativeChatDo] does, matching the `CHAT_` constants in the mobile crate's `abi.rs`. */

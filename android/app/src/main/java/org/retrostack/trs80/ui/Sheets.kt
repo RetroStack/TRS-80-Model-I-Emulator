@@ -797,6 +797,7 @@ fun MediaSheet(
                 onFilesChanged()
             },
         )
+        PrinterRow(details.optJSONObject("printout"), machine::printout, machine::clearPrintout)
 
         Heading("Library")
         if (files.isEmpty()) {
@@ -1014,6 +1015,37 @@ private fun RecordingRow(
             dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } },
         )
     }
+}
+
+/**
+ * What the printer printed, with the printer set to capture: the end of it, how much, and
+ * Clear. The phone could set the printer to capture and showed nothing, so LPRINT went
+ * nowhere anyone could read.
+ */
+@Composable
+private fun PrinterRow(printout: JSONObject?, text: () -> String, onClear: () -> Unit) {
+    if (printout == null || !printout.optBoolean("capturing")) return
+    val held = printout.optLong("held")
+    val dropped = printout.optLong("dropped")
+    // Read again only when the count moves, not every time the sheet redraws.
+    val shown = remember(held, dropped) { text() }
+    Heading("Printer")
+    Text(
+        printout.optString("line"),
+        fontSize = 12.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    if (shown.isNotEmpty()) {
+        Text(
+            shown,
+            style = Mono,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 180.dp)
+                .verticalScroll(rememberScrollState()),
+        )
+    }
+    OutlinedButton(enabled = held > 0, onClick = onClear) { Text("Clear") }
 }
 
 /** Which of the media sheet's two tabs is showing. */

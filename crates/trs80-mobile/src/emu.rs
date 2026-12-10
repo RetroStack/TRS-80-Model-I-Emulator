@@ -44,6 +44,9 @@ use trs80_chat::providers::Provider;
 pub use trs80_chat::KeyTrouble;
 use trs80_chat::{Chat, Check, Job, Key, Listing, Row, Setup};
 use trs80_core::{CellRect, CharGen, MachineConfig, Roms, TextEncoding};
+
+/// How much of the printout a phone's sheet shows: the end of it.
+const PRINTOUT_SHOWN: usize = 16 * 1024;
 use trs80_host::{MachineView, Session, Speed};
 
 /// How long a press of Pause or Run is believed over what the machine last published.
@@ -2229,10 +2232,29 @@ impl Emu {
                     v.cassette.unsaved,
                 ),
             },
+            // What the printer printed, counted; the text is its own readout, read when this
+            // count moves. The phones could set the printer to capture and showed nothing.
+            "printout": {
+                "capturing": cfg.printer == trs80_core::PrinterConfig::Capture,
+                "held": v.printer.held,
+                "dropped": v.printer.dropped,
+                "line": trs80_host::printer::PrinterHost::held_line(v.printer.held, v.printer.dropped),
+            },
             "display": { "green": self.look.green, "scanlines": self.look.scanlines },
             "audio": { "on": self.audio_on(), "dropped": self.audio_dropped() },
         })
         .to_string()
+    }
+
+    /// The end of what the printer printed: as much as a phone's sheet shows, the end of a
+    /// printout being what was printed last.
+    pub fn printout(&self) -> String {
+        self.session.with(|c| c.printer.tail(PRINTOUT_SHOWN).0)
+    }
+
+    /// Throw the printout away, as tearing off the paper does.
+    pub fn clear_printout(&self) {
+        self.session.with(|c| c.printer.clear());
     }
 
     // ---- the debugger ---------------------------------------------------------------
@@ -2541,6 +2563,48 @@ mod tests {
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).expect("scratch directory");
         p
+    }
+
+    /// With the printer capturing, what LPRINT printed can be read and cleared on a phone. The
+    /// phones could fit the printer and set it to capture, and then nothing showed what it
+    /// printed.
+    #[test]
+    fn what_the_printer_printed_can_be_read_and_cleared() {
+        use crate::abi::{OP_CLEAR_PRINTOUT, TEXT_PRINTOUT};
+        let mut cfg = MachineConfig::ei_48k();
+        cfg.printer = trs80_core::PrinterConfig::Capture;
+        if let Some(ei) = cfg.ei.as_mut() {
+            ei.printer_port = true;
+        }
+        let mut e = Emu::new(cfg, temp_root("printout"), Look::default()).unwrap();
+        for call in [
+            r#"{"tool":"trs80_run","reset":"hard","until_text":"MEM SIZE"}"#,
+            r#"{"tool":"trs80_key","text":"\n","until_text":"READY"}"#,
+            r#"{"tool":"trs80_key","text":"LPRINT \"HELLO PRINTER\"\n","until_text":"READY"}"#,
+        ] {
+            e.ask(serde_json::from_str(call).unwrap());
+        }
+        let printout = |e: &Emu| -> serde_json::Value {
+            serde_json::from_str::<serde_json::Value>(&e.details()).unwrap()["printout"].clone()
+        };
+        let mut held = 0;
+        for _ in 0..200 {
+            held = printout(&e)["held"].as_u64().unwrap_or(0);
+            if held > 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(held > 0, "{}", printout(&e));
+        assert_eq!(printout(&e)["capturing"], true);
+        assert!(printout(&e)["line"].as_str().unwrap().contains("printed"));
+        let text = e.readout(TEXT_PRINTOUT, 0, 0).unwrap();
+        assert!(text.contains("HELLO PRINTER"), "{text}");
+        assert_eq!(
+            e.file_op(OP_CLEAR_PRINTOUT, 0, "").unwrap(),
+            "printout cleared"
+        );
+        assert_eq!(e.readout(TEXT_PRINTOUT, 0, 0).unwrap(), "");
     }
 
     fn emu(name: &str) -> Emu {

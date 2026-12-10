@@ -693,6 +693,14 @@ class Machine private constructor(
 
     /** What Copy diagnostics carries after the app's own lines, built in Rust. */
     fun diagnostics(): String = text(Native.Text.DIAGNOSTICS) ?: ""
+
+    /** The end of what the printer printed, with the printer capturing. */
+    fun printout(): String = text(Native.Text.PRINTOUT) ?: ""
+
+    /** Throw the printout away, as tearing off the paper does. */
+    fun clearPrintout() {
+        file(Native.Op.CLEAR_PRINTOUT, 0, "")
+    }
     fun screenText(): String = text(Native.Text.SCREEN) ?: ""
     fun disassemble(at: Int, lines: Int): String =
         if (closed) "" else Native.nativeText(handle, Native.Text.DISASM, at, lines) ?: ""

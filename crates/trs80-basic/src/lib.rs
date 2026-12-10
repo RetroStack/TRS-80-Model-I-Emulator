@@ -479,8 +479,9 @@ impl Injection {
         let end = u64::from(txttab) + size;
         if end + u64::from(slack) > u64::from(memsiz) {
             return Err(TooBig {
-                needed: u32::try_from(end + u64::from(slack)).unwrap_or(u32::MAX),
-                available: memsiz as u32,
+                end: u32::try_from(end).unwrap_or(u32::MAX),
+                slack,
+                memsiz,
             });
         }
         let image = p.image_at(txttab);
@@ -495,16 +496,21 @@ impl Injection {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct TooBig {
-    pub needed: u32,
-    pub available: u32,
+    /// Where the program would end: the byte after its terminator.
+    pub end: u32,
+    /// The room it needs above that, for the stack and strings.
+    pub slack: u16,
+    /// BASIC's top of memory, which the MEM SIZE answer can lower: not the machine's memory.
+    pub memsiz: u16,
 }
 
 impl core::fmt::Display for TooBig {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(
             f,
-            "program needs memory up to {:#06X} but this machine has {:#06X}",
-            self.needed, self.available
+            "the program ends at 0x{:04X} and BASIC needs {} bytes above it for the stack and \
+             strings, but its memory top (MEMSIZ) is 0x{:04X}",
+            self.end, self.slack, self.memsiz
         )
     }
 }
@@ -750,6 +756,23 @@ mod tests {
         assert!(Injection::prepare(&p, 0x42E9, 0x7FFF, 512).is_ok());
         // A 4K machine with the program pushed to the top of memory.
         assert!(Injection::prepare(&p, 0x4F00, 0x4FFF, 512).is_err());
+    }
+
+    /// A program too big says where it ends, the room above it BASIC is given, and that the
+    /// top is BASIC's MEMSIZ, which the MEM SIZE answer lowers. It said "this machine has",
+    /// and folded the 512 bytes for the stack and strings in without a word.
+    #[test]
+    fn too_big_says_where_it_ends_and_what_the_top_is() {
+        let p = tokenize("10 REM SOMETHING\n", &tk()).unwrap();
+        let said = Injection::prepare(&p, 0x4F00, 0x4FFF, 512)
+            .err()
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            said,
+            "the program ends at 0x4F12 and BASIC needs 512 bytes above it for the stack \
+             and strings, but its memory top (MEMSIZ) is 0x4FFF"
+        );
     }
 
     #[test]

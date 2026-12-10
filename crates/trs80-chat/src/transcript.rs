@@ -93,12 +93,16 @@ pub fn budget(provider: Provider, system_and_tools: usize) -> usize {
 fn size(turn: &Turn) -> usize {
     match turn {
         Turn::User(text) => text.len(),
-        Turn::Model { text, calls, .. } => {
-            text.len()
+        Turn::Model { text, calls, sent } => {
+            let built = text.len()
                 + calls
                     .iter()
                     .map(|c| c.name.len() + c.input.to_string().len())
-                    .sum::<usize>()
+                    .sum::<usize>();
+            // A reply that goes back as its provider sent it carries what it thought besides,
+            // which its text does not. It may go either way, so it is weighed by the larger.
+            sent.as_ref()
+                .map_or(built, |s| built.max(s.message.to_string().len()))
         }
         Turn::Results(outcomes) => outcomes.iter().map(|o| o.text.len() + 16).sum(),
     }
@@ -166,6 +170,23 @@ mod tests {
         let long = summary(&call(json!({"data": "00".repeat(200)})));
         assert_eq!(long.chars().count(), 120);
         assert!(long.ends_with('…'));
+    }
+
+    /// A reply that goes back as its provider sent it is weighed as it goes, with the thinking it
+    /// carries and its text does not. It was weighed by its text alone, so a history of long
+    /// thinking was kept past the context it was trimmed to fit.
+    #[test]
+    fn a_reply_sent_back_whole_is_weighed_whole() {
+        let thinking = "x".repeat(10_000);
+        let turn = Turn::Model {
+            text: "Done.".into(),
+            calls: Vec::new(),
+            sent: Some(crate::history::Sent {
+                from: "ollama".into(),
+                message: json!({"role": "assistant", "content": "Done.", "thinking": thinking}),
+            }),
+        };
+        assert!(size(&turn) > 10_000, "{}", size(&turn));
     }
 
     fn question(text: &str) -> Turn {

@@ -70,7 +70,16 @@ pub fn body(c: &Conversation) -> Value {
                 if !calls.is_empty() {
                     m["tool_calls"] = calls
                         .iter()
-                        .map(|c| json!({"function": {"name": c.name, "arguments": c.input}}))
+                        .map(|c| {
+                            // An object, which is all Ollama takes: a call whose arguments did
+                            // not parse has text instead, and its result says what was wrong.
+                            let arguments = if c.input.is_object() {
+                                c.input.clone()
+                            } else {
+                                json!({})
+                            };
+                            json!({"function": {"name": c.name, "arguments": arguments}})
+                        })
                         .collect();
                 }
                 messages.push(m);
@@ -108,9 +117,10 @@ pub fn chat(body: &Value, address: &str) -> Request {
 /// up for the result to name, though Ollama itself goes by the tool's name.
 pub fn read(body: &[u8], from: &str) -> Result<Answer, String> {
     let v = parse_reply(body)?;
-    let message = v["message"]
-        .as_object()
-        .ok_or_else(|| crate::text::NO_MESSAGE.to_string())?;
+    // Ollama can answer 200 with an error and no message: what it said is what went wrong.
+    let message = v["message"].as_object().ok_or_else(|| {
+        crate::wire::said(body).unwrap_or_else(|| crate::text::NO_MESSAGE.to_string())
+    })?;
     let text = message
         .get("content")
         .and_then(Value::as_str)
@@ -226,6 +236,53 @@ mod tests {
         ] {
             assert!(!address_ok(bad), "{bad}");
         }
+    }
+
+    /// A call whose arguments did not parse is kept with them as text, which Ollama refuses where
+    /// it wants an object, so every request after one such call failed until Clear. It goes with
+    /// none, as it does to Anthropic; its result says what was wrong.
+    #[test]
+    fn a_call_whose_arguments_did_not_parse_goes_with_none() {
+        let turns = vec![
+            Turn::User("Read the screen.".into()),
+            Turn::Model {
+                text: String::new(),
+                calls: vec![Call {
+                    id: "call_0".into(),
+                    name: "trs80_screen".into(),
+                    input: json!("{\"region\": "),
+                }],
+                sent: None,
+            },
+            Turn::Results(vec![Outcome {
+                id: "call_0".into(),
+                name: "trs80_screen".into(),
+                text: "the arguments were not JSON".into(),
+                error: true,
+            }]),
+        ];
+        let c = Conversation {
+            model: "qwen3:4b",
+            system: "rules",
+            tools: &[],
+            turns: &turns,
+            max_tokens: 8192,
+            to: "ollama",
+        };
+        assert_eq!(
+            body(&c)["messages"][2]["tool_calls"][0]["function"]["arguments"],
+            json!({})
+        );
+    }
+
+    /// Ollama can answer 200 with an error and no message. It read as "the reply had no message";
+    /// what Ollama said is what is reported.
+    #[test]
+    fn an_error_in_a_reply_is_reported_as_said() {
+        let said = read(br#"{"error":"model 'qwen9' not found"}"#, "ollama").err();
+        assert_eq!(said.as_deref(), Some("model 'qwen9' not found"));
+        let none = read(br#"{"done":true}"#, "ollama").err();
+        assert_eq!(none.as_deref(), Some(crate::text::NO_MESSAGE));
     }
 
     /// The request goes over plain http with no key, takes as long as a CPU needs, and asks for

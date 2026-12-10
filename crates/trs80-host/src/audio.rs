@@ -46,6 +46,10 @@ pub trait AudioSink: Send {
     fn free(&self) -> usize;
     /// Append mono frames. Must not block and must not allocate.
     fn push(&mut self, frames: &[f32]);
+    /// The last thing that went wrong with the device, in words, if anything has.
+    fn trouble(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Ratios outside this range are not music, they are noise; mute instead.
@@ -78,6 +82,11 @@ pub struct AudioBridge {
 }
 
 impl AudioBridge {
+    /// The last thing that went wrong with the device, in words, if anything has.
+    pub fn trouble(&self) -> Option<String> {
+        self.sink.trouble()
+    }
+
     pub fn new(sink: Box<dyn AudioSink>) -> Self {
         let rate = sink.sample_rate().max(1) as u64;
         let mut b = AudioBridge {

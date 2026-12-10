@@ -696,3 +696,42 @@ fn events_read_as_words_in_hex() {
         "second character generator"
     );
 }
+
+/// The audio state says how many frames the device could not take, and what went wrong with
+/// it. The bridge counted the dropped frames and nothing read them, and a stream error was only
+/// ever printed.
+#[test]
+fn the_audio_state_says_what_the_device_dropped() {
+    struct Full;
+    impl trs80_host::AudioSink for Full {
+        fn sample_rate(&self) -> u32 {
+            44_100
+        }
+        fn queued(&self) -> usize {
+            0
+        }
+        fn free(&self) -> usize {
+            0
+        }
+        fn push(&mut self, _: &[f32]) {}
+        fn trouble(&self) -> Option<String> {
+            Some("the device went away".into())
+        }
+    }
+    let mut a = agent();
+    a.session.with(|ctx| ctx.set_audio(Some(Box::new(Full))));
+    a.dispatch_json(r#"{"tool":"trs80_run","ms":100}"#).unwrap();
+    let said = a
+        .dispatch_json(r#"{"tool":"trs80_state","what":["audio"]}"#)
+        .unwrap()
+        .to_text();
+    assert!(
+        said.contains("frames the sound device could not take"),
+        "{said}"
+    );
+    assert!(
+        said.contains("sound device: the device went away"),
+        "{said}"
+    );
+    a.session.shutdown();
+}

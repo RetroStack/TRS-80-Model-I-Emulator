@@ -102,12 +102,39 @@ impl Ring {
     }
 }
 
+/// Stream errors, each said once. cpal calls back for every one, and a device that went away
+/// printed the same line, prefixed `trs80-audio:`, many times a second. The last is kept for
+/// the host to read.
+#[derive(Default)]
+struct StreamErrors {
+    seen: Mutex<Vec<String>>,
+}
+
+impl StreamErrors {
+    /// The line to print for `e`, the first time it is seen; `None` after that.
+    fn first(&self, e: &str) -> Option<String> {
+        let mut seen = self.seen.lock().unwrap_or_else(|p| p.into_inner());
+        if seen.iter().any(|s| s == e) {
+            return None;
+        }
+        seen.push(e.to_string());
+        Some(format!("trs80: audio stream: {e}"))
+    }
+
+    /// The last error seen, if any.
+    fn last(&self) -> Option<String> {
+        let seen = self.seen.lock().unwrap_or_else(|p| p.into_inner());
+        seen.last().cloned()
+    }
+}
+
 /// A handle the emulator thread holds. Dropping it stops the stream.
 pub struct CpalSink {
     ring: Arc<Ring>,
     rate: u32,
     stop: Arc<(Mutex<bool>, Condvar)>,
     alive: Arc<AtomicBool>,
+    errors: Arc<StreamErrors>,
 }
 
 impl AudioSink for CpalSink {
@@ -124,6 +151,9 @@ impl AudioSink for CpalSink {
         if self.alive.load(Ordering::Relaxed) {
             self.ring.push(frames);
         }
+    }
+    fn trouble(&self) -> Option<String> {
+        self.errors.last()
     }
 }
 
@@ -169,26 +199,52 @@ pub fn open() -> Result<Box<dyn AudioSink>, AudioError> {
     let ring = Arc::new(Ring::new(rate as usize * CAPACITY_MS / 1000));
     let stop = Arc::new((Mutex::new(false), Condvar::new()));
     let alive = Arc::new(AtomicBool::new(true));
+    let errors = Arc::new(StreamErrors::default());
 
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
     {
         let ring = Arc::clone(&ring);
         let stop = Arc::clone(&stop);
         let alive = Arc::clone(&alive);
+        let errors = Arc::clone(&errors);
         std::thread::Builder::new()
             .name("trs80-audio".into())
             .spawn(move || {
+                let said = Said {
+                    errors: &errors,
+                    alive: &alive,
+                };
                 let build = match format {
-                    cpal::SampleFormat::F32 => stream::<f32>(&device, &config, &ring, channels),
-                    cpal::SampleFormat::F64 => stream::<f64>(&device, &config, &ring, channels),
-                    cpal::SampleFormat::I8 => stream::<i8>(&device, &config, &ring, channels),
-                    cpal::SampleFormat::I16 => stream::<i16>(&device, &config, &ring, channels),
-                    cpal::SampleFormat::I32 => stream::<i32>(&device, &config, &ring, channels),
-                    cpal::SampleFormat::I64 => stream::<i64>(&device, &config, &ring, channels),
-                    cpal::SampleFormat::U8 => stream::<u8>(&device, &config, &ring, channels),
-                    cpal::SampleFormat::U16 => stream::<u16>(&device, &config, &ring, channels),
-                    cpal::SampleFormat::U32 => stream::<u32>(&device, &config, &ring, channels),
-                    cpal::SampleFormat::U64 => stream::<u64>(&device, &config, &ring, channels),
+                    cpal::SampleFormat::F32 => {
+                        stream::<f32>(&device, &config, &ring, channels, &said)
+                    }
+                    cpal::SampleFormat::F64 => {
+                        stream::<f64>(&device, &config, &ring, channels, &said)
+                    }
+                    cpal::SampleFormat::I8 => {
+                        stream::<i8>(&device, &config, &ring, channels, &said)
+                    }
+                    cpal::SampleFormat::I16 => {
+                        stream::<i16>(&device, &config, &ring, channels, &said)
+                    }
+                    cpal::SampleFormat::I32 => {
+                        stream::<i32>(&device, &config, &ring, channels, &said)
+                    }
+                    cpal::SampleFormat::I64 => {
+                        stream::<i64>(&device, &config, &ring, channels, &said)
+                    }
+                    cpal::SampleFormat::U8 => {
+                        stream::<u8>(&device, &config, &ring, channels, &said)
+                    }
+                    cpal::SampleFormat::U16 => {
+                        stream::<u16>(&device, &config, &ring, channels, &said)
+                    }
+                    cpal::SampleFormat::U32 => {
+                        stream::<u32>(&device, &config, &ring, channels, &said)
+                    }
+                    cpal::SampleFormat::U64 => {
+                        stream::<u64>(&device, &config, &ring, channels, &said)
+                    }
                     other => Err(cpal::BuildStreamError::BackendSpecific {
                         err: cpal::BackendSpecificError {
                             description: format!("unsupported sample format {other:?}"),
@@ -232,6 +288,7 @@ pub fn open() -> Result<Box<dyn AudioSink>, AudioError> {
             rate,
             stop,
             alive,
+            errors,
         })),
         Ok(Err(e)) => Err(AudioError::Build(e)),
         Err(_) => Err(AudioError::Build("audio thread exited".into())),
@@ -247,6 +304,7 @@ fn stream<T>(
     config: &cpal::StreamConfig,
     ring: &Arc<Ring>,
     channels: usize,
+    said: &Said,
 ) -> Result<cpal::Stream, cpal::BuildStreamError>
 where
     T: cpal::SizedSample + cpal::FromSample<f32>,
@@ -261,9 +319,30 @@ where
             ring.fill(&mut floats, channels);
             convert(&floats, data);
         },
-        |e| eprintln!("trs80-audio: stream error: {e}"),
+        said.callback(),
         None,
     )
+}
+
+/// Where a stream's errors go: said once each, kept for the host, and a device that went away
+/// marked dead, so the sink stops feeding it.
+struct Said<'a> {
+    errors: &'a Arc<StreamErrors>,
+    alive: &'a Arc<AtomicBool>,
+}
+
+impl Said<'_> {
+    fn callback(&self) -> impl FnMut(cpal::StreamError) + Send + 'static {
+        let (errors, alive) = (Arc::clone(self.errors), Arc::clone(self.alive));
+        move |e| {
+            if let Some(line) = errors.first(&e.to_string()) {
+                eprintln!("{line}");
+            }
+            if matches!(e, cpal::StreamError::DeviceNotAvailable) {
+                alive.store(false, Ordering::Relaxed);
+            }
+        }
+    }
 }
 
 /// The emulator's float samples as the device's format.
@@ -279,6 +358,21 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A stream error is said once, with the house prefix, and the last is kept for the host:
+    /// cpal calls back for every one, and a device that went away printed the same line,
+    /// prefixed `trs80-audio:`, many times a second.
+    #[test]
+    fn a_stream_error_is_said_once() {
+        let errors = StreamErrors::default();
+        assert_eq!(
+            errors.first("the device went away").as_deref(),
+            Some("trs80: audio stream: the device went away")
+        );
+        assert_eq!(errors.first("the device went away"), None);
+        assert!(errors.first("something else").is_some());
+        assert_eq!(errors.last().as_deref(), Some("something else"));
+    }
 
     /// Every format a device may ask for gets the same signal: silence in the middle, full
     /// scale at the ends, in that format's own range. Only three formats were converted.

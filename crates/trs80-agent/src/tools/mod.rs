@@ -1174,6 +1174,24 @@ impl Agent {
         }
         if want("audio") {
             out.push_str(&self.audio_summary(r.ms.unwrap_or(4000.0)));
+            // The device's side, when there is one: frames it could not take, which is what
+            // crackling is, and the last thing that went wrong with it. Both were kept and
+            // never read.
+            let device = self
+                .session
+                .with(|ctx| ctx.audio.as_ref().map(|a| (a.xruns, a.trouble(), a.muted)));
+            if let Some((xruns, trouble, muted)) = device {
+                if !out.ends_with('\n') {
+                    out.push('\n');
+                }
+                out.push_str(&format!(
+                    "{xruns} frames the sound device could not take{}\n",
+                    if muted { ", muted" } else { "" }
+                ));
+                if let Some(t) = trouble {
+                    out.push_str(&format!("sound device: {t}\n"));
+                }
+            }
         }
         // Everything the core reports about itself that is not a register or a pixel:
         // printer output, drive selects, width and character-generator switches, and

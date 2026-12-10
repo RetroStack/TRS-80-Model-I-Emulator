@@ -179,6 +179,9 @@ pub(crate) struct ChatTab {
     addresses_file: Option<PathBuf>,
     /// Clear or Forget key pressed, waiting for a yes: asked inline, as the disk panel asks.
     asking: Option<Ask>,
+    /// Who each question went to, in order: the caption over its answer. Taken as it is asked,
+    /// so changing the model later does not relabel what an earlier one said.
+    askers: Vec<String>,
     /// Where the model's saves go, for the settings to say: see [`App::chat_parent`].
     pub(crate) folder: Option<PathBuf>,
 }
@@ -273,6 +276,7 @@ impl ChatTab {
             addresses_file: None,
             asking: None,
             folder: None,
+            askers: Vec::new(),
         }
     }
 
@@ -549,6 +553,23 @@ impl ChatTab {
         self.shown.as_ref().map_or(&[], |(_, rows)| rows)
     }
 
+    /// Who a question asked now goes to, for the caption over its answer: the provider and the
+    /// model, and an Ollama off this machine by its host, as the hint names it.
+    fn asked(&self) -> String {
+        let s = self.settings.setup();
+        let who = if s.provider == Provider::Ollama
+            && !trs80_chat::providers::ollama_is_local(&s.address)
+        {
+            format!(
+                "Ollama at {}",
+                trs80_chat::providers::ollama_host(&s.address)
+            )
+        } else {
+            s.provider.name().to_string()
+        };
+        format!("{who} · {}", s.model)
+    }
+
     /// What the prompt says before anything is typed: who will be asked, or what is missing.
     ///
     /// With the settings open, what to do in them: the shared hint sends a person to the gear,
@@ -670,6 +691,7 @@ impl App {
     /// Undo AI edit, while there is an edit to undo; and Clear.
     fn chat_prompt(&mut self, ui: &mut egui::Ui) {
         let hint = self.chat.hint();
+        let asked = self.chat.asked();
         let confirm = self.chat.needs_confirming();
         let tab = &mut self.chat;
         let Some(chat) = tab.chat.as_mut() else {
@@ -743,6 +765,7 @@ impl App {
         // Kept, not sent: it goes once the address has been confirmed.
         let ask_first = send && confirm;
         if send && !confirm && chat.ask(&tab.prompt) {
+            tab.askers.push(asked);
             tab.prompt.clear();
         }
         if stop {
@@ -753,6 +776,7 @@ impl App {
         }
         if cleared {
             chat.clear();
+            tab.askers.clear();
         }
         if undo {
             if let Some(source) = chat.undo() {
@@ -1089,6 +1113,7 @@ fn button(ui: &mut egui::Ui, text: &str, enabled: bool, tip: &str) -> bool {
 /// The conversation, newest at the bottom, staying there as it grows.
 fn transcript(ui: &mut egui::Ui, tab: &mut ChatTab) {
     let busy = tab.chat.as_ref().is_some_and(Chat::busy);
+    let askers = tab.askers.clone();
     let rows = tab.rows(ui.ctx());
     egui::ScrollArea::vertical()
         .id_salt("chat-transcript")
@@ -1101,7 +1126,24 @@ fn transcript(ui: &mut egui::Ui, tab: &mut ChatTab) {
                      memory, run and step the program, and edit what is in the editor.",
                 );
             }
+            // Whose each turn is: "You" over a question, and who it went to over the first of
+            // the answer's rows. Nothing said who had said what.
+            let (mut asked, mut answering) = (0usize, false);
             for (at, row) in rows.iter().enumerate() {
+                match row {
+                    Row::You(_) => {
+                        speaker(ui, "You");
+                        asked += 1;
+                        answering = true;
+                    }
+                    Row::Prose(_) | Row::Code(_) | Row::Tool(_) if answering => {
+                        answering = false;
+                        if let Some(who) = askers.get(asked - 1) {
+                            speaker(ui, who);
+                        }
+                    }
+                    _ => {}
+                }
                 draw_row(ui, at, row);
             }
             if busy {
@@ -1111,6 +1153,11 @@ fn transcript(ui: &mut egui::Ui, tab: &mut ChatTab) {
                 });
             }
         });
+}
+
+/// The caption over a turn, saying whose it is.
+fn speaker(ui: &mut egui::Ui, who: &str) {
+    ui.label(egui::RichText::new(who).small().strong());
 }
 
 fn draw_row(ui: &mut egui::Ui, at: usize, row: &Row) {
@@ -2044,6 +2091,32 @@ mod tests {
         let kept = trs80_host::Settings::read(&file).expect("the file was written");
         assert_eq!(kept.chat.provider.as_deref(), Some("anthropic"));
         assert_eq!(kept.chat.model.as_deref(), Some("claude-next"));
+        harness.state().session.shutdown();
+    }
+
+    /// Each turn says whose it is: "You" over a question, and the provider and model it went to
+    /// over the answer. Nothing said who had said what.
+    #[test]
+    fn each_turn_says_whose_it_is() {
+        let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
+        net.answer(MESSAGES, 200, &says("Four."));
+        let mut harness = harness(app(&keys, &net, ready(&keys)));
+        harness.run();
+        type_prompt(&mut harness, "what is two and two");
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+        let said = text(&harness);
+        let lines: Vec<&str> = said.lines().collect();
+        let at = |w: &str| {
+            lines
+                .iter()
+                .position(|l| *l == w)
+                .unwrap_or_else(|| panic!("{w:?} is not a line of:\n{said}"))
+        };
+        let model = "Claude (Anthropic) · claude-test";
+        assert!(at("You") < at("what is two and two"), "{said}");
+        assert!(at("what is two and two") < at(model), "{said}");
+        assert!(at(model) < at("Four."), "{said}");
         harness.state().session.shutdown();
     }
 

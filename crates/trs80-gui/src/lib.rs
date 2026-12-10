@@ -950,8 +950,16 @@ impl App {
         }
         // F11 is the window manager's on most desktops, so the editor takes F12 — the only
         // function key this window had left.
+        // Shift+F12 goes straight to the chat, which was the assembler's sixth tab and found
+        // only by looking.
         if pressed(egui::Key::F12) {
-            self.show_editor = !self.show_editor;
+            if ctx.input(|i| i.modifiers.shift) {
+                self.show_editor = true;
+                self.editor.pane = browser::Pane::Chat;
+                self.editor.panel_open = true;
+            } else {
+                self.show_editor = !self.show_editor;
+            }
         }
         // Quick save and quick restore, which is the whole point of a slot. The name is
         // whatever the Program tab's field says, so the keys and the buttons act on the
@@ -4656,6 +4664,44 @@ mod tests {
         );
         assert!(welcome().contains("MEM SIZE"));
         assert!(welcome().contains("F8"));
+    }
+
+    /// Shift+F12 opens the assembler on its Chat tab, the panel open: the chat was its sixth tab,
+    /// found only by looking. F12 alone still opens and closes the assembler.
+    #[test]
+    fn shift_f12_opens_the_assembler_on_its_chat() {
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        let view = (**app.session.view()).clone();
+        let press = |modifiers| egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::F12,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            }],
+            modifiers,
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        let _ = ctx.run(press(egui::Modifiers::SHIFT), |ctx| app.hotkeys(ctx, &view));
+        assert!(app.show_editor);
+        assert_eq!(app.editor.pane, browser::Pane::Chat);
+        assert!(app.editor.panel_open);
+        let _ = ctx.run(press(egui::Modifiers::NONE), |ctx| app.hotkeys(ctx, &view));
+        assert!(!app.show_editor, "F12 alone closes it");
+        let code = toolbar::slots(toolbar::Bar::default())
+            .into_iter()
+            .find_map(|s| match s {
+                toolbar::Slot::Button(i) if i.action == toolbar::Action::Editor => Some(i.tip),
+                _ => None,
+            })
+            .unwrap();
+        assert!(
+            code.contains("Shift+F12") && code.contains("chat"),
+            "{code}"
+        );
+        app.session.shutdown();
     }
 
     /// Cmd+P (Ctrl+P off macOS) pauses the machine and types nothing into it. Pausing had no

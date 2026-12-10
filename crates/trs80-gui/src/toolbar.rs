@@ -386,7 +386,8 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
             // `every_button_reaches_the_accessibility_tree` compares the row by caption, so
             // two the same would make one of them unnameable to a screen reader.
             "Code",
-            "F12 - write assembly, compile it, and run it here",
+            "F12 - write assembly, compile it, and run it here; Shift+F12 opens its chat, \
+             where a model can read the machine and edit the source",
             Action::Editor,
             held(bar.editor_open),
             true,

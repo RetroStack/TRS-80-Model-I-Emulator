@@ -79,6 +79,10 @@ impl Default for Speed {
 /// thread is picked up promptly, large enough that the sleep overhead is noise.
 const SLICE_WALL_MS: f64 = 8.0;
 
+/// The longest the pacer sleeps at a time: a slice's worth of real time. A machine still ahead
+/// of real time after it goes back round the loop, reading the mailbox, and sleeps again.
+const LONGEST_SLEEP: Duration = Duration::from_millis(SLICE_WALL_MS as u64);
+
 /// Beyond this much lag the pacer gives up on catching up and resynchronises.
 ///
 /// Without it, a machine that was suspended — a closed laptop lid, a debugger
@@ -143,20 +147,38 @@ impl Pacer {
         cycles + self.slice.max(1)
     }
 
-    /// Sleep until emulated time and real time agree again.
-    ///
-    /// The deadline is computed from the origin rather than by accumulating
-    /// per-slice sleeps, so rounding error cannot build up.
-    pub fn sleep_until(&mut self, cycles: u64) {
-        self.sample(cycles);
+    /// Whether emulated time at `cycles` is ahead of real time, so the machine should wait
+    /// before it runs on.
+    pub fn ahead(&self, cycles: u64) -> bool {
+        self.deadline(cycles).is_some_and(|d| d > Instant::now())
+    }
+
+    /// When real time reaches emulated time at `cycles`; none when the speed is not a ratio.
+    /// Computed from the origin rather than by accumulating per-slice sleeps, so rounding
+    /// error cannot build up.
+    fn deadline(&self, cycles: u64) -> Option<Instant> {
         let Speed::Ratio(ratio) = self.speed else {
-            return; // unthrottled and paused both skip the sleep entirely
+            return None; // unthrottled and paused both skip the sleep entirely
         };
         let emulated = (cycles.saturating_sub(self.cycle_origin)) as f64 / (CPU_HZ as f64 * ratio);
-        let deadline = self.time_origin + Duration::from_secs_f64(emulated);
+        Some(self.time_origin + Duration::from_secs_f64(emulated))
+    }
+
+    /// Sleep toward the moment emulated time and real time agree again, for at most a slice's
+    /// worth of real time, 8 ms.
+    ///
+    /// Never longer: a slice is at least 512 cycles, which at a speed of a thousandth takes
+    /// over half a second, and at the millionth the parser accepts nearly five minutes. A
+    /// sleep to the deadline left the mailbox unread all that time, so every frame, button
+    /// and shutdown waited on it. The runner asks [`Pacer::ahead`] and sleeps again.
+    pub fn sleep_until(&mut self, cycles: u64) {
+        self.sample(cycles);
+        let Some(deadline) = self.deadline(cycles) else {
+            return;
+        };
         let now = Instant::now();
         if deadline > now {
-            self.sleeper.sleep(deadline - now);
+            self.sleeper.sleep((deadline - now).min(LONGEST_SLEEP));
         } else if now - deadline > MAX_LAG {
             self.resync(cycles);
         }

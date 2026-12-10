@@ -157,7 +157,15 @@ pub(crate) fn run(
             continue;
         }
 
-        // 3. Run one slice, never past a pending run's deadline.
+        // 3. Ahead of real time, the machine waits, a slice's worth of sleep at a time with the
+        //    mailbox read between, so it answers within milliseconds at any speed. Running on
+        //    instead would run it faster than it was asked to go.
+        if ctx.pacer.ahead(ctx.machine.cycles()) {
+            ctx.pacer.sleep_until(ctx.machine.cycles());
+            continue;
+        }
+
+        // 4. Run one slice, never past a pending run's deadline.
         let now = ctx.machine.cycles();
         let mut target = ctx.pacer.slice_target(now);
         if let Some(p) = &pending {
@@ -195,7 +203,7 @@ pub(crate) fn run(
             }
         };
 
-        // 4. Finish the pending run if it is done.
+        // 5. Finish the pending run if it is done.
         //
         // A run with a teardown, an agent's call, puts the machine back as it was, so a stop it
         // ran into is reported in its reply and nowhere else. Read after the teardown, the
@@ -212,7 +220,7 @@ pub(crate) fn run(
             }
         }
 
-        // 4b. A stop the machine decided on for itself is recorded, and the machine parked.
+        // 5b. A stop the machine decided on for itself is recorded, and the machine parked.
         //
         // Without this the loop spun a core flat out: a breakpoint is tested before the
         // instruction at the program counter, so the machine did not advance, nothing cleared
@@ -249,7 +257,7 @@ pub(crate) fn run(
             ctx.pause();
         }
 
-        // 5. Publish, collect side-channel output, then pace.
+        // 6. Publish, collect side-channel output, then pace.
         //
         // The cassette log is drained straight from the machine rather than through
         // the MachineEvent ring, because that ring is lossy by design and audio and

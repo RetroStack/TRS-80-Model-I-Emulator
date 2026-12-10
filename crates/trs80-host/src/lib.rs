@@ -1526,6 +1526,37 @@ mod tests {
         s.shutdown();
     }
 
+    /// A machine slowed far down still answers its mailbox within a few milliseconds.
+    ///
+    /// A slice is at least 512 cycles, and the pacer slept the whole of one before reading the
+    /// mailbox again: at 0.0005x that is over half a second, and at the 1e-6x the parser
+    /// accepts, nearly five minutes, during which every frame, button and shutdown waited.
+    #[test]
+    fn a_machine_slowed_far_down_still_answers_promptly() {
+        let s = session(Speed::Ratio(0.0005));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let slowest = (0..6)
+            .map(|_| {
+                let asked = std::time::Instant::now();
+                s.with(|c| c.machine.cpu.pc);
+                let took = asked.elapsed();
+                std::thread::sleep(std::time::Duration::from_millis(37));
+                took
+            })
+            .max()
+            .unwrap();
+        assert!(
+            slowest < std::time::Duration::from_millis(100),
+            "the mailbox waited {slowest:?}"
+        );
+        // And it still runs as slowly as it was asked to: 0.0005x is 887 cycles a second.
+        let at = s.with(|c| c.machine.cycles());
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let ran = s.with(|c| c.machine.cycles()) - at;
+        assert!(ran < 3_000, "ran {ran} cycles in 0.4 s");
+        s.shutdown();
+    }
+
     /// A run that another caller's run cancels is told so, not told it ran out of time.
     ///
     /// One run goes at a time, and a second cancels the first. The first was ended with

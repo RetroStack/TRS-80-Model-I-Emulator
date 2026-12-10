@@ -21,6 +21,9 @@ pub(crate) const SETTINGS: &str = "Settings";
 /// The assembler window's one name. Its button is captioned Code, and its tip names it.
 pub(crate) const ASSEMBLER: &str = "Assembler";
 
+/// What F6, F7 and the toolbar's state buttons need before they can act.
+pub(crate) const NAME_A_SLOT: &str = "name a state slot on the Program tab first";
+
 /// Why a store switch is refused while Settings holds edits.
 pub(crate) const SETUP_WAITING: &str =
     "Settings has machine changes waiting: apply or revert them, then switch";

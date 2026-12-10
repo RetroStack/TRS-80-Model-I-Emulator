@@ -322,7 +322,7 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
                     "F6 - Save State into the slot named on the Program tab: kept in memory, \
                          and gone when the emulator closes"
                 }
-                false => "name a state slot on the Program tab first",
+                false => crate::text::NAME_A_SLOT,
             },
             Action::SaveSlot,
             plain,
@@ -334,7 +334,7 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
             match (bar.slot_named, bar.slot_exists) {
                 (true, true) => "F7 - Load State: put back the state saved in that slot",
                 (true, false) => "nothing saved in that slot yet: Save State first",
-                (false, _) => "name a state slot on the Program tab first",
+                (false, _) => crate::text::NAME_A_SLOT,
             },
             Action::LoadSlot,
             plain,

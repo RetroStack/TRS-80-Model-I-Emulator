@@ -205,10 +205,10 @@
   Button Write all disks back
   Label Cassette
   Label Decks — tapes the machine reads
-  Label 0. (empty)
+  Label deck 0 (#-1)  (empty)
   Button Browse…
   Button Insert
-  Label 1. (empty)
+  Label deck 1 (#-2)  (empty)
   Button Browse…
   Button Insert
   Label cassette motor: stopped

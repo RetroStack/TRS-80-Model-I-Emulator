@@ -183,6 +183,30 @@ pub(crate) fn is_fullscreen(ctx: &egui::Context) -> bool {
         .unwrap_or(false)
 }
 
+/// The main window's name.
+pub(crate) const MAIN_TITLE: &str = "TRS-80 Model I";
+
+/// The main window's title: its name, and whether the machine is stopped and why. It never
+/// changed, so with the debugger and the assembler closed a breakpoint showed only a lit Resume.
+pub(crate) fn main_title(view: &MachineView) -> String {
+    if let Some(stop) = &view.stopped {
+        return format!("{MAIN_TITLE} — {}", stop.note());
+    }
+    if view.paused {
+        return format!("{MAIN_TITLE} — paused");
+    }
+    if view.halted {
+        return format!("{MAIN_TITLE} — HALTED");
+    }
+    MAIN_TITLE.to_string()
+}
+
+/// A cassette deck by its number and BASIC's: deck 0 is `#-1`, deck 1 is `#-2`, which is what
+/// `CLOAD#-2` is typed with.
+pub(crate) fn deck_name(deck: usize) -> String {
+    format!("deck {deck} (#-{})", deck + 1)
+}
+
 pub(crate) fn set_fullscreen(ctx: &egui::Context, on: bool) {
     ctx.send_viewport_cmd_to(
         egui::ViewportId::ROOT,
@@ -230,6 +254,8 @@ pub(crate) struct App {
     slot_media: std::collections::BTreeMap<String, settings::state::Mounted>,
     /// The name the state controls act on.
     pub(crate) slot_name: String,
+    /// The main window's title as last sent, so it is sent again only when it changes.
+    title: String,
     pub(crate) state_path: String,
     /// Draw the raster at a whole number of host pixels per dot.
     pub(crate) integer_scale: bool,
@@ -656,6 +682,7 @@ impl App {
             run_from: String::new(),
             slot_media: Default::default(),
             slot_name: "quick".into(),
+            title: MAIN_TITLE.to_string(),
             state_path: String::new(),
             integer_scale,
             show_debugger: false,
@@ -988,6 +1015,9 @@ impl App {
             if pressed(egui::Key::F7) {
                 self.load_slot_undoably(&slot);
             }
+        } else if pressed(egui::Key::F6) || pressed(egui::Key::F7) {
+            // They did nothing, silently.
+            self.fail(crate::text::NAME_A_SLOT);
         }
     }
 
@@ -1062,13 +1092,13 @@ impl App {
                 match &cas.decks[deck] {
                     Some((name, pos)) => {
                         let (short, cut) = clipped(name, 16);
-                        let shown = ui.label(format!("{deck}. {short}  {pos:.1}s"));
+                        let shown = ui.label(format!("{}  {short}  {pos:.1}s", deck_name(deck)));
                         if cut {
                             shown.on_hover_text(name.as_str());
                         }
                     }
                     None => {
-                        ui.label(format!("{deck}. (empty)"));
+                        ui.label(format!("{}  (empty)", deck_name(deck)));
                     }
                 }
                 if cas.decks[deck].is_none() && deck == 1 && !has_ei {
@@ -2481,6 +2511,11 @@ impl App {
             ui.colored_label(crate::theme::warn(ui.visuals()), "HALTED")
                 .on_hover_text("the CPU ran HALT and waits for an interrupt, or for RESET");
         }
+        // Why it stopped, when it stopped itself: with the debugger and the assembler closed, a
+        // breakpoint showed only a lit Resume.
+        if let Some(stop) = &view.stopped {
+            ui.colored_label(crate::theme::warn(ui.visuals()), stop.note());
+        }
         ui.separator();
         ui.monospace(format!(
             "{} {}",
@@ -2998,6 +3033,11 @@ impl eframe::App for App {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let view = (**self.session.view()).clone();
+        let title = main_title(&view);
+        if title != self.title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
         // Once a frame and before anything draws, so both windows that show the registers light
         // the same cells for the same stop.
         self.flash.see(&view.regs, view.paused);
@@ -3108,7 +3148,7 @@ pub fn run(
             .with_inner_size(window_at(4.0, 0.0))
             // Small enough for a small screen; the toolbar wraps rather than clipping.
             .with_min_inner_size(MIN_WINDOW)
-            .with_title("TRS-80 Model I")
+            .with_title(MAIN_TITLE)
             // The windows the app opens later take this one's icon.
             .with_icon(app_icon()),
         ..Default::default()
@@ -3414,6 +3454,78 @@ fn app_icon() -> egui::IconData {
 mod tests {
     use super::*;
     use trs80_host::screen::is_dim_row;
+
+    /// A stop says why in the status bar and in the window's title. With the debugger and the
+    /// assembler closed, a breakpoint showed only a lit Resume, and the title never changed.
+    #[test]
+    fn the_title_and_the_status_bar_say_why_the_machine_stopped() {
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        let mut view = (**app.session.view()).clone();
+        view.paused = false;
+        view.stopped = None;
+        assert_eq!(main_title(&view), MAIN_TITLE);
+        view.paused = true;
+        assert!(
+            main_title(&view).ends_with("paused"),
+            "{}",
+            main_title(&view)
+        );
+        view.stopped = Some(trs80_core::debug::Stopped {
+            cause: trs80_core::debug::Cause::Breakpoint,
+            at: 0x7D00,
+            cycle: 0,
+        });
+        assert!(
+            main_title(&view).ends_with("stopped at breakpoint 7D00"),
+            "{}",
+            main_title(&view)
+        );
+        let said = {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(1200.0, 40.0))
+                .build_ui(|ui| {
+                    let ctx = ui.ctx().clone();
+                    app.status_row(&ctx, ui, &view);
+                });
+            harness.run();
+            testkit::text(&harness, testkit::any)
+        };
+        assert!(said.contains("stopped at breakpoint 7D00"), "{said}");
+        app.session.shutdown();
+    }
+
+    /// A deck is named as BASIC numbers it: deck 0 is #-1, deck 1 is #-2. The panel said
+    /// "0." and "1.", and CLOAD#-1 is what a person types.
+    #[test]
+    fn a_deck_is_named_as_basic_numbers_it() {
+        assert_eq!(deck_name(0), "deck 0 (#-1)");
+        assert_eq!(deck_name(1), "deck 1 (#-2)");
+    }
+
+    /// F6 and F7 with no slot named say what to fill in. They did nothing, silently.
+    #[test]
+    fn f6_with_no_slot_named_says_what_to_fill_in() {
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        app.slot_name.clear();
+        let view = (**app.session.view()).clone();
+        let input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::F6,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        let _ = egui::Context::default().run(input, |ctx| app.hotkeys(ctx, &view));
+        assert!(
+            testkit::said(&app).contains("state slot"),
+            "{}",
+            testkit::said(&app)
+        );
+        app.session.shutdown();
+    }
 
     /// A name cut to fit says so with an ellipsis, and the whole name goes in its tip. Names
     /// were cut at 16 characters with nothing to say they had been.

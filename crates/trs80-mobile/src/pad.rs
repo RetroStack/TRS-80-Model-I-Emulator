@@ -303,7 +303,9 @@ impl Pad {
             .map(|arr| {
                 arr.iter()
                     .filter_map(|item| {
-                        let code = item.get("code")?.as_u64()? as u8;
+                        // Held back at 255, which is no key, as the stick's are, so the
+                        // repair catches it: cut to its low byte, 312 was 56, SHIFT.
+                        let code = item.get("code")?.as_u64()?.min(255) as u8;
                         let label = item
                             .get("label")
                             .and_then(|x| x.as_str())
@@ -383,6 +385,16 @@ fn wrapped(degrees: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    /// A stored button code too big for a key is put back by the repair that reading runs, as
+    /// the stick's are. It was cut to its low byte, so 312 became 56, which is SHIFT, and the
+    /// repair saw nothing wrong.
+    #[test]
+    fn a_button_code_past_255_is_repaired_not_wrapped() {
+        let pad = Pad::from_json(r#"{"buttons":[{"code":312,"label":"?"}]}"#);
+        assert_ne!(pad.buttons[0].code, Key::Shift as u8);
+        assert_eq!(pad.buttons[0].code, Pad::default().buttons[0].code);
+    }
+
     use super::*;
 
     fn mask(keys: &[Key]) -> u64 {

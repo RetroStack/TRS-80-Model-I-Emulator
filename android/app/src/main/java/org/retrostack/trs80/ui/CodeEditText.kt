@@ -602,30 +602,15 @@ class CodeEditText(context: Context) : FrameLayout(context) {
      */
     fun goTo(line: Int, column: Int, length: Int) {
         val text = source()
-        var at = 0
-        var n = 1
-        for (raw in text.lineSequence()) {
-            if (n == line) {
-                val bytes = raw.toByteArray(Charsets.UTF_8)
-                val from = column.coerceIn(0, bytes.size)
-                val to = if (length <= 0) bytes.size else (from + length).coerceAtMost(bytes.size)
-                val head = String(bytes, 0, from, Charsets.UTF_8).length
-                val body = String(bytes, from, to - from, Charsets.UTF_8).length
-                val start = (at + head).coerceIn(0, text.length)
-                val end = (start + body).coerceIn(start, text.length)
-                editor.requestFocus()
-                editor.setSelection(start, end)
-                // Setting the selection moves the caret and tells the scroll nothing, so on a
-                // long file the selection lands off screen and the tap looks ignored.
-                editor.post {
-                    val layout = editor.layout ?: return@post
-                    val row = layout.getLineForOffset(start)
-                    editor.scrollTo(0, (layout.getLineTop(row) - editor.height / 3).coerceAtLeast(0))
-                }
-                return
-            }
-            at += raw.length + 1
-            n++
+        val (start, end) = selectionAt(text, line, column, length) ?: return
+        editor.requestFocus()
+        editor.setSelection(start, end)
+        // Setting the selection moves the caret and tells the scroll nothing, so on a long file
+        // the selection lands off screen and the tap looks ignored.
+        editor.post {
+            val layout = editor.layout ?: return@post
+            val row = layout.getLineForOffset(start)
+            editor.scrollTo(0, (layout.getLineTop(row) - editor.height / 3).coerceAtLeast(0))
         }
     }
 
@@ -688,6 +673,29 @@ class CodeEditText(context: Context) : FrameLayout(context) {
         /** The menu item Toggle breakpoint adds to the text's own menu. */
         const val TOGGLE_BREAKPOINT = 0x7D00
     }
+}
+
+/**
+ * The selection the assembler's 1-based [line], **byte** [column] and byte [length] name, in
+ * UTF-16 units as a text view counts them, or null past the last line. A [length] of 0 or less
+ * runs to the end of the line.
+ *
+ * Lines end at LF only, as the assembler counts them, and a CR before the LF is left off the end
+ * of its line. They were split as `lineSequence` splits them, which takes CRLF as one ending,
+ * and each was counted one character long, so every CRLF line above the error put the caret one
+ * place early.
+ */
+internal fun selectionAt(text: String, line: Int, column: Int, length: Int): Pair<Int, Int>? {
+    if (line < 1 || line > lineOf(text, text.length)) return null
+    val at = lineStart(text, line)
+    val end = text.indexOf('\n', at).let { if (it < 0) text.length else it }
+    val bytes = text.substring(at, end).removeSuffix("\r").toByteArray(Charsets.UTF_8)
+    val from = column.coerceIn(0, bytes.size)
+    val to = if (length <= 0) bytes.size else (from + length).coerceAtMost(bytes.size)
+    val head = String(bytes, 0, from, Charsets.UTF_8).length
+    val body = String(bytes, from, to - from, Charsets.UTF_8).length
+    val start = (at + head).coerceIn(0, text.length)
+    return start to (start + body).coerceIn(start, text.length)
 }
 
 /** The 1-based line [offset] is on, in UTF-16 units as a text view counts them. */

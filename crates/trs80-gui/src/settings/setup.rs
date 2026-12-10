@@ -249,12 +249,12 @@ impl App {
 
             self.row(ui, Field::Ram, "RAM");
             let mut ram = self.model.config().ram;
-            let shown = ram.label();
+            let shown = ram.name();
             let picked = egui::ComboBox::from_id_salt("ram")
-                .selected_text(ram.label())
+                .selected_text(ram.name())
                 .show_ui(ui, |ui| {
                     for r in RamSize::ALL {
-                        ui.selectable_value(&mut ram, r, r.label());
+                        ui.selectable_value(&mut ram, r, r.name());
                     }
                 })
                 .response

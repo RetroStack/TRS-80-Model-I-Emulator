@@ -670,7 +670,7 @@ impl MachineArgs {
                 r,
                 &trs80_core::RamSize::ALL,
                 trs80_core::RamSize::parse,
-                trs80_core::RamSize::label,
+                trs80_core::RamSize::name,
             )?;
         }
         // `--ei false` is the one answer that settles it, and it contradicts every flag

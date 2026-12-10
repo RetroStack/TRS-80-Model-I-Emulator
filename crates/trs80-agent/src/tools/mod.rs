@@ -1161,7 +1161,7 @@ impl Agent {
             });
             out.push_str(&format!(
                 "ram={} ei={} lowercase={} speed={}",
-                c.ram.label(),
+                c.ram.name(),
                 c.has_ei(),
                 c.lowercase_mod,
                 speed.label()

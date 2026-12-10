@@ -131,9 +131,9 @@ impl Key {
         let k = match c {
             b'@' => (At, false),
             b'`' => (At, true),
-            b'A'..=b'Z' => (Key::from_index(c - b'A' + 1)?, false),
-            b'a'..=b'z' => (Key::from_index(c - b'a' + 1)?, true),
-            b'0'..=b'9' => (Key::from_index(32 + (c - b'0'))?, false),
+            b'A'..=b'Z' => (Key::from_code(c - b'A' + 1)?, false),
+            b'a'..=b'z' => (Key::from_code(c - b'a' + 1)?, true),
+            b'0'..=b'9' => (Key::from_code(32 + (c - b'0'))?, false),
             b':' => (Colon, false),
             b';' => (Semicolon, false),
             b',' => (Comma, false),
@@ -175,32 +175,28 @@ impl Key {
         Some(k)
     }
 
-    fn from_index(n: u8) -> Option<Key> {
-        (n <= Key::Shift as u8)
-            .then(|| unsafe_from_index(n))
-            .flatten()
+    /// The key at matrix position `n`, `row * 8 + bit`, which is its discriminant. Written
+    /// out rather than transmuted because the enum has holes: 27–31 and 57–63 are positions
+    /// the matrix does not wire up, and they name no key. The phones' bridge kept its own
+    /// copy of this table.
+    #[rustfmt::skip]
+    pub fn from_code(n: u8) -> Option<Key> {
+        use Key::*;
+        Some(match n {
+            0 => At, 1 => A, 2 => B, 3 => C, 4 => D, 5 => E, 6 => F, 7 => G,
+            8 => H, 9 => I, 10 => J, 11 => K, 12 => L, 13 => M, 14 => N, 15 => O,
+            16 => P, 17 => Q, 18 => R, 19 => S, 20 => T, 21 => U, 22 => V, 23 => W,
+            24 => X, 25 => Y, 26 => Z,
+            32 => Num0, 33 => Num1, 34 => Num2, 35 => Num3,
+            36 => Num4, 37 => Num5, 38 => Num6, 39 => Num7,
+            40 => Num8, 41 => Num9, 42 => Colon, 43 => Semicolon,
+            44 => Comma, 45 => Minus, 46 => Period, 47 => Slash,
+            48 => Enter, 49 => Clear, 50 => Break, 51 => Up,
+            52 => Down, 53 => Left, 54 => Right, 55 => Space,
+            56 => Shift,
+            _ => return None,
+        })
     }
-}
-
-/// Exhaustive index lookup. Written out rather than transmuted because the enum has
-/// holes — indices 27–31 and 57–63 are positions the matrix simply does not wire up.
-#[rustfmt::skip]
-fn unsafe_from_index(n: u8) -> Option<Key> {
-    use Key::*;
-    Some(match n {
-        0 => At, 1 => A, 2 => B, 3 => C, 4 => D, 5 => E, 6 => F, 7 => G,
-        8 => H, 9 => I, 10 => J, 11 => K, 12 => L, 13 => M, 14 => N, 15 => O,
-        16 => P, 17 => Q, 18 => R, 19 => S, 20 => T, 21 => U, 22 => V, 23 => W,
-        24 => X, 25 => Y, 26 => Z,
-        32 => Num0, 33 => Num1, 34 => Num2, 35 => Num3,
-        36 => Num4, 37 => Num5, 38 => Num6, 39 => Num7,
-        40 => Num8, 41 => Num9, 42 => Colon, 43 => Semicolon,
-        44 => Comma, 45 => Minus, 46 => Period, 47 => Slash,
-        48 => Enter, 49 => Clear, 50 => Break, 51 => Up,
-        52 => Down, 53 => Left, 54 => Right, 55 => Space,
-        56 => Shift,
-        _ => return None,
-    })
 }
 
 /// Resolve a character to a keystroke.
@@ -374,6 +370,18 @@ pub fn expand_text(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The key at a matrix position is one table, which the phones' bridge asks: it kept a copy.
+    /// Every position the matrix wires names its key, and the holes name none.
+    #[test]
+    fn every_matrix_position_names_its_key_or_none() {
+        for n in 0..=255u8 {
+            match Key::from_code(n) {
+                Some(k) => assert_eq!(k as u8, n),
+                None => assert!((27..=31).contains(&n) || n > 56, "{n}"),
+            }
+        }
+    }
 
     /// Every name the key list offers is one `from_name` takes back. The list is what error
     /// messages and the agent's schema show, so a name in it that is refused is a lie.

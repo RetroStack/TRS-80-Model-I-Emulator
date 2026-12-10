@@ -227,7 +227,8 @@ fn shade(bmp: &Bitmap, look: Look) -> Vec<Color32> {
         .collect()
 }
 
-/// Something a panel asked for, carried out after the frame has drawn.
+/// Something a panel asked for, carried out after the frame has drawn. There is one: a
+/// restart, with or without writing the disks back first.
 ///
 /// A panel is inside a paint closure and has the `Ui` borrowed; doing the work there is
 /// how the restart ended up three `match`es deep inside `show_ui`. Panels set this and
@@ -1718,15 +1719,31 @@ impl App {
     /// as a drive that had been removed. The configuration is the only source that can
     /// tell the two apart, and it is the one the disk panel already reads.
     pub(crate) fn free_drive(&self) -> Option<usize> {
-        let view = self.session.view();
-        let present: Vec<bool> = view
-            .config
-            .ei
-            .map(|e| e.disk.drives.iter().map(|d| d.present).collect())
-            .unwrap_or_default();
-        let disk = self.session.with(|c| trs80_host::disk_view(c));
-        let empty: Vec<bool> = disk.drives.iter().map(|d| d.is_none()).collect();
+        let (present, empty) = self.drive_occupancy();
         first_free_drive(&present, &empty)
+    }
+
+    /// Which drives are on the cable, from the configuration, and which are empty, through the
+    /// mailbox: the four helpers that choose a drive or a deck each read them their own way.
+    fn drive_occupancy(&self) -> (Vec<bool>, Vec<bool>) {
+        let present = self
+            .session
+            .view()
+            .config
+            .disk()
+            .drives
+            .map(|d| d.present)
+            .to_vec();
+        let disk = self.session.with(|c| trs80_host::disk_view(c));
+        (present, disk.drives.iter().map(|d| d.is_none()).collect())
+    }
+
+    /// Which decks are empty, through the mailbox, and whether there is an Expansion Interface
+    /// for the second.
+    fn deck_occupancy(&self) -> (Vec<bool>, bool) {
+        let has_ei = self.session.view().config.has_ei();
+        let cas = self.session.with(|c| trs80_host::cassette_view(c));
+        (cas.decks.iter().map(|d| d.is_none()).collect(), has_ei)
     }
 
     /// The first deck that is empty *and* reachable.
@@ -1735,33 +1752,22 @@ impl App {
     /// machine without one has exactly one deck and a tape in the second is a tape the
     /// machine cannot read. Offering it looked like it worked and did nothing.
     pub(crate) fn free_deck(&self) -> Option<usize> {
-        let has_ei = self.session.view().config.ei.is_some();
         // Through the mailbox, like `free_drive`: the published view is a slice behind by
         // construction, and this now decides insert against swap rather than which of two
         // empty decks to fill. Two clicks a frame apart could otherwise both read "empty".
-        let cas = self.session.with(|c| trs80_host::cassette_view(c));
-        let empty: Vec<bool> = cas.decks.iter().map(|d| d.is_none()).collect();
+        let (empty, has_ei) = self.deck_occupancy();
         first_free_deck(&empty, has_ei)
     }
 
     /// The deck the next tape will go in, free or not.
     pub(crate) fn tape_deck(&self) -> usize {
-        let has_ei = self.session.view().config.ei.is_some();
-        let cas = self.session.with(|c| trs80_host::cassette_view(c));
-        let empty: Vec<bool> = cas.decks.iter().map(|d| d.is_none()).collect();
+        let (empty, has_ei) = self.deck_occupancy();
         deck_for_tape(&empty, has_ei)
     }
 
     /// The drive the next disk will go in, free or not. `None` when none is fitted.
     pub(crate) fn disk_drive(&self) -> Option<usize> {
-        let view = self.session.view();
-        let present: Vec<bool> = view
-            .config
-            .ei
-            .map(|e| e.disk.drives.iter().map(|d| d.present).collect())
-            .unwrap_or_default();
-        let disk = self.session.with(|c| trs80_host::disk_view(c));
-        let empty: Vec<bool> = disk.drives.iter().map(|d| d.is_none()).collect();
+        let (present, empty) = self.drive_occupancy();
         drive_for_disk(&present, &empty)
     }
 
@@ -2537,7 +2543,7 @@ impl App {
         ui.separator();
         ui.monospace(format!(
             "{} {}",
-            view.config.ram.label(),
+            view.config.ram.name(),
             if view.config.has_ei() { "+EI" } else { "" }
         ))
         .on_hover_text(if view.config.has_ei() {

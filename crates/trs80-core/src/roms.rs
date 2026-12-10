@@ -45,6 +45,18 @@ impl CharSet {
         CharSet::Kana,
     ];
 
+    /// The name `--charset-set` takes and a menu shows: the number `parse` reads.
+    pub const fn name(self) -> &'static str {
+        match self {
+            CharSet::Cg0 => "1",
+            CharSet::Set02 => "2",
+            CharSet::Set04 => "4",
+            CharSet::Set08 => "8",
+            CharSet::Cg2 => "16",
+            CharSet::Kana => "17",
+        }
+    }
+
     /// RetroStack's number for it, which is also the file name.
     pub const fn number(self) -> u8 {
         match self {

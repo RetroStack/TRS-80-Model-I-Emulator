@@ -154,9 +154,7 @@ impl Live {
 /// drive" and "that drive is empty", so the view alone cannot tell them apart, and a controller
 /// with no drives at all is a machine you can build.
 pub fn drives_present(cfg: &MachineConfig) -> usize {
-    cfg.ei
-        .map(|e| e.disk.drives.iter().filter(|d| d.present).count())
-        .unwrap_or(0)
+    cfg.drives_present()
 }
 
 /// What a lamp is, ignoring what it is doing.

@@ -173,7 +173,7 @@ impl Switch {
         let machine = if self.drive0 {
             Some("a disk machine")
         } else {
-            self.ram.map(RamSize::label)
+            self.ram.map(RamSize::name)
         };
         match (machine, self.lowercase) {
             (Some(m), false) => format!("Switch to {m}"),
@@ -210,8 +210,8 @@ pub fn judge(cfg: &MachineConfig, needs: &Needs) -> Verdict {
         Needs::Program { ram } if ram.top() > cfg.ram.top() => Verdict::Blocked {
             why: format!(
                 "it needs {}; this machine has {}",
-                ram.label(),
-                cfg.ram.label()
+                ram.name(),
+                cfg.ram.name()
             ),
             switch: Switch {
                 ram: Some(*ram),
@@ -222,8 +222,8 @@ pub fn judge(cfg: &MachineConfig, needs: &Needs) -> Verdict {
         Needs::Tape { ram } if ram.top() > cfg.ram.top() => Verdict::Blocked {
             why: format!(
                 "it needs {}; this machine has {}",
-                ram.label(),
-                cfg.ram.label()
+                ram.name(),
+                cfg.ram.name()
             ),
             switch: Switch {
                 ram: Some(*ram),

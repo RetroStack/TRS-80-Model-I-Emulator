@@ -501,12 +501,12 @@ pub(crate) fn execute<B: Bus>(cpu: &mut Cpu, bus: &mut B) {
             // ED cancels any pending index prefix rather than combining with it.
             0xED => return ed(cpu, bus),
             0xCB => return cb(cpu, bus, idx),
-            _ => return main(cpu, bus, op, idx, prev_q),
+            _ => return unprefixed(cpu, bus, op, idx, prev_q),
         }
     }
 }
 
-fn main<B: Bus>(cpu: &mut Cpu, bus: &mut B, op: u8, idx: Index, prev_q: u8) {
+fn unprefixed<B: Bus>(cpu: &mut Cpu, bus: &mut B, op: u8, idx: Index, prev_q: u8) {
     let x = (op >> 6) as usize;
     let y = ((op >> 3) & 7) as usize;
     let z = (op & 7) as usize;

@@ -75,10 +75,7 @@ impl RestartPlan {
         config_changes: bool,
         serial_connected: bool,
     ) -> RestartPlan {
-        let disk = next
-            .ei
-            .map(|e| e.disk)
-            .unwrap_or(trs80_core::DiskConfig::NONE);
+        let disk = next.disk();
         let mut plan = RestartPlan {
             recording_armed: recording.is_some(),
             checkpoints_invalidated: if config_changes { checkpoints } else { 0 },

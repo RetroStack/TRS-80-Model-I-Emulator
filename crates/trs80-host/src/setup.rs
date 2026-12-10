@@ -234,11 +234,7 @@ impl Model {
     }
 
     pub fn disk(&self) -> DiskConfig {
-        self.pending
-            .config
-            .ei
-            .map(|e| e.disk)
-            .unwrap_or(DiskConfig::NONE)
+        self.pending.config.disk()
     }
 
     /// Move one control, then let the others give way around it.
@@ -391,7 +387,7 @@ impl Model {
                 let was = cfg.ram;
                 cfg.ram = RamSize::K16;
                 self.coercions.push(Coercion {
-                    what: format!("RAM {} to 16K", was.label()),
+                    what: format!("RAM {} to 16K", was.name()),
                     why: "everything above 0x7FFF is on the Expansion Interface bus",
                     field: Field::Ram,
                 });
@@ -578,8 +574,8 @@ pub fn changes_between(a: &Build, b: &Build) -> Vec<Change> {
     note(
         Field::Ram,
         "RAM",
-        a.config.ram.label().into(),
-        b.config.ram.label().into(),
+        a.config.ram.name().into(),
+        b.config.ram.name().into(),
     );
     note(
         Field::Ei,

@@ -59,10 +59,10 @@ impl RamSize {
         let want = s.trim();
         RamSize::ALL
             .into_iter()
-            .find(|r| r.label().eq_ignore_ascii_case(want))
+            .find(|r| r.name().eq_ignore_ascii_case(want))
     }
 
-    pub const fn label(self) -> &'static str {
+    pub const fn name(self) -> &'static str {
         match self {
             RamSize::K4 => "4K",
             RamSize::K16 => "16K",
@@ -459,11 +459,11 @@ impl MachineConfig {
     /// `ei-48k-disk` and `ei-48k-doubler` all rendered as "48K RAM, Expansion
     /// Interface" in the very list `--preset`'s help sends people to.
     pub fn describe(&self) -> String {
-        let disk = self.ei.map(|e| e.disk).unwrap_or(DiskConfig::NONE);
-        let drives = disk.drives.iter().filter(|d| d.present).count();
+        let disk = self.disk();
+        let drives = self.drives_present();
         format!(
             "{} RAM{}{}{}",
-            self.ram.label(),
+            self.ram.name(),
             if self.has_ei() {
                 ", Expansion Interface"
             } else {
@@ -483,6 +483,19 @@ impl MachineConfig {
 
     pub fn has_ei(&self) -> bool {
         self.ei.is_some()
+    }
+
+    /// The floppy controller and the drives on its cable: none without an Expansion Interface,
+    /// which is where the controller lives. It was `ei.map(|e| e.disk).unwrap_or(NONE)` at
+    /// every site that needed it.
+    pub fn disk(&self) -> DiskConfig {
+        self.ei.map(|e| e.disk).unwrap_or(DiskConfig::NONE)
+    }
+
+    /// How many drives are on the cable. From the configuration, never a view: a view's empty
+    /// drive and a drive that is not there read alike.
+    pub fn drives_present(&self) -> usize {
+        self.disk().drives.iter().filter(|d| d.present).count()
     }
 
     /// Bring what the setup windows limit back inside those limits: the glyph's first line
@@ -568,7 +581,7 @@ impl core::fmt::Display for ConfigError {
             ConfigError::RamRequiresEi(r) => write!(
                 f,
                 "{} RAM requires an Expansion Interface: everything above 0x7FFF is on the EI bus",
-                r.label()
+                r.name()
             ),
             ConfigError::DoublerRequiresController => write!(
                 f,
@@ -613,6 +626,30 @@ impl core::error::Error for ConfigError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The disk side of a machine is the configuration's to say: no controller and no drives
+    /// without an interface. It was re-derived from `ei` at every site that needed it.
+    #[test]
+    fn a_machine_says_its_disk_side_and_its_drives() {
+        assert_eq!(MachineConfig::base_16k().disk(), DiskConfig::NONE);
+        assert_eq!(MachineConfig::base_16k().drives_present(), 0);
+        let fitted = MachineConfig::ei_48k_disk();
+        assert_eq!(fitted.disk(), fitted.ei.unwrap().disk);
+        let on_cable = fitted.disk().drives.iter().filter(|d| d.present).count();
+        assert_eq!(fitted.drives_present(), on_cable);
+        assert!(on_cable > 0);
+        for ram in RamSize::ALL {
+            assert_eq!(RamSize::parse(ram.name()), Some(ram), "{}", ram.name());
+        }
+        for set in crate::CharSet::ALL {
+            assert_eq!(
+                crate::CharSet::parse(set.name()),
+                Some(set),
+                "{}",
+                set.name()
+            );
+        }
+    }
 
     /// A machine read from a settings file or saved JSON is held to what the setup windows
     /// offer, and says what it moved. A glyph line past 4 drew no glyph rows at all, and a

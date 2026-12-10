@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import org.retrostack.trs80.Lamp
 import org.retrostack.trs80.Machine
 import org.retrostack.trs80.Status
+import java.util.Locale
 
 /**
  * The readout: what the machine is, and what it is doing.
@@ -110,13 +111,13 @@ private fun RowScope.Readouts(
     // One stop for TalkBack rather than three: the speed, the time and where the processor is.
     Row(Modifier.semantics(mergeDescendants = true) {}) {
         Text(
-            "%.2f MHz".format(status.measuredMhz),
+            mhz(status.measuredMhz),
             style = Mono,
             color = colors.onSurfaceVariant,
             modifier = Modifier.widthIn(min = 72.dp),
         )
         Text(
-            "%.1fs".format(status.millis / 1000.0),
+            seconds(status.millis),
             style = Mono,
             color = colors.onSurfaceVariant,
             modifier = Modifier.widthIn(min = 64.dp),
@@ -319,3 +320,8 @@ private fun iconFor(lamp: Lamp): Icon = when (lamp) {
     Lamp.LOWERCASE -> Icon.KEYBOARD
 }
 
+/** The measured speed, with a dot whatever the phone's locale, as iOS writes it. */
+internal fun mhz(v: Double): String = "%.2f MHz".format(Locale.ROOT, v)
+
+/** Emulated time in seconds, likewise. */
+internal fun seconds(millis: Double): String = "%.1fs".format(Locale.ROOT, millis / 1000.0)

@@ -70,6 +70,7 @@ import org.retrostack.trs80.Lamp
 import org.retrostack.trs80.Look
 import org.retrostack.trs80.Machine
 import org.retrostack.trs80.MediaKind
+import java.util.Locale
 
 /**
  * The sheets: settings, media, and the debugger.
@@ -819,7 +820,7 @@ fun MediaSheet(
             Slot(
                 title = "Deck $i",
                 holding = label,
-                extra = label?.let { "at %.1fs".format(d.optDouble("at", 0.0)) },
+                extra = label?.let { "at %.1fs".format(Locale.ROOT, d.optDouble("at", 0.0)) },
                 onEject = { machine.ejectTape(i) },
                 actions = if (label != null) listOf("Rewind" to { machine.rewindTape(i) }) else emptyList(),
             )
@@ -1237,8 +1238,9 @@ private fun LibraryRow(
 
 internal fun human(bytes: Long): String = when {
     bytes < 1024 -> "$bytes B"
-    bytes < 1024 * 1024 -> "%.0f KB".format(bytes / 1024.0)
-    else -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
+    // With a dot whatever the phone's locale, as the English around it and iOS write it.
+    bytes < 1024 * 1024 -> "%.0f KB".format(Locale.ROOT, bytes / 1024.0)
+    else -> "%.1f MB".format(Locale.ROOT, bytes / (1024.0 * 1024.0))
 }
 
 /**

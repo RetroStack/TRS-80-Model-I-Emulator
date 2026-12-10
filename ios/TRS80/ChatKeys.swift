@@ -33,7 +33,7 @@ enum ChatKeys {
         case errSecItemNotFound:
             return .none
         default:
-            return .unreadable("the Keychain would not hand over the key (\(status)); save it again")
+            return .unreadable("the Keychain would not hand over the key: \(said(status)); save it again")
         }
     }
 
@@ -65,7 +65,7 @@ enum ChatKeys {
     /// Keeps `key` for `provider`, over any kept before.
     static func set(_ provider: String, _ key: String) throws {
         guard wellFormed(key) else {
-            throw ChatError("a key is letters, digits and punctuation, with no spaces")
+            throw ChatError(malformed)
         }
         let value: [String: Any] = [
             kSecValueData as String: Data(key.utf8),
@@ -76,7 +76,7 @@ enum ChatKeys {
             status = SecItemAdd(item(provider).merging(value) { $1 } as CFDictionary, nil)
         }
         guard status == errSecSuccess else {
-            throw ChatError("the key could not be kept (\(status))")
+            throw ChatError("the key could not be kept: \(said(status))")
         }
     }
 
@@ -84,12 +84,34 @@ enum ChatKeys {
     static func forget(_ provider: String) throws {
         let status = SecItemDelete(item(provider) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw ChatError("the key could not be forgotten (\(status))")
+            throw ChatError("the key could not be forgotten: \(said(status))")
         }
     }
 
     /// Whether `key` could be one: printable ASCII with no spaces, as every provider's are. A key
     /// pasted with a line break or a space around it is refused rather than kept broken.
+    /// What a key that cannot be one is said as, here and in the settings form.
+    static let malformed = "a key is letters, digits and punctuation, with no spaces"
+
+    /// A Keychain status in words, which a bare number was not; the number only when the system
+    /// has none.
+    static func said(_ status: OSStatus) -> String {
+        // Mid-sentence: lowercase in front, no full stop behind.
+        let words = (SecCopyErrorMessageString(status, nil) as String?)?
+            .trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        return words.map { $0.prefix(1).lowercased() + $0.dropFirst() } ?? "status \(status)"
+    }
+
+    /// `text` as the settings form says it: a sentence, capitalised and stopped. Failures from
+    /// below are lowercase fragments, as status lines are, and sat beside the form's own
+    /// sentences.
+    static func sentence(_ text: String) -> String {
+        let t = text.trimmingCharacters(in: .whitespaces)
+        guard let first = t.first else { return t }
+        let head = first.uppercased() + t.dropFirst()
+        return [".", "!", "?"].contains(head.last.map(String.init) ?? "") ? head : head + "."
+    }
+
     static func wellFormed(_ key: String) -> Bool {
         !key.isEmpty && key.unicodeScalars.allSatisfy { (0x21...0x7E).contains($0.value) }
     }

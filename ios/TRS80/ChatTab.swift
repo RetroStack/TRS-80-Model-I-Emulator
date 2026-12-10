@@ -327,7 +327,7 @@ final class ChatModel {
             return
         }
         if p.keyed && !ChatKeys.wellFormed(key) {
-            form.said = ("A key is letters, digits and punctuation, with no spaces.", true)
+            form.said = (ChatKeys.sentence(ChatKeys.malformed), true)
             return
         }
         if form.address.trimmingCharacters(in: .whitespaces).isEmpty { form.address = Self.ollama }
@@ -363,7 +363,7 @@ final class ChatModel {
                 self.unreadable[p] = nil
                 self.apply()
             case .failure(let error):
-                form.said = (error.localizedDescription, true)
+                form.said = (ChatKeys.sentence(error.localizedDescription), true)
                 form.saving = .idle
             }
         }
@@ -397,7 +397,7 @@ final class ChatModel {
             guard self.form?.provider == p else { return }
             switch done {
             case .success: form.said = ("The key is forgotten.", false)
-            case .failure(let error): form.said = (error.localizedDescription, true)
+            case .failure(let error): form.said = (ChatKeys.sentence(error.localizedDescription), true)
             }
         }
     }

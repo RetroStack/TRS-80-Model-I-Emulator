@@ -79,7 +79,7 @@ class ChatKeys(private val context: Context) {
 
     /** Keeps [key] for [provider], over any kept before. */
     fun set(provider: String, key: String) {
-        require(wellFormed(key)) { "a key is letters, digits and punctuation, with no spaces" }
+        require(wellFormed(key)) { MALFORMED }
         check(prefs.edit().putString(provider, seal(key)).commit()) { "the key could not be kept" }
     }
 
@@ -159,6 +159,9 @@ class ChatKeys(private val context: Context) {
     }
 
     companion object {
+        /** What a key that cannot be one is said as, here and in the settings form. */
+        const val MALFORMED = "a key is letters, digits and punctuation, with no spaces"
+
         /** What a key kept and no longer openable is said as. */
         const val UNREADABLE =
             "the key kept on this phone can no longer be opened (its keystore changed); paste it again"
@@ -222,3 +225,18 @@ fun keyState(stored: String?, open: (String) -> String): KeyState = when (stored
         { KeyState.Unreadable(ChatKeys.UNREADABLE) },
     )
 }
+
+/**
+ * [text] as the settings form says it: a sentence, capitalised and stopped. Failures from below
+ * are lowercase fragments, as status lines are, and sat beside the form's own sentences.
+ */
+internal fun asSentence(text: String): String {
+    val t = text.trim()
+    if (t.isEmpty()) return t
+    val head = t.replaceFirstChar { it.uppercaseChar() }
+    return if (head.last() in ".!?") head else "$head."
+}
+
+/** A key's failure for the form: its own words, or [fallback] when it has none. */
+internal fun keyTrouble(e: Throwable, fallback: String): String =
+    asSentence(e.message?.takeIf { it.isNotBlank() } ?: fallback)

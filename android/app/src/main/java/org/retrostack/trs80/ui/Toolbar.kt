@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import java.util.Locale
 
 /**
  * The bar of things that do something.
@@ -413,7 +414,7 @@ private fun SpeedGroup(speed: Double, onSpeed: (Double) -> Unit) {
 
 /** One decimal below ten, none above: `0.5x`, `4x`, `20x`. */
 private fun format(v: Double): String =
-    if (v < 10.0 && v != v.roundToInt().toDouble()) String.format("%.1f", v)
+    if (v < 10.0 && v != v.roundToInt().toDouble()) String.format(Locale.ROOT, "%.1f", v)
     else v.roundToInt().toString()
 
 /** A thin rule under the toolbar, so the bar and the tube do not bleed into each other. */

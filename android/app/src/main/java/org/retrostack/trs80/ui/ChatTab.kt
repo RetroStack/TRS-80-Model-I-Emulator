@@ -64,6 +64,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import org.retrostack.trs80.ChatJob
 import org.retrostack.trs80.ChatKeys
+import org.retrostack.trs80.keyTrouble
+import org.retrostack.trs80.asSentence
 import org.retrostack.trs80.ChatProvider
 import org.retrostack.trs80.ChatReader
 import org.retrostack.trs80.ChatState
@@ -371,7 +373,7 @@ class ChatTabState(
             return
         }
         if (p.keyed && !ChatKeys.wellFormed(key)) {
-            form.said = "A key is letters, digits and punctuation, with no spaces." to true
+            form.said = asSentence(ChatKeys.MALFORMED) to true
             return
         }
         if (form.address.isBlank()) form.address = OLLAMA
@@ -406,7 +408,7 @@ class ChatTabState(
                 unreadable.remove(p)
                 apply()
             }.onFailure {
-                form.said = (it.message ?: "the key could not be kept") to true
+                form.said = keyTrouble(it, "the key could not be kept") to true
                 form.saving = Saving.IDLE
             }
         }
@@ -437,7 +439,10 @@ class ChatTabState(
                 unreadable.remove(p)
             }
             if (this@ChatTabState.form?.provider == p) {
-                form.said = done.fold({ "The key is forgotten." to false }, { (it.message ?: "") to true })
+                form.said = done.fold(
+                    { "The key is forgotten." to false },
+                    { keyTrouble(it, "the key could not be forgotten") to true },
+                )
             }
         }
     }

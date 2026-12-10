@@ -626,7 +626,13 @@ class Machine private constructor(
 
     /** The next job, or null while there is none. */
     fun chatNext(): ChatJob? =
-        if (closed) null else Native.nativeChatNext(handle)?.let { ChatJob.of(it) }
+        if (closed) {
+            null
+        } else {
+            Native.nativeChatNext(handle)?.let { json ->
+                ChatJob.of(json) ?: null.also { Diag.warn("a chat request came with no ticket") }
+            }
+        }
 
     /**
      * The answer to [ticket]: a status and body, whatever the status, or why none came. A

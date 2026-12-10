@@ -35,17 +35,31 @@ enum ChatJob {
     case fetch(ChatFetch)
     /// A call on the editor's source, answered with `Machine.chatEditor`.
     case editor(ticket: UInt64)
+    /// A job whose ticket could be read and nothing else, answered with `UnreadableJob`. Rust has
+    /// taken it off its queue already, so a job dropped here was never answered, and the chat
+    /// said it was working until Stop.
+    case unreadable(ticket: UInt64, kind: String)
 
+    /// The job, or one only its ticket could be read of; nil when not even that could.
     static func of(_ json: String) -> ChatJob? {
         guard let o = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any],
               let ticket = (o["ticket"] as? NSNumber)?.uint64Value
         else { return nil }
-        switch o["kind"] as? String {
+        let kind = o["kind"] as? String ?? ""
+        switch kind {
         case "editor": return .editor(ticket: ticket)
-        case "fetch": return ChatFetch.of(o, ticket: ticket).map(ChatJob.fetch)
-        default: return nil
+        case "fetch":
+            return ChatFetch.of(o, ticket: ticket).map(ChatJob.fetch)
+                ?? .unreadable(ticket: ticket, kind: kind)
+        default: return .unreadable(ticket: ticket, kind: kind)
         }
     }
+}
+
+/// What an unreadable job is answered with: which one, and never what it held.
+struct UnreadableJob: LocalizedError {
+    let ticket: UInt64
+    var errorDescription: String? { "the app could not read request \(ticket)" }
 }
 
 /// A request to carry. It holds no key: `key` says whose the app adds, `kept` or `typed`, for

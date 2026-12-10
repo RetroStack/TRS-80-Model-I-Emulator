@@ -891,7 +891,12 @@ final class Machine {
     /// The next thing the chat needs done, or nil while there is nothing.
     func chatNext() -> ChatJob? {
         guard let h = handle else { return nil }
-        return Native.takingString(trs80_chat_next(h)).flatMap(ChatJob.of)
+        guard let json = Native.takingString(trs80_chat_next(h)) else { return nil }
+        guard let job = ChatJob.of(json) else {
+            Diag.warn("a chat request came with no ticket")
+            return nil
+        }
+        return job
     }
 
     /// Hand back what a request got: its status and its body whatever the status, or why

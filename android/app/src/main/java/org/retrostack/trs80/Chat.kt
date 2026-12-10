@@ -77,10 +77,32 @@ sealed interface ChatJob {
     /** A call on the editor's source, answered with [Machine.chatEditor]. */
     class Editor(override val ticket: Long) : ChatJob
 
+    /**
+     * A job whose ticket could be read and nothing else, answered with [UnreadableJob]. Rust has
+     * taken it off its queue already, so a job dropped here was never answered, and the chat
+     * said it was working until Stop.
+     */
+    class Unreadable(override val ticket: Long, val kind: String) : ChatJob
+
     companion object {
-        fun of(json: String): ChatJob? = runCatching {
-            val o = JSONObject(json)
-            val ticket = o.getLong("ticket")
+        /** The job, or one only its ticket could be read of; null when not even that could. */
+        fun of(json: String): ChatJob? {
+            val o = runCatching { JSONObject(json) }.getOrNull() ?: return null
+            val ticket = if (o.has("ticket")) runCatching { o.getLong("ticket") }.getOrNull() else null
+            return settle(ticket, o.optString("kind")) { whole(o, it) }
+        }
+
+        /**
+         * What a job read as [ticket] and [kind] is: the whole of it, as [read] makes it, or, where
+         * that fails, an [Unreadable] answered by its ticket. Null only without a ticket, when
+         * there is nothing to answer.
+         */
+        fun settle(ticket: Long?, kind: String, read: (Long) -> ChatJob?): ChatJob? {
+            ticket ?: return null
+            return read(ticket) ?: Unreadable(ticket, kind)
+        }
+
+        private fun whole(o: JSONObject, ticket: Long): ChatJob? = runCatching {
             when (o.getString("kind")) {
                 "editor" -> Editor(ticket)
                 "fetch" -> {
@@ -110,6 +132,9 @@ sealed interface ChatJob {
         }.getOrNull()
     }
 }
+
+/** What an unreadable job is answered with: which one, and never what it held. */
+class UnreadableJob(ticket: Long) : Exception("the app could not read request $ticket")
 
 /**
  * What the Chat tab and its settings show, from [Native.Text.CHAT].

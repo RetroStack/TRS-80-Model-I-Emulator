@@ -186,6 +186,10 @@ final class ChatModel {
         switch job {
         case .editor(let ticket):
             if let text = machine.chatEditor(ticket, editor.text) { write(text) }
+        case .unreadable(let ticket, let kind):
+            // The ticket and the kind only: never a header, a body or a URL.
+            Diag.warn("chat request \(ticket) (\(kind)) could not be read")
+            machine.chatDone(ticket, .failure(UnreadableJob(ticket: ticket)))
         case .fetch(let fetch):
             out += 1
             let key = keyFor(fetch)

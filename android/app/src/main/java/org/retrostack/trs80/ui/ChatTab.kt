@@ -64,10 +64,12 @@ import org.retrostack.trs80.ChatKeys
 import org.retrostack.trs80.ChatProvider
 import org.retrostack.trs80.ChatReader
 import org.retrostack.trs80.ChatState
+import org.retrostack.trs80.Diag
 import org.retrostack.trs80.KeyMissing
 import org.retrostack.trs80.KeyState
 import org.retrostack.trs80.Machine
 import org.retrostack.trs80.Native
+import org.retrostack.trs80.UnreadableJob
 import org.retrostack.trs80.carry
 
 /** Where a Save has got. */
@@ -240,6 +242,11 @@ class ChatTabState(
                         when (job) {
                             is ChatJob.Editor -> {
                                 machine.chatEditor(job.ticket, read())?.let(::write)
+                            }
+                            is ChatJob.Unreadable -> {
+                                // The ticket and the kind only: never a header, a body or a URL.
+                                Diag.warn("chat request ${job.ticket} (${job.kind}) could not be read")
+                                machine.chatDone(job.ticket, Result.failure(UnreadableJob(job.ticket)))
                             }
                             is ChatJob.Fetch -> {
                                 out++

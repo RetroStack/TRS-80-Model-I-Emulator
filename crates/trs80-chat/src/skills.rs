@@ -606,6 +606,7 @@ fn head() -> Request {
     r.headers
         .push(("accept".into(), "application/vnd.github.sha".into()));
     r.follow = true;
+    r.max_bytes = crate::wire::LIST_MOST;
     r
 }
 
@@ -618,6 +619,7 @@ fn tree_request(commit: &str) -> Request {
     r.headers
         .push(("accept".into(), "application/vnd.github+json".into()));
     r.follow = true;
+    r.max_bytes = crate::wire::LIST_MOST;
     r
 }
 
@@ -631,6 +633,8 @@ fn raw(commit: &str, path: &str) -> Request {
         SECONDS,
     );
     r.follow = true;
+    // One file, which is refused past LARGEST anyway.
+    r.max_bytes = LARGEST;
     r
 }
 
@@ -1440,6 +1444,7 @@ mod tests {
                     timeout: r.timeout,
                     follow: r.follows(),
                     cleartext: false,
+                    max_bytes: r.max_bytes,
                 };
                 let answer = curl
                     .exchange(&http, &[])

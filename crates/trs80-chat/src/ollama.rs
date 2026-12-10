@@ -150,6 +150,7 @@ pub fn read(body: &[u8], from: &str) -> Result<Answer, String> {
 /// The request for the models the server has.
 pub fn tags(address: &str) -> Request {
     let mut r = Request::get(url(address, "/api/tags"), LIST_SECONDS);
+    r.max_bytes = crate::wire::LIST_MOST;
     r.cleartext = true;
     r
 }
@@ -175,6 +176,7 @@ pub fn show(address: &str, model: &str) -> Request {
         LIST_SECONDS,
     );
     r.cleartext = true;
+    r.max_bytes = crate::wire::LIST_MOST;
     r
 }
 

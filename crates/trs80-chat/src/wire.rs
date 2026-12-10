@@ -33,7 +33,22 @@ pub struct Request {
     pub follow: bool,
     /// Whether plain `http://` may be used, for a server on the user's own machine or network.
     pub cleartext: bool,
+    /// The most the answer may be, in bytes. A carrier stops reading past it and fails, so a
+    /// hostile or broken server cannot fill the memory of whatever carries it.
+    pub max_bytes: u64,
 }
+
+/// The most a reply, or anything else not given its own ceiling, may be: a conversation's
+/// answer is pages of text, and a reasoning model's can be long.
+pub const REPLY_MOST: u64 = 32 << 20;
+
+/// The most a list of models, a model's details or a key check may be. OpenRouter's public
+/// list names hundreds of models with their prices, so this is generous.
+pub const LIST_MOST: u64 = 16 << 20;
+
+/// The longest a server's own error message is kept, in characters: a sentence or two, not a
+/// page.
+pub const SAID_MOST: usize = 500;
 
 impl Request {
     /// A GET, with no key, no redirects and no plain http until asked for.
@@ -47,6 +62,7 @@ impl Request {
             auth: None,
             follow: false,
             cleartext: false,
+            max_bytes: REPLY_MOST,
         }
     }
 
@@ -145,11 +161,41 @@ pub fn said(body: &[u8]) -> Option<String> {
     message
         .map(|m| m.trim().to_string())
         .filter(|m| !m.is_empty())
+        .map(|m| match m.char_indices().nth(SAID_MOST) {
+            Some((cut, _)) => format!("{}…", &m[..cut]),
+            None => m,
+        })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A server's error message is kept to a sentence's length, however much it sent. A JSON
+    /// message of any length was kept whole and shown.
+    #[test]
+    fn a_long_message_from_a_server_is_cut_to_a_sentence() {
+        let long = "x".repeat(10_000);
+        let body = format!(r#"{{"error":{{"message":"{long}"}}}}"#);
+        let kept = said(body.as_bytes()).expect("a message");
+        assert!(kept.chars().count() <= SAID_MOST + 1, "{}", kept.len());
+        assert!(kept.ends_with('…'));
+        assert_eq!(said(br#"{"error":"short"}"#).as_deref(), Some("short"));
+    }
+
+    /// Every request says how much of an answer it will take: a reply's worth by default, a
+    /// list's worth for a list.
+    #[test]
+    fn a_request_says_how_much_answer_it_takes() {
+        assert_eq!(
+            Request::get("https://example.org/", 20).max_bytes,
+            REPLY_MOST
+        );
+        assert_eq!(
+            Request::post_json("https://example.org/", &serde_json::json!({}), 20).max_bytes,
+            REPLY_MOST
+        );
+    }
 
     #[test]
     fn a_keyed_request_never_follows_a_redirect() {

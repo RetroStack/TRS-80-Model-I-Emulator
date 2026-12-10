@@ -240,7 +240,7 @@ impl Provider {
     /// nothing else. For Ollama, that the server answers. OpenRouter's list of models is public
     /// and so proves nothing; its key endpoint does.
     pub fn check(self, address: &str) -> Request {
-        match self {
+        let mut r = match self {
             Provider::Ollama => crate::ollama::tags(address),
             Provider::OpenRouter => {
                 self.request(Request::get(format!("{}/key", self.base()), CHECK_SECONDS))
@@ -249,7 +249,9 @@ impl Provider {
                 format!("{}/models", self.base()),
                 CHECK_SECONDS,
             )),
-        }
+        };
+        r.max_bytes = crate::wire::LIST_MOST;
+        r
     }
 
     /// What the answer to [`Provider::check`] says about the key.
@@ -264,7 +266,7 @@ impl Provider {
     /// The request for the models on offer. OpenRouter's list is public, so it goes without the
     /// key. Ollama's needs a second step for each model, in `crate::ollama`.
     pub fn list(self, address: &str) -> Request {
-        match self {
+        let mut r = match self {
             Provider::Ollama => crate::ollama::tags(address),
             Provider::OpenRouter => Request::get(format!("{}/models", self.base()), CHECK_SECONDS),
             Provider::Anthropic => self.request(Request::get(
@@ -275,7 +277,9 @@ impl Provider {
                 format!("{}/models", self.base()),
                 CHECK_SECONDS,
             )),
-        }
+        };
+        r.max_bytes = crate::wire::LIST_MOST;
+        r
     }
 
     /// The models in an answer to [`Provider::list`] that can call tools, which the chat cannot
@@ -678,6 +682,7 @@ mod tests {
                 timeout: r.timeout,
                 follow: r.follows(),
                 cleartext: r.cleartext,
+                max_bytes: r.max_bytes,
             };
             let secret = vec![(auth.header.to_string(), format!("{}{key}", auth.prefix))];
             let carried = std::thread::spawn(move || Downloader::Curl.exchange(&http, &secret));

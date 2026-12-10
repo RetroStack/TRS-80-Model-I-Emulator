@@ -113,6 +113,7 @@ fn curl(request: &Request, key: Option<&str>) -> Result<(u16, Vec<u8>), String> 
         timeout: request.timeout,
         follow: request.follows(),
         cleartext: request.cleartext,
+        max_bytes: request.max_bytes,
     };
     let secret = match (request.auth, key) {
         (Some(auth), Some(key)) => vec![(auth.header.to_string(), format!("{}{key}", auth.prefix))],

@@ -62,6 +62,9 @@ pub enum FetchError {
     /// The tool ran and failed. `why` is the last thing it said, when it said anything.
     #[error("could not fetch {url}{}", why.as_deref().map(|w| format!(": {w}")).unwrap_or_default())]
     Failed { url: String, why: Option<String> },
+    /// The answer was larger than the most the caller would take.
+    #[error("the answer from {url} is larger than the {most} bytes it may be")]
+    TooLarge { url: String, most: u64 },
     /// [`Downloader::exchange`] was asked of a tool that cannot carry headers privately.
     #[error("this needs curl, which this machine does not have")]
     NeedsCurl,
@@ -94,6 +97,26 @@ pub struct Http {
     /// Whether plain `http://` may be used, for a server on this machine or this network.
     /// Otherwise only `https://` is.
     pub cleartext: bool,
+    /// The most the answer may be, in bytes: past it the exchange fails rather than fill
+    /// memory.
+    pub max_bytes: u64,
+}
+
+/// The most [`Downloader::get`] and [`Downloader::post`] bring back: a DOS's archive or a
+/// store title is a fraction of this.
+pub const FETCH_MOST: u64 = 64 << 20;
+
+/// Read what a transfer left in `file`, if it is no larger than `most`. Measured before it is
+/// read, so an answer past the ceiling never reaches memory, whether or not the tool honoured
+/// the ceiling itself: curl cannot when the length is not given up front.
+fn read_at_most(file: &Path, most: u64, url: &str) -> Result<Vec<u8>, FetchError> {
+    if std::fs::metadata(file)?.len() > most {
+        return Err(FetchError::TooLarge {
+            url: url.to_string(),
+            most,
+        });
+    }
+    Ok(std::fs::read(file)?)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -219,7 +242,7 @@ impl Downloader {
             .map_err(|_| failed(Some("no status came back".to_string())))?;
         Ok(Reply {
             status,
-            body: std::fs::read(&out.0)?,
+            body: read_at_most(&out.0, http.max_bytes, &http.url)?,
         })
     }
 
@@ -290,7 +313,7 @@ impl Downloader {
                 why: last_said(&[&said]),
             });
         }
-        Ok(std::fs::read(&out.0)?)
+        read_at_most(&out.0, FETCH_MOST, url)
     }
 
     /// What the tool is asked to do for one transfer.
@@ -410,6 +433,7 @@ fn curl_exchange(http: &Http, keyed: bool, out: &Path, body: Option<&Path>) -> C
     // redirects, or a trace that writes every header, the key's included, to a file.
     c.arg("-q");
     c.args(["-sS", "--max-time", &http.timeout.to_string()]);
+    c.args(["--max-filesize", &http.max_bytes.to_string()]);
     let protocols = if http.cleartext {
         "=http,https"
     } else {
@@ -633,8 +657,38 @@ mod tests {
         assert_eq!(distinct.len(), names.len());
     }
 
+    /// curl is told the most an answer may be, and an answer past it is refused before it
+    /// is read: no transfer had a ceiling, so a hostile or broken server could fill memory.
+    #[test]
+    fn curl_is_told_the_most_an_answer_may_be() {
+        let mut http = exchange_of("https://example.org/");
+        http.max_bytes = 4096;
+        let c = curl_exchange(&http, false, Path::new("out"), None);
+        let a: Vec<String> = c
+            .get_args()
+            .map(|s| s.to_string_lossy().into_owned())
+            .collect();
+        let at = a
+            .iter()
+            .position(|s| s == "--max-filesize")
+            .expect("a ceiling");
+        assert_eq!(a[at + 1], "4096");
+
+        let dir = std::env::temp_dir().join(format!("trs80-most-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("answer");
+        std::fs::write(&file, vec![b'x'; 5000]).unwrap();
+        let read = read_at_most(&file, 4096, "https://example.org/");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            matches!(read, Err(FetchError::TooLarge { most: 4096, .. })),
+            "{read:?}"
+        );
+    }
+
     fn exchange_of(url: &str) -> Http {
         Http {
+            max_bytes: 1 << 20,
             method: Method::Post,
             url: url.to_string(),
             headers: vec![("content-type".into(), "application/json".into())],
@@ -789,6 +843,54 @@ mod tests {
             request
         });
         (url, served)
+    }
+
+    /// An answer past the ceiling, from a server on this machine, fails the exchange: once
+    /// when the server says how long it is, which curl refuses outright, and once when it does
+    /// not, which is measured before anything is read.
+    #[test]
+    fn an_answer_past_the_ceiling_fails_the_exchange() {
+        use std::io::{BufRead, BufReader};
+        if downloader() != Some(Downloader::Curl) {
+            eprintln!("no curl; skipping");
+            return;
+        }
+        for says_its_length in [true, false] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/", listener.local_addr().unwrap());
+            let served = std::thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line == "\r\n" || line.is_empty() {
+                        break;
+                    }
+                }
+                let body = vec![b'x'; 5000];
+                let length = if says_its_length {
+                    format!("Content-Length: {}\r\n", body.len())
+                } else {
+                    String::new()
+                };
+                let mut stream = stream;
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\n{length}Connection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(&body);
+            });
+            let mut http = exchange_of(&url);
+            http.cleartext = true;
+            http.max_bytes = 4096;
+            let answer = Downloader::Curl.exchange(&http, &[]);
+            let _ = served.join();
+            assert!(
+                answer.is_err(),
+                "length given: {says_its_length}: {answer:?}"
+            );
+        }
     }
 
     /// The whole exchange, against a server on this machine: the refusal comes back as a

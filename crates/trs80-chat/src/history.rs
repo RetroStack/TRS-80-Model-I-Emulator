@@ -7,7 +7,7 @@
 //! refuses a tool loop that drops the signature, and OpenRouter wants a reasoning model's details
 //! back. That copy goes back to whoever sent it, and anyone else gets the plain turn.
 
-use serde_json::Value;
+use serde_json::{json, Map, Value};
 
 /// A tool the model may call: its name, what it is for, and a JSON Schema for what it takes.
 #[derive(Clone, Debug, PartialEq)]
@@ -131,6 +131,72 @@ pub struct Conversation<'a> {
     pub max_tokens: u32,
     /// Who the request goes to. A reply that came from there goes back as it was sent.
     pub to: &'a str,
+}
+
+/// One turn as a format writes it, from [`Conversation::replay`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Replay<'a> {
+    /// What the person said.
+    User(&'a str),
+    /// A reply the provider being asked sent, to go back exactly as it came.
+    Sent(&'a Value),
+    /// A reply from another provider, or one kept from before replies were: its text and calls.
+    Model { text: &'a str, calls: &'a [Call] },
+    /// What the calls of the turn before came to.
+    Results(&'a [Outcome]),
+}
+
+impl Conversation<'_> {
+    /// The turns to send, in order, as every format sends them: an empty reply left out, and a
+    /// reply handed back as it came when it came from the provider being asked. Each format
+    /// wrote this rule out for itself.
+    pub(crate) fn replay(&self) -> impl Iterator<Item = Replay<'_>> {
+        self.turns
+            .iter()
+            .filter(|turn| !turn.is_empty_reply())
+            .map(|turn| match turn {
+                Turn::User(text) => Replay::User(text),
+                Turn::Model {
+                    sent: Some(sent), ..
+                } if sent.from == self.to => Replay::Sent(&sent.message),
+                Turn::Model { text, calls, .. } => Replay::Model { text, calls },
+                Turn::Results(outcomes) => Replay::Results(outcomes),
+            })
+    }
+}
+
+/// The tools as the function list the Chat Completions format and Ollama both take.
+pub(crate) fn function_tools(tools: &[Tool]) -> Value {
+    tools
+        .iter()
+        .map(|t| {
+            json!({"type": "function", "function": {
+                "name": t.name, "description": t.description, "parameters": t.schema,
+            }})
+        })
+        .collect()
+}
+
+/// A reply's body as JSON, or why it is not.
+pub(crate) fn parse_reply(body: &[u8]) -> Result<Value, String> {
+    serde_json::from_slice(body).map_err(|e| crate::text::not_json("reply", e))
+}
+
+/// The fields of a reply's message named in `keys`: what goes back to the provider that sent it.
+pub(crate) fn kept(message: &Map<String, Value>, keys: &[&str]) -> Map<String, Value> {
+    message
+        .iter()
+        .filter(|(k, _)| keys.contains(&k.as_str()))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
+}
+
+/// A call's id as it came, or one made up for the `n`th call when it came empty or without one.
+pub(crate) fn given_or_made_id(raw: &Value, n: usize) -> String {
+    raw.as_str()
+        .filter(|id| !id.is_empty())
+        .map(String::from)
+        .unwrap_or_else(|| made_up_id(n))
 }
 
 /// The arguments of a call as a provider sent them: an object, or text holding one. Text that

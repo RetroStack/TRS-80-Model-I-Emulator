@@ -4,7 +4,9 @@
 //! turn is a list of blocks, text and `tool_use`, and the results go back in a user turn as
 //! `tool_result` blocks, each naming the call it answers.
 
-use crate::history::{arguments, made_up_id, Answer, Call, Conversation, Sent, Stop, Turn};
+use crate::history::{
+    arguments, made_up_id, parse_reply, Answer, Call, Conversation, Replay, Sent, Stop,
+};
 use serde_json::{json, Value};
 
 /// The request body for `POST /v1/messages`.
@@ -27,15 +29,11 @@ pub fn body(c: &Conversation) -> Value {
 }
 
 fn messages(c: &Conversation) -> Vec<Value> {
-    c.turns
-        .iter()
-        .filter(|turn| !turn.is_empty_reply())
+    c.replay()
         .map(|turn| match turn {
-            Turn::User(text) => json!({"role": "user", "content": text}),
-            Turn::Model {
-                sent: Some(sent), ..
-            } if sent.from == c.to => sent.message.clone(),
-            Turn::Model { text, calls, .. } => {
+            Replay::User(text) => json!({"role": "user", "content": text}),
+            Replay::Sent(message) => message.clone(),
+            Replay::Model { text, calls } => {
                 let mut blocks = Vec::new();
                 if !text.trim().is_empty() {
                     blocks.push(json!({"type": "text", "text": text}));
@@ -54,7 +52,7 @@ fn messages(c: &Conversation) -> Vec<Value> {
             }
             // Consecutive user turns are allowed, and joined: results and then a new question
             // after a Stop go as they are.
-            Turn::Results(outcomes) => {
+            Replay::Results(outcomes) => {
                 let blocks: Vec<Value> = outcomes
                     .iter()
                     .map(|o| {
@@ -74,7 +72,7 @@ fn messages(c: &Conversation) -> Vec<Value> {
 
 /// Read a reply from `from`.
 pub fn read(body: &[u8], from: &str) -> Result<Answer, String> {
-    let v: Value = serde_json::from_slice(body).map_err(|e| crate::text::not_json("reply", e))?;
+    let v = parse_reply(body)?;
     let content = v["content"]
         .as_array()
         .ok_or_else(|| "the reply had no content".to_string())?;
@@ -115,7 +113,7 @@ pub fn read(body: &[u8], from: &str) -> Result<Answer, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history::{Outcome, Tool};
+    use crate::history::{Outcome, Tool, Turn};
 
     fn tools() -> Vec<Tool> {
         vec![Tool {

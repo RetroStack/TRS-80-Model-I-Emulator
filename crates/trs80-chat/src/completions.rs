@@ -4,27 +4,28 @@
 //! arguments as JSON text, and each result goes back in a message of its own with the role
 //! `tool`, naming the call it answers.
 
-use crate::history::{arguments, made_up_id, Answer, Call, Conversation, Sent, Stop, Turn};
-use serde_json::{json, Map, Value};
+use crate::history::{
+    arguments, function_tools, given_or_made_id, kept, parse_reply, Answer, Call, Conversation,
+    Replay, Sent, Stop,
+};
+use serde_json::{json, Value};
 
 /// The request body for `POST …/chat/completions`. `tokens` names the field the reply's length
 /// limit goes in, which providers disagree about: `max_completion_tokens` or `max_tokens`.
 pub fn body(c: &Conversation, tokens: &str) -> Value {
     let mut messages = vec![json!({"role": "system", "content": c.system})];
-    for turn in c.turns.iter().filter(|turn| !turn.is_empty_reply()) {
+    for turn in c.replay() {
         match turn {
-            Turn::User(text) => messages.push(json!({"role": "user", "content": text})),
-            Turn::Model {
-                sent: Some(sent), ..
-            } if sent.from == c.to => messages.push(sent.message.clone()),
-            Turn::Model { text, calls, .. } => {
+            Replay::User(text) => messages.push(json!({"role": "user", "content": text})),
+            Replay::Sent(message) => messages.push(message.clone()),
+            Replay::Model { text, calls } => {
                 let mut m = json!({"role": "assistant", "content": text});
                 if !calls.is_empty() {
                     m["tool_calls"] = calls.iter().map(call).collect();
                 }
                 messages.push(m);
             }
-            Turn::Results(outcomes) => messages.extend(
+            Replay::Results(outcomes) => messages.extend(
                 outcomes
                     .iter()
                     .map(|o| json!({"role": "tool", "tool_call_id": o.id, "content": o.marked()})),
@@ -33,15 +34,7 @@ pub fn body(c: &Conversation, tokens: &str) -> Value {
     }
     let mut body = json!({"model": c.model, "messages": messages});
     if !c.tools.is_empty() {
-        body["tools"] = c
-            .tools
-            .iter()
-            .map(|t| {
-                json!({"type": "function", "function": {
-                    "name": t.name, "description": t.description, "parameters": t.schema,
-                }})
-            })
-            .collect();
+        body["tools"] = function_tools(c.tools);
     }
     body[tokens] = json!(c.max_tokens);
     body
@@ -73,16 +66,12 @@ const KEPT: [&str; 6] = [
 
 /// Read a reply from `from`.
 pub fn read(body: &[u8], from: &str) -> Result<Answer, String> {
-    let v: Value = serde_json::from_slice(body).map_err(|e| crate::text::not_json("reply", e))?;
+    let v = parse_reply(body)?;
     let choice = &v["choices"][0];
     let message = choice["message"]
         .as_object()
         .ok_or_else(|| crate::text::NO_MESSAGE.to_string())?;
-    let mut kept: Map<String, Value> = message
-        .iter()
-        .filter(|(k, _)| KEPT.contains(&k.as_str()))
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
+    let mut kept = kept(message, &KEPT);
     kept.insert("role".into(), json!("assistant"));
 
     let text = match &message.get("content") {
@@ -101,14 +90,8 @@ pub fn read(body: &[u8], from: &str) -> Result<Answer, String> {
         for (n, c) in raw.iter_mut().enumerate() {
             // A call needs an id for its result to name. One that came without gets one, and
             // it goes back with it, so the two still match.
-            let id = match c["id"].as_str() {
-                Some(id) if !id.is_empty() => id.to_string(),
-                _ => {
-                    let id = made_up_id(n);
-                    c["id"] = json!(id);
-                    id
-                }
-            };
+            let id = given_or_made_id(&c["id"], n);
+            c["id"] = json!(id);
             if c.get("type").is_none() {
                 c["type"] = json!("function");
             }
@@ -143,7 +126,7 @@ pub fn read(body: &[u8], from: &str) -> Result<Answer, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history::{Outcome, Tool};
+    use crate::history::{Outcome, Tool, Turn};
 
     fn tools() -> Vec<Tool> {
         vec![Tool {

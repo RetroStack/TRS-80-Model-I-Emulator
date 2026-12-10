@@ -7,9 +7,12 @@
 //! It is reached over plain http on a home network, so it is never given a key. Its address is
 //! the person's to choose, and so it is held to `http(s)://host:port` and nothing more.
 
-use crate::history::{arguments, made_up_id, Answer, Call, Conversation, Sent, Stop, Turn};
+use crate::history::{
+    arguments, function_tools, given_or_made_id, kept, parse_reply, Answer, Call, Conversation,
+    Replay, Sent, Stop,
+};
 use crate::wire::Request;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 /// The context the model is given, in tokens: room for the instructions, the tools, the
 /// conversation and the reply. Ollama's own default would not fit the first two.
@@ -58,13 +61,11 @@ fn url(address: &str, path: &str) -> String {
 /// The body of a request to `/api/chat`: the whole reply at once, with the context set.
 pub fn body(c: &Conversation) -> Value {
     let mut messages = vec![json!({"role": "system", "content": c.system})];
-    for turn in c.turns.iter().filter(|turn| !turn.is_empty_reply()) {
+    for turn in c.replay() {
         match turn {
-            Turn::User(text) => messages.push(json!({"role": "user", "content": text})),
-            Turn::Model {
-                sent: Some(sent), ..
-            } if sent.from == c.to => messages.push(sent.message.clone()),
-            Turn::Model { text, calls, .. } => {
+            Replay::User(text) => messages.push(json!({"role": "user", "content": text})),
+            Replay::Sent(message) => messages.push(message.clone()),
+            Replay::Model { text, calls } => {
                 let mut m = json!({"role": "assistant", "content": text});
                 if !calls.is_empty() {
                     m["tool_calls"] = calls
@@ -75,7 +76,7 @@ pub fn body(c: &Conversation) -> Value {
                 messages.push(m);
             }
             // Ollama matches a result to its call by the tool's name, not an id.
-            Turn::Results(outcomes) => messages.extend(
+            Replay::Results(outcomes) => messages.extend(
                 outcomes
                     .iter()
                     .map(|o| json!({"role": "tool", "tool_name": o.name, "content": o.marked()})),
@@ -89,15 +90,7 @@ pub fn body(c: &Conversation) -> Value {
         "options": {"num_ctx": CONTEXT, "num_predict": c.max_tokens},
     });
     if !c.tools.is_empty() {
-        body["tools"] = c
-            .tools
-            .iter()
-            .map(|t| {
-                json!({"type": "function", "function": {
-                    "name": t.name, "description": t.description, "parameters": t.schema,
-                }})
-            })
-            .collect();
+        body["tools"] = function_tools(c.tools);
     }
     body
 }
@@ -114,7 +107,7 @@ pub fn chat(body: &Value, address: &str) -> Request {
 /// Calls come with their arguments as an object and, from older servers, with no id: one is made
 /// up for the result to name, though Ollama itself goes by the tool's name.
 pub fn read(body: &[u8], from: &str) -> Result<Answer, String> {
-    let v: Value = serde_json::from_slice(body).map_err(|e| crate::text::not_json("reply", e))?;
+    let v = parse_reply(body)?;
     let message = v["message"]
         .as_object()
         .ok_or_else(|| crate::text::NO_MESSAGE.to_string())?;
@@ -130,22 +123,14 @@ pub fn read(body: &[u8], from: &str) -> Result<Answer, String> {
             raw.iter()
                 .enumerate()
                 .map(|(n, c)| Call {
-                    id: c["id"]
-                        .as_str()
-                        .filter(|id| !id.is_empty())
-                        .map(String::from)
-                        .unwrap_or_else(|| made_up_id(n)),
+                    id: given_or_made_id(&c["id"], n),
                     name: c["function"]["name"].as_str().unwrap_or("").to_string(),
                     input: arguments(&c["function"]["arguments"]),
                 })
                 .collect()
         })
         .unwrap_or_default();
-    let kept: Map<String, Value> = message
-        .iter()
-        .filter(|(k, _)| ["role", "content", "thinking", "tool_calls"].contains(&k.as_str()))
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
+    let kept = kept(message, &["role", "content", "thinking", "tool_calls"]);
     let stop = match v["done_reason"].as_str() {
         Some("length") => Stop::CutOff,
         _ if !calls.is_empty() => Stop::Calls,
@@ -205,7 +190,7 @@ pub fn takes_tools(body: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history::{Outcome, Tool};
+    use crate::history::{Outcome, Tool, Turn};
     use crate::wire::Method;
 
     #[test]

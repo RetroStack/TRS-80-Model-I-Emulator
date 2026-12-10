@@ -16,6 +16,13 @@
 //! that lies about its own track, mixed density on one track, and `Read Track` and
 //! `Write Track` behaving as the chip does.
 //!
+//! **Mixed density, as far as each container goes.** A track keeps each sector's density,
+//! and JV3 carries a track that mixes them. DMK carries one that starts in double density,
+//! and refuses on writing one that starts in single and mixes in double. A doubled DMK from
+//! another tool that mixes them on one track is read as stored, its single-density bytes
+//! still doubled, so those sectors are not found: un-doubling a region at a time is not
+//! modelled. A Model I disk mixes densities between tracks, which every container carries.
+//!
 //! # No file I/O, no floating point, no machine
 //!
 //! Callers hand in bytes; reading files is the host's business. This crate knows

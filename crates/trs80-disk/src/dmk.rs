@@ -30,7 +30,9 @@ pub const HEADER_LEN: usize = 16;
 const FLAG_SINGLE_SIDED: u8 = 0x10;
 /// "Access one byte instead of two" — single-density tracks are *not* doubled.
 const FLAG_SD_SINGLE_BYTE: u8 = 0x40;
-/// Read or write either density on a double-density disk; also disables doubling.
+/// Read or write either density on a double-density disk; also disables doubling. Only the
+/// second meaning is read: the first is what the track model does anyway, since every
+/// address mark keeps its own density.
 const FLAG_IGNORE_DENSITY: u8 = 0x80;
 
 /// An IDAM pointer's density bit.
@@ -146,7 +148,9 @@ fn read_track(stored: &[u8], doubled: bool) -> Result<Track, ImageError> {
 
     let data = &stored[IDAM_TABLE_LEN..];
     // A single-density track in a file that doubles is stored at twice its length,
-    // gaps included, so the whole track is halved rather than any part of it.
+    // gaps included, so the whole track is halved rather than any part of it. A track that
+    // also has double-density marks is left as stored: which bytes around each mark were
+    // recorded in which density is not something this un-doubles (see the crate's notes).
     //
     // A track with no address marks at all counts as single density too: that is what
     // `Track::density` calls it, so it is what `write` doubles. Leaving it unhalved here, as

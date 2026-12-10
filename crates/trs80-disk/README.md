@@ -15,6 +15,12 @@ deliberately bad CRCs, two sectors with the same number, an ID field that lies a
 own track, mixed density on one track, and `Read Track` and `Write Track` behaving the way
 the chip does.
 
+Mixed density on one track goes as far as each container does: JV3 carries it; DMK carries a
+track that starts in double density and refuses to write one that starts in single and mixes
+in double; and a doubled DMK from another tool that mixes them on one track reads with its
+single-density bytes still doubled, so those sectors are not found. A Model I disk mixes
+densities between tracks, which all three carry.
+
 `no_std`, and it knows nothing about the emulated machine — `trs80-core` depends on this
 crate, never the other way. Unlike `trs80-tape` it does carry `serde`, because the
 machine's copy-on-write overlay is made of these types and has to survive a snapshot.

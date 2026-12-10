@@ -48,7 +48,7 @@ conversation without a call ever finding its machine gone.
 | `messages`, `completions`, `ollama` | the three formats: Anthropic's Messages, Chat Completions for OpenAI, Gemini, Meta and OpenRouter, and Ollama's own `/api/chat`, whose context size can be set |
 | `providers` | the six providers: where each is, where its key goes, how a key is checked, and which of its models can call tools |
 | `tools` | what the model can call: the MCP server's seven tools, through its own dispatcher, and `trs80_editor` and `trs80_guide`, which only the chat has. The system prompt |
-| `skills` | the RetroStack plugin's skills, from GitHub, without an account, and only when asked: Check finds the latest commit, Download fetches every Markdown file of one commit, at most six at a time and within set limits, all or nothing. Kept as one copy: `take_unsaved` gives it to the front end to write, and `load` takes it back at the next start, checked as closely as a download. An index up front; bodies and the files they name read from the copy, when the model asks |
+| `skills` | the RetroStack plugin's skills, from GitHub, without an account, and only when asked: Check finds the latest commit, Download fetches every Markdown file of one commit, at most six at a time and within set limits, each held to the size and git name its commit lists, all or nothing. Kept as one copy: `take_unsaved` gives it to the front end to write, and `load` takes it back at the next start, checked as closely as a download. An index up front; bodies and the files they name read from the copy, when the model asks |
 | `worker` | the thread that makes the machine's calls, in order, on the conversation's own agent |
 | `transcript` | what the person sees: their questions, the model's prose and code apart, a line for each call, notes and errors. And how much of the conversation is sent, trimmed by whole questions from the oldest end |
 
@@ -87,5 +87,6 @@ in a report.
 
 ## Where it sits
 
-Depends on `trs80-agent`, `trs80-mcp` and `serde_json`. Nothing here reaches the network, the
+Depends on `trs80-agent`, `trs80-mcp`, `trs80-core` (its SHA-1, to check downloaded skills)
+and `serde_json`. Nothing here reaches the network, the
 disk or a key.

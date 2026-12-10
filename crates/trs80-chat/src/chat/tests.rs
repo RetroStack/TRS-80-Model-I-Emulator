@@ -228,12 +228,20 @@ fn skills_ready(chat: &mut Chat) {
     assert_eq!(key, Key::None, "the skills go without a key");
     chat.done(ticket, Ok((200, commit.as_bytes().to_vec())));
     let (ticket, _, _) = fetch(job(chat));
+    let skill = "---\nname: z80-assembly\ndescription: Writing Z80 assembly.\n---\n# Z80\n";
+    let codes = "LD A,n is 3E n";
+    // Each at its size and the name git gives its contents, as GitHub lists them.
+    let listed = |path: &str, text: &str| {
+        let mut blob = format!("blob {}\0", text.len()).into_bytes();
+        blob.extend_from_slice(text.as_bytes());
+        let sha = trs80_core::sha1::hex(&blob);
+        json!({"path": path, "type": "blob", "size": text.len(), "sha": sha})
+    };
     let tree = json!({"tree": [
-        {"path": "plugin/skills/z80-assembly/SKILL.md", "type": "blob", "size": 100},
-        {"path": "plugin/skills/z80-assembly/references/codes.md", "type": "blob", "size": 50}
+        listed("plugin/skills/z80-assembly/SKILL.md", skill),
+        listed("plugin/skills/z80-assembly/references/codes.md", codes),
     ]});
     chat.done(ticket, Ok((200, tree.to_string().into_bytes())));
-    let skill = "---\nname: z80-assembly\ndescription: Writing Z80 assembly.\n---\n# Z80\n";
     while let Some(Job::Fetch {
         ticket, request, ..
     }) = chat.next_job()
@@ -241,7 +249,7 @@ fn skills_ready(chat: &mut Chat) {
         let text = if request.url.ends_with("/SKILL.md") {
             skill.as_bytes().to_vec()
         } else {
-            b"LD A,n is 3E n".to_vec()
+            codes.as_bytes().to_vec()
         };
         chat.done(ticket, Ok((200, text)));
     }

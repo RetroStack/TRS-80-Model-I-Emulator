@@ -1475,7 +1475,8 @@ mod tests {
     /// GitHub's answers for a plugin of one skill, at commit [`SHA`].
     fn github(net: &Net) {
         net.answer(HEAD, 200, SHA);
-        let tree = r#"{"tree": [{"path": "plugin/skills/z80-assembly/SKILL.md", "type": "blob", "size": 60}]}"#;
+        // At the skill's size and the name git gives it, which a download holds the file to.
+        let tree = r#"{"tree": [{"path": "plugin/skills/z80-assembly/SKILL.md", "type": "blob", "size": 68, "sha": "93260bd9d777561bb45dd017f659781939ae4e5b"}]}"#;
         net.answer(TREE, 200, tree);
         net.answer(
             SKILL,

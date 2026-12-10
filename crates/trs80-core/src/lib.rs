@@ -44,6 +44,7 @@ pub mod names;
 pub mod regs;
 pub mod roms;
 pub mod serial;
+pub mod sha1;
 pub mod sha256;
 pub mod video;
 

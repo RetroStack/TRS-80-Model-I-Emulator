@@ -4010,7 +4010,8 @@ mod tests {
             let body = if url.ends_with("/commits/main") {
                 "0123456789abcdef0123456789abcdef01234567".to_string()
             } else if url.contains("/git/trees/") {
-                r#"{"tree":[{"path":"plugin/skills/z80/SKILL.md","type":"blob","size":50}]}"#
+                // At the skill's size and the name git gives it, which a download holds it to.
+                r#"{"tree":[{"path":"plugin/skills/z80/SKILL.md","type":"blob","size":50,"sha":"5a5e9585a6fba4787c456fc29758849a2f1ba8c3"}]}"#
                     .to_string()
             } else {
                 "---\nname: z80\ndescription: Writing Z80.\n---\n# Z80\n".to_string()

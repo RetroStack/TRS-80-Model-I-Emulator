@@ -3,8 +3,8 @@
 //! The skills live in their own repository and change there; nothing of them is kept in this
 //! one. Nothing is fetched by itself. **Check** asks GitHub for the latest commit on `main`, and
 //! says whether it is the one kept. **Download** reads that commit's tree and fetches every
-//! Markdown file under the skills from it, so all of them come from one commit, and keeps them as
-//! one copy: the front end writes it out ([`Skills::take_unsaved`]) and hands it back at the next
+//! Markdown file under the skills from it, so all of them come from one commit, each checked
+//! against the size and the git name the tree lists for it, and keeps them as one copy: the front end writes it out ([`Skills::take_unsaved`]) and hands it back at the next
 //! start ([`Skills::load`]). The model is given each kept skill's name and description; a skill's
 //! body, and the files it refers to, it reads from the copy when it wants them, as Claude Code
 //! reads them from the plugin.
@@ -94,6 +94,8 @@ struct Run {
     commit: Option<String>,
     truncated: bool,
     tree: BTreeMap<String, u64>,
+    /// The name git gives each listed file's contents, which what is fetched must match.
+    names: HashMap<String, String>,
     files: HashMap<String, String>,
     /// Files not yet asked for.
     queue: VecDeque<String>,
@@ -201,6 +203,7 @@ impl Skills {
             commit: known.clone(),
             truncated: false,
             tree: BTreeMap::new(),
+            names: HashMap::new(),
             files: HashMap::new(),
             queue: VecDeque::new(),
             total: 0,
@@ -279,10 +282,14 @@ impl Skills {
         let Download::Running(run) = &mut self.download else {
             return Vec::new();
         };
-        let (tree, truncated) = match body.and_then(|b| read_tree(&b)) {
+        let (listed, truncated) = match body.and_then(|b| read_tree(&b)) {
             Ok(read) => read,
             Err(why) => return self.fail(why),
         };
+        let tree: BTreeMap<String, u64> = listed
+            .iter()
+            .map(|(path, (size, _))| (path.clone(), *size))
+            .collect();
         if skill_names(&tree).is_empty() {
             return self.fail("the plugin holds no skills".to_string());
         }
@@ -302,6 +309,10 @@ impl Skills {
         run.total = wanted.len();
         run.queue = wanted.into();
         run.tree = tree;
+        run.names = listed
+            .into_iter()
+            .map(|(path, (_, name))| (path, name))
+            .collect();
         run.truncated = truncated;
         self.more()
     }
@@ -310,9 +321,21 @@ impl Skills {
         let Download::Running(run) = &mut self.download else {
             return Vec::new();
         };
+        let listed = run.tree.get(&path).copied().zip(run.names.get(&path));
         let text = body.and_then(|b| {
-            if b.len() as u64 > LARGEST {
-                return Err("it is larger than its listing said".to_string());
+            // Held to the list of files, which names each by its contents: only a file past
+            // LARGEST was refused, so one cut short or changed on its way was kept as listed.
+            let Some((size, name)) = listed else {
+                return Err("it is not in its listing".to_string());
+            };
+            if b.len() as u64 != size {
+                return Err(format!(
+                    "it is {} bytes where its listing says {size}",
+                    b.len()
+                ));
+            }
+            if blob_name(&b) != *name {
+                return Err("its contents are not the ones its listing names".to_string());
             }
             String::from_utf8(b).map_err(|_| "it is not text".to_string())
         });
@@ -652,9 +675,12 @@ fn allowed(path: &str) -> bool {
             .all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
-/// A tree: every Markdown file under the skills, the setup skill's aside, with its size; and
-/// whether GitHub cut it short.
-fn read_tree(body: &[u8]) -> Result<(BTreeMap<String, u64>, bool), String> {
+/// Each Markdown file a tree lists, by path: its size, and the name git gives its contents.
+type Listed = BTreeMap<String, (u64, String)>;
+
+/// A tree: every Markdown file under the skills, the setup skill's aside, with its size and the
+/// name git gives its contents; and whether GitHub cut it short.
+fn read_tree(body: &[u8]) -> Result<(Listed, bool), String> {
     let v: Value = serde_json::from_slice(body)
         .map_err(|_| "the plugin's file list was not JSON".to_string())?;
     let entries = v["tree"]
@@ -663,10 +689,21 @@ fn read_tree(body: &[u8]) -> Result<(BTreeMap<String, u64>, bool), String> {
     let tree = entries
         .iter()
         .filter(|e| e["type"] == "blob")
-        .filter_map(|e| Some((e["path"].as_str()?.to_string(), e["size"].as_u64()?)))
+        .filter_map(|e| {
+            let listed = (e["size"].as_u64()?, e["sha"].as_str()?.to_string());
+            Some((e["path"].as_str()?.to_string(), listed))
+        })
         .filter(|(path, _)| allowed(path))
         .collect();
     Ok((tree, v["truncated"].as_bool().unwrap_or(false)))
+}
+
+/// The name git gives a file's contents, which a tree lists beside its path: the SHA-1 of
+/// `blob`, its length, a zero byte, and the bytes.
+fn blob_name(bytes: &[u8]) -> String {
+    let mut blob = format!("blob {}\0", bytes.len()).into_bytes();
+    blob.extend_from_slice(bytes);
+    trs80_core::sha1::hex(&blob)
 }
 
 /// The skills in a tree: each folder under the skills with a `SKILL.md`, the shared references
@@ -983,13 +1020,32 @@ mod tests {
         ("plugin/skills/trs80-setup/SKILL.md", 4322),
     ];
 
+    /// A tree listing `files`, each at the size and git name of what [`text_of`] serves for it,
+    /// except one listed larger than [`LARGEST`], which is never fetched.
     fn tree_of(files: &[(&str, u64)], truncated: bool) -> Vec<u8> {
+        let served: Vec<(&str, u64)> = files
+            .iter()
+            .map(|&(path, size)| match size {
+                size if size > LARGEST => (path, size),
+                _ => (path, text_of(path).len() as u64),
+            })
+            .collect();
+        listed_as(&served, truncated)
+    }
+
+    /// A tree listing `files` at the sizes given, each named as git names what [`text_of`]
+    /// serves for it.
+    fn listed_as(files: &[(&str, u64)], truncated: bool) -> Vec<u8> {
         let mut tree = vec![
             json!({"path": "plugin/skills", "type": "tree"}),
-            json!({"path": "README.md", "type": "blob", "size": 100}),
+            json!({"path": "README.md", "type": "blob", "size": 100, "sha": "0".repeat(40)}),
         ];
         for (path, size) in files {
-            tree.push(json!({"path": path, "type": "blob", "size": size}));
+            let text = text_of(path).as_bytes();
+            let mut blob = format!("blob {}\0", text.len()).into_bytes();
+            blob.extend_from_slice(text);
+            let sha = trs80_core::sha1::hex(&blob);
+            tree.push(json!({"path": path, "type": "blob", "size": size, "sha": sha}));
         }
         json!({"tree": tree, "truncated": truncated})
             .to_string()
@@ -1262,6 +1318,46 @@ mod tests {
         assert!(s.index().is_some());
     }
 
+    /// A file that is not what the plugin's list of files says is refused, by its length or by
+    /// its contents, and the copy kept stays. Only a file past [`LARGEST`] was refused, so a file
+    /// cut short or changed on its way was kept as though it were the one listed.
+    #[test]
+    fn a_file_unlike_its_listing_is_refused() {
+        for (served, why) in [
+            ("# Recipes\n\n", "it is 11 bytes where its listing says 10"),
+            (
+                "# Recipez\n",
+                "its contents are not the ones its listing names",
+            ),
+        ] {
+            let mut s = downloaded();
+            s.take_unsaved();
+            s.check();
+            s.done(Fetch::Head, head_answer(NEWER));
+            s.download();
+            let mut out = s.done(Fetch::Tree, Ok((200, tree_of(&FILES, false))));
+            while let Some((fetch, _)) = out.pop() {
+                let Fetch::File(path) = &fetch else {
+                    panic!("{fetch:?}")
+                };
+                let body = if path.ends_with("recipes.md") {
+                    served
+                } else {
+                    text_of(path)
+                };
+                out.extend(s.done(fetch.clone(), Ok((200, body.as_bytes().to_vec()))));
+            }
+            let note = s.note();
+            assert!(
+                note.contains("plugin/skills/trs80-develop/references/recipes.md"),
+                "{note}"
+            );
+            assert!(note.contains(why), "{note}");
+            assert!(s.index().unwrap().contains("31886c3"), "the old copy stays");
+            assert_eq!(s.take_unsaved(), None);
+        }
+    }
+
     #[test]
     fn a_failed_file_keeps_the_copy_and_the_offer() {
         let mut s = downloaded();
@@ -1304,7 +1400,7 @@ mod tests {
             .chain([("plugin/skills/trs80-develop/SKILL.md".to_string(), 10)])
             .collect();
         let weighed: Vec<(&str, u64)> = heavy.iter().map(|(p, n)| (p.as_str(), *n)).collect();
-        for tree in [tree_of(&listed, false), tree_of(&weighed, false)] {
+        for tree in [listed_as(&listed, false), listed_as(&weighed, false)] {
             let mut s = Skills::new();
             s.download();
             s.done(Fetch::Head, head_answer(COMMIT));

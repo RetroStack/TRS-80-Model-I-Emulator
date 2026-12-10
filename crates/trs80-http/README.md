@@ -40,7 +40,9 @@ A tool reply is `{"header": …, "body": {"text": …} | {"image": …, "mime": 
 a `data` field added when the call produced a structured value — the one place the tool
 surface returns more than prose. A failed call is `{"error": …}` with HTTP 200, because
 the call reached the machine and the machine had something to say about it. Every
-response carries `Cache-Control: no-store`.
+response carries `Cache-Control: no-store`, and refuses to be framed, sniffed or named in a
+referrer: `X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'`,
+`X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
 
 `serve` binds `127.0.0.1:8080` by default, where every route is open. Bind anywhere else
 and all four — the page, both screen endpoints, and `POST /tool` — require this run's
@@ -59,6 +61,19 @@ with `Origin`: that comparison proves nothing, because rebinding puts a page fro
 it carries arrive from loopback, so whatever it lets in counts as local. The `Origin` check still runs on top of the token, to
 stop another page on the same host from posting here, and no CORS header is sent, so a
 cross-site page cannot read a reply either.
+
+**Loopback trusts this machine.** On loopback no token is asked for except by an upload, so
+any program running on this machine, as any user, can drive the emulator through `POST /tool`
+and read and write files under the file root, as you can. The page served on loopback carries
+the token, so such a program can upload too. Bind to loopback only on a machine whose other
+programs you trust.
+
+**Off loopback the link is plain http.** The token, the screen and every keystroke cross the
+network unencrypted, so anyone on the path can read them and use the token. Serve off loopback
+only on a network you trust, or leave `serve` on loopback and reach it through an SSH tunnel:
+`ssh -L 8080:127.0.0.1:8080 that-machine`, then open `http://127.0.0.1:8080/` here. Where a
+client can set it, the `X-TRS80-Token` header keeps the token out of the address bar and out of
+any proxy's logs, which the `token=` query cannot.
 
 A tool call is confined to one directory — the working directory by default, `--file-root`
 to move it. See `Root` in `trs80-agent` for what that check does, and for the one escape

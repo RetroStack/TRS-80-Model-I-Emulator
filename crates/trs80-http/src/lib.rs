@@ -740,12 +740,20 @@ fn reply(stream: &mut TcpStream, status: u16, mime: &str, body: &[u8]) -> std::i
     // Built whole, then written once. `write!` emits a syscall per piece of the format
     // string, so a peer that resets the connection mid-reply could receive a fragment as
     // short as `HTTP/1.1 ` — which is what a client saw when a refusal raced an RST.
+    //
+    // The last four on every reply: no site may frame the page, which on loopback carries the
+    // token, and click its buttons for whoever is looking at it; no body is read as anything
+    // but its type; and no address of it goes out in a referrer.
     let mut out = format!(
         "HTTP/1.1 {status} {reason}\r\n\
          Content-Type: {mime}\r\n\
          Content-Length: {}\r\n\
          Cache-Control: no-store\r\n\
-         Connection: close\r\n\r\n",
+         Connection: close\r\n\
+         X-Frame-Options: DENY\r\n\
+         Content-Security-Policy: frame-ancestors 'none'\r\n\
+         X-Content-Type-Options: nosniff\r\n\
+         Referrer-Policy: no-referrer\r\n\r\n",
         body.len()
     )
     .into_bytes();
@@ -1321,6 +1329,41 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         std::thread::spawn(move || server.serve(listener));
         (session, addr)
+    }
+
+    /// Every reply, the page's, a frame's, a tool call's and a refusal's, says it is not to be
+    /// framed, sniffed or named in a referrer. Any site could frame the page, which on loopback
+    /// carries the token, and click its buttons and keyboard for whoever was looking at it.
+    #[test]
+    fn every_reply_refuses_to_be_framed_sniffed_or_referred() {
+        let (session, addr) = served(|s| s);
+        let mut replies: Vec<(String, String)> = ["/", "/screen.png", "/screen.txt", "/nowhere"]
+            .iter()
+            .map(|p| (p.to_string(), get_text(addr, p)))
+            .collect();
+        let body = r#"{"tool":"trs80_state"}"#;
+        let mut s = TcpStream::connect(addr).unwrap();
+        let _ = write!(
+            s,
+            "POST /tool HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n\
+             Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let mut out = Vec::new();
+        let _ = s.read_to_end(&mut out);
+        replies.push(("/tool".into(), String::from_utf8_lossy(&out).into_owned()));
+        for (path, reply) in &replies {
+            let head = reply.split("\r\n\r\n").next().unwrap_or_default();
+            for header in [
+                "X-Frame-Options: DENY",
+                "Content-Security-Policy: frame-ancestors 'none'",
+                "X-Content-Type-Options: nosniff",
+                "Referrer-Policy: no-referrer",
+            ] {
+                assert!(head.contains(header), "{path} lacks {header}:\n{head}");
+            }
+        }
+        session.shutdown();
     }
 
     fn get_text(addr: std::net::SocketAddr, path: &str) -> String {

@@ -2165,6 +2165,12 @@ fn serve(args: ServeArgs) -> Result<()> {
             addr.ip(),
             args.machine.root()?.path().display(),
         );
+        eprintln!(
+            "trs80: the link is plain http, so the token and every keystroke cross the network \
+             unencrypted. Use it on a network you trust, or leave serve on loopback and reach it \
+             through an SSH tunnel (ssh -L {port}:127.0.0.1:{port} this-machine).",
+            port = addr.port(),
+        );
         let into = server
             .uploads_path()
             .map(|p| p.display().to_string())

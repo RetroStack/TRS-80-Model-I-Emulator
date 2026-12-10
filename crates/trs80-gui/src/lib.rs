@@ -537,6 +537,22 @@ pub(crate) fn named(picker: &egui::Response, name: &str, choice: &str) {
     });
 }
 
+/// A choice in an open list, drawn chosen when `selected` and saying so to a screen reader:
+/// egui's selectable label draws the state without reporting it.
+pub(crate) fn choice(ui: &mut egui::Ui, selected: bool, text: impl Into<String>) -> egui::Response {
+    let text = text.into();
+    let hit = ui.selectable_label(selected, &text);
+    hit.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::SelectableLabel,
+            hit.enabled(),
+            selected,
+            &text,
+        )
+    });
+    hit
+}
+
 /// `name` cut to `most` characters, the last an ellipsis, and whether it was cut: a cut name
 /// says so, and its whole self goes in a tip. Names were cut at 16 with nothing to say so.
 pub(crate) fn clipped(name: &str, most: usize) -> (String, bool) {

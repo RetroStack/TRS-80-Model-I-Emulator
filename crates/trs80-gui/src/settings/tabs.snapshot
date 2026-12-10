@@ -1,11 +1,11 @@
 == General ==
   Button General
+  Button Display
+  Button Input
   Button Machine
   Button Video
   Button Storage
   Button Program
-  Button Display
-  Button Input
   Label When the window closes
   CheckBox Save these settings
   CheckBox Write modified disks back to the files they came from
@@ -24,157 +24,14 @@
   Label Report a problem at
   Label https://github.com/RetroStack/TRS-80-Model-I-Emulator/issues
   Button Copy diagnostics
-== Machine ==
-  Button General
-  Button Machine
-  Button Video
-  Button Storage
-  Button Program
-  Button Display
-  Button Input
-  Label The machine
-  Label Start from
-  ComboBox Start from: ei-48k-disk
-  Label RAM
-  ComboBox RAM: 48K
-  Label Lowercase modification
-  CheckBox Lowercase modification fitted
-  Label Memory at power-on
-  Label RAM at power-on
-  RadioButton zeroed
-  RadioButton one byte throughout
-  RadioButton random
-  Label Expansion Interface
-  Label Expansion Interface
-  CheckBox Expansion Interface fitted
-  Label Real-time clock
-  CheckBox Real-time clock 40 Hz interrupt
-  Label Parallel printer
-  RadioButton no printer card
-  RadioButton card fitted, nothing listening (LPRINT waits for ever)
-  RadioButton card fitted, bytes captured
-  Label RS-232 card
-  CheckBox RS-232 card fitted
-  Label Floppy controller
-  CheckBox Floppy controller fitted
-  Label Doubler
-  ComboBox Doubler: none
-  Label Drives
-  Label Drive 0
-  CheckBox Drive 0 on the cable
-  ComboBox Drive 0 tracks: 40 tracks — most Model I drives
-  Label Drive 1
-  CheckBox Drive 1 on the cable
-  ComboBox Drive 1 tracks: 40 tracks — most Model I drives
-  Label Drive 2
-  CheckBox Drive 2 on the cable
-  Label Drive 3
-  CheckBox Drive 3 on the cable
-  Label a disk system with no system disk in drive 0 hangs at power-on, exactly as the real one does
-== Video ==
-  Button General
-  Button Machine
-  Button Video
-  Button Storage
-  Button Program
-  Button Display
-  Button Input
-  Label System ROM
-  Label Level II BASIC v1.3, built in.
-  Label Set with --rom A B or --rom-image on the command line.
-  Label Character generators
-  Label Character generator
-  ComboBox Character generator: as started
-  Label Second generator
-  ComboBox Second generator: as started
-  Label Jumper JP4/JP5
-  ComboBox Jumper JP4/JP5: generator A only (JP5)
-  Label Timing
-  Label Wide mode
-  CheckBox Wide mode: honour port FF bit 3
-  Label Glyph first line
-  SpinButton 0
-== Storage ==
-  Button General
-  Button Machine
-  Button Video
-  Button Storage
-  Button Program
-  Button Display
-  Button Input
-  Label Disk
-  Label no disk in any drive
-  Label The ROM waits for a boot sector for ever with drive 0 empty — that is what the real machine does. Mount something in drive 0 below, then press F5 to reset. Apply and restart works too, and now puts the disks back, but it is a whole new machine for the sake of a reset.
-  ComboBox Operating system: ldos
-  Button Mount in 0
-  Label 0. (empty)
-  Button Browse…
-  Button Insert
-  Button New blank…
-  Label 1. (empty)
-  Button Browse…
-  Button Insert
-  Button New blank…
-  Label Controller
-  Label motor stopped · single density · side 0
-  Label Saving disks
-  Button Write all disks back
-  Label Cassette
-  Label Decks — tapes the machine reads
-  Label 0. (empty)
-  Button Browse…
-  Button Insert
-  Label 1. (empty)
-  Button Browse…
-  Button Insert
-  Label cassette motor: stopped
-  Label Recording — what the machine writes
-  Button Record
-  Label Save to
-  TextInput recording.cas
-  Button Save
-  Button Save as…
-  Label Sound
-  CheckBox Speaker (games use the tape port for sound)
-  Label Printer
-  Label the port is fitted but nothing is listening, so LPRINT waits for ever: set the printer to capture on the Machine tab, and what the machine prints appears here
-  Label RS-232
-  Label no RS-232 card: tick "RS-232 card" on the Machine tab, then Apply and restart, and what it is plugged into is chosen here
-== Program ==
-  Button General
-  Button Machine
-  Button Video
-  Button Storage
-  Button Program
-  Button Display
-  Button Input
-  Label Load a program
-  Button Browse…
-  Button Load
-  Label A .bas is tokenised and injected, which needs the machine at READY and costs no typing time. A .asm is assembled, and can INCLUDE its neighbours. A .cmd is the container the assembler writes, loaded at the addresses it carries.
-  Label Run from
-  TextInput Run from
-  Button Go
-  Label Filled in for you by a .asm or .cmd that carries an entry point. A BASIC program is started by typing RUN.
-  Label Saved states
-  Label Slot
-  TextInput Slot
-  Button Save State
-  Button Load State
-  Label No states saved yet. A slot is the undo you take before trying something.
-  Button Browse…
-  Button Save to file
-  Button Save as…
-  Button Load file
-  Label A file outlives the run. It records the machine it was taken on, so it will not load into a different one — changing RAM, the Expansion Interface or a ROM makes an old state unusable, and so can another version of the emulator.
 == Display ==
   Button General
+  Button Display
+  Button Input
   Button Machine
   Button Video
   Button Storage
   Button Program
-  Button Display
-  Button Input
   Label The picture
   CheckBox Scanline gaps
   CheckBox Green phosphor
@@ -188,14 +45,16 @@
   Button Save screenshot…
 == Input ==
   Button General
+  Button Display
+  Button Input
   Button Machine
   Button Video
   Button Storage
   Button Program
-  Button Display
-  Button Input
+  Label How typing reaches the machine
   RadioButton Symbolic (comfortable)
   RadioButton Positional (for games)
+  Label Keys
   Label Esc
   Label BREAK — stops a running BASIC program
   Label Home
@@ -249,3 +108,146 @@
   Label Option+Cmd+S (macOS) / Ctrl+Shift+D
   Label write modified disks back to their files
   Label On macOS the function keys are brightness and volume unless "use F1, F2, etc. as standard function keys" is on, or you hold fn.
+== Machine ==
+  Button General
+  Button Display
+  Button Input
+  Button Machine
+  Button Video
+  Button Storage
+  Button Program
+  Label The machine
+  Label Start from
+  ComboBox Start from: ei-48k-disk
+  Label RAM
+  ComboBox RAM: 48K
+  Label Lowercase modification
+  CheckBox Lowercase modification fitted
+  Label Memory at power-on
+  Label RAM at power-on
+  RadioButton zeroed
+  RadioButton one byte throughout
+  RadioButton random
+  Label Expansion Interface
+  Label Expansion Interface
+  CheckBox Expansion Interface fitted
+  Label Real-time clock
+  CheckBox Real-time clock 40 Hz interrupt
+  Label Parallel printer
+  RadioButton no printer card
+  RadioButton card fitted, nothing listening (LPRINT waits for ever)
+  RadioButton card fitted, bytes captured
+  Label RS-232 card
+  CheckBox RS-232 card fitted
+  Label Floppy controller
+  CheckBox Floppy controller fitted
+  Label Doubler
+  ComboBox Doubler: none
+  Label Drives
+  Label Drive 0
+  CheckBox Drive 0 on the cable
+  ComboBox Drive 0 tracks: 40 tracks — most Model I drives
+  Label Drive 1
+  CheckBox Drive 1 on the cable
+  ComboBox Drive 1 tracks: 40 tracks — most Model I drives
+  Label Drive 2
+  CheckBox Drive 2 on the cable
+  Label Drive 3
+  CheckBox Drive 3 on the cable
+  Label a disk system with no system disk in drive 0 hangs at power-on, exactly as the real one does
+== Video ==
+  Button General
+  Button Display
+  Button Input
+  Button Machine
+  Button Video
+  Button Storage
+  Button Program
+  Label System ROM
+  Label Level II BASIC v1.3, built in.
+  Label Set with --rom A B or --rom-image on the command line.
+  Label Character generators
+  Label Character generator
+  ComboBox Character generator: as started
+  Label Second generator
+  ComboBox Second generator: as started
+  Label Jumper JP4/JP5
+  ComboBox Jumper JP4/JP5: generator A only (JP5)
+  Label Timing
+  Label Wide mode
+  CheckBox Wide mode: honour port FF bit 3
+  Label Glyph first line
+  SpinButton 0
+== Storage ==
+  Button General
+  Button Display
+  Button Input
+  Button Machine
+  Button Video
+  Button Storage
+  Button Program
+  Label Disk
+  Label no disk in any drive
+  Label The ROM waits for a boot sector for ever with drive 0 empty — that is what the real machine does. Mount something in drive 0 below, then press F5 to reset. Apply and restart works too, and now puts the disks back, but it is a whole new machine for the sake of a reset.
+  ComboBox Operating system: ldos
+  Button Mount in 0
+  Label 0. (empty)
+  Button Browse…
+  Button Insert
+  Button New blank…
+  Label 1. (empty)
+  Button Browse…
+  Button Insert
+  Button New blank…
+  Label Controller
+  Label motor stopped · single density · side 0
+  Label Saving disks
+  Button Write all disks back
+  Label Cassette
+  Label Decks — tapes the machine reads
+  Label 0. (empty)
+  Button Browse…
+  Button Insert
+  Label 1. (empty)
+  Button Browse…
+  Button Insert
+  Label cassette motor: stopped
+  Label Recording — what the machine writes
+  Button Record
+  Label Save to
+  TextInput recording.cas
+  Button Save
+  Button Save as…
+  Label Sound
+  CheckBox Speaker (games use the tape port for sound)
+  Label Printer
+  Label the port is fitted but nothing is listening, so LPRINT waits for ever: set the printer to capture on the Machine tab, and what the machine prints appears here
+  Label RS-232
+  Label no RS-232 card: tick "RS-232 card" on the Machine tab, then Apply and restart, and what it is plugged into is chosen here
+== Program ==
+  Button General
+  Button Display
+  Button Input
+  Button Machine
+  Button Video
+  Button Storage
+  Button Program
+  Label Load a program
+  Button Browse…
+  Button Load
+  Label A .bas is tokenised and injected, which needs the machine at READY and costs no typing time. A .asm is assembled, and can INCLUDE its neighbours. A .cmd is the container the assembler writes, loaded at the addresses it carries.
+  Label Run from
+  TextInput Run from
+  Button Go
+  Label Filled in for you by a .asm or .cmd that carries an entry point. A BASIC program is started by typing RUN.
+  Label Saved states
+  Label Slot
+  TextInput Slot
+  Button Save State
+  Button Load State
+  Label No states saved yet. A slot is the undo you take before trying something.
+  Button Browse…
+  Button Save to file
+  Button Save as…
+  Button Load file
+  Label A file outlives the run. It records the machine it was taken on, so it will not load into a different one — changing RAM, the Expansion Interface or a ROM makes an old state unusable, and so can another version of the emulator.

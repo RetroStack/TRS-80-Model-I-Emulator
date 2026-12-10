@@ -36,17 +36,28 @@ pub enum Tab {
 
 impl Tab {
     // General first: it is about the emulator rather than the machine, and what it saves
-    // spans every tab after it. The selected tab still starts on Machine, which is what
-    // the window is for.
+    // spans every tab after it. Display and Input go with it, being the emulator's too, then
+    // what the machine is, then what is done to it; the tab bar puts a gap between the three.
+    // The selected tab still starts on Machine, which is what the window is for.
     pub const ALL: [Tab; 7] = [
         Tab::General,
+        Tab::Display,
+        Tab::Input,
         Tab::Machine,
         Tab::Video,
         Tab::Storage,
         Tab::Program,
-        Tab::Display,
-        Tab::Input,
     ];
+
+    /// Which of the module doc's three kinds the tab is: how the emulator behaves (0), what the
+    /// machine is (1), or what is done to it now (2).
+    pub(crate) fn kind(self) -> u8 {
+        match self {
+            Tab::General | Tab::Display | Tab::Input => 0,
+            Tab::Machine | Tab::Video => 1,
+            Tab::Storage | Tab::Program => 2,
+        }
+    }
 
     pub fn title(self) -> &'static str {
         match self {
@@ -129,7 +140,11 @@ impl App {
     fn setup_ui(&mut self, ui: &mut egui::Ui, view: &MachineView) {
         // Wrapped, so a narrow window moves tabs to a second row rather than clipping them.
         ui.horizontal_wrapped(|ui| {
-            for tab in Tab::ALL {
+            for (i, tab) in Tab::ALL.into_iter().enumerate() {
+                // A gap between the kinds, which nothing showed.
+                if i > 0 && Tab::ALL[i - 1].kind() != tab.kind() {
+                    ui.separator();
+                }
                 if ui.selectable_label(self.tab == tab, tab.title()).clicked() {
                     self.tab = tab;
                 }
@@ -205,16 +220,15 @@ impl App {
                 // so two combos with the same label would share an id and open
                 // together.
                 let shown = current.clone();
+                let matched = self.model.matched_preset();
                 let picked = egui::ComboBox::from_id_salt("preset")
                     .selected_text(current)
                     .width(300.0)
                     .show_ui(ui, |ui| {
                         for name in MachineConfig::PRESETS {
                             let cfg = MachineConfig::preset(name).unwrap();
-                            if ui
-                                .selectable_label(false, format!("{name} — {}", cfg.describe()))
-                                .clicked()
-                            {
+                            let text = format!("{name} — {}", cfg.describe());
+                            if crate::choice(ui, matched == Some(*name), text).clicked() {
                                 self.model.set(Edit::Preset(name));
                             }
                         }
@@ -510,7 +524,7 @@ impl App {
     ///
     /// Nothing here needs a restart, so it takes no part in the footer's change list.
     fn program_tab(&mut self, ui: &mut egui::Ui, view: &MachineView) {
-        ui.heading("Load a program");
+        Self::group(ui, "Load a program");
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.program_path)
@@ -574,13 +588,12 @@ impl App {
         });
         ui.small("Filled in for you by a .asm or .cmd that carries an entry point. A BASIC program is started by typing RUN.");
 
-        ui.separator();
         self.state_section(ui);
     }
 
     /// Saved states, in two durabilities.
     fn state_section(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Saved states");
+        Self::group(ui, "Saved states");
         ui.horizontal(|ui| {
             let label = ui.label("Slot");
             ui.add(
@@ -814,23 +827,25 @@ impl App {
             .selected_text(text)
             .width(340.0)
             .show_ui(ui, |ui| {
-                if ui.selectable_label(false, "as started").clicked() {
+                let started = matches!(now, CharSource::AsStarted);
+                if crate::choice(ui, started, "as started").clicked() {
                     self.model.set(make(CharSource::AsStarted));
                 }
-                if second && ui.selectable_label(false, "empty socket").clicked() {
+                let empty = matches!(now, CharSource::Empty);
+                if second && crate::choice(ui, empty, "empty socket").clicked() {
                     self.model.set(make(CharSource::Empty));
                 }
                 for c in CharSet::ALL {
-                    if ui
-                        .selectable_label(false, format!("{} — {}", c.number(), c.describe()))
-                        .clicked()
-                    {
+                    let this = matches!(now, CharSource::Builtin(b) if b == c);
+                    let text = format!("{} — {}", c.number(), c.describe());
+                    if crate::choice(ui, this, text).clicked() {
                         self.model.set(make(CharSource::Builtin(c)));
                     }
                 }
                 // No filter: a dumped 2316 is as often `.bin`, `.rom` or nothing at all,
                 // and the size check below is the test that matters.
-                if ui.selectable_label(false, "From file…").clicked() {
+                let file = matches!(now, CharSource::File(_));
+                if crate::choice(ui, file, "From file…").clicked() {
                     let title = if second {
                         "Second character generator"
                     } else {
@@ -1010,6 +1025,7 @@ impl App {
 
     /// How the host keyboard reaches the matrix.
     fn input_tab(&mut self, ui: &mut egui::Ui) {
+        Self::group(ui, "How typing reaches the machine");
         ui.radio_value(
             &mut self.key_mode,
             KeyMode::Symbolic,
@@ -1025,7 +1041,7 @@ impl App {
             "the matrix key in the same place, for a game that reads the matrix directly",
         );
 
-        ui.separator();
+        Self::group(ui, "Keys");
         // These were two `ui.small` lines at the bottom of a scroll, so they vanished
         // with the panel that carried them.
         egui::Grid::new("keys")
@@ -1183,6 +1199,59 @@ mod tests {
     use egui_kittest::Harness;
     use trs80_core::MachineConfig;
     use trs80_host::Speed;
+
+    /// The tabs of each kind sit together, in the order the module doc gives the kinds: how the
+    /// emulator behaves, what the machine is, what is done to it now. Display and Input sat
+    /// apart from General, with the machine's tabs between them.
+    #[test]
+    fn each_kind_of_tab_sits_together() {
+        assert!(
+            Tab::ALL.windows(2).all(|w| w[0].kind() <= w[1].kind()),
+            "{:?}",
+            Tab::ALL
+        );
+    }
+
+    /// An open preset list marks the machine that is running, as the RAM list marks its size.
+    /// The presets, "as started" and the character generators were drawn unchosen, whatever was
+    /// set.
+    #[test]
+    fn the_open_preset_list_marks_the_current_machine() {
+        use egui::accesskit::Toggled;
+        use egui_kittest::kittest::Queryable;
+        let mut app = crate::testkit::app(MachineConfig::base_16k(), Speed::Paused);
+        let current = app.model.matched_preset().expect("a named machine");
+        {
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(900.0, 1400.0))
+                .build_ui(|ui| app.machine_tab(ui));
+            harness.run();
+            harness
+                .get_by_role_and_label(Role::ComboBox, "Start from")
+                .click();
+            harness.run();
+            let entries: Vec<(String, Option<Toggled>)> = crate::testkit::nodes(&harness)
+                .filter_map(|n| n.label().map(|l| (l, n.toggled())))
+                .filter(|(l, _)| {
+                    MachineConfig::PRESETS
+                        .iter()
+                        .any(|p| l.starts_with(&format!("{p} — ")))
+                })
+                .collect();
+            assert_eq!(entries.len(), MachineConfig::PRESETS.len(), "{entries:?}");
+            let marked: Vec<&String> = entries
+                .iter()
+                .filter(|(_, t)| *t == Some(Toggled::True))
+                .map(|(l, _)| l)
+                .collect();
+            assert_eq!(marked.len(), 1, "{entries:?}");
+            assert!(
+                marked[0].starts_with(&format!("{current} — ")),
+                "{marked:?}"
+            );
+        }
+        app.session.shutdown();
+    }
 
     /// Render every tab and write down what it contains.
     ///

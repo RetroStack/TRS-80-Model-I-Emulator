@@ -6,11 +6,13 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -50,6 +52,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
@@ -497,6 +500,9 @@ fun ChatPane(chat: ChatTabState, onFocus: (Boolean) -> Unit, onSent: () -> Unit)
     val colors = MaterialTheme.colorScheme
     val state = chat.state
     var askingClear by remember { mutableStateOf(false) }
+    // Why the keyboard's Send did nothing, until the answer has come.
+    var refused by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(state.busy) { if (!state.busy) refused = null }
     if (askingClear) {
         AlertDialog(
             onDismissRequest = { askingClear = false },
@@ -543,7 +549,8 @@ fun ChatPane(chat: ChatTabState, onFocus: (Boolean) -> Unit, onSent: () -> Unit)
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Text("  working", color = colors.onSurfaceVariant, fontSize = 13.sp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("working", color = colors.onSurfaceVariant, fontSize = 13.sp)
                     }
                 }
             }
@@ -554,7 +561,11 @@ fun ChatPane(chat: ChatTabState, onFocus: (Boolean) -> Unit, onSent: () -> Unit)
             placeholder = { Text(chat.hint()) },
             maxLines = 4,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(onSend = { if (!state.busy) send() }),
+            keyboardActions = KeyboardActions(onSend = {
+                refused = sendRefusal(state.busy)
+                if (refused == null) send()
+            }),
+            supportingText = refused?.let { said -> { Text(said) } },
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 6.dp)
@@ -608,7 +619,8 @@ private fun ChatRow(row: ChatState.Row) {
             modifier = Modifier.clearAndSetSemantics { contentDescription = row.text },
         )
         "note" -> Text(row.text, color = colors.onSurfaceVariant, fontSize = 12.sp, fontStyle = FontStyle.Italic)
-        "error" -> Text(row.text, color = colors.error)
+        // Selectable, as every other row is: the failure is what a bug report needs.
+        "error" -> SelectionContainer { Text(row.text, color = colors.error) }
         else -> SelectionContainer { Text(row.text) }
     }
 }
@@ -656,13 +668,21 @@ fun ChatSettings(chat: ChatTabState) {
                     onPick = chat::showing,
                 )
                 if (provider.keyed) {
+                    var reveal by remember { mutableStateOf(false) }
                     OutlinedTextField(
                         value = form.key,
                         onValueChange = { form.key = it },
                         label = { Text("Key") },
                         placeholder = { Text(provider.hint) },
                         singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
+                        // Shown on asking, to check a paste: it was always masked.
+                        visualTransformation =
+                            if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            TextButton(onClick = { reveal = !reveal }) {
+                                Text(if (reveal) "Hide" else "Show")
+                            }
+                        },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         supportingText = {
                             Text(
@@ -779,11 +799,19 @@ private fun Picker(
     }
 }
 
+/**
+ * Why Send does nothing now, or null when it sends: an answer still coming is stopped first.
+ * The keyboard's Send was ignored without a word.
+ */
+fun sendRefusal(busy: Boolean): String? =
+    if (busy) "An answer is still coming: Stop it to ask something else." else null
+
 @Composable
 private fun Busy(what: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-        Text("  $what", fontSize = 13.sp)
+        Spacer(Modifier.width(8.dp))
+        Text(what, fontSize = 13.sp)
     }
 }
 

@@ -474,11 +474,20 @@ struct ChatPane: View {
                 .onChange(of: chat.state.busy) { _, _ in newest(proxy) }
                 .onGeometryChange(for: CGFloat.self, of: \.size.height) { _ in newest(proxy) }
             }
-            TextField(chat.hint, text: $chat.prompt)
+            // Up to four lines, as the desktop's and Android's prompts grow. Return still sends:
+            // a field that grows takes Return as a new line, so it is taken back out here.
+            TextField(chat.hint, text: $chat.prompt, axis: .vertical)
+                .lineLimit(1...4)
                 .textFieldStyle(.roundedBorder)
                 .submitLabel(.send)
                 .focused($focused)
                 .onSubmit { if !chat.state.busy { send() } }
+                .onChange(of: chat.prompt) { _, typed in
+                    if let asked = returnPressed(typed) {
+                        chat.prompt = asked
+                        if !chat.state.busy { send() }
+                    }
+                }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     if chat.state.busy {
@@ -552,7 +561,8 @@ private struct ChatRowView: View {
         case "note":
             Text(row.text).font(.caption).italic().foregroundStyle(.secondary)
         case "error":
-            Text(row.text).foregroundStyle(.red)
+            // In words as well as red, and selectable: it is what a bug report needs.
+            Text(errorLine(row.text)).foregroundStyle(.red).textSelection(.enabled)
         default:
             Text(row.text).textSelection(.enabled)
         }
@@ -561,10 +571,20 @@ private struct ChatRowView: View {
 
 /// The chat's settings: the provider, its key or Ollama's address, the model, what is sent where,
 /// and the skills.
+/// An error row, saying it is one in words: it was red only.
+func errorLine(_ text: String) -> String { "Error: \(text)" }
+
+/// The prompt without the Return just typed at its end, or nil when none was: a prompt that
+/// grows takes Return as a new line rather than a submit.
+func returnPressed(_ prompt: String) -> String? {
+    prompt.hasSuffix("\n") ? String(prompt.dropLast()) : nil
+}
+
 struct ChatSettings: View {
     let chat: ChatModel
     @Bindable var form: ChatForm
     @State private var askingForget = false
+    @State private var revealKey = false
 
     var body: some View {
         let provider = chat.providerOf(form.provider)
@@ -579,10 +599,22 @@ struct ChatSettings: View {
                         ForEach(chat.providers) { Text($0.name).tag($0.id) }
                     }
                     if let provider, provider.keyed {
-                        SecureField(provider.hint, text: $form.key)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .accessibilityLabel("Key")
+                        // Shown on asking, to check a paste: it was always masked.
+                        HStack {
+                            if revealKey {
+                                TextField(provider.hint, text: $form.key)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .accessibilityLabel("Key")
+                            } else {
+                                SecureField(provider.hint, text: $form.key)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .accessibilityLabel("Key")
+                            }
+                            Button(revealKey ? "Hide" : "Show") { revealKey.toggle() }
+                                .buttonStyle(.borderless)
+                        }
                     } else {
                         TextField("http://192.168.1.20:11434", text: $form.address)
                             .keyboardType(.URL)

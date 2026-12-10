@@ -15,6 +15,16 @@ import UIKit
 enum Tool: CaseIterable {
     /// Whether it has something to act on: Write a disk with changes, Load a quick save. A button
     /// that looks ready and does nothing is worse than one that says why it is not.
+    /// Whether the button is shown chosen: Keys while the keyboard is up, Pad while the pad is
+    /// on. Pad never said whether the pad was on.
+    func selected(keyboardShown: Bool, padOn: Bool) -> Bool {
+        switch self {
+        case .keys: keyboardShown
+        case .pad: padOn
+        default: false
+        }
+    }
+
     func enabled(disksDirty: Bool, quickSaved: Bool) -> Bool {
         switch self {
         case .write: disksDirty
@@ -116,6 +126,7 @@ struct ToolbarView: View {
     let disksDirty: Bool
     var quickSaved = true
     let keyboardShown: Bool
+    var padOn = false
 
     var onPower: () -> Void
     var onReset: () -> Void
@@ -160,7 +171,7 @@ struct ToolbarView: View {
                 caption: tool.caption,
                 label: tool.label,
                 enabled: enabled(tool),
-                selected: tool == .keys && keyboardShown,
+                selected: tool.selected(keyboardShown: keyboardShown, padOn: padOn),
                 action: action(tool)
             )
         }

@@ -210,7 +210,12 @@ struct ContentView: View {
                 )
 
             case .pad:
+                // Half height and see-through, with the pad still answering: the full sheet
+                // covered the pad its sliders preview.
                 PadSheet(machine: machine, pad: $pad)
+                    .presentationDetents([.medium, .large])
+                    .presentationBackground(.ultraThinMaterial)
+                    .presentationBackgroundInteraction(.enabled(upThrough: .medium))
 
             case .debugger:
                 DebuggerSheet(machine: machine, paused: machine.status.paused)
@@ -250,6 +255,7 @@ struct ContentView: View {
                 disksDirty: disksDirty,
                 quickSaved: hasQuickSave,
                 keyboardShown: keyboardShown,
+                padOn: pad.on,
                 onPower: { machine.reset(hard: true) },
                 onReset: { machine.reset(hard: false) },
                 onPlayPause: {

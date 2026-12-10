@@ -682,3 +682,153 @@ where noted.
   tools and models on purpose.
 
 **To check on a device:** the light-theme register colour in both phones' editors.
+
+### Phase 8 — correctness and hardening, low priority
+
+The low-priority bugs and hardening, all test-first where something was broken. Most are small;
+a few change what a script or an agent observes, and are marked so.
+
+**The machine**
+
+- **The floppy controller** seeks, interrupts, resets and checks write protection in the order
+  the FD1771 does, and a write lands on the drive it was meant for or reports that it stored
+  nothing.
+- **A restore** no longer re-sends events collected before it, nor leaves a pending run dated in
+  the future; five small deviations from the hardware are put right (text arrows, the cassette
+  unit, the printer lamp, the serial transmit gate, prefix chains).
+- **An interrupt in mode 0** takes 13 T-states, as in mode 1.
+- **A settings file or a saved machine** is held to the same glyph-line and track limits as
+  the setup windows.
+
+**The codecs**
+
+- **The assembler** bounds what a source can ask of it (INCLUDE breadth, segment growth),
+  refuses a value too big for its directive instead of cutting it, refuses a Windows device
+  name in INCLUDE however it is spelled, reads `(IX)` as `(IX+0)` and `&` as AND, and puts four
+  small diagnostics right. The highlighter takes a margin word as a label only where the
+  assembler does.
+- **A `^` in a BASIC string or REM** lists back as `^`, not `[`.
+- **A disk image of more than 255 tracks** is refused, not cut short; a data mark past 64K is
+  never found at a wrapped offset.
+- **The tape codecs** count with checked arithmetic and refuse a `.wav` they cannot hold; the
+  tone analysis hears noise as noise and lets two files share a tape.
+
+**Files, downloads and the network**
+
+- **`media::place`** refuses what Windows reads as a drive, a stream or a device, by one rule in
+  core, and never replaces a file that appeared meanwhile. The media library says when its
+  folder cap left folders unread.
+- **Every transfer has a most it will read,** on the desktop and on both phones; wget tries
+  once, and a download is stopped at its limit whatever the tool does.
+- **Programs handed an API key** (the keychain tool, keyed curl) are the system's own, not
+  whatever comes first on `PATH`. Plain downloads still use `PATH`.
+- **One image in two drives** is written by the first drive alone: the second copy goes in
+  write-protected. The README says which processes can read a kept key.
+- **The RetroStore** fetches a title it lists twice once, and stops asking.
+- **`dos fetch`** holds a zipped image to the catalogue's size before inflating it.
+
+**The runner and the agent** (observable)
+
+- **A run another caller cancels** is told `cancelled`, not that it timed out.
+- **A machine slowed far down** still reads its mailbox every few milliseconds; a speed the pacer
+  cannot keep is refused everywhere, the phones included.
+- **A drive or deck the machine does not have** takes nothing, and listings leave it out rather
+  than call it empty.
+- **Resume** steps off a breakpoint under the program counter however the machine came to stop
+  there.
+- **The agent** refuses argument combinations it would have ignored, says when a memory write did
+  not store, refuses a reversed watch range, and trims its delta echo. The model is told that
+  what it reads is data, never instructions, and each skill goes into its prompt as one short
+  plain line.
+- **The assembler's report** keeps a constant's whole value, negative ones included, and the line
+  that wrote FFFF owns it.
+
+**The CLI and the browser view**
+
+- **`--upload-dir` alone** takes uploads from this machine only, as its message always said;
+  `--ei false` leaves a remembered disk out; a file name that says nothing is refused.
+- **A preset** keeps what fits any machine wherever it is picked; a SYSTEM tape with overlapping
+  records is refused.
+- **Every HTTP reply** refuses to be framed, sniffed or named in a referrer, and the docs say what
+  loopback trusts and what plain http shows.
+- **In the browser view** a held letter or Backspace types once, as a held arrow does.
+
+**The chat**
+
+- **Each downloaded skill file** is held to the size and git blob hash its commit lists.
+- **Ollama** is sent a call's arguments only as an object, is heard when it answers 200 with an
+  error, and a sent reply counts whole towards the conversation's size.
+- **A late answer** no longer overwrites a newer settings check or skills download.
+
+**The desktop window**
+
+- **The key kept is the key that was checked,** and the key and address fields are held while
+  the check runs.
+- **In positional mode** the machine's SHIFT follows the host's.
+- **Setup** leaves what was just touched where it was put, with a note instead of snapping it
+  back, and asks about a restart only while there is one to ask about; drawn inside the main
+  window it has its footer.
+- **The media panel:** a failed swap says the old disk came out, a read-only disk stays
+  protected, a protect tick survives a restart, and a library label is found in the library
+  first.
+
+**The phones**
+
+- **The bridges:** every entry that takes a handle is `unsafe` to call, every unsafe block says
+  why it holds, both lint for it, and a frame is copied only into room for it.
+- **The pad** keeps a key two controls hold until both let go; **the sound ring** can no longer
+  have a flush undone by a pull.
+- **Register pills** light a stop's changes once, not again each time they reappear.
+- **Screenshots** are named by the library, so two in a row are two files.
+- **iOS** puts the machine away once per departure and removes a file's Inbox copy once it is in
+  the library.
+- **The storage sandbox** refuses a link that leads out of it, or to nothing, as the agent's does.
+- **A chat or store job the app cannot read** is answered by its ticket instead of dropped; the
+  store's requests go out in the chat's shape, so each app has one carrier.
+- **Android:** chat keys are sealed by a Keystore key that needs an unlocked phone (where there
+  is a lock screen) and StrongBox where there is one, older keys moving over when read; an
+  error in a CRLF source is selected where it is; a stored button code past 255 is repaired;
+  the activity keeps a task of its own; a saved chat provider no longer offered gives way to the
+  first; the bridge says when the lamps or a skills path cannot cross.
+
+**The project**
+
+- **Unsafe code** is forbidden workspace-wide, in one table; the CLI denies it and allows it in
+  its Windows console check alone.
+- **Releases** carry a build attestation per archive, stay a draft until complete, are built
+  with a named toolchain and no cache, and fail if a Linux binary needs a glibc past 2.35; the
+  arm64 Linux builds move to Ubuntu 22.04 for it.
+- **CI** pins cargo-audit and the Z80 test-vector commit; Dependabot proposes updates for the
+  actions, the three lockfiles and Gradle.
+- **`SECURITY.md`** says how to report a problem privately; a `.mailmap` gives the history one
+  identity; the root `.gitignore` ignores signing material and `.env`; the Android README's
+  wrapper instructions keep the pinned Gradle.
+
+**Not done as the cards had it**
+
+- **SEC-43's verification metadata** is deferred: generated on one OS it lacks the others'
+  aapt2 checksums, Dependabot cannot update it, and it is thousands of lines. The wrapper
+  instructions landed.
+- **SEC-11 and SEC-25** keep the run token in the page and the URL (decision 6); the docs say
+  what loopback trusts and that off-loopback is unencrypted.
+- **BUG-96's labels for files under linked folders** were dropped: the library scan never
+  follows a link, so no such label is made, and following links would let a planted link bring
+  in files from anywhere (decision 6). A test pins it.
+- **BUG-89** mounts a second copy of an image write-protected rather than refusing it, so it can
+  still be read.
+- **SEC-40:** the installers do not call `gh attestation verify`, since releases before 0.2.0
+  carry no attestation and `gh` may be signed out.
+- **SEC-34:** `unsafe_from_index` keeps its name until C11.01 (STR-45).
+- **Found already done** on re-checking: the controller in Apply's change list (C3.41), the
+  JNI audio pull's bound (C3.48), the doubler with the controller (C4.18), `nativeChatDo`'s
+  refusal, the phones' atomic source, state and serial writes, and the iOS editor's source list
+  after Save.
+
+**To check on a device:** on Android, a chat key saved before this phase still opens and is
+moved, and a new one round-trips; launching, Open with from Files and the recents list behave
+as before with the empty task affinity. On both phones, the register pills light once. On iOS,
+a file opened from another app leaves nothing in Inbox.
+
+**For the owner on GitHub:** private vulnerability reporting, immutable releases, a `v*` tag
+ruleset and Dependabot alerts are repository settings. The attestation, the draft release, the
+pinned toolchain and the glibc floor first run on the 0.2.0 tag.

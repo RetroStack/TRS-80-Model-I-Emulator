@@ -98,7 +98,6 @@ pub struct SymRow {
     pub value: i64,
     /// Whether this names an address rather than a constant, so a disassembler can label it.
     pub is_address: bool,
-    pub refs: u32,
 }
 
 /// Which address a line of source assembled to, for the editor's gutter.
@@ -591,7 +590,6 @@ pub struct Report {
     /// number nobody has to hand.
     pub ram_top: u16,
     pub symbols: Vec<SymRow>,
-    pub more_symbols: u32,
     pub line_addr: Vec<LineAddr>,
 }
 
@@ -807,7 +805,6 @@ pub fn build(
             let bytes = a.image.segments.iter().map(|s| s.bytes.len() as u32).sum();
             let mut rows: Vec<&trs80_asm::Symbol> = a.symbols.iter().collect();
             rows.sort_by_key(|s| (s.value, s.name.clone()));
-            let more_symbols = rows.len().saturating_sub(MAX_SYMBOLS) as u32;
             Built {
                 report: Report {
                     ok: true,
@@ -825,10 +822,8 @@ pub fn build(
                             name: s.name.clone(),
                             value: s.value,
                             is_address: s.is_address,
-                            refs: s.refs,
                         })
                         .collect(),
-                    more_symbols,
                     line_addr: a
                         .line_addr
                         .iter()
@@ -867,7 +862,6 @@ pub fn build(
                     origin,
                     ram_top,
                     symbols: Vec::new(),
-                    more_symbols: 0,
                     line_addr: Vec::new(),
                 },
                 image: None,

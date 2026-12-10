@@ -1472,7 +1472,22 @@ impl Emu {
         let path = self.resolve(name)?;
         let snap = self.session.with(|c| c.machine.snapshot());
         let bytes = postcard_encode(&snap)?;
-        trs80_host::files::replace(&path, &bytes).map_err(|e| format!("{name}: {e}"))
+        trs80_host::files::replace(&path, &bytes).map_err(|e| format!("{name}: {e}"))?;
+        // The machine it was saved on, beside it, so a load on another can name it: the
+        // snapshot keeps only a hash of it. A courtesy: the state is saved without it.
+        let beside = path.with_extension("json");
+        if let Err(e) = trs80_host::files::replace(&beside, self.config_json().as_bytes()) {
+            trs80_host::diag::debug(|| format!("{}: {e}", beside.display()));
+        }
+        Ok(())
+    }
+
+    /// The machine a state at `path` was saved on, described, when it is not this one: read
+    /// from what [`save_state`](Self::save_state) keeps beside it.
+    fn saved_on(&self, path: &std::path::Path) -> Option<String> {
+        let text = std::fs::read_to_string(path.with_extension("json")).ok()?;
+        let cfg: MachineConfig = serde_json::from_str(&text).ok()?;
+        (cfg != self.config()).then(|| cfg.describe())
     }
 
     pub fn load_state(&mut self, name: &str) -> Result<(), String> {
@@ -1487,7 +1502,19 @@ impl Emu {
         // 130 KB — so there is nothing to put back here.
         self.session
             .with(move |c| c.machine.restore(&snap))
-            .map_err(|e| format!("{name}: {e}"))?;
+            .map_err(|e| {
+                let mut said = format!("{name}: {e}");
+                // Which machine to go back to: the fingerprint is a hash, which says only that
+                // the machines differ.
+                if matches!(e, trs80_core::SnapshotError::ConfigMismatch) {
+                    if let Some(was) = self.saved_on(&path) {
+                        said.push_str(&format!(
+                            "; it was saved on {was}: choose that machine in Settings to load it"
+                        ));
+                    }
+                }
+                said
+            })?;
         // The restore rewound the clock; what is queued is from a timeline that no longer exists.
         self.port.ring().flush();
         // A snapshot keeps the keyboard as it was, so a state saved with a key down came back
@@ -2122,7 +2149,11 @@ impl Emu {
 
     /// Everything a panel needs, as JSON.
     ///
-    /// The drives, the decks, the serial card and the configuration, in one crossing.
+    /// In one crossing: `machine`, what is fitted; `disk`, the controller and every drive on the
+    /// cable with what is in it, its track, whether it is protected and whether it holds unsaved
+    /// changes; `cassette`, the decks the machine can select, the recorder and what it has lost;
+    /// `printout`, what the printer holds; `display`; and `audio`, with the frames dropped.
+    /// There is no serial card here: nothing on a phone plugs into it.
     /// These are read when a sheet is open rather than every frame, so one string beats
     /// thirty accessors — and the app's model can be a data class it decodes rather than
     /// thirty calls it has to keep in order.
@@ -3107,6 +3138,24 @@ mod tests {
         assert_eq!(e.session.with(|c| c.machine.peek(0x7000)), 0xA5);
         assert_eq!(e.file_op(OP_UNDO, 0, "").unwrap(), "undid the load");
         assert_eq!(e.session.with(|c| c.machine.peek(0x7000)), 0x5A);
+        e.shutdown();
+    }
+
+    /// A state loaded on another machine says which machine it was saved on. The one slot
+    /// serves every machine, and after Apply or a store switch Load said only that the machine
+    /// differed: the fingerprint is a hash, so nobody could tell which one to go back to.
+    #[test]
+    fn a_state_loaded_on_another_machine_names_the_one_it_was_saved_on() {
+        use crate::abi::*;
+        let root = temp_root("saved-on");
+        std::fs::create_dir_all(root.join("saves")).unwrap();
+        let mut e = Emu::new(MachineConfig::base_16k(), root, Look::default()).unwrap();
+        e.file_op(OP_SAVE_STATE, 0, "saves/quick.snap").unwrap();
+        e.reconfigure_spec("ei-48k").unwrap();
+        let said = e.file_op(OP_LOAD_STATE, 0, "saves/quick.snap").unwrap_err();
+        let was = MachineConfig::base_16k().describe();
+        assert!(said.contains(&format!("saved on {was}")), "{said}");
+        assert!(said.contains("Settings"), "{said}");
         e.shutdown();
     }
 

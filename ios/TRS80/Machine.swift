@@ -1190,7 +1190,16 @@ func copyIntoLibrary(_ source: URL, machine: Machine) -> String? {
     }
     do {
         let bytes = try Data(contentsOf: source)
-        return machine.addToLibrary(name, bytes)
+        let added = machine.addToLibrary(name, bytes)
+        // A file another app opened in this one arrives as a copy in Documents/Inbox, which the
+        // system leaves for the app to remove. Kept, every file opened that way was there
+        // twice, and Inbox grew for good.
+        let inbox = machine.root.appendingPathComponent("Inbox").resolvingSymlinksInPath()
+            .standardizedFileURL
+        if added != nil, folder == inbox {
+            try? FileManager.default.removeItem(at: source)
+        }
+        return added
     } catch {
         machine.fail("\(name) could not be read: \(error.localizedDescription)")
         return nil

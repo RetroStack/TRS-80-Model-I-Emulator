@@ -56,6 +56,10 @@ struct ContentView: View {
     /// A hardware keyboard and any game controller, while the screen has them: see `HardwareInput`.
     @State private var hardware: HardwareInput
 
+    /// Whether the app has left, so it is put away once a departure: `.inactive` and then
+    /// `.background` each did it, and coming back passed through `.inactive` and did it again.
+    @State private var departure = Departure()
+
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -428,8 +432,10 @@ struct ContentView: View {
     private func background(_ next: ScenePhase) {
         switch next {
         case .active:
+            departure.back()
             if soundWanted { audio.start() }
         case .inactive, .background:
+            guard departure.leaving() else { return }
             // The pad's own release first, which posts the key-ups for what it holds; then
             // every plane at once.
             machine.padRelease()
@@ -440,6 +446,23 @@ struct ContentView: View {
         @unknown default:
             break
         }
+    }
+}
+
+/// Whether the app is away: true from the first step out until it is active again, so leaving
+/// is done once however many phases it passes through on the way out and back.
+struct Departure {
+    private(set) var away = false
+
+    /// The app is on its way out: true the first time, when there is something to do.
+    mutating func leaving() -> Bool {
+        defer { away = true }
+        return !away
+    }
+
+    /// The app is in front again.
+    mutating func back() {
+        away = false
     }
 }
 

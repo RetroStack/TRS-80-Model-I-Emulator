@@ -256,12 +256,16 @@ pub struct Scan {
     /// Directories that could not be read. Reported rather than skipped silently, for
     /// the same reason `DosError::Missing` names every directory it searched.
     pub unreadable: Vec<PathBuf>,
+    /// The crawl reached [`Crawl::max_dirs`] with folders still to visit, so files may be
+    /// missing however short the list is.
+    pub folders_left: bool,
 }
 
 impl Scan {
-    /// Whether the cap hid anything.
+    /// Whether a cap hid anything: the files past [`Crawl::max_files`], or folders past
+    /// [`Crawl::max_dirs`] that were never looked in.
     pub fn truncated(&self) -> bool {
-        self.total > self.items.len()
+        self.total > self.items.len() || self.folders_left
     }
 
     /// The item with this label, if the scan found one.
@@ -331,8 +335,10 @@ impl MediaLibrary {
 
     pub fn scan_with(&self, crawl: Crawl) -> Scan {
         let mut out = Scan::default();
-        // Canonical paths, so a file reachable from two search directories is listed
-        // once, and so a symlinked directory cannot be descended into twice.
+        // Canonical paths, so a file reachable from two search directories is listed once, and
+        // a folder two search directories both name is walked once. A link in the library is
+        // not followed at all: `DirEntry::metadata` reads the link itself, which is neither a
+        // folder nor a file.
         let mut seen_files: HashSet<PathBuf> = HashSet::new();
         let mut seen_dirs: HashSet<PathBuf> = HashSet::new();
         let mut dirs_visited = 0usize;
@@ -347,6 +353,7 @@ impl MediaLibrary {
             let mut stack = vec![(root.clone(), 0usize)];
             while let Some((dir, depth)) = stack.pop() {
                 if dirs_visited >= crawl.max_dirs {
+                    out.folders_left = true;
                     break;
                 }
                 dirs_visited += 1;
@@ -366,8 +373,8 @@ impl MediaLibrary {
                         if depth + 1 > crawl.max_depth {
                             continue;
                         }
-                        // Canonicalising here is what terminates a symlink loop: the
-                        // second visit to a directory is refused by `seen_dirs`.
+                        // A folder reached twice, through two search directories, is walked
+                        // once.
                         if let Ok(real) = path.canonicalize() {
                             if seen_dirs.insert(real.clone()) {
                                 stack.push((real, depth + 1));
@@ -479,12 +486,25 @@ pub fn place(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
                 // Made new, never opened: a link planted at the hidden name is removed
                 // rather than written through.
                 let part = dir.join(format!(".{candidate}.part-{}", std::process::id()));
-                let written = crate::files::write_fresh(&part, bytes)
-                    .and_then(|()| std::fs::rename(&part, &path));
-                if written.is_err() {
+                if let Err(e) = crate::files::write_fresh(&part, bytes) {
                     let _ = std::fs::remove_file(&part);
+                    return Err(e);
                 }
-                return written.map(|()| path);
+                // Linked into its name rather than renamed: a link is refused when another
+                // process took the name since it was found free, where a rename would replace
+                // what it put there. A filesystem with no links, such as FAT, gets the rename.
+                let placed = match std::fs::hard_link(&part, &path) {
+                    Ok(()) => Ok(true),
+                    Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(false),
+                    Err(_) => std::fs::rename(&part, &path).map(|()| true),
+                };
+                let _ = std::fs::remove_file(&part);
+                match placed {
+                    Ok(true) => return Ok(path),
+                    // Taken meanwhile: the next name, as for any other file already there.
+                    Ok(false) => continue,
+                    Err(e) => return Err(e),
+                }
             }
             Err(e) => return Err(e),
         }
@@ -790,6 +810,47 @@ mod tests {
         let scan = lib.scan();
         assert_eq!(scan.items.len(), 1, "{:?}", scan.items);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A crawl stopped by its folder cap says its list may be short. It said nothing, so a list
+    /// missing whole folders looked complete.
+    #[test]
+    fn the_folder_cap_counts_as_a_short_list() {
+        let dir = scratch("dircap");
+        touch(&dir, "a/deep.cas", 8);
+        let lib = MediaLibrary::from_dirs(vec![dir.clone()]);
+        let scan = lib.scan_with(Crawl {
+            max_dirs: 1,
+            ..Crawl::default()
+        });
+        assert!(scan.items.is_empty(), "{:?}", scan.items);
+        assert!(
+            scan.truncated(),
+            "the folder cap hid a folder and said nothing"
+        );
+        assert!(!lib.scan().truncated());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A linked folder or file in the library is not walked into or listed. `DirEntry::metadata`
+    /// does not follow a link, and that is kept on purpose: a link planted in a downloaded
+    /// folder would otherwise bring files from anywhere into the library, and a disk loaded
+    /// through one would be written back wherever it led.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_folder_is_not_walked_into() {
+        let dir = scratch("linked");
+        let elsewhere = scratch("linked-target");
+        touch(&elsewhere, "far.cas", 8);
+        touch(&dir, "near.cas", 8);
+        std::os::unix::fs::symlink(&elsewhere, dir.join("games")).unwrap();
+        std::os::unix::fs::symlink(elsewhere.join("far.cas"), dir.join("link.cas")).unwrap();
+        let lib = MediaLibrary::from_dirs(vec![dir.clone()]);
+        let labels: Vec<String> = lib.scan().items.into_iter().map(|i| i.label).collect();
+        assert_eq!(labels, ["near.cas"]);
+        assert_eq!(lib.resolve("games/far.cas"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&elsewhere);
     }
 
     /// The cap keeps the *sorted* head, so the same run twice shows the same list.

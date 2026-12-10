@@ -590,6 +590,10 @@ pub enum TextEncoding {
 /// the `[ \ ] ^ _` an ASCII table would suggest — the ROM's own key table agrees,
 /// returning `5B` for the up-arrow key.
 pub fn code_to_char(code: u8, enc: TextEncoding) -> char {
+    // 00–1F share glyphs with 40–5F, the arrows and the underscore included; on a machine
+    // whose D6 is regenerated they are unreachable, but a lowercase-modded machine can store
+    // them directly.
+    let code = if code < 0x20 { code | 0x40 } else { code };
     match code {
         // D7 alone selects graphics; D6 is not decoded, so C0-FF draw the same blocks
         // as 80-BF. On a stock machine `store_mask` clears D6 before anything gets
@@ -628,11 +632,8 @@ pub fn code_to_char(code: u8, enc: TextEncoding) -> char {
         0x5F => return '_',
         _ => {}
     }
-    // 00–1F share glyphs with 40–5F; on a machine whose D6 is regenerated they are
-    // unreachable, but a lowercase-modded machine can store them directly.
-    let c = if code < 0x20 { code | 0x40 } else { code };
-    match c {
-        0x20..=0x5A => c as char,
+    match code {
+        0x20..=0x5A => code as char,
         0x60 => {
             if enc == TextEncoding::Ascii {
                 '#'
@@ -640,7 +641,7 @@ pub fn code_to_char(code: u8, enc: TextEncoding) -> char {
                 '£'
             }
         }
-        0x61..=0x7A => c as char,
+        0x61..=0x7A => code as char,
         0x7B => '{',
         0x7C => '|',
         0x7D => '}',
@@ -687,6 +688,16 @@ fn block_char(mask: u8, enc: TextEncoding) -> char {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `1B`-`1F` are the arrows and the underscore on a lowercase-modded machine, as `5B`-`5F`
+    /// are. The fold to `40`-`5F` came after the arrows were matched, so they read as spaces.
+    #[test]
+    fn the_low_codes_read_as_the_arrows_they_draw() {
+        assert_eq!(code_to_char(0x1B, TextEncoding::Unicode), '↑');
+        assert_eq!(code_to_char(0x1E, TextEncoding::Ascii), '>');
+        assert_eq!(code_to_char(0x1F, TextEncoding::Unicode), '_');
+        assert_eq!(code_to_char(0x01, TextEncoding::Unicode), 'A');
+    }
 
     /// Both constructors take raw `i32`s straight off the wire — `RegionSpec::Cells`
     /// and `RegionSpec::Px` in the agent's request types hand them over unchecked — and

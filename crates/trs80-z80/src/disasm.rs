@@ -112,6 +112,17 @@ pub fn disassemble<F: FnMut(u16) -> u8>(pc: u16, read: F) -> Insn {
     let mut indexed = false;
 
     let mut opcode = c.next();
+    // A prefix followed by another prefix is ignored but for its M1 cycle. It is listed as
+    // the byte it is, so an instruction is never longer than four bytes however long a chain
+    // runs: folded in, a chain of 256 overflowed the length.
+    if matches!(opcode, 0xDD | 0xFD) && matches!((c.read)(pc.wrapping_add(1)), 0xDD | 0xFD) {
+        return Insn {
+            len: 1,
+            text: op("DB", &h8(opcode)),
+            target: None,
+            ends_block: false,
+        };
+    }
     while opcode == 0xDD || opcode == 0xFD {
         if opcode == 0xDD {
             idx = "IX";
@@ -426,6 +437,21 @@ pub fn disassemble<F: FnMut(u16) -> u8>(pc: u16, read: F) -> Insn {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A prefix followed by another prefix does nothing but cost its M1 cycle, and is listed
+    /// as the byte it is. The chain was folded into the instruction after it, so a long one
+    /// overflowed the one-byte length and the listing lost its place.
+    #[test]
+    fn a_redundant_prefix_is_listed_on_its_own() {
+        let code = [0xDD, 0xFD, 0x21, 0x00, 0x7D];
+        let first = disassemble(0, |a| code[a as usize]);
+        assert_eq!((first.len, first.text.as_str()), (1, "DB   0DDh"));
+        let next = disassemble(1, |a| code[a as usize]);
+        assert_eq!((next.len, next.text.as_str()), (4, "LD   IY,7D00h"));
+
+        let chain = disassemble(0, |a| if a < 300 { 0xDD } else { 0x00 });
+        assert_eq!(chain.len, 1);
+    }
 
     fn dis(bytes: &[u8]) -> Insn {
         disassemble(0x1000, |a| {

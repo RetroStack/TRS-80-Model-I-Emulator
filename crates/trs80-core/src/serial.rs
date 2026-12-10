@@ -125,6 +125,12 @@ pub struct Serial {
     tx_dropped: u64,
     /// When the byte being shifted out clears the transmit buffer.
     tx_until: u64,
+    /// Whether a program has written `U8` since power-on. The latch is never reset and comes
+    /// up holding whatever it holds, so until a program writes it the line is taken as out
+    /// of break: one that never writes `E8` still sends. Left out of a snapshot, whose
+    /// layout it would change; after a restore the line is out of break until the next write.
+    #[serde(skip)]
+    control_written: bool,
 }
 
 impl Serial {
@@ -217,17 +223,24 @@ impl Serial {
     pub fn write(&mut self, port: u8, value: u8, cycle: u64) {
         self.pump(cycle);
         match port & 0x03 {
-            0 => self.control = value & (control::DTR | control::RTS | control::TX_GATE),
+            0 => {
+                self.control = value & (control::DTR | control::RTS | control::TX_GATE);
+                self.control_written = true;
+            }
             1 => self.divisors = value,
             2 => self.format = value,
             _ => {
                 // A write while the transmitter is still busy overwrites the buffer, as
                 // it does on the chip. A driver that polls TX BUFFER EMPTY never does it.
-                if self.tx.len() >= TX_MAX {
-                    self.tx.pop_front();
-                    self.tx_dropped += 1;
+                // With `TX_GATE` clear the line is held in a break, so the character still
+                // takes its time on the wire but never reaches the other end.
+                if !self.control_written || self.control & control::TX_GATE != 0 {
+                    if self.tx.len() >= TX_MAX {
+                        self.tx.pop_front();
+                        self.tx_dropped += 1;
+                    }
+                    self.tx.push_back(value);
                 }
-                self.tx.push_back(value);
                 self.tx_until = cycle.max(self.tx_until) + self.tx_frame();
             }
         }
@@ -339,6 +352,32 @@ mod tests {
         assert_eq!(s.read(0xE8, 0), modem::UNDRIVEN);
         s.set_modem(modem::CTS | modem::DSR);
         assert_eq!(s.read(0xE8, 0), modem::UNDRIVEN | modem::CTS | modem::DSR);
+    }
+
+    /// Clearing `TX_GATE` holds the line in a break, so what the UART shifts out meanwhile
+    /// never reaches the other end. It was sent anyway.
+    #[test]
+    fn a_byte_sent_during_a_break_never_arrives() {
+        let mut s = card();
+        s.write(0xE8, control::DTR | control::RTS, 0);
+        s.write(0xEB, b'X', 0);
+        s.write(
+            0xE8,
+            control::DTR | control::RTS | control::TX_GATE,
+            100_000,
+        );
+        s.write(0xEB, b'Y', 100_000);
+        assert_eq!(s.take_sent(), b"Y");
+    }
+
+    /// A card comes up with its line out of break. The latch is not reset and holds whatever
+    /// it powered up with; taken as a break, a program that never writes `E8` would send
+    /// nothing.
+    #[test]
+    fn a_card_comes_up_out_of_break() {
+        let mut s = card();
+        s.write(0xEB, b'X', 0);
+        assert_eq!(s.take_sent(), b"X");
     }
 
     #[test]

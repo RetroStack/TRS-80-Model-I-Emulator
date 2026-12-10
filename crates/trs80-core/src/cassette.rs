@@ -525,7 +525,8 @@ impl Cassette {
     pub fn reset(&mut self, cycle: u64) {
         self.latch = false;
         self.motor = false;
-        self.unit = 0;
+        // `unit` stays: it follows the Expansion Interface's `37E4` latch, which `/SYSRES`
+        // does not reach, and setting it back to 0 left the deck disagreeing with the latch.
         self.sync_decks(cycle);
     }
 }

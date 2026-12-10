@@ -543,7 +543,9 @@ impl Hardware {
             // ready poll at `05D1`, and stamping *that* is what makes this lamp honest on
             // a machine with nothing listening — `LPRINT` there hangs in the poll for
             // ever, and a lit lamp is the truest thing such a machine can say.
-            EI_PRINTER => Activity::touch(&mut self.activity.printer, cycle),
+            EI_PRINTER if self.cfg.ei.is_some_and(|ei| ei.printer_port) => {
+                Activity::touch(&mut self.activity.printer, cycle)
+            }
             EI_DISK if self.fdc.is_some() => Activity::touch(&mut self.activity.floppy, cycle),
             _ => {}
         }
@@ -1300,6 +1302,31 @@ mod tests {
             Some(800),
             "the ready poll was not noticed"
         );
+    }
+
+    /// The printer lamp lights only with a printer port fitted: without one, `37E8` reaches
+    /// nothing. It lit on any access.
+    #[test]
+    fn the_printer_lamp_stays_dark_without_a_printer_port() {
+        let mut cfg = MachineConfig::ei_48k();
+        cfg.ei.as_mut().unwrap().printer_port = false;
+        let mut h = hw(cfg);
+        h.cycle = 700;
+        h.write_bus(0x37E8, b'A');
+        h.read_bus(0x37E8);
+        assert_eq!(h.activity.printer, None);
+    }
+
+    /// The cassette unit is a latch on the Expansion Interface, which `/SYSRES` does not
+    /// reach, so after a reset the deck the machine reads is still the one `37E4` says. The
+    /// cassette went back to unit 1 while the latch went on saying 2.
+    #[test]
+    fn a_reset_keeps_the_cassette_unit_the_interface_latched() {
+        let mut h = hw(MachineConfig::ei_48k());
+        h.write_bus(0x37E4, 1);
+        assert_eq!(h.cassette.unit(), 1);
+        h.cassette.reset(h.cycle);
+        assert_eq!(h.cassette.unit(), h.ei.as_ref().unwrap().cassette_unit);
     }
 
     /// The RS-232 ports stamp only when a card is there to answer them.

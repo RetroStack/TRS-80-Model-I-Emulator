@@ -13,10 +13,6 @@ use trs80_tape::{Geometry, Pulses, LEAD_IN};
 /// The three tape containers, `trs80-tape`'s: one table and one dispatch for the host, the
 /// CLI and the tape crate, where each kept its own.
 pub use trs80_tape::Format;
-/// Blank after the last pulse, so a deck left running does not immediately run off
-/// the end of the tape.
-const LEAD_OUT: u64 = 2_000_000;
-
 /// About twenty emulated seconds of the busiest plausible output. The capture is a
 /// rolling window: audio summaries want the recent past, and a recording that
 /// overruns is refused rather than silently truncated.
@@ -144,7 +140,7 @@ impl TapeHost {
         let pulses = format
             .to_pulses(&bytes, speed, LEAD_IN)
             .map_err(|e| named(&e))?;
-        Ok(TapeImage::from_pulses(pulses.instants, LEAD_OUT))
+        Ok(TapeImage::from_pulses(pulses.instants))
     }
 
     /// Load a tape into a deck, over whatever was already in it.

@@ -159,8 +159,6 @@ pub struct TapeImage {
     /// Pulse instants in tape T-states from the start, strictly increasing. Never
     /// zero: zero is reserved as the "cursor is stale" marker.
     pulses: Vec<u64>,
-    /// Playing time. At least the last pulse, usually more — a tape has trailing blank.
-    len: u64,
     /// FNV-1a over the pulse data. A deck records this so that restoring a snapshot
     /// after swapping tapes rewinds cleanly instead of seeking to a meaningless spot.
     id: u64,
@@ -170,11 +168,10 @@ impl TapeImage {
     /// Build from pulse instants. Non-increasing instants and a leading zero are
     /// dropped rather than rejected — a decoder working on a noisy recording should
     /// not be able to produce a tape the machine refuses to play.
-    pub fn from_pulses(mut pulses: Vec<u64>, trailing_blank: u64) -> Self {
+    pub fn from_pulses(mut pulses: Vec<u64>) -> Self {
         pulses.retain(|&p| p != 0);
         pulses.sort_unstable();
         pulses.dedup();
-        let last = pulses.last().copied().unwrap_or(0);
         let mut id: u64 = 0xcbf2_9ce4_8422_2325;
         for p in &pulses {
             for b in p.to_le_bytes() {
@@ -184,17 +181,12 @@ impl TapeImage {
         }
         TapeImage {
             pulses,
-            len: last + trailing_blank,
             id: id | 1, // never zero; zero means "no tape"
         }
     }
 
     pub fn pulses(&self) -> &[u64] {
         &self.pulses
-    }
-
-    pub fn len_cycles(&self) -> u64 {
-        self.len
     }
 
     pub fn id(&self) -> u64 {
@@ -214,7 +206,7 @@ impl PartialEq for TapeImage {
 }
 impl Eq for TapeImage {}
 
-/// `next_pulse` sentinel meaning the cursor must be rebuilt by binary search.
+/// [`PulseCursor::next`] sentinel meaning the cursor must be rebuilt by binary search.
 const STALE: u64 = 0;
 
 /// One of the two decks.
@@ -241,15 +233,33 @@ pub struct Deck {
     /// Kept because it is part of the snapshot's layout.
     pub write_protect: bool,
 
-    /// Index of the first pulse after `seen`. A pure accelerator.
+    /// Where the reader is in the tape's pulses. Left out of the snapshot and of equality.
     #[serde(skip, default)]
-    cursor: u32,
-    /// Instant of the pulse `cursor` points at; `u64::MAX` past the end, [`STALE`]
-    /// when the cursor must be rebuilt. The hot path — the ROM spinning on
-    /// `IN A,(0FFh)` — is one comparison against this.
-    #[serde(skip, default)]
-    next_pulse: u64,
+    at: PulseCursor,
 }
+
+/// Where a deck's reader is in its tape's pulses: a pure accelerator, rebuilt from `seen`
+/// whenever it is stale.
+///
+/// It is not machine state, so like [`OutLog`] and the bus's `Activity` it is equal to any
+/// other: a deck read back from a snapshot, whose cursor starts stale, equals the deck it was
+/// saved from. Its default is the stale cursor a decoded deck has always had.
+#[derive(Clone, Copy, Debug, Default)]
+struct PulseCursor {
+    /// Index of the first pulse after `seen`.
+    index: u32,
+    /// Instant of the pulse `index` points at; `u64::MAX` past the end, [`STALE`] when the
+    /// cursor must be rebuilt. The hot path — the ROM spinning on `IN A,(0FFh)` — is one
+    /// comparison against this.
+    next: u64,
+}
+
+impl PartialEq for PulseCursor {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for PulseCursor {}
 
 impl Deck {
     #[inline]
@@ -267,7 +277,7 @@ impl Deck {
         let pos = self.live_pos(cycle);
         // Overwhelmingly the common case: the ROM is spinning on `IN A,(0FFh)` and
         // the next pulse is still in the future. One compare, one store.
-        if pos < self.next_pulse {
+        if pos < self.at.next {
             self.seen = pos;
             return false;
         }
@@ -278,27 +288,27 @@ impl Deck {
     fn advance_slow(&mut self, pos: u64, img: Option<&TapeImage>) -> bool {
         let Some(img) = img else {
             self.seen = pos;
-            self.next_pulse = u64::MAX;
+            self.at.next = u64::MAX;
             return false;
         };
-        if self.next_pulse == STALE {
+        if self.at.next == STALE {
             self.resync(img);
-            if pos < self.next_pulse {
+            if pos < self.at.next {
                 self.seen = pos;
                 return false;
             }
         }
         let mut hit = false;
-        while let Some(&p) = img.pulses.get(self.cursor as usize) {
+        while let Some(&p) = img.pulses.get(self.at.index as usize) {
             if p > pos {
                 break;
             }
             hit = true;
-            self.cursor += 1;
+            self.at.index += 1;
         }
-        self.next_pulse = img
+        self.at.next = img
             .pulses
-            .get(self.cursor as usize)
+            .get(self.at.index as usize)
             .copied()
             .unwrap_or(u64::MAX);
         self.seen = pos;
@@ -313,17 +323,17 @@ impl Deck {
         let Some(img) = img else {
             return false;
         };
-        let last = (self.cursor as usize).checked_sub(1);
+        let last = (self.at.index as usize).checked_sub(1);
         last.and_then(|i| img.pulses.get(i))
             .is_some_and(|&p| p <= pos && pos < p + PULSE_HOLD)
     }
 
     /// Rebuild the cursor from `seen`, after a snapshot restore or a seek.
     fn resync(&mut self, img: &TapeImage) {
-        self.cursor = img.pulses.partition_point(|&p| p <= self.seen) as u32;
-        self.next_pulse = img
+        self.at.index = img.pulses.partition_point(|&p| p <= self.seen) as u32;
+        self.at.next = img
             .pulses
-            .get(self.cursor as usize)
+            .get(self.at.index as usize)
             .copied()
             .unwrap_or(u64::MAX);
     }
@@ -334,7 +344,7 @@ impl Deck {
         self.pos = self.live_pos(cycle);
         self.anchor = cycle;
         self.seen = self.pos;
-        self.next_pulse = STALE;
+        self.at.next = STALE;
     }
 
     pub fn position(&self, cycle: u64) -> u64 {
@@ -494,7 +504,7 @@ impl Cassette {
             d.pos = pos;
             d.anchor = cycle;
             d.seen = pos;
-            d.next_pulse = STALE;
+            d.at.next = STALE;
         }
     }
 
@@ -519,7 +529,7 @@ impl Cassette {
                     self.decks[i].seen = 0;
                 }
             }
-            self.decks[i].next_pulse = STALE;
+            self.decks[i].at.next = STALE;
         }
     }
 
@@ -541,10 +551,7 @@ mod tests {
 
     /// Pulses every 1000 cycles starting at 1000.
     fn tape() -> Arc<TapeImage> {
-        Arc::new(TapeImage::from_pulses(
-            (1..=10).map(|i| i * 1000).collect(),
-            5_000,
-        ))
+        Arc::new(TapeImage::from_pulses((1..=10).map(|i| i * 1000).collect()))
     }
 
     fn running() -> Cassette {
@@ -626,7 +633,7 @@ mod tests {
     fn unit_select_routes_the_signal_and_freezes_the_other_deck() {
         let mut c = Cassette::default();
         c.insert(0, 0, tape());
-        c.insert(0, 1, Arc::new(TapeImage::from_pulses(vec![9_999], 20_000)));
+        c.insert(0, 1, Arc::new(TapeImage::from_pulses(vec![9_999])));
         c.set_motor(0, true);
 
         c.set_unit(500, 1);
@@ -671,6 +678,20 @@ mod tests {
         assert_eq!(levels, vec![1, 2, 0]);
     }
 
+    /// A deck read back from a snapshot equals the deck it was saved from. Its pulse cursor is
+    /// an accelerator the snapshot leaves out, and it compared, so a cassette that had played
+    /// any of a tape never equalled its own reloaded self.
+    #[test]
+    fn a_deck_read_back_equals_the_deck_that_was_saved() {
+        let mut c = running();
+        c.clear_latch(0);
+        assert!(c.sample(3_500), "pulses at 1000..3000 have gone by");
+        let bytes = postcard::to_allocvec(&c).expect("encode");
+        let mut back: Cassette = postcard::from_bytes(&bytes).expect("decode");
+        back.attach(&[Some(tape()), None]);
+        assert_eq!(back, c);
+    }
+
     #[test]
     fn a_restored_deck_finds_its_place_again() {
         let mut c = running();
@@ -694,7 +715,7 @@ mod tests {
         let mut restored = c.clone();
         restored.images = [None, None];
         // A different tape than the one the deck was positioned on.
-        let other = Arc::new(TapeImage::from_pulses(vec![100_000], 200_000));
+        let other = Arc::new(TapeImage::from_pulses(vec![100_000]));
         restored.attach(&[Some(other.clone()), None]);
         assert_eq!(restored.decks[0].position(0), 0, "rewound, not left adrift");
         assert_eq!(restored.decks[0].tape_id(), other.id());

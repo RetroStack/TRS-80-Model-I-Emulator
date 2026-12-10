@@ -211,10 +211,7 @@ fn cload_round_trip(rom: &SystemRom) -> bool {
 
     let cas = file::basic_tape(b'B', &image);
     let pulses = trs80_tape::cas_to_pulses(&cas, Geometry::BAUD_500, 200_000);
-    m.insert_tape(
-        0,
-        Arc::new(TapeImage::from_pulses(pulses.instants, 1_000_000)),
-    );
+    m.insert_tape(0, Arc::new(TapeImage::from_pulses(pulses.instants)));
 
     // Not `wait_for("READY")`: READY is already on screen from the NEW above, so it
     // would match instantly and prove nothing. Run a fixed budget instead — v1.3
@@ -258,7 +255,7 @@ fn every_level_two_rom_reads_back_its_own_recording() {
             .collect();
 
         command(&mut m, "NEW\n", 4_000.0);
-        m.insert_tape(0, Arc::new(TapeImage::from_pulses(tape, 1_000_000)));
+        m.insert_tape(0, Arc::new(TapeImage::from_pulses(tape)));
         command(&mut m, "CLOAD\"B\"\n", 40_000.0);
         m.run_cycles(20_000_000);
         assert_eq!(
@@ -330,10 +327,7 @@ fn every_level_two_rom_reads_the_tape_it_wrote_through_a_cas_image() {
 
         command(&mut m, "NEW\n", 4_000.0);
         let back = trs80_tape::cas_to_pulses(&bytes, Geometry::BAUD_500, 200_000);
-        m.insert_tape(
-            0,
-            Arc::new(TapeImage::from_pulses(back.instants, 1_000_000)),
-        );
+        m.insert_tape(0, Arc::new(TapeImage::from_pulses(back.instants)));
         command(&mut m, "CLOAD\"W\"\n", 40_000.0);
         m.run_cycles(20_000_000);
 
@@ -433,10 +427,7 @@ fn a_level_one_tape_round_trips_through_its_rom() {
         let mut fresh = machine_with_rom(MachineConfig::base_16k(), &LEVEL1);
         wait_for(&mut fresh, "READY", 4000.0);
         let pulses = trs80_tape::cas_to_pulses(tape, Geometry::BAUD_250, 200_000);
-        fresh.insert_tape(
-            0,
-            Arc::new(TapeImage::from_pulses(pulses.instants, 1_000_000)),
-        );
+        fresh.insert_tape(0, Arc::new(TapeImage::from_pulses(pulses.instants)));
         command(&mut fresh, "CLOAD\n", 60_000.0);
         fresh.run_cycles(10_000_000);
         fresh

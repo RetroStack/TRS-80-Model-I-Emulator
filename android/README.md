@@ -99,7 +99,15 @@ sudo ln -sfn /usr/local/opt/openjdk@17/libexec/openjdk.jdk \
 The wrapper's jar is not committed — a binary that runs on every build is not something
 anyone reviews, and the version and SHA-256 pinned in `gradle/wrapper/gradle-wrapper.properties`
 are a stronger guarantee than committing it would be. Opening the project in Android
-Studio creates it; otherwise run `gradle wrapper` once with any Gradle on the path.
+Studio creates it. Otherwise, with any Gradle on the path, give the wrapper task the pinned
+version and sum, so it cannot write others into the properties:
+
+```sh
+gradle wrapper --gradle-version 8.11.1 \
+    --gradle-distribution-sha256-sum f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6
+git checkout gradle/wrapper/gradle-wrapper.properties   # the task drops its comments
+git diff --exit-code gradle/wrapper/                     # nothing else changed
+```
 
 ```sh
 ./gradlew assembleDebug        # or :app:installDebug onto a connected device

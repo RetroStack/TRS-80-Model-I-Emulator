@@ -252,7 +252,7 @@ impl App {
             self.tab = crate::settings::setup::Tab::Machine;
             self.show_setup = true;
             self.confirm_restart = true;
-            self.say("the switch is waiting in Setup, which asks before this restart");
+            self.say("the switch is waiting in Settings, which asks before this restart");
         } else {
             self.request = Some(Request::Restart { flush: false });
         }
@@ -637,7 +637,7 @@ mod tests {
         assert!(grown, "the machine is still 4K: {}", said(&app));
         assert!(
             app.model.changes().is_empty(),
-            "the restart left the switch listed as a change in Setup"
+            "the restart left the switch listed as a change in Settings"
         );
         let mut harness = tab(&mut app);
         harness.run();
@@ -681,7 +681,7 @@ mod tests {
             harness.run();
             harness.get_by_label("Load").hover();
             harness.run();
-            harness.get_by_label("Setup has changes waiting: apply or revert them, then switch");
+            harness.get_by_label(crate::text::SETUP_WAITING);
             assert!(harness.query_by_label("Switch to 16K").is_none());
         }
         app.store_switch(Switch {
@@ -691,7 +691,7 @@ mod tests {
         assert!(app.request.is_none());
         assert_eq!(app.model.config(), &waiting, "the switch was added to them");
         assert!(
-            said(&app).starts_with("Setup has changes waiting"),
+            said(&app).starts_with("Settings has machine changes waiting"),
             "{}",
             said(&app)
         );

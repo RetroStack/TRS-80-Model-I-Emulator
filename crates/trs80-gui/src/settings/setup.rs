@@ -20,6 +20,11 @@ use eframe::egui;
 use trs80_core::{CharGenJumper, CharSet, Doubler, MachineConfig, RamFill, RamSize};
 use trs80_host::MachineView;
 
+/// The window's title, and the floating window's where there is no second window: one name,
+/// [`crate::text::SETTINGS`].
+pub(crate) const TITLE: &str = "TRS-80 — Settings";
+pub(crate) const FALLBACK: &str = crate::text::SETTINGS;
+
 /// Which page of the setup window is showing.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Tab {
@@ -103,7 +108,7 @@ impl App {
         }
         let id = egui::ViewportId::from_hash_of("trs80-setup");
         let builder = egui::ViewportBuilder::default()
-            .with_title("TRS-80 — machine setup")
+            .with_title(TITLE)
             .with_inner_size([640.0, 520.0])
             // The tabs wrap below this, and the footer's buttons still fit on their row.
             .with_min_inner_size(MIN_SETUP);
@@ -112,7 +117,7 @@ impl App {
                 // No multi-window backend. A floating window is worse — it covers the
                 // screen — but it is better than the settings being unreachable.
                 let mut open = true;
-                egui::Window::new("Machine setup")
+                egui::Window::new(FALLBACK)
                     .open(&mut open)
                     .default_width(560.0)
                     .show(ctx, |ui| self.setup_layout(ui, view));

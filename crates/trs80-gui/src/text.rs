@@ -13,9 +13,17 @@ pub(crate) const NO_CONTROLLER: &str = "no floppy controller fitted";
 pub(crate) const FIT_CONTROLLER: &str = "tick \"Floppy controller\" on the Machine tab, then \
      Apply and restart — the controller lives on the Expansion Interface, so that comes too";
 
-/// Why a store switch is refused while Setup holds edits.
+/// The settings window's one name, in its button, its title and every sentence that sends a
+/// person there: the name the Lectern rework gives it. It was "Setup", "machine setup" and
+/// "Machine setup", though it holds General, Display and Input too.
+pub(crate) const SETTINGS: &str = "Settings";
+
+/// The assembler window's one name. Its button is captioned Code, and its tip names it.
+pub(crate) const ASSEMBLER: &str = "Assembler";
+
+/// Why a store switch is refused while Settings holds edits.
 pub(crate) const SETUP_WAITING: &str =
-    "Setup has changes waiting: apply or revert them, then switch";
+    "Settings has machine changes waiting: apply or revert them, then switch";
 
 /// The floppy controller's live state, in one line.
 pub(crate) fn controller_readout(disk: &DiskView) -> String {

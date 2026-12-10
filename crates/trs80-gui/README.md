@@ -46,7 +46,7 @@ machine's input queue, or the ROM's debounce would swallow it.
 | panel | |
 |---|---|
 | the screen | integer-scaled, squeezed to `PIXEL_ASPECT = 0.52` — the real board's dots are twice as tall as they are wide — with optional scanline gaps and green phosphor |
-| toolbar | the machine's switches (power, RESET, pause), the speed slider, what goes in and comes out (media, state slots, disk write-back, screenshot), full screen, and — held at the right-hand edge — the debugger and the machine setup. Icons are drawn from primitives rather than typed as glyphs, because two of the fonts egui bundles are unreliable on some machines |
+| toolbar | the machine's switches (power, RESET, pause), the speed slider, what goes in and comes out (media, state slots, disk write-back, screenshot), full screen, and — held at the right-hand edge — the Assembler, the debugger and Settings. Icons are drawn from primitives rather than typed as glyphs, because two of the fonts egui bundles are unreliable on some machines |
 | status bar | read-only, apart from the lamps: measured MHz, emulated seconds, `PC`, the RAM and Expansion Interface configuration, a lamp per peripheral that opens the tab configuring it, and a marker while an agent is running |
 | settings (**F10**) | machine configuration and restart — RAM, Expansion Interface, controller, doubler and drive count — speed, both cassette decks with record, save and eject, the four floppy drives with head track, write protect and write-back, the speaker checkbox, what a capturing printer printed (read, saved to a text file or cleared, and opened from the printer lamp), what the RS-232 card is plugged into (plugged in, unplugged, what went each way, and the transcript saved, opened from the RS-232 lamp), display options, keyboard mode, RESET and power cycle, and an About group on General: the build as `--version` gives it, where to report a problem, and Copy diagnostics (the build, this computer as `trs80 doctor` reports it, the machine, its ROM's digest and its state, never a key) |
 | media window | two tabs. **Folder** lists the tapes, disks and programs in the media folder, each loaded with a click. **RetroStore** lists the store's Model I titles with their pictures: one is saved into the media folder and started, or booted from drive 0, with a click, and one the machine cannot run says why on hover and offers to switch the machine |
@@ -84,7 +84,7 @@ Linux, the D-Bus connection Orca listens on.
 ## When something goes wrong
 
 Start it with `--no-config` to rule the settings file out. The About group at the foot of
-Setup's General tab copies the diagnostics a report needs: paste them into the issue, with what
+Settings' General tab copies the diagnostics a report needs: paste them into the issue, with what
 you did and what you saw. A panic is kept as `crash-<time>.txt` beside the downloaded skills.
 
 ## Where it sits

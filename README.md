@@ -129,13 +129,13 @@ that assumes it, which is why LDOS's banner reads `Copyright 1991 MISOSYS` this 
 Images are looked for in `--disk-dir`, then `$TRS80_DISK_DIR`, then `./disks`; `trs80 dos
 where` prints that path and what it found in each.
 
-**Settings that stick.** Tick "Save these settings when the window closes" on the setup
+**Settings that stick.** Tick "Save these settings when the window closes" on the Settings
 window's General tab, or press "Save settings now" beside it, and the emulator writes
 `trs80.toml` in the directory it was started from — the machine, the folders below, the
 picture, the sound, what was loaded and what the RS-232 card was plugged into. A bare
 `trs80` there then comes up the way you left it. A `tcp:` endpoint on another computer is
 kept but not dialled from the file, which could be one nobody vetted; it says so, and
-`--serial` or the setup window plugs it in.
+`--serial` or the Settings window plugs it in.
 
 A command-line flag always beats the file, so `trs80 gui --preset base-16k` is a 16K machine
 whatever the file says. `--config FILE` names another file and `--no-config` ignores the
@@ -174,7 +174,7 @@ started; one that comes only as a disk has it put in drive 0 and booted. Either 
 saved into the media folder first, beside whatever is there and never over it, so it is on the
 Folder tab afterwards like anything else. A title this machine cannot run has its button
 greyed, and hovering it says why: a program at 5200 on a 4K machine needs 16K. The same hover
-holds a button that switches the machine to one that can. The switch is made as the edits Setup
+holds a button that switches the machine to one that can. The switch is made as the edits Settings
 would make, so a restart that would lose an unsaved disk or a recording asks first.
 
 `dos fetch` and the RetroStore tab both use whatever downloader the machine already has —
@@ -295,14 +295,14 @@ silent. The capture behind it runs regardless, so an agent can ask what was play
 either way.
 
 The window's toolbar runs left to right from the machine's own switches — power, RESET,
-pause — through the speed slider to what goes in and out of it, with the debugger and the
-machine setup held at the right-hand edge. Everything on it has a tooltip, and the bottom
+pause — through the speed slider to what goes in and out of it, with the Assembler, the debugger and
+Settings held at the right-hand edge. Everything on it has a tooltip, and the bottom
 bar is a readout: the measured clock, emulated time, `PC`, the memory fitted, and a lamp
 per peripheral that opens the tab which configures it.
 
 By key: **F1–F4** speed, **F5** the RESET button, **F6**/**F7** save and restore the state
-slot named on the Program tab, **F8** the media folder, **F9** the debugger, **F10** the
-machine setup. **Esc** is BREAK, **Home** is CLEAR, **Backspace** is the left
+slot named on the Program tab, **F8** the media folder, **F9** the debugger, **F10**
+Settings. **Esc** is BREAK, **Home** is CLEAR, **Backspace** is the left
 arrow. **Cmd-V** (**Ctrl-V** off macOS) types what you copied into the machine at the ROM's
 pace, leaving out and counting anything a Model I has no key for.
 
@@ -438,7 +438,7 @@ schema budget is unchanged. Two are worth calling out:
   their own baud rate, the frame format changes how long a character takes, and
   `--serial` says what is on the other end: `loopback`, `tcp:HOST:PORT` to dial out,
   `listen:PORT` to wait for a connection, or `none` for a card with nothing attached. The
-  setup window's Storage tab, opened from the RS-232 lamp, plugs the card into any of those
+  Settings window's Storage tab, opened from the RS-232 lamp, plugs the card into any of those
   while the machine runs, shows what went each way and saves the transcript. A
   peer on a socket raises carrier and data set ready, with clear to send following the
   card's request, and drops them when it leaves; a `listen:` endpoint then waits for the

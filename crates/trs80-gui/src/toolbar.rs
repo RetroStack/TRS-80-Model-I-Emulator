@@ -386,8 +386,8 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
             // `every_button_reaches_the_accessibility_tree` compares the row by caption, so
             // two the same would make one of them unnameable to a screen reader.
             "Code",
-            "F12 - write assembly, compile it, and run it here; Shift+F12 opens its chat, \
-             where a model can read the machine and edit the source",
+            "F12 - the Assembler: write assembly, compile it, and run it here; Shift+F12 \
+             opens its chat, where a model can read the machine and edit the source",
             Action::Editor,
             held(bar.editor_open),
             true,
@@ -402,8 +402,8 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
         ),
         button(
             Icon::Gear,
-            "Setup",
-            "F10 - the machine itself, its storage, its ROMs and how it is drawn",
+            crate::text::SETTINGS,
+            "F10 - Settings: the machine itself, its storage, its ROMs and how it is drawn",
             Action::Setup,
             State {
                 selected: bar.setup_open,
@@ -486,6 +486,39 @@ mod tests {
         assert!(!write.tip.contains("not in"), "{}", write.tip);
     }
 
+    /// Each window goes by one name in its button, its title, its fallback and its tips:
+    /// "Settings" and "Assembler". Setup was "Setup", "TRS-80 — machine setup" and "Machine
+    /// setup", though it holds General, Display and Input; the assembler was "Code",
+    /// "TRS-80 assembler" and "Assembler".
+    #[test]
+    fn each_window_goes_by_one_name() {
+        let item = |action: Action| {
+            slots(Bar::default())
+                .into_iter()
+                .find_map(|s| match s {
+                    Slot::Button(i) if i.action == action => Some(i),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert_eq!(item(Action::Setup).caption, crate::text::SETTINGS);
+        assert!(item(Action::Editor).tip.contains(crate::text::ASSEMBLER));
+        for title in [
+            crate::settings::setup::TITLE,
+            crate::settings::setup::FALLBACK,
+        ] {
+            assert!(title.contains(crate::text::SETTINGS), "{title}");
+            assert!(!title.to_lowercase().contains("setup"), "{title}");
+        }
+        let editor = crate::editor::Editor::default();
+        assert!(
+            editor.title().starts_with(crate::text::ASSEMBLER),
+            "{}",
+            editor.title()
+        );
+        assert!(!crate::text::SETUP_WAITING.contains("Setup"));
+    }
+
     /// What the bar reads as, left to right, with `|` for a gap.
     fn reading(bar: Bar) -> String {
         slots(bar)
@@ -509,7 +542,7 @@ mod tests {
     fn the_toolbar_is_in_its_documented_order() {
         assert_eq!(
             reading(Bar::default()),
-            "Power Reset Pause | speed | Media Save Load Write Shot | Full >> Code Debug Setup"
+            "Power Reset Pause | speed | Media Save Load Write Shot | Full >> Code Debug Settings"
         );
     }
 
@@ -517,7 +550,7 @@ mod tests {
     ///
     /// The machine's own switches lead, in hardware order — Power, then RESET, then
     /// stopping it where it stands — and the two windows are held at the right-hand edge
-    /// with Setup last. Both ends are a deliberate choice rather than a consequence of
+    /// with Settings last. Both ends are a deliberate choice rather than a consequence of
     /// the order things were added, which is the whole reason this file exists.
     ///
     /// Worth knowing when changing it: neither Power nor Reset asks for confirmation, and
@@ -528,7 +561,11 @@ mod tests {
         let read = reading(Bar::default());
         let words: Vec<&str> = read.split(' ').collect();
         assert_eq!(&words[..3], &["Power", "Reset", "Pause"], "in {read:?}");
-        assert_eq!(words.last(), Some(&"Setup"), "Setup goes last in {read:?}");
+        assert_eq!(
+            words.last(),
+            Some(&"Settings"),
+            "Settings goes last in {read:?}"
+        );
         assert_eq!(
             words[words.len() - 2],
             "Debug",
@@ -825,7 +862,7 @@ mod tests {
                 "Debug",
                 // The badge count rides along on the label, so the number of changes
                 // waiting on a restart is readable and testable rather than only painted.
-                "Setup (3 waiting)",
+                "Settings (3 waiting)",
             ],
             "the buttons should be in the tree, in order, with their captions"
         );

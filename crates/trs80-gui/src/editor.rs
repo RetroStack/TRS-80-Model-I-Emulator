@@ -181,9 +181,9 @@ impl Editor {
     }
 
     /// What to put in the title bar: the file, and whether it is unsaved.
-    fn title(&self) -> String {
+    pub(crate) fn title(&self) -> String {
         let mark = if self.dirty { " *" } else { "" };
-        format!("TRS-80 assembler - {}{mark}", self.name())
+        format!("{} — {}{mark}", crate::text::ASSEMBLER, self.name())
     }
 
     /// Can this buffer be replaced without losing work?
@@ -456,7 +456,7 @@ impl App {
                 // No multi-window backend. Covering the machine is worse than a separate
                 // window but better than having no editor.
                 let mut open = true;
-                egui::Window::new("Assembler")
+                egui::Window::new(crate::text::ASSEMBLER)
                     .open(&mut open)
                     .default_size([760.0, 620.0])
                     .show(ctx, |ui| toggled = self.editor_layout(ui, view));

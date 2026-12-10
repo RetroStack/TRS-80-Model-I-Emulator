@@ -99,9 +99,10 @@ pub fn basic(args: BasicArgs) -> Result<()> {
 }
 
 /// The token table is read out of the ROM being shipped, not from a table maintained
-/// here, so the CLI and the machine cannot disagree about what a keyword is.
-fn tokens() -> Tokens {
-    Tokens::from_rom(&trs80_core::Roms::embedded().system).unwrap_or_else(Tokens::level2)
+/// here, so the CLI and the machine cannot disagree about what a keyword is. `tape extract`
+/// detokenises with it too.
+pub(crate) fn tokens() -> Tokens {
+    Tokens::from_rom_or_level2(&trs80_core::Roms::embedded().system)
 }
 
 fn tokenize(a: TokenizeArgs) -> Result<()> {

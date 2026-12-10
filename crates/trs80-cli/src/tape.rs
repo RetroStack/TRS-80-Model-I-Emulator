@@ -199,8 +199,7 @@ fn extract(a: ExtractArgs) -> Result<()> {
     match trs80_tape::file::parse_tape(&bytes) {
         Some(TapeFile::Basic { payload, .. }) => {
             let out = if want_source {
-                let tokens = trs80_basic::Tokens::from_rom(&trs80_core::Roms::embedded().system)
-                    .unwrap_or_else(trs80_basic::Tokens::level2);
+                let tokens = crate::basic::tokens();
                 let p = trs80_basic::Program::from_image(&payload)?;
                 trs80_basic::detokenize(&p, &tokens).into_bytes()
             } else {

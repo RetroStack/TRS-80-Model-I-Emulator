@@ -270,11 +270,13 @@ impl Agent {
             ("save", "bas") => {
                 let (tokens, image) = self.session.with(|ctx| {
                     let m = &ctx.machine;
-                    let (start, end) = (m.read_u16(0x40A4), m.read_u16(0x40F9));
+                    let (start, end) = (
+                        m.read_u16(trs80_basic::TXTTAB),
+                        m.read_u16(trs80_basic::VARTAB),
+                    );
                     let image: Vec<u8> = (start..end).map(|a| m.peek(a)).collect();
                     (
-                        trs80_basic::Tokens::from_rom(&m.roms().system)
-                            .unwrap_or_else(trs80_basic::Tokens::level2),
+                        trs80_basic::Tokens::from_rom_or_level2(&m.roms().system),
                         image,
                     )
                 });

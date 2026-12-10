@@ -1106,12 +1106,12 @@ impl Agent {
                 format!(
                     "TXTTAB={:04X} VARTAB={:04X} ARYTAB={:04X} STREND={:04X} \
                      FRETOP={:04X} MEMSIZ={:04X} CURLIN={:04X}",
-                    m.read_u16(0x40A4),
-                    m.read_u16(0x40F9),
-                    m.read_u16(0x40FB),
-                    m.read_u16(0x40FD),
+                    m.read_u16(trs80_basic::TXTTAB),
+                    m.read_u16(trs80_basic::VARTAB),
+                    m.read_u16(trs80_basic::ARYTAB),
+                    m.read_u16(trs80_basic::STREND),
                     m.read_u16(0x40D6),
-                    m.read_u16(0x40B1),
+                    m.read_u16(trs80_basic::MEMSIZ),
                     m.read_u16(0x40A7)
                 )
             });
@@ -1363,8 +1363,7 @@ impl Agent {
     fn inject_basic(&mut self, src: &str) -> Result<String, ToolError> {
         let tokens = self
             .session
-            .with(|ctx| trs80_basic::Tokens::from_rom(&ctx.machine.roms().system))
-            .unwrap_or_else(trs80_basic::Tokens::level2);
+            .with(|ctx| trs80_basic::Tokens::from_rom_or_level2(&ctx.machine.roms().system));
         let program = trs80_basic::tokenize(src, &tokens).map_err(|e| {
             let lines = e.iter().map(|d| d.to_string()).collect();
             bad(cut_list(lines, 20, 0).trim_end().to_string())
@@ -1378,10 +1377,10 @@ impl Agent {
         })?;
 
         let (txttab, memsiz, first) = self.session.with(|ctx| {
-            let txttab = ctx.machine.read_u16(0x40A4);
+            let txttab = ctx.machine.read_u16(trs80_basic::TXTTAB);
             (
                 txttab,
-                ctx.machine.read_u16(0x40B1),
+                ctx.machine.read_u16(trs80_basic::MEMSIZ),
                 ctx.machine.read_u16(txttab),
             )
         });
@@ -1412,7 +1411,11 @@ impl Agent {
             m.write_bytes(txttab, &image);
             // VARTAB, ARYTAB and STREND are the only pointers that move with the size
             // of the program; CLEAR derives the latter two from the first (1B83).
-            for addr in [0x40F9u16, 0x40FB, 0x40FD] {
+            for addr in [
+                trs80_basic::VARTAB,
+                trs80_basic::ARYTAB,
+                trs80_basic::STREND,
+            ] {
                 m.write_bytes(addr, &vartab.to_le_bytes());
             }
         });

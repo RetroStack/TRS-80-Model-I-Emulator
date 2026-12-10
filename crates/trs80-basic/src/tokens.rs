@@ -88,6 +88,12 @@ impl Tokens {
         }
     }
 
+    /// The table in `rom`, or the built-in Level II one when `rom` holds none that passes
+    /// [`from_rom`](Self::from_rom)'s check: what every caller with a machine's ROM wants.
+    pub fn from_rom_or_level2(rom: &[u8]) -> Tokens {
+        Tokens::from_rom(rom).unwrap_or_else(Tokens::level2)
+    }
+
     /// Read the table out of a system ROM image.
     ///
     /// Returns `None` unless the result passes a sanity check, so a Level I image or
@@ -217,6 +223,18 @@ pub fn fold(c: u8) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A ROM with a table gives its own; one without, a Level I image or a stub, gives the
+    /// built-in Level II table. Four callers each wrote the fallback out.
+    #[test]
+    fn a_rom_without_a_table_falls_back_to_level_two() {
+        let rom = trs80_core::Roms::embedded().system;
+        assert_eq!(
+            Tokens::from_rom_or_level2(&rom),
+            Tokens::from_rom(&rom).unwrap()
+        );
+        assert_eq!(Tokens::from_rom_or_level2(&[0u8; 16]), Tokens::level2());
+    }
 
     #[test]
     fn the_built_in_table_matches_the_rom() {

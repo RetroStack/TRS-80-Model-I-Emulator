@@ -67,7 +67,7 @@ pub fn tape(args: TapeArgs) -> Result<()> {
 
 /// Read any container down to the byte stream a tape carries.
 fn stream(path: &Path, baud: u32) -> Result<(Vec<u8>, Container)> {
-    let fmt = Container::of_path(path);
+    let fmt = Container::of_path(path)?;
     if !fmt.is_tape() {
         bail!("{} is not a tape container", path.display());
     }
@@ -82,7 +82,7 @@ fn stream(path: &Path, baud: u32) -> Result<(Vec<u8>, Container)> {
 
 fn convert(a: ConvertArgs) -> Result<()> {
     let (bytes, from) = stream(&a.input, a.baud)?;
-    let to = Container::of_path(&a.output);
+    let to = Container::of_path(&a.output)?;
     if !to.is_tape() {
         bail!("{} is not a tape container", a.output.display());
     }
@@ -101,7 +101,7 @@ fn convert(a: ConvertArgs) -> Result<()> {
 
 fn info(a: InfoArgs) -> Result<()> {
     let raw = crate::read_file(&a.input)?;
-    let fmt = Container::of_path(&a.input);
+    let fmt = Container::of_path(&a.input)?;
     if !fmt.is_tape() {
         bail!("{} is not a tape container", a.input.display());
     }

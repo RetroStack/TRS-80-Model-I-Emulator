@@ -126,7 +126,7 @@ fn tokenize(a: TokenizeArgs) -> Result<()> {
     let fmt = match &a.format {
         Some(f) => Container::parse(f)?,
         None if a.out.as_os_str() == "-" => Container::Bin,
-        None => Container::of_path(&a.out),
+        None => Container::of_path(&a.out)?,
     };
     let bytes = match fmt {
         Container::Bin => image,
@@ -160,7 +160,7 @@ fn detokenize(a: DetokenizeArgs) -> Result<()> {
     let raw = crate::read_file(&a.input)?;
     let fmt = match &a.format {
         Some(f) => Container::parse(f)?,
-        None => Container::of_path(&a.input),
+        None => Container::of_path(&a.input)?,
     };
 
     // A raw image is the payload directly; a tape has to be un-framed first, and its

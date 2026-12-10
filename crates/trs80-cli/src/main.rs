@@ -382,7 +382,9 @@ impl MachineArgs {
             let found = trs80_host::Settings::read(&path)?;
             let found = Self::vetted(found, &path, true)?;
             self.settings = Some(Self::without_missing_media(found));
-            self.settings_path = Some(path);
+            // In full, as the field promises: a save later goes to this file whatever the
+            // directory is by then.
+            self.settings_path = Some(std::path::absolute(&path).unwrap_or(path));
             return Ok(());
         }
         if !discover {
@@ -879,8 +881,14 @@ impl MachineArgs {
     /// false`, the readability pre-check, and the choice between booting a disk and
     /// booting BASIC. A parallel field would have been invisible to all four, and the
     /// machine would have come up at a BASIC prompt holding a DOS it never read.
+    ///
+    /// With `--ei false` there is no controller, so a disk the settings remembered is left
+    /// out (`session` says so) and only a typed one counts, which `config` then refuses.
     fn disks(&self) -> Result<[Option<PathBuf>; 4]> {
-        let saved = self.saved_media();
+        let saved = match self.ei {
+            Some(false) => Default::default(),
+            _ => self.saved_media(),
+        };
         let drive0 = match self.dos()? {
             // `--dos` names drive 0 and wins over anything remembered there. The clash
             // check in `dos()` stays keyed on `--disk0` the flag, so a disk the emulator
@@ -980,6 +988,22 @@ impl MachineArgs {
         // controller about 151,000 T-states in, which is under a millisecond of wall
         // clock unthrottled, so posting them afterwards is a race.
         let disks = self.disks()?;
+        // Left out by `disks`, and said, as a remembered deck-1 tape is below.
+        if self.ei == Some(false) {
+            let saved = self.saved_media();
+            for (n, path) in [saved.disk0, saved.disk1, saved.disk2, saved.disk3]
+                .into_iter()
+                .enumerate()
+            {
+                if let Some(path) = path {
+                    eprintln!(
+                        "trs80: {} was remembered in drive {n}, and --ei false leaves no floppy \
+                         controller, so it was not loaded",
+                        path.display()
+                    );
+                }
+            }
+        }
 
         // Checked here rather than where they are opened. Both sites below sit inside
         // closures returning `HostError`, so `with_context` cannot reach them, and what
@@ -1492,7 +1516,8 @@ struct ServeArgs {
     /// every other route, which loopback alone is enough for.
     #[arg(long)]
     allow_upload: bool,
-    /// Where uploads are written. Implies `--allow-upload`.
+    /// Where uploads are written. On its own, uploads come from this machine only; with
+    /// `--allow-upload`, from the page wherever it is opened.
     ///
     /// Without it they go to a directory under the system temp dir, emptied at the
     /// start of every run — an upload is a thing you are doing now, not a collection.
@@ -2068,6 +2093,16 @@ fn mcp(args: McpArgs) -> Result<()> {
     Ok(())
 }
 
+impl ServeArgs {
+    /// Whether an upload may come from off this machine: `--allow-upload` alone says so.
+    /// `--upload-dir` on its own takes uploads from loopback only; with both they come from
+    /// the page wherever it is opened. It read as true whenever uploads were on at all, so the
+    /// refusal the server has for off-loopback uploads could never be given.
+    fn remote_uploads(&self) -> bool {
+        self.allow_upload
+    }
+}
+
 fn serve(args: ServeArgs) -> Result<()> {
     let session = args.machine.session()?;
     if !args.no_boot {
@@ -2107,9 +2142,8 @@ fn serve(args: ServeArgs) -> Result<()> {
     }
     let mut server = trs80_http::Server::with_agent(agent);
     if let Some(up) = uploads {
-        let remote = args.allow_upload || args.upload_dir.is_some();
         println!("uploads are written to {}", up.path().display());
-        server = server.with_uploads(up, remote);
+        server = server.with_uploads(up, args.remote_uploads());
     }
     // Off-loopback, the token is the only way in — and the server must not hand it out
     // itself, or the gate means nothing. So it is printed here, and the URL carries it:
@@ -2128,13 +2162,16 @@ fn serve(args: ServeArgs) -> Result<()> {
             addr.ip(),
             args.machine.root()?.path().display(),
         );
-        if args.allow_upload || args.upload_dir.is_some() {
+        let into = server
+            .uploads_path()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        if args.remote_uploads() {
+            eprintln!("trs80: uploads are on, so they can also write files into {into}.");
+        } else if args.upload_dir.is_some() {
             eprintln!(
-                "trs80: uploads are on, so they can also write files into {}.",
-                server
-                    .uploads_path()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_default()
+                "trs80: uploads into {into} are taken from this machine only; \
+                 --allow-upload takes them from anywhere the page is opened."
             );
         }
     }
@@ -2481,6 +2518,41 @@ mod tests {
             let e = args.config().expect_err("must be refused").to_string();
             assert!(e.contains("--ei false says there is none"), "{e}");
         }
+    }
+
+    /// A disk the settings remembered is left out by `--ei false`, not blamed on a flag. It was
+    /// refused as "--disk0..3 needs an Expansion Interface", for a flag nobody typed, so a
+    /// saved disk machine could not be started without one at all.
+    #[test]
+    fn no_interface_leaves_a_remembered_disk_out_rather_than_refusing() {
+        let args = MachineArgs {
+            ei: Some(false),
+            settings: Some(saved_percom_with_a_disk()),
+            ..Default::default()
+        };
+        let cfg = args
+            .config()
+            .expect("a remembered disk is not a typed flag");
+        assert!(cfg.ei.is_none());
+        assert_eq!(args.disks().unwrap(), [None, None, None, None]);
+    }
+
+    /// A settings file named by a relative `--config` is remembered by its full path, as the
+    /// field says, so a save later finds it whatever the directory is by then.
+    #[test]
+    fn a_relative_config_is_remembered_by_its_full_path() {
+        let name = format!("settings-test-{}.toml", std::process::id());
+        std::fs::write(&name, "").unwrap();
+        let mut args = MachineArgs {
+            config_file: Some(PathBuf::from(&name)),
+            ..Default::default()
+        };
+        let loaded = args.load_settings(false);
+        let _ = std::fs::remove_file(&name);
+        loaded.unwrap();
+        let path = args.settings_path.clone().unwrap();
+        assert!(path.is_absolute(), "{}", path.display());
+        assert!(path.ends_with(&name));
     }
 
     #[test]
@@ -3080,6 +3152,19 @@ mod tests {
         let run = Cli::try_parse_from(["trs80", "run"]).unwrap().command;
         let gui = Cli::try_parse_from(["trs80", "gui"]).unwrap().command;
         let mcp = Cli::try_parse_from(["trs80", "mcp"]).unwrap().command;
+        // `--upload-dir` alone takes uploads from this machine only, as the refusal says;
+        // `--allow-upload` takes them from anywhere the page is opened. Either one set it.
+        for (flags, remote) in [
+            (&["--upload-dir", "up"][..], false),
+            (&["--allow-upload"][..], true),
+            (&["--allow-upload", "--upload-dir", "up"][..], true),
+        ] {
+            let argv = ["trs80", "serve"].iter().chain(flags.iter());
+            let Some(Command::Serve(a)) = Cli::try_parse_from(argv).unwrap().command else {
+                panic!("not serve");
+            };
+            assert_eq!(a.remote_uploads(), remote, "{flags:?}");
+        }
         let serve = Cli::try_parse_from(["trs80", "serve"]).unwrap().command;
         let tool = Cli::try_parse_from(["trs80", "tool", "{}"])
             .unwrap()

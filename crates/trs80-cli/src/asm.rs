@@ -127,7 +127,7 @@ pub fn asm(args: AsmArgs) -> Result<()> {
     if let Some(path) = &args.out {
         let fmt = match &args.format {
             Some(f) => Container::parse(f)?,
-            None => Container::of_path(path),
+            None => Container::of_path(path)?,
         };
         let name = args
             .name

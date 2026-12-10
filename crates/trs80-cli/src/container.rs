@@ -36,17 +36,23 @@ impl Container {
         }
     }
 
-    /// The tape containers by `trs80-tape`'s table, the flat images by this one, and a tape for
-    /// anything else.
-    pub fn of_path(path: &Path) -> Container {
+    /// The tape containers by `trs80-tape`'s table, the flat images by this one.
+    ///
+    /// Anything else is refused, naming what is known. It was read as a tape, so `tape info
+    /// notes.txt` decoded a text file as one, and `-o prog` wrote a tape nobody asked for.
+    pub fn of_path(path: &Path) -> Result<Container> {
         let ext = path.extension().and_then(|e| e.to_str());
         if let Some(tape) = ext.and_then(Format::from_extension) {
-            return Container::of_tape(tape);
+            return Ok(Container::of_tape(tape));
         }
         match ext.map(|e| e.to_ascii_lowercase()).as_deref() {
-            Some("cmd") => Container::Cmd,
-            Some("bin" | "rom" | "obj") => Container::Bin,
-            _ => Container::Cas,
+            Some("cmd") => Ok(Container::Cmd),
+            Some("bin" | "rom" | "obj") => Ok(Container::Bin),
+            _ => anyhow::bail!(
+                "{}: the name does not say what it holds; use .cas, .cpt or .wav for a tape, \
+                 .cmd for a /CMD program, or .bin, .rom or .obj for a flat image",
+                path.display()
+            ),
         }
     }
 
@@ -128,7 +134,7 @@ mod tests {
             ("cpt", TapeFormat::Cpt),
         ] {
             let path = std::path::PathBuf::from(format!("tape.{ext}"));
-            let here = Container::of_path(&path);
+            let here = Container::of_path(&path).unwrap();
             let there = trs80_host::tape_format_of(&path);
             assert_eq!(there, want, "trs80-host maps .{ext} elsewhere");
             let equivalent = match here {
@@ -145,16 +151,23 @@ mod tests {
     #[test]
     fn extensions_are_matched_without_regard_to_case() {
         assert_eq!(
-            Container::of_path(std::path::Path::new("A.WAV")),
+            Container::of_path(std::path::Path::new("A.WAV")).unwrap(),
             Container::Wav
         );
         assert_eq!(
-            Container::of_path(std::path::Path::new("A.Cpt")),
+            Container::of_path(std::path::Path::new("A.Cpt")).unwrap(),
             Container::Cpt
         );
-        assert_eq!(
-            Container::of_path(std::path::Path::new("A.unknown")),
-            Container::Cas
-        );
+        // And one it does not know is refused, naming the ones it does: it was read as a
+        // tape, so `tape info notes.txt` decoded a text file as one.
+        for name in ["notes.txt", "A.unknown", "no-extension"] {
+            let e = Container::of_path(std::path::Path::new(name))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                e.contains(name) && e.contains(".cas") && e.contains(".cmd"),
+                "{e}"
+            );
+        }
     }
 }

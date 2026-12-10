@@ -1733,13 +1733,7 @@ fn main() -> Result<()> {
             // A preset is a machine. Everything that was fitted to a machine rather
             // than built into one is a flag, and the flags are not discoverable from a
             // list of machine names — which is why `ei-48k-lowercase` existed at all.
-            println!(
-                "\nModifications fit any of them, and are flags rather than presets:\n  \
-                 --lowercase   the lowercase modification: a seventh bit of video RAM \
-                 and the\n                character generator to show it. \
-                 `--dos` turns it on by itself for\n                a system that \
-                 assumes it."
-            );
+            println!("\n{}", modifications());
             Ok(())
         }
     }
@@ -1776,6 +1770,31 @@ fn waited(out: &trs80_agent::Response) -> String {
     } else {
         format!("reached at {at} ms of emulated time")
     }
+}
+
+/// What `presets` says after the machines: the modifications, which are flags. The mod is
+/// described as every front end describes it, from the core, and wrapped under its flag.
+fn modifications() -> String {
+    let words = format!(
+        "the lowercase modification: {}. `--dos` turns it on by itself for a system that \
+         assumes it.",
+        trs80_core::config::LOWERCASE_MOD_IS
+    );
+    let (mut lines, mut line) = (Vec::new(), String::new());
+    for word in words.split_whitespace() {
+        if !line.is_empty() && line.len() + 1 + word.len() > 62 {
+            lines.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    lines.push(line);
+    format!(
+        "Modifications fit any of them, and are flags rather than presets:\n  --lowercase   {}",
+        lines.join("\n                ")
+    )
 }
 
 /// The line `serve` prints for its address: a link that works when pasted. A wildcard bind,
@@ -2558,6 +2577,21 @@ mod tests {
         let any = "0.0.0.0:8080".parse().unwrap();
         assert!(!link_line(any, Some("")).contains("?token="));
         assert!(link_line(any, Some("abc")).contains("?token=abc"));
+    }
+
+    /// `presets` describes the lowercase modification as every front end does, from the core: it
+    /// said "a seventh bit of video RAM", where the core said an eighth.
+    #[test]
+    fn presets_says_the_modification_as_the_core_does() {
+        let said = modifications()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            said.contains(trs80_core::config::LOWERCASE_MOD_IS),
+            "{said}"
+        );
+        assert!(!said.contains("seventh"), "{said}");
     }
 
     /// The help says what a person needs. Rationale written for the next programmer showed up

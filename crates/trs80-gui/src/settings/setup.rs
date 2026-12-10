@@ -267,10 +267,10 @@ impl App {
 
             self.row(ui, Field::Lowercase, "Lowercase modification");
             let mut on = self.model.config().lowercase_mod;
-            let tick = ui.checkbox(&mut on, "fitted").on_hover_text(
-                "a seventh bit of video RAM and a character generator that \
-                 decodes it. Fits any machine, which is why it is not a preset.",
-            );
+            let tick = ui.checkbox(&mut on, "fitted").on_hover_text(format!(
+                "{}. Fits any machine, which is why it is not a preset.",
+                trs80_core::config::LOWERCASE_MOD_IS
+            ));
             crate::ticked(&tick, on, "Lowercase modification fitted");
             if tick.changed() {
                 self.model.set(Edit::Lowercase(on));
@@ -352,10 +352,9 @@ impl App {
         Self::grid("machine-ei").show(ui, |ui| {
             self.row(ui, Field::Ei, "Expansion Interface");
             let mut ei = self.model.config().has_ei();
-            let tick = ui.checkbox(&mut ei, "fitted").on_hover_text(
-                "RAM above 16K, the clock, the printer port, the floppy \
-                 controller and the RS-232 card all live on it",
-            );
+            let tick = ui
+                .checkbox(&mut ei, "fitted")
+                .on_hover_text(format!("{} all live on it", trs80_core::config::EI_CARRIES));
             crate::ticked(&tick, ei, "Expansion Interface fitted");
             if tick.changed() {
                 self.model.set(Edit::Ei(ei));

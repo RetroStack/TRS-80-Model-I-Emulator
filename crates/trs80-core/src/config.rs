@@ -312,13 +312,24 @@ pub enum PrinterConfig {
     Capture,
 }
 
+/// What the lowercase modification is, as every front end says it: the window's tip and lamp,
+/// `trs80 presets` and both phones' Setup. The core called it an eighth video RAM bit and the
+/// window a seventh, counting from different ends; the bit's name says it once.
+pub const LOWERCASE_MOD_IS: &str = "video RAM bit D6, which the stock board leaves out, and a \
+     character generator that decodes it";
+
+/// What lives on the Expansion Interface, as every front end says it. The window said RAM above
+/// 16K, a size, and the phones everything above 32K, an address, which read as two answers.
+pub const EI_CARRIES: &str = "RAM above 16K (addresses 8000 and up), the clock, the printer \
+     port, the floppy controller and the RS-232 card";
+
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub struct MachineConfig {
     pub ram: RamSize,
     /// `None` for a bare keyboard unit.
     pub ei: Option<EiConfig>,
-    /// The lowercase modification: an eighth video RAM bit plus a character generator
-    /// that decodes it, so codes `60–7F` render as real lowercase.
+    /// The lowercase modification: [`LOWERCASE_MOD_IS`], so codes `60–7F` render as real
+    /// lowercase.
     pub lowercase_mod: bool,
     pub ram_fill: RamFill,
     pub video: VideoConfig,

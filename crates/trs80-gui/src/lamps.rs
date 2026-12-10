@@ -310,11 +310,10 @@ pub fn tip(
         Which::Lowercase => {
             if cfg.lowercase_mod {
                 lines.push("lowercase modification fitted".into());
-                lines.push(
-                    "the video RAM bit the stock board leaves out, and a character \
-                     generator that decodes it, so 60-7F arrive as real lowercase"
-                        .into(),
-                );
+                lines.push(format!(
+                    "{}, so 60-7F arrive as real lowercase",
+                    trs80_core::config::LOWERCASE_MOD_IS
+                ));
             } else {
                 lines.push("no lowercase modification".into());
                 lines.push(

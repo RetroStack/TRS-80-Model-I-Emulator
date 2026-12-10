@@ -27,7 +27,11 @@ const CAPTIONED: [&str; 8] = [
 /// What each switch is, a sentence under its name, the same on both phones.
 fn caption(key: &str) -> &'static str {
     match key {
-        "ei" => "Everything above 32K lives on it, and so does every card",
+        // As the core says them, capitalised: see `trs80_core::config`.
+        "ei" => {
+            "RAM above 16K (addresses 8000 and up), the clock, the printer port, the floppy \
+             controller and the RS-232 card all live on it"
+        }
         "rtc" => "A 40 Hz interrupt — this machine's only interrupt source",
         "rs232" => "Ports E8 to EB",
         "controller" => {
@@ -37,7 +41,7 @@ fn caption(key: &str) -> &'static str {
         "drive0" => "The one the ROM boots from",
         "drive" => "Another drive on the same cable",
         "lowercase" => {
-            "The video RAM bit the stock board leaves out, and a character generator that \
+            "Video RAM bit D6, which the stock board leaves out, and a character generator that \
              decodes it"
         }
         "allowWide" => {
@@ -333,6 +337,22 @@ mod tests {
                 .contains("35, 40, 77 or 80")
         );
         assert!(ask(json!({ "field": "turbo", "value": true })).contains("turbo"));
+    }
+
+    /// The lowercase modification and the interface are said as every front end says them,
+    /// from the core: the phones said "everything above 32K", where the window said RAM above
+    /// 16K, and the mod was a seventh bit or an eighth, counted from either end.
+    #[test]
+    fn the_captions_say_what_every_front_end_says() {
+        use trs80_core::config::{EI_CARRIES, LOWERCASE_MOD_IS};
+        assert_eq!(
+            caption("lowercase").to_lowercase(),
+            LOWERCASE_MOD_IS.to_lowercase()
+        );
+        assert_eq!(
+            caption("ei").to_lowercase(),
+            format!("{EI_CARRIES} all live on it").to_lowercase()
+        );
     }
 
     /// Every switch on a phone's Setup has a caption, served from here so both say the same.

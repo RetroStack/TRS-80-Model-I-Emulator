@@ -69,6 +69,8 @@ pub enum UploadError {
     Spent,
     /// Something is already called that.
     Exists,
+    /// The body ended before its Content-Length said it would.
+    Truncated,
     Io(std::io::Error),
 }
 
@@ -89,6 +91,9 @@ impl std::fmt::Display for UploadError {
                 BUDGET >> 20
             ),
             UploadError::Exists => write!(f, "a file of that name is already here"),
+            UploadError::Truncated => {
+                write!(f, "the body was shorter than its Content-Length said")
+            }
             UploadError::Io(e) => write!(f, "{e}"),
         }
     }
@@ -285,7 +290,7 @@ fn copy(file: &mut std::fs::File, len: usize, body: &mut impl Read) -> Result<()
         let got = body.read(&mut buf[..want]).map_err(UploadError::Io)?;
         if got == 0 {
             // The peer promised more than it sent; a short file must not look complete.
-            return Err(UploadError::Name("the body was shorter than it claimed"));
+            return Err(UploadError::Truncated);
         }
         file.write_all(&buf[..got]).map_err(UploadError::Io)?;
         left -= got;
@@ -304,6 +309,19 @@ impl Drop for UploadDir {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A body shorter than its Content-Length is said to be short, not filed as a bad name.
+    #[test]
+    fn a_short_body_is_said_to_be_short() {
+        let dir = std::env::temp_dir().join(format!("trs80-short-{}", std::process::id()));
+        let d = UploadDir::at(&dir).unwrap();
+        let err = d
+            .accept("game.cas", 100, &mut std::io::Cursor::new(vec![0u8; 10]))
+            .unwrap_err();
+        assert!(matches!(err, UploadError::Truncated), "{err}");
+        assert!(err.to_string().contains("shorter"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn dir() -> UploadDir {
         let mut p = std::env::temp_dir();

@@ -1781,7 +1781,8 @@ fn waited(out: &trs80_agent::Response) -> String {
 /// The line `serve` prints for its address: a link that works when pasted. A wildcard bind,
 /// `0.0.0.0` or `::`, is no address a browser can open, so its line says what goes there.
 fn link_line(addr: std::net::SocketAddr, token: Option<&str>) -> String {
-    let link = match token {
+    // An empty token is none: a run whose randomness failed has no link that works.
+    let link = match token.filter(|t| !t.is_empty()) {
         Some(t) => format!("http://{addr}/?token={t}"),
         None => format!("http://{addr}"),
     };
@@ -2338,6 +2339,12 @@ fn serve(args: ServeArgs) -> Result<()> {
     // itself, or the gate means nothing. So it is printed here, and the URL carries it:
     // the operator copies a link that works, rather than being told a header to set by
     // hand in a browser that cannot set one.
+    if !server.has_token() {
+        eprintln!(
+            "trs80: there was no randomness for an access token, so only loopback requests \
+             are answered and uploads from elsewhere are refused"
+        );
+    }
     if addr.ip().is_loopback() {
         println!("{}", link_line(addr, None));
     } else {
@@ -2543,6 +2550,14 @@ mod tests {
             .to_string();
         assert!(help.contains("NONE|PERCOM|RADIOSHACK"), "{help}");
         assert!(!help.contains("PERCOM|TANDY"), "{help}");
+    }
+
+    /// A run whose randomness failed has no token, and its link carries none.
+    #[test]
+    fn a_run_with_no_token_prints_no_token_link() {
+        let any = "0.0.0.0:8080".parse().unwrap();
+        assert!(!link_line(any, Some("")).contains("?token="));
+        assert!(link_line(any, Some("abc")).contains("?token=abc"));
     }
 
     /// The help says what a person needs. Rationale written for the next programmer showed up

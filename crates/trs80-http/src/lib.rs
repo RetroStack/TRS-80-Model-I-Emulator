@@ -306,6 +306,12 @@ impl Server {
         &self.token
     }
 
+    /// Whether this run has a token: not when the randomness source failed, which leaves
+    /// off-loopback calls and uploads refused.
+    pub fn has_token(&self) -> bool {
+        !self.token.is_empty()
+    }
+
     /// Whether a request may see this machine at all.
     ///
     /// Every route is gated on this, not just `POST /tool`. `GET /` used to be open,
@@ -317,16 +323,21 @@ impl Server {
     /// The token is accepted from the query string as well as the header because an
     /// `<img>` tag cannot send a header — the page's own picture requests are plain
     /// GETs the browser makes, so a header-only gate would refuse every frame.
-    fn may_view(&self, peer: Option<IpAddr>, host: &str, token: &str) -> Result<(), &'static str> {
+    fn may_view(&self, peer: Option<IpAddr>, host: &str, token: &str) -> Result<(), String> {
         // `self.token` is empty only when the randomness source failed. An absent
         // header is also empty, so comparing the two would make that case *allow*
         // everything — the token has to be checked for existence separately, or the
         // failure of the entropy source becomes the removal of the check.
         if !is_local(peer, host) && (self.token.is_empty() || token != self.token) {
-            return Err(
-                "this server answers on loopback only; reach it at 127.0.0.1, \
-                        or use the ?token= URL it printed at startup",
-            );
+            // The Host it refused, quoted, and the token link only for a run that printed
+            // one: a loopback run prints none, and a proxy that rewrites Host sent people to
+            // look for it.
+            return Err(format!(
+                "Host {:?} is not loopback, and this server answers loopback only: reach it at \
+                 127.0.0.1 or localhost, or with the ?token= link it printed at startup, if it \
+                 printed one",
+                host.chars().take(100).collect::<String>()
+            ));
         }
         Ok(())
     }
@@ -350,13 +361,13 @@ impl Server {
         host: &str,
         origin: &str,
         token: &str,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), String> {
         self.may_view(peer, host, token)?;
         if !origin.is_empty()
             && origin != format!("http://{host}")
             && origin != format!("https://{host}")
         {
-            return Err("cross-origin POST refused");
+            return Err("cross-origin POST refused".to_string());
         }
         Ok(())
     }
@@ -551,7 +562,10 @@ impl Server {
             let why = if path == "/upload" {
                 upload::UploadError::TooLarge.to_string()
             } else {
-                "body too large".to_string()
+                format!(
+                    "body too large: a call may be at most {} MB",
+                    MAX_BODY >> 20
+                )
             };
             return refuse(&mut stream, 413, why.as_bytes());
         }
@@ -692,7 +706,7 @@ impl Server {
                     );
                 }
                 if let Err(why) = self.may_call(peer, &host, &origin, &token) {
-                    return drain(&mut stream, &mut reader, 403, why);
+                    return drain(&mut stream, &mut reader, 403, &why);
                 }
                 if !is_local(peer, &host) && !self.remote_uploads {
                     return drain(
@@ -782,6 +796,23 @@ fn refuse(stream: &mut TcpStream, status: u16, body: &[u8]) -> std::io::Result<(
     reply(stream, status, "text/plain", body)
 }
 
+/// Every status this server sends, by name. "Error" covered three of them, 403, 413 and 500,
+/// and later 409, and a client logging the status line learned only that something had gone
+/// wrong, not whether it was refused, too big, or broken.
+fn reason(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        400 => "Bad Request",
+        403 => "Forbidden",
+        404 => "Not Found",
+        409 => "Conflict",
+        411 => "Length Required",
+        413 => "Payload Too Large",
+        500 => "Internal Server Error",
+        _ => "Error",
+    }
+}
+
 fn reply(stream: &mut TcpStream, status: u16, mime: &str, body: &[u8]) -> std::io::Result<()> {
     // For the request log: the status, and for a refusal its reason, which these bodies are.
     ANSWERED.with(|a| {
@@ -792,19 +823,7 @@ fn reply(stream: &mut TcpStream, status: u16, mime: &str, body: &[u8]) -> std::i
         };
         *a.borrow_mut() = (status, why);
     });
-    // Every status this server actually sends, by name. "Error" covered three of
-    // them — 403, 413 and 500 — and a client logging the status line learned only
-    // that something had gone wrong, not whether it was refused, too big, or broken.
-    let reason = match status {
-        200 => "OK",
-        400 => "Bad Request",
-        403 => "Forbidden",
-        404 => "Not Found",
-        411 => "Length Required",
-        413 => "Payload Too Large",
-        500 => "Internal Server Error",
-        _ => "Error",
-    };
+    let reason = reason(status);
     // Built whole, then written once. `write!` emits a syscall per piece of the format
     // string, so a peer that resets the connection mid-reply could receive a fragment as
     // short as `HTTP/1.1 ` — which is what a client saw when a refusal raced an RST.
@@ -964,6 +983,36 @@ mod tests {
             wake_addr("192.168.1.5:8080".parse().unwrap()),
             "192.168.1.5:8080".parse().unwrap()
         );
+    }
+
+    /// Every status the server sends has its phrase: 409 went out as "409 Error".
+    #[test]
+    fn every_status_has_its_phrase() {
+        for status in [200, 400, 403, 404, 409, 411, 413, 500] {
+            assert_ne!(reason(status), "Error", "{status}");
+        }
+        assert_eq!(reason(409), "Conflict");
+    }
+
+    /// The loopback refusal names the Host it refused and says the token link is only for a
+    /// run that printed one: it sent people to a link a loopback run never prints. And a
+    /// server says whether it has a token at all.
+    #[test]
+    fn a_refused_host_is_named() {
+        let session = Session::spawn(
+            MachineConfig::base_16k(),
+            Roms::embedded(),
+            Speed::Unthrottled,
+        )
+        .unwrap();
+        let server = Server::new(session.clone(), &Roms::embedded()).unwrap();
+        let lan: Option<std::net::IpAddr> = Some("192.168.1.5".parse().unwrap());
+        let why = server.may_view(lan, "attacker.example", "").unwrap_err();
+        assert!(why.contains("attacker.example"), "{why}");
+        assert!(why.contains("if it printed one"), "{why}");
+        assert!(!why.contains(server.token()), "{why}");
+        assert!(server.has_token());
+        session.shutdown();
     }
 
     #[test]

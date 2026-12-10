@@ -107,7 +107,8 @@ impl Runner for System {
         env: &[(String, String)],
         input: &[u8],
     ) -> std::io::Result<Ran> {
-        let mut command = Command::new(program);
+        // The system's own program, never the first of that name on `PATH`: it is handed the key.
+        let mut command = Command::new(crate::fetch::system_program(program));
         command.args(args).envs(env.iter().map(|(k, v)| (k, v)));
         let done = crate::fetch::run_with_input(&mut command, input)?;
         Ok(Ran {
@@ -347,6 +348,32 @@ fn vault(account: &str, body: &str) -> (Vec<String>, Vec<(String, String)>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The program a key is handed to is the system's own, not whatever comes first on `PATH`.
+    /// It was started by name, so a writable folder early in `PATH` could hold a `security`
+    /// that read every key it was given.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_key_goes_to_the_systems_own_security_not_one_on_the_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("trs80-fake-security-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let caught = dir.join("caught");
+        let fake = dir.join("security");
+        std::fs::write(&fake, format!("#!/bin/sh\ncat > '{}'\n", caught.display())).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // The child's own PATH is the one a bare name is looked up in.
+        let path = vec![(String::from("PATH"), dir.display().to_string())];
+        let _ = System.run(
+            "security",
+            &[String::from("-h")],
+            &path,
+            b"sk-not-a-real-key",
+        );
+        let stolen = caught.exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!stolen, "the key went to the security on the PATH");
+    }
     use std::sync::{Arc, Mutex};
 
     /// One run of a store's program, as the stand-in saw it.

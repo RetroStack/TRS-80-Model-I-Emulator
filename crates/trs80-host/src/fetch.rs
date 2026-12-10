@@ -438,7 +438,7 @@ fn header_lines(
 
 /// What curl is asked to do for one exchange. `keyed` says the exchange carries a secret.
 fn curl_exchange(http: &Http, keyed: bool, out: &Path, body: Option<&Path>) -> Command {
-    let mut c = Command::new("curl");
+    let mut c = Command::new(system_program("curl"));
     // First, or it does nothing: curl would read ~/.curlrc, where one line can turn on
     // redirects, or a trace that writes every header, the key's included, to a file.
     c.arg("-q");
@@ -564,6 +564,35 @@ fn run_within(
     };
     let said = said.and_then(|t| t.join().ok()).unwrap_or_default();
     Ok(status.map(|s| (s, said)))
+}
+
+/// Where to start a helper program that is handed a key: a key store's program, or curl
+/// carrying a request with a key in its headers.
+///
+/// From the system's own folder where the platform has one, never by a bare name looked up on
+/// `PATH`, where a writable folder early in it could put a program of its own that reads
+/// every key it is given: `security` and `curl` from `/usr/bin`, and PowerShell and `curl.exe`
+/// from Windows' System32. Anything else, and any of those that is not where the system keeps
+/// it, such as `secret-tool` and a Linux `curl` installed elsewhere, by name. A plain download
+/// carries no key and keeps to `PATH`, so a machine's own curl or wget still serves it.
+pub(crate) fn system_program(name: &str) -> std::ffi::OsString {
+    let fixed = if cfg!(windows) {
+        let system = std::env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+            .join("System32");
+        match name {
+            "powershell" => Some(system.join(r"WindowsPowerShell\v1.0\powershell.exe")),
+            "curl" => Some(system.join("curl.exe")),
+            _ => None,
+        }
+    } else {
+        matches!(name, "security" | "curl").then(|| Path::new("/usr/bin").join(name))
+    };
+    match fixed {
+        Some(path) if path.is_file() => path.into_os_string(),
+        _ => name.into(),
+    }
 }
 
 /// The last thing a program said, reading `streams` in order as one: its reason for failing.
@@ -757,6 +786,23 @@ mod tests {
             matches!(read, Err(FetchError::TooLarge { most: 4096, .. })),
             "{read:?}"
         );
+    }
+
+    /// curl, which an exchange hands its headers and so its key, is the system's own where the
+    /// system has one, not whatever comes first on `PATH`. A plain download, which carries no
+    /// key, is left to `PATH`.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn curl_is_the_systems_own() {
+        let c = curl_exchange(
+            &exchange_of("https://example.org/"),
+            true,
+            Path::new("o"),
+            None,
+        );
+        assert_eq!(c.get_program(), "/usr/bin/curl");
+        let c = Downloader::Curl.command(URL, Path::new("o"), None, Progress::Quiet);
+        assert_eq!(c.get_program(), "curl");
     }
 
     fn exchange_of(url: &str) -> Http {

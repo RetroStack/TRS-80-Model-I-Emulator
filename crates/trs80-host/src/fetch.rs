@@ -355,7 +355,8 @@ impl Downloader {
             }
             Downloader::Wget => {
                 let mut c = Command::new("wget");
-                c.arg("-q");
+                // Not `-q`, which hid the line that says why: `ERROR 404: Not Found`.
+                c.arg("-nv");
                 if progress == Progress::Bar {
                     c.arg("--show-progress");
                 }
@@ -377,8 +378,10 @@ impl Downloader {
                 if progress == Progress::Quiet {
                     script.push_str("$ProgressPreference = 'SilentlyContinue'; ");
                 }
+                // In a `try`, so a failure says its exception's message: the last line of an
+                // error record, which is what is read, is `+ FullyQualifiedErrorId : …`.
                 script.push_str(
-                    "Invoke-WebRequest -UseBasicParsing -Uri $env:TRS80_FETCH_URL \
+                    "try { Invoke-WebRequest -UseBasicParsing -Uri $env:TRS80_FETCH_URL \
                      -OutFile $env:TRS80_FETCH_OUT -TimeoutSec ",
                 );
                 script.push_str(&seconds);
@@ -388,6 +391,9 @@ impl Downloader {
                          -ContentType 'application/octet-stream'",
                     );
                 }
+                script.push_str(
+                    " } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }",
+                );
                 let mut c = Command::new("powershell");
                 c.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
                 c.env("TRS80_FETCH_URL", url).env("TRS80_FETCH_OUT", out);
@@ -615,6 +621,25 @@ impl Drop for Temp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// wget and PowerShell say why a transfer failed. wget ran with `-q`, which hid its error
+    /// lines, and PowerShell's last line was the least telling of its error record.
+    #[test]
+    fn wget_and_powershell_say_why() {
+        let args = |d: Downloader| -> Vec<String> {
+            d.command("https://x/y", Path::new("out"), None, Progress::Quiet)
+                .get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect()
+        };
+        let wget = args(Downloader::Wget);
+        assert!(wget.contains(&"-nv".to_string()) && !wget.contains(&"-q".to_string()));
+        let ps = args(Downloader::PowerShell).join(" ");
+        assert!(
+            ps.contains("catch") && ps.contains("Exception.Message"),
+            "{ps}"
+        );
+    }
 
     fn args(c: &Command) -> Vec<String> {
         c.get_args()

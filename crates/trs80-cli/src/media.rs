@@ -48,6 +48,9 @@ fn library(args: &MediaArgs) -> Result<(MediaLibrary, Option<PathBuf>)> {
     let saved = crate::saved_settings(args.config.as_deref(), args.no_config)?
         .and_then(|(file, s)| Some((s.folders.media_dir?, file)))
         .filter(|_| args.media_dir.is_none());
+    if let Some(dir) = &args.media_dir {
+        crate::warn_missing_media_dir(dir);
+    }
     let first = args
         .media_dir
         .clone()

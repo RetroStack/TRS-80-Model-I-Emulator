@@ -182,7 +182,7 @@ pub struct RunReq {
     /// to 10 seconds.
     #[serde(default)]
     pub timeout_ms: Option<f64>,
-    /// `"realtime"`, `"max"`, or a multiplier such as `"0.5"`.
+    /// `"1x"` (authentic), `"max"`, or a multiple such as `"0.5x"`: see `Speed::ACCEPTS`.
     #[serde(default)]
     pub speed: Option<String>,
     #[serde(default)]

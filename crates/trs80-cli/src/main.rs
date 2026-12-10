@@ -136,7 +136,8 @@ struct MachineArgs {
     /// a settings file already has.
     #[arg(help_heading = "Machine", long, num_args = 0..=1, default_missing_value = "true")]
     lowercase: Option<bool>,
-    /// Initial speed: `1x` (authentic), `max`, `pause`, or any multiplier. Default: 1x.
+    /// Initial speed: `1x` (authentic), `max`, `pause`, or a multiple such as `0.5x` or `4x`.
+    /// Default: 1x.
     #[arg(help_heading = "Machine", long)]
     speed: Option<String>,
     /// Load the system ROM from a pair of files instead of the built-in Level II
@@ -536,6 +537,13 @@ impl MachineArgs {
         self.settings.as_ref()
     }
 
+    /// The folder `--media-dir` named, said once if it is not there.
+    fn media_dir_named(&self) -> Option<PathBuf> {
+        let dir = self.media_dir.clone()?;
+        warn_missing_media_dir(&dir);
+        Some(dir)
+    }
+
     /// Say that `--media-dir` did nothing, for a command that offers no media library. Only
     /// the window, `serve`, `mcp` and `tool` show one; the others took the flag in silence.
     pub(crate) fn warn_unused_media_dir(&self, command: &str) {
@@ -922,7 +930,7 @@ impl MachineArgs {
     fn media_library(&self) -> trs80_host::MediaLibrary {
         // The saved folder reaches this one and deliberately not `agent_media_library`.
         let saved = self.saved().and_then(|c| c.folders.media_dir.clone());
-        trs80_host::MediaLibrary::from_env().with_dir_opt(self.media_dir.clone().or(saved))
+        trs80_host::MediaLibrary::from_env().with_dir_opt(self.media_dir_named().or(saved))
     }
 
     /// The media library an *agent* may be shown, which is not the same thing.
@@ -936,11 +944,11 @@ impl MachineArgs {
     /// directory, so honouring its `media_dir` here would be the identical hole with an
     /// extra step. `a_saved_media_folder_never_reaches_an_agent` is the guard.
     fn agent_media_library(&self) -> Option<trs80_host::MediaLibrary> {
-        match &self.media_dir {
+        match self.media_dir_named() {
             Some(d) => Some(
                 trs80_host::MediaLibrary::from_env_explicit()
                     .unwrap_or_default()
-                    .with_dir(d.clone()),
+                    .with_dir(d),
             ),
             None => trs80_host::MediaLibrary::from_env_explicit(),
         }
@@ -2433,6 +2441,21 @@ fn unescape(s: &str) -> String {
         }
     }
     out
+}
+
+/// Say, once a run, that a folder named with `--media-dir` is not there. The library leaves a
+/// missing folder out without a word, so a mistyped path gave an empty list. The environment's
+/// folder and `./media` stay quiet: nobody typed them.
+pub(crate) fn warn_missing_media_dir(dir: &std::path::Path) {
+    static SAID: std::sync::Once = std::sync::Once::new();
+    if !dir.is_dir() {
+        SAID.call_once(|| {
+            eprintln!(
+                "trs80: --media-dir {} is not a folder, so the media library leaves it out",
+                dir.display()
+            )
+        });
+    }
 }
 
 #[cfg(test)]

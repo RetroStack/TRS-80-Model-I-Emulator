@@ -281,3 +281,19 @@ fn media_dir_on_run_says_it_does_nothing() {
     assert!(ok, "{out}");
     assert!(out.contains("--media-dir does nothing"), "{out}");
 }
+
+/// A folder named with `--media-dir` that is not there is said, once: the library left it out
+/// in silence, and a mistyped path gave an empty list.
+#[test]
+fn a_media_dir_that_is_not_there_is_said() {
+    let (said, _) = trs80(
+        None,
+        &["media", "list", "--media-dir", "/no/such/folder/here"],
+    );
+    assert_eq!(
+        said.matches("trs80: --media-dir /no/such/folder/here is not a folder")
+            .count(),
+        1,
+        "{said}"
+    );
+}

@@ -330,11 +330,15 @@ fn strings(parts: &[&str]) -> Vec<String> {
 /// with arrive in the environment, and never the secret, which is on standard input when there is
 /// one.
 fn vault(account: &str, body: &str) -> (Vec<String>, Vec<(String, String)>) {
+    // In a `try`, so a failure says its exception's message: the last line of an error record,
+    // which is what is read, is `+ FullyQualifiedErrorId : …`. An `exit` inside the body still
+    // leaves with its own code.
     let script = format!(
-        "$ErrorActionPreference = 'Stop'; \
+        "$ErrorActionPreference = 'Stop'; try {{ \
          [void][Windows.Security.Credentials.PasswordVault, Windows.Security.Credentials, \
          ContentType = WindowsRuntime]; \
-         $v = New-Object Windows.Security.Credentials.PasswordVault; {body}"
+         $v = New-Object Windows.Security.Credentials.PasswordVault; {body} }} \
+         catch {{ [Console]::Error.WriteLine($_.Exception.Message); exit 1 }}"
     );
     (
         strings(&["-NoProfile", "-NonInteractive", "-Command", &script]),
@@ -348,6 +352,15 @@ fn vault(account: &str, body: &str) -> (Vec<String>, Vec<(String, String)>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A PowerShell failure says its exception's message, not the last line of the error
+    /// record, which is `+ FullyQualifiedErrorId : …`.
+    #[test]
+    fn the_vault_says_why_it_failed() {
+        let (args, _) = vault("a", "$v.RetrieveAll()");
+        let script = args.join(" ");
+        assert!(script.contains("Exception.Message"), "{script}");
+    }
 
     /// The program a key is handed to is the system's own, not whatever comes first on `PATH`.
     /// It was started by name, so a writable folder early in `PATH` could hold a `security`

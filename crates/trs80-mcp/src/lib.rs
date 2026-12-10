@@ -55,7 +55,7 @@ pub fn tool_schemas() -> Value {
                     "iy": {"type": "string"},
                     "sp": {"type": "string"},
                     "timeout_ms": {"type": "number", "description": "emulated-time ceiling, default 10000"},
-                    "speed": {"type": "string", "description": "realtime | max | a multiplier such as 0.5"},
+                    "speed": {"type": "string", "description": "1x, max, or a multiple such as 0.5x"},
                     "pause": {"type": "boolean"},
                     "watch": {"type": "boolean", "description": "run at the configured speed so a human can watch"},
                     "echo": {"type": "string", "enum": ["none", "tail", "delta", "full"]}

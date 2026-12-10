@@ -22,7 +22,7 @@ impl Speed {
     /// What `parse` accepts, for a caller refusing something else. Kept beside the
     /// parser so the two cannot drift.
     pub const ACCEPTS: &'static str =
-        "max, pause, authentic, or a multiple such as 0.5 or 4x (1e-6 to 1e6)";
+        "1x (authentic), max, pause, or a multiple such as 0.5x or 4x (1e-6 to 1e6)";
 
     pub fn parse(s: &str) -> Option<Speed> {
         match s.trim().to_ascii_lowercase().as_str() {
@@ -236,6 +236,21 @@ fn slice_for(speed: Speed) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a speed may be is said in the words the settings file is written in: every word
+    /// `ACCEPTS` names parses, and everything `spec` writes is a word it names. It named
+    /// `authentic` and left out `1x`, which is what gets written; the help said "any
+    /// multiplier", and the agent's schema "realtime".
+    #[test]
+    fn the_speeds_are_named_as_they_are_written() {
+        for word in ["1x", "max", "pause", "0.5x", "4x"] {
+            assert!(Speed::ACCEPTS.contains(word), "{word}");
+            assert!(Speed::parse(word).is_some(), "{word}");
+        }
+        for speed in [Speed::Paused, Speed::Unthrottled, Speed::AUTHENTIC] {
+            assert!(Speed::ACCEPTS.contains(&speed.spec()), "{}", speed.spec());
+        }
+    }
 
     /// The readout says nothing while paused, and the truth as soon as the machine runs again.
     /// It kept the last speed through a pause, then dipped after it: the first sample's window

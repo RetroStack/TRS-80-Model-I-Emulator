@@ -151,7 +151,9 @@ impl Store {
         let Some(job) = self.out.remove(&ticket) else {
             return;
         };
-        let answer = answer.map_err(|why| format!("the store could not be reached: {why}"));
+        // Neutral, so the carrier's own words say what happened: "could not be reached" was
+        // put before every failure, a server's 500 included.
+        let answer = answer.map_err(|why| format!("RetroStore: {why}"));
         match job {
             Job::Catalogue => {
                 match answer.and_then(|b| api::catalogue(&b).map_err(|e| e.to_string())) {
@@ -567,6 +569,23 @@ mod tests {
         ));
     }
 
+    /// A failure says "could not" once. Every one was prefixed "the store could not be
+    /// reached", so a server's error read "could not be reached: could not fetch …: 500".
+    #[test]
+    fn a_failure_says_could_not_once() {
+        let mut store = Store::new();
+        store.open();
+        let first = store.next_request().unwrap();
+        store.done(
+            first.ticket,
+            Err(String::from("could not fetch https://x: 500")),
+        );
+        let Status::Failed(why) = store.status() else {
+            panic!("{:?}", store.status());
+        };
+        assert_eq!(why, "RetroStore: could not fetch https://x: 500");
+    }
+
     #[test]
     fn a_failed_catalogue_can_be_retried() {
         let mut store = Store::new();
@@ -575,7 +594,7 @@ mod tests {
         store.done(first.ticket, Err(String::from("no network")));
         assert_eq!(
             store.status(),
-            Status::Failed(String::from("the store could not be reached: no network"))
+            Status::Failed(String::from("RetroStore: no network"))
         );
         assert!(store.failed());
         assert_eq!(store.next_request(), None, "not again until asked");
@@ -611,7 +630,7 @@ mod tests {
         answer_all(&mut store);
         assert_eq!(
             store.loading("a", &cfg),
-            Loading::Failed(String::from("the store could not be reached: timed out"))
+            Loading::Failed(String::from("RetroStore: timed out"))
         );
         assert_eq!(
             store.loading("b", &cfg),

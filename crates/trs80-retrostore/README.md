@@ -61,7 +61,7 @@ than a panic. Fields the schema gains later are skipped. A failure reply leaves 
 altogether, because false is protobuf's default, so a missing `success` is read as a failure.
 
 A `/CMD` is read with the assembler's own reader, and every byte it loads is placed with the
-core's memory map, so "needs 32K" is the smallest machine that holds the program's last byte
+core's memory map, so "it needs 32K" is the smallest machine that holds the program's last byte
 and "never" means it loads into ROM or the keyboard. A disk is recognised by its bytes through
 the core's DOS catalogue, which is how the store's LDOS gets the lowercase modification its
 banner is written in. A `Switch` changes only what is needed: the RAM, the Expansion Interface

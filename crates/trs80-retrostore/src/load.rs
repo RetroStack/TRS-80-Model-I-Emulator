@@ -209,7 +209,7 @@ pub fn judge(cfg: &MachineConfig, needs: &Needs) -> Verdict {
         Needs::Never(why) => Verdict::Never(why.clone()),
         Needs::Program { ram } if ram.top() > cfg.ram.top() => Verdict::Blocked {
             why: format!(
-                "needs {}: this machine has {}",
+                "it needs {}; this machine has {}",
                 ram.label(),
                 cfg.ram.label()
             ),
@@ -221,7 +221,7 @@ pub fn judge(cfg: &MachineConfig, needs: &Needs) -> Verdict {
         Needs::Program { .. } => Verdict::Ready(Action::Run),
         Needs::Tape { ram } if ram.top() > cfg.ram.top() => Verdict::Blocked {
             why: format!(
-                "needs {}: this machine has {}",
+                "it needs {}; this machine has {}",
                 ram.label(),
                 cfg.ram.label()
             ),
@@ -253,9 +253,9 @@ pub fn judge(cfg: &MachineConfig, needs: &Needs) -> Verdict {
             }
             match wants.as_slice() {
                 [] => Verdict::Ready(Action::Boot),
-                [only] => blocked(format!("needs {only}"), switch),
+                [only] => blocked(format!("it needs {only}"), switch),
                 [rest @ .., last] => {
-                    blocked(format!("needs {} and {last}", rest.join(", ")), switch)
+                    blocked(format!("it needs {} and {last}", rest.join(", ")), switch)
                 }
             }
         }
@@ -465,7 +465,7 @@ mod tests {
         let Verdict::Blocked { why, switch } = verdict else {
             panic!("4K does not reach 5200: {verdict:?}");
         };
-        assert_eq!(why, "needs 16K: this machine has 4K");
+        assert_eq!(why, "it needs 16K; this machine has 4K");
         assert_eq!(switch.label(), "Switch to 16K");
         assert_eq!(
             judge(&switch.apply(&base_4k), &program(0x5200, 0x100)),
@@ -502,7 +502,7 @@ mod tests {
         let Verdict::Blocked { why, switch } = judge(&base, &ldos) else {
             panic!();
         };
-        assert_eq!(why, "needs a disk drive and the lowercase modification");
+        assert_eq!(why, "it needs a disk drive and the lowercase modification");
         assert_eq!(switch.label(), "Switch to a disk machine with lowercase");
         let after = switch.apply(&base);
         assert_eq!(judge(&after, &ldos), Verdict::Ready(Action::Boot));
@@ -516,7 +516,7 @@ mod tests {
         };
         assert_eq!(
             why,
-            "needs a disk drive, 16K and the lowercase modification"
+            "it needs a disk drive, 16K and the lowercase modification"
         );
     }
 
@@ -535,7 +535,7 @@ mod tests {
         ) else {
             panic!();
         };
-        assert_eq!(why, "needs the lowercase modification");
+        assert_eq!(why, "it needs the lowercase modification");
         assert_eq!(switch.label(), "Fit the lowercase modification");
         cfg.lowercase_mod = true;
         assert_eq!(

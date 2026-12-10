@@ -614,7 +614,7 @@ mod tests {
             let load = harness.get_by_label("Load");
             assert!(load.accesskit_node().is_disabled(), "Load was not greyed");
             // In the row, without hovering: they were only in the greyed button's tooltip.
-            harness.get_by_label("needs 16K: this machine has 4K");
+            harness.get_by_label("it needs 16K; this machine has 4K");
             harness.get_by_label("Switch to 16K").click();
             harness.run();
         }
@@ -716,7 +716,7 @@ mod tests {
                 .with_size(egui::vec2(600.0, 500.0))
                 .build_ui(|ui| app.store_tab(ui));
             harness.run();
-            harness.get_by_label("the store could not be reached: no network");
+            harness.get_by_label("RetroStore: no network");
             online.store(true, Ordering::SeqCst);
             harness.get_by_label("Try again").click();
             harness.run();

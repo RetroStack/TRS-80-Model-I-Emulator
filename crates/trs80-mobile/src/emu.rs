@@ -3976,7 +3976,7 @@ mod tests {
         e.store_done(first["ticket"].as_u64().unwrap(), Err("no network".into()));
         let failed = rows(&e);
         assert_eq!(failed["status"], "failed");
-        assert_eq!(failed["why"], "the store could not be reached: no network");
+        assert_eq!(failed["why"], "RetroStore: no network");
         assert_eq!(failed["retry"], true);
 
         e.store_retry();
@@ -4014,11 +4014,11 @@ mod tests {
         fill(&mut e, 3, &program(0x5200));
         let title = &rows(&e)["titles"][0];
         assert_eq!(title["state"], "blocked");
-        assert_eq!(title["why"], "needs 16K: this machine has 4K");
+        assert_eq!(title["why"], "it needs 16K; this machine has 4K");
         assert_eq!(title["switch"], "Switch to 16K");
         assert_eq!(
             e.store_load("g").unwrap_err(),
-            "needs 16K: this machine has 4K"
+            "it needs 16K; this machine has 4K"
         );
 
         assert_eq!(

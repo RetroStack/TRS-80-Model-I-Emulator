@@ -1943,7 +1943,7 @@ mod tests {
         unsafe { trs80_store_done(handle, ticket, 0, std::ptr::null(), 0, why.as_ptr()) };
         // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         let rows = json(unsafe { trs80_store_rows(handle) });
-        assert_eq!(rows["why"], "the store could not be reached: no network");
+        assert_eq!(rows["why"], "RetroStore: no network");
 
         // A catalogue of one Model I title with a picture, written out by hand: field 3 of the
         // reply is an app, whose fields 1, 2, 6 and 8 are its id, name, picture and model.

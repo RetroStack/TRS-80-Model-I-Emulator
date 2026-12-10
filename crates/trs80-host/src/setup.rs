@@ -243,13 +243,11 @@ impl Model {
         let cfg = &mut self.pending.config;
         match edit {
             Edit::Preset(name) => {
-                if let Some(p) = MachineConfig::preset(name) {
-                    // A preset is a machine: how much RAM and what is on the bus. It is
-                    // not the lowercase mod or how RAM powers up — this crate retired
-                    // `ei-48k-lowercase` on exactly that reasoning, so picking a machine
-                    // must not quietly undo those.
-                    cfg.ram = p.ram;
-                    cfg.ei = p.ei;
+                // A preset is a machine: how much RAM and what is on the bus. It is not the
+                // lowercase mod or how RAM powers up, so picking one must not quietly undo
+                // those; `with_preset` keeps them, as `--preset` and the phones do.
+                if let Some(p) = cfg.with_preset(name) {
+                    *cfg = p;
                     self.from_preset = Some(name);
                 }
             }

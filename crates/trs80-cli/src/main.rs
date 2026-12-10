@@ -560,16 +560,19 @@ impl MachineArgs {
     /// `config` so the "nothing was named" case has somewhere to go: with the
     /// `default_value` gone, `None` is what a bare command line looks like.
     fn base(&self) -> Result<MachineConfig> {
-        let Some(name) = &self.preset else {
-            // Nothing named: the machine that was saved, or the built-in default. The
-            // saved one is stored whole rather than as a preset name, because the setup
-            // window can build machines no preset describes.
-            return Ok(match self.saved() {
-                Some(c) => (&c.machine).into(),
-                None => MachineConfig::base_16k(),
-            });
+        // The machine that was saved, or the built-in default. The saved one is stored whole
+        // rather than as a preset name, because the setup window can build machines no
+        // preset describes.
+        let saved: MachineConfig = match self.saved() {
+            Some(c) => (&c.machine).into(),
+            None => MachineConfig::base_16k(),
         };
-        MachineConfig::preset(name).with_context(|| {
+        let Some(name) = &self.preset else {
+            return Ok(saved);
+        };
+        // A named preset takes its RAM and bus over the saved machine and keeps what fits
+        // any machine, as the window's preset list does. Over the default it is the preset.
+        saved.with_preset(name).with_context(|| {
             // A name that was documented and is now gone needs to say so. Listing the
             // survivors leaves someone with a script that used to work staring at a
             // list that no longer holds the name they typed, with nothing saying why.
@@ -2518,6 +2521,37 @@ mod tests {
             let e = args.config().expect_err("must be refused").to_string();
             assert!(e.contains("--ei false says there is none"), "{e}");
         }
+    }
+
+    /// `--preset` over a saved machine takes the preset's RAM and bus and keeps what fits any
+    /// machine, as the window's preset list does. It started from the bare preset, so a saved
+    /// lowercase modification or RAM fill went whenever a preset was named.
+    #[test]
+    fn a_preset_over_a_saved_machine_keeps_what_fits_any_machine() {
+        let saved = MachineConfig {
+            lowercase_mod: true,
+            ram_fill: trs80_core::RamFill::Pattern(0xE5),
+            ..MachineConfig::base_16k()
+        };
+        let args = MachineArgs {
+            preset: Some("ei-48k".into()),
+            settings: Some(trs80_host::Settings {
+                machine: (&saved).into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let cfg = args.config().unwrap();
+        assert_eq!(cfg.ram, trs80_core::RamSize::K48);
+        assert!(cfg.ei.is_some());
+        assert!(cfg.lowercase_mod, "the lowercase modification went");
+        assert_eq!(cfg.ram_fill, trs80_core::RamFill::Pattern(0xE5));
+        // With nothing saved, a preset is itself.
+        let bare = MachineArgs {
+            preset: Some("ei-48k-disk".into()),
+            ..Default::default()
+        };
+        assert_eq!(bare.config().unwrap(), MachineConfig::ei_48k_disk());
     }
 
     /// A disk the settings remembered is left out by `--ei false`, not blamed on a flag. It was

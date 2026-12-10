@@ -183,9 +183,8 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeReconfigure<'a>(
         let Some(text) = rust_string(env, &config) else {
             return throw(env, said::NO_MACHINE, JString::from(JObject::null()));
         };
-        let cfg = abi::config_of_spec(&text, false).map(|(c, _)| c);
         // What to tell the person: that it was rebuilt, what went back in and what did not.
-        match cfg.and_then(|c| emu.reconfigure(c)) {
+        match emu.reconfigure_spec(&text) {
             Ok(said) => java_string(env, &said),
             Err(e) => throw(env, &e, JString::from(JObject::null())),
         }

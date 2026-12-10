@@ -306,6 +306,23 @@ impl Emu {
     /// otherwise lose it. What the new machine has room for goes back in; the answer says what came
     /// back and names what did not. This used to do neither: what DOS had written since the last
     /// save was lost, and the drives came up empty without a word.
+    /// Rebuild the machine from what an app hands over: a whole machine as JSON, or a preset's
+    /// name. A preset is made over the machine there is now, so what fits any machine, such as
+    /// the lowercase modification, stays, as on the desktop; the bare preset was built.
+    pub fn reconfigure_spec(&mut self, spec: &str) -> Result<String, String> {
+        let name = spec.trim();
+        let cfg = match MachineConfig::preset(name) {
+            Some(_) => self
+                .session
+                .view()
+                .config
+                .with_preset(name)
+                .ok_or_else(|| format!("no machine called {name}"))?,
+            None => crate::abi::config_of_spec(spec, false)?.0,
+        };
+        self.reconfigure(cfg)
+    }
+
     pub fn reconfigure(&mut self, cfg: MachineConfig) -> Result<String, String> {
         self.flush_disks().map_err(|e| {
             format!("nothing was rebuilt, because a disk could not be written back: {e}")
@@ -4064,8 +4081,6 @@ mod tests {
         assert!(note.contains("could not be kept"), "{note}");
     }
 
-    /// A request says whose key goes in it and in which header, and never holds one. With a key
-    /// in it, it never follows a redirect.
     /// A speed the pacer cannot keep is ignored, and the machine goes on at the one it has. A
     /// NaN, or a ratio such as 1e-300, reached `Duration::from_secs_f64` and panicked the
     /// machine thread; the slider sends only 0.1 to 20 today, so it waited for the first caller
@@ -4086,6 +4101,25 @@ mod tests {
         assert_eq!(e.session.with(|c| c.pacer.speed()), Speed::Unthrottled);
     }
 
+    /// A preset tapped on a phone takes the preset's RAM and bus and keeps what fits any
+    /// machine, as the desktop's preset list does. The bare preset was built, so the lowercase
+    /// modification went with every tap.
+    #[test]
+    fn a_preset_keeps_what_fits_any_machine() {
+        let mut e = emu("preset-keeps");
+        let modded = MachineConfig {
+            lowercase_mod: true,
+            ..MachineConfig::base_16k()
+        };
+        e.reconfigure(modded).unwrap();
+        e.reconfigure_spec("ei-48k").unwrap();
+        let now = e.session.view().config.clone();
+        assert!(now.ei.is_some());
+        assert!(now.lowercase_mod, "the lowercase modification went");
+    }
+
+    /// A request says whose key goes in it and in which header, and never holds one. With a key
+    /// in it, it never follows a redirect.
     #[test]
     fn a_chat_request_names_whose_key_it_needs_and_carries_none() {
         let mut e = emu("chat-request");

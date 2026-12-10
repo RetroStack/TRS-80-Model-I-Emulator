@@ -245,9 +245,8 @@ pub unsafe extern "C" fn trs80_reconfigure(
             remember(said::NO_MACHINE);
             return std::ptr::null_mut();
         };
-        let cfg = abi::config_of_spec(text, false).map(|(c, _)| c);
         // What to tell the person: that it was rebuilt, what went back in and what did not.
-        match cfg.and_then(|c| emu.reconfigure(c)) {
+        match emu.reconfigure_spec(text) {
             Ok(said) => hand_over(said),
             Err(e) => {
                 remember(e);

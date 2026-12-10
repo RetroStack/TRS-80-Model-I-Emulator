@@ -387,6 +387,20 @@ impl MachineConfig {
         })
     }
 
+    /// This machine made into the preset `name`: the preset's RAM and what is on its bus, with
+    /// everything that fits any machine kept as it is here, such as the lowercase
+    /// modification, how RAM powers up, the video and the printer. A preset is a machine, not
+    /// those; `ei-48k-lowercase` was retired on that reasoning. The setup window, `--preset`
+    /// over a saved machine and the phones' preset list all pick a machine this way.
+    pub fn with_preset(&self, name: &str) -> Option<MachineConfig> {
+        let preset = MachineConfig::preset(name)?;
+        Some(MachineConfig {
+            ram: preset.ram,
+            ei: preset.ei,
+            ..self.clone()
+        })
+    }
+
     pub const PRESETS: &'static [&'static str] = &[
         "base-4k",
         "base-16k",

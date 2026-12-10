@@ -215,20 +215,7 @@ fn extract(a: ExtractArgs) -> Result<()> {
             if a.out.as_os_str() == "-" {
                 bail!("that is machine code; give -o a .bin path rather than stdout");
             }
-            // Flatten to one image, padding gaps, so the file means "these bytes at
-            // this address" rather than a record structure the caller has to reassemble.
-            let base = records.iter().map(|r| r.addr).min().unwrap_or(0);
-            let mut flat: Vec<u8> = Vec::new();
-            for r in &records {
-                let at = (r.addr - base) as usize;
-                if flat.len() < at {
-                    flat.resize(at, 0);
-                }
-                if flat.len() < at + r.data.len() {
-                    flat.resize(at + r.data.len(), 0);
-                }
-                flat[at..at + r.data.len()].copy_from_slice(&r.data);
-            }
+            let (base, flat) = flatten(&records)?;
             let status = Status::around([&a.out]);
             status.say(format_args!(
                 "  machine code based at {base:04X}, {} bytes",
@@ -263,5 +250,50 @@ fn extract(a: ExtractArgs) -> Result<()> {
             "no leader and sync found, so there is nothing to extract; if this is a \
              tape, check --baud — 500 is the Model I rate and 250 is Level I"
         ),
+    }
+}
+
+/// A SYSTEM tape's records as one image, so the file means "these bytes at this address" rather
+/// than a record structure the caller has to reassemble. Flattened as the assembler flattens
+/// its own output, gaps filled with zeros, so the two agree: records that overlap are refused,
+/// where a later one used to overwrite an earlier one without a word.
+fn flatten(records: &[trs80_tape::SystemRecord]) -> Result<(u16, Vec<u8>)> {
+    let image = trs80_asm::Image {
+        segments: records
+            .iter()
+            .map(|r| trs80_asm::Segment {
+                org: r.addr,
+                bytes: r.data.clone(),
+            })
+            .collect(),
+        entry: None,
+    };
+    trs80_asm::out::raw(&image, 0).map_err(|e| anyhow::anyhow!("the tape's records: {e}"))
+}
+
+#[cfg(test)]
+mod flat_tests {
+    use super::*;
+    use trs80_tape::SystemRecord;
+
+    fn record(addr: u16, data: &[u8]) -> SystemRecord {
+        SystemRecord {
+            addr,
+            data: data.to_vec(),
+            checksum: 0,
+        }
+    }
+
+    /// A SYSTEM tape flattens as the assembler's own image does: gaps filled with zeros, and
+    /// records that overlap refused. It was flattened by hand, where a later record silently
+    /// overwrote an earlier one.
+    #[test]
+    fn a_system_tape_flattens_as_an_image_does() {
+        let (base, flat) = flatten(&[record(0x7D00, &[1, 2]), record(0x7D04, &[3])]).unwrap();
+        assert_eq!((base, flat), (0x7D00, vec![1, 2, 0, 0, 3]));
+        let e = flatten(&[record(0x7D00, &[1, 2, 3]), record(0x7D01, &[9])])
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("7D01"), "{e}");
     }
 }

@@ -459,7 +459,10 @@ pub fn encode(mnemonic: &str, a: &Op, b: &Op, c: &Op, pc: u16, resolved: bool) -
                 return bad("RST needs an address");
             };
             if v.0 & 7 != 0 || !(0..=0x38).contains(&v.0) {
-                return bad(format!("{:#04X} is not an RST vector", v.0));
+                return bad(format!(
+                    "{} is not an RST vector",
+                    crate::hex_or_decimal(v.0)
+                ));
             }
             ok(&[0xC7 | (v.0 as u8)])
         }

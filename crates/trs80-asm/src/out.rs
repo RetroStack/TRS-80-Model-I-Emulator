@@ -15,9 +15,13 @@ pub enum OutError {
 impl core::fmt::Display for OutError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            OutError::Overlap { at } => write!(f, "segments overlap at {at:#06X}"),
+            OutError::Overlap { at } => write!(
+                f,
+                "a flat binary cannot hold two segments at {}; write a /CMD file instead",
+                crate::hex16(u32::from(*at))
+            ),
             OutError::Empty => write!(f, "nothing was assembled"),
-            OutError::NoEntry => write!(f, "no entry point; add END <label or address>"),
+            OutError::NoEntry => write!(f, "no entry point; {}", crate::NO_ENTRY_HINT),
         }
     }
 }

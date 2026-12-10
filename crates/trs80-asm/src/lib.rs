@@ -370,6 +370,24 @@ pub(crate) fn spelling(tok: &Tok) -> Option<String> {
     }
 }
 
+/// What a source with no entry point is told to add, in every message that says it has none.
+/// The CLI retyped it at three places and the agent paraphrased it.
+pub const NO_ENTRY_HINT: &str = "add END <label or address>";
+
+/// An address or other 16-bit value in a sentence, as the style rule writes it: `0x7D00`.
+pub(crate) fn hex16(v: u32) -> String {
+    format!("0x{v:04X}")
+}
+
+/// A value an expression gave, in a sentence: `0x7D00` when it fits in 16 bits, and the
+/// decimal number it is otherwise, so `EQU -1` is not printed as sixteen Fs.
+pub(crate) fn hex_or_decimal(v: i64) -> String {
+    match u16::try_from(v) {
+        Ok(v) => hex16(u32::from(v)),
+        Err(_) => v.to_string(),
+    }
+}
+
 /// An error about `tok`, with it as the subject when it can be found on the line.
 pub(crate) fn about_token(tok: &Tok, message: String) -> AsmError {
     match spelling(tok) {
@@ -548,8 +566,10 @@ pub fn assemble(src: &str, mut opts: Options) -> Result<Assembly, Vec<Diagnostic
                             l,
                             Severity::Error,
                             format!(
-                                "phase error: this line was at {expected:#06X} in the first \
-                                 pass and {before:#06X} in the second"
+                                "phase error: this line was at {} in the first pass and {} \
+                                 in the second",
+                                hex16(u32::from(expected)),
+                                hex16(u32::from(before))
                             ),
                         ));
                     }
@@ -607,11 +627,11 @@ pub fn assemble(src: &str, mut opts: Options) -> Result<Assembly, Vec<Diagnostic
         }
         if (later.0 as u32) < earlier.1 {
             let message = format!(
-                "these bytes start at {:04X}, inside the {:04X}-{:04X} written earlier; \
+                "these bytes start at {}, inside the {}-{} written earlier; \
                  where the two overlap these cover those",
-                later.0,
-                earlier.0,
-                earlier.1 - 1
+                hex16(u32::from(later.0)),
+                hex16(u32::from(earlier.0)),
+                hex16(earlier.1 - 1)
             );
             warnings.push(match later.2.map(|i| &lines[i]) {
                 Some(l) => diag(l, Severity::Warning, message),
@@ -1053,7 +1073,10 @@ impl Pass {
             Some(existing) if self.lenient => {
                 return Err(AsmError::about(
                     name,
-                    format!("{name} is defined twice (first as {:#06X})", existing.value),
+                    format!(
+                        "{name} is defined twice (first as {})",
+                        hex_or_decimal(existing.value)
+                    ),
                 ));
             }
             // Pass two: a value that differs from the one pass one settled on, for a symbol
@@ -1064,9 +1087,10 @@ impl Pass {
                 return Err(AsmError::about(
                     name,
                     format!(
-                        "{name} changed value between passes ({:#06X}, then {value:#06X}); \
+                        "{name} changed value between passes ({}, then {}); \
                          it is defined in terms of something that depends on it",
-                        existing.value
+                        hex_or_decimal(existing.value),
+                        hex_or_decimal(value)
                     ),
                 ));
             }
@@ -1649,7 +1673,8 @@ mod tests {
         assert_eq!(a.warnings.len(), 1, "{:?}", a.warnings);
         assert_eq!(a.warnings[0].severity, Severity::Warning);
         assert!(
-            a.warnings[0].message.contains("5002") && a.warnings[0].message.contains("5000-5003"),
+            a.warnings[0].message.contains("0x5002")
+                && a.warnings[0].message.contains("0x5000-0x5003"),
             "{}",
             a.warnings[0].message
         );
@@ -2284,6 +2309,44 @@ mod tests {
             assert_eq!(said, says, "{src:?}");
             assert!(!said.contains('/') && !said.contains('|') && !said.contains("src"));
         }
+    }
+
+    /// Values in messages are written one way, `0x5000`, and a negative one as the number it
+    /// is: `EQU -1` came out as sixteen Fs, and the overlap warning wrote `5000` where the
+    /// overlap error wrote `0x5000`.
+    #[test]
+    fn values_in_messages_are_written_one_way() {
+        let said = diags("X EQU -1\nX EQU 2\n")[0].message.clone();
+        assert!(said.contains("(first as -1)"), "{said}");
+        let said = diags(" RST -8\n")[0].message.clone();
+        assert_eq!(said, "-8 is not an RST vector");
+        let said = diags(" RST 39H\n")[0].message.clone();
+        assert_eq!(said, "0x0039 is not an RST vector");
+        assert_eq!(
+            out::OutError::Overlap { at: 0x4001 }.to_string(),
+            "a flat binary cannot hold two segments at 0x4001; write a /CMD file instead"
+        );
+    }
+
+    /// The END hint is written once, as `NO_ENTRY_HINT`: the CLI retyped it at three places
+    /// and the agent paraphrased it.
+    #[test]
+    fn the_end_hint_is_written_once() {
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap();
+        for file in [
+            "trs80-cli/src/asm.rs",
+            "trs80-agent/src/asm.rs",
+            "trs80-asm/src/out.rs",
+        ] {
+            let text = std::fs::read_to_string(crates.join(file)).unwrap();
+            assert!(!text.contains("add END <"), "{file} spells the hint itself");
+        }
+        assert_eq!(
+            out::OutError::NoEntry.to_string(),
+            "no entry point; add END <label or address>"
+        );
     }
 
     #[test]

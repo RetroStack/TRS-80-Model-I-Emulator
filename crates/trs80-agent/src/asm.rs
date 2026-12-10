@@ -732,7 +732,12 @@ fn sentence(report: &Report, went: Went<'_>) -> Said {
                 (Some(at), _) => format!("loaded {wrote}, running at {at:04X}"),
                 // Leave never sends it anywhere, so there is nothing missing to mention.
                 (None, Start::Leave) => format!("loaded {wrote}"),
-                (None, _) => format!("loaded {wrote} - no END directive, so no entry point"),
+                (None, _) => {
+                    format!(
+                        "loaded {wrote}, with no entry point; {}",
+                        trs80_asm::NO_ENTRY_HINT
+                    )
+                }
             })
         }
     }
@@ -1947,7 +1952,10 @@ mod tests {
             ..held.clone()
         };
         let said_it = said(&fine.report, Went::Loaded(&nowhere, Start::Run));
-        assert!(said_it.text.contains("no END directive"), "{said_it:?}");
+        assert!(
+            said_it.text.contains(trs80_asm::NO_ENTRY_HINT),
+            "{said_it:?}"
+        );
         let said_it = said(&fine.report, Went::Loaded(&nowhere, Start::Leave));
         assert_eq!(
             said_it.text, "loaded 5 bytes",

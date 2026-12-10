@@ -13,6 +13,7 @@
 //! So a file can mix the two and still assemble to the right bytes, which is what you
 //! want when the source came half from a 1980 listing and half from a modern editor.
 
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -55,8 +56,9 @@ pub struct LexError {
 }
 
 impl core::fmt::Display for LexError {
+    /// The column counted from 1, as every diagnostic counts it; `col` itself is from 0.
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "column {}: {}", self.col, self.message)
+        write!(f, "column {}: {}", self.col + 1, self.message)
     }
 }
 
@@ -147,7 +149,8 @@ pub fn line(src: &str) -> Result<Vec<Spanned>, LexError> {
                     .count()
                     + start;
                 if end > start {
-                    let v = parse_radix(&b[start..end], 16).ok_or(err(col, "bad hex number"))?;
+                    let v = parse_radix(&b[start..end], 16)
+                        .map_err(|bad| err(col, &number_said(bad, 16, "$")))?;
                     out.push(Spanned {
                         tok: Tok::Num(v),
                         col,
@@ -168,7 +171,8 @@ pub fn line(src: &str) -> Result<Vec<Spanned>, LexError> {
                         .iter()
                         .take_while(|c| matches!(c, b'0' | b'1'))
                         .count();
-                let v = parse_radix(&b[i + 1..end], 2).ok_or(err(col, "bad binary number"))?;
+                let v = parse_radix(&b[i + 1..end], 2)
+                    .map_err(|bad| err(col, &number_said(bad, 2, "%")))?;
                 out.push(Spanned {
                     tok: Tok::Num(v),
                     col,
@@ -185,7 +189,8 @@ pub fn line(src: &str) -> Result<Vec<Spanned>, LexError> {
                         .iter()
                         .take_while(|&&c| digit_val(c).is_some_and(|d| d < radix))
                         .count();
-                let v = parse_radix(&b[start..end], radix).ok_or(err(col, "bad number"))?;
+                let v = parse_radix(&b[start..end], radix)
+                    .map_err(|bad| err(col, &number_said(bad, radix, "&")))?;
                 out.push(Spanned {
                     tok: Tok::Num(v),
                     col,
@@ -193,7 +198,7 @@ pub fn line(src: &str) -> Result<Vec<Spanned>, LexError> {
                 i = end;
             }
             c if c.is_ascii_digit() => {
-                let (v, next) = number(b, i).ok_or(err(col, "bad number"))?;
+                let (v, next) = number(b, i).map_err(|said| err(col, &said))?;
                 out.push(Spanned {
                     tok: Tok::Num(v),
                     col,
@@ -380,11 +385,11 @@ pub fn pieces(src: &str) -> Vec<Piece> {
                 push(PieceKind::Num, start, i);
             }
             c if c.is_ascii_digit() => match number(b, i) {
-                Some((_, next)) => {
+                Ok((_, next)) => {
                     i = next;
                     push(PieceKind::Num, start, i);
                 }
-                None => {
+                Err(_) => {
                     push(PieceKind::Bad, start, b.len());
                     return out;
                 }
@@ -409,26 +414,58 @@ pub fn pieces(src: &str) -> Vec<Piece> {
     out
 }
 
-fn parse_radix(digits: &[u8], radix: i64) -> Option<i64> {
+/// What is wrong with a number's digits.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum BadNumber {
+    /// A prefix with nothing after it: `0x`.
+    Empty,
+    /// A digit the radix does not have: the 9 in `19Q`.
+    Digit(u8),
+    /// More than 64 bits.
+    TooLarge,
+}
+
+/// A bad number in words. `prefix` is what came before the digits, for the empty case. All
+/// three cases said `bad number`.
+fn number_said(bad: BadNumber, radix: i64, prefix: &str) -> String {
+    let (a, name) = match radix {
+        16 => ("a", "hex"),
+        8 => ("an", "octal"),
+        2 => ("a", "binary"),
+        _ => ("a", "decimal"),
+    };
+    match bad {
+        BadNumber::Empty => format!("{prefix} needs {name} digits after it"),
+        BadNumber::Digit(c) => format!("{} is not {a} {name} digit", c as char),
+        BadNumber::TooLarge => String::from("the number is too large"),
+    }
+}
+
+fn parse_radix(digits: &[u8], radix: i64) -> Result<i64, BadNumber> {
     if digits.is_empty() {
-        return None;
+        return Err(BadNumber::Empty);
     }
     let mut v: i64 = 0;
     for &c in digits {
-        let d = digit_val(c)?;
-        if d >= radix {
-            return None;
-        }
-        v = v.checked_mul(radix)?.checked_add(d)?;
+        let d = digit_val(c)
+            .filter(|&d| d < radix)
+            .ok_or(BadNumber::Digit(c))?;
+        v = v
+            .checked_mul(radix)
+            .and_then(|v| v.checked_add(d))
+            .ok_or(BadNumber::TooLarge)?;
     }
-    Some(v)
+    Ok(v)
 }
 
 /// Parse a number starting at `i`, returning its value and the index after it.
 ///
 /// A number must start with a digit, which is exactly what separates `0FFh` from a
 /// label called `FFh`.
-fn number(b: &[u8], i: usize) -> Option<(i64, usize)> {
+fn number(b: &[u8], i: usize) -> Result<(i64, usize), String> {
+    let read = |digits: &[u8], radix: i64, prefix: &str| {
+        parse_radix(digits, radix).map_err(|bad| number_said(bad, radix, prefix))
+    };
     // Scan the maximal run of hex digits first and let a suffix decide the radix.
     //
     // Order matters here. Checking the `0b` prefix first would read `0B1Fh` — a
@@ -448,8 +485,8 @@ fn number(b: &[u8], i: usize) -> Option<(i64, usize)> {
         && b.get(end + 1).is_some_and(|c| (b'0'..=b'7').contains(c));
     if !octal_prefix {
         match b.get(end).map(|c| c.to_ascii_uppercase()) {
-            Some(b'H') => return parse_radix(&b[i..end], 16).map(|v| (v, end + 1)),
-            Some(b'O') | Some(b'Q') => return parse_radix(&b[i..end], 8).map(|v| (v, end + 1)),
+            Some(b'H') => return read(&b[i..end], 16, "").map(|v| (v, end + 1)),
+            Some(b'O') | Some(b'Q') => return read(&b[i..end], 8, "").map(|v| (v, end + 1)),
             _ => {}
         }
     }
@@ -463,7 +500,7 @@ fn number(b: &[u8], i: usize) -> Option<(i64, usize)> {
                         .iter()
                         .take_while(|c| c.is_ascii_hexdigit())
                         .count();
-                return parse_radix(&b[i + 2..e], 16).map(|v| (v, e));
+                return read(&b[i + 2..e], 16, "0x").map(|v| (v, e));
             }
             Some(b'B') if b.get(i + 2).is_some_and(|c| matches!(c, b'0' | b'1')) => {
                 let e = i
@@ -472,7 +509,7 @@ fn number(b: &[u8], i: usize) -> Option<(i64, usize)> {
                         .iter()
                         .take_while(|c| matches!(c, b'0' | b'1'))
                         .count();
-                return parse_radix(&b[i + 2..e], 2).map(|v| (v, e));
+                return read(&b[i + 2..e], 2, "0b").map(|v| (v, e));
             }
             Some(b'O') | Some(b'Q') => {
                 let e = i
@@ -481,7 +518,7 @@ fn number(b: &[u8], i: usize) -> Option<(i64, usize)> {
                         .iter()
                         .take_while(|c| (b'0'..=b'7').contains(c))
                         .count();
-                return parse_radix(&b[i + 2..e], 8).map(|v| (v, e));
+                return read(&b[i + 2..e], 8, "0o").map(|v| (v, e));
             }
             _ => {}
         }
@@ -495,15 +532,35 @@ fn number(b: &[u8], i: usize) -> Option<(i64, usize)> {
             && b[i..dec_end].iter().all(|c| matches!(c, b'0' | b'1'))
             && dec_end > i
         {
-            return parse_radix(&b[i..dec_end], 2).map(|v| (v, dec_end + 1));
+            return read(&b[i..dec_end], 2, "").map(|v| (v, dec_end + 1));
         }
-        parse_radix(&b[i..dec_end], 10).map(|v| (v, dec_end))
+        read(&b[i..dec_end], 10, "").map(|v| (v, dec_end))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A bad number says what is wrong with it. A wrong digit, no digits and too many all
+    /// said `bad number`.
+    #[test]
+    fn a_bad_number_says_why() {
+        let said = |src: &str| line(src).unwrap_err().message;
+        assert_eq!(said(" DB 19Q"), "9 is not an octal digit");
+        assert_eq!(said(" DB 1FQ"), "F is not an octal digit");
+        assert_eq!(said(" DB 0x"), "0x needs hex digits after it");
+        assert_eq!(said(" DB 99999999999999999999"), "the number is too large");
+        assert_eq!(said(" DB $FFFFFFFFFFFFFFFFFF"), "the number is too large");
+    }
+
+    /// A lexer error counts its column from 1, as every diagnostic does.
+    #[test]
+    fn a_lex_error_counts_columns_from_one() {
+        use alloc::string::ToString;
+        let e = line("\"abc").unwrap_err();
+        assert_eq!(e.to_string(), "column 1: unterminated string");
+    }
     use alloc::vec;
 
     fn toks(s: &str) -> Vec<Tok> {

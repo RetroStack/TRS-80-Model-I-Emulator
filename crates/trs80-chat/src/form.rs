@@ -165,8 +165,9 @@ impl Settings {
         ollama_is_local(address) || self.confirmed.iter().any(|a| a == address)
     }
 
-    /// Remember that the person pressed Save on `address`.
-    fn confirm(&mut self, address: &str) {
+    /// Remember that the person pressed Save on `address`. Save on an Ollama address does this
+    /// itself; it is here for a front end that confirms one some other way.
+    pub fn confirm(&mut self, address: &str) {
         if self.reachable(address) {
             return;
         }
@@ -650,6 +651,39 @@ mod tests {
             "the one in use comes back"
         );
         assert_eq!(s.next_want(), None, "already looked up");
+    }
+
+    /// The confirmation reads an address's host loosely, so `http://localhost:11434@evil.example`
+    /// reads to it as this machine. That is safe only because nothing is ever sent to an address
+    /// that holds more than a scheme, a host and a port: the chat refuses one before it builds a
+    /// request, for a list, a check or a question alike. This pins that.
+    #[test]
+    fn an_address_dressed_as_this_machine_is_never_sent_anything() {
+        for address in [
+            "http://localhost:11434@evil.example",
+            "http://evil.example@localhost:11434",
+            "http://localhost:11434/@evil.example",
+            "http://127.0.0.1:11434#@evil.example",
+        ] {
+            let dressed = Setup {
+                provider: Provider::Ollama,
+                model: "qwen3".into(),
+                address: address.into(),
+            };
+            let mut s = Settings::new(dressed.clone(), vec![]);
+            let mut c = chat(dressed);
+            s.open(&mut c);
+            assert!(
+                c.next_job().is_none(),
+                "{address}: its models were asked for"
+            );
+            s.save(&mut c);
+            assert!(c.next_job().is_none(), "{address}: it was checked");
+            s.pump(&mut c);
+            assert!(said(&s).is_some_and(|(_, failed)| failed), "{address}");
+            c.ask("What is at 3C00?");
+            assert!(c.next_job().is_none(), "{address}: it was asked a question");
+        }
     }
 
     /// An Ollama off this machine is not asked anything, not even for its models, until the

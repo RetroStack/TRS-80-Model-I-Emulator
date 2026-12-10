@@ -94,21 +94,7 @@ pub fn asm(args: AsmArgs) -> Result<()> {
     // rendering is for.
     let asm = match trs80_asm::assemble(&src, opts) {
         Ok(a) => a,
-        Err(errs) => {
-            for d in errs.iter().take(20) {
-                eprintln!("{d}");
-            }
-            let more = errs.len().saturating_sub(20);
-            if more > 0 {
-                eprintln!("... and {more} more");
-            }
-            bail!(
-                "{} did not assemble ({} error{})",
-                args.source.display(),
-                errs.len(),
-                if errs.len() == 1 { "" } else { "s" }
-            );
-        }
+        Err(errs) => return Err(crate::diagnostics(&errs, &args.source, "assemble")),
     };
 
     for w in &asm.warnings {

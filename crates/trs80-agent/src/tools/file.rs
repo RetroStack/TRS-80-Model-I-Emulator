@@ -453,19 +453,8 @@ impl Agent {
                 // cannot glance at the source is the one that most needs all of them, and
                 // this arm used to hand back `.take(8).join("\n")`.
                 if !built.report.ok {
-                    const SHOWN: usize = 20;
-                    let mut text: String = built
-                        .report
-                        .problems
-                        .iter()
-                        .take(SHOWN)
-                        .map(|p| format!("{}\n", problem_line(p)))
-                        .collect();
-                    let hidden = built.report.problems.len().saturating_sub(SHOWN) as u32
-                        + built.report.truncated;
-                    if hidden > 0 {
-                        text.push_str(&format!("... and {hidden} more\n"));
-                    }
+                    let lines = built.report.problems.iter().map(problem_line).collect();
+                    let text = super::cut_list(lines, 20, built.report.truncated);
                     return Err(bad(text.trim_end().to_string()));
                 }
 
@@ -508,13 +497,13 @@ impl Agent {
                 // the byte count below is still right, but some of those bytes covered
                 // others. A model is the one caller that cannot glance at the source to
                 // notice, so dropping these — as this arm did — left it with no signal
-                // at all. Bounded like the error path above it.
-                let warned: String = report
-                    .problems
-                    .iter()
-                    .take(8)
-                    .map(|p| format!("{}\n", problem_line(p)))
-                    .collect();
+                // at all. Bounded like the error path above it, and like it says how many
+                // more there were: a model told of eight could not know of thirty.
+                let warned = super::cut_list(
+                    report.problems.iter().map(problem_line).collect(),
+                    8,
+                    report.truncated,
+                );
                 // Where the bytes would not run, and where they did not stay. The `cmd`
                 // arm has read its writes back since it was written; this one never did,
                 // so assembling above the installed RAM reported success and loaded
@@ -818,9 +807,12 @@ impl Agent {
             .as_ref()
             .filter(|l| !l.is_empty())
             .ok_or_else(|| {
+                // For any caller: the window's chat cannot restart anything, and was told to
+                // start the emulator with a flag.
                 bad(
-                    "no media library. Start the emulator with --media-dir <DIR>, or set \
-                 $TRS80_MEDIA_DIR, to name a folder of tapes, disks and programs",
+                    "no media library is open to this session; whoever starts the emulator can \
+                     name a folder of tapes, disks and programs with --media-dir or \
+                     $TRS80_MEDIA_DIR",
                 )
             })
     }

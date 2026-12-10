@@ -2484,6 +2484,31 @@ pub(crate) fn warn_missing_media_dir(dir: &std::path::Path) {
     }
 }
 
+/// A source's diagnostics on stderr, twenty at most and then how many more, and an error naming
+/// the file and the count. `asm` and `basic tokenize` share it: `basic` joined twenty into one
+/// error, with no count and no file. Printed rather than returned, so anyhow does not put its
+/// `Error:` before each line that already says `error:`.
+pub(crate) fn diagnostics<D: std::fmt::Display>(
+    errs: &[D],
+    path: &std::path::Path,
+    verb: &str,
+) -> anyhow::Error {
+    const SHOWN: usize = 20;
+    for d in errs.iter().take(SHOWN) {
+        eprintln!("{d}");
+    }
+    let more = errs.len().saturating_sub(SHOWN);
+    if more > 0 {
+        eprintln!("... and {more} more");
+    }
+    anyhow::anyhow!(
+        "{} did not {verb} ({} error{})",
+        path.display(),
+        errs.len(),
+        if errs.len() == 1 { "" } else { "s" }
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

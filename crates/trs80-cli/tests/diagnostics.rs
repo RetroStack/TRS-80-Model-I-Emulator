@@ -314,3 +314,25 @@ fn a_taken_port_says_to_bind_another() {
     assert!(said.contains("--bind"), "{said}");
     drop(taken);
 }
+
+/// `basic tokenize` reports its errors as `asm` does: twenty, how many more, then the file and
+/// the count. It joined twenty into one error, with no count and no file.
+#[test]
+fn a_bad_basic_file_is_reported_as_asm_reports_one() {
+    let dir = Scratch::new("tokenize", "errors");
+    let src = dir.write("bad.bas", "PRINT\n".repeat(25).as_bytes());
+    let out = Command::new(binary())
+        .args(["basic", "tokenize"])
+        .arg(&src)
+        .arg("-o")
+        .arg(dir.join("bad.bin"))
+        .output()
+        .expect("the trs80 binary runs");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{said}");
+    assert!(said.contains("... and 5 more"), "{said}");
+    assert!(
+        said.contains("bad.bas did not tokenize (25 errors)"),
+        "{said}"
+    );
+}

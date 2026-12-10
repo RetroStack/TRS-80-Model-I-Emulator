@@ -1162,7 +1162,7 @@ impl Agent {
             out.push_str(&format!(
                 "ram={} ei={} lowercase={} speed={}",
                 c.ram.label(),
-                if c.has_ei() { "yes" } else { "no" },
+                c.has_ei(),
                 c.lowercase_mod,
                 speed.label()
             ));
@@ -1337,9 +1337,10 @@ impl Agent {
                 }
             }
             out.push_str(&format!(
-                "motor={} unit={}{}\n",
+                "motor={} unit=deck{}{}\n",
                 if c.motor { "on" } else { "off" },
-                c.unit + 1,
+                // Named as the deck lines above name it: it was 1 or 2 beside deck0 and deck1.
+                c.unit,
                 if c.dropped > 0 { " INCOMPLETE" } else { "" }
             ));
         }
@@ -1365,12 +1366,8 @@ impl Agent {
             .with(|ctx| trs80_basic::Tokens::from_rom(&ctx.machine.roms().system))
             .unwrap_or_else(trs80_basic::Tokens::level2);
         let program = trs80_basic::tokenize(src, &tokens).map_err(|e| {
-            bad(e
-                .iter()
-                .take(4)
-                .map(|d| d.to_string())
-                .collect::<Vec<_>>()
-                .join("; "))
+            let lines = e.iter().map(|d| d.to_string()).collect();
+            bad(cut_list(lines, 20, 0).trim_end().to_string())
         })?;
 
         self.key(KeyReq {
@@ -1456,14 +1453,22 @@ impl Agent {
         let text = match r.op.as_str() {
             "break" => {
                 let a = addr.ok_or_else(|| bad("break needs an address"))?;
-                self.session.with(move |ctx| ctx.machine.breakpoints.add(a));
-                format!("breakpoint at {a:04X}")
+                // Said either way, still as a success: arming one already there is no fault.
+                match self.session.with(move |ctx| ctx.machine.breakpoints.add(a)) {
+                    true => format!("breakpoint at {a:04X}"),
+                    false => format!("breakpoint at {a:04X} was already set"),
+                }
             }
             "unbreak" => {
                 let a = addr.ok_or_else(|| bad("unbreak needs an address"))?;
-                self.session
-                    .with(move |ctx| ctx.machine.breakpoints.remove(a));
-                format!("removed breakpoint at {a:04X}")
+                // It said "removed" with nothing there.
+                match self
+                    .session
+                    .with(move |ctx| ctx.machine.breakpoints.remove(a))
+                {
+                    true => format!("removed breakpoint at {a:04X}"),
+                    false => format!("no breakpoint at {a:04X}"),
+                }
             }
             "breaks" => self.session.with(|ctx| {
                 let list = ctx.machine.breakpoints.list();
@@ -1700,6 +1705,18 @@ pub(crate) fn event_said(e: &trs80_core::MachineEvent) -> String {
             format!("out {port:02X}={value:02X}, no device answers")
         }
     }
+}
+
+/// A list for a reply: the first `shown` lines, then how many more there were, counting
+/// `beyond` that were never collected. The assembler's errors, its warnings and BASIC's errors
+/// each cut their own way, and two never said what they left out.
+pub(crate) fn cut_list(lines: Vec<String>, shown: usize, beyond: u32) -> String {
+    let hidden = lines.len().saturating_sub(shown) as u32 + beyond;
+    let mut out: String = lines.into_iter().take(shown).map(|l| l + "\n").collect();
+    if hidden > 0 {
+        out.push_str(&format!("... and {hidden} more\n"));
+    }
+    out
 }
 
 #[cfg(test)]

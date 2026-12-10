@@ -106,16 +106,8 @@ fn tokens() -> Tokens {
 
 fn tokenize(a: TokenizeArgs) -> Result<()> {
     let src = crate::read_text(&a.source)?;
-    let program = trs80_basic::tokenize(&src, &tokens()).map_err(|errs| {
-        anyhow::anyhow!(
-            "{}",
-            errs.iter()
-                .take(20)
-                .map(|e| e.to_string())
-                .collect::<Vec<_>>()
-                .join("\n")
-        )
-    })?;
+    let program = trs80_basic::tokenize(&src, &tokens())
+        .map_err(|errs| crate::diagnostics(&errs, &a.source, "tokenize"))?;
 
     let txttab = match &a.txttab {
         Some(s) => trs80_agent::encode::addr("--txttab", s)?,

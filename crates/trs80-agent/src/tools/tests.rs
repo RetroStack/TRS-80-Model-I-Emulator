@@ -735,3 +735,73 @@ fn the_audio_state_says_what_the_device_dropped() {
     );
     a.session.shutdown();
 }
+
+/// Each cut list says how many it left out. The warnings after a load stopped at eight and
+/// BASIC's errors at four, joined with semicolons, and neither said there were more.
+#[test]
+fn a_cut_list_says_how_many_it_left_out() {
+    let mut a = agent();
+    let mut src = String::from("\tORG\t7000H\n\tDB\t1\n");
+    for _ in 0..12 {
+        src.push_str("\tORG\t7000H\n\tDB\t2\n");
+    }
+    let req = serde_json::json!({"tool": "trs80_file", "op": "load", "kind": "asm", "source": src});
+    let said = a.dispatch_json(&req.to_string()).unwrap().to_text();
+    assert!(said.contains("... and 4 more"), "{said}");
+    let req = serde_json::json!({
+        "tool": "trs80_file", "op": "load", "kind": "bas", "source": "PRINT\n".repeat(30)
+    });
+    let refused = a.dispatch_json(&req.to_string()).unwrap_err().to_string();
+    assert!(refused.contains("... and 10 more"), "{refused}");
+    assert!(!refused.contains("; "), "{refused}");
+    a.session.shutdown();
+}
+
+/// Break and unbreak say what happened, and the config line spells yes and no one way: unbreak
+/// said "removed" with nothing there, and `ei=yes` sat beside `lowercase=false`.
+#[test]
+fn breakpoints_and_the_config_say_what_is_so() {
+    let mut a = agent();
+    let say = |a: &mut Agent, json: &str| a.dispatch_json(json).unwrap().to_text();
+    let said = say(
+        &mut a,
+        r#"{"tool":"trs80_debug","op":"unbreak","addr":"0x7D00"}"#,
+    );
+    assert!(said.contains("no breakpoint at 7D00"), "{said}");
+    say(
+        &mut a,
+        r#"{"tool":"trs80_debug","op":"break","addr":"0x7D00"}"#,
+    );
+    let said = say(
+        &mut a,
+        r#"{"tool":"trs80_debug","op":"break","addr":"0x7D00"}"#,
+    );
+    assert!(
+        said.contains("breakpoint at 7D00 was already set"),
+        "{said}"
+    );
+    let said = say(&mut a, r#"{"tool":"trs80_state","what":["config"]}"#);
+    assert!(
+        said.contains("ei=false") && said.contains("lowercase=false"),
+        "{said}"
+    );
+    let said = say(&mut a, r#"{"tool":"trs80_state","what":["tape"]}"#);
+    assert!(said.contains("unit=deck0"), "{said}");
+    a.session.shutdown();
+}
+
+/// With no media library the refusal suits any caller. The window's chat cannot restart
+/// anything, and was told to start the emulator with a flag.
+#[test]
+fn no_media_library_is_said_for_any_caller() {
+    let mut a = agent();
+    let refused = a
+        .dispatch_json(r#"{"tool":"trs80_file","op":"list","kind":"media"}"#)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains("whoever starts the emulator") && refused.contains("--media-dir"),
+        "{refused}"
+    );
+    a.session.shutdown();
+}

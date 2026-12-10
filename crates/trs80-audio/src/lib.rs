@@ -144,9 +144,23 @@ impl Drop for CpalSink {
 pub fn open() -> Result<Box<dyn AudioSink>, AudioError> {
     let host = cpal::default_host();
     let device = host.default_output_device().ok_or(AudioError::NoDevice)?;
-    let supported = device
+    let default = device
         .default_output_config()
         .map_err(|e| AudioError::Config(e.to_string()))?;
+    // Float at the default rate where the device offers it, since that is what the emulator
+    // makes; otherwise the default, whatever its format, converted on the way out.
+    let supported = device
+        .supported_output_configs()
+        .ok()
+        .and_then(|mut all| {
+            all.find(|c| {
+                c.sample_format() == cpal::SampleFormat::F32
+                    && c.channels() == default.channels()
+                    && (c.min_sample_rate()..=c.max_sample_rate()).contains(&default.sample_rate())
+            })
+        })
+        .map(|c| c.with_sample_rate(default.sample_rate()))
+        .unwrap_or(default);
     let rate = supported.sample_rate().0;
     let channels = supported.channels() as usize;
     let format = supported.sample_format();
@@ -164,47 +178,17 @@ pub fn open() -> Result<Box<dyn AudioSink>, AudioError> {
         std::thread::Builder::new()
             .name("trs80-audio".into())
             .spawn(move || {
-                let err_fn = |e| eprintln!("trs80-audio: stream error: {e}");
                 let build = match format {
-                    cpal::SampleFormat::F32 => {
-                        let r = Arc::clone(&ring);
-                        device.build_output_stream(
-                            &config,
-                            move |data: &mut [f32], _: &_| r.fill(data, channels),
-                            err_fn,
-                            None,
-                        )
-                    }
-                    cpal::SampleFormat::I16 => {
-                        let r = Arc::clone(&ring);
-                        device.build_output_stream(
-                            &config,
-                            move |data: &mut [i16], _: &_| {
-                                let mut tmp = vec![0.0f32; data.len()];
-                                r.fill(&mut tmp, channels);
-                                for (d, s) in data.iter_mut().zip(&tmp) {
-                                    *d = (s * 32767.0) as i16;
-                                }
-                            },
-                            err_fn,
-                            None,
-                        )
-                    }
-                    cpal::SampleFormat::U16 => {
-                        let r = Arc::clone(&ring);
-                        device.build_output_stream(
-                            &config,
-                            move |data: &mut [u16], _: &_| {
-                                let mut tmp = vec![0.0f32; data.len()];
-                                r.fill(&mut tmp, channels);
-                                for (d, s) in data.iter_mut().zip(&tmp) {
-                                    *d = ((s * 32767.0) as i32 + 32768) as u16;
-                                }
-                            },
-                            err_fn,
-                            None,
-                        )
-                    }
+                    cpal::SampleFormat::F32 => stream::<f32>(&device, &config, &ring, channels),
+                    cpal::SampleFormat::F64 => stream::<f64>(&device, &config, &ring, channels),
+                    cpal::SampleFormat::I8 => stream::<i8>(&device, &config, &ring, channels),
+                    cpal::SampleFormat::I16 => stream::<i16>(&device, &config, &ring, channels),
+                    cpal::SampleFormat::I32 => stream::<i32>(&device, &config, &ring, channels),
+                    cpal::SampleFormat::I64 => stream::<i64>(&device, &config, &ring, channels),
+                    cpal::SampleFormat::U8 => stream::<u8>(&device, &config, &ring, channels),
+                    cpal::SampleFormat::U16 => stream::<u16>(&device, &config, &ring, channels),
+                    cpal::SampleFormat::U32 => stream::<u32>(&device, &config, &ring, channels),
+                    cpal::SampleFormat::U64 => stream::<u64>(&device, &config, &ring, channels),
                     other => Err(cpal::BuildStreamError::BackendSpecific {
                         err: cpal::BackendSpecificError {
                             description: format!("unsupported sample format {other:?}"),
@@ -254,9 +238,66 @@ pub fn open() -> Result<Box<dyn AudioSink>, AudioError> {
     }
 }
 
+/// A stream of samples of type `T`, filled from `ring`. Every format goes through the one
+/// float fill and is converted on the way out, so a device whose default is 32-bit integer,
+/// 8-bit or 64-bit float plays as one whose default is float does. Only F32, I16 and U16
+/// were built before, and anything else ran silent with "unsupported sample format".
+fn stream<T>(
+    device: &cpal::Device,
+    config: &cpal::StreamConfig,
+    ring: &Arc<Ring>,
+    channels: usize,
+) -> Result<cpal::Stream, cpal::BuildStreamError>
+where
+    T: cpal::SizedSample + cpal::FromSample<f32>,
+{
+    let ring = Arc::clone(ring);
+    // Kept from one callback to the next, so a steady stream allocates only at its start.
+    let mut floats: Vec<f32> = Vec::new();
+    device.build_output_stream(
+        config,
+        move |data: &mut [T], _: &_| {
+            floats.resize(data.len(), 0.0);
+            ring.fill(&mut floats, channels);
+            convert(&floats, data);
+        },
+        |e| eprintln!("trs80-audio: stream error: {e}"),
+        None,
+    )
+}
+
+/// The emulator's float samples as the device's format.
+fn convert<T>(from: &[f32], to: &mut [T])
+where
+    T: cpal::Sample + cpal::FromSample<f32>,
+{
+    for (d, s) in to.iter_mut().zip(from) {
+        *d = T::from_sample(*s);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every format a device may ask for gets the same signal: silence in the middle, full
+    /// scale at the ends, in that format's own range. Only three formats were converted.
+    #[test]
+    fn every_sample_format_gets_the_same_signal() {
+        let floats = [-1.0f32, 0.0, 1.0];
+        let mut i32s = [0i32; 3];
+        convert(&floats, &mut i32s);
+        assert!(
+            i32s[0] < -(1 << 30) && i32s[1] == 0 && i32s[2] > 1 << 30,
+            "{i32s:?}"
+        );
+        let mut u8s = [0u8; 3];
+        convert(&floats, &mut u8s);
+        assert!(u8s[0] < 2 && u8s[1] == 128 && u8s[2] > 253, "{u8s:?}");
+        let mut f64s = [0f64; 3];
+        convert(&floats, &mut f64s);
+        assert_eq!(f64s, [-1.0, 0.0, 1.0]);
+    }
 
     #[test]
     fn the_ring_holds_what_it_is_given_and_no_more() {

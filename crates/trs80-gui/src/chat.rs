@@ -177,6 +177,8 @@ pub(crate) struct ChatTab {
     addresses_file: Option<PathBuf>,
     /// Clear or Forget key pressed, waiting for a yes: asked inline, as the disk panel asks.
     asking: Option<Ask>,
+    /// Where the model's saves go, for the settings to say: see [`App::chat_parent`].
+    pub(crate) folder: Option<PathBuf>,
 }
 
 /// The file the confirmed Ollama addresses are kept in, one a line, in this user's own folder.
@@ -268,6 +270,7 @@ impl ChatTab {
             skills_file,
             addresses_file: None,
             asking: None,
+            folder: None,
         }
     }
 
@@ -563,11 +566,7 @@ impl App {
     pub(crate) fn chat_tools(&self) -> trs80_chat::Factory {
         let session = self.session.clone();
         let roms = self.roms.clone();
-        let parent = self
-            .library()
-            .destination()
-            .map(Path::to_path_buf)
-            .or_else(trs80_host::files::user_dir);
+        let parent = self.chat_parent();
         Box::new(move || {
             let parent = parent
                 .as_deref()
@@ -577,6 +576,16 @@ impl App {
                     .map_err(|e| e.to_string())
             })
         })
+    }
+
+    /// The folder the chat's `chat` folder goes in: the media folder new files go to, or with
+    /// none this user's own folder. One rule, for the chat's file tool and for the settings
+    /// that say where its saves went.
+    pub(crate) fn chat_parent(&self) -> Option<PathBuf> {
+        self.library()
+            .destination()
+            .map(Path::to_path_buf)
+            .or_else(trs80_host::files::user_dir)
     }
 
     /// Hand the chat what has come back, and carry what it asks for next. Every frame, from
@@ -632,6 +641,7 @@ impl App {
             .frame(egui::Frame::NONE)
             .show_inside(ui, |ui| {
                 if self.chat.settings.form().is_some() {
+                    self.chat.folder = self.chat_parent().map(|p| p.join("chat"));
                     self.chat.settings(ui);
                 } else {
                     transcript(ui, &mut self.chat);
@@ -818,6 +828,11 @@ impl ChatTab {
                     });
                 ui.add_space(4.0);
                 ui.label(form.provider.sends());
+                // Where the model's saves go. Nothing said, so "the model saved game.bas" left
+                // nobody knowing where to look.
+                if let Some(folder) = &self.folder {
+                    ui.small(format!("Files the model saves go to {}", folder.display()));
+                }
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     save = button(ui, "Save", idle, "check the key, keep it, and use these");
@@ -1442,6 +1457,23 @@ mod tests {
             root.path(),
             media.0.canonicalize().unwrap().join("chat").as_path()
         );
+    }
+
+    /// The settings say where the model's saves go: the `chat` folder in the media folder.
+    /// Nothing did, so "the model saved game.bas" left nobody knowing where to look.
+    #[test]
+    fn the_settings_say_where_the_models_files_go() {
+        let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
+        let media = Scratch::new("chat-folder-shown");
+        let mut app = app(&keys, &net, Default::default());
+        app.media_dir = media.0.display().to_string();
+        let mut harness = harness(app);
+        harness.run();
+        let said = text(&harness);
+        let folder = media.0.join("chat").display().to_string();
+        let words = format!("Files the model saves go to {folder}");
+        assert!(said.contains(&words), "{words:?} is not in:\n{said}");
+        harness.state().session.shutdown();
     }
 
     /// With no key kept, the settings open by themselves, saying what goes where.

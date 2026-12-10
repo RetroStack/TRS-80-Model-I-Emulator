@@ -6,6 +6,11 @@ import SwiftUI
 /// with the switch that would let it load beside it. The reason is also the button's help, so
 /// an iPad's pointer finds it on hover, as the desktop's does.
 struct StoreTab: View {
+    /// How many titles there are, with the noun agreeing: it said "1 titles".
+    static func titlesLine(_ n: Int) -> String {
+        "\(n) \(n == 1 ? "title" : "titles") for the Model I, from retrostore.org"
+    }
+
     let store: StoreModel
     var onLoad: (String) -> Void
     var onSwitch: (String) -> Void
@@ -42,7 +47,7 @@ struct StoreTab: View {
                     }
                 } header: {
                     HStack {
-                        Text("\(store.rows.titles.count) titles for the Model I, from retrostore.org")
+                        Text(Self.titlesLine(store.rows.titles.count))
                         Spacer()
                         if store.rows.retry {
                             Button("Try again") { store.open(again: true) }

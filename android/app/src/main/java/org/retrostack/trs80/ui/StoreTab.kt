@@ -131,7 +131,7 @@ fun StoreTab(store: StoreState, onLoad: (String) -> Unit, onSwitch: (String) -> 
         "ready" -> {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "${rows.titles.size} titles for the Model I, from retrostore.org",
+                    titlesLine(rows.titles.size),
                     fontSize = 12.sp,
                     color = colors.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
@@ -259,3 +259,7 @@ private fun StoreRow(
         }
     }
 }
+
+/** How many titles there are, with the noun agreeing: it said "1 titles". */
+internal fun titlesLine(n: Int): String =
+    "$n ${if (n == 1) "title" else "titles"} for the Model I, from retrostore.org"

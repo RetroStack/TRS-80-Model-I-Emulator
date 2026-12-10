@@ -164,7 +164,7 @@ class ChatKeys(private val context: Context) {
 
         /** What a key kept and no longer openable is said as. */
         const val UNREADABLE =
-            "the key kept on this phone can no longer be opened (its keystore changed); paste it again"
+            "the key kept on this device can no longer be opened (its keystore changed); paste it again"
         private const val FILE = "chat_keys"
         private const val KEYSTORE = "AndroidKeyStore"
 

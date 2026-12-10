@@ -73,6 +73,13 @@ struct StartupFailure: View {
     let reason: String?
     var onStart: () -> Void = {}
 
+    /// The reason without the headline in front of it, which the library's sentence repeats:
+    /// "The machine would not start" sat over "the machine would not start: …".
+    static func detail(_ reason: String) -> String {
+        let head = "the machine would not start: "
+        return reason.lowercased().hasPrefix(head) ? String(reason.dropFirst(head.count)) : reason
+    }
+
     /// Which build this is, for a report: the version and the build number.
     static func version(_ info: [String: Any]) -> String {
         let short = info["CFBundleShortVersionString"] as? String ?? "?"
@@ -88,7 +95,7 @@ struct StartupFailure: View {
             Text("The machine would not start")
                 .font(.headline)
             if let reason {
-                Text(reason)
+                Text(Self.detail(reason))
                     .font(.readout)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)

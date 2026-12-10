@@ -343,12 +343,17 @@ struct SpeedControl: View {
             .accessibilityLabel("Speed")
             .accessibilityValue(isMax ? "maximum" : "\(formatted(shown)) times")
 
-            // A finger's height to tap: the bordered word alone was about 28 pt.
+            // A finger's height to tap: the bordered word alone was about 28 pt. A switch that
+            // reads Max, chosen at Max, as Android's: its label flipped to "1x", which named
+            // where a tap would go rather than what it was.
             Button { onSpeed(isMax ? 1 : 0) } label: {
-                Text(isMax ? "1x" : "Max").frame(minWidth: 30, minHeight: 34)
+                Text("Max").frame(minWidth: 30, minHeight: 34)
             }
             .font(.readout)
             .buttonStyle(.bordered)
+            .tint(isMax ? Color.accentColor : Color.secondary)
+            .accessibilityLabel("Max speed")
+            .accessibilityAddTraits(isMax ? .isSelected : [])
         }
     }
 

@@ -790,7 +790,7 @@ class Machine private constructor(
 
     /** [fail] for a native call that threw, keeping the exception in the log. */
     private fun failed(e: RuntimeException) {
-        val text = e.message ?: "something went wrong"
+        val text = nativeFailure(e)
         Diag.warn(text, e)
         tell(Message(text, failed = true))
     }
@@ -1234,3 +1234,8 @@ fun CoroutineScope.pump(machine: Machine, onFrame: (Boolean) -> Unit) = launch {
         kotlinx.coroutines.delay(16)
     }
 }
+
+/** What a native call that threw says: its own words, or what failed when it had none. */
+internal fun nativeFailure(e: RuntimeException): String =
+    e.message?.takeIf { it.isNotBlank() }
+        ?: "the emulator could not do that and gave no reason (${e.javaClass.simpleName})"

@@ -693,10 +693,10 @@ fun ChatSettings(chat: ChatTabState) {
                             Text(
                                 when {
                                     provider.id in chat.unreadable ->
-                                        "The key kept on this phone can no longer be opened (its " +
+                                        "The key kept on this device can no longer be opened (its " +
                                             "keystore changed). Paste it again."
-                                    kept == true -> "A key is kept on this phone, sealed by its keystore."
-                                    kept == false -> "None kept yet. Save checks it, then keeps it on this phone."
+                                    kept == true -> "A key is kept on this device, sealed by its keystore."
+                                    kept == false -> "None kept yet. Save checks it, then keeps it on this device."
                                     else -> ""
                                 },
                             )

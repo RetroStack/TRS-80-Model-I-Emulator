@@ -515,7 +515,9 @@ mod tests {
         let openrouter = br#"{"error":{"message":"No auth credentials found","code":401}}"#;
         assert_eq!(
             Provider::OpenRouter.checked(401, openrouter),
-            Err(Failure::KeyRefused("No auth credentials found".into()))
+            Err(Failure::KeyRefused(
+                "No auth credentials found (HTTP 401)".into()
+            ))
         );
         assert!(matches!(
             Provider::Anthropic.checked(429, b"{}"),

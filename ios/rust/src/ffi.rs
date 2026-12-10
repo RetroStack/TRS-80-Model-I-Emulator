@@ -2099,7 +2099,7 @@ mod tests {
         let len = refusal.len();
         // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         unsafe { trs80_chat_done(handle, ticket(&job), 401, refusal.as_ptr(), len, none) };
-        let refused = "Claude (Anthropic): The key was refused: invalid x-api-key";
+        let refused = "Claude (Anthropic): The key was refused: invalid x-api-key (HTTP 401)";
         assert_eq!(
             last_row(),
             serde_json::json!({ "kind": "error", "text": refused })

@@ -118,7 +118,12 @@ impl std::fmt::Display for Failure {
 /// A request that carried no key, to Ollama or GitHub, is refused without one being blamed.
 pub fn failure(status: u16, body: &[u8], keyed: bool) -> Failure {
     let server = said(body);
-    let why = server.clone().unwrap_or_else(|| format!("status {status}"));
+    // The status with the server's words, as a code to search for: a 400 read as the message
+    // alone.
+    let why = match &server {
+        Some(words) => format!("{words} (HTTP {status})"),
+        None => format!("status {status}"),
+    };
     let text = String::from_utf8_lossy(body);
     let about_the_key = text.contains("API_KEY_INVALID") || text.contains("valid API key");
     match status {
@@ -171,6 +176,15 @@ pub fn said(body: &[u8]) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// A provider's own words keep the status they came with, a code to search for: a 400
+    /// read "<message>" alone.
+    #[test]
+    fn a_failure_keeps_its_status() {
+        let body = br#"{"error":{"message":"model not found"}}"#;
+        let said = failure(400, body, true).to_string();
+        assert!(said.contains("model not found (HTTP 400)"), "{said}");
+    }
+
     /// A server's error message is kept to a sentence's length, however much it sent. A JSON
     /// message of any length was kept whole and shown.
     #[test]
@@ -216,18 +230,20 @@ mod tests {
             br#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#;
         assert_eq!(
             failure(401, anthropic, true),
-            Failure::KeyRefused("invalid x-api-key".into())
+            Failure::KeyRefused("invalid x-api-key (HTTP 401)".into())
         );
         let openai = br#"{"error":{"message":"Incorrect API key provided: sk-bad.","type":"invalid_request_error","param":null,"code":"invalid_api_key"}}"#;
         assert_eq!(
             failure(401, openai, true),
-            Failure::KeyRefused("Incorrect API key provided: sk-bad.".into())
+            Failure::KeyRefused("Incorrect API key provided: sk-bad. (HTTP 401)".into())
         );
         // Gemini: a 400, and an array.
         let gemini = br#"[{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"API_KEY_INVALID","domain":"googleapis.com"}]}}]"#;
         assert_eq!(
             failure(400, gemini, true),
-            Failure::KeyRefused("API key not valid. Please pass a valid API key.".into())
+            Failure::KeyRefused(
+                "API key not valid. Please pass a valid API key. (HTTP 400)".into()
+            )
         );
         // And as its OpenAI-compatible endpoint says it now: no reason, and an object from the
         // list of models where a chat request gets an array.
@@ -237,14 +253,14 @@ mod tests {
         ] {
             assert_eq!(
                 failure(400, body, true),
-                Failure::KeyRefused("Please pass a valid API key".into())
+                Failure::KeyRefused("Please pass a valid API key (HTTP 400)".into())
             );
         }
         // Any other 400 is not about the key.
         let bad = br#"{"error":{"message":"max_tokens: must be at least 1"}}"#;
         assert_eq!(
             failure(400, bad, true),
-            Failure::Other("max_tokens: must be at least 1".into())
+            Failure::Other("max_tokens: must be at least 1 (HTTP 400)".into())
         );
     }
 
@@ -268,7 +284,7 @@ mod tests {
             br#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#;
         assert_eq!(
             failure(529, overloaded, true),
-            Failure::Overloaded("Overloaded".into())
+            Failure::Overloaded("Overloaded (HTTP 529)".into())
         );
         assert!(matches!(failure(503, b"", true), Failure::Overloaded(_)));
     }

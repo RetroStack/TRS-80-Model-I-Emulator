@@ -1901,8 +1901,14 @@ impl Emu {
         let (Some(chat), Some(path)) = (&mut self.chat, &self.skills_file) else {
             return;
         };
-        if let Ok(text) = std::fs::read_to_string(path) {
-            let _ = chat.load_skills(&text);
+        // Only a copy that is not there is no copy: one that could not be read was taken for
+        // none.
+        match std::fs::read_to_string(path) {
+            Ok(text) => {
+                let _ = chat.load_skills(&text);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => chat.skills_unreadable(format!("the kept copy: {e}")),
         }
     }
 
@@ -4816,7 +4822,7 @@ mod tests {
         assert_eq!(state["check"]["state"], "failed");
         assert_eq!(
             state["check"]["why"],
-            "The key was refused: Incorrect API key provided."
+            "The key was refused: Incorrect API key provided. (HTTP 401)"
         );
 
         e.chat_list("openai", "").unwrap();

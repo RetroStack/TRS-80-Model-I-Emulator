@@ -512,7 +512,7 @@ fn a_refused_key_or_no_answer_is_said_and_ends_the_turn() {
     assert_eq!(
         chat.rows().last(),
         Some(&Row::Error(
-            "Claude (Anthropic): The key was refused: invalid x-api-key".into()
+            "Claude (Anthropic): The key was refused: invalid x-api-key (HTTP 401)".into()
         ))
     );
     assert!(chat.ask("Again?"));
@@ -755,5 +755,23 @@ fn leaving_out_earlier_turns_is_said_once_a_question() {
     let (ticket, _, _) = reply_job(&mut chat);
     chat.done(ticket, Ok((200, saying(provider, "In the ROM."))));
     assert_eq!(left_out(&chat), 1, "notes saying so");
+    session.shutdown();
+}
+
+/// An Ollama that does not answer is asked about where the settings say it is: "No answer
+/// came" alone did not say what to check.
+#[test]
+fn an_ollama_that_does_not_answer_is_asked_after() {
+    let session = machine(Speed::Unthrottled);
+    let mut chat = Chat::new(setup(Provider::Ollama), factory(&session));
+    let (ticket, _, _) = ask_offline(&mut chat, "Hello?");
+    chat.done(ticket, Err("Connection refused".into()));
+    let Some(Row::Error(said)) = chat.rows().last() else {
+        panic!("{:?}", chat.rows().last());
+    };
+    assert!(
+        said.contains(&format!("is Ollama running at {OLLAMA_ADDRESS}?")),
+        "{said}"
+    );
     session.shutdown();
 }

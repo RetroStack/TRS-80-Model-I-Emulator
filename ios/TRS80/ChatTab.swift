@@ -125,11 +125,23 @@ final class ChatModel {
     /// backups, since they can be downloaded again. Not Documents, which the Files app shows and
     /// the model's file tool works in: what is kept here becomes part of the model's instructions.
     static func skillsFile() -> URL? {
-        guard let support = try? FileManager.default.url(
-            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
-        ) else { return nil }
+        // Said when it fails, not swallowed: the skills then last the session without a word.
+        let support: URL
+        do {
+            support = try FileManager.default.url(
+                for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil,
+                create: true
+            )
+        } catch {
+            Diag.warn("the skills have no folder to be kept in: \(error)")
+            return nil
+        }
         var folder = support.appendingPathComponent("skills", isDirectory: true)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        } catch {
+            Diag.warn("the skills folder could not be made: \(error)")
+        }
         var away = URLResourceValues()
         away.isExcludedFromBackup = true
         try? folder.setResourceValues(away)

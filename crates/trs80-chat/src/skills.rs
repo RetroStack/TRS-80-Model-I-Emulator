@@ -32,6 +32,10 @@ pub const AT_ONCE: usize = 6;
 /// The kept copy's format.
 const FORMAT: u64 = 1;
 
+/// What GitHub's limit on requests without an account is called.
+const RATE_LIMIT: &str =
+    "GitHub's limit on requests without an account has been reached; try again later";
+
 /// Where the skills are in the repository.
 const ROOT: &str = "plugin/skills/";
 /// Shared reference files, which are not a skill of their own.
@@ -239,10 +243,16 @@ impl Skills {
         }
         let body = match answer {
             Ok((200, body)) => Ok(body),
-            Ok((403 | 429, _)) => Err(
-                "GitHub's limit on requests without an account has been reached; try again later"
-                    .to_string(),
-            ),
+            // The limit only when GitHub says it is: a 403 is also a blocked repository, an
+            // organisation's policy or a proxy, which were all told to wait.
+            Ok((429, _)) => Err(RATE_LIMIT.to_string()),
+            Ok((403, body))
+                if String::from_utf8_lossy(&body)
+                    .to_ascii_lowercase()
+                    .contains("rate limit") =>
+            {
+                Err(RATE_LIMIT.to_string())
+            }
             Ok((status, body)) => Err(failure(status, &body, false).to_string()),
             Err(why) => Err(format!("GitHub could not be reached: {why}")),
         };
@@ -442,6 +452,12 @@ impl Skills {
         }
     }
 
+    /// The kept copy could not be read, for a reason that is not its absence: a permission,
+    /// or bytes that are not text. It was taken for no copy at all.
+    pub fn unreadable(&mut self, why: String) {
+        self.unreadable = Some(why);
+    }
+
     /// Say where the copy is kept: a path, or `None` for nowhere, so it lasts the session.
     pub fn keep_at(&mut self, place: Option<String>) {
         self.place = match place {
@@ -472,9 +488,9 @@ impl Skills {
                 match (&self.not_kept, &self.place) {
                     (Some(why), _) => note.push_str(&format!(" They could not be kept: {why}.")),
                     (None, Place::At(path)) => note.push_str(&format!(" Kept in {path}.")),
-                    (None, Place::Nowhere) => note.push_str(
-                        " They last this session: there is no settings file to keep them beside.",
-                    ),
+                    (None, Place::Nowhere) => {
+                        note.push_str(" They last this session: this run has nowhere to keep them.")
+                    }
                     (None, Place::Unsaid) => {}
                 }
                 note
@@ -786,8 +802,19 @@ fn build_index(tree: &BTreeMap<String, u64>, files: &HashMap<String, String>) ->
 /// A kept copy, checked as closely as a download is.
 fn unpack(text: &str) -> Result<Pack, String> {
     let v: Value = serde_json::from_str(text).map_err(|_| "it is not JSON".to_string())?;
-    if v["format"].as_u64() != Some(FORMAT) {
-        return Err("it is in a format this app does not read".to_string());
+    // Both formats named: "a format this app does not read" said neither.
+    match v["format"].as_u64() {
+        Some(FORMAT) => {}
+        Some(n) => {
+            return Err(format!(
+                "it is in format {n}, and this app reads format {FORMAT}"
+            ))
+        }
+        None => {
+            return Err(format!(
+                "it names no format, and this app reads format {FORMAT}"
+            ))
+        }
     }
     let commit = commit(v["commit"].as_str().unwrap_or("").as_bytes())
         .map_err(|_| "it names no commit".to_string())?;
@@ -1560,6 +1587,32 @@ mod tests {
         let mut s = downloaded();
         s.keep_at(None);
         assert!(s.note().contains("They last this session"), "{}", s.note());
+        // The copy lives in the user's folder, not beside a settings file.
+        assert!(!s.note().contains("beside"), "{}", s.note());
+    }
+
+    /// Only a 403 that says it is the rate limit is called that: a blocked repository or a
+    /// proxy was told to wait. And a copy in another format names both formats.
+    #[test]
+    fn a_403_is_the_limit_only_when_it_says_so() {
+        let mut s = Skills::new();
+        s.check();
+        s.done(
+            Fetch::Head,
+            Ok((403, br#"{"message":"Repository access blocked"}"#.to_vec())),
+        );
+        assert!(
+            s.note().contains("Repository access blocked"),
+            "{}",
+            s.note()
+        );
+        assert!(!s.note().contains("limit"), "{}", s.note());
+        let mut s = Skills::new();
+        let refused = s.load(r#"{"format":2}"#).unwrap_err();
+        assert!(
+            refused.contains("format 2") && refused.contains("format 1"),
+            "{refused}"
+        );
     }
 
     #[test]

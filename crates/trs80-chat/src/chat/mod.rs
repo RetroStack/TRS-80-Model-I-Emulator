@@ -424,6 +424,25 @@ impl Chat {
         self.answered(ticket, answer.map_err(Missed::Unreachable));
     }
 
+    /// Why a request got no answer, as a person is told it. For Ollama, which runs where the
+    /// settings say, it asks whether it is running there: "No answer came" alone did not say
+    /// what to check.
+    fn missed_said(&self, provider: Provider, missed: &Missed) -> String {
+        let said = missed.said();
+        match missed {
+            Missed::Unreachable(_) if provider == Provider::Ollama => {
+                format!("{said}; is Ollama running at {}?", self.setup.address)
+            }
+            _ => said,
+        }
+    }
+
+    /// The kept skills could not be read, for a reason that is not their absence.
+    pub fn skills_unreadable(&mut self, why: String) {
+        self.skills.unreadable(why);
+        self.touch();
+    }
+
     /// A request could not be sent, because the key it needed could not be had.
     pub fn not_sent(&mut self, ticket: u64, trouble: KeyTrouble) {
         self.answered(ticket, Err(Missed::Unsent(trouble)));
@@ -463,7 +482,10 @@ impl Chat {
                 let why = failure(status, &body, provider.keyed());
                 return self.fail(format!("{name}: {why}"));
             }
-            Err(missed) => return self.fail(format!("{name}: {}", missed.said())),
+            Err(missed) => {
+                let said = self.missed_said(provider, &missed);
+                return self.fail(format!("{name}: {said}"));
+            }
         };
         let answer = match provider.read(&body) {
             Ok(answer) => answer,

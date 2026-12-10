@@ -145,7 +145,7 @@ impl Chat {
                 Ok(()) => Check::Passed(provider),
                 Err(why) => Check::Failed(provider, why.to_string()),
             },
-            Err(missed) => Check::Failed(provider, missed.said()),
+            Err(missed) => Check::Failed(provider, self.missed_said(provider, &missed)),
         };
         self.touch();
     }
@@ -160,7 +160,10 @@ impl Chat {
                 let why = crate::wire::failure(status, &body, self.survey.keyed).to_string();
                 return self.listed(Listing::Failed(provider, why));
             }
-            Err(missed) => return self.listed(Listing::Failed(provider, missed.said())),
+            Err(missed) => {
+                let said = self.missed_said(provider, &missed);
+                return self.listed(Listing::Failed(provider, said));
+            }
         };
         if provider != Provider::Ollama {
             let listing = match provider.models(&body) {
@@ -300,7 +303,7 @@ mod tests {
             chat.check_state(),
             &Check::Failed(
                 Provider::OpenAi,
-                "The key was refused: Incorrect API key provided: sk-x.".into()
+                "The key was refused: Incorrect API key provided: sk-x. (HTTP 401)".into()
             )
         );
         session.shutdown();

@@ -364,13 +364,16 @@ impl ChatTab {
     fn begin(&mut self, tools: trs80_chat::Factory) {
         let mut chat = Chat::new(self.settings.setup().clone(), tools);
         chat.skills_keep_at(self.skills_file.as_ref().map(|p| p.display().to_string()));
-        if let Some(text) = self
-            .skills_file
-            .as_ref()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-        {
-            // Refused, the settings say why.
-            let _ = chat.load_skills(&text);
+        // Refused, the settings say why. Only a copy that is not there is no copy: one that
+        // could not be read was taken for none.
+        if let Some(path) = &self.skills_file {
+            match std::fs::read_to_string(path) {
+                Ok(text) => {
+                    let _ = chat.load_skills(&text);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => chat.skills_unreadable(format!("{}: {e}", path.display())),
+            }
         }
         self.settings.begin(&mut chat);
         self.chat = Some(chat);
@@ -518,7 +521,7 @@ impl ChatTab {
         }
         .and_then(|()| trs80_host::files::replace(path, text.as_bytes()));
         if let Err(e) = kept {
-            chat.skills_not_kept(e.to_string());
+            chat.skills_not_kept(format!("{}: {e}", path.display()));
         }
     }
 

@@ -116,7 +116,6 @@ impl Breakpoints {
 pub struct TraceEntry {
     pub cycle: u64,
     pub pc: u16,
-    pub sp: u16,
     pub af: u16,
     pub bc: u16,
     pub de: u16,
@@ -347,7 +346,6 @@ mod tests {
             t.push(TraceEntry {
                 cycle: pc as u64,
                 pc,
-                sp: 0,
                 af: 0,
                 bc: 0,
                 de: 0,
@@ -365,7 +363,6 @@ mod tests {
         t.push(TraceEntry {
             cycle: 0,
             pc: 1,
-            sp: 0,
             af: 0,
             bc: 0,
             de: 0,

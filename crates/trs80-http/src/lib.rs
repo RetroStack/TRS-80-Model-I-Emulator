@@ -600,7 +600,6 @@ impl Server {
                     .replace("{{MAX_UPLOAD}}", &MAX_UPLOAD.to_string())
                     .as_bytes(),
             ),
-            ("GET", "/favicon.ico") => reply(&mut stream, 404, "text/plain", b"not found"),
             // Which build is answering, for someone chasing a page that says "disconnected".
             // Behind the same check as the rest: it says what this machine runs.
             ("GET", "/version") => reply(

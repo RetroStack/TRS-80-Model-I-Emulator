@@ -265,6 +265,7 @@ impl core::fmt::Display for Report {
 }
 
 impl Report {
+    #[cfg(test)]
     /// A dropout inside the payload is worth warning about specifically: three
     /// consecutive `00h` bytes terminate `CLOAD`, so a run of zeros inserted by a
     /// dropout truncates a program *silently and plausibly* — it lists fine, just

@@ -183,6 +183,7 @@ impl Fdc {
         &mut self.chips[self.active as usize]
     }
 
+    #[cfg(test)]
     pub fn controller(&self) -> Controller {
         self.active
     }
@@ -275,10 +276,12 @@ impl Fdc {
         cycle < self.busy_until
     }
 
+    #[cfg(test)]
     pub fn sector(&self) -> u8 {
         self.chip().sector
     }
 
+    #[cfg(test)]
     pub fn track_register(&self) -> u8 {
         self.chip().track
     }

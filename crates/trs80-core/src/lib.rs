@@ -113,12 +113,3 @@ pub(crate) mod serde_bytes_1k {
             .map_err(|_| serde::de::Error::custom("video RAM must be 1024 bytes"))
     }
 }
-
-#[cfg(test)]
-pub(crate) mod test_support {
-    use crate::roms::Roms;
-
-    pub fn test_roms() -> Roms {
-        Roms::embedded()
-    }
-}

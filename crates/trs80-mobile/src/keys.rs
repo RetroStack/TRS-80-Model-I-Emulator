@@ -58,6 +58,7 @@ impl Source {
     /// Every source, so a test can walk them and the app's constants cannot drift.
     pub const ALL: [Source; 2] = [Source::Keyboard, Source::Pad];
 
+    #[cfg(test)]
     /// The number the app passes across the boundary.
     pub const fn code(self) -> i32 {
         self as i32
@@ -336,6 +337,7 @@ pub const ROWS: [&[Cap]; 5] = [
     )],
 ];
 
+#[cfg(test)]
 /// Every key on the drawn keyboard, flattened, in row order.
 pub fn caps() -> impl Iterator<Item = (usize, Cap)> {
     ROWS.iter()

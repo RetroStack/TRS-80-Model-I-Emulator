@@ -450,7 +450,6 @@ impl Machine {
             self.trace.push(TraceEntry {
                 cycle: self.cpu.cycles,
                 pc: self.cpu.pc,
-                sp: self.cpu.sp,
                 af: self.cpu.af(),
                 bc: self.cpu.bc(),
                 de: self.cpu.de(),

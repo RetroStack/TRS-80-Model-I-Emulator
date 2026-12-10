@@ -168,6 +168,7 @@ impl Pad {
         }
     }
 
+    #[cfg(test)]
     /// Every matrix position this pad can post, for the app to draw held.
     pub fn codes(&self) -> Vec<u8> {
         let mut out = vec![
@@ -180,6 +181,7 @@ impl Pad {
         out
     }
 
+    #[cfg(test)]
     /// What is wrong with this pad, if anything. For a settings sheet checking a change
     /// before it stores it.
     pub fn validate(&self) -> Result<(), String> {

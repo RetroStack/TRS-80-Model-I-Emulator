@@ -264,6 +264,7 @@ impl Ei {
         }
     }
 
+    #[cfg(test)]
     /// `Z46A` (74LS20) NANDs the four inverted latch outputs, so "any drive selected"
     /// is what reaches the FD1771's `READY` and `HLT`.
     ///
@@ -935,7 +936,6 @@ mod tests {
     use super::*;
     use crate::config::{EiConfig, RamSize, VideoConfig};
     use crate::roms::CHAR_ROM_LEN;
-    use crate::test_support::test_roms;
 
     /// Sheet 4: the Expansion Interface decodes `/E8` for eight ports, and `U5A` on the
     /// card qualifies them on `A2`.
@@ -1042,7 +1042,7 @@ mod tests {
     }
 
     fn hw(cfg: MachineConfig) -> Hardware {
-        Hardware::new(cfg, &test_roms())
+        Hardware::new(cfg, &crate::roms::Roms::embedded())
     }
 
     /// A snapshot whose hardware does not hang together is refused before anything is
@@ -1052,7 +1052,8 @@ mod tests {
     /// access, which on Android aborts the app.
     #[test]
     fn a_snapshot_that_does_not_hang_together_is_refused() {
-        let mut m = crate::Machine::new(MachineConfig::base_16k(), test_roms()).unwrap();
+        let mut m =
+            crate::Machine::new(MachineConfig::base_16k(), crate::roms::Roms::embedded()).unwrap();
         let good = m.snapshot();
 
         let mut snap = good.clone();
@@ -1651,7 +1652,7 @@ mod tests {
             },
             ..MachineConfig::base_16k()
         };
-        let roms = test_roms().with_alt_charset(&[0u8; CHAR_ROM_LEN]);
+        let roms = crate::roms::Roms::embedded().with_alt_charset(&[0u8; CHAR_ROM_LEN]);
         Hardware::new(cfg, &roms)
     }
 
@@ -1713,7 +1714,7 @@ mod tests {
                 },
                 ..MachineConfig::base_16k()
             };
-            let roms = test_roms().with_alt_charset(&[0u8; CHAR_ROM_LEN]);
+            let roms = crate::roms::Roms::embedded().with_alt_charset(&[0u8; CHAR_ROM_LEN]);
             let mut h = Hardware::new(cfg, &roms);
             assert_eq!(h.video.alt_charset, alt, "{jumper:?} at power-on");
             // The set or reset input is grounded, so the clock cannot move it.

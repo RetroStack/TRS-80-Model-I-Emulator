@@ -101,9 +101,6 @@ pub const CPU_HZ: u64 = 1_774_080;
 /// about it is asymmetric. D1 dominates, so code 3 is the same 0 V as code 2.
 pub const LEVEL_MV: [i16; 4] = [460, 850, 0, 0];
 
-/// The idle level. Subtracting it makes silence exactly zero.
-pub const REST_MV: i16 = LEVEL_MV[0];
-
 /// The byte a leader is made of.
 pub const LEADER_BYTE: u8 = 0x00;
 /// How many of them `0284h` writes. **255, not the 256 every document claims** —

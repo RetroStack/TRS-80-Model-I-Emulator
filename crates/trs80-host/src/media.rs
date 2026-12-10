@@ -190,7 +190,7 @@ pub fn tape_hint(path: &Path) -> String {
 }
 
 /// What to call one of those kinds out loud.
-pub fn program_name(kind: &str) -> &'static str {
+fn program_name(kind: &str) -> &'static str {
     match kind {
         "asm" => "assembly source",
         "bas" => "a BASIC program",

@@ -136,6 +136,7 @@ impl CharGen {
         Ok(CharGen { a, b })
     }
 
+    #[cfg(test)]
     /// A machine with a single generator.
     pub fn single(a: CharRom) -> Self {
         CharGen { a, b: None }

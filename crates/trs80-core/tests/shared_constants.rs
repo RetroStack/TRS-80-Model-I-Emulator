@@ -22,11 +22,6 @@ fn the_two_crates_agree_about_the_machine() {
         trs80_tape::LEVEL_MV,
         "the cassette DAC levels differ between trs80-core and trs80-tape"
     );
-    assert_eq!(
-        trs80_core::REST_MV,
-        trs80_tape::REST_MV,
-        "the cassette rest level differs between trs80-core and trs80-tape"
-    );
 }
 
 /// Sanity, so the test above cannot pass by both sides being wrong in the same way.

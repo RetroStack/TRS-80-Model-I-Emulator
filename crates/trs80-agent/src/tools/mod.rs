@@ -33,7 +33,7 @@ use trs80_core::{
     CellRect, CharGen, Cpu, Key, Machine, Roms, Stop, StopReason, StopSet, TextEncoding,
     TypingTiming, CYCLES_PER_FRAME,
 };
-use trs80_host::{Pace, RunRequest, Session, Speed};
+use trs80_host::{RunRequest, Session, Speed};
 
 /// Where a called routine returns to.
 ///
@@ -429,7 +429,7 @@ impl Agent {
         let cut_short = r.ms.is_some_and(|want| ms < want);
         let mut req = RunRequest::until(stops, Machine::ms_to_cycles(ms));
         if r.watch {
-            req.pace = Pace::AsConfigured;
+            req = req.paced();
         }
         let outcome = match start {
             // Setting the program counter and running ride in one mailbox turn, the
@@ -523,7 +523,7 @@ impl Agent {
         let ms = budget_ms(r.ms, r.timeout_ms);
         let mut req = RunRequest::until(stops, Machine::ms_to_cycles(ms));
         if r.watch {
-            req.pace = Pace::AsConfigured;
+            req = req.paced();
         }
 
         let outcome = self.session.run_around(

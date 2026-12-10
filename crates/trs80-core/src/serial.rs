@@ -193,6 +193,7 @@ impl Serial {
         (PORT_FIRST..=PORT_LAST).contains(&port) && port & 0x04 == 0
     }
 
+    #[cfg(test)]
     /// Read a port without disturbing anything.
     pub fn peek(&self, port: u8, cycle: u64) -> u8 {
         let mut copy = self.clone();
@@ -318,6 +319,7 @@ impl Serial {
         )
     }
 
+    #[cfg(test)]
     /// Bits on the wire for one character, as the frame format sets it.
     pub fn frame(&self) -> u64 {
         self.frame_bits()

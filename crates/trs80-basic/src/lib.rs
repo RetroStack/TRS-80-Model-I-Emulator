@@ -203,10 +203,6 @@ impl Program {
             i = end + 1;
         }
     }
-
-    pub fn is_empty(&self) -> bool {
-        self.lines.is_empty()
-    }
 }
 
 /// Tokenise one line body, given the text after the line number.

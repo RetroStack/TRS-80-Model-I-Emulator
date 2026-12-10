@@ -152,7 +152,7 @@ impl Layout {
         let data_len = 128usize << (self.size_code & 3);
         let needs =
             gap1_len(self.density) + self.sectors as usize * sector_pitch(self.density, data_len);
-        let holds = track_capacity(self.density);
+        let holds = self.density.bytes_per_revolution();
         if needs > holds {
             return Err(LayoutError::TooLong {
                 sectors: self.sectors,
@@ -162,11 +162,6 @@ impl Layout {
         }
         Ok(())
     }
-}
-
-/// Bytes one revolution holds at this density.
-pub const fn track_capacity(density: Density) -> usize {
-    density.bytes_per_revolution()
 }
 
 /// The post-index gap, written once before the first address mark.
@@ -468,7 +463,7 @@ pub fn blank_track(layout: &Layout, track: u8, side: u8) -> Track {
         .collect();
     format_track(
         layout.density,
-        track_capacity(layout.density),
+        layout.density.bytes_per_revolution(),
         &sectors,
         FORMAT_FILL,
     )

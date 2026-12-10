@@ -531,6 +531,7 @@ impl MachineConfig {
         notes
     }
 
+    #[cfg(test)]
     /// True when something can pull the Z80 `INT` line.
     ///
     /// Two open-collector 7416 drivers share it — `Z34F` from the 40 Hz timer and

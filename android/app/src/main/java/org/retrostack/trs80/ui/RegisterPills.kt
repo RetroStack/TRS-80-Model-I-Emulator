@@ -77,7 +77,6 @@ fun RegisterPills(groups: List<RegisterGroup>, flash: Flash, modifier: Modifier 
                 )
                 group.cells.forEach { cell ->
                     Pill(
-                        group.title,
                         cell,
                         cell.key in lit,
                         dark,
@@ -93,7 +92,6 @@ fun RegisterPills(groups: List<RegisterGroup>, flash: Flash, modifier: Modifier 
 /** One cell: the name in its pill, then the value. A flag is the pill alone, filled when set. */
 @Composable
 private fun Pill(
-    group: String,
     cell: RegisterCell,
     lit: Boolean,
     dark: Boolean,
@@ -103,7 +101,7 @@ private fun Pill(
     val colors = MaterialTheme.colorScheme
     val tint = accent ?: colors.primary
     val yellow = litLook(dark, colors.onSurface)
-    val said = spoken(group, cell, lit)
+    val said = spoken(cell, lit)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier.clearAndSetSemantics { contentDescription = said },
@@ -160,14 +158,8 @@ private fun litLook(dark: Boolean, onSurface: Color): LitLook =
  * What a cell says to a screen reader: its name and value, and "changed" while it is lit, so the
  * yellow is never the only way to tell.
  */
-internal fun spoken(group: String, cell: RegisterCell, lit: Boolean): String {
-    val said = when {
-        cell.name.isEmpty() -> "$group ${cell.value}"
-        cell.set != null -> "${cell.name} ${if (cell.set) "set" else "clear"}"
-        else -> "${cell.name} ${cell.value}"
-    }
-    return if (lit) "$said, changed" else said
-}
+internal fun spoken(cell: RegisterCell, lit: Boolean): String =
+    if (lit) "${cell.spoken}, changed" else cell.spoken
 
 private val PILL = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 14.sp)
 

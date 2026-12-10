@@ -213,6 +213,21 @@ pub struct Cell {
     pub set: Option<bool>,
 }
 
+impl Cell {
+    /// What a screen reader says for this cell in `group`: a register its name and value, a
+    /// flag set or clear, and a word of the stack, which has no name, its group. A front end
+    /// adds ", changed" while it is lit. Built here once: the window and both phones each built
+    /// it in their own language.
+    pub fn spoken(&self, group: &str) -> alloc::string::String {
+        use alloc::format;
+        match (self.name, self.set) {
+            ("", _) => format!("{group} {}", self.value),
+            (name, Some(on)) => format!("{name} {}", if on { "set" } else { "clear" }),
+            (name, None) => format!("{name} {}", self.value),
+        }
+    }
+}
+
 /// Registers that belong together, as one row of the readout.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 pub struct Group {
@@ -412,6 +427,23 @@ fn differences(then: &Registers, now: &Registers) -> alloc::vec::Vec<&'static st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A cell says what it shows: a register its name and value, a flag set or clear, and a word
+    /// of the stack, which has no name, its group. The window and both phones each built this in
+    /// their own language.
+    #[test]
+    fn a_cell_says_what_it_shows() {
+        let cell = |name, value: &str, set| Cell {
+            key: "k",
+            name,
+            value: value.into(),
+            set,
+        };
+        assert_eq!(cell("PC", "7D00", None).spoken("Program"), "PC 7D00");
+        assert_eq!(cell("Z", "", Some(true)).spoken("Flags"), "Z set");
+        assert_eq!(cell("C", "", Some(false)).spoken("Flags"), "C clear");
+        assert_eq!(cell("", "1234", None).spoken("Stack"), "Stack 1234");
+    }
     use crate::{MachineConfig, Roms};
 
     fn machine() -> Machine {

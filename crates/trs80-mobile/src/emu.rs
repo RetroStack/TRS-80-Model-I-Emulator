@@ -2443,7 +2443,7 @@ impl Emu {
             "condition": Self::condition(v.halted, self.audio_dropped()),
             // The same registers as named groups, for a readout drawn as pills, and which of them
             // the last stop changed: lit for `ms` from when `stop` first moves on.
-            "groups": v.regs.groups(),
+            "groups": groups_json(&v.regs),
             "flash": {
                 "stop": flash.stop(),
                 "changed": flash.changed(),
@@ -2639,6 +2639,30 @@ fn move_old_quick_slot(root: &std::path::Path) {
     }
 }
 
+/// The readout's groups, each cell with what a screen reader says for it, from the core: the apps
+/// add ", changed" while it is lit.
+fn groups_json(regs: &trs80_core::Registers) -> serde_json::Value {
+    regs.groups()
+        .iter()
+        .map(|g| {
+            let cells: Vec<serde_json::Value> = g
+                .cells
+                .iter()
+                .map(|c| {
+                    serde_json::json!({
+                        "key": c.key,
+                        "name": c.name,
+                        "value": c.value,
+                        "set": c.set,
+                        "spoken": c.spoken(g.title),
+                    })
+                })
+                .collect();
+            serde_json::json!({ "title": g.title, "cells": cells })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2752,6 +2776,23 @@ mod tests {
             why.starts_with("this app's storage could not be read"),
             "{why}"
         );
+    }
+
+    /// Each cell the readout sends says what a screen reader should, from the core: the apps
+    /// built it themselves, each in its own language.
+    #[test]
+    fn each_register_cell_comes_with_its_words() {
+        let groups = groups_json(&trs80_core::Registers::default());
+        let cells: Vec<&serde_json::Value> = groups
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|g| g["cells"].as_array().unwrap())
+            .collect();
+        assert!(!cells.is_empty());
+        for c in cells {
+            assert!(c["spoken"].as_str().is_some_and(|s| !s.is_empty()), "{c}");
+        }
     }
 
     fn emu(name: &str) -> Emu {

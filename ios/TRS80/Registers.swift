@@ -17,7 +17,8 @@ struct RegisterGroup: Equatable, Hashable {
                         key: c["key"] as? String ?? "",
                         name: c["name"] as? String ?? "",
                         value: c["value"] as? String ?? "",
-                        set: c["set"] as? Bool
+                        set: c["set"] as? Bool,
+                        spoken: c["spoken"] as? String ?? ""
                     )
                 }
             )
@@ -32,6 +33,8 @@ struct RegisterCell: Equatable, Hashable {
     let name: String
     let value: String
     let set: Bool?
+    /// What a screen reader says for it, from the library: see `RegisterPills.spoken`.
+    var spoken = ""
 }
 
 /// What the machine's last stop changed: the keys to light, for `ms` from the moment `stop` moves

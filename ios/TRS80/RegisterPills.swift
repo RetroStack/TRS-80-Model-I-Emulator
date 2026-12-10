@@ -29,7 +29,6 @@ struct RegisterPills: View {
                         .frame(width: 62, alignment: .leading)
                     ForEach(group.cells, id: \.key) { cell in
                         Pill(
-                            group: group.title,
                             cell: cell,
                             lit: lit.contains(cell.key),
                             dark: dark,
@@ -58,22 +57,13 @@ struct RegisterPills: View {
 
     /// What a cell says to VoiceOver: its name and value, and "changed" while it is lit, so the
     /// yellow is never the only way to tell.
-    static func spoken(group: String, cell: RegisterCell, lit: Bool) -> String {
-        let said: String
-        if cell.name.isEmpty {
-            said = "\(group) \(cell.value)"
-        } else if let set = cell.set {
-            said = "\(cell.name) \(set ? "set" : "clear")"
-        } else {
-            said = "\(cell.name) \(cell.value)"
-        }
-        return lit ? "\(said), changed" : said
+    static func spoken(cell: RegisterCell, lit: Bool) -> String {
+        lit ? "\(cell.spoken), changed" : cell.spoken
     }
 }
 
 /// One cell: the name in its pill, then the value. A flag is the pill alone, filled when set.
 private struct Pill: View {
-    let group: String
     let cell: RegisterCell
     let lit: Bool
     let dark: Bool
@@ -89,7 +79,7 @@ private struct Pill: View {
             if !cell.value.isEmpty { value }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(RegisterPills.spoken(group: group, cell: cell, lit: lit))
+        .accessibilityLabel(RegisterPills.spoken(cell: cell, lit: lit))
     }
 
     private var name: some View {

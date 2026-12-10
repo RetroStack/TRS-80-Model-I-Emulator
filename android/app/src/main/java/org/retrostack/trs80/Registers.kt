@@ -26,6 +26,7 @@ data class RegisterGroup(val title: String, val cells: List<RegisterCell>) {
                             name = c.optString("name"),
                             value = c.optString("value"),
                             set = if (c.isNull("set")) null else c.optBoolean("set"),
+                            spoken = c.optString("spoken"),
                         )
                     },
                 )
@@ -38,7 +39,14 @@ data class RegisterGroup(val title: String, val cells: List<RegisterCell>) {
  * word of the stack with no name.
  */
 @Immutable
-data class RegisterCell(val key: String, val name: String, val value: String, val set: Boolean?)
+data class RegisterCell(
+    val key: String,
+    val name: String,
+    val value: String,
+    val set: Boolean?,
+    /** What a screen reader says for it, from the library: see [spoken]. */
+    val spoken: String = "",
+)
 
 /**
  * What the machine's last stop changed: the keys to light, for [ms] from the moment [stop] moves

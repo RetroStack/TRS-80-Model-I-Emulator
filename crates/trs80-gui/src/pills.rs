@@ -197,11 +197,7 @@ fn pill(ui: &mut egui::Ui, group: &str, cell: &Cell, lit: bool) -> egui::Respons
 /// What a cell says to a screen reader, and to a test: its name and value, and "changed" while
 /// it is lit, so the yellow is never the only way to tell.
 fn spoken(group: &str, cell: &Cell, lit: bool) -> String {
-    let mut said = match (cell.name, cell.set) {
-        ("", _) => format!("{group} {}", cell.value),
-        (name, Some(on)) => format!("{name} {}", if on { "set" } else { "clear" }),
-        (name, None) => format!("{name} {}", cell.value),
-    };
+    let mut said = cell.spoken(group);
     if lit {
         said.push_str(", changed");
     }

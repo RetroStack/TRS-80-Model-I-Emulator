@@ -1512,8 +1512,11 @@ impl Emu {
     /// The picture the person is looking at, not a clean render of the video RAM — a
     /// screenshot that quietly dropped the green tint would be a screenshot of a machine
     /// nobody was using.
+    ///
+    /// An empty `name` is a new file in `shots/`, named for the moment it was taken, which
+    /// never replaces one already there. Both apps ask for that: they named their own, iOS to
+    /// the second, so a second shot within one replaced the first while both said saved.
     pub fn screenshot(&mut self, name: &str) -> Result<PathBuf, String> {
-        let path = self.resolve(name)?;
         let pixels = {
             self.frame();
             &self.pixels
@@ -1528,8 +1531,48 @@ impl Emu {
         }
         let png = trs80_agent::encode::png_rgb(w as u32, h as u32, &rgb)
             .map_err(|e| format!("cannot encode the picture: {e}"))?;
-        std::fs::write(&path, png).map_err(|e| format!("{name}: {e}"))?;
+        if name.is_empty() {
+            return self.new_shot(&png);
+        }
+        let path = self.resolve(name)?;
+        trs80_host::files::replace(&path, &png).map_err(|e| format!("{name}: {e}"))?;
         Ok(path)
+    }
+
+    /// Write `png` to a file in `shots/` that was not there: `trs80-<ms>.png`, or `-2`, `-3`
+    /// and on after the time when that is taken.
+    fn new_shot(&self, png: &[u8]) -> Result<PathBuf, String> {
+        use std::io::Write;
+        let ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis());
+        for n in 1..=1000u32 {
+            let name = match n {
+                1 => format!("shots/trs80-{ms}.png"),
+                n => format!("shots/trs80-{ms}-{n}.png"),
+            };
+            let path = self.resolve(&name)?;
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| format!("shots: {e}"))?;
+            }
+            // `create_new`, so neither a file nor a link already at the name is written through.
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path);
+            match file {
+                Ok(mut file) => {
+                    if let Err(e) = file.write_all(png) {
+                        let _ = std::fs::remove_file(&path);
+                        return Err(format!("{name}: {e}"));
+                    }
+                    return Ok(path);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(format!("{name}: {e}")),
+            }
+        }
+        Err("shots: every name for this moment is taken".into())
     }
 
     // ---- the RetroStore -------------------------------------------------------------
@@ -4247,6 +4290,20 @@ mod tests {
         e.note(Some(note.clone()));
         assert_eq!(e.take_note(), Some(note));
         assert_eq!(e.take_note(), None, "once");
+        e.shutdown();
+    }
+
+    /// Two screenshots in a row are two files, named here rather than by each app. iOS named its
+    /// shots to the second, so a second shot within one replaced the first while both said they
+    /// were saved.
+    #[test]
+    fn two_screenshots_in_a_row_are_two_files() {
+        let mut e = emu("two-shots");
+        let first = e.screenshot("").unwrap();
+        let second = e.screenshot("").unwrap();
+        assert_ne!(first, second);
+        assert!(first.exists() && second.exists());
+        assert!(first.parent().is_some_and(|d| d.ends_with("shots")));
         e.shutdown();
     }
 

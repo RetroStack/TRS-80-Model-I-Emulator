@@ -874,7 +874,8 @@ pub unsafe extern "C" fn trs80_start_at(handle: *mut c_void, addr: c_int) {
     })
 }
 
-/// Write the screen out as a PNG and return where it landed. The caller frees it.
+/// Write the screen out as a PNG and return where it landed. An empty name is a new file in
+/// `shots/`, never one already there. The caller frees it.
 ///
 /// # Safety
 ///

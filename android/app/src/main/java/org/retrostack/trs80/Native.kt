@@ -256,7 +256,7 @@ object Native {
 
     external fun nativeStartAt(handle: Long, addr: Int)
 
-    /** Writes a PNG of the screen and returns its path. */
+    /** Writes a PNG of the screen and returns its path. An empty [name] is a new file in shots/. */
     external fun nativeScreenshot(handle: Long, name: String): String?
 
     /** Every readout that comes back as text. [what] is a [Text]. */

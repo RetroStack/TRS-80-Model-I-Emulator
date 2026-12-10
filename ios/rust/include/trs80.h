@@ -356,7 +356,8 @@ char *trs80_add_to_library(trs80_t *handle, const char *name, const unsigned cha
 /** Jump to an address and leave the machine running there. Nothing is pushed or restored. */
 void trs80_start_at(trs80_t *handle, int addr);
 
-/** Write the screen as a PNG and return its path. Caller frees. */
+/** Write the screen as a PNG and return its path. An empty name is a new file in shots/,
+ * never one already there. Caller frees. */
 char *trs80_screenshot(trs80_t *handle, const char *name);
 
 /** Readouts for `trs80_text`. Pinned against the mobile crate's abi.rs by NativeContractTests. */

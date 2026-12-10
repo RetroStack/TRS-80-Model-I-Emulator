@@ -566,11 +566,9 @@ class Machine private constructor(
     }
 
     fun screenshot(): String? = guardValue(null) {
-        val dir = File(root, "shots").apply { mkdirs() }
-        val name = "shots/trs80-${System.currentTimeMillis()}.png"
-        val path = Native.nativeScreenshot(handle, name)
-        say("screenshot saved to ${File(path ?: name).name}")
-        dir // referenced so the directory is created before the write
+        // No name: the library makes a new file in shots/, and never one already there.
+        val path = Native.nativeScreenshot(handle, "")
+        path?.let { say("screenshot saved to ${File(it).name}") }
         path
     }
 

@@ -727,16 +727,18 @@ final class Machine {
     @discardableResult
     func screenshot() -> URL? {
         guard let h = handle else { return nil }
-        let name = "shots/trs80-\(Int(Date().timeIntervalSince1970)).png"
-        let path = name.withCString {
+        // No name: the library makes a new file in shots/, and never one already there. Named
+        // here to the second, a second shot within one replaced the first.
+        let path = "".withCString {
             Native.takingString(trs80_screenshot(h, $0))
         }
         guard let path else {
             failed("the screenshot could not be written")
             return nil
         }
-        say("screenshot saved")
-        return URL(fileURLWithPath: path)
+        let url = URL(fileURLWithPath: path)
+        say("screenshot saved to \(url.lastPathComponent)")
+        return url
     }
 
     // MARK: - The RetroStore

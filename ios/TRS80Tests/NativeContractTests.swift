@@ -483,7 +483,7 @@ struct ChatModelTests {
     func fetch() throws {
         let json = #"{"ticket":4,"kind":"fetch","method":"POST","url":"https://api.anthropic.com/v1/messages","#
             + #""headers":[["content-type","application/json"],["anthropic-version","2023-06-01"]],"#
-            + #""body":"e30=","timeout":300,"follow":false,"cleartext":false,"#
+            + #""body":"e30=","timeout":300,"max_bytes":4096,"follow":false,"cleartext":false,"#
             + #""auth":{"header":"x-api-key","prefix":""},"key":"kept","provider":"anthropic"}"#
         guard case .fetch(let f) = try #require(ChatJob.of(json)) else {
             Issue.record("not a fetch")
@@ -493,6 +493,7 @@ struct ChatModelTests {
         #expect(f.headers.map(\.name) == ["content-type", "anthropic-version"])
         #expect(f.body == Data("{}".utf8))
         #expect(f.timeout == 300)
+        #expect(f.maxBytes == 4096)
         #expect((f.authHeader, f.authPrefix, f.key, f.provider) == ("x-api-key", "", "kept", "anthropic"))
         #expect(!f.follow && !f.cleartext)
     }

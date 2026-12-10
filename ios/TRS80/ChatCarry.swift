@@ -7,6 +7,27 @@ struct ChatError: LocalizedError {
     init(_ text: String) { errorDescription = text }
 }
 
+/// An answer larger than the request would take.
+struct TooLarge: LocalizedError {
+    let most: Int
+    var errorDescription: String? { "the answer is larger than the \(most) bytes it may be" }
+}
+
+/// Collect an answer, refusing one larger than `most` bytes, so no server, hostile or broken,
+/// can fill the phone's memory. A length the server `declared` up front (-1 when it gave none)
+/// is checked before anything is read; an answer without one is counted as it comes.
+func readAtMost<Bytes: AsyncSequence>(_ bytes: Bytes, declared: Int64, most: Int) async throws -> Data
+where Bytes.Element == UInt8 {
+    if declared > Int64(most) { throw TooLarge(most: most) }
+    var data = Data()
+    data.reserveCapacity(Int(min(max(declared, 0), Int64(most))))
+    for try await byte in bytes {
+        if data.count == most { throw TooLarge(most: most) }
+        data.append(byte)
+    }
+    return data
+}
+
 /// Why a request never went: the key it needed could not be had. `missed` goes to the library,
 /// which says it in the same words on every front end.
 struct KeyMissing: LocalizedError {
@@ -57,10 +78,11 @@ enum ChatCarrier {
             request.setValue(job.authPrefix + key, forHTTPHeaderField: header)
         }
         request.httpBody = job.body
-        let (body, response) = try await session.data(for: request, delegate: Redirects(follow: job.follow))
+        let (bytes, response) = try await session.bytes(for: request, delegate: Redirects(follow: job.follow))
         guard let http = response as? HTTPURLResponse else {
             throw ChatError("the answer was not HTTP")
         }
+        let body = try await readAtMost(bytes, declared: response.expectedContentLength, most: job.maxBytes)
         return (http.statusCode, body)
     }
 

@@ -41,6 +41,19 @@ struct ChatCarryTests {
         }
     }
 
+    /// Every answer was read whole, so a hostile or broken server could fill the phone's memory.
+    @Test("An answer larger than the request takes is refused, whether or not its length was given")
+    func tooLarge() async throws {
+        let server = try await LocalServer.start()
+        for path in ["/large", "/large-unsized"] {
+            await #expect(throws: TooLarge.self) {
+                _ = try await ChatCarrier.carry(server.job(path, maxBytes: 4096), key: nil)
+            }
+            let whole = try await ChatCarrier.carry(server.job(path, maxBytes: 5000), key: nil)
+            #expect(whole.body.count == 5000)
+        }
+    }
+
     @Test("A redirect is followed only when the request allows it")
     func redirects() async throws {
         let server = try await LocalServer.start()
@@ -151,7 +164,8 @@ final class LocalServer {
         authHeader: String? = nil,
         prefix: String = "",
         follow: Bool = false,
-        cleartext: Bool = true
+        cleartext: Bool = true,
+        maxBytes: Int = 1 << 20
     ) -> ChatFetch {
         ChatFetch(
             ticket: 1,
@@ -160,6 +174,7 @@ final class LocalServer {
             headers: [("content-type", "application/json")],
             body: nil,
             timeout: 10,
+            maxBytes: maxBytes,
             follow: follow,
             cleartext: cleartext,
             authHeader: authHeader,
@@ -192,9 +207,12 @@ final class LocalServer {
             case "/refused": (401, "Content-Type: application/json\r\n", Self.refusal)
             case "/moved": (302, "Location: /elsewhere\r\n", Data())
             case "/elsewhere": (200, "", Data("here".utf8))
+            case "/large", "/large-unsized": (200, "", Data(repeating: 0x78, count: 5000))
             default: (200, "", Data("ok".utf8))
             }
-            let head = "HTTP/1.1 \(status) Answer\r\nContent-Length: \(body.count)\r\n"
+            // An answer that does not say how long it is ends where the connection does.
+            let length = path == "/large-unsized" ? "" : "Content-Length: \(body.count)\r\n"
+            let head = "HTTP/1.1 \(status) Answer\r\n\(length)"
                 + "Connection: close\r\n\(extra)\r\n"
             connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in
                 connection.cancel()

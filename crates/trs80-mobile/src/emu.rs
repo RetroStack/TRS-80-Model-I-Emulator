@@ -1525,14 +1525,21 @@ impl Emu {
     /// The next request for the app to make, as JSON, or `None` while there is nothing to ask
     /// or enough is already out.
     ///
-    /// `{"ticket": 3, "url": "https://...", "body": "EOgH"}`, with the body in base64, and null
-    /// for a GET. What to fetch, in what order and how many at once are the store's to decide.
+    /// `{"ticket": 3, "url": "https://...", "body": "EOgH", "max_bytes": 67108864}`, with the body
+    /// in base64, and null for a GET. `max_bytes` is the most of an answer the app may read: past
+    /// it the request fails, as the desktop's does. What to fetch, in what order and how many at
+    /// once are the store's to decide.
     /// The app carries the bytes over its platform's own HTTP, because this library links no
     /// TLS, and hands the answer to [`Emu::store_done`] with the ticket.
     pub fn store_next(&mut self) -> Option<String> {
         let fetch = self.store.next_request()?;
         let body = fetch.body.as_deref().map(trs80_agent::encode::base64);
-        let json = serde_json::json!({ "ticket": fetch.ticket, "url": fetch.url, "body": body });
+        let json = serde_json::json!({
+            "ticket": fetch.ticket,
+            "url": fetch.url,
+            "body": body,
+            "max_bytes": trs80_host::fetch::FETCH_MOST,
+        });
         Some(json.to_string())
     }
 
@@ -1862,8 +1869,10 @@ impl Emu {
     ///
     /// A request to carry: `{"ticket": 4, "kind": "fetch", "method": "POST", "url": "https://…",
     /// "headers": [["content-type", "application/json"]], "body": "<base64>" or null,
-    /// "timeout": 300, "follow": false, "cleartext": false, "auth": {"header": "x-api-key",
-    /// "prefix": ""} or null, "key": "none" | "kept" | "typed", "provider": "anthropic"}`.
+    /// "timeout": 300, "follow": false, "cleartext": false, "max_bytes": 33554432, "auth":
+    /// {"header": "x-api-key", "prefix": ""} or null, "key": "none" | "kept" | "typed",
+    /// "provider": "anthropic"}`. `max_bytes` is the most of an answer the app may read: past it
+    /// the request fails rather than fill the phone's memory.
     ///
     /// **The key itself never crosses.** `key` says whose the app puts in the `auth` header: the
     /// one kept for `provider`, or the one just typed in the settings, which is being checked.
@@ -1903,6 +1912,7 @@ impl Emu {
                     "timeout": request.timeout,
                     "follow": request.follows(),
                     "cleartext": request.cleartext,
+                    "max_bytes": request.max_bytes,
                     "auth": request.auth.map(|a| json!({ "header": a.header, "prefix": a.prefix })),
                     "key": key,
                     "provider": provider,
@@ -3652,6 +3662,7 @@ mod tests {
         e.store_open();
         let first: serde_json::Value = serde_json::from_str(&e.store_next().unwrap()).unwrap();
         assert_eq!(first["url"], "https://retrostore.org/api/listApps");
+        assert_eq!(first["max_bytes"], trs80_host::fetch::FETCH_MOST);
         assert_eq!(
             first["body"], "EOgH",
             "the catalogue's request, 10 E8 07, in base64"
@@ -4061,6 +4072,11 @@ mod tests {
             (&"kept".into(), &"anthropic".into())
         );
         assert_eq!(job["follow"], false);
+        assert_eq!(
+            job["max_bytes"],
+            trs80_chat::wire::REPLY_MOST,
+            "the most of an answer the app may read"
+        );
         assert!(
             job["body"].as_str().is_some_and(|b| !b.is_empty()),
             "the body, in base64"

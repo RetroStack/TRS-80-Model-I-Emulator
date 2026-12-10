@@ -7,6 +7,8 @@ struct StoreFetch {
     let url: URL
     /// What to POST, or nil for a GET.
     let body: Data?
+    /// The most the answer may be, in bytes: past it the request fails rather than fill memory.
+    let maxBytes: Int
 
     static func of(_ json: String) -> StoreFetch? {
         guard let data = json.data(using: .utf8),
@@ -15,7 +17,8 @@ struct StoreFetch {
               let url = (object["url"] as? String).flatMap(URL.init(string:))
         else { return nil }
         let body = (object["body"] as? String).flatMap { Data(base64Encoded: $0) }
-        return StoreFetch(ticket: ticket, url: url, body: body)
+        let most = (object["max_bytes"] as? NSNumber)?.intValue ?? 64 << 20
+        return StoreFetch(ticket: ticket, url: url, body: body, maxBytes: most)
     }
 }
 
@@ -109,12 +112,12 @@ func fetchStore(_ request: StoreFetch) async throws -> Data {
         asked.httpBody = body
         asked.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
     }
-    let (data, response) = try await URLSession.shared.data(for: asked)
+    let (bytes, response) = try await URLSession.shared.bytes(for: asked)
     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
     guard status == 200 else {
         throw StoreRefused(host: request.url.host ?? "the store", status: status)
     }
-    return data
+    return try await readAtMost(bytes, declared: response.expectedContentLength, most: request.maxBytes)
 }
 
 /// What the RetroStore tab keeps while the media sheet is closed, and the requests it carries.

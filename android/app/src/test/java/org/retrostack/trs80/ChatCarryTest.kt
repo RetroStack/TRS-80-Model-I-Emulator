@@ -46,9 +46,12 @@ class ChatCarryTest {
                     val (status, extra, body) = when (path) {
                         "/refused" -> Triple("401 Unauthorized", "", """{"error":{"message":"invalid x-api-key"}}""")
                         "/moved" -> Triple("302 Found", "Location: /elsewhere\r\n", "")
+                        "/large", "/large-unsized" -> Triple("200 OK", "", "x".repeat(5000))
                         else -> Triple("200 OK", "", """{"ok":true}""")
                     }
-                    val reply = "HTTP/1.1 $status\r\n${extra}Content-Length: ${body.length}\r\nConnection: close\r\n\r\n$body"
+                    // An answer that does not say how long it is ends where the connection does.
+                    val length = if (path == "/large-unsized") "" else "Content-Length: ${body.length}\r\n"
+                    val reply = "HTTP/1.1 $status\r\n$extra${length}Connection: close\r\n\r\n$body"
                     it.getOutputStream().write(reply.toByteArray(Charsets.ISO_8859_1))
                 }
             }
@@ -63,6 +66,7 @@ class ChatCarryTest {
         follow: Boolean = false,
         cleartext: Boolean = true,
         auth: String? = "x-api-key",
+        maxBytes: Long = 1L shl 20,
     ) = ChatJob.Fetch(
         ticket = 1,
         method = "POST",
@@ -70,6 +74,7 @@ class ChatCarryTest {
         headers = listOf("content-type" to "application/json"),
         body = """{"model":"m"}""".toByteArray(),
         timeoutSeconds = 5,
+        maxBytes = maxBytes,
         follow = follow,
         cleartext = cleartext,
         authHeader = auth,
@@ -108,6 +113,28 @@ class ChatCarryTest {
         assertTrue(refused.isFailure)
         assertTrue(paths.isEmpty())
         assertEquals(200, exchange(job("/ok"), null).status)
+    }
+
+    /**
+     * An answer larger than the request takes fails the exchange, whether the server said how
+     * long it was or not: every answer was read whole, so a hostile or broken server could fill
+     * the phone's memory.
+     */
+    @Test
+    fun `an answer larger than the request takes is refused`() {
+        for (path in listOf("/large", "/large-unsized")) {
+            val refused = runCatching { exchange(job(path, auth = null, maxBytes = 4096), null) }
+            assertTrue(path, refused.isFailure)
+            assertEquals(path, 5000, exchange(job(path, auth = null, maxBytes = 5000), null).body.size)
+        }
+    }
+
+    @Test
+    fun `a bounded read stops at the ceiling and keeps what fits`() {
+        val bytes = ByteArray(20_000) { it.toByte() }
+        assertArrayEquals(bytes, readAtMost(bytes.inputStream(), -1, 20_000))
+        assertTrue(runCatching { readAtMost(bytes.inputStream(), -1, 19_999) }.isFailure)
+        assertTrue("a declared length past the ceiling", runCatching { readAtMost(ByteArray(0).inputStream(), 30_000, 20_000) }.isFailure)
     }
 
     @Test

@@ -5,6 +5,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Base64
@@ -60,6 +62,8 @@ sealed interface ChatJob {
         val headers: List<Pair<String, String>>,
         val body: ByteArray?,
         val timeoutSeconds: Int,
+        /** The most the answer may be, in bytes: past it the exchange fails rather than fill memory. */
+        val maxBytes: Long,
         /** Whether a redirect may be followed. Never while a key goes with the request. */
         val follow: Boolean,
         /** Whether plain `http://` may be used, for Ollama on the person's own network. */
@@ -92,6 +96,7 @@ sealed interface ChatJob {
                         },
                         body = if (o.isNull("body")) null else Base64.getDecoder().decode(o.getString("body")),
                         timeoutSeconds = o.getInt("timeout"),
+                        maxBytes = o.getLong("max_bytes"),
                         follow = o.getBoolean("follow"),
                         cleartext = o.getBoolean("cleartext"),
                         authHeader = auth?.getString("header"),
@@ -257,9 +262,28 @@ fun exchange(job: ChatJob.Fetch, key: String?): ChatReply {
         }
         val status = conn.responseCode
         val stream = if (status >= 400) conn.errorStream else conn.inputStream
-        return ChatReply(status, stream?.use { it.readBytes() } ?: ByteArray(0))
+        val body = stream?.use { readAtMost(it, conn.contentLengthLong, job.maxBytes) }
+        return ChatReply(status, body ?: ByteArray(0))
     } finally {
         conn.disconnect()
+    }
+}
+
+/**
+ * Read [stream] to its end, refusing an answer larger than [most] bytes, so no server, hostile or
+ * broken, can fill the phone's memory. A length the server [declared] up front (-1 when it gave
+ * none) is checked before anything is read; an answer without one is counted as it comes.
+ */
+fun readAtMost(stream: InputStream, declared: Long, most: Long): ByteArray {
+    val refused = { "the answer is larger than the $most bytes it may be" }
+    check(declared <= most, refused)
+    val out = ByteArrayOutputStream()
+    val chunk = ByteArray(8192)
+    while (true) {
+        val n = stream.read(chunk)
+        if (n < 0) return out.toByteArray()
+        check(out.size().toLong() + n <= most, refused)
+        out.write(chunk, 0, n)
     }
 }
 

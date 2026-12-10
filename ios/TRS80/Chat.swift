@@ -57,6 +57,8 @@ struct ChatFetch {
     let headers: [(name: String, value: String)]
     let body: Data?
     let timeout: TimeInterval
+    /// The most the answer may be, in bytes: past it the request fails rather than fill memory.
+    let maxBytes: Int
     /// Whether a redirect may be followed. Never while a key goes with the request.
     let follow: Bool
     /// Whether plain `http://` may be used, for Ollama on the person's own network.
@@ -81,6 +83,7 @@ struct ChatFetch {
             },
             body: (o["body"] as? String).flatMap { Data(base64Encoded: $0) },
             timeout: (o["timeout"] as? NSNumber)?.doubleValue ?? 60,
+            maxBytes: (o["max_bytes"] as? NSNumber)?.intValue ?? 32 << 20,
             follow: o["follow"] as? Bool ?? false,
             cleartext: o["cleartext"] as? Bool ?? false,
             authHeader: auth?["header"] as? String,

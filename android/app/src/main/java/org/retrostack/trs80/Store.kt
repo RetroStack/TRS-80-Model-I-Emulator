@@ -14,7 +14,13 @@ import java.util.Base64
  *
  * Not a data class: it holds an array, and two requests are never compared.
  */
-class StoreFetch(val ticket: Long, val url: String, val body: ByteArray?) {
+class StoreFetch(
+    val ticket: Long,
+    val url: String,
+    val body: ByteArray?,
+    /** The most the answer may be, in bytes: past it the request fails rather than fill memory. */
+    val maxBytes: Long,
+) {
     companion object {
         fun of(json: String): StoreFetch? = runCatching {
             val o = JSONObject(json)
@@ -22,6 +28,7 @@ class StoreFetch(val ticket: Long, val url: String, val body: ByteArray?) {
                 ticket = o.getLong("ticket"),
                 url = o.getString("url"),
                 body = if (o.isNull("body")) null else Base64.getDecoder().decode(o.getString("body")),
+                maxBytes = o.getLong("max_bytes"),
             )
         }.getOrNull()
     }
@@ -128,7 +135,7 @@ suspend fun fetch(request: StoreFetch): ByteArray = withContext(Dispatchers.IO) 
         }
         val code = conn.responseCode
         check(code == HttpURLConnection.HTTP_OK) { "${url.host} answered $code" }
-        conn.inputStream.use { it.readBytes() }
+        conn.inputStream.use { readAtMost(it, conn.contentLengthLong, request.maxBytes) }
     } finally {
         conn.disconnect()
     }

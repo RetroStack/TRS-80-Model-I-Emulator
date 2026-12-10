@@ -832,3 +832,121 @@ a file opened from another app leaves nothing in Inbox.
 **For the owner on GitHub:** private vulnerability reporting, immutable releases, a `v*` tag
 ruleset and Dependabot alerts are repository settings. The attestation, the draft release, the
 pinned toolchain and the glibc floor first run on the 0.2.0 tag.
+
+### Phase 9 — features and polish, low priority
+
+The low-priority gaps in features and the polish on every surface. Fixes are test-first; most of
+the rest extends something that was half there.
+
+**The machine and the codecs**
+
+- **The RS-232 card** sends and receives only the bits a word has, and the host counts what the
+  card drops.
+- **A verify** reads only the ID fields its controller can read, and the FD1791 compares the
+  side when told to.
+- **The settings file's `[machine]` table** reads the flags' spellings as well as the code's.
+- **The system ROM is named by its SHA-256** in `trs80 doctor`, the Settings window and the About
+  text, and an unknown one is said once. The jumper is shown in words, and CG2 and LDOS are
+  described as the others are.
+- **The disk crate** says how far each container carries mixed density on one track.
+- **The WAV reader** takes 64-bit float, A-law and µ-law, as Audacity exports them.
+- **Sound plays** on a device whose default format is neither float nor 16-bit.
+
+**The CLI, the agent and the browser view** (observable)
+
+- **A RetroStore title** that comes only on tape or as BASIC is loaded, not refused.
+- **`trs80 dos` and `trs80 media`** search the folders a settings file saved; `dos add` compares
+  an image with the catalogue's size and digest; `--media-dir` says where it does nothing.
+- **The CLI says when a flag does nothing.** `run`, `asm` and `basic` print no protocol header,
+  and `serve`'s link works on a wildcard bind.
+- **The agent** lists its watches and removes one at a time, stops a recording, saves a program
+  as a `/CMD`, names the folders `list media` could not read, makes a blank disk as the machine
+  would format one, and searches memory. A picture a tool returns reaches a chat model that can
+  see one.
+- **`trs80 serve`** says which build it is, and can log its requests. The browser view's buttons
+  suit fingers, its polling waits for the last frame on a slow link, and it rests in a hidden
+  tab.
+- **The chat** says when earlier parts of the conversation are left out to fit the model's
+  context.
+
+**The desktop window**
+
+- **A new blank disk** follows the drive and the doubler, a random RAM fill keeps its seed, and
+  a source loaded from the window is mapped as loaded.
+- **The chat** says where the model's saves go and whose each turn is. Its settings take Enter,
+  ask before Close drops a typed key, and name the model. Shift+F12 goes straight to it.
+- **The speed control** shows which speed is chosen. The Start from row is marked when another
+  machine is picked.
+- **The names, readouts, buttons and lamps** say what they are. One state is described in one
+  way, and Settings and the Assembler each go by one name.
+- **Lists grow with their window,** and loading BASIC is explained one way.
+- **The breakpoint dot** has its own lane, and the editor's dialogs start beside the source.
+- **Settings' tabs** sit in their three kinds, and its lists mark what is set. Full screen closes
+  Settings first, and its notes and warnings stay beside the rows they are about.
+- **The window says why the machine stopped.** Decks go by BASIC's numbers, and F6 or F7 with
+  no slot named says so.
+- **The editor's tabs** mark what is new since they were last looked at.
+- **The chat** counts the seconds an answer has taken.
+
+**The phones**
+
+- **Both say Settings, Save State and Load State.** Done sits on the right of every sheet.
+- **What the printer printed** can be read and cleared on both phones.
+- **A state saved on another machine** names the machine it needs.
+- **Pad is shown chosen while the pad is on.** On iOS the pad's settings open at half height,
+  with the pad still answering behind them.
+- **The chat:** the key can be shown to check a paste. Error rows can be selected, and iOS
+  marks them "Error:". iOS's prompt grows to four lines. Android says why Send waits while an
+  answer comes.
+- **The debugger says when the CPU is halted** and how many audio frames were dropped. The
+  diagnostics report counts them too.
+- **The picture's switches** go by the desktop's names. A first launch has the scanline gaps
+  on, as the desktop does.
+- **Android:** a file being copied in shows while it copies, and the key picker marks and finds
+  keys. The stick tells TalkBack where it is held, and the editor takes a light or dark switch.
+- **iOS:** a failed start can start a 16K machine without a relaunch, and the failure screen
+  names the build. Keys grow on a wide screen, and the debugger's dumps stay in line.
+- **The README** has one table of what each front end remembers across launches.
+
+**Not done as the cards had it**
+
+- **PF-46's tape half** is deferred: building a SYSTEM or BASIC tape from memory needs a request
+  field to say which. The `/CMD` half landed.
+- **PF-60:** a new blank disk follows the drive and the doubler. No density or track pickers were
+  added beside the button.
+- **PF-62:** the speed control has no Paused segment. The Pause button and the dimmed slider
+  already show a pause.
+- **UI-81:** loading BASIC still types `NEW` first, and the hint now says so.
+- **UI-83:** the hint that changes while chat settings are open is the desktop's alone.
+- **UI-86 and MSG-64:**
+  - The phones' toolbar captions stay "Save" and "Load", with "Save State" and "Load State"
+    spoken.
+  - The phones' lamp words wait for the string catalogue (C10.20).
+  - The no-keyring note waits for C10.15.
+- **PF-54:** on the phones the RS-232 card is said to connect to nothing yet, rather than given
+  network endpoints.
+- **DC-32:** the `details()` keys stay and are documented. `more_symbols` and `refs` are gone.
+- **INC-45:** the phones do not start keeping the speed or the loaded media. The table says
+  they don't.
+- **Found already done** on re-checking:
+  - INC-40 and DUP-23: Resume everywhere, and Over on both phones (C5.10, C6.32).
+  - INC-47: Keys chosen on Android, one speed caption, shot names that cannot collide, and no
+    "written back" when nothing was (C5.12, C6.35, C8.30).
+
+**To check on a device:**
+- **Both phones:**
+  - the printout row after `LPRINT`;
+  - the HALTED line after `DI` then `HALT`;
+  - the key field's Show and Hide;
+  - long-pressing a red chat row;
+  - scanline gaps on a fresh install.
+- **Android:**
+  - the adding row during a large copy;
+  - a theme switch with the editor open;
+  - TalkBack on the stick.
+- **iOS:**
+  - the pad's settings in landscape;
+  - the prompt growing to four lines;
+  - Start a 16K machine after seeding `config` with `{bad`;
+  - keys on an iPad in portrait;
+  - the dumps in Split View.

@@ -750,7 +750,15 @@ impl App {
         for text in pasted(&events, to_widget) {
             self.paste_into_machine(&text);
         }
-        let posts = keyboard_posts(&events, self.key_mode, lowercase, to_widget, &mut self.held);
+        let shift = ctx.input(|i| i.modifiers.shift);
+        let posts = keyboard_posts(
+            &events,
+            self.key_mode,
+            lowercase,
+            to_widget,
+            &mut self.held,
+            shift,
+        );
         if posts.is_empty() {
             return;
         }
@@ -3041,6 +3049,7 @@ fn keyboard_posts(
     lowercase: bool,
     to_widget: bool,
     held: &mut std::collections::HashSet<Key>,
+    shift: bool,
 ) -> Vec<Post> {
     use std::collections::HashSet;
     fn let_go(posts: &mut Vec<Post>, held: &mut HashSet<Key>) {
@@ -3057,6 +3066,15 @@ fn keyboard_posts(
         }
         posts.push(Post::Key(k, down));
     }
+    // In positional mode the machine's SHIFT follows the host's, posted only as it changes.
+    // Posted before every key, it parted a press from its release in the same frame, so a tap
+    // was never scheduled as one; posted before none of the keys without a character,
+    // Shift+Left, the ROM's line erase, could not be typed.
+    fn follow_shift(posts: &mut Vec<Post>, held: &mut HashSet<Key>, shift: bool) {
+        if held.contains(&Key::Shift) != shift {
+            press(posts, held, Key::Shift, shift);
+        }
+    }
     let mut posts = Vec::new();
     // egui hands every widget the same event queue, and a `TextEdit` reads a
     // filtered *copy* of it — so a focused text field does not stop the machine
@@ -3070,9 +3088,13 @@ fn keyboard_posts(
         let_go(&mut posts, held);
         return posts;
     }
+    let mut focus_left = false;
     for event in events {
         match event {
-            egui::Event::WindowFocused(false) => let_go(&mut posts, held),
+            egui::Event::WindowFocused(false) => {
+                focus_left = true;
+                let_go(&mut posts, held);
+            }
             egui::Event::Key {
                 key,
                 pressed,
@@ -3103,12 +3125,15 @@ fn keyboard_posts(
                     continue;
                 }
                 if let Some(k) = keymap::special(*key) {
+                    if mode == KeyMode::Positional {
+                        follow_shift(&mut posts, held, modifiers.shift);
+                    }
                     press(&mut posts, held, k, *pressed);
                     continue;
                 }
                 if mode == KeyMode::Positional {
                     if let Some(k) = keymap::positional(*key) {
-                        press(&mut posts, held, Key::Shift, modifiers.shift);
+                        follow_shift(&mut posts, held, modifiers.shift);
                         press(&mut posts, held, k, *pressed);
                     }
                 }
@@ -3135,6 +3160,10 @@ fn keyboard_posts(
             }
             _ => {}
         }
+    }
+    // Shift pressed or let go alone sends no key event, only the frame's modifiers.
+    if mode == KeyMode::Positional && !focus_left {
+        follow_shift(&mut posts, held, shift);
     }
     posts
 }
@@ -3486,6 +3515,7 @@ mod tests {
             false,
             false,
             &mut held,
+            false,
         );
         assert_eq!(posts, vec![Post::Key(Key::Right, true)]);
 
@@ -3495,6 +3525,7 @@ mod tests {
             false,
             false,
             &mut held,
+            false,
         );
         assert_eq!(posts, vec![Post::ReleaseAll], "focus left the window");
         let again = keyboard_posts(
@@ -3503,6 +3534,7 @@ mod tests {
             false,
             false,
             &mut held,
+            false,
         );
         assert!(again.is_empty(), "once is enough");
 
@@ -3513,8 +3545,9 @@ mod tests {
             false,
             false,
             &mut held,
+            false,
         );
-        let posts = keyboard_posts(&[], KeyMode::Positional, false, true, &mut held);
+        let posts = keyboard_posts(&[], KeyMode::Positional, false, true, &mut held, false);
         assert_eq!(posts, vec![Post::ReleaseAll], "focus moved to a widget");
     }
 
@@ -3548,6 +3581,7 @@ mod tests {
                     false,
                     false,
                     &mut held,
+                    false,
                 );
                 assert!(posts.is_empty(), "{held_with:?} {mode:?}: {posts:?}");
             }
@@ -3559,6 +3593,7 @@ mod tests {
             false,
             false,
             &mut held,
+            false,
         );
         assert!(shifted.contains(&Post::Key(Key::Q, true)), "{shifted:?}");
         let up = keyboard_posts(
@@ -3567,8 +3602,62 @@ mod tests {
             false,
             false,
             &mut held,
+            false,
         );
         assert!(up.contains(&Post::Key(Key::Q, false)), "{up:?}");
+    }
+
+    /// In positional mode the machine's SHIFT follows the host's, and is posted only when it
+    /// changes. Posted before every key, it parted a press from its release in the same frame,
+    /// so a tap was never scheduled as one; posted before none of the keys without a character,
+    /// Shift+Left, the ROM's line erase, could not be typed; and Shift alone was never posted.
+    #[test]
+    fn positional_shift_follows_the_hosts_and_is_posted_as_it_changes() {
+        let key = |key, pressed, modifiers| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers,
+        };
+        let none = egui::Modifiers::NONE;
+        let mut held = std::collections::HashSet::new();
+        let tap = keyboard_posts(
+            &[
+                key(egui::Key::A, true, none),
+                key(egui::Key::A, false, none),
+            ],
+            KeyMode::Positional,
+            false,
+            false,
+            &mut held,
+            false,
+        );
+        assert_eq!(
+            tap,
+            [Post::Key(Key::A, true), Post::Key(Key::A, false)],
+            "a press and its release side by side, which is a tap"
+        );
+
+        let alone = keyboard_posts(&[], KeyMode::Positional, false, false, &mut held, true);
+        assert_eq!(alone, [Post::Key(Key::Shift, true)], "Shift alone");
+        let up = keyboard_posts(&[], KeyMode::Positional, false, false, &mut held, false);
+        assert_eq!(up, [Post::Key(Key::Shift, false)], "and let go");
+
+        let shifted = egui::Modifiers::SHIFT;
+        let erase = keyboard_posts(
+            &[key(egui::Key::ArrowLeft, true, shifted)],
+            KeyMode::Positional,
+            false,
+            false,
+            &mut held,
+            true,
+        );
+        assert_eq!(
+            erase,
+            [Post::Key(Key::Shift, true), Post::Key(Key::Left, true)],
+            "Shift first, then the arrow"
+        );
     }
 
     /// A long message leaves the lamps inside the window.
@@ -4297,7 +4386,7 @@ mod tests {
         assert!(paused, "Cmd+P should pause the machine");
         let mut held = Default::default();
         assert!(
-            keyboard_posts(&[press], KeyMode::Symbolic, false, false, &mut held).is_empty(),
+            keyboard_posts(&[press], KeyMode::Symbolic, false, false, &mut held, false).is_empty(),
             "and give the machine no key"
         );
         app.session.shutdown();

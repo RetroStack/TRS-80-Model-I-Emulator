@@ -212,14 +212,37 @@ struct Spliced {
 /// Whether an `INCLUDE` name has a Windows device in it: `CON`, `NUL`, `COM1` and the rest
 /// name no file in any folder, with or without an extension, and reading `CON` waits on the
 /// keyboard for ever. String work, like [`include_names_a_neighbour`].
+///
+/// Each part is read the way Windows reads it: up to the first `.` or `:`, with trailing
+/// spaces dropped, so `CON .asm` and `con:` are the console too. `CONIN$` and `CONOUT$` are
+/// devices as well, and `COM` and `LPT` take a superscript digit as readily as a plain one.
 fn include_names_a_device(name: &str) -> bool {
     name.split(['/', '\\']).any(|part| {
-        let stem = part.split('.').next().unwrap_or(part).to_ascii_uppercase();
+        let stem = part.split(['.', ':']).next().unwrap_or(part);
+        let stem = stem.trim_end_matches(' ').to_uppercase();
         let numbered = |prefix: &str| {
-            stem.strip_prefix(prefix)
-                .is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit() && n != "0")
+            stem.strip_prefix(prefix).is_some_and(|n| {
+                matches!(
+                    n,
+                    "1" | "2"
+                        | "3"
+                        | "4"
+                        | "5"
+                        | "6"
+                        | "7"
+                        | "8"
+                        | "9"
+                        | "\u{b9}"
+                        | "\u{b2}"
+                        | "\u{b3}"
+                )
+            })
         };
-        matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered("COM") || numbered("LPT")
+        matches!(
+            stem.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+        ) || numbered("COM")
+            || numbered("LPT")
     })
 }
 
@@ -1988,7 +2011,23 @@ mod tests {
     /// for ever. The device names are refused in any component, with or without an extension.
     #[test]
     fn an_include_naming_a_windows_device_is_refused() {
-        for name in ["CON", "con.asm", "lib/NUL", "COM1", "lpt9.txt", "aux"] {
+        for name in [
+            "CON",
+            "con.asm",
+            "lib/NUL",
+            "COM1",
+            "lpt9.txt",
+            "aux",
+            // Windows trims trailing spaces and dots, stops at a colon, and has two more.
+            "CON ",
+            "nul .asm",
+            "con:",
+            "CON.",
+            "CONIN$",
+            "conout$.asm",
+            "COM\u{b9}",
+            "lpt\u{b3}.txt",
+        ] {
             let said = err(&format!(" INCLUDE \"{name}\"\n"));
             assert!(said.contains("device"), "{name}: {said}");
         }

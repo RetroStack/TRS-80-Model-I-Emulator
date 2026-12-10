@@ -56,10 +56,27 @@ fn messages(c: &Conversation) -> Vec<Value> {
                 let blocks: Vec<Value> = outcomes
                     .iter()
                     .map(|o| {
+                        // A picture goes as an image block beside the text, which this format
+                        // takes in a tool result. The others say in its place that there was one.
+                        let content = match &o.picture {
+                            None => json!(o.text),
+                            Some(p) => {
+                                let image = json!({"type": "image", "source": {
+                                    "type": "base64",
+                                    "media_type": p.mime,
+                                    "data": p.base64,
+                                }});
+                                if o.text.is_empty() {
+                                    json!([image])
+                                } else {
+                                    json!([{"type": "text", "text": o.text}, image])
+                                }
+                            }
+                        };
                         json!({
                             "type": "tool_result",
                             "tool_use_id": o.id,
-                            "content": o.text,
+                            "content": content,
                             "is_error": o.error,
                         })
                     })
@@ -153,6 +170,7 @@ mod tests {
                 name: "trs80_state".into(),
                 text: "PC=0049".into(),
                 error: false,
+                picture: None,
             }]),
         ];
         let tools = tools();
@@ -178,6 +196,46 @@ mod tests {
                     ]}
                 ]
             })
+        );
+    }
+
+    /// A picture a tool returned goes back as an image block beside its text, which this
+    /// format takes in a tool result. Every format had it replaced by a note.
+    #[test]
+    fn a_picture_goes_back_as_an_image_block() {
+        let turns = vec![
+            Turn::User("What is on the screen?".into()),
+            Turn::Model {
+                text: String::new(),
+                calls: vec![Call {
+                    id: "toolu_02".into(),
+                    name: "trs80_screen".into(),
+                    input: json!({"style": "png"}),
+                }],
+                sent: None,
+            },
+            Turn::Results(vec![Outcome {
+                id: "toolu_02".into(),
+                name: "trs80_screen".into(),
+                text: "64x16".into(),
+                error: false,
+                picture: Some(crate::history::Picture {
+                    mime: "image/png".into(),
+                    base64: "iVBORw0KGgo=".into(),
+                }),
+            }]),
+        ];
+        let tools = tools();
+        let b = body(&conversation(&turns, &tools, "anthropic"));
+        let last = &b["messages"][2]["content"][0];
+        assert_eq!(last["type"], "tool_result");
+        assert_eq!(
+            last["content"],
+            json!([
+                {"type": "text", "text": "64x16"},
+                {"type": "image", "source": {"type": "base64", "media_type": "image/png",
+                                             "data": "iVBORw0KGgo="}}
+            ])
         );
     }
 

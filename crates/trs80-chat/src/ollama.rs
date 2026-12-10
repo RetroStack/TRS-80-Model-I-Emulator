@@ -259,6 +259,7 @@ mod tests {
                 name: "trs80_screen".into(),
                 text: "the arguments were not JSON".into(),
                 error: true,
+                picture: None,
             }]),
         ];
         let c = Conversation {
@@ -305,6 +306,7 @@ mod tests {
                 name: "trs80_screen".into(),
                 text: "READY".into(),
                 error: false,
+                picture: None,
             }]),
         ];
         let tools = vec![Tool {
@@ -354,6 +356,7 @@ mod tests {
             name: "trs80_screen".into(),
             text: "no such region".into(),
             error,
+            picture: None,
         };
         for (error, said) in [(false, "no such region"), (true, "Error: no such region")] {
             let turns = vec![

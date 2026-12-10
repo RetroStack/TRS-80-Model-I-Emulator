@@ -104,7 +104,12 @@ fn size(turn: &Turn) -> usize {
             sent.as_ref()
                 .map_or(built, |s| built.max(s.message.to_string().len()))
         }
-        Turn::Results(outcomes) => outcomes.iter().map(|o| o.text.len() + 16).sum(),
+        // A picture counts at its encoded length, more than it costs, so a budget that
+        // holds it holds the note a format without pictures sends in its place too.
+        Turn::Results(outcomes) => outcomes
+            .iter()
+            .map(|o| o.text.len() + o.picture.as_ref().map_or(0, |p| p.base64.len()) + 16)
+            .sum(),
     }
 }
 
@@ -209,6 +214,7 @@ mod tests {
                 name: "trs80_screen".into(),
                 text: "x".repeat(1000),
                 error: false,
+                picture: None,
             }]),
         ]
     }

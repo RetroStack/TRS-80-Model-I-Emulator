@@ -36,16 +36,36 @@ pub struct Outcome {
     pub name: String,
     pub text: String,
     pub error: bool,
+    /// A picture the call returned, such as the screen as a PNG, for a format that can send
+    /// one in a tool result. The others say in the text that there was one.
+    pub picture: Option<Picture>,
 }
 
+/// An image, as the tool sent it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Picture {
+    pub mime: String,
+    pub base64: String,
+}
+
+/// What a format that cannot send a picture says in its place.
+pub(crate) const NO_PICTURE: &str =
+    "[a picture, which this chat cannot show you: read the screen as text or blocks instead]";
+
 impl Outcome {
-    /// The result as a format with no flag for a failed call sends it: said to have failed
-    /// when it did, so the model never takes a refusal for a result.
+    /// The result as a format with no flag for a failed call, and no way to send a picture,
+    /// sends it: said to have failed when it did, so the model never takes a refusal for a
+    /// result, and with a note where a picture was.
     pub(crate) fn marked(&self) -> String {
+        let text = match (&self.picture, self.text.is_empty()) {
+            (None, _) => self.text.clone(),
+            (Some(_), true) => NO_PICTURE.to_string(),
+            (Some(_), false) => format!("{}\n{NO_PICTURE}", self.text),
+        };
         if self.error {
-            format!("Error: {}", self.text)
+            format!("Error: {text}")
         } else {
-            self.text.clone()
+            text
         }
     }
 }

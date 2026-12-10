@@ -851,6 +851,7 @@ fn answer(call: &Call, text: String) -> Outcome {
         name: call.name.clone(),
         text,
         error: false,
+        picture: None,
     }
 }
 

@@ -132,14 +132,17 @@ pub fn machine(agent: &mut Agent, call: &Call) -> Outcome {
     match trs80_mcp::handle(agent, "tools/call", params) {
         Ok(result) => {
             let mut text = Vec::new();
+            let mut picture = None;
             for block in result["content"].as_array().into_iter().flatten() {
                 match block["type"].as_str() {
                     Some("text") => text.push(block["text"].as_str().unwrap_or("").to_string()),
-                    Some("image") => text.push(
-                        "[a picture, which this chat cannot show you: read the screen as text \
-                         or blocks instead]"
-                            .to_string(),
-                    ),
+                    // Kept for a format that can send it; the others say there was one.
+                    Some("image") => {
+                        picture = Some(crate::history::Picture {
+                            mime: block["mimeType"].as_str().unwrap_or("image/png").into(),
+                            base64: block["data"].as_str().unwrap_or("").into(),
+                        })
+                    }
                     _ => {}
                 }
             }
@@ -148,6 +151,7 @@ pub fn machine(agent: &mut Agent, call: &Call) -> Outcome {
                 name: call.name.clone(),
                 text: capped(text.join("\n")),
                 error: result["isError"].as_bool().unwrap_or(false),
+                picture,
             }
         }
         Err((_, message)) => failed(call, &message),
@@ -185,6 +189,7 @@ pub fn editor(call: &Call, buffer: &str, seen: &mut Seen) -> (Outcome, Option<St
         name: call.name.clone(),
         text: capped(text),
         error: false,
+        picture: None,
     };
     match input["op"].as_str() {
         Some("read") => {
@@ -317,6 +322,7 @@ pub fn guide(call: &Call) -> Outcome {
         name: call.name.clone(),
         text,
         error: false,
+        picture: None,
     }
 }
 
@@ -343,6 +349,7 @@ pub fn failed(call: &Call, why: &str) -> Outcome {
         name: call.name.clone(),
         text: why.to_string(),
         error: true,
+        picture: None,
     }
 }
 
@@ -503,7 +510,18 @@ mod tests {
             ),
         );
         assert!(!pixels.error, "{}", pixels.text);
-        assert!(pixels.text.contains("cannot show you"), "{}", pixels.text);
+        // A picture is kept as a picture, for a format that can send one, and its text says
+        // nothing of it; a format that cannot says so in its place. Every format had the
+        // picture replaced by that note.
+        let picture = pixels.picture.as_ref().expect("the picture");
+        assert_eq!(picture.mime, "image/png");
+        assert!(!picture.base64.is_empty());
+        assert!(!pixels.text.contains("cannot show you"), "{}", pixels.text);
+        assert!(
+            pixels.marked().contains("cannot show you"),
+            "{}",
+            pixels.marked()
+        );
         let wrong = machine(&mut a, &call("trs80_screen", json!({"region": "middle"})));
         assert!(
             wrong.error && wrong.text.contains("unknown region"),

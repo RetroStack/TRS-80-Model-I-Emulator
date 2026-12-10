@@ -164,6 +164,7 @@ mod tests {
                 name: "trs80_mem".into(),
                 text: "3C00: 20".into(),
                 error: false,
+                picture: None,
             }]),
         ]
     }
@@ -253,6 +254,7 @@ mod tests {
             name: "trs80_mem".into(),
             text: "20".into(),
             error: false,
+            picture: None,
         }]));
         let to_gemini = body(&conversation(&turns, &[], "gemini"), "max_tokens");
         let sent = &to_gemini["messages"][2]["tool_calls"][0];

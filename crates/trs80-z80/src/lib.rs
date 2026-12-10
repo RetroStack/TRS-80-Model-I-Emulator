@@ -72,7 +72,7 @@ pub trait Bus {
 /// A `DD` prefix substitutes `IX` and a `FD` prefix substitutes `IY`, both for the
 /// register pair itself and for its two halves.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Index {
+pub(crate) enum Index {
     #[default]
     Hl,
     Ix,
@@ -211,6 +211,27 @@ impl Cpu {
         u16::from_be_bytes([self.h, self.l])
     }
 
+    /// The shadow `AF'`, high byte first like [`af`](Self::af).
+    #[inline]
+    pub fn af2(&self) -> u16 {
+        u16::from_be_bytes([self.a2, self.f2])
+    }
+    /// The shadow `BC'`.
+    #[inline]
+    pub fn bc2(&self) -> u16 {
+        u16::from_be_bytes([self.b2, self.c2])
+    }
+    /// The shadow `DE'`.
+    #[inline]
+    pub fn de2(&self) -> u16 {
+        u16::from_be_bytes([self.d2, self.e2])
+    }
+    /// The shadow `HL'`.
+    #[inline]
+    pub fn hl2(&self) -> u16 {
+        u16::from_be_bytes([self.h2, self.l2])
+    }
+
     /// Used only by `POP AF`, which loads `F` wholesale rather than computing it.
     /// That does not latch `Q`: only an instruction that *calculates* flags does.
     #[inline]
@@ -248,7 +269,7 @@ impl Cpu {
     }
 
     #[inline]
-    pub fn index_reg(&self, idx: Index) -> u16 {
+    pub(crate) fn index_reg(&self, idx: Index) -> u16 {
         match idx {
             Index::Hl => self.hl(),
             Index::Ix => self.ix,
@@ -257,7 +278,7 @@ impl Cpu {
     }
 
     #[inline]
-    pub fn set_index_reg(&mut self, idx: Index, v: u16) {
+    pub(crate) fn set_index_reg(&mut self, idx: Index, v: u16) {
         match idx {
             Index::Hl => self.set_hl(v),
             Index::Ix => self.ix = v,
@@ -355,7 +376,7 @@ impl Cpu {
     }
 
     #[inline]
-    pub fn push16<B: Bus>(&mut self, bus: &mut B, v: u16) {
+    pub(crate) fn push16<B: Bus>(&mut self, bus: &mut B, v: u16) {
         self.sp = self.sp.wrapping_sub(1);
         self.write8(bus, self.sp, (v >> 8) as u8);
         self.sp = self.sp.wrapping_sub(1);
@@ -363,7 +384,7 @@ impl Cpu {
     }
 
     #[inline]
-    pub fn pop16<B: Bus>(&mut self, bus: &mut B) -> u16 {
+    pub(crate) fn pop16<B: Bus>(&mut self, bus: &mut B) -> u16 {
         let lo = self.read8(bus, self.sp) as u16;
         self.sp = self.sp.wrapping_add(1);
         let hi = self.read8(bus, self.sp) as u16;
@@ -492,6 +513,18 @@ pub(crate) static PARITY: [u8; 256] = {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The shadow pairs read as the main ones do, high byte first. The core's readout built them
+    /// by hand from the eight shadow registers.
+    #[test]
+    fn the_shadow_pairs_read_high_byte_first() {
+        let mut c = Cpu::new();
+        (c.a2, c.f2, c.b2, c.c2, c.d2, c.e2, c.h2, c.l2) = (1, 2, 3, 4, 5, 6, 7, 8);
+        assert_eq!(
+            (c.af2(), c.bc2(), c.de2(), c.hl2()),
+            (0x0102, 0x0304, 0x0506, 0x0708)
+        );
+    }
 
     /// 256 bytes, mirrored across the address space: room for a stack and nothing else.
     struct Small([u8; 256]);

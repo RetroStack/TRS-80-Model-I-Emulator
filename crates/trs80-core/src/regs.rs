@@ -52,15 +52,16 @@ pub struct Flags {
 
 impl Flags {
     pub fn of(f: u8) -> Flags {
+        use trs80_z80::{CF, HF, NF, PF, SF, XF, YF, ZF};
         Flags {
-            s: f & 0x80 != 0,
-            z: f & 0x40 != 0,
-            f5: f & 0x20 != 0,
-            h: f & 0x10 != 0,
-            f3: f & 0x08 != 0,
-            pv: f & 0x04 != 0,
-            n: f & 0x02 != 0,
-            c: f & 0x01 != 0,
+            s: f & SF != 0,
+            z: f & ZF != 0,
+            f5: f & YF != 0,
+            h: f & HF != 0,
+            f3: f & XF != 0,
+            pv: f & PF != 0,
+            n: f & NF != 0,
+            c: f & CF != 0,
         }
     }
 
@@ -132,10 +133,10 @@ impl Registers {
             bc: c.bc(),
             de: c.de(),
             hl: c.hl(),
-            af_alt: u16::from_be_bytes([c.a2, c.f2]),
-            bc_alt: u16::from_be_bytes([c.b2, c.c2]),
-            de_alt: u16::from_be_bytes([c.d2, c.e2]),
-            hl_alt: u16::from_be_bytes([c.h2, c.l2]),
+            af_alt: c.af2(),
+            bc_alt: c.bc2(),
+            de_alt: c.de2(),
+            hl_alt: c.hl2(),
             ix: c.ix,
             iy: c.iy,
             i: c.i,

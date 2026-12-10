@@ -372,6 +372,16 @@ class NativeContractTest {
 
         assertEquals(Lamp.entries.map { it.name }, order)
     }
+
+    /**
+     * Nothing the bridge writes into a Java array is thrown away. A failed write handed back an
+     * array of zeros as if they were the answer, with nothing to say so.
+     */
+    @Test
+    fun `the bridge throws away no array write`() {
+        val dropped = Regex("""let _ = env\.set_\w+_array_region""").findAll(bridge).count()
+        assertEquals("array writes whose failure is thrown away", 0, dropped)
+    }
 }
 
 /**

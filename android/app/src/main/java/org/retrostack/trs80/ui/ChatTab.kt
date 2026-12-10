@@ -135,7 +135,7 @@ class ChatTabState(
     /** Requests being carried. */
     private var out = 0
 
-    private val provider get() = prefs.getString(PROVIDER, null) ?: providers.first().id
+    private val provider get() = savedProvider(prefs.getString(PROVIDER, null), providers).first
     private val model get() = prefs.getString(MODEL, null) ?: ""
     private val address get() = prefs.getString(ADDRESS, null) ?: OLLAMA
 
@@ -148,6 +148,12 @@ class ChatTabState(
     fun open() {
         if (begun) return
         begun = true
+        // A saved provider no longer offered is put right once, and said: its model goes with it.
+        savedProvider(prefs.getString(PROVIDER, null), providers).second?.let { note ->
+            prefs.edit().putString(PROVIDER, provider).remove(MODEL).apply()
+            Diag.warn(note)
+            machine.say(note)
+        }
         // In the app's own storage, outside the `chat` folder the model's file tool works in.
         machine.chatKeep(File(machine.root, "skills/skills.json"))
         machine.chatSetup(provider, model, address)
@@ -778,5 +784,19 @@ private fun Busy(what: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
         Text("  $what", fontSize = 13.sp)
+    }
+}
+
+/**
+ * The provider the chat uses: the one saved, while it is still offered, or the first one, with a
+ * note saying so. A saved id no longer offered, from a dropped provider or a damaged preference,
+ * left the settings unable to open, so the picker that would have put it right was out of reach.
+ */
+internal fun savedProvider(saved: String?, offered: List<ChatProvider>): Pair<String, String?> {
+    val first = offered.first()
+    return when {
+        saved == null -> first.id to null
+        offered.any { it.id == saved } -> saved to null
+        else -> first.id to "the saved chat provider \"$saved\" is no longer offered; using ${first.name}"
     }
 }

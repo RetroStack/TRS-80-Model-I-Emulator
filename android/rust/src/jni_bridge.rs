@@ -289,10 +289,15 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeLamps<'a>(
         let row = emu.lamps();
         let signed: [jbyte; 7] = std::array::from_fn(|i| row[i] as jbyte);
         match env.new_byte_array(7) {
-            Ok(arr) => {
-                let _ = env.set_byte_array_region(&arr, 0, &signed);
-                arr
-            }
+            // Said, not handed back as zeros: the lamps would read as all off.
+            Ok(arr) => match env.set_byte_array_region(&arr, 0, &signed) {
+                Ok(()) => arr,
+                Err(e) => throw(
+                    env,
+                    &format!("the lamps could not be handed over: {e}"),
+                    JByteArray::from(JObject::null()),
+                ),
+            },
             Err(_) => JByteArray::from(JObject::null()),
         }
     })
@@ -1085,8 +1090,10 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatKeep(
 ) {
     guarded(&mut env, |env| {
         let emu = emu!(handle);
-        if let Some(path) = rust_string(env, &path) {
-            emu.chat_keep(PathBuf::from(path));
+        // Refused, not ignored: the skills would otherwise go unkept with nothing said.
+        match rust_string(env, &path) {
+            Some(path) => emu.chat_keep(PathBuf::from(path)),
+            None => throw(env, said::NO_FILE, ()),
         }
     })
 }

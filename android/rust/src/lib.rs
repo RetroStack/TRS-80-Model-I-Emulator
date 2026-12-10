@@ -11,6 +11,10 @@
 //! ring on the host; what is left to go wrong on a device is the type conversion, which is
 //! the part a compiler checks.
 
+// Every unsafe block says why it is sound, and no safe function takes a raw pointer it
+// reads: the C entries that dereference a handle are `unsafe`, and say what they need.
+#![warn(clippy::undocumented_unsafe_blocks, clippy::not_unsafe_ptr_arg_deref)]
+
 pub use trs80_mobile::abi;
 pub use trs80_mobile::audio;
 pub use trs80_mobile::emu;

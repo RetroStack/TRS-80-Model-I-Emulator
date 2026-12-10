@@ -18,6 +18,10 @@
 //! framework to embed, nothing extra to sign, and no dynamic library for App Review to
 //! ask about. It also means the linker can drop what the app does not call.
 
+// Every unsafe block says why it is sound, and no safe function takes a raw pointer it
+// reads: the C entries that dereference a handle are `unsafe`, and say what they need.
+#![warn(clippy::undocumented_unsafe_blocks, clippy::not_unsafe_ptr_arg_deref)]
+
 pub use trs80_mobile::abi;
 pub use trs80_mobile::audio;
 pub use trs80_mobile::emu;

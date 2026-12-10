@@ -88,12 +88,18 @@ fn keeping<T>(fallback: T, body: impl FnOnce() -> T) -> T {
 /// pulls from a port of its own instead, from `trs80_audio_port`, and never comes through here.
 macro_rules! emu {
     ($handle:expr) => {
+        // SAFETY: every entry that uses this is `unsafe`, and its caller promises the
+        // handle is null or live and used by one thread at a time (trs80.h). Null is
+        // `None`, and returns.
         match unsafe { ($handle as *mut Emu).as_mut() } {
             Some(e) => e,
             None => return,
         }
     };
     ($handle:expr, $fallback:expr) => {
+        // SAFETY: every entry that uses this is `unsafe`, and its caller promises the
+        // handle is null or live and used by one thread at a time (trs80.h). Null is
+        // `None`, and returns.
         match unsafe { ($handle as *mut Emu).as_mut() } {
             Some(e) => e,
             None => return $fallback,
@@ -270,11 +276,13 @@ pub unsafe extern "C" fn trs80_reconfigure(
 pub unsafe extern "C" fn trs80_frame(handle: *mut c_void, out: *mut c_uchar, len: usize) -> bool {
     guarded(false, || {
         let emu = emu!(handle, false);
-        if out.is_null() || len < FRAME_BYTES {
+        let pixels = emu.frame();
+        // Against what is copied, not the size a frame should be: the two agree today, and a
+        // check on one guarding a copy of the other would stop meaning anything if they did not.
+        if out.is_null() || len < pixels.len() {
             remember("the frame buffer is too small for a picture");
             return false;
         }
-        let pixels = emu.frame();
         std::ptr::copy_nonoverlapping(pixels.as_ptr(), out, pixels.len());
         true
     })
@@ -352,8 +360,11 @@ pub extern "C" fn trs80_lamp_count() -> c_int {
     crate::lamps::Which::ALL.len() as c_int
 }
 
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
 #[no_mangle]
-pub extern "C" fn trs80_set_look(handle: *mut c_void, green: bool, scanlines: bool) {
+pub unsafe extern "C" fn trs80_set_look(handle: *mut c_void, green: bool, scanlines: bool) {
     guarded((), || {
         let emu = emu!(handle);
         emu.set_look(Look { green, scanlines });
@@ -363,8 +374,12 @@ pub extern "C" fn trs80_set_look(handle: *mut c_void, green: bool, scanlines: bo
 // ---- input ----------------------------------------------------------------------------
 
 /// One matrix position, down or up. `code` is `row * 8 + bit`.
+///
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
 #[no_mangle]
-pub extern "C" fn trs80_key(handle: *mut c_void, code: c_int, down: bool, source: c_int) {
+pub unsafe extern "C" fn trs80_key(handle: *mut c_void, code: c_int, down: bool, source: c_int) {
     guarded((), || {
         let emu = emu!(handle);
         let Some(source) = keys::Source::from_code(source) else {
@@ -379,8 +394,12 @@ pub extern "C" fn trs80_key(handle: *mut c_void, code: c_int, down: bool, source
 
 /// One key pressed and let go after the ROM has seen it, for a screen reader's double-tap: see
 /// `Emu::tap`.
+///
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
 #[no_mangle]
-pub extern "C" fn trs80_tap(handle: *mut c_void, code: c_int, shift_up: bool) {
+pub unsafe extern "C" fn trs80_tap(handle: *mut c_void, code: c_int, shift_up: bool) {
     guarded((), || {
         let emu = emu!(handle);
         if let Err(e) = abi::key_code(code).and_then(|code| emu.tap(code, shift_up)) {
@@ -512,8 +531,12 @@ pub unsafe extern "C" fn trs80_set_pad(handle: *mut c_void, json: *const c_char)
 }
 
 /// How the pad is configured now, as the same JSON `trs80_set_pad` takes.
+///
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
 #[no_mangle]
-pub extern "C" fn trs80_pad_json(handle: *mut c_void) -> *mut c_char {
+pub unsafe extern "C" fn trs80_pad_json(handle: *mut c_void) -> *mut c_char {
     guarded(std::ptr::null_mut(), || {
         let emu = emu!(handle, std::ptr::null_mut());
         hand_over(emu.pad().to_json())
@@ -521,26 +544,42 @@ pub extern "C" fn trs80_pad_json(handle: *mut c_void) -> *mut c_char {
 }
 
 /// Where the thumb is on the stick, as a fraction of its radius. `dy` is negative upwards.
+///
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
 #[no_mangle]
-pub extern "C" fn trs80_pad_stick(handle: *mut c_void, dx: c_float, dy: c_float) {
+pub unsafe extern "C" fn trs80_pad_stick(handle: *mut c_void, dx: c_float, dy: c_float) {
     guarded((), || emu!(handle).pad_stick(dx, dy))
 }
 
 /// One of the right-hand buttons. Index 0 is the bottom one.
+///
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
 #[no_mangle]
-pub extern "C" fn trs80_pad_button(handle: *mut c_void, index: c_int, down: bool) {
+pub unsafe extern "C" fn trs80_pad_button(handle: *mut c_void, index: c_int, down: bool) {
     guarded((), || emu!(handle).pad_button(index.max(0) as usize, down))
 }
 
 /// Everything the pad is holding, released.
+///
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
 #[no_mangle]
-pub extern "C" fn trs80_pad_release(handle: *mut c_void) {
+pub unsafe extern "C" fn trs80_pad_release(handle: *mut c_void) {
     guarded((), || emu!(handle).pad_release())
 }
 
 /// What the pad is holding, as a mask of matrix positions, for the app to draw pressed.
+///
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
 #[no_mangle]
-pub extern "C" fn trs80_pad_lit(handle: *mut c_void) -> u64 {
+pub unsafe extern "C" fn trs80_pad_lit(handle: *mut c_void) -> u64 {
     guarded(0, || emu!(handle, 0).pad_lit())
 }
 
@@ -548,8 +587,12 @@ pub extern "C" fn trs80_pad_lit(handle: *mut c_void) -> u64 {
 ///
 /// Called when the app loses focus: without it, backgrounding with a finger on a key
 /// leaves that key down for ever, and the machine comes back repeating it.
+///
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
 #[no_mangle]
-pub extern "C" fn trs80_release_all(handle: *mut c_void) {
+pub unsafe extern "C" fn trs80_release_all(handle: *mut c_void) {
     guarded((), || emu!(handle).release_all())
 }
 
@@ -581,31 +624,48 @@ pub unsafe extern "C" fn trs80_type(handle: *mut c_void, text: *const c_char) ->
 /// `hard` false is the RESET button, wired to the Z80's NMI, which warm-starts BASIC with
 /// the program intact. True is the power switch, which clears the RAM. They are genuinely
 /// different and the app offers both.
+///
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
 #[no_mangle]
-pub extern "C" fn trs80_reset(handle: *mut c_void, hard: bool) {
+pub unsafe extern "C" fn trs80_reset(handle: *mut c_void, hard: bool) {
     guarded((), || emu!(handle).reset(hard))
 }
 
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
 #[no_mangle]
-pub extern "C" fn trs80_pause(handle: *mut c_void) {
+pub unsafe extern "C" fn trs80_pause(handle: *mut c_void) {
     guarded((), || emu!(handle).pause())
 }
 
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
 #[no_mangle]
-pub extern "C" fn trs80_resume(handle: *mut c_void) {
+pub unsafe extern "C" fn trs80_resume(handle: *mut c_void) {
     guarded((), || emu!(handle).resume())
 }
 
 /// A multiple of 1.774 MHz. `0.0` is Max.
+///
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
 #[no_mangle]
-pub extern "C" fn trs80_set_speed(handle: *mut c_void, ratio: c_double) {
+pub unsafe extern "C" fn trs80_set_speed(handle: *mut c_void, ratio: c_double) {
     guarded((), || emu!(handle).set_speed(ratio))
 }
 
 // ---- sound ------------------------------------------------------------------------------
 
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
 #[no_mangle]
-pub extern "C" fn trs80_set_audio(handle: *mut c_void, on: bool) {
+pub unsafe extern "C" fn trs80_set_audio(handle: *mut c_void, on: bool) {
     guarded((), || {
         let emu = emu!(handle);
         if let Err(e) = emu.set_audio(on) {
@@ -801,8 +861,11 @@ pub unsafe extern "C" fn trs80_edit_config(
     })
 }
 
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
 #[no_mangle]
-pub extern "C" fn trs80_start_at(handle: *mut c_void, addr: c_int) {
+pub unsafe extern "C" fn trs80_start_at(handle: *mut c_void, addr: c_int) {
     guarded((), || {
         let emu = emu!(handle);
         if let Err(e) = emu.start_at(addr as u16) {
@@ -861,29 +924,44 @@ pub extern "C" fn trs80_text(
 
 // ---- the debugger ---------------------------------------------------------------------
 
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
 #[no_mangle]
-pub extern "C" fn trs80_step(handle: *mut c_void) {
+pub unsafe extern "C" fn trs80_step(handle: *mut c_void) {
     guarded((), || emu!(handle).step())
 }
 
 /// One line: a call, a restart or a block move runs to the instruction after it.
+///
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
 #[no_mangle]
-pub extern "C" fn trs80_step_over(handle: *mut c_void) {
+pub unsafe extern "C" fn trs80_step_over(handle: *mut c_void) {
     guarded((), || emu!(handle).step_over())
 }
 
 // ---- the debugger in the editor ---------------------------------------------------------
 
 /// The editor's buffer changed; `new_document` when it is a different file altogether.
+///
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
 #[no_mangle]
-pub extern "C" fn trs80_edited(handle: *mut c_void, new_document: bool) {
+pub unsafe extern "C" fn trs80_edited(handle: *mut c_void, new_document: bool) {
     guarded((), || emu!(handle).edited(new_document))
 }
 
 /// A tap on a line number. Returns the line that changed, which is the next line that emits
 /// anything when the tap was on one that does not; 0 for a freed machine.
+///
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
 #[no_mangle]
-pub extern "C" fn trs80_toggle_break(handle: *mut c_void, line: c_int) -> c_int {
+pub unsafe extern "C" fn trs80_toggle_break(handle: *mut c_void, line: c_int) -> c_int {
     guarded(0, || {
         emu!(handle, 0).toggle_break(line.max(1) as u32) as c_int
     })
@@ -908,8 +986,18 @@ pub unsafe extern "C" fn trs80_inspect(
 }
 
 /// Watch a range for writes or reads, or stop watching it.
+///
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
 #[no_mangle]
-pub extern "C" fn trs80_watch(handle: *mut c_void, lo: c_int, hi: c_int, write: bool, on: bool) {
+pub unsafe extern "C" fn trs80_watch(
+    handle: *mut c_void,
+    lo: c_int,
+    hi: c_int,
+    write: bool,
+    on: bool,
+) {
     guarded((), || {
         emu!(handle).watch(
             lo.clamp(0, 0xFFFF) as u16,
@@ -975,8 +1063,12 @@ pub unsafe extern "C" fn trs80_find(
 // ---- the RetroStore ---------------------------------------------------------------------
 
 /// Start fetching the store's catalogue, or with `again`, ask again for whatever failed.
+///
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
 #[no_mangle]
-pub extern "C" fn trs80_store_open(handle: *mut c_void, again: bool) {
+pub unsafe extern "C" fn trs80_store_open(handle: *mut c_void, again: bool) {
     guarded((), || {
         let emu = emu!(handle);
         match again {
@@ -988,8 +1080,12 @@ pub extern "C" fn trs80_store_open(handle: *mut c_void, again: bool) {
 
 /// The next request to make, as JSON, or null when there is none to make yet. The caller
 /// frees it.
+///
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
 #[no_mangle]
-pub extern "C" fn trs80_store_next(handle: *mut c_void) -> *mut c_char {
+pub unsafe extern "C" fn trs80_store_next(handle: *mut c_void) -> *mut c_char {
     guarded(std::ptr::null_mut(), || {
         let emu = emu!(handle, std::ptr::null_mut());
         emu.store_next().map_or(std::ptr::null_mut(), hand_over)
@@ -1025,8 +1121,12 @@ pub unsafe extern "C" fn trs80_store_done(
 }
 
 /// What the store's tab shows, as JSON. The caller frees it.
+///
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
 #[no_mangle]
-pub extern "C" fn trs80_store_rows(handle: *mut c_void) -> *mut c_char {
+pub unsafe extern "C" fn trs80_store_rows(handle: *mut c_void) -> *mut c_char {
     guarded(std::ptr::null_mut(), || {
         let emu = emu!(handle, std::ptr::null_mut());
         hand_over(emu.store_rows())
@@ -1132,8 +1232,12 @@ pub unsafe extern "C" fn trs80_chat_setup(
 }
 
 /// Moves on whenever anything the Chat tab shows changes. 0 before the chat has begun.
+///
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
 #[no_mangle]
-pub extern "C" fn trs80_chat_version(handle: *mut c_void) -> u64 {
+pub unsafe extern "C" fn trs80_chat_version(handle: *mut c_void) -> u64 {
     guarded(0, || {
         let emu = emu!(handle, 0);
         emu.chat_version()
@@ -1154,8 +1258,12 @@ pub unsafe extern "C" fn trs80_chat_ask(handle: *mut c_void, prompt: *const c_ch
 }
 
 /// The next job, as JSON, or null while there is none. Never holds a key. The caller frees it.
+///
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
 #[no_mangle]
-pub extern "C" fn trs80_chat_next(handle: *mut c_void) -> *mut c_char {
+pub unsafe extern "C" fn trs80_chat_next(handle: *mut c_void) -> *mut c_char {
     guarded(std::ptr::null_mut(), || {
         let emu = emu!(handle, std::ptr::null_mut());
         emu.chat_next().map_or(std::ptr::null_mut(), hand_over)
@@ -1224,8 +1332,12 @@ pub unsafe extern "C" fn trs80_chat_editor(
 
 /// The source as it was before the model's edits, or null when there is nothing to undo. The
 /// caller frees it.
+///
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
 #[no_mangle]
-pub extern "C" fn trs80_chat_undo(handle: *mut c_void) -> *mut c_char {
+pub unsafe extern "C" fn trs80_chat_undo(handle: *mut c_void) -> *mut c_char {
     guarded(std::ptr::null_mut(), || {
         let emu = emu!(handle, std::ptr::null_mut());
         emu.chat_undo().map_or(std::ptr::null_mut(), hand_over)
@@ -1234,8 +1346,12 @@ pub extern "C" fn trs80_chat_undo(handle: *mut c_void) -> *mut c_char {
 
 /// What there is to tell the person once the app is up, once, or null: that the machine it
 /// saved came from an earlier version and was filled in.
+///
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
 #[no_mangle]
-pub extern "C" fn trs80_take_note(handle: *mut c_void) -> *mut c_char {
+pub unsafe extern "C" fn trs80_take_note(handle: *mut c_void) -> *mut c_char {
     guarded(std::ptr::null_mut(), || {
         let emu = emu!(handle, std::ptr::null_mut());
         emu.take_note().map_or(std::ptr::null_mut(), hand_over)
@@ -1261,8 +1377,12 @@ pub unsafe extern "C" fn trs80_chat_keep(handle: *mut c_void, path: *const c_cha
 
 /// The person typed in the editor, pressed Stop, Clear, or one of the skills' Check and Download:
 /// one call, for the five buttons.
+///
+/// # Safety
+///
+/// `handle` must be null or a live handle from [`trs80_new`], used by one thread at a time.
 #[no_mangle]
-pub extern "C" fn trs80_chat_do(handle: *mut c_void, what: c_int) {
+pub unsafe extern "C" fn trs80_chat_do(handle: *mut c_void, what: c_int) {
     guarded((), || {
         let emu = emu!(handle);
         if let Err(e) = emu.chat_do(what) {
@@ -1335,6 +1455,8 @@ mod tests {
         let mut longs = [0u64; 8];
         let mut doubles = [0f64; 3];
 
+        // SAFETY: a null handle, which every entry answers without reading anything, and
+        // buffers and strings that outlive the calls.
         unsafe {
             assert!(!trs80_frame(null, pixels.as_mut_ptr(), pixels.len()));
             assert!(!trs80_lamps(null, lamps.as_mut_ptr()));
@@ -1405,10 +1527,13 @@ mod tests {
     #[test]
     fn a_freed_machine_plays_silence() {
         let mut buf = [0.75f32; 64];
+        // SAFETY: a live port, and a buffer writable for the length given.
         let got = unsafe { trs80_audio_pull(std::ptr::null(), buf.as_mut_ptr(), buf.len()) };
         assert_eq!(got, 0);
         assert_eq!(buf, [0.0; 64], "a dead machine handed back stale audio");
+        // SAFETY: a null handle, which the entry answers with null.
         assert!(unsafe { trs80_audio_port(std::ptr::null_mut()) }.is_null());
+        // SAFETY: a port from `trs80_audio_port`, or null, freed once.
         unsafe { trs80_audio_port_free(std::ptr::null_mut()) };
     }
 
@@ -1417,17 +1542,22 @@ mod tests {
     #[test]
     fn an_audio_port_outlives_its_machine() {
         let root = root("audio-port");
+        // SAFETY: NUL-terminated strings that outlive the call, or null.
         let handle = unsafe { trs80_new(root.as_ptr(), std::ptr::null(), false, false) };
         assert!(!handle.is_null());
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         let port = unsafe { trs80_audio_port(handle) };
         assert!(!port.is_null());
+        // SAFETY: a handle from `trs80_new`, freed once and not used again.
         unsafe { trs80_free(handle) };
         let mut buf = [0.75f32; 32];
         assert_eq!(
+            // SAFETY: a live port, and a buffer writable for the length given.
             unsafe { trs80_audio_pull(port, buf.as_mut_ptr(), buf.len()) },
             0
         );
         assert_eq!(buf, [0.0; 32]);
+        // SAFETY: a port from `trs80_audio_port`, or null, freed once.
         unsafe { trs80_audio_port_free(port) };
     }
 
@@ -1435,19 +1565,24 @@ mod tests {
     #[test]
     fn a_machine_starts_and_draws_through_the_abi() {
         let root = root("start");
+        // SAFETY: NUL-terminated strings that outlive the call, or null.
         let handle = unsafe { trs80_new(root.as_ptr(), std::ptr::null(), false, false) };
         assert!(!handle.is_null(), "the machine would not start");
 
         assert_eq!(trs80_frame_bytes(), FRAME_BYTES);
         let mut pixels = vec![0u8; trs80_frame_bytes()];
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         assert!(unsafe { trs80_frame(handle, pixels.as_mut_ptr(), pixels.len()) });
 
         // A buffer one byte short is refused rather than overflowed.
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         assert!(!unsafe { trs80_frame(handle, pixels.as_mut_ptr(), FRAME_BYTES - 1) });
 
         let mut lamps = vec![0u8; trs80_lamp_count() as usize];
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         assert!(unsafe { trs80_lamps(handle, lamps.as_mut_ptr()) });
 
+        // SAFETY: a handle from `trs80_new`, freed once and not used again.
         unsafe { trs80_free(handle) };
     }
 
@@ -1462,12 +1597,16 @@ mod tests {
     #[test]
     fn a_machine_nobody_can_build_is_refused_with_a_reason() {
         let root = root("refuse");
+        // SAFETY: NUL-terminated strings that outlive the call, or null.
         let good = unsafe { trs80_new(root.as_ptr(), std::ptr::null(), false, false) };
         assert!(!good.is_null());
         let json = trs80_text(good, TEXT_CONFIG, 0, 0);
         let mut cfg: serde_json::Value =
+            // SAFETY: a non-null string this library returned, not yet freed.
             serde_json::from_str(unsafe { CStr::from_ptr(json) }.to_str().unwrap()).unwrap();
+        // SAFETY: a string this library returned, freed once and not used again.
         unsafe { trs80_string_free(json) };
+        // SAFETY: a handle from `trs80_new`, freed once and not used again.
         unsafe { trs80_free(good) };
 
         // 48K with no Expansion Interface. Everything above 7FFF is on the EI bus, so this
@@ -1476,12 +1615,15 @@ mod tests {
         cfg["ei"] = serde_json::Value::Null;
         let bad = CString::new(cfg.to_string()).unwrap();
 
+        // SAFETY: NUL-terminated strings that outlive the call, or null.
         let handle = unsafe { trs80_new(root.as_ptr(), bad.as_ptr(), false, false) };
         assert!(handle.is_null(), "an impossible machine started");
 
         let err = trs80_last_error();
         assert!(!err.is_null(), "no reason was recorded");
+        // SAFETY: a non-null string this library returned, not yet freed.
         let text = unsafe { CStr::from_ptr(err) }.to_str().unwrap().to_string();
+        // SAFETY: a string this library returned, freed once and not used again.
         unsafe { trs80_string_free(err) };
         assert!(
             text.contains("Expansion Interface"),
@@ -1503,32 +1645,40 @@ mod tests {
     fn a_machine_survives_the_trip_through_the_settings_sheet() {
         let root = root("roundtrip");
         let preset = CString::new("ei-48k-disk").unwrap();
+        // SAFETY: NUL-terminated strings that outlive the call, or null.
         let handle = unsafe { trs80_new(root.as_ptr(), preset.as_ptr(), false, false) };
         assert!(!handle.is_null());
 
         let json = trs80_text(handle, TEXT_CONFIG, 0, 0);
+        // SAFETY: a non-null string this library returned, not yet freed.
         let text = unsafe { CStr::from_ptr(json) }
             .to_str()
             .unwrap()
             .to_string();
+        // SAFETY: a string this library returned, freed once and not used again.
         unsafe { trs80_string_free(json) };
 
         let back = CString::new(text.clone()).unwrap();
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         let said = unsafe { trs80_reconfigure(handle, back.as_ptr()) };
         assert!(
             !said.is_null(),
             "the machine would not accept its own description"
         );
+        // SAFETY: a string this library returned, freed once and not used again.
         unsafe { trs80_string_free(said) };
 
         let after = trs80_text(handle, TEXT_CONFIG, 0, 0);
+        // SAFETY: a non-null string this library returned, not yet freed.
         let same = unsafe { CStr::from_ptr(after) }
             .to_str()
             .unwrap()
             .to_string();
+        // SAFETY: a string this library returned, freed once and not used again.
         unsafe { trs80_string_free(after) };
         assert_eq!(text, same, "a machine changed by being written down");
 
+        // SAFETY: a handle from `trs80_new`, freed once and not used again.
         unsafe { trs80_free(handle) };
     }
 
@@ -1547,7 +1697,9 @@ mod tests {
         ] {
             let p = trs80_text(std::ptr::null_mut(), what, 0, 0);
             assert!(!p.is_null(), "readout {what} needed a machine");
+            // SAFETY: a non-null string this library returned, not yet freed.
             let text = unsafe { CStr::from_ptr(p) }.to_str().unwrap().to_string();
+            // SAFETY: a string this library returned, freed once and not used again.
             unsafe { trs80_string_free(p) };
             assert!(
                 text.starts_with(opens),
@@ -1565,13 +1717,17 @@ mod tests {
     #[test]
     fn the_debugger_crosses_the_abi() {
         let root = root("debug");
+        // SAFETY: NUL-terminated strings that outlive the call, or null.
         let handle = unsafe { trs80_new(root.as_ptr(), std::ptr::null(), false, false) };
         assert!(!handle.is_null());
 
-        assert_eq!(trs80_toggle_break(handle, 3), 3);
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
+        assert_eq!(unsafe { trs80_toggle_break(handle, 3) }, 3);
         let src = CString::new("\tORG\t7D00h\nGO:\tDI\n\tLD\tA,5\n\tEND\tGO\n").unwrap();
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         let out = unsafe { trs80_assemble(handle, src.as_ptr(), 0x7D00, true, false) };
         assert!(!out.is_null());
+        // SAFETY: a string this library returned, freed once and not used again.
         unsafe { trs80_string_free(out) };
 
         let json = trs80_text(handle, TEXT_DEBUG, 0, 0);
@@ -1579,35 +1735,43 @@ mod tests {
             !json.is_null(),
             "the debug readout needs a machine and has one"
         );
+        // SAFETY: a non-null string this library returned, not yet freed.
         let text = unsafe { CStr::from_ptr(json) }
             .to_str()
             .unwrap()
             .to_string();
+        // SAFETY: a string this library returned, freed once and not used again.
         unsafe { trs80_string_free(json) };
         let debug: serde_json::Value = serde_json::from_str(&text).expect("JSON");
         assert_eq!(debug["breaks"], serde_json::json!([3]), "{debug}");
 
         let page = trs80_memory(handle, 0x7D00, 1, 8, 0x7D00);
         assert!(!page.is_null());
+        // SAFETY: a non-null string this library returned, not yet freed.
         let text = unsafe { CStr::from_ptr(page) }
             .to_str()
             .unwrap()
             .to_string();
+        // SAFETY: a string this library returned, freed once and not used again.
         unsafe { trs80_string_free(page) };
         let page: serde_json::Value = serde_json::from_str(&text).expect("JSON");
         assert_eq!(page["rows"][0]["bytes"][0], 0xF3, "the DI that was loaded");
 
         let found = CString::new("3E 05").unwrap();
         assert_eq!(
+            // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
             unsafe { trs80_find(handle, found.as_ptr(), 0x7000) },
             0x7D01
         );
         let nonsense = CString::new("not hex").unwrap();
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         assert_eq!(unsafe { trs80_find(handle, nonsense.as_ptr(), 0) }, -2);
         let why = trs80_last_error();
         assert!(!why.is_null(), "an unreadable search leaves its reason");
+        // SAFETY: a string this library returned, freed once and not used again.
         unsafe { trs80_string_free(why) };
 
+        // SAFETY: a handle from `trs80_new`, freed once and not used again.
         unsafe { trs80_free(handle) };
     }
 
@@ -1622,27 +1786,34 @@ mod tests {
     fn a_reason_lasts_until_the_next_call() {
         let _turn = PANIC_SLOT.lock().unwrap_or_else(|e| e.into_inner());
         let root = root("reason");
+        // SAFETY: NUL-terminated strings that outlive the call, or null.
         let handle = unsafe { trs80_new(root.as_ptr(), std::ptr::null(), false, false) };
         assert!(!handle.is_null());
         let (mut longs, mut doubles) = ([0u64; 8], [0f64; 3]);
 
-        trs80_key(handle, 0, true, 99);
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
+        unsafe { trs80_key(handle, 0, true, 99) };
+        // SAFETY: a live handle, and arrays of eight and three.
         assert!(unsafe { trs80_status(handle, longs.as_mut_ptr(), doubles.as_mut_ptr()) });
         assert!(
             trs80_last_error().is_null(),
             "the next call cleared the reason nobody read"
         );
 
-        trs80_key(handle, 0, true, 99);
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
+        unsafe { trs80_key(handle, 0, true, 99) };
         assert!(
             trs80_panic_detail().is_null(),
             "asking for a panic first, as Swift does"
         );
         let why = trs80_last_error();
         assert!(!why.is_null(), "a void call's reason waits to be read");
+        // SAFETY: a non-null string this library returned, not yet freed.
         let text = unsafe { CStr::from_ptr(why) }.to_str().unwrap().to_string();
+        // SAFETY: a string this library returned, freed once and not used again.
         unsafe { trs80_string_free(why) };
         assert_eq!(text, "no input source 99");
+        // SAFETY: a handle from `trs80_new`, freed once and not used again.
         unsafe { trs80_free(handle) };
     }
 
@@ -1653,22 +1824,27 @@ mod tests {
     fn a_panic_leaves_its_sentence_and_its_detail() {
         let _turn = PANIC_SLOT.lock().unwrap_or_else(|e| e.into_inner());
         let root = root("panic");
+        // SAFETY: NUL-terminated strings that outlive the call, or null.
         let handle = unsafe { trs80_new(root.as_ptr(), std::ptr::null(), false, false) };
         assert!(!handle.is_null(), "starting a machine installs the hook");
         let answer = guarded(7, || -> i32 { panic!("an internal mistake, on purpose") });
         assert_eq!(answer, 7, "the fallback comes back");
         let said = trs80_last_error();
         assert_eq!(
+            // SAFETY: a non-null string this library returned, not yet freed.
             unsafe { CStr::from_ptr(said) }.to_str().unwrap(),
             crate::panics::SAID
         );
+        // SAFETY: a string this library returned, freed once and not used again.
         unsafe { trs80_string_free(said) };
         let detail = trs80_panic_detail();
         assert!(!detail.is_null(), "the detail was kept");
+        // SAFETY: a non-null string this library returned, not yet freed.
         let text = unsafe { CStr::from_ptr(detail) }
             .to_str()
             .unwrap()
             .to_string();
+        // SAFETY: a string this library returned, freed once and not used again.
         unsafe { trs80_string_free(detail) };
         assert!(text.contains("ffi.rs:"), "it names the place: {text}");
         assert!(
@@ -1678,9 +1854,11 @@ mod tests {
         assert!(trs80_panic_detail().is_null(), "reading it took it");
         let (mut longs, mut doubles) = ([0u64; 8], [0f64; 3]);
         assert!(
+            // SAFETY: a live handle, and arrays of eight and three.
             unsafe { trs80_status(handle, longs.as_mut_ptr(), doubles.as_mut_ptr()) },
             "the machine still answers"
         );
+        // SAFETY: a handle from `trs80_new`, freed once and not used again.
         unsafe { trs80_free(handle) };
     }
 
@@ -1690,30 +1868,40 @@ mod tests {
     #[test]
     fn an_empty_store_answer_is_an_answer() {
         let root = root("store-empty");
+        // SAFETY: NUL-terminated strings that outlive the call, or null.
         let handle = unsafe { trs80_new(root.as_ptr(), std::ptr::null(), false, false) };
         assert!(!handle.is_null());
-        trs80_store_open(handle, false);
-        let next = trs80_store_next(handle);
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
+        unsafe { trs80_store_open(handle, false) };
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
+        let next = unsafe { trs80_store_next(handle) };
         assert!(!next.is_null(), "the catalogue is asked for");
+        // SAFETY: a non-null string this library returned, not yet freed.
         let text = unsafe { CStr::from_ptr(next) }
             .to_str()
             .unwrap()
             .to_string();
+        // SAFETY: a string this library returned, freed once and not used again.
         unsafe { trs80_string_free(next) };
         let ticket = serde_json::from_str::<serde_json::Value>(&text).unwrap()["ticket"]
             .as_u64()
             .unwrap();
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         unsafe { trs80_store_done(handle, ticket, std::ptr::null(), 0, std::ptr::null()) };
-        let rows = trs80_store_rows(handle);
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
+        let rows = unsafe { trs80_store_rows(handle) };
+        // SAFETY: a non-null string this library returned, not yet freed.
         let text = unsafe { CStr::from_ptr(rows) }
             .to_str()
             .unwrap()
             .to_string();
+        // SAFETY: a string this library returned, freed once and not used again.
         unsafe { trs80_string_free(rows) };
         assert!(
             !text.contains("could not be reached"),
             "an empty answer is not a failure: {text}"
         );
+        // SAFETY: a handle from `trs80_new`, freed once and not used again.
         unsafe { trs80_free(handle) };
     }
 
@@ -1722,11 +1910,14 @@ mod tests {
     #[test]
     fn the_store_answers_through_the_abi() {
         let root = root("store");
+        // SAFETY: NUL-terminated strings that outlive the call, or null.
         let handle = unsafe { trs80_new(root.as_ptr(), std::ptr::null(), false, false) };
         assert!(!handle.is_null());
         let take = |p: *mut c_char| -> String {
             assert!(!p.is_null(), "nothing came back");
+            // SAFETY: a non-null string this library returned, not yet freed.
             let text = unsafe { CStr::from_ptr(p) }.to_str().unwrap().to_string();
+            // SAFETY: a string this library returned, freed once and not used again.
             unsafe { trs80_string_free(p) };
             text
         };
@@ -1734,16 +1925,21 @@ mod tests {
             |p: *mut c_char| -> serde_json::Value { serde_json::from_str(&take(p)).unwrap() };
 
         assert!(
-            trs80_store_next(handle).is_null(),
+            // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
+            unsafe { trs80_store_next(handle) }.is_null(),
             "nothing is fetched before the tab opens"
         );
-        trs80_store_open(handle, false);
-        let next = json(trs80_store_next(handle));
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
+        unsafe { trs80_store_open(handle, false) };
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
+        let next = json(unsafe { trs80_store_next(handle) });
         assert_eq!(next["body"], "EOgH");
         let ticket = next["ticket"].as_u64().unwrap();
         let why = CString::new("no network").unwrap();
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         unsafe { trs80_store_done(handle, ticket, std::ptr::null(), 0, why.as_ptr()) };
-        let rows = json(trs80_store_rows(handle));
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
+        let rows = json(unsafe { trs80_store_rows(handle) });
         assert_eq!(rows["why"], "the store could not be reached: no network");
 
         // A catalogue of one Model I title with a picture, written out by hand: field 3 of the
@@ -1758,9 +1954,11 @@ mod tests {
         ]
         .concat();
         let catalogue = [&[0x08, 0x01][..], &field(3, &app)].concat();
-        trs80_store_open(handle, true);
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
+        unsafe { trs80_store_open(handle, true) };
         loop {
-            let next = trs80_store_next(handle);
+            // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
+            let next = unsafe { trs80_store_next(handle) };
             if next.is_null() {
                 break;
             }
@@ -1773,6 +1971,7 @@ mod tests {
                 _ => vec![0x08, 0x01],
             };
             let ticket = next["ticket"].as_u64().unwrap();
+            // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
             unsafe {
                 trs80_store_done(
                     handle,
@@ -1783,15 +1982,22 @@ mod tests {
                 )
             };
         }
-        assert_eq!(json(trs80_store_rows(handle))["titles"][0]["name"], "Game");
+        assert_eq!(
+            // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
+            json(unsafe { trs80_store_rows(handle) })["titles"][0]["name"],
+            "Game"
+        );
 
         let id = CString::new("g").unwrap();
+        // SAFETY: a live handle, an id that outlives the call, and no buffer, which asks only
+        // for the size.
         let size = unsafe { trs80_store_picture(handle, id.as_ptr(), std::ptr::null_mut(), 0) };
         assert_eq!(
             size, 4,
             "asked with no buffer, it says how big the picture is"
         );
         let mut short = [0u8; 3];
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         let said = unsafe { trs80_store_picture(handle, id.as_ptr(), short.as_mut_ptr(), 3) };
         assert_eq!(
             (said, short),
@@ -1799,13 +2005,16 @@ mod tests {
             "a buffer too small is left alone"
         );
         let mut png = vec![0u8; size];
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         let got = unsafe { trs80_store_picture(handle, id.as_ptr(), png.as_mut_ptr(), size) };
         assert_eq!((got, png.as_slice()), (4, &b"png!"[..]));
 
         // A title with no files cannot load, and the reason is left to be read.
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         assert!(unsafe { trs80_store_load(handle, id.as_ptr()) }.is_null());
         assert!(!take(trs80_last_error()).is_empty());
 
+        // SAFETY: a handle from `trs80_new`, freed once and not used again.
         unsafe { trs80_free(handle) };
     }
 
@@ -1817,11 +2026,14 @@ mod tests {
     fn the_chat_crosses_the_abi() {
         use std::time::{Duration, Instant};
         let root = root("chat");
+        // SAFETY: NUL-terminated strings that outlive the call, or null.
         let handle = unsafe { trs80_new(root.as_ptr(), std::ptr::null(), false, false) };
         assert!(!handle.is_null());
         let take = |p: *mut c_char| -> String {
             assert!(!p.is_null(), "nothing came back");
+            // SAFETY: a non-null string this library returned, not yet freed.
             let text = unsafe { CStr::from_ptr(p) }.to_str().unwrap().to_string();
+            // SAFETY: a string this library returned, freed once and not used again.
             unsafe { trs80_string_free(p) };
             text
         };
@@ -1834,7 +2046,8 @@ mod tests {
         let next = || -> serde_json::Value {
             let give_up = Instant::now() + Duration::from_secs(30);
             loop {
-                let job = trs80_chat_next(handle);
+                // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
+                let job = unsafe { trs80_chat_next(handle) };
                 if job.is_null() {
                     assert!(Instant::now() < give_up, "no job came");
                     std::thread::sleep(Duration::from_millis(5));
@@ -1849,19 +2062,29 @@ mod tests {
             }
         };
 
-        assert_eq!(trs80_chat_version(handle), 0, "nothing before it begins");
-        assert!(trs80_chat_next(handle).is_null());
+        assert_eq!(
+            // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
+            unsafe { trs80_chat_version(handle) },
+            0,
+            "nothing before it begins"
+        );
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
+        assert!(unsafe { trs80_chat_next(handle) }.is_null());
         let nobody = c("nobody");
         let none = std::ptr::null();
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         assert!(!unsafe { trs80_chat_setup(handle, nobody.as_ptr(), none, none) });
         assert!(take(trs80_last_error()).contains("nobody"));
 
         let (claude, model) = (c("anthropic"), c("claude-test"));
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         assert!(unsafe { trs80_chat_setup(handle, claude.as_ptr(), model.as_ptr(), none) });
-        assert!(trs80_chat_version(handle) > 0);
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
+        assert!(unsafe { trs80_chat_version(handle) } > 0);
 
         // A refusal comes back with its status and its body, which says why.
         let hello = c("hello");
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         assert!(unsafe { trs80_chat_ask(handle, hello.as_ptr()) });
         let job = next();
         assert_eq!(
@@ -1870,6 +2093,7 @@ mod tests {
         );
         let refusal = br#"{"type":"error","error":{"message":"invalid x-api-key"}}"#;
         let len = refusal.len();
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         unsafe { trs80_chat_done(handle, ticket(&job), 401, refusal.as_ptr(), len, none) };
         let refused = "Claude (Anthropic): The key was refused: invalid x-api-key";
         assert_eq!(
@@ -1878,9 +2102,12 @@ mod tests {
         );
 
         // An empty body is an answer, unreadable as a reply, and not the same as no answer.
-        trs80_chat_do(handle, CHAT_CLEAR);
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
+        unsafe { trs80_chat_do(handle, CHAT_CLEAR) };
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         assert!(unsafe { trs80_chat_ask(handle, hello.as_ptr()) });
         let job = next();
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         unsafe { trs80_chat_done(handle, ticket(&job), 200, std::ptr::null(), 0, none) };
         let row = last_row();
         assert_eq!(row["kind"], "error");
@@ -1889,11 +2116,14 @@ mod tests {
             "{row}"
         );
 
-        trs80_chat_do(handle, CHAT_CLEAR);
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
+        unsafe { trs80_chat_do(handle, CHAT_CLEAR) };
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         assert!(unsafe { trs80_chat_ask(handle, hello.as_ptr()) });
         let job = next();
         let gone = c("Could not resolve host");
         let empty = std::ptr::null();
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         unsafe { trs80_chat_done(handle, ticket(&job), 0, empty, 0, gone.as_ptr()) };
         let unreachable = "Claude (Anthropic): No answer came: Could not resolve host";
         assert_eq!(
@@ -1919,10 +2149,13 @@ mod tests {
                 "The key typed in the settings has gone; type it again",
             ),
         ] {
-            trs80_chat_do(handle, CHAT_CLEAR);
+            // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
+            unsafe { trs80_chat_do(handle, CHAT_CLEAR) };
+            // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
             assert!(unsafe { trs80_chat_ask(handle, hello.as_ptr()) });
             let job = next();
             let why = c(why);
+            // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
             unsafe { trs80_chat_done(handle, ticket(&job), missed, empty, 0, why.as_ptr()) };
             let text = format!("Claude (Anthropic): {said}");
             assert_eq!(
@@ -1932,23 +2165,29 @@ mod tests {
         }
 
         // Nothing to undo, and an editor job that was never asked for changes nothing.
-        assert!(trs80_chat_undo(handle).is_null());
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
+        assert!(unsafe { trs80_chat_undo(handle) }.is_null());
         let source = c("\tLD\tA,5\n");
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         assert!(unsafe { trs80_chat_editor(handle, 999, source.as_ptr()) }.is_null());
 
         // The settings' check is asked for with the key typed, and a list with the one kept.
         let address = c("");
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         assert!(unsafe {
             trs80_chat_ask_provider(handle, claude.as_ptr(), address.as_ptr(), false)
         });
         assert_eq!(next()["key"], "typed");
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         assert!(unsafe {
             trs80_chat_ask_provider(handle, claude.as_ptr(), address.as_ptr(), true)
         });
         assert_eq!(next()["key"], "kept");
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         assert!(!unsafe { trs80_chat_ask_provider(handle, nobody.as_ptr(), none, true) });
         assert!(take(trs80_last_error()).contains("nobody"));
 
+        // SAFETY: a handle from `trs80_new`, freed once and not used again.
         unsafe { trs80_free(handle) };
     }
 }

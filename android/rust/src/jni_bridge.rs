@@ -53,12 +53,15 @@ use std::sync::Arc;
 macro_rules! emu {
     // The `void` entry points, which need a bare `return` rather than `return ()`.
     ($handle:expr) => {
+        // SAFETY: `handle` is 0 or a pointer from `nativeNew` that Kotlin has not freed, used by
+        // the app's own thread alone (above). Zero is `None`, and returns.
         match unsafe { ($handle as *mut Emu).as_mut() } {
             Some(e) => e,
             None => return,
         }
     };
     ($handle:expr, $fallback:expr) => {
+        // SAFETY: as above.
         match unsafe { ($handle as *mut Emu).as_mut() } {
             Some(e) => e,
             None => return $fallback,
@@ -68,6 +71,11 @@ macro_rules! emu {
 
 /// Throw, and return the fallback.
 fn throw<T>(env: &mut JNIEnv, message: &str, fallback: T) -> T {
+    // An exception already pending is the one Kotlin sees, and the cause: `ThrowNew` with one
+    // pending is not a call JNI allows. None of the paths here leaves one today.
+    if env.exception_check().unwrap_or(false) {
+        return fallback;
+    }
     // If throwing itself fails there is nothing useful left to do: the JVM is in a state
     // where it cannot accept an exception, which it reports on its own.
     let _ = env.throw_new("java/lang/RuntimeException", message);
@@ -161,6 +169,8 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeFree(
         if handle == 0 {
             return;
         }
+        // SAFETY: a pointer from `nativeNew`, which Kotlin frees once, with nothing using it
+        // after; it is taken back as the box it was made from.
         let emu = unsafe { Box::from_raw(handle as *mut Emu) };
         emu.shutdown();
     })
@@ -229,7 +239,7 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeFrame(
                 JNI_FALSE,
             );
         }
-        // Sound by the two checks above: the buffer is direct — `get_direct_buffer_address`
+        // SAFETY: sound by the two checks above: the buffer is direct — `get_direct_buffer_address`
         // fails otherwise — and it is at least as long as what is being written. The JVM
         // guarantees a direct buffer's address is stable for the buffer's life, so nothing
         // can move underneath this while it runs.

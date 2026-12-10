@@ -38,3 +38,54 @@ pub(crate) fn controller_readout(disk: &DiskView) -> String {
         disk.side
     )
 }
+
+#[cfg(test)]
+mod tests {
+    /// One phrase per concept in what the window says. A disk written to and not yet in its
+    /// file was "modified", "written to and not saved", "was written to and has not been
+    /// saved" and "has unwritten changes"; a recording was "still armed", "still running" and
+    /// "in progress"; a halted CPU was "HALTED" and "halted".
+    #[test]
+    fn the_window_says_one_thing_one_way() {
+        // Built from parts, so this file does not find itself.
+        let other_ways = [
+            concat!("\"modi", "fied\""),
+            concat!("written to ", "and"),
+            concat!("unwritten ", "changes"),
+            concat!("modified ", "disk"),
+            concat!("still ", "armed"),
+            concat!("recording is still ", "running"),
+            concat!("recording in ", "progress"),
+            concat!("\"hal", "ted\""),
+        ];
+        let mut said = Vec::new();
+        let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                if path
+                    .extension()
+                    .is_none_or(|e| e != "rs" && e != "snapshot")
+                {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                for line in text.lines() {
+                    if line.trim_start().starts_with("//") {
+                        continue;
+                    }
+                    for way in other_ways {
+                        if line.contains(way) {
+                            said.push(format!("{}: {}", path.display(), line.trim()));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(said.is_empty(), "{said:#?}");
+    }
+}

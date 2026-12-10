@@ -1505,7 +1505,7 @@ impl App {
         // The swap rewinds the emulated clock, which the tape host reads as a rewind and
         // answers by clearing the capture.
         if was_recording {
-            notes.push("the recording in progress was lost".into());
+            notes.push("the armed recording was lost".into());
         }
         if notes.is_empty() {
             self.say(what);
@@ -2834,7 +2834,7 @@ impl App {
                     }
                 }
                 if slot.dirty {
-                    ui.colored_label(crate::theme::warn(ui.visuals()), "modified");
+                    ui.colored_label(crate::theme::warn(ui.visuals()), "unsaved changes");
                 }
             });
             if self.discard_confirm == Some(drive) {
@@ -2968,8 +2968,8 @@ impl eframe::App for App {
         let dirty = self.unsaved_drives();
         if !dirty.is_empty() {
             wrong.push(format!(
-                "{} was written to and has not been saved; \
-                 tick \"Write modified disks back\" on the General tab, \
+                "{} has unsaved changes; \
+                 tick \"Write disks with unsaved changes back\" on the General tab, \
                  or press Write all disks back on the Storage tab, or Write on the toolbar",
                 dirty.join(", ")
             ));
@@ -2979,7 +2979,7 @@ impl eframe::App for App {
         // it into a file.
         if view.cassette.recording.is_some() && !kept.recording {
             wrong.push(format!(
-                "a recording is still armed and has not been saved; \
+                "a recording is armed and has not been saved; \
                  Save writes the capture to {}",
                 self.record_to
             ));

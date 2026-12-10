@@ -497,7 +497,8 @@ impl App {
             if ui
                 .button("Write all disks back")
                 .on_hover_text(
-                    "save every modified disk to the file it came from, without ejecting",
+                    "save every disk with unsaved changes to the file it came from, \
+                     without ejecting",
                 )
                 .clicked()
             {
@@ -588,7 +589,7 @@ impl App {
                 }
             }
             if view.halted {
-                ui.colored_label(crate::theme::warn(ui.visuals()), "halted");
+                ui.colored_label(crate::theme::warn(ui.visuals()), "HALTED");
             }
         });
         ui.small("Filled in for you by a .asm or .cmd that carries an entry point. A BASIC program is started by typing RUN.");
@@ -957,7 +958,7 @@ impl App {
         }
         ui.checkbox(
             &mut self.write_back_on_exit,
-            "Write modified disks back to the files they came from",
+            "Write disks with unsaved changes back to their files",
         )
         .on_hover_text(
             "the same write-back the Storage tab's button does, run on the way out — \

@@ -888,7 +888,13 @@ impl ChatTab {
                     save = button(ui, "Save", idle, save_tip(form.provider.keyed()));
                     if form.provider.keyed()
                         && kept == Some(true)
-                        && button(ui, "Forget key", idle, "take the key out of the keychain")
+                        && button(
+                            ui,
+                            "Forget key",
+                            idle,
+                            // By its name: "the keychain" was wrong wherever the store is not one.
+                            &format!("take the key out of {}", store.unwrap_or("this window")),
+                        )
                     {
                         *asking = Some(Ask::Forget);
                     }

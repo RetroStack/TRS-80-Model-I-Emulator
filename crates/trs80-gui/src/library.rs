@@ -241,7 +241,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(format!("Drive {n}: {}", slot.label));
                 if slot.dirty {
-                    ui.colored_label(crate::theme::warn(ui.visuals()), "modified");
+                    ui.colored_label(crate::theme::warn(ui.visuals()), "unsaved changes");
                 }
                 if ui
                     .small_button("Eject")

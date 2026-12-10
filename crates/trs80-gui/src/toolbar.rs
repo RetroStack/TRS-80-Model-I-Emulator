@@ -344,7 +344,9 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
             Icon::DiskWrite,
             "Write",
             match bar.disks_dirty {
-                true => "save every modified disk to the file it came from, without ejecting",
+                true => {
+                    "save every disk with unsaved changes to the file it came from, without ejecting"
+                }
                 false => "nothing to write: every mounted disk matches its file",
             },
             Action::WriteDisks,

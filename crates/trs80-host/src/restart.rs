@@ -136,14 +136,14 @@ impl RestartPlan {
         if !self.dirty.is_empty() {
             let list: Vec<String> = self.dirty.iter().map(|n| n.to_string()).collect();
             parts.push(format!(
-                "drive{} {} {} unwritten changes",
+                "drive{} {} {} unsaved changes",
                 if self.dirty.len() == 1 { "" } else { "s" },
                 list.join(", "),
                 if self.dirty.len() == 1 { "has" } else { "have" },
             ));
         }
         if self.recording_armed {
-            parts.push(String::from("a recording is still running"));
+            parts.push(String::from("a recording is armed"));
         }
         for l in &self.lost {
             parts.push(l.describe());
@@ -286,7 +286,7 @@ mod tests {
         assert!(p.needs_confirmation());
         let w = p.warning().unwrap();
         assert!(w.contains("drive 0"), "{w}");
-        assert!(w.contains("unwritten"), "{w}");
+        assert!(w.contains("drive 0 has unsaved changes"), "{w}");
     }
 
     /// A clean disk with a file behind it is not worth stopping for.

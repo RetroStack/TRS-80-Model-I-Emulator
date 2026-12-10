@@ -224,7 +224,7 @@ pub fn tip(
                 lines.push(crate::text::controller_readout(disk));
                 for (i, slot) in disk.drives.iter().enumerate() {
                     if slot.as_ref().is_some_and(|d| d.dirty) {
-                        lines.push(format!("drive {i} written to and not saved"));
+                        lines.push(format!("drive {i} has unsaved changes"));
                     }
                 }
             }
@@ -599,7 +599,7 @@ mod tests {
             &PrinterView::default(),
             &SerialView::default()
         )
-        .contains("not saved"));
+        .contains("has unsaved changes"));
     }
 
     /// An armed recording is memory that a restart throws away, so it outranks a tape

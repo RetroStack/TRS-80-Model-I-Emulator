@@ -137,14 +137,14 @@ mod tests {
         }
         eframe::App::on_exit(&mut app, None);
         let kept = std::fs::read_to_string(dir.0.join(LAST_EXIT)).unwrap();
-        assert!(kept.contains("drive 0 was written to"), "{kept}");
+        assert!(kept.contains("drive 0 has unsaved changes"), "{kept}");
         app.session.shutdown();
 
         let mut next = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
         next.last_exit = Some(dir.0.join(LAST_EXIT));
         next.recall_last_exit();
         let said = testkit::said(&next);
-        assert!(said.contains("drive 0 was written to"), "{said}");
+        assert!(said.contains("drive 0 has unsaved changes"), "{said}");
         assert!(said.contains(SEEN), "{said}");
         assert!(!dir.0.join(LAST_EXIT).exists(), "said once");
         next.status = None;

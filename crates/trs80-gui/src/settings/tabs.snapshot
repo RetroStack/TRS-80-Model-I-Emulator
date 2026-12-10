@@ -8,7 +8,7 @@
   Button Program
   Label When the window closes
   CheckBox Save these settings
-  CheckBox Write modified disks back to the files they came from
+  CheckBox Write disks with unsaved changes back to their files
   Label Folders
   Label Disk images
   Button Browse…
@@ -106,7 +106,7 @@
   Label Ctrl+Cmd+F (macOS) / Ctrl+Shift+F
   Label enter or leave full screen
   Label Option+Cmd+S (macOS) / Ctrl+Shift+D
-  Label write modified disks back to their files
+  Label write disks with unsaved changes back to their files
   Label On macOS the function keys are brightness and volume unless "use F1, F2, etc. as standard function keys" is on, or you hold fn.
 == Machine ==
   Button General

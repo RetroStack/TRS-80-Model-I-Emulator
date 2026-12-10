@@ -202,7 +202,7 @@ pub(crate) const SHORTCUTS: [Shortcut; 15] = [
         window: Window::Main,
         mac: KeyboardShortcut::new(OPT_CMD, Key::S),
         other: KeyboardShortcut::new(CTRL_SHIFT, Key::D),
-        does: "write modified disks back to their files",
+        does: "write disks with unsaved changes back to their files",
     },
 ];
 

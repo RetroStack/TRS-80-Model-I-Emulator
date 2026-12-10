@@ -60,6 +60,8 @@ impl Chat {
     /// `address`. An answer to an earlier check is ignored once this one is asked.
     pub fn check(&mut self, provider: Provider, address: &str) {
         if provider == Provider::Ollama && !ollama::address_ok(address) {
+            // The check before is stale now as well: its answer, coming late, overwrote this.
+            self.check_ticket = None;
             self.checked = Check::Failed(provider, crate::text::BAD_OLLAMA_ADDRESS.into());
             return self.touch();
         }
@@ -260,6 +262,23 @@ mod tests {
     use super::super::tests::{factory, fetch, job, machine, setup};
     use super::*;
     use trs80_host::Speed;
+
+    /// A check refused at once still makes the check before it stale. An Ollama address that is
+    /// not one failed without asking anything and left the earlier check's ticket standing, so
+    /// that check's late answer overwrote the failure.
+    #[test]
+    fn a_check_refused_at_once_is_not_overwritten_by_the_one_before() {
+        let session = machine(Speed::Unthrottled);
+        let mut chat = Chat::new(setup(Provider::OpenAi), factory(&session));
+        chat.check(Provider::OpenAi, "");
+        let (ticket, _, _) = fetch(job(&mut chat));
+        chat.check(Provider::Ollama, "not an address");
+        let refused = Check::Failed(Provider::Ollama, crate::text::BAD_OLLAMA_ADDRESS.into());
+        assert_eq!(chat.check_state(), &refused);
+        chat.done(ticket, Ok((200, b"{\"data\":[]}".to_vec())));
+        assert_eq!(chat.check_state(), &refused);
+        session.shutdown();
+    }
 
     #[test]
     fn a_typed_key_is_checked_before_it_is_kept() {

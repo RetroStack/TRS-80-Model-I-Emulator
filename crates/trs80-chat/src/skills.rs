@@ -52,8 +52,10 @@ pub enum Fetch {
     Head,
     /// The commit being downloaded's list of files.
     Tree,
-    /// One file, by its path in the repository.
-    File(String),
+    /// One file of a commit, by its path in the repository. The commit tells an answer for a
+    /// download that has failed from one for the next: matched by its path alone, a file of an
+    /// older commit was taken into a newer one.
+    File { commit: String, path: String },
 }
 
 /// One skill in the index.
@@ -247,7 +249,7 @@ impl Skills {
         match fetch {
             Fetch::Head => self.head_came(body.and_then(|b| commit(&b))),
             Fetch::Tree => self.tree_came(body),
-            Fetch::File(path) => self.file_came(path, body),
+            Fetch::File { path, .. } => self.file_came(path, body),
         }
     }
 
@@ -354,7 +356,7 @@ impl Skills {
         let out = self
             .pending
             .iter()
-            .filter(|f| matches!(f, Fetch::File(_)))
+            .filter(|f| matches!(f, Fetch::File { .. }))
             .count();
         let Download::Running(run) = &mut self.download else {
             return Vec::new();
@@ -367,7 +369,11 @@ impl Skills {
             let Some(path) = run.queue.pop_front() else {
                 break;
             };
-            wanted.push((Fetch::File(path.clone()), raw(&commit, &path)));
+            let fetch = Fetch::File {
+                commit: commit.clone(),
+                path: path.clone(),
+            };
+            wanted.push((fetch, raw(&commit, &path)));
         }
         if wanted.is_empty() && out == 0 {
             let run = std::mem::replace(&mut self.download, Download::Idle);
@@ -1073,7 +1079,7 @@ mod tests {
     fn serve_files(s: &mut Skills, mut out: Vec<(Fetch, Request)>, commit: &str) -> Vec<String> {
         let mut asked = Vec::new();
         while let Some((fetch, request)) = out.pop() {
-            let Fetch::File(path) = &fetch else {
+            let Fetch::File { path, .. } = &fetch else {
                 panic!("{fetch:?}")
             };
             assert!(request.url.starts_with(&format!(
@@ -1337,7 +1343,7 @@ mod tests {
             s.download();
             let mut out = s.done(Fetch::Tree, Ok((200, tree_of(&FILES, false))));
             while let Some((fetch, _)) = out.pop() {
-                let Fetch::File(path) = &fetch else {
+                let Fetch::File { path, .. } = &fetch else {
                     panic!("{fetch:?}")
                 };
                 let body = if path.ends_with("recipes.md") {
@@ -1356,6 +1362,34 @@ mod tests {
             assert!(s.index().unwrap().contains("31886c3"), "the old copy stays");
             assert_eq!(s.take_unsaved(), None);
         }
+    }
+
+    /// A file still on its way when its download failed is not taken into the next download.
+    /// Matched by its path alone, it was stored into a download of a newer commit, which does
+    /// not list it.
+    #[test]
+    fn a_late_file_from_a_failed_download_is_not_taken_into_the_next() {
+        let mut s = Skills::new();
+        s.download();
+        s.done(Fetch::Head, head_answer(COMMIT));
+        let first = s.done(Fetch::Tree, Ok((200, tree_of(&FILES, false))));
+        let (failed, _) = first[0].clone();
+        s.done(failed, Err("timed out".into()));
+        s.check();
+        s.done(Fetch::Head, head_answer(NEWER));
+        s.download();
+        let second = s.done(Fetch::Tree, Ok((200, tree_of(&FILES, false))));
+        for (late, _) in first.into_iter().skip(1) {
+            assert!(s.done(late, Ok((200, b"# stale\n".to_vec()))).is_empty());
+        }
+        serve_files(&mut s, second, NEWER);
+        assert!(
+            s.index().is_some_and(|i| i.contains("9f2e4c1")),
+            "{}",
+            s.note()
+        );
+        let recipes = s.read(&reading("trs80-develop", Some("references/recipes.md")));
+        assert_eq!(recipes.text, "# Recipes\n");
     }
 
     #[test]

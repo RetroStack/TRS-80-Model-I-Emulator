@@ -93,7 +93,9 @@ pub struct Placement {
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct SymRow {
     pub name: String,
-    pub value: u16,
+    /// What it is worth: all of an `EQU` constant, which can be any 64-bit value; an address
+    /// fits in 16 bits.
+    pub value: i64,
     /// Whether this names an address rather than a constant, so a disassembler can label it.
     pub is_address: bool,
     pub refs: u32,
@@ -125,6 +127,7 @@ pub struct LineMap {
     /// overlap — a source that `ORG`s backwards over itself, which the assembler warns about
     /// rather than refusing — the **later** line wins, because that is the one whose bytes are
     /// actually in memory.
+    /// Each line's first and last address, and the line.
     by_pc: Vec<(u16, u16, u32)>,
 }
 
@@ -137,7 +140,9 @@ impl LineMap {
             // make 65,536 — which truncates to 0. Such a row covers no address it can name, so
             // it is dropped from the address lookup rather than silently claiming one byte.
             .filter(|r| r.len > 0)
-            .map(|r| (r.pc, r.pc.saturating_add(r.len), r.line))
+            // The last address a line covers, not the one after it: that saturated at FFFF, so
+            // the line that wrote FFFF did not own it.
+            .map(|r| (r.pc, r.pc.saturating_add(r.len - 1), r.line))
             .collect();
         // Sorted by address, then by line, so that the last writer of an overlapping address is
         // the last match found.
@@ -164,7 +169,7 @@ impl LineMap {
     pub fn line_at(&self, addr: u16) -> Option<u32> {
         self.by_pc
             .iter()
-            .rfind(|&&(pc, end, _)| addr >= pc && addr < end)
+            .rfind(|&&(pc, last, _)| addr >= pc && addr <= last)
             .map(|&(_, _, line)| line)
     }
 
@@ -755,9 +760,9 @@ pub struct Built {
     pub report: Report,
     image: Option<trs80_asm::Image>,
     symbols: Vec<(u16, String)>,
-    /// The `EQU` constants, which `symbols` leaves out because a disassembler must not label an
+    /// The `EQU` constants, whole, which `symbols` leaves out because a disassembler must not label an
     /// address with a count.
-    constants: Vec<(u16, String)>,
+    constants: Vec<(i64, String)>,
 }
 
 impl Built {
@@ -813,7 +818,7 @@ pub fn build(
                         .take(MAX_SYMBOLS)
                         .map(|s| SymRow {
                             name: s.name.clone(),
-                            value: s.value as u16,
+                            value: s.value,
                             is_address: s.is_address,
                             refs: s.refs,
                         })
@@ -839,7 +844,7 @@ pub fn build(
                     .symbols
                     .iter()
                     .filter(|s| !s.is_address)
-                    .map(|s| (s.value as u16, s.name.clone()))
+                    .map(|s| (s.value, s.name.clone()))
                     .collect(),
                 image: Some(a.image),
             }
@@ -1052,7 +1057,7 @@ pub fn labels(built: &Built) -> &[(u16, String)] {
 }
 
 /// The `EQU` constants a build defines, for a tip that has to say what a name is worth.
-pub fn constants(built: &Built) -> &[(u16, String)] {
+pub fn constants(built: &Built) -> &[(i64, String)] {
     &built.constants
 }
 
@@ -1200,6 +1205,16 @@ mod tests {
             Some(4),
             "the later line is the one actually in memory"
         );
+    }
+
+    /// The last address there is belongs to the line that wrote it. A line's range ended a byte
+    /// past it, which at FFFF saturated to FFFF itself, so that byte belonged to no line.
+    #[test]
+    fn a_line_ending_at_ffff_owns_ffff() {
+        let b = built("\tORG\t0FFFEh\n\tNOP\n\tNOP\n", 0x7D00, K16);
+        let map = LineMap::of(&b.report);
+        assert_eq!(map.line_at(0xFFFE), Some(2));
+        assert_eq!(map.line_at(0xFFFF), Some(3));
     }
 
     /// A build that failed has no map, and the verdict says so rather than pointing anywhere.

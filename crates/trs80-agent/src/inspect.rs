@@ -35,14 +35,15 @@ pub struct Tip {
 /// sending: a label past the cap is still a label somebody can point at.
 #[derive(Clone, Debug, Default)]
 pub struct Names {
-    map: HashMap<String, (u16, bool)>,
+    /// What each name is worth, whole, and whether it is an address, which fits in 16 bits.
+    map: HashMap<String, (i64, bool)>,
 }
 
 impl Names {
     pub fn of(built: &Built) -> Names {
         let mut map = HashMap::new();
         for (value, name) in asm::labels(built) {
-            map.insert(name.clone(), (*value, true));
+            map.insert(name.clone(), (i64::from(*value), true));
         }
         for (value, name) in asm::constants(built) {
             map.insert(name.clone(), (*value, false));
@@ -50,7 +51,7 @@ impl Names {
         Names { map }
     }
 
-    fn get(&self, name: &str) -> Option<(u16, bool)> {
+    fn get(&self, name: &str) -> Option<(i64, bool)> {
         self.map.get(name).copied()
     }
 }
@@ -96,13 +97,19 @@ pub fn at(
         Kind::Name | Kind::Label => {
             let key = qualified(source, line_start, line, &spans, i)?;
             let (value, is_address) = names.get(&key)?;
-            let mut text = format!("{word} = {value:04X} ({value})");
+            // In hex and decimal when it is not negative; a negative constant in hex is sixteen
+            // digits of F that say less than its decimal does.
+            let mut text = if value < 0 {
+                format!("{word} = {value}")
+            } else {
+                format!("{word} = {value:04X} ({value})")
+            };
             if stale {
                 text.push_str(", from the last compile");
             }
             if is_address {
                 text.push('\n');
-                text.push_str(&memory(value, ram_top, &peek));
+                text.push_str(&memory(value as u16, ram_top, &peek));
             }
             text
         }
@@ -428,6 +435,24 @@ START:\tLD\tHL,3C00h
         // And where it is defined.
         let defined = tip(SRC, ".LOOP:", ".LOOP", &n, false).unwrap();
         assert!(defined.starts_with(".LOOP = 7D03 (32003)"), "{defined}");
+    }
+
+    /// A constant says what it is worth, all of it. Kept as an address it was cut to 16 bits,
+    /// so `BIG EQU 100000` read "86A0 (34464)" and `MINUS EQU -1` read "FFFF (65535)".
+    #[test]
+    fn a_constant_says_its_whole_value() {
+        let src = "BIG\tEQU\t100000\nMINUS\tEQU\t-1\n\tORG\t7D00h\n\tRET\n\tEND\t7D00h\n";
+        let built = crate::asm::build(src, 0x7D00, 0x7FFF, None);
+        assert!(built.report.ok, "{:?}", built.report.problems);
+        let n = Names::of(&built);
+        assert_eq!(
+            tip(src, "BIG", "BIG", &n, false).as_deref(),
+            Some("BIG = 186A0 (100000)")
+        );
+        assert_eq!(
+            tip(src, "MINUS", "MINUS", &n, false).as_deref(),
+            Some("MINUS = -1")
+        );
     }
 
     #[test]

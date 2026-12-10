@@ -245,10 +245,6 @@ impl CellRect {
         CellRect::new(c0, r0, c1.saturating_sub(c0), r1.saturating_sub(r0))
     }
 
-    pub fn contains(&self, col: u8, row: u8) -> bool {
-        col >= self.col && col < self.col + self.w && row >= self.row && row < self.row + self.h
-    }
-
     pub fn cells(&self) -> impl Iterator<Item = (u8, u8)> + '_ {
         let (c0, r0, w, h) = (self.col, self.row, self.w, self.h);
         (0..h).flat_map(move |dy| (0..w).map(move |dx| (c0 + dx, r0 + dy)))

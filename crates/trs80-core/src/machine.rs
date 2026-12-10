@@ -30,13 +30,8 @@ const SLICE: u64 = CYCLES_PER_FRAME;
 /// Something that happens to the machine at a known cycle.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum InputKind {
-    Key {
-        key: Key,
-        down: bool,
-    },
+    Key { key: Key, down: bool },
     ReleaseAll,
-    /// The front-panel RESET button, which is wired to the Z80's NMI.
-    ResetButton,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -90,10 +85,6 @@ impl StopSet {
     pub fn with(mut self, s: Stop) -> Self {
         self.stops.push(s);
         self
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.stops.is_empty()
     }
 
     fn wants_halt(&self) -> bool {
@@ -311,7 +302,7 @@ impl Machine {
             match ev.kind {
                 InputKind::Key { key, down: false } => self.hw.keyboard.set(ev.source, key, false),
                 InputKind::ReleaseAll => self.hw.keyboard.release_all(ev.source),
-                InputKind::Key { down: true, .. } | InputKind::ResetButton => {}
+                InputKind::Key { down: true, .. } => {}
             }
         }
         self.arm_rtc();
@@ -411,7 +402,6 @@ impl Machine {
             match ev.kind {
                 InputKind::Key { key, down } => self.hw.keyboard.set(ev.source, key, down),
                 InputKind::ReleaseAll => self.hw.keyboard.release_all(ev.source),
-                InputKind::ResetButton => self.reset_button(),
             }
         }
     }

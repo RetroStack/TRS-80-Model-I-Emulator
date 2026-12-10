@@ -116,7 +116,7 @@ pub struct LineAddr {
 /// search it at all, because two `ORG`s make it non-monotonic in `pc`.
 ///
 /// Both rules live here so that three front ends share them rather than each inventing one.
-#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct LineMap {
     /// Ascending by line, as the assembler reports it.
     rows: Vec<LineAddr>,
@@ -190,7 +190,7 @@ impl LineMap {
 ///
 /// The verdict, not the detection: each front end observes "has the buffer changed since the
 /// build" in the one place it can, and they all agree here about what that means.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MapState {
     /// The build matches the buffer, and its bytes are in the machine.
     Live,
@@ -963,7 +963,7 @@ pub fn placement(org: u16, len: usize, ram_top: u16) -> Placement {
 /// which is the one a debugger needs: put it in memory and stand at the front door without opening
 /// it. Without that, setting a breakpoint and continuing has nowhere to begin — Compile writes
 /// nothing at all, so a breakpoint would point at whatever was in RAM beforehand.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Start {
     /// Write the bytes and leave the processor where it was.
     #[default]
@@ -1248,20 +1248,6 @@ mod tests {
             map_note(MapState::Live),
             "",
             "nothing to say when it is right"
-        );
-    }
-
-    /// The map crosses a boundary, because both phones decode it rather than reimplement it.
-    #[test]
-    fn the_map_round_trips_as_json() {
-        let map = map_of("\tORG\t7D00h\n\tLD\tHL,1234h\n\tINC\tA\n");
-        let json = serde_json::to_string(&map).expect("serialises");
-        let back: LineMap = serde_json::from_str(&json).expect("and comes back");
-        assert_eq!(back, map);
-        assert_eq!(
-            back.line_at(0x7D01),
-            Some(2),
-            "and still answers after the trip"
         );
     }
 

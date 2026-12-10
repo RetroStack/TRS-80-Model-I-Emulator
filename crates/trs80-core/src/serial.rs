@@ -294,12 +294,6 @@ impl Serial {
         self.tx.drain(..).collect()
     }
 
-    /// How many sent bytes were dropped because nobody collected them, since the count was
-    /// last taken.
-    pub fn dropped(&self) -> u64 {
-        self.tx_dropped
-    }
-
     /// Take the count of dropped bytes, leaving it at nought: for a host that counts them
     /// itself.
     pub fn take_dropped(&mut self) -> u64 {

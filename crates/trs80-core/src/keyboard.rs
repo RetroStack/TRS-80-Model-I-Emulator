@@ -311,7 +311,7 @@ impl Default for TypingTiming {
 }
 
 /// A key transition scheduled at an exact cycle.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct KeyEvent {
     pub at: u64,
     pub key: Key,

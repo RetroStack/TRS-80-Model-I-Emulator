@@ -468,10 +468,6 @@ impl Hardware {
         &self.ram
     }
 
-    pub fn ram_mut(&mut self) -> &mut [u8] {
-        &mut self.ram
-    }
-
     fn push_event(&mut self, ev: MachineEvent) {
         // Bounded so a headless run that nobody drains cannot grow without limit.
         const MAX: usize = 4096;

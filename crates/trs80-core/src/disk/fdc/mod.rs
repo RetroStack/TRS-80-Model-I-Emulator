@@ -217,10 +217,6 @@ impl Fdc {
         self.side = side & 1;
     }
 
-    pub fn doubler(&self) -> Doubler {
-        self.doubler
-    }
-
     pub fn precompensation(&self) -> bool {
         self.precompensation
     }

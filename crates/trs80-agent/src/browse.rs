@@ -99,7 +99,7 @@ impl Values {
 ///
 /// One type, because Find is one field on three front ends and a search box that behaves
 /// differently on each is worse than no search box.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Needle {
     Bytes(Vec<u8>),
     /// Text in the machine's **display codes**, compared through [`code_to_char`] rather than

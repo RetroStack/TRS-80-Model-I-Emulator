@@ -66,7 +66,7 @@ pub const REST_MV: i16 = LEVEL_MV[0];
 
 /// A change to the cassette port, timestamped. Ordered and lossless, unlike
 /// [`MachineEvent`](crate::MachineEvent).
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CasEvent {
     /// Bits 1:0 changed. Emitted only on an actual change, so the ROM's
     /// rewrite-unchanged at `021E` never appears here.
@@ -121,14 +121,6 @@ impl OutLog {
     pub fn take(&mut self) -> (Vec<CasEvent>, u64) {
         let dropped = core::mem::replace(&mut self.dropped, 0);
         (core::mem::take(&mut self.events), dropped)
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.events.is_empty()
-    }
-
-    pub fn dropped(&self) -> u64 {
-        self.dropped
     }
 }
 
@@ -191,10 +183,6 @@ impl TapeImage {
 
     pub fn id(&self) -> u64 {
         self.id
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.pulses.is_empty()
     }
 }
 
@@ -351,16 +339,8 @@ impl Deck {
         self.live_pos(cycle)
     }
 
-    pub fn is_running(&self) -> bool {
-        self.running
-    }
-
     pub fn tape_id(&self) -> u64 {
         self.tape_id
-    }
-
-    pub fn has_tape(&self) -> bool {
-        self.tape_id != 0
     }
 }
 
@@ -470,10 +450,6 @@ impl Cassette {
 
     pub fn unit(&self) -> u8 {
         self.unit
-    }
-
-    pub fn latched(&self) -> bool {
-        self.latch
     }
 
     /// Load a tape into a deck, positioned at the start.

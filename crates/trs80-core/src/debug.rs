@@ -8,9 +8,8 @@ use serde::{Deserialize, Serialize};
 ///
 /// 8 KB buys a single bit test per instruction, which is what makes it affordable to
 /// leave breakpoints armed while running at a hundred times real speed.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Breakpoints {
-    #[serde(with = "crate::serde_u64_array")]
     bits: [u64; 1024],
     count: usize,
 }
@@ -113,7 +112,7 @@ impl Breakpoints {
 }
 
 /// One entry in the execution trace.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct TraceEntry {
     pub cycle: u64,
     pub pc: u16,
@@ -128,7 +127,7 @@ pub struct TraceEntry {
 ///
 /// Disabled by default: recording costs a push per instruction, which is real money
 /// in a loop that runs at hundreds of megahertz.
-#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Trace {
     entries: Vec<TraceEntry>,
     capacity: usize,
@@ -181,10 +180,6 @@ impl Trace {
             self.entries.split_at(0)
         };
         b.iter().chain(a.iter())
-    }
-
-    pub fn len(&self) -> usize {
-        self.entries.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -301,25 +296,6 @@ impl Watchpoints {
         let went = ranges.len() != before;
         self.rearm();
         went
-    }
-
-    /// Watch it if it is not watched, stop if it is; answers whether it is watched now.
-    pub fn toggle(&mut self, lo: u16, hi: u16, write: bool) -> bool {
-        if self.remove(lo, hi, write) {
-            false
-        } else {
-            if write {
-                self.watch_write(lo, hi);
-            } else {
-                self.watch_read(lo, hi);
-            }
-            true
-        }
-    }
-
-    /// How many ranges are watched, reads and writes together.
-    pub fn len(&self) -> usize {
-        self.reads.len() + self.writes.len()
     }
 
     fn rearm(&mut self) {

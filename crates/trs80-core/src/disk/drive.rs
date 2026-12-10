@@ -164,10 +164,6 @@ impl Drive {
         self.image.is_some()
     }
 
-    pub fn disk_id(&self) -> u64 {
-        self.disk_id
-    }
-
     pub fn head(&self) -> u8 {
         self.head
     }

@@ -114,22 +114,6 @@ pub(crate) mod serde_bytes_1k {
     }
 }
 
-/// Serialisation helper for the breakpoint bitmap, for the same reason.
-pub(crate) mod serde_u64_array {
-    use alloc::vec::Vec;
-    use serde::{Deserialize, Deserializer, Serializer};
-
-    pub fn serialize<S: Serializer>(v: &[u64; 1024], s: S) -> Result<S::Ok, S::Error> {
-        s.collect_seq(v.iter())
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[u64; 1024], D::Error> {
-        let v = Vec::<u64>::deserialize(d)?;
-        v.try_into()
-            .map_err(|_| serde::de::Error::custom("breakpoint map must be 1024 words"))
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod test_support {
     use crate::roms::Roms;

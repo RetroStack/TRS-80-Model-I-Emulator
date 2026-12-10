@@ -1880,6 +1880,23 @@ fn a_disk_is_refused_by_a_machine_with_no_controller() {
     let _ = std::fs::remove_file(tmp(&path));
 }
 
+/// One disk image in two drives: the second copy comes up write-protected, and the reply says
+/// which drive holds the file. Both could write it, and each wrote its whole image back over
+/// the other's.
+#[test]
+fn a_disk_already_in_a_drive_goes_into_another_write_protected() {
+    let path = blank_disk("twodrives.dmk");
+    let mut a = disk_agent();
+    let first = call(&mut a, file("load", "disk", 0, Some(path.clone().into())));
+    assert!(!first.contains("write protected"), "{first}");
+    let second = call(&mut a, file("load", "disk", 1, Some(path.clone().into())));
+    assert!(
+        second.contains("drive1 loaded") && second.contains("drive0 holds the same file"),
+        "{second}"
+    );
+    let _ = std::fs::remove_file(tmp(&path));
+}
+
 /// `call` takes the tighter of `ms` and `timeout_ms`, as `run` does.
 ///
 /// `run` was changed to use both; `call` still used `timeout_ms.or(ms)`, so

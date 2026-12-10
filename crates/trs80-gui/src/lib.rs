@@ -1876,7 +1876,8 @@ impl App {
                 true => ctx.disk.eject(m, drive)?,
                 false => false,
             };
-            ctx.disk.insert(m, drive, &path).map(|()| (out, wrote))
+            ctx.disk.insert(m, drive, &path)?;
+            Ok::<_, trs80_host::DiskError>((out, wrote, ctx.disk.holder(&path, drive)))
         });
         // F5 only for drive 0, the one the ROM boots from: on any other drive it would reboot
         // from drive 0 and end the session the disk was put in for.
@@ -1885,11 +1886,22 @@ impl App {
         } else {
             ""
         };
+        // A file already in another drive goes in write-protected, which is worth saying.
+        let held = |holder: Option<usize>| match holder {
+            Some(n) => format!(", write-protected because drive {n} holds the same file"),
+            None => String::new(),
+        };
         match outcome {
-            Ok((None, _)) => self.say(format!("drive {drive}: {shown}{boot}")),
-            Ok((Some(old), wrote)) => {
+            Ok((None, _, holder)) => {
+                let held = held(holder);
+                self.say(format!("drive {drive}: {shown}{held}{boot}"))
+            }
+            Ok((Some(old), wrote, holder)) => {
                 let kept = if wrote { ", changes written back" } else { "" };
-                self.say(format!("drive {drive}: {name} replaced {old}{kept}{boot}"))
+                let held = held(holder);
+                self.say(format!(
+                    "drive {drive}: {name} replaced {old}{kept}{held}{boot}"
+                ))
             }
             Err(e) => {
                 self.fail(format!("drive {drive}: {e}"));

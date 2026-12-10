@@ -545,10 +545,12 @@ impl Agent {
                          fit a controller on the window's Machine tab",
                     ));
                 }
-                self.session
+                let holder = self
+                    .session
                     .with(move |ctx| {
                         let m = &mut ctx.machine;
-                        ctx.disk.insert(m, drive, &path)
+                        ctx.disk.insert(m, drive, &path)?;
+                        Ok::<_, trs80_host::DiskError>(ctx.disk.holder(&path, drive))
                     })
                     .map_err(|e| bad(e.to_string()))?;
                 let view = self.session.with(|ctx| trs80_host::disk_view(ctx));
@@ -556,10 +558,13 @@ impl Agent {
                     Some(d) => format!(
                         "drive{drive} loaded {}{}",
                         d.label,
-                        if d.write_protect {
-                            " (write protected)"
-                        } else {
-                            ""
+                        match (holder, d.write_protect) {
+                            (Some(n), _) => format!(
+                                " (write protected: drive{n} holds the same file, and only one \
+                                 drive may write to it)"
+                            ),
+                            (None, true) => String::from(" (write protected)"),
+                            (None, false) => String::new(),
                         }
                     ),
                     // A controller with no drive of that number on its cable.

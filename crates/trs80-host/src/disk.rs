@@ -157,6 +157,11 @@ impl DiskHost {
     /// alternative is letting the machine write for an hour and discovering at eject
     /// that none of it can be saved.
     ///
+    /// A file another drive already holds comes up write-protected too, and
+    /// [`DiskHost::holder`] says which drive: each drive keeps its own writes and puts the
+    /// whole image back, so two that could both write one file would each undo the other.
+    /// Read-only, the second copy is still there to read from.
+    ///
     /// A disk already in the drive with writes the file does not have is written back first,
     /// as `eject` does. If that fails the new disk is refused and the old one stays in, writes
     /// and all: replacing it would throw those writes away, and every caller but the window
@@ -168,12 +173,13 @@ impl DiskHost {
         // Read before anything else changes, so an unreadable file disturbs nothing.
         let (format, image) = Self::read(path)?;
         self.flush(m, drive)?;
+        let shared = self.holder(path, drive).is_some();
         let state = &mut self.drives[drive];
         let read_only = std::fs::metadata(path)
             .map(|md| md.permissions().readonly())
             .unwrap_or(false);
         // The image's own write-protect flag counts too: DMK and JV3 both carry one.
-        let protect = read_only || image.write_protected();
+        let protect = read_only || image.write_protected() || shared;
 
         state.label = path
             .file_name()
@@ -187,6 +193,17 @@ impl DiskHost {
         m.insert_disk(drive, std::sync::Arc::new(image));
         m.set_disk_write_protect(drive, protect);
         Ok(())
+    }
+
+    /// The drive other than `except` that holds the file at `path`, if one does. Compared by
+    /// where each file really is, so `./a.dsk`, its full path and a link to it are one file.
+    pub fn holder(&self, path: &Path, except: usize) -> Option<usize> {
+        let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let wanted = real(path);
+        self.drives.iter().enumerate().find_map(|(n, d)| {
+            let same = d.path.as_deref().is_some_and(|p| real(p) == wanted);
+            (n != except && same).then_some(n)
+        })
     }
 
     /// Put a freshly formatted blank disk in a drive, and write it out.
@@ -431,6 +448,45 @@ mod tests {
         let track = fdc.drives[drive].track_mut(0).unwrap();
         let found = track.find(0, 2, None, Density::Single).unwrap();
         track.write_sector_data(&found, &[0xA5; 256]);
+    }
+
+    /// One file in two drives: the second copy is write-protected, so only the first can write
+    /// to it. Each drive kept its own overlay and wrote the whole image back, so the last flush
+    /// wrote over every sector the first drive had written.
+    #[test]
+    fn the_same_file_in_two_drives_is_written_by_the_first_alone() {
+        let path = temp("twice.jv1");
+        write_blank(&path, Format::Jv1);
+        let mut m = machine();
+        let mut host = DiskHost::default();
+        host.insert(&mut m, 0, &path).unwrap();
+        // Spelled another way, as a second drive's path box or the library might.
+        let dir = path.parent().unwrap().to_path_buf();
+        let again = dir.join(".").join(path.file_name().unwrap());
+        host.insert(&mut m, 1, &again).unwrap();
+        assert!(host.drives[1].write_protect, "the second copy can write");
+        assert!(m.hw.fdc.as_ref().unwrap().drives[1].write_protected());
+        assert!(
+            !host.drives[0].write_protect,
+            "the first copy lost its writes"
+        );
+
+        dirty_drive(&mut m, 0);
+        let results = host.flush_all(&mut m);
+        assert!(matches!(results[0], (0, Ok(true))), "{:?}", results[0]);
+        assert!(matches!(results[1], (1, Ok(false))), "{:?}", results[1]);
+        let (_, back) = DiskHost::read(&path).unwrap();
+        let track = back.track(3, 0).unwrap();
+        let found = track.find(0, 2, None, Density::Single).unwrap();
+        assert_eq!(track.read_sector_data(&found).unwrap(), &[0xA5; 256]);
+
+        // Another file in the same drive is not held back.
+        let other = temp("twice-other.jv1");
+        write_blank(&other, Format::Jv1);
+        host.insert(&mut m, 2, &other).unwrap();
+        assert!(!host.drives[2].write_protect);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&other);
     }
 
     /// A disk put in over one with unsaved writes saves those writes first.

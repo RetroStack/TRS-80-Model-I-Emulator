@@ -196,7 +196,10 @@ those it offers that can call tools.
 - **Save checks a key before keeping it.** A key that is refused is kept nowhere.
 - **Where the key is kept:** in the system's own store, under `org.retrostack.trs80.chat`: the
   macOS keychain, the Windows Credential Locker, or the Secret Service through `secret-tool` on
-  Linux. Without one, a key lasts until the window closes.
+  Linux. Without one, a key lasts until the window closes. The store keeps a key from other
+  people's accounts and out of backups, not from programs you run yourself: on macOS the key is
+  saved through the `security` tool, so any program running as you can ask that tool for it
+  without a prompt, and the other two stores answer such a program the same way.
 - **Where the key never goes:** into `trs80.toml`, whose `[chat]` table holds only the provider,
   the model and Ollama's address, or onto a command line. Requests go out through curl, with
   their headers on its standard input, so the chat needs curl; macOS and Windows 10 and later

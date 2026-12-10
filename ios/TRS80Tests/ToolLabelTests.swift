@@ -7,8 +7,8 @@ struct ToolLabelTests {
     @Test func aTerseCaptionIsSaidInFull() {
         #expect(Tool.shot.label == "Screenshot")
         #expect(Tool.write.label == "Write disks back")
-        #expect(Tool.load.label == "Load state")
-        #expect(Tool.save.label == "Save state")
+        #expect(Tool.load.label == "Load State")
+        #expect(Tool.save.label == "Save State")
         for tool in Tool.allCases {
             #expect(tool.label.count >= tool.caption.count, "\(tool) says less than it shows")
         }

@@ -23,7 +23,7 @@ and a Compose app.
 | Paste | A long press on the screen pastes what was copied, typed into the machine at the ROM's pace; what a Model I has no key for is left out and counted |
 | Storage | Tapes (`.cas`, `.cpt`, `.wav`) and disks (`.dsk`, `.jv1`, `.jv3`, `.dmk`), written back, into any drive the machine has or either deck it can select, with write-protect, rewind and a new blank disk; and a recorder on deck 0 that saves what CSAVE wrote into the library under a name of its own, never over a file |
 | Programs | `.cmd` unpacked, `.bas` tokenised and `.asm` assembled straight into memory |
-| About | At the foot of Setup: the app's version and build, the system and device, the engine's version, commit and snapshot format, and where to report a problem. Copy diagnostics puts all of that and this machine's state on the clipboard: never a key, a chat or a source |
+| About | At the foot of Settings: the app's version and build, the system and device, the engine's version, commit and snapshot format, and where to report a problem. Copy diagnostics puts all of that and this machine's state on the clipboard: never a key, a chat or a source |
 | RetroStore | The store's Model I titles with their pictures, on a tab of the media sheet. One loads with a tap, or says why this machine cannot run it and offers to switch the machine |
 | Sound | The cassette-port DAC, which is what every Model I game with sound uses |
 | State | Quick save and restore |
@@ -280,7 +280,7 @@ consequences.
 ## When something goes wrong
 
 Messages go to logcat under the tag `trs80`: `adb logcat -s trs80`, and `adb shell setprop
-log.tag.trs80 DEBUG` for more. Setup's About block copies the diagnostics a report needs: the
+log.tag.trs80 DEBUG` for more. Settings' About block copies the diagnostics a report needs: the
 app's version, the device and the machine. Paste them into the issue with what you did.
 
 ## Releasing

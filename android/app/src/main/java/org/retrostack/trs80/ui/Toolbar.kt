@@ -70,13 +70,13 @@ import kotlin.math.roundToInt
  */
 /**
  * The actions that can move into More when the bar is too short for them, in the order they go:
- * least reached for first. Power, Reset, Pause and Setup always stay on the bar.
+ * least reached for first. Power, Reset, Pause and Settings always stay on the bar.
  */
 enum class Tool(val icon: Icon, val caption: String, val label: String) {
     SHOT(Icon.CAMERA, "Shot", "Screenshot"),
     WRITE(Icon.WRITE_DISKS, "Write", "Write disks back"),
-    LOAD(Icon.LOAD_STATE, "Load", "Load state"),
-    SAVE(Icon.SAVE_STATE, "Save", "Save state"),
+    LOAD(Icon.LOAD_STATE, "Load", "Load State"),
+    SAVE(Icon.SAVE_STATE, "Save", "Save State"),
     DEBUG(Icon.CHIP, "Debug", "Debugger"),
     PAD(Icon.GAMEPAD, "Pad", "Game pad settings"),
     CODE(Icon.LISTING, "Code", "Assembler"),
@@ -225,7 +225,7 @@ fun Toolbar(
             if (plan.more.isNotEmpty()) {
                 MoreMenu(plan.more.reversed(), ::action, ::enabled)
             }
-            IconButton(Icon.GEAR, "Setup", onSettings)
+            IconButton(Icon.GEAR, "Settings", onSettings)
         }
     }
 }

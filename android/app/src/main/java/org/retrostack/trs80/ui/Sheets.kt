@@ -379,7 +379,7 @@ fun SettingsSheet(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
-        Text("Setup", style = MaterialTheme.typography.titleMedium)
+        Text("Settings", style = MaterialTheme.typography.titleMedium)
 
         Heading("Display")
         Toggle(
@@ -737,7 +737,7 @@ fun MediaSheet(
         Heading("Drives")
         if (!diskFitted) {
             Text(
-                "No floppy controller fitted. Switch one on in Setup — the controller " +
+                "No floppy controller fitted. Switch one on in Settings — the controller " +
                     "lives on the Expansion Interface, so that comes with it.",
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

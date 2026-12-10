@@ -267,7 +267,7 @@ fun LampRow(lamps: List<Lamp.State>, onLamp: (Lamp) -> Unit) {
             } else {
                 Modifier
                     .clickable(
-                        onClickLabel = if (lamp.section == Lamp.Section.STORAGE) "open Media" else "open Setup",
+                        onClickLabel = if (lamp.section == Lamp.Section.STORAGE) "open Media" else "open Settings",
                     ) { onLamp(lamp) }
                     .semantics { contentDescription = "${lamp.label}: ${lamp.words(state)}" }
             }

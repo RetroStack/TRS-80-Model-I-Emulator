@@ -239,7 +239,7 @@ struct SettingsSheet: View {
                 }
             }
             }
-            .navigationTitle("Setup")
+            .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -484,7 +484,7 @@ struct MediaSheet: View {
                         Button("Add a file…", action: onPick)
                     }
                 }
-                ToolbarItem(placement: .cancellationAction) {
+                ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
             }
@@ -497,7 +497,7 @@ struct MediaSheet: View {
             Section("Drives") {
                 if disk?["fitted"] as? Bool != true {
                     Text(
-                        "No floppy controller fitted. Switch one on in Setup — the "
+                        "No floppy controller fitted. Switch one on in Settings — the "
                             + "controller lives on the Expansion Interface, so that "
                             + "comes with it."
                     )

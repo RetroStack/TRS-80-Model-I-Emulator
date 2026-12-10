@@ -31,8 +31,8 @@ class ToolSelectedTest {
     fun `a terse caption is said in full`() {
         assertEquals("Screenshot", Tool.SHOT.label)
         assertEquals("Write disks back", Tool.WRITE.label)
-        assertEquals("Load state", Tool.LOAD.label)
-        assertEquals("Save state", Tool.SAVE.label)
+        assertEquals("Load State", Tool.LOAD.label)
+        assertEquals("Save State", Tool.SAVE.label)
         for (tool in Tool.entries) {
             assertTrue("${tool.name} says less than it shows", tool.label.length >= tool.caption.length)
         }

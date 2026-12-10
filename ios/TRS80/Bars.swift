@@ -59,8 +59,8 @@ enum Tool: CaseIterable {
         switch self {
         case .shot: "Screenshot"
         case .write: "Write disks back"
-        case .load: "Load state"
-        case .save: "Save state"
+        case .load: "Load State"
+        case .save: "Save State"
         case .debug: "Debugger"
         case .pad: "Game pad settings"
         case .code: "Assembler"
@@ -200,7 +200,7 @@ struct ToolbarView: View {
                 }
                 .accessibilityLabel("More")
             }
-            IconButton(icon: .gear, caption: "Setup", action: onSettings)
+            IconButton(icon: .gear, caption: "Settings", action: onSettings)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
@@ -527,7 +527,7 @@ struct LampRow: View {
                 .accessibilityLabel(lamp.label)
                 .accessibilityValue(lamp.words(state))
                 .accessibilityAddTraits(lamp == .sound ? .isToggle : [])
-                .accessibilityHint(lamp == .sound ? "" : lamp.section == .storage ? "Opens Media" : "Opens Setup")
+                .accessibilityHint(lamp == .sound ? "" : lamp.section == .storage ? "Opens Media" : "Opens Settings")
                 // The words with a pointer resting on it, or a long press, for anyone who cannot
                 // tell the colours apart.
                 .help(lampTip(lamp, state))

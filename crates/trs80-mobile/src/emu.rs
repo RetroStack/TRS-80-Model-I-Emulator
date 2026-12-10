@@ -429,16 +429,19 @@ impl Emu {
         }
         let mut filled = Vec::new();
         lay_over(&mut whole, stored, "", &mut filled);
-        let cfg: MachineConfig =
+        let mut cfg: MachineConfig =
             serde_json::from_value(whole).map_err(|e| format!("not a machine: {e}"))?;
         cfg.validate().map_err(|e| e.to_string())?;
-        let note = (!filled.is_empty()).then(|| {
-            format!(
+        let mut notes = Vec::new();
+        if !filled.is_empty() {
+            notes.push(format!(
                 "the saved machine came from an earlier version; {} took the default",
                 filled.join(", ")
-            )
-        });
-        Ok((cfg, note))
+            ));
+        }
+        // What the Setup sheet limits, a saved machine is held to as well.
+        notes.extend(cfg.clamp_to_ranges());
+        Ok((cfg, (!notes.is_empty()).then(|| notes.join("; "))))
     }
 
     /// Keep something to tell the person once the app is up.
@@ -4094,6 +4097,22 @@ mod tests {
     /// The core's machine has no defaults of its own, so the first build that added a field
     /// turned every saved machine into "not a machine: missing field": iOS threw the person's
     /// machine away, and Android would not start.
+    /// A saved machine is held to what the Setup sheet offers, and the app is told what moved.
+    #[test]
+    fn a_saved_machine_past_the_sheets_limits_is_brought_back_and_said() {
+        let mut saved = MachineConfig::preset("ei-48k-disk").unwrap();
+        saved.video.glyph_first_line = 200;
+        saved.ei.as_mut().unwrap().disk.drives[0].tracks = 0;
+        let (cfg, note) = Emu::stored_config(&serde_json::to_string(&saved).unwrap()).unwrap();
+        assert_eq!(cfg.video.glyph_first_line, 4);
+        assert_eq!(cfg.ei.unwrap().disk.drives[0].tracks, 35);
+        let note = note.expect("the app is told");
+        assert!(
+            note.contains("glyph_first_line") && note.contains("drive 0"),
+            "{note}"
+        );
+    }
+
     #[test]
     fn a_machine_saved_by_an_earlier_build_starts_with_what_it_had() {
         let mut saved =

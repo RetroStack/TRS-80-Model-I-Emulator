@@ -50,7 +50,7 @@ pub use bus::{region, Activity, DroppedEvents, MachineEvent, Region};
 pub use cassette::{CasEvent, Cassette, Deck, TapeImage, LEVEL_MV, REST_MV};
 pub use config::{
     CharGenJumper, ConfigError, DiskConfig, Doubler, EiConfig, MachineConfig, PrinterConfig,
-    RamFill, RamSize, VideoConfig,
+    RamFill, RamSize, VideoConfig, DRIVE_TRACKS, GLYPH_FIRST_LINES,
 };
 pub use debug::{Breakpoints, Cause, Stopped, Trace, TraceEntry, WatchHit, Watchpoints};
 pub use disk::{Controller, Drive, DriveSpec, Fdc};

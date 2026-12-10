@@ -48,7 +48,7 @@ fn caption(key: &str) -> &'static str {
 }
 
 /// The tracks a drive can have, as the desktop offers them.
-const TRACKS: [u8; 4] = [35, 40, 77, 80];
+use trs80_core::DRIVE_TRACKS as TRACKS;
 
 /// What the printer choice is called on the wire.
 fn printer_id(p: Printer) -> &'static str {

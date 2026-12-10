@@ -451,6 +451,16 @@ impl MachineArgs {
         for w in wrong {
             eprintln!("trs80: {}: {w}; ignoring it", path.display());
         }
+        // What the setup window limits, the file is held to as well. Moved, not refused,
+        // even in a file named with --config: nothing here stopped a run before.
+        let mut machine = MachineConfig::from(&found.machine);
+        let moved = machine.clamp_to_ranges();
+        if !moved.is_empty() {
+            found.machine = (&machine).into();
+        }
+        for m in moved {
+            eprintln!("trs80: {}: {m}", path.display());
+        }
 
         let r = &found.roms;
         let roms = r.system.iter().flatten().chain(&r.system_image);
@@ -3137,6 +3147,24 @@ mod tests {
     }
 
     /// `--no-config` wins, and a named file is read even where discovery is off.
+    /// A glyph line or drive tracks past what the setup window offers is brought back, not
+    /// refused, even in a file named with `--config`: a glyph line of 200 drew no glyph at
+    /// all, and nothing about it stopped a run before.
+    #[test]
+    fn a_saved_value_past_the_window_limits_is_brought_back() {
+        let mut found = trs80_host::Settings {
+            machine: (&MachineConfig::ei_48k_disk()).into(),
+            ..Default::default()
+        };
+        found.machine.video.glyph_first_line = 200;
+        found.machine.ei.as_mut().unwrap().disk.drives[0].tracks = 0;
+        let kept =
+            MachineArgs::vetted(found, Path::new("trs80.toml"), true).expect("moved, not refused");
+        let machine = MachineConfig::from(&kept.machine);
+        assert_eq!(machine.video.glyph_first_line, 4);
+        assert_eq!(machine.ei.unwrap().disk.drives[0].tracks, 35);
+    }
+
     #[test]
     fn a_named_settings_file_is_read_even_where_discovery_is_off() {
         let mut path = std::env::temp_dir();

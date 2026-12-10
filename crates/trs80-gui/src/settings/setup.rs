@@ -67,7 +67,7 @@ impl Tab {
 /// head stop, so the choice is "which drive is on the cable", not a measurement. The
 /// list is not exhaustive by accident — a config carrying anything else still displays
 /// its own value through [`track_label`], it simply is not one of the offered options.
-const TRACK_CHOICES: [u8; 4] = [35, 40, 77, 80];
+use trs80_core::DRIVE_TRACKS as TRACK_CHOICES;
 
 /// The smallest the Setup window may be made.
 pub(crate) const MIN_SETUP: egui::Vec2 = egui::vec2(480.0, 360.0);
@@ -736,7 +736,10 @@ impl App {
             self.row(ui, Field::GlyphLine, "Glyph first line");
             let mut first = self.model.config().video.glyph_first_line as u32;
             if ui
-                .add(egui::DragValue::new(&mut first).range(0..=4))
+                .add(egui::DragValue::new(&mut first).range({
+                    let lines = trs80_core::GLYPH_FIRST_LINES;
+                    u32::from(*lines.start())..=u32::from(*lines.end())
+                }))
                 .on_hover_text(
                     "which of the twelve scanlines of a cell the eight glyph rows \
                          start on. 0 is top-aligned, which leaves the inter-line gap \

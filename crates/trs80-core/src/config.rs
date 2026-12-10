@@ -217,6 +217,14 @@ pub enum CharGenJumper {
     Switchable,
 }
 
+/// The scanlines of a 12-line cell the 8 glyph rows can start on and still fit. The setup
+/// windows offer these, and a machine read from a file is held to them.
+pub const GLYPH_FIRST_LINES: core::ops::RangeInclusive<u8> = 0..=4;
+
+/// The track counts the setup windows offer a drive: what TRSDOS formats, most Model I drives,
+/// 8-inch and 96 tpi. A machine read from a file is held to the span from the first to the last.
+pub const DRIVE_TRACKS: [u8; 4] = [35, 40, 77, 80];
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct VideoConfig {
     /// Honour port `FF` bit 3, which switches the display to 32 double-width columns.
@@ -412,6 +420,39 @@ impl MachineConfig {
         self.ei.is_some()
     }
 
+    /// Bring what the setup windows limit back inside those limits: the glyph's first line
+    /// into [`GLYPH_FIRST_LINES`], each drive's tracks into the span of [`DRIVE_TRACKS`]. A
+    /// sentence for each value moved, for whoever read the machine to pass on. Nothing is
+    /// refused, and a value the windows do not offer but that works, 42 tracks say, stays.
+    ///
+    /// For a machine read from a settings file or saved JSON, which can hold anything a `u8`
+    /// can: a glyph line of 200 drew no glyph rows at all, and a drive could have no tracks.
+    pub fn clamp_to_ranges(&mut self) -> alloc::vec::Vec<String> {
+        let mut notes = alloc::vec::Vec::new();
+        let last = *GLYPH_FIRST_LINES.end();
+        let line = &mut self.video.glyph_first_line;
+        if *line > last {
+            notes.push(format!(
+                "glyph_first_line {line} would leave the glyph off its cell; using {last}"
+            ));
+            *line = last;
+        }
+        let (fewest, most) = (DRIVE_TRACKS[0], DRIVE_TRACKS[DRIVE_TRACKS.len() - 1]);
+        if let Some(ei) = self.ei.as_mut() {
+            for (n, d) in ei.disk.drives.iter_mut().enumerate() {
+                let to = d.tracks.clamp(fewest, most);
+                if to != d.tracks {
+                    notes.push(format!(
+                        "drive {n} has {} tracks, which no drive has; using {to}",
+                        d.tracks
+                    ));
+                    d.tracks = to;
+                }
+            }
+        }
+        notes
+    }
+
     /// True when something can pull the Z80 `INT` line.
     ///
     /// Two open-collector 7416 drivers share it — `Z34F` from the 40 Hz timer and
@@ -507,6 +548,52 @@ impl core::error::Error for ConfigError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A machine read from a settings file or saved JSON is held to what the setup windows
+    /// offer, and says what it moved. A glyph line past 4 drew no glyph rows at all, and a
+    /// drive could have no tracks.
+    #[test]
+    fn a_value_past_the_setup_windows_limits_is_brought_back_and_named() {
+        let mut cfg = MachineConfig::ei_48k_disk();
+        cfg.video.glyph_first_line = 200;
+        let ei = cfg.ei.as_mut().unwrap();
+        ei.disk.drives[0].tracks = 0;
+        ei.disk.drives[2].tracks = 255;
+        ei.disk.drives[1].tracks = 42;
+        let notes = cfg.clamp_to_ranges();
+        assert_eq!(cfg.video.glyph_first_line, *GLYPH_FIRST_LINES.end());
+        let drives = cfg.ei.unwrap().disk.drives;
+        assert_eq!(
+            drives.map(|d| d.tracks)[..3],
+            [35, 42, 80],
+            "42 works, so it stays"
+        );
+        assert_eq!(notes.len(), 3, "{notes:?}");
+        assert!(notes[0].contains("glyph_first_line 200"), "{notes:?}");
+        assert!(
+            notes[1].contains("drive 0") && notes[1].contains("35"),
+            "{notes:?}"
+        );
+        assert!(
+            notes[2].contains("drive 2") && notes[2].contains("80"),
+            "{notes:?}"
+        );
+    }
+
+    /// Every value the windows offer passes untouched, the limits included.
+    #[test]
+    fn the_limits_themselves_pass_untouched() {
+        for line in GLYPH_FIRST_LINES {
+            for tracks in DRIVE_TRACKS {
+                let mut cfg = MachineConfig::ei_48k_disk();
+                cfg.video.glyph_first_line = line;
+                cfg.ei.as_mut().unwrap().disk.drives[0].tracks = tracks;
+                let before = cfg.clone();
+                assert!(cfg.clamp_to_ranges().is_empty());
+                assert_eq!(cfg, before);
+            }
+        }
+    }
 
     #[test]
     fn ram_sizes() {

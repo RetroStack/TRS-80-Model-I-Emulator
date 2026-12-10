@@ -685,10 +685,6 @@ class Machine private constructor(
     fun disassemble(at: Int, lines: Int): String =
         if (closed) "" else Native.nativeText(handle, Native.Text.DISASM, at, lines) ?: ""
 
-    fun peek(addr: Int, len: Int): ByteArray =
-        if (closed) ByteArray(0) else Native.nativePeek(handle, addr, len) ?: ByteArray(0)
-
-    fun poke(addr: Int, data: ByteArray) = guard { Native.nativePoke(handle, addr, data) }
     fun step() = guard { Native.nativeStep(handle) }
     fun stepOver() = guard { Native.nativeStepOver(handle) }
 

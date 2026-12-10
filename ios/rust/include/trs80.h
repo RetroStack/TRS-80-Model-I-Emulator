@@ -364,7 +364,7 @@ enum {
     TRS80_TEXT_DETAILS = 0,
     TRS80_TEXT_CONFIG = 1,
     TRS80_TEXT_SCREEN = 2,
-    TRS80_TEXT_REGISTERS = 3,
+    /* 3 is retired: it was the registers as text, which nothing read. */
     TRS80_TEXT_DISASM = 4,
     /** Static: describes the build, so a NULL handle is fine. */
     TRS80_TEXT_PRESETS = 5,
@@ -439,17 +439,6 @@ char *trs80_text(trs80_t *handle, int what, int addr, int count);
 char *trs80_edit_config(const char *config, const char *edit);
 
 /* ---- the debugger ------------------------------------------------------------------------- */
-
-/**
- * Read memory without disturbing it. Returns how many bytes were written.
- *
- * Through the machine's read-only path, so a memory panel open while it runs changes
- * nothing — a reader going through the CPU's path would acknowledge interrupts and
- * consume the floppy's data register just by being open.
- */
-size_t trs80_peek(trs80_t *handle, int addr, unsigned char *out, size_t len);
-
-void trs80_poke(trs80_t *handle, int addr, const unsigned char *data, size_t len);
 
 /**
  * One instruction, and stay stopped. Pauses first, so a step pressed while the machine runs

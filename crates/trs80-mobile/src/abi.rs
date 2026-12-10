@@ -36,7 +36,8 @@ pub const UNDO_SECONDS: i32 = 10;
 pub const TEXT_DETAILS: i32 = 0;
 pub const TEXT_CONFIG: i32 = 1;
 pub const TEXT_SCREEN: i32 = 2;
-pub const TEXT_REGISTERS: i32 = 3;
+// 3 was the registers as one line of text. Nothing read it: the register pills read `groups` in
+// the debug readout. Retired, and kept so the number is never given to something else.
 pub const TEXT_DISASM: i32 = 4;
 pub const TEXT_PRESETS: i32 = 5;
 pub const TEXT_KEYBOARD: i32 = 6;
@@ -232,7 +233,6 @@ impl Emu {
             TEXT_DETAILS => self.details(),
             TEXT_CONFIG => self.config_json(),
             TEXT_SCREEN => self.screen_text(),
-            TEXT_REGISTERS => self.registers(),
             TEXT_DISASM => self.disassemble(addr as u16, count.max(1) as usize),
             TEXT_DEBUG => self.debug_json(),
             TEXT_CHAT => self.chat_state(),
@@ -337,7 +337,6 @@ mod tests {
             TEXT_DETAILS,
             TEXT_CONFIG,
             TEXT_SCREEN,
-            TEXT_REGISTERS,
             TEXT_DISASM,
             TEXT_DEBUG,
             TEXT_CHAT,

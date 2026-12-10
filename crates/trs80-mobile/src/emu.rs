@@ -2108,15 +2108,6 @@ impl Emu {
 
     // ---- the debugger ---------------------------------------------------------------
 
-    /// Registers, flags, the shadow set and the top of the stack.
-    ///
-    /// The core's own rendering, the one every front end shows, read from the published view —
-    /// so it costs no trip to the machine thread and no agent, where it used to cost both on
-    /// every refresh.
-    pub fn registers(&self) -> String {
-        self.view().regs.text()
-    }
-
     /// A window of disassembly starting at an address.
     pub fn disassemble(&self, at: u16, lines: usize) -> String {
         self.ask(trs80_agent::Request::Trs80Mem(trs80_agent::MemReq {
@@ -2144,28 +2135,6 @@ impl Emu {
             Ok(r) => r.body_text(),
             Err(e) => e.to_string(),
         }
-    }
-
-    /// Read memory without disturbing it.
-    ///
-    /// Through `peek`, which is `&self` on the machine precisely so that looking does not
-    /// change anything. The memory panel refreshes while the machine runs, and a reader
-    /// that went through the CPU's path would acknowledge interrupts and consume the
-    /// floppy data register just by being open.
-    pub fn peek(&self, addr: u16, len: usize) -> Vec<u8> {
-        self.session.with(move |c| {
-            (0..len)
-                .map(|i| c.machine.hw.peek(addr.wrapping_add(i as u16)))
-                .collect()
-        })
-    }
-
-    pub fn poke(&self, addr: u16, bytes: Vec<u8>) {
-        self.session.with(move |c| {
-            for (i, b) in bytes.iter().enumerate() {
-                c.machine.poke(addr.wrapping_add(i as u16), *b);
-            }
-        });
     }
 
     /// One instruction, and stay stopped.
@@ -2255,7 +2224,6 @@ impl Emu {
             // Whether the marks can be trusted, and if not, one sentence saying why.
             "live": state == MapState::Live,
             "note": trs80_agent::asm::map_note(state),
-            "registers": v.regs.text(),
             // The same registers as named groups, for a readout drawn as pills, and which of them
             // the last stop changed: lit for `ms` from when `stop` first moves on.
             "groups": v.regs.groups(),
@@ -2576,7 +2544,8 @@ mod tests {
     fn starting_a_program_jumps_and_lets_go_at_once() {
         let mut emu = emu("start-at");
         emu.pause();
-        emu.poke(0x5200, vec![0x18, 0xFE]); // JR $
+        emu.session
+            .with(|c| c.machine.write_bytes(0x5200, &[0x18, 0xFE])); // JR $
         let cycles = emu.status().cycles;
 
         let started = std::time::Instant::now();
@@ -3266,11 +3235,16 @@ mod tests {
             "it should say why it stopped: {stopped}"
         );
         assert!(e.status().paused, "and the status row agrees");
-        assert!(
-            stopped["registers"]
-                .as_str()
-                .unwrap_or("")
-                .starts_with("PC=7D03"),
+        // The registers the pills draw, stopped at the line's address.
+        let pc = stopped["groups"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|g| g["cells"].as_array().into_iter().flatten())
+            .find(|c| c["key"] == "pc");
+        assert_eq!(
+            pc.and_then(|c| c["value"].as_str()),
+            Some("7D03"),
             "{stopped}"
         );
     }
@@ -3494,7 +3468,8 @@ mod tests {
     #[test]
     fn the_memory_page_shows_what_is_there_and_find_finds_it() {
         let e = emu("memory");
-        e.poke(0x7D00, vec![0x3E, 0x05, 0x34, 0x12]);
+        e.session
+            .with(|c| c.machine.write_bytes(0x7D00, &[0x3E, 0x05, 0x34, 0x12]));
 
         let page: serde_json::Value =
             serde_json::from_str(&e.memory(0x7D00, 2, 8, 0x7D02)).expect("json");

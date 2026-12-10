@@ -1127,50 +1127,6 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatAskProvider(
 // ---- the debugger -------------------------------------------------------------------
 
 #[no_mangle]
-pub extern "system" fn Java_org_retrostack_trs80_Native_nativePeek<'a>(
-    mut env: JNIEnv<'a>,
-    _class: JClass,
-    handle: jlong,
-    addr: jint,
-    len: jint,
-) -> JByteArray<'a> {
-    guarded(&mut env, |env| {
-        let null = JByteArray::from(JObject::null());
-        let emu = emu!(handle, null);
-        let bytes = emu.peek(addr as u16, len.clamp(0, 0x10000) as usize);
-        let signed: Vec<jbyte> = bytes.iter().map(|b| *b as jbyte).collect();
-        match env.new_byte_array(signed.len() as i32) {
-            Ok(arr) => {
-                let _ = env.set_byte_array_region(&arr, 0, &signed);
-                arr
-            }
-            Err(_) => JByteArray::from(JObject::null()),
-        }
-    })
-}
-
-#[no_mangle]
-pub extern "system" fn Java_org_retrostack_trs80_Native_nativePoke(
-    mut env: JNIEnv,
-    _class: JClass,
-    handle: jlong,
-    addr: jint,
-    data: JByteArray,
-) {
-    guarded(&mut env, |env| {
-        let emu = emu!(handle);
-        let Ok(len) = env.get_array_length(&data) else {
-            return;
-        };
-        let mut signed = vec![0i8; len as usize];
-        if env.get_byte_array_region(&data, 0, &mut signed).is_err() {
-            return;
-        }
-        emu.poke(addr as u16, signed.into_iter().map(|b| b as u8).collect());
-    })
-}
-
-#[no_mangle]
 pub extern "system" fn Java_org_retrostack_trs80_Native_nativeStep(
     mut env: JNIEnv,
     _class: JClass,

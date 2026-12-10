@@ -157,7 +157,6 @@ struct NativeContractTests {
             ("TEXT_DETAILS", .details),
             ("TEXT_CONFIG", .config),
             ("TEXT_SCREEN", .screen),
-            ("TEXT_REGISTERS", .registers),
             ("TEXT_DISASM", .disassembly),
             ("TEXT_PRESETS", .presets),
             ("TEXT_KEYBOARD", .keyboard),

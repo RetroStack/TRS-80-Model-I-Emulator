@@ -862,52 +862,6 @@ pub extern "C" fn trs80_text(
 
 // ---- the debugger ---------------------------------------------------------------------
 
-/// Read memory without disturbing it. Returns how many bytes were written.
-///
-/// Through `peek`, the machine's `&self` path, so a memory panel open while the machine
-/// runs changes nothing. A reader that went through the CPU's path would acknowledge
-/// interrupts and consume the floppy's data register just by being open.
-///
-/// # Safety
-///
-/// `out` must be writable for `len` bytes.
-#[no_mangle]
-pub unsafe extern "C" fn trs80_peek(
-    handle: *mut c_void,
-    addr: c_int,
-    out: *mut c_uchar,
-    len: usize,
-) -> usize {
-    guarded(0, || {
-        let emu = emu!(handle, 0);
-        if out.is_null() {
-            return 0;
-        }
-        let bytes = emu.peek(addr as u16, len.min(0x10000));
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len());
-        bytes.len()
-    })
-}
-
-/// # Safety
-///
-/// `data` must be readable for `len` bytes.
-#[no_mangle]
-pub unsafe extern "C" fn trs80_poke(
-    handle: *mut c_void,
-    addr: c_int,
-    data: *const c_uchar,
-    len: usize,
-) {
-    guarded((), || {
-        let emu = emu!(handle);
-        if data.is_null() {
-            return;
-        }
-        emu.poke(addr as u16, std::slice::from_raw_parts(data, len).to_vec());
-    })
-}
-
 #[no_mangle]
 pub extern "C" fn trs80_step(handle: *mut c_void) {
     guarded((), || emu!(handle).step())
@@ -1392,7 +1346,6 @@ mod tests {
             ));
             assert!(trs80_file(null, OP_FLUSH_DISKS, 0, std::ptr::null()).is_null());
             assert!(trs80_text(null, TEXT_DETAILS, 0, 0).is_null());
-            assert_eq!(trs80_peek(null, 0, lamps.as_mut_ptr(), 7), 0);
             assert!(trs80_text(null, TEXT_DEBUG, 0, 0).is_null());
             assert!(trs80_memory(null, 0, 8, 8, 0).is_null());
             let needle = CString::new("3E 05").unwrap();

@@ -270,9 +270,6 @@ object Native {
 
     // ---- the debugger -------------------------------------------------------------
 
-    external fun nativePeek(handle: Long, addr: Int, len: Int): ByteArray?
-    external fun nativePoke(handle: Long, addr: Int, data: ByteArray)
-
     /** One instruction, and stay stopped. Pauses first, so it stops a running machine. */
     external fun nativeStep(handle: Long)
 
@@ -466,7 +463,7 @@ object Native {
         const val DETAILS = 0
         const val CONFIG = 1
         const val SCREEN = 2
-        const val REGISTERS = 3
+        // 3 is retired: it was the registers as text, which nothing read.
         const val DISASM = 4
 
         /**

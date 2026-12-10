@@ -988,23 +988,6 @@ final class Machine {
         ) ?? ""
     }
 
-    func peek(_ address: Int, _ length: Int) -> [UInt8] {
-        guard let h = handle else { return [] }
-        var out = [UInt8](repeating: 0, count: length)
-        let got = out.withUnsafeMutableBufferPointer {
-            trs80_peek(h, bridgeAddress(address), $0.baseAddress, length)
-        }
-        return Array(out.prefix(got))
-    }
-
-    func poke(_ address: Int, _ bytes: [UInt8]) {
-        call { h in
-            bytes.withUnsafeBufferPointer {
-                trs80_poke(h, bridgeAddress(address), $0.baseAddress, bytes.count)
-            }
-        }
-    }
-
     func step() { call { trs80_step($0) } }
     func stepOver() { call { trs80_step_over($0) } }
 

@@ -68,7 +68,6 @@ class NativeContractTest {
         assertEquals(rustConst("TEXT_DETAILS"), Native.Text.DETAILS)
         assertEquals(rustConst("TEXT_CONFIG"), Native.Text.CONFIG)
         assertEquals(rustConst("TEXT_SCREEN"), Native.Text.SCREEN)
-        assertEquals(rustConst("TEXT_REGISTERS"), Native.Text.REGISTERS)
         assertEquals(rustConst("TEXT_DISASM"), Native.Text.DISASM)
         assertEquals(rustConst("TEXT_PRESETS"), Native.Text.PRESETS)
         assertEquals(rustConst("TEXT_KEYBOARD"), Native.Text.KEYBOARD)

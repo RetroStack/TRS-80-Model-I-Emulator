@@ -86,7 +86,7 @@ enum Native {
         case details = 0
         case config = 1
         case screen = 2
-        case registers = 3
+        // 3 is retired: it was the registers as text, which nothing read.
         case disassembly = 4
 
         /// Static — it describes the build rather than a machine — so it answers with no

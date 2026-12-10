@@ -10,7 +10,6 @@ struct DebuggerAddressTests {
     @Test func anAddressPastSixteenBitsDoesNotTrap() throws {
         let machine = try #require(Machine(config: "", look: Look()))
         _ = machine.disassemble(from: Int.max, lines: 16)
-        _ = machine.peek(0x8000_0000, 4)
         let page = machine.memory(at: 0x1_0000_3C00, rows: 1, width: 16, cursor: 0x8000_0000)
         // The address space is sixteen bits, so the address is taken modulo 64K.
         #expect(page.rows.first?.addr == 0x3C00)

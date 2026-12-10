@@ -146,6 +146,8 @@ enum Ask {
     Clear,
     /// Take the key out of the keychain.
     Forget,
+    /// Close the settings, and with them a key typed and not saved.
+    Close,
 }
 
 pub(crate) struct ChatTab {
@@ -548,7 +550,22 @@ impl ChatTab {
     }
 
     /// What the prompt says before anything is typed: who will be asked, or what is missing.
-    fn hint(&self) -> String {
+    ///
+    /// With the settings open, what to do in them: the shared hint sends a person to the gear,
+    /// and the settings are already on screen.
+    pub(crate) fn hint(&self) -> String {
+        if let Some(form) = self.settings.form() {
+            let keyless = form.provider.keyed() && self.settings.kept(form.provider) == Some(false);
+            if keyless && form.key.trim().is_empty() {
+                return "Paste a key above and press Save.".to_string();
+            }
+            if form.model.trim().is_empty() {
+                return "Choose a model above and press Save.".to_string();
+            }
+            if keyless {
+                return "Press Save above to check the key and keep it.".to_string();
+            }
+        }
         self.settings.hint()
     }
 }
@@ -774,6 +791,8 @@ impl ChatTab {
         let mut picked = form.provider;
         let idle = form.saving() == Saving::Idle;
         let (mut save, mut forget, mut close, mut again) = (false, false, false, false);
+        // Enter in a field does what Save does: Save never takes the keyboard.
+        let mut entered = false;
         let (mut check_skills, mut download_skills) = (false, false);
         let skills = chat.skills_status();
         egui::ScrollArea::vertical()
@@ -799,30 +818,37 @@ impl ChatTab {
                             ui.horizontal(|ui| {
                                 // Held while Save is checking, so what is kept is what was
                                 // checked, and the field does not seem to say otherwise.
-                                ui.add_enabled(
-                                    idle,
-                                    egui::TextEdit::singleline(&mut form.key)
-                                        .password(true)
-                                        .hint_text(form.provider.key_hint())
-                                        .desired_width(240.0),
-                                )
-                                .labelled_by(label.id);
+                                let field = ui
+                                    .add_enabled(
+                                        idle,
+                                        egui::TextEdit::singleline(&mut form.key)
+                                            .password(true)
+                                            .hint_text(form.provider.key_hint())
+                                            .desired_width(240.0),
+                                    )
+                                    .labelled_by(label.id);
+                                entered |= submitted(ui, &field);
                                 ui.small(kept_note(kept, store));
                             });
                         } else {
                             let label = ui.label("Address");
-                            ui.add_enabled(
-                                idle,
-                                egui::TextEdit::singleline(&mut form.address)
-                                    .hint_text(OLLAMA_ADDRESS)
-                                    .desired_width(240.0),
-                            )
-                            .labelled_by(label.id);
+                            let field = ui
+                                .add_enabled(
+                                    idle,
+                                    egui::TextEdit::singleline(&mut form.address)
+                                        .hint_text(OLLAMA_ADDRESS)
+                                        .desired_width(240.0),
+                                )
+                                .labelled_by(label.id);
+                            entered |= submitted(ui, &field);
                         }
                         ui.end_row();
                         ui.label("Model");
                         ui.horizontal(|ui| {
-                            again = model_picker(ui, form, chat.listing(), chat.listing_note())
+                            let (list_again, typed) =
+                                model_picker(ui, form, chat.listing(), chat.listing_note());
+                            again = list_again;
+                            entered |= typed;
                         });
                         ui.end_row();
                     });
@@ -835,7 +861,7 @@ impl ChatTab {
                 }
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    save = button(ui, "Save", idle, "check the key, keep it, and use these");
+                    save = button(ui, "Save", idle, save_tip(form.provider.keyed()));
                     if form.provider.keyed()
                         && kept == Some(true)
                         && button(ui, "Forget key", idle, "take the key out of the keychain")
@@ -843,6 +869,12 @@ impl ChatTab {
                         *asking = Some(Ask::Forget);
                     }
                     close = button(ui, "Close", true, "close the settings, keeping nothing");
+                    // A typed key is asked about first, as Clear and Forget key are: Close
+                    // dropped it without a word.
+                    if close && !form.key.trim().is_empty() {
+                        close = false;
+                        *asking = Some(Ask::Close);
+                    }
                     match form.saving() {
                         Saving::Idle => {}
                         Saving::Checking => {
@@ -873,6 +905,29 @@ impl ChatTab {
                             *asking = None;
                         }
                         if button(ui, "Cancel", true, "keep the key") {
+                            *asking = None;
+                        }
+                    });
+                }
+                if *asking == Some(Ask::Close) && form.key.trim().is_empty() {
+                    *asking = None;
+                }
+                if *asking == Some(Ask::Close) {
+                    ui.horizontal(|ui| {
+                        ui.colored_label(
+                            crate::theme::warn(ui.visuals()),
+                            "Close without keeping the key you typed?",
+                        );
+                        if button(
+                            ui,
+                            "Close and drop the key",
+                            true,
+                            "it has to be typed again to use",
+                        ) {
+                            close = true;
+                            *asking = None;
+                        }
+                        if button(ui, "Keep editing", true, "go back to the settings") {
                             *asking = None;
                         }
                     });
@@ -911,6 +966,9 @@ impl ChatTab {
         if again {
             settings.list_again(chat);
         }
+        if entered && idle {
+            save = true;
+        }
         if save {
             settings.save(chat);
         }
@@ -939,13 +997,24 @@ fn kept_note(kept: Option<bool>, store: Option<&str>) -> String {
 
 /// The model: chosen from the provider's list once it is in, typed otherwise, with the `note`
 /// saying why the list is short when it is. Answers whether the list is asked for again.
-fn model_picker(ui: &mut egui::Ui, form: &mut Form, listing: &Listing, note: Option<&str>) -> bool {
+///
+/// Returns whether the list is asked for again, and whether Enter was pressed in a typed model.
+fn model_picker(
+    ui: &mut egui::Ui,
+    form: &mut Form,
+    listing: &Listing,
+    note: Option<&str>,
+) -> (bool, bool) {
     if let Listing::Listed(p, models) = listing {
         if *p == form.provider && !models.is_empty() {
+            // By its name, as the list shows it: the id was shown once one was chosen.
             let shown = if form.model.is_empty() {
                 "choose one".to_string()
             } else {
-                form.model.clone()
+                models
+                    .iter()
+                    .find(|m| m.id == form.model)
+                    .map_or_else(|| form.model.clone(), |m| m.name.clone())
             };
             let picked = egui::ComboBox::from_id_salt("chat-model")
                 .selected_text(&shown)
@@ -958,7 +1027,7 @@ fn model_picker(ui: &mut egui::Ui, form: &mut Form, listing: &Listing, note: Opt
             if let Some(note) = note {
                 ui.small(note);
             }
-            return false;
+            return (false, false);
         }
     }
     let typed = ui.add(
@@ -967,6 +1036,7 @@ fn model_picker(ui: &mut egui::Ui, form: &mut Form, listing: &Listing, note: Opt
             .desired_width(240.0),
     );
     typed.widget_info(|| egui::WidgetInfo::text_edit(typed.enabled(), "", &form.model, "Model"));
+    let entered = submitted(ui, &typed);
     match listing {
         Listing::Listing(p) if *p == form.provider => {
             ui.spinner();
@@ -980,11 +1050,29 @@ fn model_picker(ui: &mut egui::Ui, form: &mut Form, listing: &Listing, note: Opt
         }
         Listing::Failed(p, why) if *p == form.provider => {
             ui.colored_label(crate::theme::warn(ui.visuals()), why);
-            return button(ui, "Try again", true, "ask for the list again");
+            return (
+                button(ui, "Try again", true, "ask for the list again"),
+                entered,
+            );
         }
         _ => {}
     }
-    false
+    (false, entered)
+}
+
+/// Whether Enter was pressed in `field`: a single-line field gives up the focus on Enter.
+fn submitted(ui: &egui::Ui, field: &egui::Response) -> bool {
+    field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+}
+
+/// Save's tip. A key is checked and kept only for a provider that has one: Ollama's Save checks
+/// the address and the model.
+fn save_tip(keyed: bool) -> &'static str {
+    if keyed {
+        "check the key, keep it, and use these"
+    } else {
+        "check the address and the model, and use these"
+    }
 }
 
 /// A button that never takes the keyboard, with its tip.
@@ -1957,6 +2045,98 @@ mod tests {
         assert_eq!(kept.chat.provider.as_deref(), Some("anthropic"));
         assert_eq!(kept.chat.model.as_deref(), Some("claude-next"));
         harness.state().session.shutdown();
+    }
+
+    /// Enter in the key field does what Save does. Save never takes the keyboard, so the form
+    /// could only be finished with the pointer.
+    #[test]
+    fn enter_in_the_key_field_saves() {
+        let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
+        let mut harness = harness(app(&keys, &net, Default::default()));
+        harness.run();
+        harness.get_by_role(Role::PasswordInput).focus();
+        harness.run();
+        harness
+            .get_by_role(Role::PasswordInput)
+            .type_text("sk-ant-typed");
+        harness.run();
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+        assert!(
+            net.carried(MODELS)
+                .iter()
+                .any(|c| c.key.as_deref() == Some("sk-ant-typed")),
+            "the typed key was checked"
+        );
+        harness.state().session.shutdown();
+    }
+
+    /// Close with a key typed and not saved asks first, as Clear and Forget key do. It dropped
+    /// the key without a word.
+    #[test]
+    fn close_with_a_typed_key_asks_first() {
+        let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
+        let mut harness = harness(app(&keys, &net, Default::default()));
+        harness.run();
+        harness.state_mut().chat.settings.form_mut().unwrap().key = "sk-ant-typed".into();
+        harness.run();
+        harness.get_by_label("Close").click();
+        harness.run();
+        assert!(harness.state().chat.settings.form().is_some(), "still open");
+        let said = text(&harness);
+        assert!(
+            said.contains("Close without keeping the key you typed?"),
+            "{said}"
+        );
+        harness.get_by_label("Close and drop the key").click();
+        harness.run();
+        assert!(harness.state().chat.settings.form().is_none());
+        harness.state().session.shutdown();
+    }
+
+    /// The model picker shows the chosen model by its name, as the list does. It showed the id.
+    #[test]
+    fn the_model_picker_shows_the_models_name() {
+        let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
+        let list = r#"{"data":[{"id":"claude-opus-5-5","display_name":"Claude Opus 5.5","created_at":"2026-01-01T00:00:00Z"}]}"#;
+        net.answer(MODELS, 200, list);
+        let mut saved = ready(&keys);
+        saved.model = Some("claude-opus-5-5".into());
+        let mut harness = harness(app(&keys, &net, saved));
+        harness.run();
+        harness.state_mut().chat.open_settings();
+        for _ in 0..4 {
+            harness.run();
+        }
+        let model = harness.get_by_role_and_label(Role::ComboBox, "Model");
+        assert_eq!(model.value().as_deref(), Some("Claude Opus 5.5"));
+        harness.state().session.shutdown();
+    }
+
+    /// With the settings open, the prompt's hint says what to do in them, not to open them with
+    /// the gear: they are already on screen.
+    #[test]
+    fn the_hint_points_at_the_open_settings() {
+        let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
+        let mut harness = harness(app(&keys, &net, Default::default()));
+        harness.run();
+        assert!(harness.state().chat.settings.form().is_some());
+        assert_eq!(
+            harness.state().chat.hint(),
+            "Paste a key above and press Save."
+        );
+        harness.state_mut().chat.settings.form_mut().unwrap().key = "sk-ant-typed".into();
+        let hint = harness.state().chat.hint();
+        assert!(!hint.contains("gear"), "{hint}");
+        assert!(hint.contains("Save"), "{hint}");
+        harness.state().session.shutdown();
+    }
+
+    /// Save's tip speaks of a key only for a provider that has one.
+    #[test]
+    fn saves_tip_speaks_of_a_key_only_where_there_is_one() {
+        assert!(save_tip(true).contains("key"));
+        assert!(!save_tip(false).contains("key"));
     }
 
     /// A keychain that will not keep a key, answering after the settings have closed, is said in

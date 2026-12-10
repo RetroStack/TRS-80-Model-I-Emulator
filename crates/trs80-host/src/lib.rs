@@ -1557,6 +1557,28 @@ mod tests {
         s.shutdown();
     }
 
+    /// Resume steps off a breakpoint under the program counter however the machine came to be
+    /// paused there. Only a stop on the breakpoint itself did: paused there by hand, or with a
+    /// breakpoint set where it stood, Resume stopped on it again at once.
+    #[test]
+    fn resume_steps_off_a_breakpoint_the_machine_was_paused_on() {
+        let s = session(Speed::AUTHENTIC);
+        s.pause();
+        s.with(|c| {
+            // NOP, then JR $: a loop that never comes back to 7D00.
+            c.machine.write_bytes(0x7D00, &[0x00, 0x18, 0xFE]);
+            c.machine.cpu.pc = 0x7D00;
+            c.machine.cpu.halted = false;
+            c.machine.breakpoints.add(0x7D00);
+        });
+        s.resume();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let (pc, paused) = s.with(|c| (c.machine.cpu.pc, c.pacer.is_paused()));
+        assert_eq!(pc, 0x7D01, "Resume stopped on the breakpoint again");
+        assert!(!paused);
+        s.shutdown();
+    }
+
     /// A run that another caller's run cancels is told so, not told it ran out of time.
     ///
     /// One run goes at a time, and a second cancels the first. The first was ended with

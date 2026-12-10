@@ -146,6 +146,12 @@ pub(crate) fn run(
             }
         }
         if ctx.pacer.is_paused() && pending.is_none() {
+            // However it came to be paused, Resume steps off a breakpoint under the program
+            // counter first, as it does after a stop on one. A breakpoint is tested before its
+            // instruction, so paused there by hand, or with one set where it stood, the machine
+            // stopped on it again the moment it was let go. Taken again after every job, so it
+            // is the program counter as Resume finds it.
+            hold_at = Some(ctx.machine.cpu.pc);
             publish(&ctx, &view, false);
             match rx.recv() {
                 Ok(Envelope::Job(job)) => job(&mut ctx),

@@ -223,6 +223,16 @@ fn disp(v: Value) -> Result<u8, String> {
 pub fn encode(mnemonic: &str, a: &Op, b: &Op, c: &Op, pc: u16, resolved: bool) -> EncResult {
     let m = mnemonic.to_ascii_uppercase();
 
+    // `(IX)` and `(IY)` with no displacement mean `(IX+0)` and `(IY+0)`, as zmac and pasmo
+    // read them, everywhere but `JP` (and `EX`), whose forms take the bare register.
+    let plus_zero = |o: &Op| match o {
+        Op::MemR16(Reg16::Ix) if m != "JP" && m != "EX" => Op::MemIdx(0xDD, Value(0)),
+        Op::MemR16(Reg16::Iy) if m != "JP" && m != "EX" => Op::MemIdx(0xFD, Value(0)),
+        other => other.clone(),
+    };
+    let (a, b, c) = (plus_zero(a), plus_zero(b), plus_zero(c));
+    let (a, b, c) = (&a, &b, &c);
+
     // Every line's operands are parsed, up to three, and each instruction below reads only
     // the ones it uses, so one it does not take has to be refused here or it is silently
     // dropped: `LD A,B,C` gave 78 and `LDIR 5` gave ED B0.

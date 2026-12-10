@@ -1701,6 +1701,26 @@ mod tests {
         assert!(assemble("TITLE 'demo'\nNAME DEMO\n NOP\n", Options::default()).is_ok());
     }
 
+    /// `(IX)` and `(IY)` with no displacement mean `+0`, as zmac and pasmo read them, except
+    /// in `JP (IX)`, whose form is the bare register. `LD A,(IX)` was refused.
+    #[test]
+    fn an_index_register_without_a_displacement_means_plus_zero() {
+        assert_eq!(asm(" LD A,(IX)\n"), vec![0xDD, 0x7E, 0x00]);
+        assert_eq!(asm(" INC (IY)\n"), vec![0xFD, 0x34, 0x00]);
+        assert_eq!(asm(" JP (IX)\n"), vec![0xDD, 0xE9]);
+        assert_eq!(asm(" EX (SP),IY\n"), vec![0xFD, 0xE3]);
+    }
+
+    /// `&` is AND unless it opens a BASIC-style number, `&H`, `&B` or `&O` with a digit of
+    /// that radix after the letter. Any other `&` was a lex error, though `|` and `^` worked.
+    #[test]
+    fn an_ampersand_is_and_unless_it_opens_a_number() {
+        assert_eq!(asm(" DB 0F3h&0Fh\n"), vec![3]);
+        assert_eq!(asm(" DB &HFF\n"), vec![255]);
+        assert_eq!(asm(" DB &B101\n"), vec![5]);
+        assert_eq!(asm("BIT0 EQU 1\n DB 3&BIT0\n"), vec![1]);
+    }
+
     #[test]
     fn the_basics_assemble() {
         assert_eq!(asm(" LD HL,3C00h"), vec![0x21, 0x00, 0x3C]);

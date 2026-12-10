@@ -175,16 +175,11 @@ pub fn line(src: &str) -> Result<Vec<Spanned>, LexError> {
                 });
                 i = end;
             }
-            b'&' => {
-                // BASIC-style &H / &B / &O, which is what `parse_addr` in the agent
-                // interface already accepts, so a value pasted from there works.
-                let (radix, skip) = match b.get(i + 1).map(|c| c.to_ascii_uppercase()) {
-                    Some(b'H') => (16, 2),
-                    Some(b'B') => (2, 2),
-                    Some(b'O') => (8, 2),
-                    _ => return Err(err(col, "expected &H, &B or &O")),
-                };
-                let start = i + skip;
+            // BASIC-style &H / &B / &O, which is what `parse_addr` in the agent interface
+            // already accepts, so a value pasted from there works. Any other `&` is AND.
+            b'&' if amp_radix(b, i).is_some() => {
+                let radix = amp_radix(b, i).unwrap_or(16);
+                let start = i + 2;
                 let end = start
                     + b[start..]
                         .iter()
@@ -281,6 +276,21 @@ pub struct Piece {
 /// that does not. The two are pinned to each other by a test instead —
 /// `pieces_and_line_see_the_same_tokens` — which is the arrangement that keeps a
 /// highlighter from quietly disagreeing with the compiler about where a token is.
+/// The radix of a BASIC-style number at `i`, the `&`: `&H`, `&B` or `&O` with a digit of that
+/// radix after the letter. Anything else is the AND operator, so `MASK&0Fh` and `3&BIT0` read
+/// as written; every `&` that was not a number was refused, though `|` and `^` worked.
+fn amp_radix(b: &[u8], i: usize) -> Option<i64> {
+    let radix = match b.get(i + 1)?.to_ascii_uppercase() {
+        b'H' => 16,
+        b'B' => 2,
+        b'O' => 8,
+        _ => return None,
+    };
+    digit_val(*b.get(i + 2)?)
+        .filter(|&d| d < radix)
+        .map(|_| radix)
+}
+
 pub fn pieces(src: &str) -> Vec<Piece> {
     let b = src.as_bytes();
     let mut out = Vec::new();
@@ -361,17 +371,8 @@ pub fn pieces(src: &str) -> Vec<Piece> {
                 }
                 push(PieceKind::Num, start, i);
             }
-            b'&' => {
-                let radix = match b.get(i + 1).map(|c| c.to_ascii_uppercase()) {
-                    Some(b'H') => 16,
-                    Some(b'B') => 2,
-                    Some(b'O') => 8,
-                    // `line` returns Err here and the whole line is unusable to it.
-                    _ => {
-                        push(PieceKind::Bad, start, b.len());
-                        return out;
-                    }
-                };
+            b'&' if amp_radix(b, i).is_some() => {
+                let radix = amp_radix(b, i).unwrap_or(16);
                 i += 2;
                 while i < b.len() && digit_val(b[i]).is_some_and(|d| d < radix) {
                     i += 1;
@@ -560,6 +561,8 @@ mod tests {
         "START:\tLD\tA,5\t\t; load it",
         "\tORG\t7D00h",
         "LOOP\tDJNZ\tLOOP",
+        // `&` both ways: a number, and AND.
+        "\tDB\t&HFF,0F3h&0Fh,3&BIT0",
         "\tLD\tHL,$3C00",
         "\tLD\tA,(HL)",
         "\tJP\tNZ,START",
@@ -652,7 +655,9 @@ mod tests {
     fn what_does_not_lex_becomes_bad_to_the_end_of_the_line() {
         for src in [
             "\tDEFM \"unterminated",
-            "\tDEFB &Z1",
+            // A hex number past 64 bits. (`&Z1` was here, but an `&` that does not open a
+            // number is AND now.)
+            "\tDEFB 0FFFFFFFFFFFFFFFFFFFFFFh",
             "\tDEFB 99999999999999999999",
         ] {
             assert!(

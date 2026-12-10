@@ -1785,6 +1785,11 @@ impl Emu {
                 self.reset(false);
                 Ok(format!("drive 0: {saved}, booting"))
             }
+            Action::Insert => {
+                self.insert_tape(0, &path)?;
+                Ok(format!("deck 0: {saved}; {}", self.tape_hint(0)))
+            }
+            Action::Inject => Ok(self.load_program(&path)?.0),
         }
     }
 

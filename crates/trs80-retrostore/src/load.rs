@@ -1,8 +1,9 @@
 //! What loading a title takes, and whether this machine has it.
 //!
 //! A title is loaded from one of its files: the `/CMD` program if it has one, since that runs
-//! in a second on any machine with the memory for it, and otherwise its disk, which needs a
-//! machine with a drive to boot it. What the file needs is read off the file itself, and
+//! in a second on any machine with the memory for it; otherwise its disk, which needs a
+//! machine with a drive to boot it; otherwise its tape, put in deck 0 for the machine to load;
+//! otherwise its BASIC, put into memory ready for `RUN`. What the file needs is read off the file itself, and
 //! [`judge`] holds that against the machine as it is now: ready, blocked with a reason and a
 //! [`Switch`] that would unblock it, or never loadable on a Model I at all. Every word a front
 //! end shows about it is written here, so every front end says the same thing.
@@ -18,6 +19,11 @@ pub enum Action {
     /// Put the disk in drive 0, writing back whatever was in it, and reset so the machine
     /// boots it.
     Boot,
+    /// Put the tape in deck 0, and say how the machine loads it: `CLOAD` for BASIC, `SYSTEM`
+    /// and its name for machine code.
+    Insert,
+    /// Put the BASIC program into memory, ready for `RUN`.
+    Inject,
 }
 
 impl Action {
@@ -26,28 +32,22 @@ impl Action {
         match self {
             Action::Run => "Load and start",
             Action::Boot => "Insert and boot",
+            Action::Insert => "Insert the tape",
+            Action::Inject => "Load",
         }
     }
 }
 
-/// Which of a title's files to load: its program if it has one, otherwise its first disk.
+/// Which of a title's files to load: its program if it has one, otherwise its first disk, then
+/// its first tape, then its BASIC.
 ///
-/// Otherwise the reason it cannot be loaded. No Model I title in the store comes as a tape or
-/// as BASIC alone, so neither is loaded yet.
+/// Otherwise the reason it cannot be loaded. A title that came only on tape or as BASIC was
+/// refused as "not loaded from the store yet"; no Model I title in the store comes so today.
 pub fn choose(refs: &[FileRef]) -> Result<&FileRef, String> {
-    let first = |kind| refs.iter().find(|r| r.kind == kind);
-    if let Some(program) = first(Kind::Command) {
-        return Ok(program);
-    }
-    if let Some(disk) = first(Kind::Disk) {
-        return Ok(disk);
-    }
-    Err(match refs.first().map(|r| r.kind) {
-        Some(Kind::Cassette) => "comes only on tape, which is not loaded from the store yet",
-        Some(Kind::Basic) => "comes only as BASIC, which is not loaded from the store yet",
-        _ => "the store has no file for it",
-    }
-    .into())
+    [Kind::Command, Kind::Disk, Kind::Cassette, Kind::Basic]
+        .into_iter()
+        .find_map(|kind| refs.iter().find(|r| r.kind == kind))
+        .ok_or_else(|| String::from("the store has no file for it"))
 }
 
 /// What a file needs of the machine.
@@ -58,6 +58,11 @@ pub enum Needs {
     /// A disk, which needs a controller, drive 0 and 16K, and whatever the system on it is
     /// known to want.
     Disk { dos: Option<Dos> },
+    /// A tape the machine loads itself, which needs RAM up to the highest address a SYSTEM
+    /// tape loads into, and Level II BASIC's own memory for one saved with `CSAVE`.
+    Tape { ram: RamSize },
+    /// A BASIC program, which goes into memory as it is.
+    Basic,
     /// Nothing about the machine would let it load.
     Never(String),
 }
@@ -69,8 +74,58 @@ pub fn needs(file: &File) -> Needs {
         Kind::Disk => Needs::Disk {
             dos: Dos::recognise(&file.data),
         },
-        Kind::Cassette | Kind::Basic => Needs::Never(String::from("is not a program or a disk")),
+        Kind::Cassette => tape(&file.data),
+        Kind::Basic => Needs::Basic,
     }
+}
+
+/// What a tape needs, read off its records: a SYSTEM tape the memory it loads into, a BASIC
+/// one what BASIC needs anyway.
+fn tape(bytes: &[u8]) -> Needs {
+    use trs80_tape::TapeFile;
+    match trs80_tape::parse_tape(bytes) {
+        Some(TapeFile::System {
+            records,
+            entry: Some(_),
+            ..
+        }) => {
+            let addrs = records
+                .iter()
+                .flat_map(|r| (0..r.data.len()).map(move |i| r.addr.wrapping_add(i as u16)));
+            match smallest_ram(addrs) {
+                Ok(ram) => Needs::Tape { ram },
+                Err(why) => Needs::Never(why),
+            }
+        }
+        Some(TapeFile::System { entry: None, .. }) => {
+            Needs::Never(String::from("its tape has no start address"))
+        }
+        Some(TapeFile::Basic { .. }) => Needs::Tape { ram: RamSize::K4 },
+        Some(TapeFile::Level1 { .. }) => Needs::Never(String::from(
+            "it is a Level I tape, and these machines run Level II",
+        )),
+        Some(TapeFile::Unknown(_)) | None => Needs::Never(String::from("its tape cannot be read")),
+    }
+}
+
+/// The smallest RAM that holds every one of `addrs`, going by the memory map itself, or why
+/// none does.
+fn smallest_ram(addrs: impl Iterator<Item = u16>) -> Result<RamSize, String> {
+    let mut need = RamSize::K4;
+    for addr in addrs {
+        // Video RAM takes a byte on every machine, and RAM on the sizes that reach it.
+        let holds = |ram: &RamSize| matches!(region(addr, ram.top()), Region::Ram | Region::Video);
+        match RamSize::ALL.into_iter().find(holds) {
+            Some(ram) if ram.top() > need.top() => need = ram,
+            Some(_) => {}
+            None => {
+                return Err(format!(
+                    "it loads into {addr:04X}, which is not memory on any Model I"
+                ))
+            }
+        }
+    }
+    Ok(need)
 }
 
 /// The smallest RAM that holds every byte a `/CMD` loads, going by the memory map itself.
@@ -82,25 +137,14 @@ fn program(bytes: &[u8]) -> Needs {
     if image.entry.is_none() {
         return Needs::Never(String::from("its /CMD file has no start address"));
     }
-    let mut need = RamSize::K4;
-    for segment in &image.segments {
-        for i in 0..segment.bytes.len() {
-            let addr = segment.org.wrapping_add(i as u16);
-            // Video RAM takes a byte on every machine, and RAM on the sizes that reach it.
-            let holds =
-                |ram: &RamSize| matches!(region(addr, ram.top()), Region::Ram | Region::Video);
-            match RamSize::ALL.into_iter().find(holds) {
-                Some(ram) if ram.top() > need.top() => need = ram,
-                Some(_) => {}
-                None => {
-                    return Needs::Never(format!(
-                        "it loads into {addr:04X}, which is not memory on any Model I"
-                    ))
-                }
-            }
-        }
+    let addrs = image
+        .segments
+        .iter()
+        .flat_map(|s| (0..s.bytes.len()).map(move |i| s.org.wrapping_add(i as u16)));
+    match smallest_ram(addrs) {
+        Ok(ram) => Needs::Program { ram },
+        Err(why) => Needs::Never(why),
     }
-    Needs::Program { ram: need }
 }
 
 /// Whether a title can be loaded now, and if not, why and what would change that.
@@ -175,6 +219,19 @@ pub fn judge(cfg: &MachineConfig, needs: &Needs) -> Verdict {
             },
         },
         Needs::Program { .. } => Verdict::Ready(Action::Run),
+        Needs::Tape { ram } if ram.top() > cfg.ram.top() => Verdict::Blocked {
+            why: format!(
+                "needs {}: this machine has {}",
+                ram.label(),
+                cfg.ram.label()
+            ),
+            switch: Switch {
+                ram: Some(*ram),
+                ..Switch::default()
+            },
+        },
+        Needs::Tape { .. } => Verdict::Ready(Action::Insert),
+        Needs::Basic => Verdict::Ready(Action::Inject),
         Needs::Disk { dos } => {
             let mut wants = Vec::new();
             let mut switch = Switch::default();
@@ -308,9 +365,46 @@ mod tests {
         let refs = [r(Kind::Disk), r(Kind::Command)];
         assert_eq!(choose(&refs).unwrap().kind, Kind::Command);
         assert_eq!(choose(&[r(Kind::Disk)]).unwrap().kind, Kind::Disk);
-        assert!(choose(&[r(Kind::Cassette)]).unwrap_err().contains("tape"));
-        assert!(choose(&[r(Kind::Basic)]).unwrap_err().contains("BASIC"));
         assert!(choose(&[]).is_err());
+    }
+
+    /// A title that comes only on tape is put in deck 0, and one that comes only as BASIC
+    /// goes into memory: each was refused as "not loaded from the store yet". A program or
+    /// a disk is still chosen over either.
+    #[test]
+    fn a_tape_or_basic_title_is_loaded_rather_than_refused() {
+        assert_eq!(choose(&[r(Kind::Cassette)]).unwrap().kind, Kind::Cassette);
+        assert_eq!(choose(&[r(Kind::Basic)]).unwrap().kind, Kind::Basic);
+        let refs = [r(Kind::Cassette), r(Kind::Disk)];
+        assert_eq!(choose(&refs).unwrap().kind, Kind::Disk);
+
+        // A SYSTEM tape loading at 7000 needs 16K.
+        let tape = File {
+            kind: Kind::Cassette,
+            name: String::from("game.cas"),
+            data: trs80_tape::file::system_tape(b"GAME", &[(0x7000, vec![0xC9; 16])], 0x7000),
+        };
+        let wants = needs(&tape);
+        assert_eq!(wants, Needs::Tape { ram: RamSize::K16 });
+        let base = MachineConfig {
+            ram: RamSize::K4,
+            ..MachineConfig::base_16k()
+        };
+        assert!(matches!(judge(&base, &wants), Verdict::Blocked { .. }));
+        assert_eq!(
+            judge(&MachineConfig::base_16k(), &wants),
+            Verdict::Ready(Action::Insert)
+        );
+
+        let basic = File {
+            kind: Kind::Basic,
+            name: String::from("game.bas"),
+            data: b"10 PRINT 1\r".to_vec(),
+        };
+        assert_eq!(
+            judge(&MachineConfig::base_16k(), &needs(&basic)),
+            Verdict::Ready(Action::Inject)
+        );
     }
 
     /// The memory a program needs is the smallest that holds its highest byte.

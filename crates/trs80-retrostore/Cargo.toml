@@ -12,6 +12,8 @@ trs80-core = { workspace = true }
 # A title's /CMD is read with the assembler's own reader, the one the window's loader uses,
 # so what is judged to fit is exactly what will be loaded.
 trs80-asm = { workspace = true }
+# A title's tape is read with the tape crate's own parser, the one the hosts' hints use.
+trs80-tape = { workspace = true }
 
 [lints]
 workspace = true

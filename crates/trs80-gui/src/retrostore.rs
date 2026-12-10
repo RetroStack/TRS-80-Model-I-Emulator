@@ -282,6 +282,9 @@ impl App {
         self.media_rescan();
         match action {
             Action::Run => self.accept_file(path, true),
+            // A tape goes in deck 0 with its next step said, and BASIC into memory: what
+            // opening either file does.
+            Action::Insert | Action::Inject => self.accept_file(path, false),
             Action::Boot => {
                 // Named as saved: a copy the machine has written to keeps the title's name,
                 // and this one went in beside it.
@@ -388,6 +391,10 @@ fn button(ui: &mut egui::Ui, loading: &Loading, waiting: bool) -> Option<Press> 
         Loading::Judged(Verdict::Ready(action)) => {
             let hint = match action {
                 Action::Run => "Saves it in the media folder, loads it, and starts it",
+                Action::Insert => {
+                    "Saves it in the media folder and puts it in deck 0, saying how to load it"
+                }
+                Action::Inject => "Saves it in the media folder and loads it, ready for RUN",
                 Action::Boot => {
                     "Saves it in the media folder, puts it in drive 0 and resets the machine to \
                      boot it"

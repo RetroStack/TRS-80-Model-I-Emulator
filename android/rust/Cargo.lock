@@ -616,6 +616,7 @@ version = "0.1.0"
 dependencies = [
  "trs80-asm",
  "trs80-core",
+ "trs80-tape",
 ]
 
 [[package]]

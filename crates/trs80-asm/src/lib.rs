@@ -1164,7 +1164,7 @@ impl Pass {
                 // FFFF at most: a line's byte count is 16 bits, and a 10000h block took the
                 // whole address space while leaving the address where it was.
                 if !(0..=0xFFFF).contains(&n) {
-                    return Err(format!("DS {n} is not a sensible size").into());
+                    return Err(format!("DS size must be 0 to 65535; got {n}").into());
                 }
                 let fill = if p.eat_punct(',') {
                     inst::imm8(p.expr(&mut ctx)?)?
@@ -1184,7 +1184,7 @@ impl Pass {
                 // that encodes has the real alignment, and checks it.
                 let n = if n == 0 && self.lenient { 1 } else { n };
                 if !(1..=0xFFFF).contains(&n) {
-                    return Err(format!("ALIGN {n} is not a sensible alignment").into());
+                    return Err(format!("ALIGN must be 1 to 65535; got {n}").into());
                 }
                 let n = n as u16;
                 let pad = (n - (self.pc % n)) % n;
@@ -1878,7 +1878,7 @@ mod tests {
         // And an alignment named further down, which read as `ALIGN 0` and was refused.
         let src = "\tORG\t7000h\n\tDB\t1\n\tALIGN\tN\n\tDB\t2\nN\tEQU\t4\n";
         assert_eq!(asm(src), vec![1, 0, 0, 0, 2]);
-        assert!(err("\tALIGN\t0\n").contains("not a sensible alignment"));
+        assert!(err("\tALIGN\t0\n").contains("ALIGN must be 1 to 65535"));
     }
 
     /// An operand an instruction does not take is an error, not dropped.
@@ -1993,7 +1993,7 @@ mod tests {
             " ORG 0\n ALIGN -1\n",
         ] {
             assert!(
-                err(bad).contains("sensible alignment"),
+                err(bad).contains("ALIGN must be 1 to 65535"),
                 "{bad:?} was not refused: {}",
                 err(bad)
             );
@@ -2216,7 +2216,7 @@ mod tests {
             (" DW 70000\n", "does not fit in a word"),
             (" ORG 17D00H\n NOP\n", "does not fit in a word"),
             (" DS 2,300\n", "does not fit in a byte"),
-            (" DS 10000H\n", "is not a sensible size"),
+            (" DS 10000H\n", "DS size must be 0 to 65535"),
             (" NOP\n END 17D00H\n", "does not fit in a word"),
         ] {
             let said = err(src);
@@ -2225,6 +2225,65 @@ mod tests {
         assert_eq!(asm(" DW -1\n"), vec![0xFF, 0xFF]);
         assert_eq!(asm(" DB 'A'+1\n"), vec![0x42]);
         assert_eq!(asm(" DS 2,-1\n"), vec![0xFF, 0xFF]);
+    }
+
+    /// A refusal names the registers as the assembler spells them and the operands it could
+    /// not take: `cannot PUSH Sp`, `cannot POP AfAlt` and `no LD form takes those operands`
+    /// named nothing a person wrote.
+    #[test]
+    fn a_refusal_names_what_it_refused() {
+        for (src, says) in [
+            (
+                " PUSH SP\n",
+                "PUSH cannot take SP; use BC, DE, HL, AF, IX or IY",
+            ),
+            (
+                " POP AF'\n",
+                "POP cannot take AF'; use BC, DE, HL, AF, IX or IY",
+            ),
+            (" LD (BC),5\n", "LD has no form for (BC),5"),
+            (" LD AF,5\n", "LD has no form for AF,5"),
+            (" ADD HL,AF\n", "ADD has no form for HL,AF"),
+            (" INC AF\n", "INC cannot take AF"),
+            (" CP I\n", "CP cannot take I"),
+            (" RLC IX\n", "IX cannot be rotated or bit-tested"),
+            (" DS 10000H\n", "DS size must be 0 to 65535; got 65536"),
+            (" ALIGN 0\n", "ALIGN must be 1 to 65535; got 0"),
+        ] {
+            let said = diags(src)[0].message.clone();
+            assert_eq!(said, says, "{src:?}");
+        }
+    }
+
+    /// Every summary of an instruction's forms is written one way: forms parted by `, ` with
+    /// `or` before the last, and the placeholders n, nn, r, rr, cc and d. They mixed `/`, `|`
+    /// and `or`, said `src` beside `r`, and one had a stray comma.
+    #[test]
+    fn every_form_summary_is_written_one_way() {
+        for (src, says) in [
+            (
+                " EX BC,DE\n",
+                "EX takes DE,HL, AF,AF', (SP),HL, (SP),IX or (SP),IY",
+            ),
+            (
+                " EX (SP),DE\n",
+                "EX takes DE,HL, AF,AF', (SP),HL, (SP),IX or (SP),IY",
+            ),
+            (" JP (BC)\n", "JP takes nn, cc,nn, (HL), (IX) or (IY)"),
+            (" CALL (HL)\n", "CALL takes nn or cc,nn"),
+            (" RET 5\n", "RET takes cc or nothing"),
+            (" IN B,(5)\n", "IN takes A,(n), r,(C) or (C)"),
+            (" OUT (5),B\n", "OUT takes (n),A, (C),r or (C),0"),
+            (" PUSH A\n", "PUSH takes BC, DE, HL, AF, IX or IY"),
+            (
+                " SUB B,C\n",
+                "SUB takes A,r, A,n, A,(HL), A,(IX+d), r, n, (HL) or (IX+d)",
+            ),
+        ] {
+            let said = diags(src)[0].message.clone();
+            assert_eq!(said, says, "{src:?}");
+            assert!(!said.contains('/') && !said.contains('|') && !said.contains("src"));
+        }
     }
 
     #[test]

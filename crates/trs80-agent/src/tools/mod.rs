@@ -1211,7 +1211,7 @@ impl Agent {
                     .iter()
                     .filter(|e| !matches!(e, trs80_core::MachineEvent::PrinterByte(_)))
                 {
-                    out.push_str(&format!("event {e:?}\n"));
+                    out.push_str(&format!("event {}\n", event_said(e)));
                 }
             }
         }
@@ -1645,6 +1645,43 @@ fn serial_tail(what: &str, bytes: &[u8]) -> String {
         String::new()
     };
     format!("{what}{cut} {text:?}\n")
+}
+
+/// One event in words, with ports and values in hex as every other readout has them. It was
+/// the Debug form, `UnknownPortWrite { port: 255, value: 0 }`, in decimal.
+pub(crate) fn event_said(e: &trs80_core::MachineEvent) -> String {
+    use trs80_core::MachineEvent as E;
+    match *e {
+        E::PrinterByte(b) => format!("printer {b:02X}"),
+        E::CassetteMotor { cycle, on } => {
+            format!(
+                "cassette motor {} at cycle {cycle}",
+                if on { "on" } else { "off" }
+            )
+        }
+        E::CassetteUnit(unit) => format!("cassette deck {unit} selected"),
+        E::DiskSelect(select) => {
+            let drives: Vec<String> = (0..4)
+                .filter(|d| (select >> d) & 1 == 1)
+                .map(|d| d.to_string())
+                .collect();
+            match drives.as_slice() {
+                [] => "no drive selected".to_string(),
+                [one] => format!("drive {one} selected"),
+                [rest @ .., last] => format!("drives {} and {last} selected", rest.join(", ")),
+            }
+        }
+        E::WidthChanged { wide } => format!("screen {} columns", if wide { 32 } else { 64 }),
+        E::CharGenChanged { alt } => {
+            format!(
+                "{} character generator",
+                if alt { "second" } else { "first" }
+            )
+        }
+        E::UnknownPortWrite { port, value } => {
+            format!("out {port:02X}={value:02X}, no device answers")
+        }
+    }
 }
 
 #[cfg(test)]

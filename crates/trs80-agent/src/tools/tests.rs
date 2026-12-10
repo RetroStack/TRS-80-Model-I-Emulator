@@ -657,3 +657,42 @@ fn a_saved_label_is_a_name_the_assembler_reads() {
     assert_eq!(label_for(Some("KBSCAN"), 0x002B), "KBSCAN");
     assert_eq!(label_for(None, 0xC005), "LC005");
 }
+
+/// Each event reads as words, with ports and values in hex as every other readout has them: it
+/// was the Debug form, `UnknownPortWrite { port: 255, value: 0 }`, in decimal.
+#[test]
+fn events_read_as_words_in_hex() {
+    use trs80_core::MachineEvent as E;
+    assert_eq!(
+        super::event_said(&E::UnknownPortWrite {
+            port: 0xFF,
+            value: 0
+        }),
+        "out FF=00, no device answers"
+    );
+    assert_eq!(
+        super::event_said(&E::DiskSelect(0b0011)),
+        "drives 0 and 1 selected"
+    );
+    assert_eq!(
+        super::event_said(&E::DiskSelect(0b0100)),
+        "drive 2 selected"
+    );
+    assert_eq!(super::event_said(&E::DiskSelect(0)), "no drive selected");
+    assert_eq!(
+        super::event_said(&E::CassetteUnit(1)),
+        "cassette deck 1 selected"
+    );
+    assert_eq!(
+        super::event_said(&E::CassetteMotor { cycle: 5, on: true }),
+        "cassette motor on at cycle 5"
+    );
+    assert_eq!(
+        super::event_said(&E::WidthChanged { wide: true }),
+        "screen 32 columns"
+    );
+    assert_eq!(
+        super::event_said(&E::CharGenChanged { alt: true }),
+        "second character generator"
+    );
+}

@@ -621,9 +621,10 @@ pub(super) fn check_container(kind: &str, path: &std::path::Path) -> Result<(), 
     };
     if named != actual {
         return Err(bad(format!(
-            "kind {kind:?} does not match {}, which is {actual:?}; \
+            "kind {kind:?} does not match {}, which is {}; \
              use kind \"tape\" to take the container from the path",
-            path.display()
+            path.display(),
+            actual.name()
         )));
     }
     Ok(())

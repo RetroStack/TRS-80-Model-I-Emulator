@@ -58,6 +58,20 @@ pub enum Reg16 {
 }
 
 impl Reg16 {
+    /// As the assembler spells it, for messages: `AF'`, where the Debug form says `AfAlt`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Reg16::Bc => "BC",
+            Reg16::De => "DE",
+            Reg16::Hl => "HL",
+            Reg16::Sp => "SP",
+            Reg16::Af => "AF",
+            Reg16::AfAlt => "AF'",
+            Reg16::Ix => "IX",
+            Reg16::Iy => "IY",
+        }
+    }
+
     /// Index into the `BC DE HL SP` table, with IX/IY standing in for HL.
     fn rp(self) -> Option<u8> {
         match self {
@@ -179,6 +193,68 @@ fn ok(bytes: &[u8]) -> EncResult {
     })
 }
 
+/// The 8-bit arithmetic forms, the same for all eight, and the three that add 16 bits too.
+const ALU8: [&str; 8] = [
+    "A,r", "A,n", "A,(HL)", "A,(IX+d)", "r", "n", "(HL)", "(IX+d)",
+];
+const ADD: [&str; 11] = [
+    "A,r", "A,n", "A,(HL)", "A,(IX+d)", "r", "n", "(HL)", "(IX+d)", "HL,rr", "IX,rr", "IY,rr",
+];
+const ADC: [&str; 9] = [
+    "A,r", "A,n", "A,(HL)", "A,(IX+d)", "r", "n", "(HL)", "(IX+d)", "HL,rr",
+];
+
+/// Each instruction's forms, for the messages that list them. One notation: forms parted by
+/// `, ` with `or` before the last, and the placeholders n, nn, r, rr, cc and d. The summaries
+/// were written one at a time and mixed `/`, `|` and `or`, and `src` beside `r`.
+const FORMS: &[(&str, &[&str])] = &[
+    ("EX", &["DE,HL", "AF,AF'", "(SP),HL", "(SP),IX", "(SP),IY"]),
+    ("JP", &["nn", "cc,nn", "(HL)", "(IX)", "(IY)"]),
+    ("CALL", &["nn", "cc,nn"]),
+    ("RET", &["cc", "nothing"]),
+    ("IN", &["A,(n)", "r,(C)", "(C)"]),
+    ("OUT", &["(n),A", "(C),r", "(C),0"]),
+    ("PUSH", &["BC", "DE", "HL", "AF", "IX", "IY"]),
+    ("POP", &["BC", "DE", "HL", "AF", "IX", "IY"]),
+    ("ADD", &ADD),
+    ("ADC", &ADC),
+    ("SUB", &ALU8),
+    ("SBC", &ADC),
+    ("AND", &ALU8),
+    ("XOR", &ALU8),
+    ("OR", &ALU8),
+    ("CP", &ALU8),
+];
+
+/// `m`'s forms as a list: `nn or cc,nn`.
+fn forms(m: &str) -> String {
+    match FORMS
+        .iter()
+        .find(|(n, _)| *n == m)
+        .map_or(&[][..], |(_, f)| *f)
+    {
+        [] => "nothing".to_string(),
+        [one] => one.to_string(),
+        [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
+    }
+}
+
+/// `m` refused for a shape it has no form for, with its forms: `CALL takes nn or cc,nn`.
+fn takes(m: &str) -> EncResult {
+    bad(format!("{m} takes {}", forms(m)))
+}
+
+/// `m` refused for these operands, named as they were written: `LD has no form for (BC),5`.
+/// It said `no LD form takes those operands` and named none of them.
+fn no_form(m: &str, a: &Op, b: &Op) -> crate::AsmError {
+    let shown: Vec<String> = [a, b]
+        .iter()
+        .filter(|o| !matches!(o, Op::None))
+        .map(|o| o.describe())
+        .collect();
+    crate::AsmError::from(format!("{m} has no form for {}", shown.join(",")))
+}
+
 fn bad(m: impl Into<String>) -> EncResult {
     Err(crate::AsmError::from(m.into()))
 }
@@ -267,13 +343,15 @@ pub fn encode(mnemonic: &str, a: &Op, b: &Op, c: &Op, pc: u16, resolved: bool) -
             let base = if m == "PUSH" { 0xC5 } else { 0xC1 };
             match a {
                 Op::R16(r) => {
-                    let p = r.rp2().ok_or_else(|| format!("cannot {m} {r:?}"))?;
+                    let p = r.rp2().ok_or_else(|| {
+                        format!("{m} cannot take {}; use {}", r.name(), forms(&m))
+                    })?;
                     match r.prefix() {
                         Some(px) => ok(&[px, base | p << 4]),
                         None => ok(&[base | p << 4]),
                     }
                 }
-                _ => bad(format!("{m} needs a register pair")),
+                _ => takes(&m),
             }
         }
         "EX" => match (a, b) {
@@ -282,9 +360,9 @@ pub fn encode(mnemonic: &str, a: &Op, b: &Op, c: &Op, pc: u16, resolved: bool) -
             (Op::MemR16(Reg16::Sp), Op::R16(r)) => match r.prefix() {
                 Some(px) => ok(&[px, 0xE3]),
                 None if *r == Reg16::Hl => ok(&[0xE3]),
-                None => bad("EX (SP), needs HL, IX or IY"),
+                None => takes("EX"),
             },
-            _ => bad("EX takes DE,HL / AF,AF' / (SP),HL|IX|IY"),
+            _ => takes("EX"),
         },
         "ADD" | "ADC" | "SUB" | "SBC" | "AND" | "XOR" | "OR" | "CP" => alu(&m, a, b),
         "INC" | "DEC" => inc_dec(&m, a),
@@ -313,7 +391,7 @@ pub fn encode(mnemonic: &str, a: &Op, b: &Op, c: &Op, pc: u16, resolved: bool) -
             (Op::MemR16(r), Op::None) => match r.prefix() {
                 Some(px) => ok(&[px, 0xE9]),
                 None if *r == Reg16::Hl => ok(&[0xE9]),
-                None => bad("JP (rr) needs HL, IX or IY"),
+                None => takes("JP"),
             },
             (Op::Imm(v), Op::None) => {
                 let nn = imm16(*v)?;
@@ -323,7 +401,7 @@ pub fn encode(mnemonic: &str, a: &Op, b: &Op, c: &Op, pc: u16, resolved: bool) -
                 let nn = imm16(*v)?;
                 ok(&[0xC2 | c << 3, nn as u8, (nn >> 8) as u8])
             }
-            _ => bad("JP takes nn, cc,nn or (HL)/(IX)/(IY)"),
+            _ => takes("JP"),
         },
         "CALL" => match (a, b) {
             (Op::Imm(v), Op::None) => {
@@ -334,11 +412,11 @@ pub fn encode(mnemonic: &str, a: &Op, b: &Op, c: &Op, pc: u16, resolved: bool) -
                 let nn = imm16(*v)?;
                 ok(&[0xC4 | c << 3, nn as u8, (nn >> 8) as u8])
             }
-            _ => bad("CALL takes nn or cc,nn"),
+            _ => takes("CALL"),
         },
         "RET" => match a {
             Op::Cond(c) => ok(&[0xC0 | c << 3]),
-            _ => bad("RET takes no operand or a condition"),
+            _ => takes("RET"),
         },
         "JR" | "DJNZ" => {
             let (c, target) = match (a, b) {
@@ -392,13 +470,13 @@ pub fn encode(mnemonic: &str, a: &Op, b: &Op, c: &Op, pc: u16, resolved: bool) -
             (Op::R8(r), Op::PortC) => ok(&[0xED, 0x40 | r << 3]),
             (Op::PortC, Op::None) => ok(&[0xED, 0x70]),
             (Op::R8(7), Op::Mem(v)) => ok(&[0xDB, imm8(*v)?]),
-            _ => bad("IN takes A,(n) / r,(C) / (C)"),
+            _ => takes("IN"),
         },
         "OUT" => match (a, b) {
             (Op::PortC, Op::R8(r)) => ok(&[0xED, 0x41 | r << 3]),
             (Op::PortC, Op::Imm(v)) if v.0 == 0 => ok(&[0xED, 0x71]),
             (Op::Mem(v), Op::R8(7)) => ok(&[0xD3, imm8(*v)?]),
-            _ => bad("OUT takes (n),A / (C),r / (C),0"),
+            _ => takes("OUT"),
         },
         "IM" => {
             let Op::Imm(v) = a else {
@@ -504,7 +582,7 @@ fn ld(a: &Op, b: &Op) -> EncResult {
             }
         }
         (R16(r), Imm(v)) => {
-            let p = r.rp().ok_or("cannot load that register pair immediately")?;
+            let p = r.rp().ok_or_else(|| no_form("LD", a, b))?;
             let nn = imm16(*v)?;
             if let Some(px) = r.prefix() {
                 ok(&[px, 0x01 | p << 4, nn as u8, (nn >> 8) as u8])
@@ -521,7 +599,7 @@ fn ld(a: &Op, b: &Op) -> EncResult {
                 Reg16::Ix => ok(&[0xDD, 0x2A, lo, hi]),
                 Reg16::Iy => ok(&[0xFD, 0x2A, lo, hi]),
                 _ => {
-                    let p = r.rp().ok_or("cannot load that register pair")?;
+                    let p = r.rp().ok_or_else(|| no_form("LD", a, b))?;
                     ok(&[0xED, 0x4B | p << 4, lo, hi])
                 }
             }
@@ -534,12 +612,12 @@ fn ld(a: &Op, b: &Op) -> EncResult {
                 Reg16::Ix => ok(&[0xDD, 0x22, lo, hi]),
                 Reg16::Iy => ok(&[0xFD, 0x22, lo, hi]),
                 _ => {
-                    let p = r.rp().ok_or("cannot store that register pair")?;
+                    let p = r.rp().ok_or_else(|| no_form("LD", a, b))?;
                     ok(&[0xED, 0x43 | p << 4, lo, hi])
                 }
             }
         }
-        _ => bad("no LD form takes those operands"),
+        _ => Err(no_form("LD", a, b)),
     }
 }
 
@@ -548,7 +626,7 @@ fn alu(m: &str, a: &Op, b: &Op) -> EncResult {
 
     // 16-bit arithmetic first: ADD HL,rr / ADC HL,rr / SBC HL,rr.
     if let (Op::R16(dst), Op::R16(src)) = (a, b) {
-        let p = src.rp().ok_or("bad register pair")?;
+        let p = src.rp().ok_or_else(|| no_form(m, a, b))?;
         return match (m, dst) {
             ("ADD", Reg16::Hl) if src.prefix().is_none() => ok(&[0x09 | p << 4]),
             ("ADD", Reg16::Ix) | ("ADD", Reg16::Iy) => {
@@ -567,7 +645,7 @@ fn alu(m: &str, a: &Op, b: &Op) -> EncResult {
             // without this guard ADC HL,IX assembles as ADC HL,HL.
             ("ADC", Reg16::Hl) if src.prefix().is_none() => ok(&[0xED, 0x4A | p << 4]),
             ("SBC", Reg16::Hl) if src.prefix().is_none() => ok(&[0xED, 0x42 | p << 4]),
-            _ => bad(format!("no 16-bit {m} takes those registers")),
+            _ => Err(no_form(m, a, b)),
         };
     }
 
@@ -575,7 +653,7 @@ fn alu(m: &str, a: &Op, b: &Op) -> EncResult {
     let src = match (a, b) {
         (Op::R8(7), other) if !matches!(other, Op::None) => other,
         (other, Op::None) => other,
-        _ => return bad(format!("{m} takes A,src or src")),
+        _ => return takes(m),
     };
     match src {
         Op::R8(r) => ok(&[0x80 | y << 3 | r]),
@@ -583,7 +661,7 @@ fn alu(m: &str, a: &Op, b: &Op) -> EncResult {
         Op::MemR16(Reg16::Hl) => ok(&[0x86 | y << 3]),
         Op::MemIdx(px, e) => ok(&[*px, 0x86 | y << 3, disp(*e)?]),
         Op::Imm(v) => ok(&[0xC6 | y << 3, imm8(*v)?]),
-        _ => bad(format!("{m} cannot take that operand")),
+        other => bad(format!("{m} cannot take {}", other.describe())),
     }
 }
 
@@ -599,13 +677,15 @@ fn inc_dec(m: &str, a: &Op) -> EncResult {
         Op::MemR16(Reg16::Hl) => ok(&[r8 | 6 << 3]),
         Op::MemIdx(px, e) => ok(&[*px, r8 | 6 << 3, disp(*e)?]),
         Op::R16(r) => {
-            let p = r.rp().ok_or("bad register pair")?;
+            let p = r
+                .rp()
+                .ok_or_else(|| format!("{m} cannot take {}", r.name()))?;
             match r.prefix() {
                 Some(px) => ok(&[px, r16 | p << 4]),
                 None => ok(&[r16 | p << 4]),
             }
         }
-        _ => bad(format!("{m} cannot take that operand")),
+        other => bad(format!("{m} cannot take {}", other.describe())),
     }
 }
 
@@ -631,7 +711,10 @@ fn cb(base: u8, target: &Op, copy: &Op) -> EncResult {
             };
             ok(&[*px, 0xCB, disp(*e)?, base | z])
         }
-        _ => bad("that operand cannot be rotated or bit-tested"),
+        other => bad(format!(
+            "{} cannot be rotated or bit-tested",
+            other.describe()
+        )),
     }
 }
 
@@ -645,11 +728,11 @@ impl Op {
                 if *px == 0xDD { "IX" } else { "IY" },
                 if *i == 4 { "H" } else { "L" }
             ),
-            Op::R16(r) => format!("{r:?}").to_uppercase(),
+            Op::R16(r) => r.name().to_string(),
             Op::Cond(c) => COND[*c as usize].to_string(),
             Op::Imm(v) => format!("{}", v.0),
             Op::Mem(v) => format!("({})", v.0),
-            Op::MemR16(r) => format!("({})", format!("{r:?}").to_uppercase()),
+            Op::MemR16(r) => format!("({})", r.name()),
             Op::MemIdx(px, d) => format!("({}{:+})", if *px == 0xDD { "IX" } else { "IY" }, d.0),
             Op::PortC => "(C)".to_string(),
             Op::I => "I".to_string(),

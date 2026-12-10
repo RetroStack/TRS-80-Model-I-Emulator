@@ -525,6 +525,12 @@
     if (e.data) type(e.data);
   });
 
+  // A held key types once. The Model I driver reports a held key exactly once (see `keydown`
+  // below), but a held letter or Backspace arrives here on every one of the system's repeats,
+  // so it typed AAAA where a held arrow moved once. `keydown` says when a key is repeating.
+  let repeating = false;
+  kbd.addEventListener('keyup', () => { repeating = false; });
+
   // Everything with a character comes from here, and only from here — printable keys,
   // Enter, Backspace and paste alike — so nothing can be sent twice. `keydown` below
   // handles exactly the keys that produce no edit.
@@ -533,7 +539,7 @@
     if (composing) return;
     switch (e.inputType) {
       case 'insertText':
-        if (e.data) type(e.data);
+        if (e.data && !repeating) type(e.data);
         break;
       case 'insertFromPaste':
       case 'insertFromPasteAsQuotation':
@@ -547,12 +553,14 @@
         type('\n');
         break;
       case 'deleteContentBackward':
-        type('\x08');
+        if (!repeating) type('\x08');
         break;
     }
   });
 
   kbd.addEventListener('keydown', e => {
+    // Before anything else, so the character this key types next is skipped while it repeats.
+    repeating = e.repeat;
     // Cmd-R, Ctrl-V, devtools, copy. `e.key` for Cmd+C is plain "c", so without this
     // every shortcut would be typed into BASIC instead of doing its job.
     if (e.metaKey || e.ctrlKey || e.altKey) return;

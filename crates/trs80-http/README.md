@@ -109,8 +109,9 @@ paths, so nothing is sent twice. Three of the four arrows travel as characters i
 really produces — which keeps them in order with the letters around them. Only DOWN,
 CLEAR and BREAK have no character and go as `keys`, in a request of their own: `text` and
 `keys` are scheduled from the same cycle and would overlap. Ctrl, Cmd and Alt
-combinations are left to the browser, and `keydown` repeats are ignored, because the
-Model I driver reports a held key exactly once.
+combinations are left to the browser, and a held key types once, a letter or Backspace as
+much as an arrow: the system's repeats are ignored, because the Model I driver reports a held
+key exactly once.
 
 Every keystroke is `POST /tool` with `trs80_key`, `settle:"none"` and `echo:"none"`.
 Both are mandatory. `settle` defaults to `"idle"`, which waits for the machine to reach

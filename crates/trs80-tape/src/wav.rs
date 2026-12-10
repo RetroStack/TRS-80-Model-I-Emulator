@@ -45,25 +45,13 @@ const REFRACTORY_US: u64 = 400;
 /// Sample rate written out, matching what xtrs expects.
 pub const WRITE_RATE: u32 = 11_025;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum WavError {
-    NotRiff,
-    NoFormatChunk,
-    /// A fmt chunk shorter than the 16 bytes that describe the samples: its size.
-    ShortFormatChunk(u32),
-    NoDataChunk,
-    Unsupported {
-        bits: u16,
-        format: u16,
-    },
-    /// The file ends inside the chunk that starts at `at`.
-    Truncated {
-        at: usize,
-    },
-}
+/// What the WAV reader refuses with: a [`TapeError`], so a `.wav` refused is a tape refused,
+/// one flat type for all three containers as `trs80-disk`'s `ImageError` is. The name stays so
+/// the old path still compiles.
+pub type WavError = TapeError;
 
 /// A WAV format code's name, for a message: `17` means nothing to anyone.
-fn format_name(format: u16) -> String {
+pub(crate) fn format_name(format: u16) -> String {
     match format {
         1 => "PCM".to_string(),
         2 => "MS ADPCM".to_string(),
@@ -75,32 +63,6 @@ fn format_name(format: u16) -> String {
         n => format!("format {n}"),
     }
 }
-
-impl core::fmt::Display for WavError {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self {
-            WavError::NotRiff => write!(f, "not a RIFF/WAVE file"),
-            WavError::NoFormatChunk => write!(f, "the WAV file has no fmt chunk"),
-            WavError::ShortFormatChunk(n) => write!(
-                f,
-                "the WAV file's fmt chunk is {n} bytes, too short to describe its samples \
-                 (it needs 16)"
-            ),
-            WavError::NoDataChunk => write!(f, "the WAV file has no data chunk"),
-            WavError::Unsupported { bits, format } => write!(
-                f,
-                "the WAV file is {bits}-bit {}, which cannot be read; 8-, 16-, 24- or 32-bit \
-                 PCM, 32- or 64-bit float, and 8-bit A-law or µ-law can",
-                format_name(*format)
-            ),
-            WavError::Truncated { at } => {
-                write!(f, "the WAV file ends partway through a chunk at byte {at}")
-            }
-        }
-    }
-}
-
-impl core::error::Error for WavError {}
 
 /// Decoded audio, normalised to mono `i16`.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -117,9 +79,9 @@ fn u32le(b: &[u8], i: usize) -> u32 {
 }
 
 /// Parse a RIFF/WAVE file into mono `i16` samples.
-pub fn parse(bytes: &[u8]) -> Result<Audio, WavError> {
+pub fn parse(bytes: &[u8]) -> Result<Audio, TapeError> {
     if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
-        return Err(WavError::NotRiff);
+        return Err(TapeError::NotRiff);
     }
     let mut fmt: Option<(u16, u16, u32, u16)> = None; // format, channels, rate, bits
     let mut data: Option<&[u8]> = None;
@@ -131,13 +93,13 @@ pub fn parse(bytes: &[u8]) -> Result<Audio, WavError> {
         let body_start = i + 8;
         let body_end = body_start.saturating_add(size).min(bytes.len());
         match id {
-            b"fmt " if size < 16 => return Err(WavError::ShortFormatChunk(size as u32)),
+            b"fmt " if size < 16 => return Err(TapeError::ShortFormatChunk(size as u32)),
             b"fmt " => {
                 // `size` is what the header claims; `body_end` is what is actually
                 // there. Only the latter can be indexed — a chunk that runs off the
                 // end of the file is truncated, not a panic.
                 if body_end - body_start < 16 {
-                    return Err(WavError::Truncated { at: i });
+                    return Err(TapeError::WavTruncated { at: i });
                 }
                 let mut format = u16le(bytes, body_start);
                 let channels = u16le(bytes, body_start + 2);
@@ -147,7 +109,7 @@ pub fn parse(bytes: &[u8]) -> Result<Audio, WavError> {
                 // two bytes.
                 if format == 0xFFFE && size >= 40 {
                     if body_end - body_start < 26 {
-                        return Err(WavError::Truncated { at: i });
+                        return Err(TapeError::WavTruncated { at: i });
                     }
                     format = u16le(bytes, body_start + 24);
                 }
@@ -168,13 +130,13 @@ pub fn parse(bytes: &[u8]) -> Result<Audio, WavError> {
         }
     }
 
-    let (format, channels, rate, bits) = fmt.ok_or(WavError::NoFormatChunk)?;
-    let data = data.ok_or(WavError::NoDataChunk)?;
+    let (format, channels, rate, bits) = fmt.ok_or(TapeError::NoFormatChunk)?;
+    let data = data.ok_or(TapeError::NoDataChunk)?;
     let channels = channels.max(1) as usize;
 
     let frame = (bits as usize / 8) * channels;
     if frame == 0 {
-        return Err(WavError::Unsupported { bits, format });
+        return Err(TapeError::Unsupported { bits, format });
     }
     let n = data.len() / frame;
     let mut samples = Vec::with_capacity(n);
@@ -203,7 +165,7 @@ pub fn parse(bytes: &[u8]) -> Result<Audio, WavError> {
             }
             (6, 8) => i32::from(alaw(data[off])),
             (7, 8) => i32::from(ulaw(data[off])),
-            _ => return Err(WavError::Unsupported { bits, format }),
+            _ => return Err(TapeError::Unsupported { bits, format }),
         };
         samples.push(v.clamp(i16::MIN as i32, i16::MAX as i32) as i16);
     }
@@ -320,7 +282,7 @@ fn clustering(pulses: &[u64]) -> usize {
 ///
 /// Both polarities are tried and the more coherent one kept, because decks and sound
 /// cards invert unpredictably and asymmetric clipping makes the choice matter.
-pub fn wav_to_pulses(bytes: &[u8]) -> Result<Pulses, WavError> {
+pub fn wav_to_pulses(bytes: &[u8]) -> Result<Pulses, TapeError> {
     let audio = parse(bytes)?;
     let normal = detect(&audio, false);
     let inverted = detect(&audio, true);
@@ -397,6 +359,38 @@ pub fn pulses_to_wav(p: &Pulses, g: Geometry) -> Result<Vec<u8>, TapeError> {
 mod tests {
     use super::*;
 
+    /// A `.wav` refusal is a tape refusal, one flat type as the disk crate's `ImageError` is,
+    /// and every message reads as it did when the WAV reader had an error type of its own.
+    #[test]
+    fn a_wav_refusal_is_a_tape_error_that_says_what_it_said() {
+        let said = |e: TapeError| e.to_string();
+        assert_eq!(said(TapeError::NotRiff), "not a RIFF/WAVE file");
+        assert_eq!(
+            said(TapeError::NoFormatChunk),
+            "the WAV file has no fmt chunk"
+        );
+        assert_eq!(
+            said(TapeError::ShortFormatChunk(8)),
+            "the WAV file's fmt chunk is 8 bytes, too short to describe its samples (it needs 16)"
+        );
+        assert_eq!(
+            said(TapeError::NoDataChunk),
+            "the WAV file has no data chunk"
+        );
+        assert_eq!(
+            said(TapeError::Unsupported {
+                bits: 4,
+                format: 17
+            }),
+            "the WAV file is 4-bit IMA ADPCM, which cannot be read; 8-, 16-, 24- or 32-bit \
+             PCM, 32- or 64-bit float, and 8-bit A-law or µ-law can"
+        );
+        assert_eq!(
+            said(TapeError::WavTruncated { at: 12 }),
+            "the WAV file ends partway through a chunk at byte 12"
+        );
+    }
+
     /// A WAV error says it is about a WAV file, names the encoding it could not read and says
     /// what it reads, and a fmt chunk too short to describe the samples is not reported as
     /// missing. They said `no fmt chunk`, `format 17`, and `truncated WAV` with no place.
@@ -404,12 +398,12 @@ mod tests {
     fn a_wav_error_says_what_and_where() {
         let mut wav = b"RIFF\x00\x00\x00\x00WAVEfmt \x08\x00\x00\x00".to_vec();
         wav.extend_from_slice(&[0; 8]);
-        assert_eq!(parse(&wav), Err(WavError::ShortFormatChunk(8)));
+        assert_eq!(parse(&wav), Err(TapeError::ShortFormatChunk(8)));
         assert_eq!(
-            WavError::NoFormatChunk.to_string(),
+            TapeError::NoFormatChunk.to_string(),
             "the WAV file has no fmt chunk"
         );
-        let said = WavError::Unsupported {
+        let said = TapeError::Unsupported {
             bits: 4,
             format: 17,
         }
@@ -420,7 +414,7 @@ mod tests {
             "{said}"
         );
         assert_eq!(
-            WavError::Truncated { at: 12 }.to_string(),
+            TapeError::WavTruncated { at: 12 }.to_string(),
             "the WAV file ends partway through a chunk at byte 12"
         );
     }
@@ -451,11 +445,11 @@ mod tests {
     fn a_chunk_as_long_as_the_address_space_ends_the_walk() {
         let mut wav = b"RIFF\x00\x00\x00\x00WAVEJUNK".to_vec();
         wav.extend_from_slice(&0xFFFF_FFF8u32.to_le_bytes());
-        assert_eq!(parse(&wav), Err(WavError::NoFormatChunk));
+        assert_eq!(parse(&wav), Err(TapeError::NoFormatChunk));
         // Odd, so the pad byte is what would wrap.
         let mut wav = b"RIFF\x00\x00\x00\x00WAVEJUNK".to_vec();
         wav.extend_from_slice(&0xFFFF_FFF7u32.to_le_bytes());
-        assert_eq!(parse(&wav), Err(WavError::NoFormatChunk));
+        assert_eq!(parse(&wav), Err(TapeError::NoFormatChunk));
     }
 
     fn leader_and_payload() -> Vec<u8> {
@@ -607,8 +601,8 @@ mod tests {
 
     #[test]
     fn a_file_that_is_not_a_wav_is_an_error_not_a_panic() {
-        assert_eq!(parse(b"nope").unwrap_err(), WavError::NotRiff);
-        assert_eq!(parse(&[]).unwrap_err(), WavError::NotRiff);
+        assert_eq!(parse(b"nope").unwrap_err(), TapeError::NotRiff);
+        assert_eq!(parse(&[]).unwrap_err(), TapeError::NotRiff);
     }
 
     /// A `RIFF` header followed by a `fmt ` chunk whose declared size is a promise the
@@ -626,7 +620,7 @@ mod tests {
         assert_eq!(header.len(), 20);
         assert!(matches!(
             parse(&header).unwrap_err(),
-            WavError::Truncated { .. }
+            TapeError::WavTruncated { .. }
         ));
 
         // Every length from the bare header up to one byte short of a whole fmt body.
@@ -634,7 +628,7 @@ mod tests {
             let mut f = header.clone();
             f.resize(n, 0);
             assert!(
-                matches!(parse(&f).unwrap_err(), WavError::Truncated { .. }),
+                matches!(parse(&f).unwrap_err(), TapeError::WavTruncated { .. }),
                 "len {n}"
             );
         }
@@ -650,13 +644,13 @@ mod tests {
         ext.resize(36, 0);
         assert!(matches!(
             parse(&ext).unwrap_err(),
-            WavError::Truncated { .. }
+            TapeError::WavTruncated { .. }
         ));
         for n in 36..46 {
             let mut f = ext.clone();
             f.resize(n, 0);
             assert!(
-                matches!(parse(&f).unwrap_err(), WavError::Truncated { .. }),
+                matches!(parse(&f).unwrap_err(), TapeError::WavTruncated { .. }),
                 "ext len {n}"
             );
         }
@@ -687,7 +681,7 @@ mod tests {
         whole.extend_from_slice(&16u32.to_le_bytes());
         assert!(matches!(
             parse(&whole).unwrap_err(),
-            WavError::Truncated { .. }
+            TapeError::WavTruncated { .. }
         ));
     }
 

@@ -54,12 +54,23 @@ pub use wav::{pulses_to_wav, wav_to_pulses, WavError};
 /// — `wav` returned a `Result` and `cpt` returned its steps and stopped early. A tape
 /// that is silently short is the same failure a short disk image would be, and the
 /// reason to have a name for it is that nothing downstream can tell otherwise.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TapeError {
     /// The stream ends in the middle of a record.
     Truncated { at: usize },
-    /// A `.wav` that could not be read, and why.
-    Wav(WavError),
+    /// A `.wav` that is not a RIFF/WAVE file at all.
+    NotRiff,
+    /// A `.wav` with no fmt chunk.
+    NoFormatChunk,
+    /// A `.wav` whose fmt chunk is shorter than the 16 bytes that describe the samples: its
+    /// size.
+    ShortFormatChunk(u32),
+    /// A `.wav` with no data chunk.
+    NoDataChunk,
+    /// A `.wav` in an encoding this reader does not decode.
+    Unsupported { bits: u16, format: u16 },
+    /// A `.wav` that ends inside the chunk that starts at `at`.
+    WavTruncated { at: usize },
     /// A `.cpt` whose timeline runs past what a count of T-states can hold.
     Overflow,
     /// A tape too long for a `.wav`, which counts its samples in 32 bits.
@@ -72,7 +83,23 @@ impl core::fmt::Display for TapeError {
             TapeError::Truncated { at } => {
                 write!(f, "the tape ends partway through a record at byte {at}")
             }
-            TapeError::Wav(e) => write!(f, "{e}"),
+            TapeError::NotRiff => write!(f, "not a RIFF/WAVE file"),
+            TapeError::NoFormatChunk => write!(f, "the WAV file has no fmt chunk"),
+            TapeError::ShortFormatChunk(n) => write!(
+                f,
+                "the WAV file's fmt chunk is {n} bytes, too short to describe its samples \
+                 (it needs 16)"
+            ),
+            TapeError::NoDataChunk => write!(f, "the WAV file has no data chunk"),
+            TapeError::Unsupported { bits, format } => write!(
+                f,
+                "the WAV file is {bits}-bit {}, which cannot be read; 8-, 16-, 24- or 32-bit \
+                 PCM, 32- or 64-bit float, and 8-bit A-law or µ-law can",
+                wav::format_name(*format)
+            ),
+            TapeError::WavTruncated { at } => {
+                write!(f, "the WAV file ends partway through a chunk at byte {at}")
+            }
             TapeError::Overflow => f.write_str("the tape's timing runs past what can be counted"),
             TapeError::TooLong { samples } => write!(
                 f,
@@ -83,14 +110,6 @@ impl core::fmt::Display for TapeError {
 }
 
 impl core::error::Error for TapeError {}
-
-/// A `.wav` refused is a tape refused, so [`Format`]'s dispatch has one error type for all
-/// three containers, as `trs80-disk`'s has.
-impl From<WavError> for TapeError {
-    fn from(e: WavError) -> Self {
-        TapeError::Wav(e)
-    }
-}
 
 /// The Model I's Z80A clock. Tape position is measured in these T-states.
 pub const CPU_HZ: u64 = 1_774_080;

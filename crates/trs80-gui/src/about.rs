@@ -7,13 +7,14 @@
 //!
 //! About is the system's own panel on macOS, filled from [`about_text`], and a small window of
 //! its own on Windows and Linux with the same lines. Licences shows the project's licence and
-//! `NOTICE.md`, compiled in, so they travel with every binary.
+//! `NOTICE.md`, compiled in, so they travel with every binary. Those, the copyright lines and
+//! where to report are `trs80_host::notice`'s, which both phones say too.
 
 use crate::App;
 use trs80_core::MachineConfig;
 
 /// Where a problem is reported.
-pub(crate) const REPORT_AT: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/issues");
+pub(crate) use trs80_host::notice::REPORT_AT;
 
 /// Who this is and which build, a line each: the name, then the version lines as the command
 /// line's `--version` gives them (version, commit, features and target).
@@ -126,10 +127,7 @@ impl App {
     }
 }
 
-/// The project's licence, as the repository holds it.
-const LICENSE: &str = include_str!("../../../LICENSE");
-/// What the repository and every binary carry that is not the project's work.
-const NOTICE: &str = include_str!("../../../NOTICE.md");
+use trs80_host::notice::{LICENSE, NOTICE};
 
 /// What the About panel and window say.
 pub(crate) struct AboutText {
@@ -146,25 +144,14 @@ pub(crate) struct AboutText {
 /// The About text for a build whose `--version` reads `version`. Nothing in it is read from
 /// this computer: no folder, no setting, no key.
 pub(crate) fn about_text(version: &str) -> AboutText {
-    let copyright = LICENSE
-        .lines()
-        .find_map(|l| l.strip_prefix("Copyright (c) "))
-        .map_or_else(|| "RetroStack".to_string(), |who| format!("© {who}"));
     AboutText {
         name: "TRS-80 Model I",
         version: trs80_host::diag::version(),
         build: version.lines().skip(1).map(str::to_string).collect(),
-        copyright: vec![
-            copyright,
-            "Released under the MIT License".to_string(),
-            format!("Includes Level II BASIC v1.3 and six character sets: {ROM_NOTICE}"),
-        ],
+        copyright: trs80_host::notice::copyright(),
         report: REPORT_AT,
     }
 }
-
-/// How `NOTICE.md` words what every binary carries; a test keeps the two in step.
-const ROM_NOTICE: &str = "Radio Shack / Tandy firmware and RetroStack's character sets";
 
 impl App {
     /// The About window, where the system has no About panel of its own.
@@ -323,18 +310,6 @@ mod tests {
         for p in private.into_iter().flatten().filter(|p| !p.is_empty()) {
             assert!(!all.contains(&p), "{p} is in the About text");
         }
-    }
-
-    /// The copyright line comes from the licence, and the ROM line in the words `NOTICE.md`
-    /// uses, so neither can drift from the files it repeats.
-    #[test]
-    fn the_copyright_lines_repeat_the_licence_and_the_notice() {
-        assert!(LICENSE.contains("Copyright (c) 2026 RetroStack"));
-        let notice: String = NOTICE.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(
-            notice.contains(ROM_NOTICE),
-            "NOTICE.md no longer says {ROM_NOTICE:?}"
-        );
     }
 
     /// The About window, where it is drawn by the window, shows the lines and opens the

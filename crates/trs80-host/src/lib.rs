@@ -37,6 +37,7 @@ pub mod files;
 pub mod keychain;
 pub mod lamps;
 pub mod media;
+pub mod notice;
 pub mod pacer;
 pub mod palette;
 pub mod paste;

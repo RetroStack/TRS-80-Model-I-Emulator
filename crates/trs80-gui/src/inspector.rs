@@ -367,4 +367,50 @@ mod tests {
              crates/trs80-gui/src/panes.snapshot with:\n\n{actual}"
         );
     }
+
+    /// Every control in every pane stays inside the sidebar at its narrowest. Rows laid out for
+    /// the wider Settings window ran past its edge, where the window cut them off, and pushed
+    /// the text after them out with them, unwrapped.
+    #[test]
+    fn every_pane_fits_the_narrowest_sidebar() {
+        use egui_kittest::kittest::NodeT as _;
+        const WIDE: f32 = 900.0;
+        // Every card fitted, so the printer's and the RS-232 card's rows show too.
+        let mut fitted = trs80_core::MachineConfig::ei_48k_disk();
+        let ei = fitted.ei.as_mut().expect("an Expansion Interface");
+        ei.printer_port = true;
+        ei.rs232 = true;
+        fitted.printer = trs80_core::PrinterConfig::Capture;
+        for config in [
+            trs80_core::MachineConfig::base_16k(),
+            trs80_core::MachineConfig::ei_48k_disk(),
+            fitted,
+        ] {
+            let mut app = crate::testkit::app(config, trs80_host::Speed::Paused);
+            app.window.width = SIDEBAR_MIN;
+            for pane in Pane::ALL {
+                app.window.pane = pane;
+                let view = (**app.session.view()).clone();
+                let mut harness = egui_kittest::Harness::builder()
+                    .with_size(egui::vec2(WIDE, 2400.0))
+                    .build(|ctx| app.inspector(ctx, &view));
+                harness.run();
+                let past: Vec<String> = harness
+                    .root()
+                    .children_recursive()
+                    .filter(|n| n.rect().max.x > WIDE + 0.5)
+                    .map(|n| {
+                        let n = n.accesskit_node();
+                        format!("{:?} {:?}", n.role(), n.label().or(n.value()))
+                    })
+                    .collect();
+                assert!(
+                    past.is_empty(),
+                    "{} runs past the sidebar: {past:?}",
+                    pane.name()
+                );
+            }
+            app.session.shutdown();
+        }
+    }
 }

@@ -78,7 +78,7 @@ impl App {
                 });
         }
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let any = held > 0;
             if ui
                 .add_enabled(any, egui::Button::new("Save…"))

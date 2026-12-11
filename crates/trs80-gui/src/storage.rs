@@ -69,7 +69,7 @@ impl App {
         // writes. Saying so is the fix — the controls were always right.
         crate::widgets::group(ui, "Decks — tapes the machine reads");
         for deck in 0..2usize {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 match &cas.decks[deck] {
                     Some((name, pos)) => {
                         let (short, cut) = clipped(name, 16);
@@ -145,7 +145,7 @@ impl App {
         .on_hover_text("a readout of the machine, not a setting: CLOAD and CSAVE start it");
 
         crate::widgets::group(ui, "Recording — what the machine writes");
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let armed = cas.recording.is_some();
             if ui
                 // A verb, like Eject, Rewind and Save beside it — "Recording" was the
@@ -175,7 +175,7 @@ impl App {
         // failure the user could not act on. The path can be typed, or chosen with Save as…,
         // which is the one way to put it somewhere other than the folder the program was
         // started in: a launch from an icon does not choose that folder.
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Save to");
             ui.add(
                 egui::TextEdit::singleline(&mut self.storage.record_to)
@@ -282,7 +282,7 @@ impl App {
 
     /// The path field and its two buttons, shown under an empty drive.
     pub(crate) fn mount_row(&mut self, ui: &mut egui::Ui, drive: usize) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let disk = Pick::File {
                 title: "Disk image",
                 kind: "disk",
@@ -363,7 +363,7 @@ impl App {
             .clone()
             .filter(|(d, _)| *d == drive)
         {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.colored_label(
                     crate::theme::warn(ui.visuals()),
                     format!("{} already exists", path.display()),
@@ -485,7 +485,7 @@ impl App {
                 dir => base.with_dir(std::path::PathBuf::from(dir)),
             }
         };
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let shown = self.storage.pending_dos.name();
             let picked = egui::ComboBox::from_id_salt("dos")
                 .selected_text(self.storage.pending_dos.name())
@@ -533,7 +533,7 @@ impl App {
                 }
                 continue;
             };
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let (short, cut) = clipped(&slot.label, 16);
                 let selected = disk.select & (1 << drive) != 0;
                 // In words: a bare `*` said nothing about what it marked.
@@ -589,7 +589,7 @@ impl App {
                 }
             });
             if self.storage.discard_confirm == Some(drive) {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.colored_label(
                         crate::theme::warn(ui.visuals()),
                         format!("Drive {drive}: throw away unsaved changes?"),
@@ -634,7 +634,7 @@ impl App {
         // their own, which made them read as a tail of the drive list.
         // The tick that used to share this group is on the General tab now.
         crate::widgets::group(ui, "Saving disks");
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             // `flush_all` writes every drive back to the file it came from. It existed
             // and nothing in this window called it: the only way to save a disk was to
             // eject it, and closing the window merely warned — to stderr, which nobody

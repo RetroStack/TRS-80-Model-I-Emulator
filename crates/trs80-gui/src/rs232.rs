@@ -79,7 +79,7 @@ impl App {
 
         ui.label(format!("plugged into {}", self.rs232.plugged));
         let dialling = self.rs232.dialling.is_some();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.rs232.typed)
                     .desired_width(240.0)

@@ -132,7 +132,7 @@ impl App {
     /// state of it. It was Settings' Program tab.
     pub(crate) fn program_pane(&mut self, ui: &mut egui::Ui, view: &MachineView) {
         crate::widgets::group(ui, "Load a program");
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let program = Pick::File {
                 title: "Program",
                 kind: "program",
@@ -165,7 +165,7 @@ impl App {
         );
 
         ui.separator();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let label = ui.label("Run from");
             ui.add(
                 egui::TextEdit::singleline(&mut self.program.run_from)
@@ -201,7 +201,7 @@ impl App {
     /// Saved states, in two durabilities.
     fn state_section(&mut self, ui: &mut egui::Ui) {
         crate::widgets::group(ui, "Saved states");
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let label = ui.label("Slot");
             ui.add(
                 egui::TextEdit::singleline(&mut self.program.slot_name)
@@ -246,7 +246,7 @@ impl App {
         }
 
         ui.separator();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             // A phone's quick save from before 0.2.0 is a `.snap`: the same thing.
             let state = Pick::File {
                 title: "Saved state",

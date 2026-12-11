@@ -126,8 +126,7 @@ fn each_register_cell_comes_with_its_words() {
 }
 
 fn emu(name: &str) -> Emu {
-    Emu::new(MachineConfig::base_16k(), temp_root(name), Look::default())
-        .expect("a machine starts")
+    Emu::new(MachineConfig::base_16k(), temp_root(name), Look::default()).expect("a machine starts")
 }
 
 /// The tape in a deck says how the machine loads it. Both apps said SYSTEM for every
@@ -467,8 +466,7 @@ fn every_drive_there_is_can_be_filled_protected_and_blanked() {
     .unwrap();
     let media = e.root.join("media");
     std::fs::create_dir_all(&media).unwrap();
-    let details =
-        |e: &Emu| -> serde_json::Value { serde_json::from_str(&e.details()).unwrap() };
+    let details = |e: &Emu| -> serde_json::Value { serde_json::from_str(&e.details()).unwrap() };
     let settled = |e: &Emu, ok: &dyn Fn(&serde_json::Value) -> bool| {
         for _ in 0..200 {
             if ok(&details(e)) {
@@ -858,8 +856,7 @@ fn the_editor_only_opens_assembly_and_only_inside_the_sandbox() {
 }
 
 /// 1 ORG, 2 `DI` at 7D00, 3 `LD` at 7D01, 4 `INC` at 7D03, 5 `JR` at 7D04, 6 END.
-const LOOP: &str =
-    "\tORG\t7D00h\nSTART:\tDI\n\tLD\tA,1\nLOOP:\tINC\tA\n\tJR\tLOOP\n\tEND\tSTART\n";
+const LOOP: &str = "\tORG\t7D00h\nSTART:\tDI\n\tLD\tA,1\nLOOP:\tINC\tA\n\tJR\tLOOP\n\tEND\tSTART\n";
 
 /// The debug readout, once `ok` says it shows what the test is waiting for.
 ///
@@ -939,8 +936,7 @@ fn the_readout_says_what_a_step_changed() {
 #[test]
 fn a_tap_on_a_word_says_what_it_holds() {
     let mut e = emu("inspect");
-    let src =
-        "; \u{1F600} a face\n\tORG\t7D00h\nSTART:\tLD\tHL,START\n\tJP\tSTART\n\tEND\tSTART\n";
+    let src = "; \u{1F600} a face\n\tORG\t7D00h\nSTART:\tLD\tHL,START\n\tJP\tSTART\n\tEND\tSTART\n";
     // Compile, nothing more: the names are the build's whether or not it was loaded.
     e.assemble(src, 0x7D00, false, false);
     let units = |s: &str| s.encode_utf16().count();
@@ -1119,9 +1115,7 @@ fn the_readout_tells_one_stop_from_the_next() {
     // Round the loop and onto the same breakpoint again.
     e.resume();
     let again = until(&e, "line 4 a second time", |j| {
-        j["paused"] == true
-            && j["line"] == 4
-            && j["rest"].as_str().is_some_and(|r| r != hit_rest)
+        j["paused"] == true && j["line"] == 4 && j["rest"].as_str().is_some_and(|r| r != hit_rest)
     });
     assert_eq!(
         again["place"], "stopped at breakpoint 7D03 (line 4)",
@@ -1925,8 +1919,7 @@ fn a_saved_machine_past_the_sheets_limits_is_brought_back_and_said() {
 
 #[test]
 fn a_machine_saved_by_an_earlier_build_starts_with_what_it_had() {
-    let mut saved =
-        serde_json::to_value(MachineConfig::preset("ei-48k-disk").unwrap()).unwrap();
+    let mut saved = serde_json::to_value(MachineConfig::preset("ei-48k-disk").unwrap()).unwrap();
     saved.as_object_mut().unwrap().remove("printer");
     saved.as_object_mut().unwrap().remove("video");
     saved["ei"].as_object_mut().unwrap().remove("rs232");
@@ -2135,5 +2128,186 @@ fn a_tap_holds_its_key_for_the_rom_then_lets_it_and_the_shift_go() {
     assert!(!shift_held(&e), "the latched SHIFT is never let go");
 
     assert!(e.tap(200, false).is_err(), "no key there");
+    e.shutdown();
+}
+
+/// Opening another document drops the undo of the model's edits, which were to the last one.
+///
+/// Both apps said a different document was open, and the chat was not told: Undo AI edit put
+/// the last document's old text into this one, and the next Save wrote it over this file.
+#[test]
+fn opening_another_document_drops_the_undo_of_the_models_edits() {
+    let mut e = emu("chat-other-document");
+    let input = serde_json::json!({ "op": "replace", "old": "A,5", "new": "A,6" });
+    asked(&mut e, "make it six", calls("trs80_editor", input));
+    let job = next_job(&mut e);
+    e.chat_editor(job["ticket"].as_u64().unwrap(), "\tLD\tA,5\n");
+    let job = next_job(&mut e);
+    e.chat_done(job["ticket"].as_u64().unwrap(), Ok((200, says("Done."))));
+
+    e.edited(false);
+    let state: serde_json::Value = serde_json::from_str(&e.chat_state()).unwrap();
+    assert_eq!(state["undo"], true, "an edit to the same document keeps it");
+    e.edited(true);
+    assert_eq!(e.chat_undo(), None);
+    e.shutdown();
+}
+
+/// The machine is replaced while one of the model's calls runs on it. The old machine stops
+/// only once the call is done, without the app waiting for it, and the conversation goes on
+/// with the new one. A machine shut down from under a call would panic the chat's worker:
+/// on Android that aborts the app, and on iOS the conversation would wait on the call for
+/// ever.
+#[test]
+fn a_new_machine_mid_call_keeps_the_conversation_and_the_old_one_stops_after_it() {
+    let mut e = emu("chat-reconfigure");
+    let input = serde_json::json!({ "ms": 1000, "watch": true });
+    asked(&mut e, "run it", calls("trs80_run", input));
+    let old = e.session.clone();
+    let started = Instant::now();
+    e.reconfigure(MachineConfig::base_16k()).unwrap();
+    assert!(
+        started.elapsed() < Duration::from_millis(500),
+        "the app never waits"
+    );
+    assert!(answers(&old), "the old machine is still there for the call");
+
+    let job = next_job(&mut e);
+    assert!(started.elapsed() >= Duration::from_millis(900));
+    let turns = e.chat.as_ref().unwrap().turns();
+    let trs80_chat::history::Turn::Results(results) = turns.last().unwrap() else {
+        panic!("{turns:?}")
+    };
+    assert!(!results[0].error, "the call finished: {}", results[0].text);
+    e.chat_done(job["ticket"].as_u64().unwrap(), Ok((200, says("It ran."))));
+    let give_up = Instant::now() + Duration::from_secs(10);
+    while answers(&old) {
+        assert!(
+            Instant::now() < give_up,
+            "the old machine was never stopped"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    // And the next call is made on the new machine.
+    assert!(e.chat_ask("where is it?"));
+    let job = next_job(&mut e);
+    let input = serde_json::json!({ "what": ["cpu"] });
+    e.chat_done(
+        job["ticket"].as_u64().unwrap(),
+        Ok((200, calls("trs80_state", input))),
+    );
+    let job = next_job(&mut e);
+    let turns = e.chat.as_ref().unwrap().turns();
+    let trs80_chat::history::Turn::Results(results) = turns.last().unwrap() else {
+        panic!("{turns:?}")
+    };
+    assert!(
+        !results[0].error && results[0].text.contains("PC="),
+        "{}",
+        results[0].text
+    );
+    e.chat_done(
+        job["ticket"].as_u64().unwrap(),
+        Ok((200, says("At the prompt."))),
+    );
+    e.shutdown();
+}
+
+/// Freeing the machine while the model's call runs on it does not wait for the call, and
+/// stops the machine once the call is done.
+#[test]
+fn freeing_the_machine_mid_call_stops_it_after_the_call() {
+    let mut e = emu("chat-free");
+    let input = serde_json::json!({ "ms": 1000, "watch": true });
+    asked(&mut e, "run it", calls("trs80_run", input));
+    // The call is under way once the worker has the machine busy; give it a moment to start.
+    std::thread::sleep(Duration::from_millis(100));
+    let session = e.session.clone();
+    let started = Instant::now();
+    e.shutdown();
+    assert!(
+        started.elapsed() < Duration::from_millis(500),
+        "the app never waits"
+    );
+    assert!(answers(&session), "the call still has its machine");
+    let give_up = Instant::now() + Duration::from_secs(10);
+    while answers(&session) {
+        assert!(Instant::now() < give_up, "the machine was never stopped");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(started.elapsed() >= Duration::from_millis(800));
+}
+
+/// The settings' key check and list of models, as the app reads them.
+#[test]
+fn the_settings_check_a_key_and_list_the_models() {
+    let mut e = emu("chat-settings");
+    assert_eq!(e.chat_version(), 0);
+    assert!(
+        e.chat_check("openai", "").is_err(),
+        "not before the chat has begun"
+    );
+    e.chat_setup("openai", "", "").unwrap();
+    assert!(e.chat_setup("nobody", "", "").is_err());
+    e.chat_check("openai", "").unwrap();
+    let job = next_job(&mut e);
+    assert_eq!(
+        (&job["key"], &job["provider"]),
+        (&"typed".into(), &"openai".into())
+    );
+    assert_eq!(job["auth"]["header"], "authorization");
+    assert_eq!(job["auth"]["prefix"], "Bearer ");
+    let refused = br#"{"error":{"message":"Incorrect API key provided."}}"#;
+    e.chat_done(job["ticket"].as_u64().unwrap(), Ok((401, refused.to_vec())));
+    let state: serde_json::Value = serde_json::from_str(&e.chat_state()).unwrap();
+    assert_eq!(state["check"]["state"], "failed");
+    assert_eq!(
+        state["check"]["why"],
+        "The key was refused: Incorrect API key provided. (HTTP 401)"
+    );
+
+    e.chat_list("openai", "").unwrap();
+    let job = next_job(&mut e);
+    assert_eq!(job["key"], "kept");
+    let list = br#"{"data":[{"id":"gpt-5","created":2},{"id":"whisper-1","created":3}]}"#;
+    e.chat_done(job["ticket"].as_u64().unwrap(), Ok((200, list.to_vec())));
+    let state: serde_json::Value = serde_json::from_str(&e.chat_state()).unwrap();
+    assert_eq!(state["models"]["state"], "listed");
+    assert_eq!(
+        state["models"]["models"],
+        serde_json::json!([{ "id": "gpt-5", "name": "gpt-5" }])
+    );
+    assert_eq!(state["models"]["best"], "gpt-5");
+
+    // A list whose key could not be had says so, not that no answer came.
+    e.chat_list("openai", "").unwrap();
+    let job = next_job(&mut e);
+    e.chat_unsent(job["ticket"].as_u64().unwrap(), KeyTrouble::NotKept);
+    let state: serde_json::Value = serde_json::from_str(&e.chat_state()).unwrap();
+    assert_eq!(state["models"]["state"], "failed");
+    assert_eq!(
+        state["models"]["why"],
+        "No key is kept; add one in the settings (the gear)"
+    );
+
+    let providers: serde_json::Value = serde_json::from_str(&Emu::chat_providers_json()).unwrap();
+    let ollama = &providers[5];
+    assert_eq!(
+        (&ollama["id"], &ollama["keyed"]),
+        (&"ollama".into(), &false.into())
+    );
+    let open: Vec<&str> = providers
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["open_list"] == true)
+        .map(|p| p["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        open,
+        ["openrouter", "ollama"],
+        "the others' lists need the key"
+    );
     e.shutdown();
 }

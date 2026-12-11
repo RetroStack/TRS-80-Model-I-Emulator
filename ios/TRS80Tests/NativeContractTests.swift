@@ -428,7 +428,7 @@ struct NativeContractTests {
     /// Ollama's address on this machine is the chat crate's, sent with the providers.
     @Test("Ollama's default address comes from the library")
     func ollamaAddress() throws {
-        #expect(!(try Self.app("ChatTab.swift")).contains("localhost:11434"), "the app keeps its own copy")
+        #expect(!(try Self.app("ChatTab.swift") + Self.app("ChatModel.swift")).contains("localhost:11434"), "the app keeps its own copy")
         #expect(try Self.chatSection().contains(#""address":"#), "the providers do not carry it")
     }
 
@@ -518,7 +518,7 @@ struct NativeContractTests {
     @Test("The chat tab's rows and states are ones the library reports")
     func chatStates() throws {
         let chat = try Self.chatSection()
-        let tab = try Self.app("ChatTab.swift")
+        let tab = try Self.app("ChatTab.swift") + Self.app("ChatModel.swift")
         let drawn = Set(
             try Regex(#"case "(\w+)"\??:"#).matchesAsStrings(in: tab, group: 1)
                 + Regex(#"== "(\w+)""#).matchesAsStrings(in: tab, group: 1)

@@ -14,8 +14,16 @@
 //!
 //! The palette, the spacing and the radii are Arduino_Workbench's translation of Lectern into
 //! this same egui, carried back: its window was first copied from this one.
+//!
+//! The fonts are the system's own on macOS, read from `/System/Library/Fonts` when the window
+//! opens and never shipped: SF Pro for text, Menlo for code, and Helvetica Neue Medium where a
+//! heading is set in bold, since egui draws only a variable font's default face. Each file is
+//! checked before egui gets it, because egui panics on one it cannot read; a font that fails, and
+//! every system that is not a Mac, gets egui's own fonts. The tests draw with egui's own on every
+//! system, so a layout measured on a Mac is the one measured in CI.
 
-use egui::{Color32, CornerRadius, FontId, Shadow, Stroke, TextStyle, Theme, Visuals};
+use egui::{Color32, CornerRadius, FontFamily, FontId, Shadow, Stroke, TextStyle, Theme, Visuals};
+use std::sync::Arc;
 use trs80_asm::hl::{self, Kind};
 use trs80_host::screen;
 
@@ -85,6 +93,18 @@ impl Palette {
         }
     }
 }
+
+/// Where the fonts come from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Fonts {
+    /// The system's own where there are any (macOS), else egui's.
+    System,
+    /// egui's own, on every system: what the tests draw with.
+    Builtin,
+}
+
+/// The family headings are set in: bold where the system has a bold face, else the text's.
+const BOLD: &str = "bold";
 
 /// A fill for anything to look twice at: a dot, a badge, the band behind a line. Not for text:
 /// on the light panel it measured 2.81:1, and [`warn`] is the text colour.
@@ -164,10 +184,18 @@ pub(crate) fn said(v: &Visuals, failed: bool) -> Color32 {
     }
 }
 
-/// The look installed on `ctx`: the text sizes and both themes' visuals and spacing. The window
-/// installs it as it opens, and a test that measures a layout on its first frame
-/// (`testkit::themed`); which theme shows stays the system's.
-pub(crate) fn apply(ctx: &egui::Context) {
+/// The look installed on `ctx`: the fonts, the text sizes and both themes' visuals and spacing.
+/// The window installs it as it opens, before its first frame; which theme shows stays the
+/// system's.
+pub(crate) fn apply(ctx: &egui::Context, fonts: Fonts) {
+    ctx.set_fonts(font_definitions(fonts));
+    styles(ctx);
+}
+
+/// Both themes' styles, without the fonts. A style names the bold family, which egui knows only
+/// from the frame after [`apply`] gave it the fonts, so a test that installs the look in the
+/// middle of a frame does this a frame later (`testkit::themed`).
+pub(crate) fn styles(ctx: &egui::Context) {
     for theme in [Theme::Light, Theme::Dark] {
         ctx.set_style_of(theme, style(theme));
     }
@@ -184,7 +212,7 @@ pub(crate) fn style(theme: Theme) -> egui::Style {
         (TextStyle::Body, FontId::proportional(13.0)),
         (TextStyle::Button, FontId::proportional(13.0)),
         (TextStyle::Monospace, FontId::monospace(12.0)),
-        (TextStyle::Heading, FontId::proportional(17.0)),
+        (TextStyle::Heading, FontId::new(17.0, bold())),
     ]
     .into();
     let s = &mut style.spacing;
@@ -282,9 +310,88 @@ pub(crate) fn visuals(dark: bool) -> Visuals {
     v
 }
 
+/// The family headings are set in.
+pub(crate) fn bold() -> FontFamily {
+    FontFamily::Name(BOLD.into())
+}
+
 /// A caption, a footer, a scope line: 10 points.
 pub(crate) fn caption() -> FontId {
     FontId::proportional(10.0)
+}
+
+/// A system font file and its face, as egui takes it.
+struct Face {
+    path: &'static str,
+    index: u32,
+}
+
+/// SF Pro, Menlo and Helvetica Neue Medium, where macOS keeps them.
+const SYSTEM: [(&str, Face); 3] = [
+    (
+        "SF Pro",
+        Face {
+            path: "/System/Library/Fonts/SFNS.ttf",
+            index: 0,
+        },
+    ),
+    (
+        "Menlo",
+        Face {
+            path: "/System/Library/Fonts/Menlo.ttc",
+            index: 0,
+        },
+    ),
+    (
+        "Helvetica Neue Medium",
+        Face {
+            path: "/System/Library/Fonts/HelveticaNeue.ttc",
+            index: 10,
+        },
+    ),
+];
+
+/// A font file's bytes and its face, when the file is there and egui can read that face.
+fn readable(face: &Face) -> Option<egui::FontData> {
+    let bytes = std::fs::read(face.path).ok()?;
+    ab_glyph::FontRef::try_from_slice_and_index(&bytes, face.index).ok()?;
+    let mut data = egui::FontData::from_owned(bytes);
+    data.index = face.index;
+    Some(data)
+}
+
+/// The fonts egui draws with: egui's own, with the system's in front of them on a Mac, and the
+/// bold family named [`BOLD`] in every case.
+pub(crate) fn font_definitions(fonts: Fonts) -> egui::FontDefinitions {
+    let mut defs = egui::FontDefinitions::default();
+    let builtin = defs.families[&FontFamily::Proportional].clone();
+    defs.families.insert(bold(), builtin);
+    if fonts == Fonts::Builtin || !cfg!(target_os = "macos") {
+        return defs;
+    }
+    let [(sans, sans_face), (mono, mono_face), (heavy, heavy_face)] = SYSTEM;
+    let put = |defs: &mut egui::FontDefinitions, name: &str, face: &Face, family: FontFamily| {
+        let Some(data) = readable(face) else {
+            return false;
+        };
+        defs.font_data.insert(name.to_owned(), Arc::new(data));
+        defs.families
+            .entry(family)
+            .or_default()
+            .insert(0, name.to_owned());
+        true
+    };
+    let sans_read = put(&mut defs, sans, &sans_face, FontFamily::Proportional);
+    put(&mut defs, mono, &mono_face, FontFamily::Monospace);
+    // Bold falls back to SF Pro, then egui's, when Helvetica Neue cannot be read.
+    if sans_read {
+        defs.families
+            .entry(bold())
+            .or_default()
+            .insert(0, sans.to_owned());
+    }
+    put(&mut defs, heavy, &heavy_face, bold());
+    defs
 }
 
 #[cfg(test)]
@@ -442,11 +549,12 @@ pub(crate) mod tests {
     }
 
     /// The installed style has both themes, the type scale, the spacing and the quicker
-    /// tooltips, and a frame draws with it.
+    /// tooltips, and the bold family exists whichever fonts were asked for: a frame lays out a
+    /// heading in it, which would panic if the family had no font.
     #[test]
     fn the_style_is_installed_for_both_themes() {
         let ctx = egui::Context::default();
-        apply(&ctx);
+        apply(&ctx, Fonts::Builtin);
         for theme in [Theme::Light, Theme::Dark] {
             ctx.set_theme(theme);
             let style = ctx.style();
@@ -455,6 +563,9 @@ pub(crate) mod tests {
             assert_eq!(style.text_styles[&TextStyle::Small].size, 10.0);
             assert_eq!(style.spacing.item_spacing, egui::vec2(8.0, 4.0));
             assert_eq!(style.interaction.tooltip_delay, 0.35);
+        }
+        for fonts in [Fonts::Builtin, Fonts::System] {
+            assert!(font_definitions(fonts).families.contains_key(&bold()));
         }
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
@@ -465,6 +576,51 @@ pub(crate) mod tests {
         });
     }
 
+    /// On a Mac the system's fonts are read and put in front of egui's, and a frame draws with
+    /// them. Elsewhere there are none to read, and egui's own are kept.
+    #[test]
+    fn the_system_fonts_are_read_where_there_are_any() {
+        let defs = font_definitions(Fonts::System);
+        let first = |family: FontFamily| defs.families[&family][0].clone();
+        if cfg!(target_os = "macos") && std::path::Path::new(SYSTEM[0].1.path).is_file() {
+            assert_eq!(first(FontFamily::Proportional), "SF Pro");
+            assert_eq!(first(FontFamily::Monospace), "Menlo");
+            assert_eq!(first(bold()), "Helvetica Neue Medium");
+            let ctx = egui::Context::default();
+            ctx.set_fonts(defs);
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.label(egui::RichText::new("READY").font(FontId::new(13.0, bold())));
+                    ui.monospace("LD A,(HL)");
+                });
+            });
+        } else {
+            assert_eq!(
+                defs.font_data.len(),
+                egui::FontDefinitions::default().font_data.len()
+            );
+        }
+    }
+
+    /// A file that is missing, or not a font, is never handed to egui, which would panic on it.
+    #[test]
+    fn a_font_that_cannot_be_read_is_left_out() {
+        let dir = crate::testkit::Scratch::new("theme-font");
+        let junk = dir.0.join("junk.ttf");
+        std::fs::write(&junk, b"not a font").unwrap();
+        let leaked: &'static str = Box::leak(junk.to_string_lossy().into_owned().into_boxed_str());
+        assert!(readable(&Face {
+            path: leaked,
+            index: 0
+        })
+        .is_none());
+        assert!(readable(&Face {
+            path: "/nowhere/at/all.ttf",
+            index: 0
+        })
+        .is_none());
+    }
+
     /// A harness that calls `testkit::themed` lays out with the window's look by the time `run`
     /// returns, so a fit test measures the window people see rather than egui's defaults.
     #[test]
@@ -473,6 +629,9 @@ pub(crate) mod tests {
         let mut harness = egui_kittest::Harness::builder().build_ui(|ui| {
             crate::testkit::themed(ui);
             seen = ui.style().spacing.interact_size.y;
+            // In the bold family once the style names it, which panics if egui has no font
+            // for it yet.
+            ui.heading("Disk");
         });
         harness.run();
         drop(harness);

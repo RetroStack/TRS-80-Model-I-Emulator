@@ -40,6 +40,10 @@ eframe = { version = "=0.32.3", default-features = false, features = [
     "x11",
 ] }
 egui = "=0.32.3"
+# On a Mac the window draws in the system's fonts, read when it opens. Each file is checked with
+# this before egui is handed it, because egui panics on a font it cannot read. The version egui's
+# own epaint already takes, so it adds nothing to the build.
+ab_glyph = "0.2.32"
 # Native file dialogs. `xdg-portal` rather than the default set: on Linux it talks to
 # the desktop portal over DBus instead of linking GTK, so this adds no pkg-config native
 # dependency of the kind the workspace warns about for cpal. It only ever builds with the

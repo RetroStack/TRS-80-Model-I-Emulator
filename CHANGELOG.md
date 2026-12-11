@@ -27,6 +27,9 @@ This entry grows as each phase lands.
   Every text role reads at 4.5:1 or better on every surface it sits on, in both themes, and the
   test that held the old roles holds the new ones. The lamps and the register pills are measured
   on the new fills, and still clear their floors.
+- **On a Mac the window draws in the system's fonts:** SF Pro for text, Menlo for code, and a
+  bold face for headings. Each file is checked before egui is handed it, and any that cannot be
+  read, and every other system, keeps egui's own. The toolbar's captions are measured in both.
 
 ## 0.2.0 - 21 November 2026 - Sweep at bc72d53
 

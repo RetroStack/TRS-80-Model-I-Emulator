@@ -3358,6 +3358,7 @@ dependencies = [
 name = "trs80-gui"
 version = "0.2.0"
 dependencies = [
+ "ab_glyph",
  "eframe",
  "egui",
  "egui_kittest",

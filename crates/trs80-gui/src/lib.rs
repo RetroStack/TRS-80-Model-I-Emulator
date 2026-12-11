@@ -792,7 +792,7 @@ pub fn run(
         "TRS-80 Model I",
         options,
         Box::new(move |cc| {
-            crate::theme::apply(&cc.egui_ctx);
+            crate::theme::apply(&cc.egui_ctx, crate::theme::Fonts::System);
             let mut app = App::new(session, &roms, media, started, save_to);
             app.exit_write_back = report;
             app.exit_kept = kept_report;

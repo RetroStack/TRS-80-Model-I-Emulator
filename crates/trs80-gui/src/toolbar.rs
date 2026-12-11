@@ -1057,14 +1057,23 @@ mod tests {
         assert_eq!(widest.chars().count(), 6, "widest was {widest:?}");
     }
 
-    /// Every caption fits on its button, measured with the font that will draw it.
+    /// Every caption fits on its button, measured with the fonts that will draw it: egui's own,
+    /// and on a Mac the system's, which the window draws with there.
     ///
     /// The caption is painted rather than laid out as a widget, so egui will not shrink
     /// or wrap it — an over-long one would print across the next button's icon. It is
     /// clipped as a backstop; this is what turns the mistake into a failing test instead.
     #[test]
     fn every_caption_fits_its_button() {
+        use crate::theme::{font_definitions, Fonts};
+        for fonts in [Fonts::Builtin, Fonts::System] {
+            captions_fit(fonts, font_definitions(fonts));
+        }
+    }
+
+    fn captions_fit(fonts: crate::theme::Fonts, defs: egui::FontDefinitions) {
         let ctx = egui::Context::default();
+        ctx.set_fonts(defs);
         // One empty pass builds the font atlas; `Context::fonts` panics before it, and
         // `run` is `#[must_use]`, so the result has to be bound for CI's `-D warnings`.
         let _ = ctx.run(Default::default(), |_| {});
@@ -1086,7 +1095,7 @@ mod tests {
                 });
                 assert!(
                     w <= BUTTON.x - 4.0,
-                    "the caption {:?} is {w} points wide and the button is {}",
+                    "{fonts:?}: the caption {:?} is {w} points wide and the button is {}",
                     item.caption,
                     BUTTON.x
                 );

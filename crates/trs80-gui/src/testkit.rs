@@ -42,15 +42,22 @@ pub(crate) fn app_with(
 }
 
 /// The window's look on the context a harness draws in, as the real window installs it when it
-/// opens. Called at the top of a harness's closure: the first frame lays out before it, so it
-/// asks for another, and a test that measures after `run` measures the window people see.
+/// opens, with egui's own fonts. Called at the top of a harness's closure. The first frame gives
+/// egui the fonts, which it takes from the next frame on; that frame installs the styles, which
+/// name the bold family. Each asks for another frame, so a test that measures after `run`
+/// measures the window people see.
 pub(crate) fn themed(ui: &egui::Ui) {
     let id = egui::Id::new("testkit::themed");
-    if !ui.ctx().data(|d| d.get_temp::<bool>(id).unwrap_or(false)) {
-        crate::theme::apply(ui.ctx());
-        ui.ctx().data_mut(|d| d.insert_temp(id, true));
-        ui.ctx().request_repaint();
+    let stage = ui.ctx().data(|d| d.get_temp::<u8>(id).unwrap_or(0));
+    match stage {
+        0 => ui
+            .ctx()
+            .set_fonts(crate::theme::font_definitions(crate::theme::Fonts::Builtin)),
+        1 => crate::theme::styles(ui.ctx()),
+        _ => return,
     }
+    ui.ctx().data_mut(|d| d.insert_temp(id, stage + 1));
+    ui.ctx().request_repaint();
 }
 
 /// What the status bar is saying, or nothing.

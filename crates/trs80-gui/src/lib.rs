@@ -1789,6 +1789,7 @@ mod tests {
         own!("settings/saved.rs"),
         own!("settings/setup/machine.rs"),
         own!("settings/setup/mod.rs"),
+        own!("settings/setup/video.rs"),
         own!("shortcuts.rs"),
         own!("widgets.rs"),
         // The Machine tab's change list and coercion notes are the setup model's words, which

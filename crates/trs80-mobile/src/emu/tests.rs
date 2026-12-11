@@ -377,3 +377,446 @@ fn a_pause_keeps_the_speed_it_will_resume_at() {
     e.set_speed(0.0);
     assert_eq!(e.status().speed, 0.0);
 }
+
+/// A recording is saved into the library under a name no file has, and never over one.
+/// The recorder had no screen at all on either phone, and its save wrote over whatever
+/// already had the name.
+#[test]
+fn a_recording_is_saved_into_the_library_and_never_over_a_file() {
+    use trs80_core::CasEvent;
+    let e = emu("record");
+    let media = e.root.join("media");
+    std::fs::create_dir_all(&media).unwrap();
+    let cassette = |e: &Emu| -> serde_json::Value {
+        serde_json::from_str::<serde_json::Value>(&e.details()).unwrap()["cassette"].clone()
+    };
+    let settled = |e: &Emu, ok: &dyn Fn(&serde_json::Value) -> bool| {
+        for _ in 0..200 {
+            if ok(&cassette(e)) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("the details never got there: {}", cassette(e));
+    };
+
+    e.record(0);
+    // What a CSAVE of a one-line BASIC program puts on the cassette port, as levels.
+    let tape = trs80_tape::basic_tape(b'A', &[0x00, 0x1A, 0x2B, 0x00, 0x00, 0x00]);
+    let g = trs80_tape::Geometry::BAUD_500;
+    let pulses = trs80_tape::pulse::encode_bytes(&tape, &g, 10_000);
+    let half = g.pulse_width / 2;
+    let events: Vec<CasEvent> = pulses
+        .instants
+        .iter()
+        .flat_map(|&t| {
+            [
+                CasEvent::Level {
+                    cycle: t - half,
+                    level: 1,
+                },
+                CasEvent::Level { cycle: t, level: 2 },
+                CasEvent::Level {
+                    cycle: t + half,
+                    level: 0,
+                },
+            ]
+        })
+        .collect();
+    e.session.with(move |c| c.tape.feed(&events, 0));
+    settled(&e, &|c| c["unsavedTake"] == true);
+    let c = cassette(&e);
+    assert!(
+        c["recordingLine"]
+            .as_str()
+            .unwrap()
+            .contains("recording on deck 0"),
+        "{c}"
+    );
+    assert_eq!(c["takeName"], "recording.cas");
+
+    e.stop_recording();
+    std::fs::write(media.join("recording.cas"), b"kept").unwrap();
+    settled(&e, &|c| c["takeName"] == "recording 2.cas");
+    let refused = e.save_tape("media/recording").unwrap_err();
+    assert!(refused.contains("already there"), "{refused}");
+    assert_eq!(std::fs::read(media.join("recording.cas")).unwrap(), b"kept");
+
+    e.save_tape("media/prog").expect("saved");
+    let saved = std::fs::read(media.join("prog.cas")).unwrap();
+    assert!(
+        matches!(
+            trs80_tape::parse_tape(&saved),
+            Some(trs80_tape::TapeFile::Basic { .. })
+        ),
+        "the take decodes as the program CSAVEd"
+    );
+    settled(&e, &|c| c["unsavedTake"] == false);
+}
+
+/// The media sheet can fill every drive the machine has and only those, write-protect a
+/// disk, rewind a tape and make a blank disk. Its rows went into drive 0 and deck 0 alone,
+/// it listed four drives on a two-drive machine, and none of the rest was offered.
+#[test]
+fn every_drive_there_is_can_be_filled_protected_and_blanked() {
+    let e = Emu::new(
+        MachineConfig::ei_48k_disk(),
+        temp_root("drives"),
+        Look::default(),
+    )
+    .unwrap();
+    let media = e.root.join("media");
+    std::fs::create_dir_all(&media).unwrap();
+    let details =
+        |e: &Emu| -> serde_json::Value { serde_json::from_str(&e.details()).unwrap() };
+    let settled = |e: &Emu, ok: &dyn Fn(&serde_json::Value) -> bool| {
+        for _ in 0..200 {
+            if ok(&details(e)) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("the details never got there: {}", details(e));
+    };
+
+    let d = details(&e);
+    let present: Vec<bool> = d["disk"]["drives"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|drive| drive["present"] == true)
+        .collect();
+    assert_eq!(present, [true, true, false, false]);
+    assert_eq!(d["disk"]["targets"].as_array().unwrap().len(), 2);
+    assert_eq!(d["disk"]["insertSays"], "Insert in drive 0");
+    assert_eq!(d["disk"]["blankName"], "blank.dsk");
+    assert_eq!(
+        d["cassette"]["targets"].as_array().unwrap().len(),
+        2,
+        "an EI selects deck 1"
+    );
+
+    e.new_blank_disk(0, "media/blank.dsk")
+        .expect("a blank disk");
+    assert!(media.join("blank.dsk").exists());
+    let refused = e.new_blank_disk(1, "media/blank.dsk").unwrap_err();
+    assert!(
+        refused.contains("blank.dsk"),
+        "never over a file already there: {refused}"
+    );
+    settled(&e, &|d| d["disk"]["insertSays"] == "Insert in drive 1");
+    let d = details(&e);
+    assert_eq!(
+        d["disk"]["targets"][0]["says"],
+        "Drive 0 — blank.dsk (swap)"
+    );
+    assert_eq!(d["disk"]["blankName"], "blank 2.dsk");
+
+    e.protect_disk(0, true).unwrap();
+    settled(&e, &|d| d["disk"]["drives"][0]["writeProtect"] == true);
+    assert!(
+        e.protect_disk(1, true).is_err(),
+        "an empty drive has nothing to protect"
+    );
+    e.rewind_tape(0);
+
+    let bare = emu("bare-decks");
+    let d = details(&bare);
+    assert_eq!(d["cassette"]["targets"].as_array().unwrap().len(), 1);
+    assert_eq!(d["cassette"]["decks"][1]["usable"], false);
+}
+
+/// A disk whose file cannot be written stays write-protected. The protection could be taken
+/// off, and the drive then took writes that could never be put back: the eject that tried
+/// failed.
+#[test]
+fn a_read_only_disk_cannot_be_unprotected() {
+    let e = Emu::new(
+        MachineConfig::ei_48k_disk(),
+        temp_root("read-only"),
+        Look::default(),
+    )
+    .unwrap();
+    std::fs::create_dir_all(e.root.join("media")).unwrap();
+    e.new_blank_disk(0, "media/fixed.dsk")
+        .expect("a blank disk");
+    let file = e.root.join("media/fixed.dsk");
+    let mut perms = std::fs::metadata(&file).unwrap().permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(&file, perms).unwrap();
+    let said = e
+        .protect_disk(0, false)
+        .expect_err("the protection came off a read-only file");
+    assert!(said.contains("fixed.dsk"), "{said}");
+    e.shutdown();
+}
+
+/// A paste says what it typed and what it left out, in the desktop's words, and nothing
+/// typeable is refused rather than doing nothing without a word.
+#[test]
+fn a_paste_says_what_it_typed() {
+    let e = emu("paste");
+    assert_eq!(e.type_text("PRINT 1\r\n").unwrap(), "typing 8 characters");
+    assert!(e
+        .type_text("PRINT \u{20AC}")
+        .unwrap()
+        .contains("1 character has no key"));
+    assert!(e.type_text("\u{20AC}").is_err());
+}
+
+/// The engine says which it is, and the diagnostics carry what a maintainer asks for
+/// first, under a heading each, the same on both phones.
+#[test]
+fn the_engine_and_the_diagnostics_say_what_a_report_needs() {
+    let about: serde_json::Value = serde_json::from_str(&Emu::about_json()).unwrap();
+    for key in ["engine", "commit", "snapshot", "target", "report"] {
+        assert!(about.get(key).is_some(), "{key} missing: {about}");
+    }
+    assert_eq!(about["engine"], env!("CARGO_PKG_VERSION"));
+    assert!(
+        about["report"].as_str().unwrap().ends_with("/issues"),
+        "{about}"
+    );
+    let e = emu("diagnostics");
+    let text = e.diagnostics();
+    for heading in [
+        "## engine",
+        "## machine",
+        "## media",
+        "## running",
+        "## sound",
+    ] {
+        assert!(text.contains(heading), "{heading} missing: {text}");
+    }
+    assert!(text.contains("16K"), "{text}");
+    assert!(text.contains("drive 0: empty"), "{text}");
+    assert!(text.contains("deck 0: empty"), "{text}");
+    e.shutdown();
+}
+
+/// A state file that will not load says why in the agent's words: a newer build's by its
+/// version, a tape as not a saved state. The phones decoded the whole file first, so both
+/// came back as the codec's own text.
+#[test]
+fn a_state_file_that_will_not_load_says_why() {
+    let mut e = emu("state-why");
+    let root = e.root.clone();
+    let mut newer = postcard::to_allocvec(&99u16).unwrap();
+    newer.extend([0u8; 64]);
+    std::fs::write(root.join("newer.snap"), newer).unwrap();
+    let said = e.load_state("newer.snap").unwrap_err();
+    assert!(said.contains("newer"), "{said}");
+    assert!(said.contains("newer.snap"), "{said}");
+    std::fs::write(root.join("tape.snap"), [0u8; 256]).unwrap();
+    let said = e.load_state("tape.snap").unwrap_err();
+    assert!(said.contains("not a saved state"), "{said}");
+    e.shutdown();
+}
+
+/// Power and a load can be undone, once: both throw away what is in memory, and on a phone
+/// Power is one tap on the toolbar. Nothing kept, nothing to undo.
+#[test]
+fn a_power_cycle_or_a_load_can_be_undone_once() {
+    use crate::abi::*;
+    let root = temp_root("undo");
+    std::fs::create_dir_all(root.join("saves")).unwrap();
+    let mut e = Emu::new(MachineConfig::base_16k(), root, Look::default()).unwrap();
+    assert!(e.file_op(OP_UNDO, 0, "").is_err(), "nothing to undo yet");
+    e.session.with(|c| c.machine.poke(0x7000, 0xA5));
+    e.reset(true);
+    assert_ne!(e.session.with(|c| c.machine.peek(0x7000)), 0xA5);
+    assert_eq!(e.file_op(OP_UNDO, 0, "").unwrap(), "undid the power cycle");
+    assert_eq!(e.session.with(|c| c.machine.peek(0x7000)), 0xA5);
+    assert!(e.file_op(OP_UNDO, 0, "").is_err(), "once");
+
+    e.file_op(OP_SAVE_STATE, 0, "saves/quick.snap").unwrap();
+    e.session.with(|c| c.machine.poke(0x7000, 0x5A));
+    e.file_op(OP_LOAD_STATE, 0, "saves/quick.snap").unwrap();
+    assert_eq!(e.session.with(|c| c.machine.peek(0x7000)), 0xA5);
+    assert_eq!(e.file_op(OP_UNDO, 0, "").unwrap(), "undid the load");
+    assert_eq!(e.session.with(|c| c.machine.peek(0x7000)), 0x5A);
+    e.shutdown();
+}
+
+/// A state loaded on another machine says which machine it was saved on. The one slot
+/// serves every machine, and after Apply or a store switch Load said only that the machine
+/// differed: the fingerprint is a hash, so nobody could tell which one to go back to.
+#[test]
+fn a_state_loaded_on_another_machine_names_the_one_it_was_saved_on() {
+    use crate::abi::*;
+    let root = temp_root("saved-on");
+    std::fs::create_dir_all(root.join("saves")).unwrap();
+    let mut e = Emu::new(MachineConfig::base_16k(), root, Look::default()).unwrap();
+    e.file_op(OP_SAVE_STATE, 0, "saves/quick.snap").unwrap();
+    e.reconfigure_spec("ei-48k").unwrap();
+    let said = e.file_op(OP_LOAD_STATE, 0, "saves/quick.snap").unwrap_err();
+    let was = MachineConfig::base_16k().describe();
+    assert!(said.contains(&format!("saved on {was}")), "{said}");
+    assert!(said.contains("Settings"), "{said}");
+    e.shutdown();
+}
+
+/// A file operation answers with the sentence to show, in the desktop's words and with the
+/// bare file name. Both apps wrote their own: "disks written back" after every flush, with
+/// no disk in at all, and "drive 0 emptied" when its changes had just been written back.
+#[test]
+fn a_file_operation_says_what_it_did() {
+    use crate::abi::*;
+    let root = temp_root("said");
+    std::fs::create_dir_all(root.join("media")).unwrap();
+    let mut e = Emu::new(MachineConfig::ei_48k_disk(), root, Look::default()).unwrap();
+    let scribble = |e: &Emu| {
+        e.session.with(|c| {
+            let fdc = c.machine.hw.fdc.as_mut().unwrap();
+            fdc.drives[1].track_mut(0).unwrap().bytes[100] ^= 0xFF;
+        })
+    };
+    assert_eq!(
+        e.file_op(OP_FLUSH_DISKS, 0, "").unwrap(),
+        "nothing to write back"
+    );
+    assert_eq!(
+        e.file_op(OP_NEW_BLANK_DISK, 1, "media/blank.dsk").unwrap(),
+        "drive 1: a blank disk, blank.dsk"
+    );
+    scribble(&e);
+    assert_eq!(
+        e.file_op(OP_FLUSH_DISKS, 0, "").unwrap(),
+        "1 disk written back"
+    );
+    scribble(&e);
+    assert_eq!(
+        e.file_op(OP_EJECT_DISK, 1, "").unwrap(),
+        "drive 1 ejected, changes written back"
+    );
+    assert_eq!(
+        e.file_op(OP_INSERT_DISK, 1, "media/blank.dsk").unwrap(),
+        "drive 1: blank.dsk"
+    );
+    assert_eq!(e.file_op(OP_EJECT_DISK, 1, "").unwrap(), "drive 1 ejected");
+    assert_eq!(e.file_op(OP_EJECT_TAPE, 0, "").unwrap(), "deck 0 ejected");
+    e.shutdown();
+}
+
+/// The details blob names the things a panel has to show.
+///
+/// A shape test, not a value test: the app decodes this into a data class, and a
+/// renamed field is a silently empty panel rather than a compile error.
+#[test]
+fn the_details_carry_what_the_panels_read() {
+    let e = emu("details");
+    let json: serde_json::Value =
+        serde_json::from_str(&e.details()).expect("details must be valid JSON");
+    for path in ["machine", "disk", "cassette", "display", "audio"] {
+        assert!(json.get(path).is_some(), "{path} is missing");
+    }
+    assert_eq!(json["machine"]["ram"], "K16");
+    assert_eq!(json["machine"]["ei"], false);
+    assert_eq!(json["disk"]["drives"].as_array().unwrap().len(), 4);
+    assert_eq!(json["cassette"]["decks"].as_array().unwrap().len(), 2);
+    assert_eq!(json["audio"]["on"], false, "sound starts off");
+}
+
+/// Sound opens and closes, and the lamp follows it.
+#[test]
+fn the_sound_lamp_follows_the_audio_path() {
+    let mut e = emu("audio");
+    // `Sound` is the last lamp; `Idle` is 1 and `Live` is 2.
+    assert_eq!(e.lamps()[6] & 0b11, 1, "sound starts off");
+    e.set_audio(true).unwrap();
+    assert!(e.audio_on());
+    assert_eq!(e.lamps()[6] & 0b11, 2);
+    e.set_audio(false).unwrap();
+    assert_eq!(e.lamps()[6] & 0b11, 1);
+
+    // And with no device open, a pull is silence rather than stale frames.
+    let mut buf = [1.0f32; 16];
+    assert_eq!(e.pull_audio(&mut buf), 0);
+    assert_eq!(buf, [0.0; 16]);
+}
+
+/// The audio thread's port is the same one through rebuilds, and pulling from it while the
+/// machine is replaced is safe.
+///
+/// The audio thread pulled through the machine itself, which a rebuild replaces whole while
+/// it runs: two threads on one `&mut`, and the old ring dropped under a pull in flight.
+#[test]
+fn the_audio_port_outlives_a_rebuild() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let mut e = emu("audio-port");
+    e.set_audio(true).unwrap();
+    let port = e.audio_port();
+    let stop = Arc::new(AtomicBool::new(false));
+    let pulling = {
+        let (port, stop) = (Arc::clone(&port), Arc::clone(&stop));
+        std::thread::spawn(move || {
+            let mut buf = [0.0f32; 256];
+            let mut pulls = 0u64;
+            while !stop.load(Ordering::Relaxed) {
+                port.pull(&mut buf);
+                pulls += 1;
+            }
+            pulls
+        })
+    };
+    for _ in 0..20 {
+        e.reconfigure(MachineConfig::base_16k()).unwrap();
+    }
+    stop.store(true, Ordering::Relaxed);
+    assert!(pulling.join().unwrap() > 0);
+    assert!(
+        Arc::ptr_eq(&port, &e.audio_port()),
+        "a new port after a rebuild"
+    );
+    assert!(port.on() && e.audio_on(), "and sound still on");
+
+    e.set_audio(false).unwrap();
+    let mut buf = [1.0f32; 16];
+    assert_eq!(port.pull(&mut buf), 0);
+    assert_eq!(buf, [0.0; 16], "silence once sound is off");
+}
+
+/// **Compile changes nothing in the machine.** That is what makes it the button you can
+/// lean on while fixing errors.
+#[test]
+fn compiling_does_not_touch_the_machine_and_injecting_does() {
+    let mut e = emu("compile");
+    let src = "\tORG\t7D00h\nGO:\tDEFB\t0C9h\n\tEND\tGO\n";
+
+    let report: serde_json::Value =
+        serde_json::from_str(&e.assemble(src, 0x7D00, false, false)).expect("json");
+    assert_eq!(report["report"]["ok"], true, "{report}");
+    assert!(report.get("loaded").is_none(), "compile must not load");
+    assert_ne!(
+        e.session.with(|c| c.machine.peek(0x7D00)),
+        0xC9,
+        "compile must not write"
+    );
+
+    let done: serde_json::Value =
+        serde_json::from_str(&e.assemble(src, 0x7D00, true, false)).expect("json");
+    assert_eq!(done["loaded"]["wrote"], 1, "{done}");
+    assert_eq!(e.session.with(|c| c.machine.peek(0x7D00)), 0xC9);
+}
+
+/// A program with nowhere to go is refused whole, and says why.
+///
+/// Half-loading turns a readable message into a hung machine.
+#[test]
+fn a_program_that_would_not_fit_is_refused_and_says_why() {
+    let mut e = emu("nofit");
+    // The test machine is 16K, so RAM stops at 7FFF.
+    let out: serde_json::Value =
+        serde_json::from_str(&e.assemble("\tORG\t9000h\n\tDEFB\t1,2,3\n", 0x7D00, true, true))
+            .expect("json");
+    assert_eq!(out["report"]["ok"], true, "it assembles perfectly well");
+    assert!(out.get("loaded").is_none(), "but nothing was loaded");
+    assert!(
+        out["refused"]
+            .as_str()
+            .unwrap_or("")
+            .contains("past the top"),
+        "{out}"
+    );
+    assert_ne!(e.session.with(|c| c.machine.peek(0x9000)), 1);
+}

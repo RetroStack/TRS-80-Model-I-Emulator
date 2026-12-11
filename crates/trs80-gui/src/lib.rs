@@ -2003,6 +2003,7 @@ mod tests {
         own!("addr.rs"),
         own!("browser.rs"),
         own!("chat/mod.rs"),
+        own!("chat/form.rs"),
         own!("chat/keys.rs"),
         own!("courier.rs"),
         own!("debugger.rs"),

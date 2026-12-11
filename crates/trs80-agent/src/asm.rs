@@ -977,6 +977,32 @@ pub enum Start {
     Run,
 }
 
+/// Write each segment into the machine and read it back: how many bytes were written, and the
+/// ranges that did not store, as `9000-9002`. [`load`] and the file tool's `load cmd` both call
+/// this; each had the loop, and once only one of them read back.
+///
+/// Through `poke`, which drops a write to ROM or to RAM that is not fitted and says nothing:
+/// reading each segment back is the only honest check, and costs one mailbox turn a segment.
+pub fn write_segments(session: &Session, segments: &[trs80_asm::Segment]) -> (u32, Vec<String>) {
+    let mut wrote = 0u32;
+    let mut lost: Vec<String> = Vec::new();
+    for seg in segments {
+        let (org, bytes) = (seg.org, seg.bytes.clone());
+        wrote += bytes.len() as u32;
+        let stuck = session.with(move |ctx| {
+            ctx.machine.write_bytes(org, &bytes);
+            (0..bytes.len()).all(|i| ctx.machine.peek(org.wrapping_add(i as u16)) == bytes[i])
+        });
+        if !stuck {
+            lost.push(format!(
+                "{org:04X}-{:04X}",
+                org.wrapping_add(seg.bytes.len().saturating_sub(1) as u16)
+            ));
+        }
+    }
+    (wrote, lost)
+}
+
 /// Put a build into the machine, and optionally send it there.
 ///
 /// **Reads every segment back.** `Machine::write_bytes` goes through `poke`, which drops a
@@ -997,22 +1023,7 @@ pub fn load(session: &Session, built: &Built, start: Start) -> Loaded {
         };
     };
 
-    let mut wrote = 0u32;
-    let mut lost: Vec<String> = Vec::new();
-    for seg in &image.segments {
-        let (org, bytes) = (seg.org, seg.bytes.clone());
-        wrote += bytes.len() as u32;
-        let stuck = session.with(move |ctx| {
-            ctx.machine.write_bytes(org, &bytes);
-            (0..bytes.len()).all(|i| ctx.machine.peek(org.wrapping_add(i as u16)) == bytes[i])
-        });
-        if !stuck {
-            lost.push(format!(
-                "{org:04X}-{:04X}",
-                org.wrapping_add(seg.bytes.len().saturating_sub(1) as u16)
-            ));
-        }
-    }
+    let (wrote, lost) = write_segments(session, &image.segments);
 
     // Only jump if all of it arrived. Starting a program that is missing a piece is a way to
     // turn a clear error message into a hung machine.
@@ -1517,6 +1528,28 @@ mod tests {
         assert_eq!(a.printer, None, "{a:?}");
         assert_eq!(a.sound, None, "{a:?}");
         assert_eq!(a.rs232, None, "{a:?}");
+    }
+
+    /// Segments are written and read back by one function, which `load` and the file tool's
+    /// `load cmd` both call: each had the loop, and once only one of them read back. A segment
+    /// above the installed RAM is named; one below it is not.
+    #[test]
+    fn segments_are_written_and_what_did_not_store_is_named() {
+        let s = session(RamSize::K16);
+        let segments = [
+            trs80_asm::Segment {
+                org: 0x7D00,
+                bytes: vec![1, 2, 3],
+            },
+            trs80_asm::Segment {
+                org: 0x9000,
+                bytes: vec![4, 5],
+            },
+        ];
+        let (wrote, lost) = write_segments(&s, &segments);
+        assert_eq!(wrote, 5);
+        assert_eq!(lost, vec!["9000-9001".to_string()]);
+        assert_eq!(s.with(|c| c.machine.peek(0x7D02)), 3);
     }
 
     /// The gutter's data survives the trip, and the report is JSON a phone can read.

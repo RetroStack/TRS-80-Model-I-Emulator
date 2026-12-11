@@ -2432,16 +2432,12 @@ fn tool(args: ToolArgs) -> Result<()> {
         match agent.dispatch_json(call) {
             Ok(r) => {
                 println!("{}", r.header);
-                match &r.body {
-                    // A body ends the line it is on, so consecutive replies do not run
-                    // together — `START=7D00` and the next `ok t=…` were one line before.
-                    Body::Text(t) if !t.trim().is_empty() => {
-                        println!("{}", t.trim_end_matches('\n'))
-                    }
-                    Body::Image { mime, base64 } => {
-                        println!("[{mime}, {} base64 chars]", base64.len())
-                    }
-                    _ => {}
+                // A body ends the line it is on, so consecutive replies do not run
+                // together — `START=7D00` and the next `ok t=…` were one line before.
+                if let Some(text) = r.text_body() {
+                    println!("{text}");
+                } else if let Body::Image { mime, base64 } = &r.body {
+                    println!("[{mime}, {} base64 chars]", base64.len())
                 }
                 // The typed values behind the prose. Only the HTTP front end ever saw
                 // these, so a script driving `trs80 tool` had to recover an entry

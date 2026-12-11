@@ -304,29 +304,9 @@ impl Agent {
                 let image = trs80_asm::out::read_cmd(&bytes)
                     .map_err(|e| bad(format!("{}: {e}", path.display())))?;
                 self.program = Some(image.clone());
-                let mut wrote = 0usize;
-                // Where the bytes did not stick. `write_bytes` goes through `poke`,
-                // which drops a write to ROM or to RAM that is not fitted and says
-                // nothing — so a `/CMD` with a segment above 7FFF on a 16K machine would
-                // otherwise report "loaded N bytes" while being half missing. Reading
-                // each segment back is the only honest check, and it costs one mailbox
-                // turn that a load has already paid for.
-                let mut lost: Vec<String> = Vec::new();
-                for seg in &image.segments {
-                    let (org, bytes) = (seg.org, seg.bytes.clone());
-                    wrote += bytes.len();
-                    let stuck = self.session.with(move |ctx| {
-                        ctx.machine.write_bytes(org, &bytes);
-                        (0..bytes.len())
-                            .all(|i| ctx.machine.peek(org.wrapping_add(i as u16)) == bytes[i])
-                    });
-                    if !stuck {
-                        lost.push(format!(
-                            "{org:04X}-{:04X}",
-                            org.wrapping_add(seg.bytes.len().saturating_sub(1) as u16)
-                        ));
-                    }
-                }
+                // Where the bytes did not stick: a `/CMD` with a segment above 7FFF on a
+                // 16K machine would otherwise report "loaded N bytes" half missing.
+                let (wrote, lost) = crate::asm::write_segments(&self.session, &image.segments);
                 self.seen = None;
                 data = Some(serde_json::json!({
                     "entry": image.entry,

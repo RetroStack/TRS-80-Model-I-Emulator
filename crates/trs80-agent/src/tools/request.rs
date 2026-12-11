@@ -433,6 +433,16 @@ impl Response {
         self.data.as_ref()?.get("entry")?.as_u64().map(|v| v as u16)
     }
 
+    /// The text after the header, as the CLI prints it and the MCP server sends it: without the
+    /// newlines that end it, and `None` for no text or text that is only whitespace. HTTP sends
+    /// the text as it came, which is the wire's own choice.
+    pub fn text_body(&self) -> Option<&str> {
+        match &self.body {
+            Body::Text(t) if !t.trim().is_empty() => Some(t.trim_end_matches('\n')),
+            _ => None,
+        }
+    }
+
     /// The body alone, for a person to read.
     ///
     /// The header line is for a model. Shown in a one-line status bar it was all anyone saw
@@ -788,4 +798,26 @@ pub(super) fn disk_format_of(path: &std::path::Path) -> Result<trs80_disk::Forma
                 path.display()
             ))
         })
+}
+
+#[cfg(test)]
+mod text_tests {
+    use super::*;
+
+    fn said(body: Body) -> Response {
+        Response {
+            header: "ok".into(),
+            body,
+            data: None,
+        }
+    }
+
+    /// The text after the header, as the CLI prints it and the MCP server sends it: without the
+    /// newlines that end it, and nothing for text that is only whitespace. Each wrote the rule.
+    #[test]
+    fn a_reply_s_text_is_trimmed_and_blank_text_is_none() {
+        assert_eq!(said(Body::Text("A=1\n\n".into())).text_body(), Some("A=1"));
+        assert_eq!(said(Body::Text("  \n".into())).text_body(), None);
+        assert_eq!(said(Body::Empty).text_body(), None);
+    }
 }

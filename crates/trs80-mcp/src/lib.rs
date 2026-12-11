@@ -468,14 +468,10 @@ pub fn handle(agent: &mut Agent, method: &str, params: Value) -> Result<Value, (
 
 fn content_blocks(r: &trs80_agent::Response) -> Value {
     let mut blocks = vec![json!({"type": "text", "text": r.header})];
-    match &r.body {
-        Body::Text(t) if !t.trim().is_empty() => {
-            blocks.push(json!({"type": "text", "text": t.trim_end_matches('\n')}));
-        }
-        Body::Image { mime, base64 } => {
-            blocks.push(json!({"type": "image", "data": base64, "mimeType": mime}));
-        }
-        _ => {}
+    if let Some(text) = r.text_body() {
+        blocks.push(json!({"type": "text", "text": text}));
+    } else if let Body::Image { mime, base64 } = &r.body {
+        blocks.push(json!({"type": "image", "data": base64, "mimeType": mime}));
     }
     json!(blocks)
 }

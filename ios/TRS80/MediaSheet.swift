@@ -320,3 +320,141 @@ private struct MediaTabs: View {
         .padding(.horizontal, 12)
     }
 }
+
+enum MediaAction { case disk, tape, program }
+
+/// Where a take is saved: `media/` and a plain file name, the one offered when nothing was
+/// typed, and `.cas` when the name has no extension. `nil` for a name that is not a plain file
+/// name. The bridge refuses a file already there, so nothing in the library is written over.
+func takeFile(_ typed: String, offered: String) -> String? {
+    var name = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+    if name.isEmpty { name = offered.trimmingCharacters(in: .whitespacesAndNewlines) }
+    if name.isEmpty || name.hasPrefix(".") || name.contains("/") || name.contains("\\") {
+        return nil
+    }
+    return "media/" + (name.contains(".") ? name : "\(name).cas")
+}
+
+/// Whether Record has to ask first: arming again throws away a take that was not saved.
+func recordAsks(unsavedTake: Bool, recording: Bool) -> Bool { unsavedTake && !recording }
+
+/// One file, with the button that does the right thing with it.
+///
+/// The extension decides, and the button says which. One "Load" that behaves differently
+/// depending on something the person cannot see is how a disk ends up in a deck.
+/// Where a library row can put a disk or a tape, as the bridge words it: the slot a tap fills
+/// and what the button says, and every slot there is, each named with what is in it.
+struct SlotChoice {
+    let says: String
+    let into: Int
+    let targets: [(slot: Int, says: String)]
+
+    /// From the details' `disk` or `cassette`; `nil` where there is nowhere to put one.
+    init?(_ json: [String: Any]?) {
+        guard let json, let into = json["insertInto"] as? Int else { return nil }
+        self.into = into
+        says = json["insertSays"] as? String ?? ""
+        targets = (json["targets"] as? [[String: Any]] ?? []).map {
+            (slot: $0["slot"] as? Int ?? 0, says: $0["says"] as? String ?? "")
+        }
+    }
+
+    /// Whether there is anything to choose between, and so a menu to offer.
+    var choosable: Bool { targets.count > 1 }
+}
+
+/// A drive's line under its disk: the track, and whether it was written to or is protected.
+func slotLine(track: Int, dirty: Bool, protected: Bool) -> String {
+    (["track \(track)"] + (dirty ? ["written to"] : []) + (protected ? ["write-protected"] : []))
+        .joined(separator: " · ")
+}
+
+struct LibraryRow: View {
+    let file: URL
+    let diskChoice: SlotChoice?
+    let tapeChoice: SlotChoice?
+    let onLoad: (MediaAction, Int) -> Void
+
+    /// The host's table, which says what the desktop and the agent say about the same file.
+    private var media: MediaKind? { MediaKind.of(file.lastPathComponent, in: Machine.media) }
+
+    private var action: MediaAction? {
+        switch media?.kind {
+        case "disk": .disk
+        case "tape": .tape
+        case "program": .program
+        default: nil
+        }
+    }
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading) {
+                Text(file.lastPathComponent).lineLimit(1)
+                Text([size, media?.hint].compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            // A disk or a tape goes where the bridge says a tap puts it, the first empty slot,
+            // and the others are a menu away: it went into drive 0 or deck 0, whatever was there.
+            if let action, let choice = action == .disk ? diskChoice : action == .tape ? tapeChoice : nil {
+                Button(choice.says) { onLoad(action, choice.into) }.buttonStyle(.bordered)
+                if choice.choosable {
+                    Menu("Other…") {
+                        ForEach(choice.targets, id: \.slot) { target in
+                            Button(target.says) { onLoad(action, target.slot) }
+                        }
+                    }
+                }
+            } else if let action, action == .program, let button = media?.button {
+                Button(button) { onLoad(action, 0) }.buttonStyle(.bordered)
+            } else if let action {
+                // A disk with no controller to put it in, or a tape with no deck.
+                Text(action == .disk ? "no floppy controller" : "no deck")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                // Said rather than hidden: a file that is here and cannot be used is a
+                // question, and a row with no button does not answer it.
+                Text(media?.whyNot ?? "not a tape, disk or program")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var size: String {
+        human((try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+    }
+}
+
+/// A size as a person reads it.
+func human(_ bytes: Int) -> String {
+    if bytes < 1024 { return "\(bytes) B" }
+    if bytes < 1024 * 1024 { return String(format: "%.0f KB", Double(bytes) / 1024) }
+    return String(format: "%.1f MB", Double(bytes) / (1024 * 1024))
+}
+
+/// Which of the media sheet's two tabs is showing.
+enum MediaTab {
+    case library, store
+}
+
+/// A tab's name: the one showing is in the accent colour, heavier, and underlined, so it is told
+/// apart without the colour. The media sheet's tabs and the editor panel's share it.
+struct TabLabel: View {
+    let name: String
+    let selected: Bool
+
+    var body: some View {
+        Text(name)
+            .fontWeight(selected ? .semibold : .regular)
+            .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+            .padding(.horizontal, 8)
+            .frame(minHeight: 44)
+            .overlay(alignment: .bottom) {
+                if selected {
+                    Rectangle().fill(Color.accentColor).frame(height: 2).padding(.horizontal, 8)
+                }
+            }
+            .contentShape(Rectangle())
+    }
+}

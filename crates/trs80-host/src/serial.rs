@@ -25,31 +25,18 @@ const TRANSCRIPT_MAX: usize = 1 << 20;
 /// as lost: about a minute of 9600 baud.
 const PENDING_MAX: usize = 1 << 16;
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum SerialError {
+    #[error(transparent)]
     Io(std::io::Error),
     /// The endpoint spelling was not one of the ones that exist.
+    #[error("unknown serial endpoint {0:?}; use none, loopback, tcp:HOST:PORT or listen:PORT")]
     Unknown(String),
     /// A failure with the endpoint or file it happened to: "Connection refused" alone does
     /// not say which address was refused.
+    #[error("{0}")]
     Named(String),
 }
-
-impl std::fmt::Display for SerialError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            SerialError::Io(e) => write!(f, "{e}"),
-            SerialError::Named(m) => f.write_str(m),
-            SerialError::Unknown(s) => write!(
-                f,
-                "unknown serial endpoint {s:?}; use none, loopback, \
-                 tcp:HOST:PORT or listen:PORT"
-            ),
-        }
-    }
-}
-
-impl std::error::Error for SerialError {}
 
 impl From<std::io::Error> for SerialError {
     fn from(e: std::io::Error) -> Self {
@@ -879,5 +866,25 @@ mod tests {
         assert_eq!(host.save(&p).unwrap(), 5);
         assert_eq!(std::fs::read(&p).unwrap(), b"HELLO");
         let _ = std::fs::remove_file(&p);
+    }
+
+    /// What each refusal says, pinned word for word.
+    #[test]
+    fn every_serial_error_says_what_it_says() {
+        let io = || std::io::Error::new(std::io::ErrorKind::NotFound, "gone");
+        let said = [
+            SerialError::Io(io()),
+            SerialError::Unknown("modem".into()),
+            SerialError::Named("connecting to tcp:x:1: gone".into()),
+        ]
+        .map(|e| e.to_string());
+        assert_eq!(
+            said,
+            [
+                "gone",
+                "unknown serial endpoint \"modem\"; use none, loopback, tcp:HOST:PORT or listen:PORT",
+                "connecting to tcp:x:1: gone",
+            ]
+        );
     }
 }

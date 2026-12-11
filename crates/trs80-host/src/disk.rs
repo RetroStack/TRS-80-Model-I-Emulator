@@ -12,41 +12,28 @@ use std::path::{Path, PathBuf};
 use trs80_core::Machine;
 use trs80_disk::{detect, DiskImage, Format, ImageError, Layout};
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum DiskError {
+    #[error(transparent)]
     Io(std::io::Error),
     /// An io failure with the file it happened to, for the cases that know it.
+    #[error("{0}")]
     Named(String),
+    #[error(transparent)]
     Image(ImageError),
     /// There is no such drive on this machine, or no controller at all.
+    #[error("there is no drive {0} on this machine")]
     NoDrive(usize),
     /// Nothing is in the drive.
+    #[error("drive {0} is empty")]
     Empty(usize),
     /// The disk was written but the file it came from cannot be written back.
+    #[error("{} cannot be written back to", .0.display())]
     ReadOnlyFile(PathBuf),
     /// Something is already there, and this call was not told it could replace it.
+    #[error("{}", crate::files::already_there(.0, "force", "overwrite"))]
     Exists(PathBuf),
 }
-
-impl std::fmt::Display for DiskError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            DiskError::Io(e) => write!(f, "{e}"),
-            DiskError::Named(m) => f.write_str(m),
-            DiskError::Image(e) => write!(f, "{e}"),
-            DiskError::NoDrive(n) => write!(f, "there is no drive {n} on this machine"),
-            DiskError::Empty(n) => write!(f, "drive {n} is empty"),
-            DiskError::ReadOnlyFile(p) => {
-                write!(f, "{} cannot be written back to", p.display())
-            }
-            DiskError::Exists(p) => {
-                f.write_str(&crate::files::already_there(p, "force", "overwrite"))
-            }
-        }
-    }
-}
-
-impl std::error::Error for DiskError {}
 
 impl From<std::io::Error> for DiskError {
     fn from(e: std::io::Error) -> Self {
@@ -976,5 +963,33 @@ mod tests {
             "every track but 0 is double density"
         );
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// What each refusal says, pinned word for word.
+    #[test]
+    fn every_disk_error_says_what_it_says() {
+        let io = || std::io::Error::new(std::io::ErrorKind::NotFound, "gone");
+        let said = [
+            DiskError::Io(io()),
+            DiskError::Named("reading x.dsk: gone".into()),
+            DiskError::Image(ImageError::Unrecognised),
+            DiskError::NoDrive(2),
+            DiskError::Empty(1),
+            DiskError::ReadOnlyFile(PathBuf::from("a.dsk")),
+            DiskError::Exists(PathBuf::from("a.dsk")),
+        ]
+        .map(|e| e.to_string());
+        assert_eq!(
+            said,
+            [
+                "gone",
+                "reading x.dsk: gone",
+                "not a DMK, JV3 or JV1 disk image",
+                "there is no drive 2 on this machine",
+                "drive 1 is empty",
+                "a.dsk cannot be written back to",
+                "a.dsk already exists; pass force to overwrite it",
+            ]
+        );
     }
 }

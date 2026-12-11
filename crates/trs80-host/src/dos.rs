@@ -20,14 +20,16 @@ pub struct DosLibrary {
     dirs: Vec<PathBuf>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum DosError {
     /// The name is not one this build knows.
+    #[error("unknown operating system {asked:?}; this build knows {}", known.join(", "))]
     Unknown {
         asked: String,
         known: Vec<&'static str>,
     },
     /// A known system whose image is not here yet.
+    #[error("{}", missing(*dos, searched))]
     Missing { dos: Dos, searched: Vec<PathBuf> },
 }
 
@@ -42,36 +44,23 @@ impl DosError {
     }
 }
 
-impl std::fmt::Display for DosError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            DosError::Unknown { asked, known } => write!(
-                f,
-                "unknown operating system {asked:?}; this build knows {}",
-                known.join(", ")
-            ),
-            // Naming every directory that was looked in is the difference between a
-            // dead end and an instruction.
-            DosError::Missing { dos, searched } => {
-                write!(
-                    f,
-                    "no image for {} ({}). Run `trs80 dos fetch {}`, or put {} in ",
-                    dos.title(),
-                    dos.name(),
-                    dos.name(),
-                    dos.filename()
-                )?;
-                if searched.is_empty() {
-                    return f.write_str("a directory on the search path");
-                }
-                let names: Vec<String> = searched.iter().map(|p| p.display().to_string()).collect();
-                f.write_str(&names.join(" or "))
-            }
-        }
+/// What to do about `dos` not being here: fetch it, or put it in one of the directories that
+/// were searched. Naming every directory that was looked in is the difference between a dead end
+/// and an instruction.
+fn missing(dos: Dos, searched: &[PathBuf]) -> String {
+    let start = format!(
+        "no image for {} ({}). Run `trs80 dos fetch {}`, or put {} in ",
+        dos.title(),
+        dos.name(),
+        dos.name(),
+        dos.filename()
+    );
+    if searched.is_empty() {
+        return start + "a directory on the search path";
     }
+    let names: Vec<String> = searched.iter().map(|p| p.display().to_string()).collect();
+    start + &names.join(" or ")
 }
-
-impl std::error::Error for DosError {}
 
 impl DosLibrary {
     /// The real constructor. Takes the directories rather than reading the environment,
@@ -232,5 +221,34 @@ mod tests {
     fn the_default_path_ends_at_a_local_disks_directory() {
         let lib = DosLibrary::from_env();
         assert_eq!(lib.dirs().last(), Some(&PathBuf::from("disks")));
+    }
+
+    /// What each refusal says, pinned word for word: the directories it searched, or the place
+    /// to put the image when it searched none.
+    #[test]
+    fn every_dos_error_says_what_it_says() {
+        let ldos = Dos::ALL[0];
+        let said = [
+            DosError::unknown("cpm"),
+            DosError::Missing {
+                dos: ldos,
+                searched: vec![],
+            },
+            DosError::Missing {
+                dos: ldos,
+                searched: vec![PathBuf::from("/a"), PathBuf::from("/b")],
+            },
+        ]
+        .map(|e| e.to_string());
+        assert_eq!(
+            said,
+            [
+                "unknown operating system \"cpm\"; this build knows ldos, trsdos23, newdos80",
+                "no image for LDOS 5.3.1 (ldos). Run `trs80 dos fetch ldos`, or put \
+                 ldos-5.3.1.dsk in a directory on the search path",
+                "no image for LDOS 5.3.1 (ldos). Run `trs80 dos fetch ldos`, or put \
+                 ldos-5.3.1.dsk in /a or /b",
+            ]
+        );
     }
 }

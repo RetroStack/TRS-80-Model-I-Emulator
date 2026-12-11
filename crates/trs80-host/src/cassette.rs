@@ -27,51 +27,45 @@ pub fn format_of(path: &Path) -> Format {
         .unwrap_or(Format::Cas)
 }
 
-#[derive(Debug)]
-pub enum TapeError {
+#[derive(Debug, thiserror::Error)]
+pub enum DeckError {
+    #[error(transparent)]
     Io(std::io::Error),
     /// A container this crate handed to `trs80-tape` and got a refusal from, a `.wav`'s
     /// included.
+    #[error(transparent)]
     Codec(trs80_tape::TapeError),
     /// The capture buffer overflowed, so the recording has a hole in it. Committing
     /// it anyway would produce a file that is silently short — the worst outcome this
     /// subsystem has, and far worse than refusing.
-    Incomplete {
-        dropped: u64,
-    },
+    #[error(
+        "recording is incomplete: {dropped} transitions were dropped, \
+         so the tape would be silently truncated"
+    )]
+    Incomplete { dropped: u64 },
+    #[error("nothing was recorded")]
     Empty,
     /// The machine has no such deck: deck 1 is the Expansion Interface's.
+    #[error("{}", no_deck(*.0))]
     NoDeck(usize),
     /// A failure with the file it happened to, as `DiskError::Named` carries one: with two
     /// decks and a recording, "No such file or directory" alone does not say which.
+    #[error("{0}")]
     Named(String),
 }
 
-impl std::fmt::Display for TapeError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            TapeError::Io(e) => write!(f, "{e}"),
-            TapeError::Codec(e) => write!(f, "{e}"),
-            TapeError::Incomplete { dropped } => write!(
-                f,
-                "recording is incomplete: {dropped} transitions were dropped, \
-                 so the tape would be silently truncated"
-            ),
-            TapeError::Empty => write!(f, "nothing was recorded"),
-            TapeError::NoDeck(1) => f.write_str(
-                "deck 1 is on the Expansion Interface, which this machine does not have",
-            ),
-            TapeError::NoDeck(n) => write!(f, "there is no cassette deck {n} on this machine"),
-            TapeError::Named(m) => f.write_str(m),
-        }
+/// Why deck `n` is not there: deck 1 is the Expansion Interface's.
+fn no_deck(n: usize) -> String {
+    if n == 1 {
+        "deck 1 is on the Expansion Interface, which this machine does not have".into()
+    } else {
+        format!("there is no cassette deck {n} on this machine")
     }
 }
 
-impl std::error::Error for TapeError {}
-
-impl From<std::io::Error> for TapeError {
+impl From<std::io::Error> for DeckError {
     fn from(e: std::io::Error) -> Self {
-        TapeError::Io(e)
+        DeckError::Io(e)
     }
 }
 
@@ -115,7 +109,7 @@ pub struct TapeHost {
 
 impl TapeHost {
     /// Decode a file into a playable tape, for a Level II machine. See [`Self::read_at`].
-    pub fn read(path: &Path) -> Result<TapeImage, TapeError> {
+    pub fn read(path: &Path) -> Result<TapeImage, DeckError> {
         Self::read_at(path, Geometry::BAUD_500)
     }
 
@@ -124,16 +118,16 @@ impl TapeHost {
     /// Only a `.cas` needs telling: it holds bytes, and the speed is what turns them into
     /// pulses. A `.wav` or a `.cpt` carries its own timing. [`Self::insert`] asks
     /// [`playback_speed`] for the machine's.
-    pub fn read_at(path: &Path, speed: Geometry) -> Result<TapeImage, TapeError> {
+    pub fn read_at(path: &Path, speed: Geometry) -> Result<TapeImage, DeckError> {
         let named =
-            |e: &dyn std::fmt::Display| TapeError::Named(format!("{}: {e}", path.display()));
+            |e: &dyn std::fmt::Display| DeckError::Named(format!("{}: {e}", path.display()));
         let format = format_of(path);
         let most = match format {
             Format::Wav => crate::files::WAV_MOST,
             Format::Cas | Format::Cpt => crate::files::TAPE_MOST,
         };
         let bytes = crate::files::read_at_most(path, most)
-            .map_err(|e| TapeError::Named(format!("reading {}: {e}", path.display())))?;
+            .map_err(|e| DeckError::Named(format!("reading {}: {e}", path.display())))?;
         let pulses = format
             .to_pulses(&bytes, speed, LEAD_IN)
             .map_err(|e| named(&e))?;
@@ -149,10 +143,10 @@ impl TapeHost {
     /// in the deck, so a swap has nothing to do with it.
     ///
     /// A `.cas` plays at the speed the machine's ROM reads: Level I's 250 baud, or 500.
-    pub fn insert(&mut self, m: &mut Machine, deck: usize, path: &Path) -> Result<(), TapeError> {
+    pub fn insert(&mut self, m: &mut Machine, deck: usize, path: &Path) -> Result<(), DeckError> {
         // A deck the machine lacks is refused: a tape in it could never play.
         if !m.config().has_deck(deck) {
-            return Err(TapeError::NoDeck(deck));
+            return Err(DeckError::NoDeck(deck));
         }
         let image = Self::read_at(path, playback_speed(&m.roms().system))?;
         m.insert_tape(deck, std::sync::Arc::new(image));
@@ -262,16 +256,16 @@ impl TapeHost {
     ///
     /// While armed, that is everything captured so far; once stopped, the take as it was at
     /// Stop.
-    pub fn commit(&self, format: Format) -> Result<Vec<u8>, TapeError> {
+    pub fn commit(&self, format: Format) -> Result<Vec<u8>, DeckError> {
         let (levels, dropped) = match (&self.take, self.recording) {
             (Some((take, dropped)), None) => (take.as_slice(), *dropped),
             _ => (self.armed_span(), self.dropped),
         };
         if dropped > 0 {
-            return Err(TapeError::Incomplete { dropped });
+            return Err(DeckError::Incomplete { dropped });
         }
         if levels.is_empty() {
-            return Err(TapeError::Empty);
+            return Err(DeckError::Empty);
         }
         // The slice starts where recording was armed, but the timestamps inside it are
         // still absolute machine cycles. `pulses_to_wav` sizes its buffer from the last
@@ -283,7 +277,7 @@ impl TapeHost {
         let pulses = trs80_tape::pulses_from_levels(
             levels.iter().map(|&(c, l)| (c.saturating_sub(origin), l)),
         );
-        encode(&pulses, format).map_err(TapeError::Codec)
+        encode(&pulses, format).map_err(DeckError::Codec)
     }
 
     /// Write a recording to a path, choosing the container from its extension.
@@ -291,10 +285,10 @@ impl TapeHost {
     /// Whole or not at all, through [`files::replace`](crate::files::replace): a write cut
     /// short used to leave the file truncated, and when it was the tape being replaced, that
     /// tape was gone.
-    pub fn save(&mut self, path: &Path) -> Result<usize, TapeError> {
+    pub fn save(&mut self, path: &Path) -> Result<usize, DeckError> {
         let bytes = self.commit(format_of(path))?;
         crate::files::replace(path, &bytes)
-            .map_err(|e| TapeError::Named(format!("writing {}: {e}", path.display())))?;
+            .map_err(|e| DeckError::Named(format!("writing {}: {e}", path.display())))?;
         self.saved = true;
         Ok(bytes.len())
     }
@@ -305,9 +299,9 @@ impl TapeHost {
     pub fn save_and_say(&mut self, path: &Path) -> String {
         match self.save(path) {
             Ok(n) => format!("wrote {n} bytes to {}", path.display()),
-            Err(TapeError::Empty) => "nothing recorded".to_string(),
+            Err(DeckError::Empty) => "nothing recorded".to_string(),
             // Its own text names the file.
-            Err(TapeError::Named(said)) => format!("could not save the recording: {said}"),
+            Err(DeckError::Named(said)) => format!("could not save the recording: {said}"),
             Err(e) => format!("could not save the recording to {}: {e}", path.display()),
         }
     }
@@ -565,7 +559,7 @@ mod tests {
         assert_eq!(h.dropped(), 3);
         assert!(matches!(
             h.commit(Format::Cas),
-            Err(TapeError::Incomplete { .. })
+            Err(DeckError::Incomplete { .. })
         ));
 
         // Restore: the next events arrive with smaller timestamps than the last ones.
@@ -737,7 +731,7 @@ mod tests {
         h.arm(0, 0);
         h.feed(&levels_for(&[0xA5, 0x11]), 7);
         match h.commit(Format::Cas) {
-            Err(TapeError::Incomplete { dropped }) => assert_eq!(dropped, 7),
+            Err(DeckError::Incomplete { dropped }) => assert_eq!(dropped, 7),
             other => panic!("expected refusal, got {other:?}"),
         }
     }
@@ -796,5 +790,34 @@ mod tests {
         assert_eq!(format_of(Path::new("a.wav")), Format::Wav);
         assert_eq!(format_of(Path::new("a.unknown")), Format::Cas);
         assert_eq!(format_of(Path::new("noext")), Format::Cas);
+    }
+
+    /// What each refusal says, pinned word for word.
+    #[test]
+    fn every_deck_error_says_what_it_says() {
+        let io = || std::io::Error::new(std::io::ErrorKind::NotFound, "gone");
+        let said = [
+            DeckError::Io(io()),
+            DeckError::Codec(trs80_tape::TapeError::NotRiff),
+            DeckError::Incomplete { dropped: 7 },
+            DeckError::Empty,
+            DeckError::NoDeck(1),
+            DeckError::NoDeck(2),
+            DeckError::Named("reading t.cas: gone".into()),
+        ]
+        .map(|e| e.to_string());
+        assert_eq!(
+            said,
+            [
+                "gone",
+                "not a RIFF/WAVE file",
+                "recording is incomplete: 7 transitions were dropped, so the tape would be \
+                 silently truncated",
+                "nothing was recorded",
+                "deck 1 is on the Expansion Interface, which this machine does not have",
+                "there is no cassette deck 2 on this machine",
+                "reading t.cas: gone",
+            ]
+        );
     }
 }

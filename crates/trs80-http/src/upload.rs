@@ -74,6 +74,8 @@ pub enum UploadError {
     Io(std::io::Error),
 }
 
+impl std::error::Error for UploadError {}
+
 impl std::fmt::Display for UploadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

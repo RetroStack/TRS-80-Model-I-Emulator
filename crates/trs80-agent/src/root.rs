@@ -39,6 +39,9 @@ use std::path::{Component, Path, PathBuf};
 pub struct Root(PathBuf);
 
 /// Why a path was refused.
+///
+/// Its `Display` is written by hand, on purpose: a `Copy` enum with no cause behind any variant,
+/// which `thiserror` would add nothing to.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RootError {
     /// An absolute path, or on Windows one that starts at a root or names a drive.

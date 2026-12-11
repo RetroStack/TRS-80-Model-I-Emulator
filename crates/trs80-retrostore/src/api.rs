@@ -176,6 +176,9 @@ pub struct File {
 }
 
 /// Why a reply did not give what was asked for.
+///
+/// Its `Display` is written by hand, on purpose: nothing sits behind either variant for a
+/// `source()` to return, and this crate takes no dependency it can do without.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum StoreError {
     /// The store answered, and said no, with its own reason.

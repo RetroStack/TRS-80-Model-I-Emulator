@@ -23,6 +23,10 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 /// scheduling hiccup, short enough that keystrokes do not feel delayed.
 const CAPACITY_MS: usize = 200;
 
+/// Why sound could not start.
+///
+/// The causes are kept as text, on purpose: cpal's errors differ by stage and by backend, and
+/// what a person or a log needs from them is what they say.
 #[derive(Debug)]
 pub enum AudioError {
     NoDevice,

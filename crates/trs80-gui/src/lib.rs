@@ -1791,6 +1791,7 @@ mod tests {
         own!("settings/setup/machine.rs"),
         own!("settings/setup/mod.rs"),
         own!("settings/setup/program.rs"),
+        own!("settings/setup/tests.rs"),
         own!("settings/setup/video.rs"),
         own!("shortcuts.rs"),
         own!("widgets.rs"),

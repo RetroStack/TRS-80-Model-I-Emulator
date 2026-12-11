@@ -375,10 +375,17 @@ object Native {
     // ---- the chat -----------------------------------------------------------------
 
     /**
-     * Talks to [provider], by its id, with [model], and finds Ollama at [address]. The first
-     * call begins the conversation. Throws for a provider there is none of.
+     * Begins the chat with what the app remembered: the [provider] by its id, the [model] and
+     * Ollama's [address], and the Ollama addresses off the device the person [confirmed] on an
+     * earlier run, as a JSON array. Throws for a provider there is none of.
      */
-    external fun nativeChatSetup(handle: Long, provider: String, model: String, address: String)
+    external fun nativeChatBegin(
+        handle: Long,
+        provider: String,
+        model: String,
+        address: String,
+        confirmed: String,
+    )
 
     /**
      * Keeps the chat's downloaded skills in the file at [path], and uses the ones kept there.
@@ -398,7 +405,8 @@ object Native {
      * so it is asked often while an answer is coming.
      *
      * **A request never holds a key.** Its `key` says whose the app adds, `kept` or `typed`, and
-     * its `auth` the header and prefix it goes in. The key stays in the app.
+     * its `auth` the header and prefix it goes in. A kept key stays in the app; a typed one is
+     * asked for with [nativeChatTypedKey].
      */
     external fun nativeChatNext(handle: Long): String?
 
@@ -425,10 +433,30 @@ object Native {
     external fun nativeChatDo(handle: Long, what: Int)
 
     /**
-     * Checks the key typed for [provider] before it is kept, or with [list], lists the models
-     * it offers that can call tools. The answer is in [Text.CHAT].
+     * Changes the chat's settings, which run on the desktop's controller (`emu/chat_settings.rs`):
+     * `open`, `close`, `toggle` or `confirm`; `provider`, `key`, `address` or `model`, set to
+     * [value]; `save`, `forget` or `list_again`. Throws for an action there is none of. What they
+     * now say is in [Text.CHAT_SETTINGS].
      */
-    external fun nativeChatAskProvider(handle: Long, provider: String, address: String, list: Boolean)
+    external fun nativeChatSettings(handle: Long, action: String, value: String)
+
+    /**
+     * The next thing the settings ask of the app, as JSON, or null when there is nothing:
+     * `look_up`, `keep` or `forget` a provider's key, answered with [nativeChatAnswer];
+     * `confirmed` Ollama addresses and `remember` the provider, model and address in use, each
+     * to be kept for the next run.
+     */
+    external fun nativeChatWant(handle: Long): String?
+
+    /**
+     * The answer to a want: [want] is `look_up`, `keep` or `forget`, for [provider]; [outcome]
+     * is `kept` or `none` for a look-up, `done` for a key kept or forgotten, or `failed` with
+     * [why].
+     */
+    external fun nativeChatAnswer(handle: Long, want: String, provider: String, outcome: String, why: String)
+
+    /** The key typed for [provider] that its check carries, or null once it is not checking. */
+    external fun nativeChatTypedKey(handle: Long, provider: String): String?
 
     // ---- the numbers both sides agree on ------------------------------------------
 
@@ -525,6 +553,9 @@ object Native {
 
         /** The colours the lamps and the highlights are drawn in, by role. Static. */
         const val THEME = 21
+
+        /** The chat's settings as the Chat page draws them. Needs a machine. */
+        const val CHAT_SETTINGS = 22
     }
 
     /** What [nativeChatDo] does, matching the `CHAT_` constants in the mobile crate's `abi.rs`. */

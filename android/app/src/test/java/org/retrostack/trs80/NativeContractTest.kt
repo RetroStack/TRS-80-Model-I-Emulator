@@ -127,6 +127,7 @@ class NativeContractTest {
         assertEquals(rustConst("TEXT_KEYS"), Native.Text.KEYS)
         assertEquals(rustConst("TEXT_PRINTOUT"), Native.Text.PRINTOUT)
         assertEquals(rustConst("TEXT_THEME"), Native.Text.THEME)
+        assertEquals(rustConst("TEXT_CHAT_SETTINGS"), Native.Text.CHAT_SETTINGS)
     }
 
     @Test
@@ -273,7 +274,10 @@ class NativeContractTest {
     private val store: String by lazy { crate("trs80-mobile/src/emu/store.rs") }
 
     /** The part of `emu/` that answers for the chat: its jobs, its state and its providers. */
-    private val chat: String by lazy { crate("trs80-mobile/src/emu/chat.rs") }
+    /** The chat's readouts: the conversation's, and its settings' on the shared controller. */
+    private val chat: String by lazy {
+        crate("trs80-mobile/src/emu/chat.rs") + crate("trs80-mobile/src/emu/chat_settings.rs")
+    }
 
     /**
      * Every key the chat's JSON is read by is one Rust writes.

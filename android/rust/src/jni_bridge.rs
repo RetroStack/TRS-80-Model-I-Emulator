@@ -926,23 +926,26 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeText<'a>(
 
 // ---- the chat -------------------------------------------------------------------------
 
-/// Talk to `provider`, by its id, with `model`, and find Ollama at `address`. The first call
-/// begins the conversation.
+/// Begin the chat with what the app remembered: the provider (by id), model and Ollama address,
+/// and the Ollama addresses off the device confirmed on an earlier run, as a JSON array. Throws
+/// for a provider there is none of.
 #[no_mangle]
-pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatSetup(
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatBegin(
     mut env: JNIEnv,
     _class: JClass,
     handle: jlong,
     provider: JString,
     model: JString,
     address: JString,
+    confirmed: JString,
 ) {
     guarded(&mut env, |env| {
         let emu = emu!(handle);
         let provider = rust_string(env, &provider).unwrap_or_default();
         let model = rust_string(env, &model).unwrap_or_default();
         let address = rust_string(env, &address).unwrap_or_default();
-        if let Err(e) = emu.chat_setup(&provider, &model, &address) {
+        let confirmed = rust_string(env, &confirmed).unwrap_or_default();
+        if let Err(e) = emu.chat_begin(&provider, &model, &address, &confirmed) {
             throw(env, &e, ());
         }
     })
@@ -1105,27 +1108,74 @@ pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatDo(
     })
 }
 
-/// Check the key typed for `provider` before it is kept, or with `list`, list its models.
+/// Change the chat's settings: `action` and its `value`, as `Emu::chat_settings_do` takes them.
+/// Throws for an action there is none of, or before the chat has begun.
 #[no_mangle]
-pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatAskProvider(
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatSettings(
     mut env: JNIEnv,
     _class: JClass,
     handle: jlong,
-    provider: JString,
-    address: JString,
-    list: jboolean,
+    action: JString,
+    value: JString,
 ) {
     guarded(&mut env, |env| {
         let emu = emu!(handle);
-        let provider = rust_string(env, &provider).unwrap_or_default();
-        let address = rust_string(env, &address).unwrap_or_default();
-        let asked = match list == JNI_TRUE {
-            true => emu.chat_list(&provider, &address),
-            false => emu.chat_check(&provider, &address),
-        };
-        if let Err(e) = asked {
+        let action = rust_string(env, &action).unwrap_or_default();
+        let value = rust_string(env, &value).unwrap_or_default();
+        if let Err(e) = emu.chat_settings_do(&action, &value) {
             throw(env, &e, ());
         }
+    })
+}
+
+/// The next thing the chat's settings ask of the app, as JSON, or null when there is nothing.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatWant<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass,
+    handle: jlong,
+) -> JString<'a> {
+    guarded(&mut env, |env| {
+        let emu = emu!(handle, null_string());
+        opt_string(env, emu.chat_settings_want())
+    })
+}
+
+/// The app's answer to one of the settings' wants, as `Emu::chat_settings_answer` takes it.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatAnswer(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    want: JString,
+    provider: JString,
+    outcome: JString,
+    why: JString,
+) {
+    guarded(&mut env, |env| {
+        let emu = emu!(handle);
+        let want = rust_string(env, &want).unwrap_or_default();
+        let provider = rust_string(env, &provider).unwrap_or_default();
+        let outcome = rust_string(env, &outcome).unwrap_or_default();
+        let why = rust_string(env, &why).unwrap_or_default();
+        if let Err(e) = emu.chat_settings_answer(&want, &provider, &outcome, &why) {
+            throw(env, &e, ());
+        }
+    })
+}
+
+/// The key typed for `provider` that its check carries, or null once the form is not checking.
+#[no_mangle]
+pub extern "system" fn Java_org_retrostack_trs80_Native_nativeChatTypedKey<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass,
+    handle: jlong,
+    provider: JString,
+) -> JString<'a> {
+    guarded(&mut env, |env| {
+        let emu = emu!(handle, null_string());
+        let provider = rust_string(env, &provider).unwrap_or_default();
+        opt_string(env, emu.chat_typed_key(&provider))
     })
 }
 

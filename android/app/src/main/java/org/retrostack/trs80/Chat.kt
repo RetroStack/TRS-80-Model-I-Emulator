@@ -238,3 +238,103 @@ data class ChatState(
         }
     }
 }
+
+/**
+ * The chat's settings as the desktop's controller has them (`emu/chat_settings.rs`): what is in
+ * use, the hint, whether an Ollama off the device must be confirmed before anything goes to it,
+ * and the form while it is open.
+ */
+@Immutable
+data class ChatSettingsState(
+    val provider: String = "",
+    val model: String = "",
+    val address: String = "",
+    val hint: String = "",
+    val confirm: Boolean = false,
+    val form: Form? = null,
+) {
+    /**
+     * The form: its [provider], [address] and [model]; whether a key is [typed], never the key;
+     * where a Save has got, `idle`, `checking` or `keeping`; whether a key is [kept] for its
+     * provider, null while that is found out; and what it [said], and whether that [failed].
+     */
+    @Immutable
+    data class Form(
+        val provider: String,
+        val address: String,
+        val model: String,
+        val typed: Boolean,
+        val saving: String,
+        val kept: Boolean?,
+        val said: String?,
+        val failed: Boolean,
+    ) {
+        /** Whether nothing is under way: the form's buttons wait while a Save is. */
+        val idle: Boolean get() = saving == "idle"
+    }
+
+    companion object {
+        fun of(json: String): ChatSettingsState {
+            val o = Readout.obj("chat settings", json)
+            val setup = o.optJSONObject("setup") ?: JSONObject()
+            val f = o.optJSONObject("form")
+            val said = f?.optJSONObject("said")
+            return ChatSettingsState(
+                provider = setup.optString("provider"),
+                model = setup.optString("model"),
+                address = setup.optString("address"),
+                hint = o.optString("hint"),
+                confirm = o.optBoolean("confirm"),
+                form = f?.let {
+                    Form(
+                        provider = it.optString("provider"),
+                        address = it.optString("address"),
+                        model = it.optString("model"),
+                        typed = it.optBoolean("typed"),
+                        saving = it.optString("saving", "idle"),
+                        kept = if (it.isNull("kept")) null else it.optBoolean("kept"),
+                        said = said?.text("text"),
+                        failed = said?.optBoolean("failed") ?: false,
+                    )
+                },
+            )
+        }
+    }
+}
+
+/** Something only the app can do for the chat's settings: see [Machine.chatWant]. */
+sealed interface ChatWant {
+    /** Say whether a key is kept for [provider]. */
+    data class LookUp(val provider: String) : ChatWant
+
+    /** Keep [key] for [provider]: its check passed. */
+    data class Keep(val provider: String, val key: String) : ChatWant
+
+    /** Take [provider]'s key away. */
+    data class Forget(val provider: String) : ChatWant
+
+    /** Remember these Ollama addresses off the device, which the person saved, for next time. */
+    data class Confirmed(val addresses: List<String>) : ChatWant
+
+    /** Remember what is in use for next time. */
+    data class Remember(val provider: String, val model: String, val address: String) : ChatWant
+
+    companion object {
+        fun of(json: String): ChatWant? {
+            val o = Readout.obj("chat want", json)
+            val p = o.optString("provider")
+            return when (o.optString("want")) {
+                "look_up" -> LookUp(p)
+                "keep" -> Keep(p, o.optString("key"))
+                "forget" -> Forget(p)
+                "confirmed" -> Confirmed(
+                    (o.optJSONArray("addresses") ?: JSONArray()).let { a ->
+                        (0 until a.length()).map { a.optString(it) }
+                    },
+                )
+                "remember" -> Remember(p, o.optString("model"), o.optString("address"))
+                else -> null.also { Diag.warn("a chat settings request this build does not know") }
+            }
+        }
+    }
+}

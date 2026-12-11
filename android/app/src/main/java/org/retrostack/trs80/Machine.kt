@@ -530,9 +530,13 @@ class Machine private constructor(
 
     // ---- the chat ----------------------------------------------------------------
 
-    /** Talks to [provider] with [model], and finds Ollama at [address]. Begins the chat. */
-    fun chatSetup(provider: String, model: String, address: String) =
-        guard { Native.nativeChatSetup(handle, provider, model, address) }
+    /**
+     * Begins the chat: [provider] with [model], Ollama at [address], and the Ollama addresses off
+     * the device the person [confirmed] on an earlier run. Later calls change nothing.
+     */
+    fun chatBegin(provider: String, model: String, address: String, confirmed: List<String>) = guard {
+        Native.nativeChatBegin(handle, provider, model, address, JSONArray(confirmed).toString())
+    }
 
     fun chatVersion(): Long = if (closed) 0L else Native.nativeChatVersion(handle)
 
@@ -587,13 +591,24 @@ class Machine private constructor(
     /** Downloads the skills the settings offer, to be used and kept. */
     fun chatSkillsDownload() = guard { Native.nativeChatDo(handle, Native.ChatDo.SKILLS_DOWNLOAD) }
 
-    /** Checks the key typed for [provider], which goes out as a [ChatJob.Fetch] keyed `typed`. */
-    fun chatCheck(provider: String, address: String) =
-        guard { Native.nativeChatAskProvider(handle, provider, address, false) }
+    /** What the chat's settings say: their form, the hint, and whether Ollama must be confirmed. */
+    fun chatSettings(): ChatSettingsState = ChatSettingsState.of(text(Native.Text.CHAT_SETTINGS) ?: "{}")
 
-    /** Lists the models [provider] offers that can call tools. */
-    fun chatModels(provider: String, address: String) =
-        guard { Native.nativeChatAskProvider(handle, provider, address, true) }
+    /** Changes the chat's settings: see [Native.nativeChatSettings] for the actions. */
+    fun chatSettingsDo(action: String, value: String = "") =
+        guard { Native.nativeChatSettings(handle, action, value) }
+
+    /** The next thing the chat's settings ask of the app, or null. */
+    fun chatWant(): ChatWant? =
+        if (closed) null else Native.nativeChatWant(handle)?.let(ChatWant::of)
+
+    /** The app's answer to a [ChatWant] the keystore had to settle. */
+    fun chatAnswer(want: String, provider: String, outcome: String, why: String = "") =
+        guard { Native.nativeChatAnswer(handle, want, provider, outcome, why) }
+
+    /** The key typed for [provider] that its check carries, or null. */
+    fun chatTypedKey(provider: String): String? =
+        guardValue(null) { Native.nativeChatTypedKey(handle, provider) }
 
     fun details(): JSONObject = JSONObject(text(Native.Text.DETAILS) ?: "{}")
     fun configJson(): String = text(Native.Text.CONFIG) ?: "{}"

@@ -52,6 +52,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.retrostack.trs80.ChatSettingsState
 import org.retrostack.trs80.ChatState
 import androidx.compose.ui.res.stringResource
 import org.retrostack.trs80.R
@@ -210,11 +211,11 @@ private fun ChatRow(row: ChatState.Row) {
  */
 @Composable
 fun ChatSettings(chat: ChatModel) {
-    val form = chat.form ?: return
+    val form = chat.settings.form ?: return
     val colors = MaterialTheme.colorScheme
     val provider = chat.providerOf(form.provider) ?: return
-    val idle = form.saving == Saving.IDLE
-    val kept = chat.kept[provider.id]
+    val idle = form.idle
+    val kept = form.kept
     var askingForget by remember { mutableStateOf(false) }
     if (askingForget) {
         AlertDialog(
@@ -248,8 +249,8 @@ fun ChatSettings(chat: ChatModel) {
                 if (provider.keyed) {
                     var reveal by remember { mutableStateOf(false) }
                     OutlinedTextField(
-                        value = form.key,
-                        onValueChange = { form.key = it },
+                        value = chat.key,
+                        onValueChange = chat::typeKey,
                         label = { Text(stringResource(R.string.key)) },
                         placeholder = { Text(provider.hint) },
                         singleLine = true,
@@ -264,13 +265,10 @@ fun ChatSettings(chat: ChatModel) {
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         supportingText = {
                             Text(
-                                when {
-                                    provider.id in chat.unreadable ->
-                                        "The key kept on this device can no longer be opened (its " +
-                                            "keystore changed). Paste it again."
-                                    kept == true -> "A key is kept on this device, sealed by its keystore."
-                                    kept == false -> "None kept yet. Save checks it, then keeps it on this device."
-                                    else -> ""
+                                when (kept) {
+                                    true -> "A key is kept on this device, sealed by its keystore."
+                                    false -> "None kept yet. Save checks it, then keeps it on this device."
+                                    null -> ""
                                 },
                             )
                         },
@@ -279,7 +277,7 @@ fun ChatSettings(chat: ChatModel) {
                 } else {
                     OutlinedTextField(
                         value = form.address,
-                        onValueChange = { form.address = it },
+                        onValueChange = chat::typeAddress,
                         label = { Text(stringResource(R.string.address)) },
                         placeholder = { Text(stringResource(R.string.http_192_168_1_20_11434)) },
                         singleLine = true,
@@ -290,12 +288,11 @@ fun ChatSettings(chat: ChatModel) {
                 ModelPicker(chat, form)
                 Text(provider.sends, fontSize = 13.sp)
                 when (form.saving) {
-                    Saving.CHECKING -> Busy("checking the key")
-                    Saving.KEEPING -> Busy("keeping the key")
-                    Saving.IDLE -> {}
+                    "checking" -> Busy("checking the key")
+                    "keeping" -> Busy("keeping the key")
                 }
-                form.said?.let { (text, failed) ->
-                    Text(text, color = if (failed) colors.error else colors.onSurface, fontSize = 13.sp)
+                form.said?.let { text ->
+                    Text(text, color = if (form.failed) colors.error else colors.onSurface, fontSize = 13.sp)
                 }
                 if (provider.keyed && kept == true) {
                     TextButton(enabled = idle, onClick = { askingForget = true }) { Text(stringResource(R.string.forget_key)) }
@@ -317,7 +314,7 @@ fun ChatSettings(chat: ChatModel) {
 
 /** The model: picked from the provider's list once it is in, typed otherwise. */
 @Composable
-private fun ModelPicker(chat: ChatModel, form: ChatForm) {
+private fun ModelPicker(chat: ChatModel, form: ChatSettingsState.Form) {
     val colors = MaterialTheme.colorScheme
     val list = chat.state.models.takeIf { it.provider == form.provider }
     if (list?.state == "listed" && list.models.isNotEmpty()) {
@@ -325,14 +322,14 @@ private fun ModelPicker(chat: ChatModel, form: ChatForm) {
             label = stringResource(R.string.model),
             shown = form.model.ifEmpty { "choose one" },
             choices = list.models.map { it.id to it.name },
-            onPick = { form.model = it },
+            onPick = chat::typeModel,
         )
         if (list.why.isNotEmpty()) Text(list.why, fontSize = 12.sp)
         return
     }
     OutlinedTextField(
         value = form.model,
-        onValueChange = { form.model = it },
+        onValueChange = chat::typeModel,
         label = { Text(stringResource(R.string.model)) },
         placeholder = { Text(stringResource(R.string.a_model_s_id)) },
         singleLine = true,

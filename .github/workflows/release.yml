@@ -175,13 +175,28 @@ jobs:
       # Nothing else ties the tag to what the binaries will report. Tagging v0.2.0
       # with Cargo.toml left at 0.1.0 would publish archives named for one version
       # containing a binary that answers with another, including in the MCP
-      # serverInfo an installed client reads.
+      # serverInfo an installed client reads. The version is written in five more
+      # places, for the phones, and each is checked: one left behind is a phone app
+      # that says it is an older release than the library inside it.
       - name: The tag matches what the code says it is
         run: |
           V="${GITHUB_REF_NAME#v}"
-          fail() { echo "::error::$1 is not $V (tag ${GITHUB_REF_NAME})"; exit 1; }
-          grep -q "^version = \"$V\"$" Cargo.toml || fail "Cargo.toml"
-          echo "Cargo.toml says $V"
+          stale=""
+          for f in Cargo.toml android/rust/Cargo.toml ios/rust/Cargo.toml; do
+            grep -q "^version = \"$V\"$" "$f" || stale="$stale $f"
+          done
+          grep -q "versionName = \"$V\"$" android/app/build.gradle.kts \
+            || stale="$stale android/app/build.gradle.kts(versionName)"
+          pbx=ios/TRS80.xcodeproj/project.pbxproj
+          if ! grep -q "MARKETING_VERSION = $V;" "$pbx" \
+            || grep "MARKETING_VERSION = " "$pbx" | grep -qv "MARKETING_VERSION = $V;"; then
+            stale="$stale $pbx(MARKETING_VERSION)"
+          fi
+          if [ -n "$stale" ]; then
+            echo "::error::not $V (tag ${GITHUB_REF_NAME}):$stale"
+            exit 1
+          fi
+          echo "every version says $V"
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:

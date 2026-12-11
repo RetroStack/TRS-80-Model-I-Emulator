@@ -225,6 +225,9 @@ fun ndkHome(sdk: File): File? {
 // unable to use the configuration cache later.
 val cargoBin = cargoHome()
 val ndkDir = ndkHome(android.sdkDirectory)
+// The oldest Android the app installs on, which is the API level the library is linked for:
+// `defaultConfig.minSdk` above, where `--platform` repeated it.
+val minApi = checkNotNull(android.defaultConfig.minSdk) { "defaultConfig.minSdk is not set" }
 
 val buildRust by tasks.registering {
     group = "build"
@@ -233,6 +236,7 @@ val buildRust by tasks.registering {
     // Part of the key, so narrowing the ABIs and widening them again actually rebuilds
     // rather than handing back a cached directory with one architecture in it.
     inputs.property("abis", wantedAbis)
+    inputs.property("minApi", minApi)
 
     // Everything the output depends on: this crate and the emulator crates it uses.
     inputs.dir(rustDir)
@@ -285,14 +289,16 @@ val buildRust by tasks.registering {
             )
         }
 
-        logger.lifecycle("building the emulator for ${wantedAbis.joinToString(", ")} ($profile)")
+        logger.lifecycle(
+            "building the emulator for ${wantedAbis.joinToString(", ")} ($profile, API $minApi and up)"
+        )
         logger.lifecycle("  cargo: ${File(cargoBin, exeName("cargo")).absolutePath}")
         logger.lifecycle("  ndk:   ${ndkDir.absolutePath}")
         val args = mutableListOf("ndk")
         wantedAbis.forEach { args += listOf("-t", it) }
         // --locked, as CI builds the crate: a lockfile that has fallen behind is an error to
         // fix and commit, not something for a Gradle build to rewrite on the way past.
-        args += listOf("-o", out.absolutePath, "--platform", "26", "build", "--locked")
+        args += listOf("-o", out.absolutePath, "--platform", minApi.toString(), "build", "--locked")
         if (release) args += "--release"
 
         val result = providers.exec {

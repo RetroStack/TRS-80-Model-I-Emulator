@@ -158,11 +158,18 @@ fi
 # Android target for every ABI. A machine set up to test rather than to ship usually has one.
 # So ask rustup which are installed and build only those, instead of failing on the three that
 # are not.
+#
+# The ABI-to-target pairs are the build script's `abiTargets`, read from it rather than copied.
+pairs=$(sed -n '/^val abiTargets = mapOf(/,/^)/s/^ *"\([^"]*\)" to "\([^"]*\)",*$/\1:\2/p' \
+    "$here/app/build.gradle.kts")
+if [ -z "$pairs" ]; then
+    echo "error: no ABIs found in abiTargets in app/build.gradle.kts; has it moved?" >&2
+    exit 1
+fi
 abis=""
 if command -v rustup >/dev/null 2>&1; then
     installed=$(rustup target list --installed 2>/dev/null || true)
-    for pair in arm64-v8a:aarch64-linux-android armeabi-v7a:armv7-linux-androideabi \
-                x86_64:x86_64-linux-android x86:i686-linux-android; do
+    for pair in $pairs; do
         if printf '%s\n' "$installed" | grep -qx "${pair#*:}"; then
             abis="${abis:+$abis,}${pair%%:*}"
         fi

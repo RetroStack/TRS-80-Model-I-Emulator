@@ -1,8 +1,12 @@
 //! The pieces a form is made of, as Lectern's grouped forms have them: a section is a rounded box
 //! on the group colour with a heading above and a footnote below; a row inside it has its label
 //! on the left and its control on the right, a hairline between one row and the next; an "i"
-//! beside a label holds the longer explanation. A switch and a segmented control complete the
-//! first half of the set.
+//! beside a label holds the longer explanation. A switch and a segmented control sit in rows.
+//!
+//! The inspector's panes are built from the rest: a foldable section with a chevron, a bold title
+//! and a one-line summary while it is folded; a tile, an icon over a caption; a row of tiles in
+//! which a tile's options sit only beside the tile they change; and the ground a borderless button
+//! is painted on.
 //!
 //! Every piece says what it is to a screen reader in egui's own words — a switch is a checkbox,
 //! a segment a selectable label — so a test that finds a control by its role and label finds it
@@ -24,10 +28,11 @@
     )
 )]
 
+use crate::icons::{self, Icon};
 use crate::theme::Palette;
 use crate::Focus;
-use egui::{pos2, vec2, Align, Color32, CornerRadius, FontId, Layout, Response, Stroke, Ui};
-use egui::{WidgetInfo, WidgetType};
+use egui::{pos2, vec2, Align, Color32, CornerRadius, FontId, Layout, Rect, Response, Stroke, Ui};
+use egui::{StrokeKind, WidgetInfo, WidgetType};
 
 /// The space a section takes from the next.
 pub(crate) const SECTION_GAP: f32 = 16.0;
@@ -286,6 +291,144 @@ pub(crate) fn segmented<T: PartialEq + Copy>(
     changed
 }
 
+/// The chevron a foldable section opens with, as Lectern's pane sections have it: in the
+/// secondary colour, pointing right when folded and turning down as it opens.
+pub(crate) fn chevron(ui: &Ui, openness: f32, rect: Rect, hovered: bool) {
+    let p = Palette::of(ui.visuals());
+    let c = rect.center();
+    let angle = openness * std::f32::consts::FRAC_PI_2;
+    let turn = |v: egui::Vec2| c + egui::emath::Rot2::from_angle(angle) * v;
+    let points = vec![
+        turn(vec2(-2.0, -4.0)),
+        turn(vec2(2.0, 0.0)),
+        turn(vec2(-2.0, 4.0)),
+    ];
+    let ink = if hovered { p.text } else { p.secondary };
+    ui.painter()
+        .add(egui::Shape::line(points, Stroke::new(1.5_f32, ink)));
+}
+
+/// A foldable section of a pane: a chevron and `title` in bold on one line, `summary` beside the
+/// title in the secondary colour while it is folded ("Drive 0 — LDOS.dsk, modified"), and what
+/// `add` draws when it is open. Held open while `attention` says something in it needs looking
+/// at. egui remembers whether it is open, by `title`, within `ui`. What `add` returned, when it
+/// was open.
+pub(crate) fn fold<R>(
+    ui: &mut Ui,
+    title: &str,
+    summary: &str,
+    attention: bool,
+    focus: Focus,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> Option<R> {
+    use egui::collapsing_header::CollapsingState;
+    let id = ui.make_persistent_id(("fold", title));
+    let mut state = CollapsingState::load_with_default_open(ui.ctx(), id, true);
+    if attention {
+        state.set_open(true);
+    }
+    let open = state.is_open();
+    let height = ui.spacing().interact_size.y;
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), height), focus.sense());
+    // Folded, the summary is what a screen reader hears after the title, as a sighted reader
+    // sees it beside it.
+    response.widget_info(|| {
+        let mut info =
+            WidgetInfo::selected(WidgetType::CollapsingHeader, ui.is_enabled(), open, title);
+        if !open && !summary.is_empty() {
+            info.current_text_value = Some(summary.to_owned());
+        }
+        info
+    });
+    if response.clicked() && !attention {
+        state.toggle(ui);
+    }
+    if ui.is_rect_visible(rect) {
+        let p = Palette::of(ui.visuals());
+        let mark = Rect::from_min_size(rect.min, vec2(14.0, rect.height()));
+        chevron(ui, state.openness(ui.ctx()), mark, response.hovered());
+        let font = bound(ui.ctx(), headline());
+        let at = pos2(mark.right() + 4.0, rect.center().y);
+        let painter = ui.painter_at(rect);
+        let shown = painter.text(at, egui::Align2::LEFT_CENTER, title, font, p.text);
+        if !state.is_open() && !summary.is_empty() {
+            let at = pos2(shown.right() + 8.0, rect.center().y);
+            let font = crate::theme::caption();
+            painter.text(at, egui::Align2::LEFT_CENTER, summary, font, p.secondary);
+        }
+    }
+    let inner = state
+        .show_body_unindented(ui, |ui| add(ui))
+        .map(|r| r.inner);
+    ui.add_space(SECTION_GAP);
+    inner
+}
+
+/// The ground a borderless button is painted on, as Lectern's are: nothing at rest, a faint fill
+/// while it is hovered or pressed, and the accent at 15 % with an accent edge while it is on. The
+/// colour its glyph is drawn in.
+pub(crate) fn button_ground(ui: &Ui, rect: Rect, response: &Response, on: bool) -> Color32 {
+    let p = Palette::of(ui.visuals());
+    let painter = ui.painter();
+    let radius = CornerRadius::same(6);
+    if on {
+        let edge = Stroke::new(1.0_f32, p.accent);
+        painter.rect(
+            rect,
+            radius,
+            p.accent.gamma_multiply(0.15),
+            edge,
+            StrokeKind::Inside,
+        );
+        return p.accent;
+    }
+    if response.is_pointer_button_down_on() {
+        painter.rect_filled(rect, radius, p.text.gamma_multiply(0.14));
+    } else if response.hovered() || response.has_focus() {
+        painter.rect_filled(rect, radius, p.text.gamma_multiply(0.07));
+    }
+    p.text
+}
+
+/// A tile's size: room for an icon over a two-word caption.
+pub(crate) const TILE: egui::Vec2 = egui::vec2(64.0, 52.0);
+
+/// A tile: `icon` over `caption`, on [`button_ground`], lit while `on`. Read out as a button
+/// named `caption`, pressed while it is on.
+pub(crate) fn tile(ui: &mut Ui, icon: Icon, caption: &str, on: bool, focus: Focus) -> Response {
+    let (rect, response) = ui.allocate_exact_size(TILE, focus.sense());
+    response.widget_info(|| WidgetInfo::selected(WidgetType::Button, ui.is_enabled(), on, caption));
+    if ui.is_rect_visible(rect) {
+        let ink = button_ground(ui, rect, &response, on);
+        let glyph =
+            Rect::from_center_size(pos2(rect.center().x, rect.top() + 18.0), vec2(20.0, 20.0));
+        let bg = ui.visuals().panel_fill;
+        ui.painter().extend(icons::shapes(glyph, ink, bg, icon));
+        let text = pos2(rect.center().x, rect.bottom() - 10.0);
+        let font = crate::theme::caption();
+        ui.painter_at(rect)
+            .text(text, egui::Align2::CENTER_CENTER, caption, font, ink);
+    }
+    response
+}
+
+/// One tile and its options, as Lectern's TileRow has them: the options sit beside the tile they
+/// change and nowhere else, so a setting is never a row away from what it sets. The tile's
+/// response and what `options` returned.
+pub(crate) fn tile_row<R>(
+    ui: &mut Ui,
+    tile: impl FnOnce(&mut Ui) -> Response,
+    options: impl FnOnce(&mut Ui) -> R,
+) -> (Response, R) {
+    ui.horizontal(|ui| {
+        let pressed = tile(ui);
+        let set = ui.vertical(options).inner;
+        (pressed, set)
+    })
+    .inner
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -387,5 +530,143 @@ mod tests {
             h.ctx.memory(|m| m.focused()).is_some(),
             "Tab should reach a piece that takes the focus"
         );
+    }
+
+    /// The pane's pieces, in a harness of their own.
+    struct Pane {
+        warn: bool,
+        speaker: bool,
+        presses: usize,
+        opened: usize,
+    }
+
+    fn pane() -> Harness<'static, Pane> {
+        Harness::builder()
+            .with_size(egui::vec2(400.0, 400.0))
+            .build_state(
+                |ctx, s: &mut Pane| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        crate::testkit::themed(ui);
+                        let drawn = fold(
+                            ui,
+                            "Drive 0",
+                            "LDOS.dsk, modified",
+                            s.warn,
+                            Focus::Never,
+                            |ui| ui.label("Track 17"),
+                        );
+                        if drawn.is_some() {
+                            s.opened += 1;
+                        }
+                        let (pressed, ()) = tile_row(
+                            ui,
+                            |ui| tile(ui, Icon::Speaker, "Speaker", s.speaker, Focus::Never),
+                            |ui| {
+                                ui.label("Volume");
+                            },
+                        );
+                        if pressed.clicked() {
+                            s.speaker = !s.speaker;
+                            s.presses += 1;
+                        }
+                    });
+                },
+                Pane {
+                    warn: false,
+                    speaker: false,
+                    presses: 0,
+                    opened: 0,
+                },
+            )
+    }
+
+    /// A fold starts open; a click folds it, its body goes and the summary shows beside the
+    /// title; another opens it again.
+    #[test]
+    fn a_fold_folds_and_says_what_it_holds() {
+        let mut h = pane();
+        h.run();
+        h.get_by_label("Track 17");
+        h.get_by_label("Drive 0").click();
+        h.run();
+        assert!(
+            h.query_by_label("Track 17").is_none(),
+            "the body should be folded away"
+        );
+        assert!(
+            h.get_by_label("Drive 0").accesskit_node().toggled() != Some(Toggled::True),
+            "folded is read out as not expanded"
+        );
+        assert_eq!(
+            h.get_by_label("Drive 0")
+                .accesskit_node()
+                .value()
+                .as_deref(),
+            Some("LDOS.dsk, modified"),
+            "folded, it says what it holds"
+        );
+        h.get_by_label("Drive 0").click();
+        h.run();
+        h.get_by_label("Track 17");
+    }
+
+    /// While something in it needs attention a fold stays open, and a click does not close it.
+    #[test]
+    fn a_fold_that_needs_attention_stays_open() {
+        let mut h = pane();
+        h.run();
+        h.get_by_label("Drive 0").click();
+        h.run();
+        assert!(h.query_by_label("Track 17").is_none());
+        h.state_mut().warn = true;
+        h.run();
+        h.get_by_label("Track 17");
+        h.get_by_label("Drive 0").click();
+        h.run();
+        h.get_by_label("Track 17");
+    }
+
+    /// A tile is a button named by its caption, read out as pressed while it is on, with its
+    /// option beside it.
+    #[test]
+    fn a_tile_reads_out_its_state_and_keeps_its_options_beside_it() {
+        let mut h = pane();
+        h.run();
+        let pressed = |h: &Harness<'_, Pane>| {
+            h.get_by_label("Speaker").accesskit_node().toggled() == Some(Toggled::True)
+        };
+        assert!(!pressed(&h));
+        h.get_by_label("Speaker").click();
+        h.run();
+        assert_eq!(h.state().presses, 1);
+        assert!(pressed(&h));
+        let tile = h.get_by_label("Speaker").rect();
+        let option = h.get_by_label("Volume").rect();
+        assert!(option.left() >= tile.right(), "{option:?} beside {tile:?}");
+        assert!(option.top() < tile.bottom(), "{option:?} on the tile's row");
+    }
+
+    /// In the machine's window Tab lands on neither a fold nor a tile.
+    #[test]
+    fn tab_lands_on_no_fold_or_tile() {
+        crate::testkit::tab_focuses_nothing(&mut pane());
+    }
+
+    /// A tile's ground is the accent while it is on and the text colour at rest: the colour its
+    /// glyph is drawn in.
+    #[test]
+    fn a_tiles_glyph_takes_the_accent_while_it_is_on() {
+        let ctx = egui::Context::default();
+        ctx.set_visuals(crate::theme::visuals(false));
+        let mut inks = Vec::new();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let (rect, response) = ui.allocate_exact_size(TILE, egui::Sense::CLICK);
+                for on in [false, true] {
+                    inks.push(button_ground(ui, rect, &response, on));
+                }
+            });
+        });
+        assert_eq!(inks, [crate::theme::LIGHT.text, crate::theme::LIGHT.accent]);
     }
 }

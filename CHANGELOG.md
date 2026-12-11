@@ -5,7 +5,7 @@ One entry per piece of planned work, newest first, headed
 minor version for a change that breaks something a script or an agent relies on, the major
 version for a rewrite.
 
-## 0.3.0 - 10 December 2026 - Lectern-style window and apps
+## 0.3.0 - 11 December 2026 - Lectern-style window and apps
 
 The desktop window and both phone apps reworked after the design of Lectern, a macOS app: one
 look, a menu bar, an inspector beside the screen, a Settings window and an About panel. The
@@ -30,6 +30,14 @@ This entry grows as each phase lands.
 - **On a Mac the window draws in the system's fonts:** SF Pro for text, Menlo for code, and a
   bold face for headings. Each file is checked before egui is handed it, and any that cannot be
   read, and every other system, keeps egui's own. The toolbar's captions are measured in both.
+- **A form kit for Settings and the inspector:**
+  - sections with a heading and a footnote, rows with an "i";
+  - switches and segmented controls;
+  - foldable sections whose summary shows while folded;
+  - tiles, and rows that keep a tile's options beside it.
+
+  Each piece is read out by a screen reader under its role and name. In the machine's window
+  Tab reaches none of them, so the machine keeps the keys.
 
 ## 0.2.0 - 21 November 2026 - Sweep at bc72d53
 

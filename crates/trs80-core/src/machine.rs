@@ -8,11 +8,12 @@
 use crate::bus::{Hardware, MachineEvent};
 use crate::cassette::{Cassette, TapeImage};
 use crate::config::{ConfigError, MachineConfig};
-use crate::debug::WatchHit;
 use crate::debug::{Breakpoints, Trace, TraceEntry};
+use crate::debug::{WatchHit, Watchpoints};
+use crate::disk::Fdc;
 use crate::keyboard::{expand_text, InputSource, Key, TypingTiming};
 use crate::roms::Roms;
-use crate::video::{code_to_char, CellRect, TextEncoding, COLS, ROWS, VRAM_BASE};
+use crate::video::{code_to_char, CellRect, TextEncoding, Video, COLS, ROWS, VRAM_BASE};
 use crate::{CPU_HZ, CYCLES_PER_FRAME, CYCLES_PER_RTC_TICK};
 use alloc::collections::VecDeque;
 use alloc::string::String;
@@ -917,6 +918,35 @@ impl Machine {
 
     pub fn cassette_mut(&mut self) -> &mut Cassette {
         &mut self.hw.cassette
+    }
+
+    pub fn video(&self) -> &Video {
+        &self.hw.video
+    }
+
+    /// The floppy controller, when the Expansion Interface has one fitted.
+    pub fn fdc(&self) -> Option<&Fdc> {
+        self.hw.fdc.as_ref()
+    }
+
+    pub fn fdc_mut(&mut self) -> Option<&mut Fdc> {
+        self.hw.fdc.as_mut()
+    }
+
+    /// The armed watch ranges. They sit beside the bus, which checks them on every access,
+    /// where the [`breakpoints`](Self::breakpoints) sit beside the processor.
+    pub fn watchpoints(&self) -> &Watchpoints {
+        &self.hw.watch
+    }
+
+    pub fn watchpoints_mut(&mut self) -> &mut Watchpoints {
+        &mut self.hw.watch
+    }
+
+    /// Forget a watch hit no run has taken yet: one recorded while nothing was listening is not
+    /// news about a watch armed after it.
+    pub fn forget_watch_hit(&mut self) {
+        self.hw.watch_hit = None;
     }
 }
 

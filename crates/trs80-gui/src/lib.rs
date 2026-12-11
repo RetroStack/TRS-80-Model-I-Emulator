@@ -188,8 +188,9 @@ pub(crate) struct App {
     pub(crate) model: settings::model::Model,
     pub(crate) show_setup: bool,
     pub(crate) tab: settings::setup::Tab,
-    /// Typed paths for the two decks, so a tape can be loaded without the command line.
-    tape_path: [String; 2],
+    /// What the Storage panels keep: the paths typed for each deck and drive, where a recording goes,
+    /// the system picked to boot, and the two questions that wait for an answer.
+    pub(crate) storage: storage::Storage,
     /// Searched before $TRS80_DISK_DIR and ./disks, the way `--disk-dir` is.
     pub(crate) disk_dir: String,
     /// The program to load, and where to jump once it is in.
@@ -232,9 +233,6 @@ pub(crate) struct App {
     /// What the debugger window keeps between frames: where its listing and its memory dump are, the
     /// addresses typed for them, the breakpoint being typed, and whether it follows the program counter.
     pub(crate) debugger: debugger::Debugger,
-    /// Where a recording is written, edited in the cassette panel: typed, or chosen with
-    /// its Save as… dialog.
-    record_to: String,
     /// What the command line asked to keep when the session ends, which the window writes
     /// itself on the way out. See [`Keep`].
     keep: Keep,
@@ -246,17 +244,6 @@ pub(crate) struct App {
     /// The RS-232 group's endpoint field, its copy of the transcript and a dial in progress;
     /// see [`rs232::Line`].
     rs232: rs232::Line,
-    /// The path each drive's Insert button reads, and the New button writes. Per drive,
-    /// so typing one does not disturb another.
-    disk_path: [String; 4],
-    /// Which catalogued operating system the Mount button would put in drive 0.
-    pending_dos: Dos,
-    /// A drive and a path that "New blank…" is about to format over, waiting for a yes.
-    /// Inline rather than a modal, for the reason `confirm_restart` is: a modal over a
-    /// live emulator swallows the keystrokes meant for the machine.
-    blank_confirm: Option<(usize, std::path::PathBuf)>,
-    /// A drive whose Discard was pressed, waiting for a yes: inline, as `blank_confirm` is.
-    discard_confirm: Option<usize>,
     /// Write every modified disk back to its file when the window closes.
     ///
     /// The command line has had `--save-disks` all along and the window could not offer
@@ -407,7 +394,7 @@ impl App {
             model: settings::model::Model::new(running),
             show_setup: false,
             tab: settings::setup::Tab::default(),
-            tape_path: Default::default(),
+            storage: storage::Storage::default(),
             disk_dir,
             program_path: String::new(),
             run_from: String::new(),
@@ -424,15 +411,10 @@ impl App {
             status: None,
             messages: Default::default(),
             fitted: false,
-            record_to: "recording.cas".into(),
             keep: Keep::default(),
             exit_kept: Default::default(),
             printout: printout::Printout::default(),
             rs232: rs232::Line::default(),
-            disk_path: Default::default(),
-            pending_dos: Dos::default(),
-            blank_confirm: None,
-            discard_confirm: None,
             write_back_on_exit,
             exit_write_back: Default::default(),
             held: Default::default(),
@@ -556,7 +538,7 @@ impl App {
     /// `--record` path, so the cassette panel's field names the file the take will go to.
     pub(crate) fn keep(&mut self, keep: Keep) {
         if let Some(path) = &keep.record {
-            self.record_to = path.display().to_string();
+            self.storage.record_to = path.display().to_string();
         }
         self.keep = keep;
     }
@@ -672,7 +654,7 @@ impl eframe::App for App {
             wrong.push(format!(
                 "a recording is armed and has not been saved; \
                  Save writes the capture to {}",
-                self.record_to
+                self.storage.record_to
             ));
         }
         for line in &wrong {
@@ -1378,7 +1360,7 @@ mod tests {
             source: None,
         });
         assert_eq!(
-            app.record_to,
+            app.storage.record_to,
             tape.display().to_string(),
             "Save starts there too"
         );

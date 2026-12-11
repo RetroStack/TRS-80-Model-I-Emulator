@@ -3,6 +3,40 @@
 
 use super::*;
 
+/// What the Storage panels keep: the paths typed for each deck and drive, where a recording goes,
+/// the system picked to boot, and the two questions that wait for an answer.
+pub(crate) struct Storage {
+    /// Typed paths for the two decks, so a tape can be loaded without the command line.
+    pub(crate) tape_path: [String; 2],
+    /// The path each drive's Insert button reads, and the New button writes. Per drive,
+    /// so typing one does not disturb another.
+    pub(crate) disk_path: [String; 4],
+    /// Where a recording is written, edited in the cassette panel: typed, or chosen with
+    /// its Save as… dialog.
+    pub(crate) record_to: String,
+    /// Which catalogued operating system the Mount button would put in drive 0.
+    pub(crate) pending_dos: Dos,
+    /// A drive and a path that "New blank…" is about to format over, waiting for a yes.
+    /// Inline rather than a modal, for the reason `confirm_restart` is: a modal over a
+    /// live emulator swallows the keystrokes meant for the machine.
+    pub(crate) blank_confirm: Option<(usize, std::path::PathBuf)>,
+    /// A drive whose Discard was pressed, waiting for a yes: inline, as `blank_confirm` is.
+    pub(crate) discard_confirm: Option<usize>,
+}
+
+impl Default for Storage {
+    fn default() -> Self {
+        Storage {
+            tape_path: Default::default(),
+            disk_path: Default::default(),
+            record_to: "recording.cas".into(),
+            pending_dos: Dos::default(),
+            blank_confirm: None,
+            discard_confirm: None,
+        }
+    }
+}
+
 /// The first deck that is both empty and reachable.
 ///
 /// Deck 1 is selected by bit 0 of the Expansion Interface's latch at `37E4`, so a machine
@@ -63,8 +97,14 @@ impl App {
                         exts: &["cas", "cpt", "wav"],
                     };
                     let hint = "path to a .cas, .cpt or .wav";
-                    crate::widgets::path_field(ui, &mut self.tape_path[deck], hint, 150.0, tape);
-                    let path = &mut self.tape_path[deck];
+                    crate::widgets::path_field(
+                        ui,
+                        &mut self.storage.tape_path[deck],
+                        hint,
+                        150.0,
+                        tape,
+                    );
+                    let path = &mut self.storage.tape_path[deck];
                     let here = std::path::PathBuf::from(path.trim());
                     let ready = !path.trim().is_empty() && here.is_file();
                     if ui
@@ -79,7 +119,7 @@ impl App {
                             .with(move |ctx| ctx.tape.insert(&mut ctx.machine, deck, &here));
                         match outcome {
                             Ok(()) => {
-                                self.tape_path[deck].clear();
+                                self.storage.tape_path[deck].clear();
                                 self.say(format!("tape in deck {deck} — {hint}"));
                             }
                             Err(e) => self.fail(format!("deck {deck}: {e}")),
@@ -138,13 +178,13 @@ impl App {
         ui.horizontal(|ui| {
             ui.label("Save to");
             ui.add(
-                egui::TextEdit::singleline(&mut self.record_to)
+                egui::TextEdit::singleline(&mut self.storage.record_to)
                     .desired_width(160.0)
                     .hint_text("recording.cas"),
             );
             // A typed path makes an accidental overwrite easy and silent. Say so before the
             // click rather than after it; there is nothing to undo afterwards.
-            let exists = std::path::Path::new(&self.record_to).exists();
+            let exists = std::path::Path::new(&self.storage.record_to).exists();
             if exists {
                 ui.colored_label(
                     crate::theme::warn(ui.visuals()),
@@ -152,14 +192,14 @@ impl App {
                 );
             }
             if ui.small_button("Save").clicked() {
-                self.save_recording(std::path::PathBuf::from(self.record_to.trim()));
+                self.save_recording(std::path::PathBuf::from(self.storage.record_to.trim()));
             }
             if ui
                 .small_button("Save as…")
                 .on_hover_text("choose where the recording goes: .cas, .cpt or .wav")
                 .clicked()
             {
-                let name = std::path::Path::new(self.record_to.trim())
+                let name = std::path::Path::new(self.storage.record_to.trim())
                     .file_name()
                     .map_or("recording.cas".into(), |n| n.to_string_lossy().into_owned());
                 if let Some(path) = crate::widgets::save_file(
@@ -169,7 +209,7 @@ impl App {
                     &name,
                     None,
                 ) {
-                    self.record_to = path.display().to_string();
+                    self.storage.record_to = path.display().to_string();
                     self.save_recording(path);
                 }
             }
@@ -250,12 +290,12 @@ impl App {
             };
             crate::widgets::path_field(
                 ui,
-                &mut self.disk_path[drive],
+                &mut self.storage.disk_path[drive],
                 "path to a .dsk",
                 180.0,
                 disk,
             );
-            let typed = self.disk_path[drive].trim().to_string();
+            let typed = self.storage.disk_path[drive].trim().to_string();
             let path = std::path::PathBuf::from(&typed);
             let exists = !typed.is_empty() && path.exists();
 
@@ -304,7 +344,7 @@ impl App {
                     // recoverable. `insert_blank` refuses an existing path unless forced;
                     // that refusal becomes this second button rather than an error.
                     if p.exists() {
-                        self.blank_confirm = Some((drive, p));
+                        self.storage.blank_confirm = Some((drive, p));
                     } else {
                         self.make_blank(drive, &p, false);
                     }
@@ -317,7 +357,12 @@ impl App {
             }
         });
 
-        if let Some((d, path)) = self.blank_confirm.clone().filter(|(d, _)| *d == drive) {
+        if let Some((d, path)) = self
+            .storage
+            .blank_confirm
+            .clone()
+            .filter(|(d, _)| *d == drive)
+        {
             ui.horizontal(|ui| {
                 ui.colored_label(
                     crate::theme::warn(ui.visuals()),
@@ -328,11 +373,11 @@ impl App {
                     .on_hover_text("format over it — whatever is in that file is gone")
                     .clicked()
                 {
-                    self.blank_confirm = None;
+                    self.storage.blank_confirm = None;
                     self.make_blank(d, &path, true);
                 }
                 if ui.button("Cancel").clicked() {
-                    self.blank_confirm = None;
+                    self.storage.blank_confirm = None;
                 }
             });
         }
@@ -350,7 +395,7 @@ impl App {
                 .map(|()| trs80_host::disk::blank_words(&layout, format))
         }) {
             Ok(made) => {
-                self.disk_path[drive] = path.display().to_string();
+                self.storage.disk_path[drive] = path.display().to_string();
                 self.say(format!(
                     "drive {drive}: blank {made} disk at {}",
                     path.display()
@@ -441,14 +486,14 @@ impl App {
             }
         };
         ui.horizontal(|ui| {
-            let shown = self.pending_dos.name();
+            let shown = self.storage.pending_dos.name();
             let picked = egui::ComboBox::from_id_salt("dos")
-                .selected_text(self.pending_dos.name())
+                .selected_text(self.storage.pending_dos.name())
                 .show_ui(ui, |ui| {
                     for dos in Dos::ALL {
                         let here = library.find(dos).is_some();
                         ui.selectable_value(
-                            &mut self.pending_dos,
+                            &mut self.storage.pending_dos,
                             dos,
                             // Say which are actually here, so a disabled-looking choice
                             // is explained rather than mysterious.
@@ -457,7 +502,7 @@ impl App {
                     }
                 });
             named(&picked.response, "Operating system", shown);
-            let dos = self.pending_dos;
+            let dos = self.storage.pending_dos;
             let found = library.find(dos);
             let blocked = mount_blocked(&self.session.view().config);
             let button = ui.add_enabled(
@@ -475,8 +520,8 @@ impl App {
                 }
             }
         });
-        if library.find(self.pending_dos).is_none() {
-            ui.small(dos_hint(self.pending_dos, self.disk_dir.trim()));
+        if library.find(self.storage.pending_dos).is_none() {
+            ui.small(dos_hint(self.storage.pending_dos, self.disk_dir.trim()));
         }
         ui.separator();
 
@@ -525,7 +570,7 @@ impl App {
                         .on_hover_text("take the disk out and throw away what was written to it")
                         .clicked()
                     {
-                        self.discard_confirm = Some(drive);
+                        self.storage.discard_confirm = Some(drive);
                     }
                 }
                 let mut protect = slot.write_protect;
@@ -543,7 +588,7 @@ impl App {
                     ui.colored_label(crate::theme::warn(ui.visuals()), "unsaved changes");
                 }
             });
-            if self.discard_confirm == Some(drive) {
+            if self.storage.discard_confirm == Some(drive) {
                 ui.horizontal(|ui| {
                     ui.colored_label(
                         crate::theme::warn(ui.visuals()),
@@ -554,7 +599,7 @@ impl App {
                         .on_hover_text("take the disk out; the file stays as it was before them")
                         .clicked()
                     {
-                        self.discard_confirm = None;
+                        self.storage.discard_confirm = None;
                         self.session.with(move |ctx| {
                             let m = &mut ctx.machine;
                             ctx.disk.discard(m, drive)
@@ -562,7 +607,7 @@ impl App {
                         self.say(format!("drive {drive} ejected, changes discarded"));
                     }
                     if ui.button("Cancel").clicked() {
-                        self.discard_confirm = None;
+                        self.storage.discard_confirm = None;
                     }
                 });
             }
@@ -638,11 +683,11 @@ mod tests {
         };
         press(&mut app, "Discard");
         assert!(mounted(&app), "one click threw the writes away");
-        assert_eq!(app.discard_confirm, Some(0));
+        assert_eq!(app.storage.discard_confirm, Some(0));
 
         press(&mut app, "Cancel");
         assert!(mounted(&app));
-        assert_eq!(app.discard_confirm, None);
+        assert_eq!(app.storage.discard_confirm, None);
 
         press(&mut app, "Discard");
         press(&mut app, "Discard changes");
@@ -710,7 +755,7 @@ mod tests {
     fn a_greyed_insert_says_why() {
         use egui_kittest::kittest::{NodeT, Queryable};
         let mut app = testkit::app(trs80_core::MachineConfig::ei_48k_disk(), Speed::Paused);
-        app.disk_path[1] = "/nowhere/game.dsk".into();
+        app.storage.disk_path[1] = "/nowhere/game.dsk".into();
         let view = (**app.session.view()).clone();
         let mut harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(800.0, 600.0))

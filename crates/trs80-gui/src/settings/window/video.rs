@@ -1,6 +1,9 @@
-//! The Video tab: the system ROM, the character generators and the timing of a cell.
+//! The Video tab: the system ROM, the character generators and the timing of a cell, in three
+//! parts: ROMs, Characters and Options.
 
 use super::*;
+// The form kit's section, which takes the place of the old heading-and-grid one here.
+use crate::form::{section, switch};
 
 impl App {
     /// Everything that decides what reaches the screen: the ROM, the generators that
@@ -10,42 +13,72 @@ impl App {
     /// The system ROM is the one thing a person would look here for, and it was the one
     /// thing the window never said a word about.
     pub(super) fn settings_video_tab(&mut self, ui: &mut egui::Ui) {
-        crate::widgets::group(ui, "System ROM");
-        // Read-only. Every system ROM this program reads is read at startup from a flag,
-        // and only the character generators below can be swapped from a file at a
-        // restart. Saying which ROM is running is worth doing on its own; changing it is
-        // a separate job.
-        match (&self.started.roms.system, &self.started.roms.system_image) {
-            (Some([a, b]), _) => {
-                ui.small(format!("A: {}", a.display()));
-                ui.small(format!("B: {}", b.display()));
-                ui.small(self.rom_named().to_string());
-            }
-            (None, Some(p)) => {
-                ui.small(format!("Combined image: {}", p.display()));
-                ui.small(self.rom_named().to_string());
-            }
-            (None, None) => {
-                ui.small("Level II BASIC v1.3, built in.");
-            }
+        match self.parts.of(Tab::Video) {
+            Some(Part::Characters) => self.settings_characters_part(ui),
+            Some(Part::Options) => self.settings_options_part(ui),
+            _ => self.settings_roms_part(ui),
         }
-        ui.small("Set with --rom A B or --rom-image on the command line.");
+    }
 
-        section(ui, "Character generators", None, |rows| {
-            rows.row(
-                self.settings_label(Field::CharSet, "Character generator"),
-                "",
-                |ui| self.settings_charset_row(ui, "charset", false),
-            );
-            rows.row(
-                self.settings_label(Field::CharSetB, "Second generator"),
-                "",
-                |ui| self.settings_charset_row(ui, "charset-b", true),
-            );
-            rows.row(
-                self.settings_label(Field::Chargen, "Jumper JP4/JP5"),
-                "which generator is wired up, or whether port FF chooses",
-                |ui| {
+    /// The system ROM that is running, and where it came from. Read-only: every system ROM
+    /// this program reads is read at startup from a flag, and only the character generators
+    /// can be swapped from a file at a restart. Saying which ROM is running is worth doing on
+    /// its own; changing it is a separate job.
+    fn settings_roms_part(&mut self, ui: &mut egui::Ui) {
+        let focus = crate::Focus::Takes;
+        let footer = "Set with --rom A B or --rom-image on the command line.";
+        let system = self.started.roms.system.clone();
+        let image = self.started.roms.system_image.clone();
+        let running = match (&system, &image) {
+            (None, None) => String::from("Level II BASIC v1.3, built in"),
+            _ => self.rom_named().to_string(),
+        };
+        section(ui, Some("System ROM"), Some(footer), focus, |rows| {
+            rows.row("Running", None, |ui, _| {
+                ui.add(egui::Label::new(running).truncate())
+            });
+            let path = |rows: &mut crate::form::Rows<'_>, title: &str, p: &std::path::Path| {
+                let shown = p.display().to_string();
+                rows.row(title, None, |ui, _| {
+                    ui.add(egui::Label::new(&shown).truncate())
+                        .on_hover_text(&shown)
+                });
+            };
+            match (&system, &image) {
+                (Some([a, b]), _) => {
+                    path(rows, "ROM A", a);
+                    path(rows, "ROM B", b);
+                }
+                (None, Some(p)) => path(rows, "Combined Image", p),
+                (None, None) => {}
+            }
+        });
+    }
+
+    /// The character generator in each socket.
+    fn settings_characters_part(&mut self, ui: &mut egui::Ui) {
+        let focus = crate::Focus::Takes;
+        section(ui, Some("Character Generators"), None, focus, |rows| {
+            let changed = self.model.differs(Field::CharSet);
+            rows.staged("Character Generator", changed, None, |ui, _| {
+                self.settings_charset_row(ui, "charset", false)
+            });
+            let changed = self.model.differs(Field::CharSetB);
+            rows.staged("Second Generator", changed, None, |ui, _| {
+                self.settings_charset_row(ui, "charset-b", true)
+            });
+        });
+    }
+
+    /// The jumper that picks a generator, wide mode and where a glyph starts in its cell.
+    fn settings_options_part(&mut self, ui: &mut egui::Ui) {
+        let focus = crate::Focus::Takes;
+        section(ui, None, None, focus, |rows| {
+            rows.staged(
+                "Jumper JP4/JP5",
+                self.model.differs(Field::Chargen),
+                Some("Which generator is wired up, or whether port FF chooses."),
+                |ui, _| {
                     let now = self.model.config().video.chargen;
                     let name = |j: CharGenJumper| j.describe().to_string();
                     let all = CharGenJumper::ALL;
@@ -56,32 +89,36 @@ impl App {
                     r
                 },
             );
-        });
-        self.settings_warnings_about(ui, |f| f == Field::Chargen);
-
-        section(ui, "Timing", None, |rows| {
-            rows.row(
-                self.settings_label(Field::AllowWide, "Wide mode"),
-                "32 double-width columns, which some programs switch to",
-                |ui| {
-                    let now = self.model.config().video.allow_wide;
-                    let what = "honour port FF bit 3";
-                    let (r, ticked) = tick(ui, now, what, "Wide mode: honour port FF bit 3");
-                    if let Some(on) = ticked {
+            let name = "Wide Mode";
+            rows.staged(
+                name,
+                self.model.differs(Field::AllowWide),
+                Some(
+                    "32 double-width columns, which some programs switch to: port FF bit 3 is \
+                     honoured.",
+                ),
+                |ui, _| {
+                    let mut on = self.model.config().video.allow_wide;
+                    let r = switch(ui, &mut on, name, focus);
+                    if r.changed() {
                         self.model.set(Edit::AllowWide(on));
                     }
                     r
                 },
             );
-            rows.row(
-                self.settings_label(Field::GlyphLine, "Glyph first line"),
-                "which of the twelve scanlines of a cell the eight glyph rows start on. 0 is \
-                 top-aligned, which leaves the inter-line gap real hardware shows.",
-                |ui| {
+            rows.staged(
+                "Glyph First Line",
+                self.model.differs(Field::GlyphLine),
+                Some(
+                    "Which of the twelve scanlines of a cell the eight glyph rows start on. 0 is \
+                     top-aligned, which leaves the inter-line gap real hardware shows.",
+                ),
+                |ui, said| {
                     let mut first = self.model.config().video.glyph_first_line as u32;
                     let lines = trs80_core::GLYPH_FIRST_LINES;
                     let range = u32::from(*lines.start())..=u32::from(*lines.end());
-                    let r = ui.add(egui::DragValue::new(&mut first).range(range));
+                    let drag = egui::DragValue::new(&mut first).range(range);
+                    let r = ui.add(drag).labelled_by(said.id);
                     if r.changed() {
                         self.model.set(Edit::GlyphFirstLine(first as u8));
                     }
@@ -89,6 +126,7 @@ impl App {
                 },
             );
         });
+        self.settings_warnings_about(ui, |f| f == Field::Chargen);
     }
 
     pub(super) fn settings_charset_row(
@@ -118,7 +156,7 @@ impl App {
         let shown = text.clone();
         let picked = egui::ComboBox::from_id_salt(salt)
             .selected_text(text)
-            .width(340.0)
+            .width(ui.available_width().min(340.0))
             .show_ui(ui, |ui| {
                 let started = matches!(now, CharSource::AsStarted);
                 if crate::choice(ui, started, "as started").clicked() {
@@ -140,9 +178,9 @@ impl App {
                 let file = matches!(now, CharSource::File(_));
                 if crate::choice(ui, file, "From file…").clicked() {
                     let title = if second {
-                        "Second character generator"
+                        "Second Character Generator"
                     } else {
-                        "Character generator"
+                        "Character Generator"
                     };
                     if let Some(p) = crate::widgets::open_file(title, "", &[], None) {
                         match crate::read_chargen(&p) {
@@ -153,9 +191,9 @@ impl App {
                 }
             });
         let name = if second {
-            "Second generator"
+            "Second Generator"
         } else {
-            "Character generator"
+            "Character Generator"
         };
         crate::named(&picked.response, name, &shown);
         picked.response

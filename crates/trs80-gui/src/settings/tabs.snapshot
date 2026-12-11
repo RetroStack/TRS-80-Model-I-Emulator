@@ -220,25 +220,51 @@
   CheckBox Drive 3
   Label How far each drive's head can seek. A 40-track disk in a 35-track drive cannot read its outer tracks, exactly as it could not in 1979.
   Label a disk system with no system disk in drive 0 hangs at power-on, exactly as the real one does
-== Video ==
+== Video › ROMs ==
   Button General
   Button Display
   Button Input
   Button Machine
   Button Video
   Label Changes wait for Apply and Restart, which builds the machine again.
+  Button ROMs
+  Button Characters
+  Button Options
   Label System ROM
-  Label Level II BASIC v1.3, built in.
+  Label Running
+  Label Level II BASIC v1.3, built in
   Label Set with --rom A B or --rom-image on the command line.
-  Label Character generators
-  Label Character generator
-  ComboBox Character generator: as started
-  Label Second generator
-  ComboBox Second generator: as started
+== Video › Characters ==
+  Button General
+  Button Display
+  Button Input
+  Button Machine
+  Button Video
+  Label Changes wait for Apply and Restart, which builds the machine again.
+  Button ROMs
+  Button Characters
+  Button Options
+  Label Character Generators
+  Label Character Generator
+  ComboBox Character Generator: as started
+  Label Second Generator
+  ComboBox Second Generator: as started
+== Video › Options ==
+  Button General
+  Button Display
+  Button Input
+  Button Machine
+  Button Video
+  Label Changes wait for Apply and Restart, which builds the machine again.
+  Button ROMs
+  Button Characters
+  Button Options
   Label Jumper JP4/JP5
+  Button About Jumper JP4/JP5
   ComboBox Jumper JP4/JP5: generator A only (JP5)
-  Label Timing
-  Label Wide mode
-  CheckBox Wide mode: honour port FF bit 3
-  Label Glyph first line
-  SpinButton 0
+  Label Wide Mode
+  Button About Wide Mode
+  CheckBox Wide Mode
+  Label Glyph First Line
+  Button About Glyph First Line
+  SpinButton Glyph First Line

@@ -55,9 +55,7 @@ use status::{Severity, Status};
 use trs80_core::video::{SCREEN_H, SCREEN_W};
 use trs80_core::Bitmap;
 use trs80_core::{CellRect, CharGen, Dos, InputSource, Key, Roms, TypingTiming};
-pub(crate) use widgets::{
-    button, choice, clipped, drawn_button, named, tab, ticked, tip, Focus, Pick,
-};
+pub(crate) use widgets::{button, choice, clipped, drawn_button, named, tab, tip, Focus, Pick};
 
 use std::path::PathBuf;
 use trs80_chat::providers::Provider;

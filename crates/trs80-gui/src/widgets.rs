@@ -66,14 +66,6 @@ pub(crate) fn clipped(name: &str, most: usize) -> (String, bool) {
     (shown, true)
 }
 
-/// Give a tick box its row's name with its caption: "Drive 2 on the cable", where a screen
-/// reader heard "on the cable" four times over and "fitted" four more.
-pub(crate) fn ticked(tick: &egui::Response, on: bool, name: &str) {
-    tick.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, tick.enabled(), on, name)
-    });
-}
-
 pub(crate) fn tip(ui: &egui::Ui, response: &egui::Response, text: &str) {
     let frame = egui::Frame::popup(ui.style()).fill(ui.visuals().widgets.inactive.weak_bg_fill);
     for tooltip in [
@@ -166,61 +158,6 @@ pub(crate) enum Pick<'a> {
     Folder {
         title: &'a str,
     },
-}
-
-/// A row's label: its words, and whether the row differs from the running machine.
-pub(crate) struct RowLabel {
-    pub(crate) text: String,
-    pub(crate) changed: bool,
-}
-
-/// The rows of a [`section`], in the label column every section shares.
-pub(crate) struct Rows<'u> {
-    ui: &'u mut egui::Ui,
-}
-
-impl Rows<'_> {
-    /// One row: `label` in the label column, the control `control` draws beside it, and `info`,
-    /// what the row is for, as that control's hover text. Empty `info` adds none.
-    ///
-    /// A `•` comes before a label that differs from the running machine. `•` and not `●`: the
-    /// filled circle is in Hack, which is the *monospace* family, and this is proportional text
-    /// — so it rendered as `◻`, epaint's replacement box. See the glyph test in `lib.rs`.
-    pub(crate) fn row(
-        &mut self,
-        label: RowLabel,
-        info: &str,
-        control: impl FnOnce(&mut egui::Ui) -> egui::Response,
-    ) {
-        self.ui.horizontal(|ui| {
-            if label.changed {
-                ui.colored_label(crate::theme::warn(ui.visuals()), "•")
-                    .on_hover_text("changed — the machine has to restart");
-            }
-            ui.label(label.text);
-        });
-        let response = control(self.ui);
-        if !info.is_empty() {
-            response.on_hover_text(info);
-        }
-        self.ui.end_row();
-    }
-}
-
-/// One part of a tab: a heading and a rule, so one piece of hardware stops where the next
-/// begins; its rows, in the label column every section shares; and `footer` under them, when
-/// there is one.
-pub(crate) fn section(
-    ui: &mut egui::Ui,
-    header: &str,
-    footer: Option<&str>,
-    rows: impl FnOnce(&mut Rows),
-) {
-    group(ui, header);
-    grid(header).show(ui, |ui| rows(&mut Rows { ui }));
-    if let Some(footer) = footer {
-        ui.small(footer);
-    }
 }
 
 /// A native Open dialog, filtered to what the machine can read.
@@ -321,18 +258,4 @@ pub(crate) fn group(ui: &mut egui::Ui, title: &str) {
     ui.add_space(10.0);
     ui.strong(title);
     ui.separator();
-}
-
-/// Every grid on this tab reserves the same label column.
-///
-/// `egui::Grid` sizes its columns per grid id, so splitting one grid into three
-/// would otherwise give each group its own label width and the controls would step
-/// in and out between groups — losing the alignment the split is there to create.
-const LABEL_COL: f32 = 150.0;
-
-pub(crate) fn grid(id: &str) -> egui::Grid {
-    egui::Grid::new(id)
-        .num_columns(2)
-        .min_col_width(LABEL_COL)
-        .spacing([16.0, 6.0])
 }

@@ -28,6 +28,8 @@ fn the_jumpers_warning_is_with_the_jumper() {
         trs80_core::CharSet::Kana,
     )));
     app.model.set(Edit::Chargen(CharGenJumper::GeneratorA));
+    // The jumper is on Video's Options part.
+    app.parts.set(Part::Options);
     let mut says = |video: bool| {
         let mut harness = Harness::builder()
             .with_size(egui::vec2(900.0, 1600.0))
@@ -41,7 +43,7 @@ fn the_jumpers_warning_is_with_the_jumper() {
         harness.run();
         crate::testkit::text(&harness, crate::testkit::any).contains("socket B")
     };
-    assert!(says(true), "on the Video tab, with the jumper");
+    assert!(says(true), "on Video › Options, with the jumper");
     assert!(!says(false), "not on the Machine tab");
     app.session.shutdown();
 }
@@ -215,8 +217,8 @@ fn every_picker_and_tick_box_has_a_name_of_its_own() {
         "RAM",
         "Doubler",
         "Drive 0 tracks",
-        "Character generator",
-        "Second generator",
+        "Character Generator",
+        "Second Generator",
         "Jumper JP4/JP5",
     ] {
         assert!(

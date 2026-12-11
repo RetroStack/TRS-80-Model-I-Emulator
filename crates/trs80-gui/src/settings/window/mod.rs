@@ -15,7 +15,6 @@
 
 use crate::keymap::KeyMode;
 use crate::settings::model::{CharSource, Edit, Field, Printer};
-use crate::widgets::{section, RowLabel};
 use crate::{App, Request};
 use trs80_core::{CharGenJumper, CharSet, Doubler, MachineConfig, RamFill, RamSize};
 use trs80_host::MachineView;
@@ -95,7 +94,7 @@ impl Tab {
     pub(crate) fn parts(self) -> &'static [Part] {
         match self {
             Tab::Machine => &[Part::Model, Part::Expansion, Part::Drives],
-            // Video's three come with its own restyle.
+            Tab::Video => &[Part::Roms, Part::Characters, Part::Options],
             _ => &[],
         }
     }
@@ -219,16 +218,6 @@ fn enum_combo<T: Copy + PartialEq>(
         .response;
     crate::named(&response, label, &shown);
     (response, (value != now).then_some(value))
-}
-
-/// A checkbox for one setting, and its new value when it was clicked. `name` is what a screen
-/// reader calls it. Seven rows wrote this out.
-fn tick(ui: &mut egui::Ui, now: bool, text: &str, name: &str) -> (egui::Response, Option<bool>) {
-    let mut on = now;
-    let response = ui.checkbox(&mut on, text);
-    crate::ticked(&response, on, name);
-    let changed = response.changed().then_some(on);
-    (response, changed)
 }
 
 /// Settings' own window, when the backend gives it one.
@@ -429,15 +418,6 @@ impl App {
         self.tab = part.tab();
         self.parts.set(part);
         self.show_settings = true;
-    }
-
-    /// A row's label, marked when the row differs from the running machine. Made before the row
-    /// is drawn, so the row's control can then change the model.
-    fn settings_label(&self, field: Field, text: &str) -> RowLabel {
-        RowLabel {
-            text: text.to_string(),
-            changed: self.model.differs(field),
-        }
     }
 
     /// The hardware warnings about the rows `about` picks, under those rows. They were printed

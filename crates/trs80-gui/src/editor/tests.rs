@@ -318,7 +318,7 @@ fn a_step_lights_what_it_changed_and_then_nothing() {
     );
 
     app.flash.age(std::time::Duration::from_millis(
-        u64::from(trs80_core::FLASH_MS) + 1,
+        u64::from(trs80_host::readout::FLASH_MS) + 1,
     ));
     let later = text_of(&mut app, |app, ui| app.editor_panel(ui, &after));
     assert!(!later.contains("changed"), "the yellow has gone: {later}");

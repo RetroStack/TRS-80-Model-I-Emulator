@@ -23,10 +23,10 @@ pub(super) fn utf16_len(s: &str) -> usize {
     s.chars().map(char::len_utf16).sum()
 }
 
-/// The readout's groups, each cell with what a screen reader says for it, from the core: the apps
+/// The readout's groups, each cell with what a screen reader says for it, from the host: the apps
 /// add ", changed" while it is lit.
 pub(super) fn groups_json(regs: &trs80_core::Registers) -> serde_json::Value {
-    regs.groups()
+    trs80_host::readout::groups(regs)
         .iter()
         .map(|g| {
             let cells: Vec<serde_json::Value> = g
@@ -188,7 +188,7 @@ impl Emu {
             "flash": {
                 "stop": flash.stop(),
                 "changed": flash.changed(),
-                "ms": trs80_core::FLASH_MS,
+                "ms": trs80_host::readout::FLASH_MS,
             },
             "watches": watches,
         })

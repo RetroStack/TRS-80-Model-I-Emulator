@@ -169,7 +169,7 @@ pub struct Emu {
     /// [`Status::paused`], which reports a pause for [`ANSWER`] before the machine has actually
     /// stopped. Behind a lock because a readout is a read, and the tracker is the one thing it
     /// moves on.
-    flash: std::sync::Mutex<trs80_core::Changes>,
+    flash: std::sync::Mutex<trs80_host::readout::Changes>,
     /// The names the last build defined, for a tap on a word in the source.
     names: Names,
     /// The editor's chat, begun the first time its tab is shown.

@@ -315,7 +315,7 @@ class NativeContractTest {
     @Test
     fun `the register pills and a tap's tip are read by the keys Rust writes`() {
         val emu = emu()
-        val regs = crate("trs80-core/src/regs.rs")
+        val regs = crate("trs80-core/src/regs.rs") + crate("trs80-host/src/readout.rs")
         val written = Regex(""""(\w+)":""").findAll(emu).map { it.groupValues[1] }.toSet() +
             Regex("""pub (\w+):""").findAll(regs).map { it.groupValues[1] }.toSet()
         val read = Regex("""\b(?:opt\w+|get\w+|isNull)\("(\w+)"""")
@@ -421,6 +421,7 @@ class NativeContractTest {
         val typed = listOf(
             "trs80-core/src/config.rs",
             "trs80-core/src/regs.rs",
+            "trs80-host/src/readout.rs",
             "trs80-mobile/src/pad.rs",
             "trs80-agent/src/browse.rs",
         )

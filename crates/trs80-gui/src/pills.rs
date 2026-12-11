@@ -7,7 +7,8 @@
 
 use std::time::{Duration, Instant};
 use trs80_asm::hl::Kind;
-use trs80_core::{Cell, Changes, Registers, FLASH_MS};
+use trs80_core::Registers;
+use trs80_host::readout::{groups, Cell, Changes, FLASH_MS};
 
 /// Room for the longest group title, so every row's first pill starts in the same column.
 const TITLE: f32 = 70.0;
@@ -78,7 +79,7 @@ pub(crate) fn lit_look(v: &egui::Visuals) -> Lit {
 
 /// Every group, one row each: its title, then its cells, wrapping where the panel is narrow.
 pub(crate) fn draw(ui: &mut egui::Ui, regs: &Registers, flash: &Flash) {
-    for group in regs.groups() {
+    for group in groups(regs) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(10.0, 4.0);
             let title = ui.label(

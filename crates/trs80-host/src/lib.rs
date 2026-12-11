@@ -40,6 +40,7 @@ pub mod media;
 pub mod pacer;
 pub mod paste;
 pub mod printer;
+pub mod readout;
 pub mod restart;
 mod runner;
 pub mod screen;

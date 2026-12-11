@@ -322,7 +322,7 @@ struct NativeContractTests {
     @Test("The register pills and a tap's tip are read by the keys the library writes")
     func registerKeys() throws {
         let emu = try Self.emu()
-        let regs = try Self.crate("trs80-core/src/regs.rs")
+        let regs = try Self.crate("trs80-core/src/regs.rs") + Self.crate("trs80-host/src/readout.rs")
         let written = Set(try Regex(#""(\w+)":"#).matchesAsStrings(in: emu, group: 1))
             .union(try Regex(#"pub (\w+):"#).matchesAsStrings(in: regs, group: 1))
         let read = Set(
@@ -396,7 +396,7 @@ struct NativeContractTests {
             }
         }
         let typed = [
-            "trs80-core/src/config.rs", "trs80-core/src/regs.rs",
+            "trs80-core/src/config.rs", "trs80-core/src/regs.rs", "trs80-host/src/readout.rs",
             "trs80-mobile/src/pad.rs", "trs80-agent/src/browse.rs",
         ]
         for path in typed {

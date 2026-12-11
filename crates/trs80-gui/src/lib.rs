@@ -2006,6 +2006,7 @@ mod tests {
         own!("courier.rs"),
         own!("debugger.rs"),
         own!("editor/mod.rs"),
+        own!("editor/highlight.rs"),
         own!("icons.rs"),
         own!("input.rs"),
         own!("keymap.rs"),

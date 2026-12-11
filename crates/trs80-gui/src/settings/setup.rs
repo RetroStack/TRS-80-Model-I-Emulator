@@ -290,70 +290,81 @@ impl App {
         });
 
         section(ui, "Memory at power-on", None, |rows| {
-            rows.row(self.setup_label(Field::RamFill, "RAM at power-on"), "", |ui| {
-                ui.vertical(|ui| {
-                    let now = self.model.config().ram_fill;
-                    if ui.radio(matches!(now, RamFill::Zero), "zeroed").clicked() {
-                        self.model.set(Edit::RamFill(RamFill::Zero));
-                    }
-                    ui.horizontal(|ui| {
-                        let mut byte = match now {
-                            RamFill::Pattern(b) => b,
-                            _ => 0xE5,
-                        };
-                        if ui
-                            .radio(matches!(now, RamFill::Pattern(_)), "one byte throughout")
-                            .clicked()
-                        {
-                            self.model.set(Edit::RamFill(RamFill::Pattern(byte)));
+            rows.row(
+                self.setup_label(Field::RamFill, "RAM at power-on"),
+                "",
+                |ui| {
+                    ui.vertical(|ui| {
+                        let now = self.model.config().ram_fill;
+                        if ui.radio(matches!(now, RamFill::Zero), "zeroed").clicked() {
+                            self.model.set(Edit::RamFill(RamFill::Zero));
                         }
-                        if matches!(now, RamFill::Pattern(_)) {
-                            let mut v = byte as u32;
+                        ui.horizontal(|ui| {
+                            let mut byte = match now {
+                                RamFill::Pattern(b) => b,
+                                _ => 0xE5,
+                            };
                             if ui
-                                .add(egui::DragValue::new(&mut v).range(0..=255).hexadecimal(2, false, true))
-                                .changed()
+                                .radio(matches!(now, RamFill::Pattern(_)), "one byte throughout")
+                                .clicked()
                             {
-                                byte = v as u8;
                                 self.model.set(Edit::RamFill(RamFill::Pattern(byte)));
                             }
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        let seed = match now {
-                            RamFill::Random { seed } => seed,
-                            _ => 1,
-                        };
-                        // Clicked while already random it keeps the seed: a machine loaded with
-                        // seed 42 was set back to 1, and nothing could set another.
-                        if ui
-                            .radio(matches!(now, RamFill::Random { .. }), "random")
-                            .on_hover_text("what a real machine holds at power-on, and what a program that reads uninitialised memory will trip over")
-                            .clicked()
-                        {
-                            self.model.set(Edit::RamFill(RamFill::Random { seed }));
-                        }
-                        if matches!(now, RamFill::Random { .. }) {
-                            let mut v = seed;
-                            let r = ui
-                                .add(egui::DragValue::new(&mut v))
-                                .on_hover_text("the same seed fills RAM the same way at every power-on");
-                            r.widget_info(|| {
-                                let mut info = egui::WidgetInfo::labeled(
-                                    egui::WidgetType::DragValue,
-                                    r.enabled(),
-                                    "Random seed",
-                                );
-                                info.value = Some(v as f64);
-                                info
-                            });
-                            if r.changed() {
-                                self.model.set(Edit::RamFill(RamFill::Random { seed: v }));
+                            if matches!(now, RamFill::Pattern(_)) {
+                                let mut v = byte as u32;
+                                if ui
+                                    .add(
+                                        egui::DragValue::new(&mut v)
+                                            .range(0..=255)
+                                            .hexadecimal(2, false, true),
+                                    )
+                                    .changed()
+                                {
+                                    byte = v as u8;
+                                    self.model.set(Edit::RamFill(RamFill::Pattern(byte)));
+                                }
                             }
-                        }
-                    });
-                })
-                .response
-            });
+                        });
+                        ui.horizontal(|ui| {
+                            let seed = match now {
+                                RamFill::Random { seed } => seed,
+                                _ => 1,
+                            };
+                            // Clicked while already random it keeps the seed: a machine loaded with
+                            // seed 42 was set back to 1, and nothing could set another.
+                            if ui
+                                .radio(matches!(now, RamFill::Random { .. }), "random")
+                                .on_hover_text(
+                                    "what a real machine holds at power-on, and what a program \
+                                 that reads uninitialised memory will trip over",
+                                )
+                                .clicked()
+                            {
+                                self.model.set(Edit::RamFill(RamFill::Random { seed }));
+                            }
+                            if matches!(now, RamFill::Random { .. }) {
+                                let mut v = seed;
+                                let r = ui.add(egui::DragValue::new(&mut v)).on_hover_text(
+                                    "the same seed fills RAM the same way at every power-on",
+                                );
+                                r.widget_info(|| {
+                                    let mut info = egui::WidgetInfo::labeled(
+                                        egui::WidgetType::DragValue,
+                                        r.enabled(),
+                                        "Random seed",
+                                    );
+                                    info.value = Some(v as f64);
+                                    info
+                                });
+                                if r.changed() {
+                                    self.model.set(Edit::RamFill(RamFill::Random { seed: v }));
+                                }
+                            }
+                        });
+                    })
+                    .response
+                },
+            );
         });
 
         // Every card stays visible and enabled with the interface unticked, because

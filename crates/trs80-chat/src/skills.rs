@@ -551,11 +551,6 @@ impl Skills {
         }
     }
 
-    /// The settings' line on its own.
-    pub fn note(&self) -> String {
-        self.status().note
-    }
-
     /// What the model is told about the skills, after everything else: what they are, that their
     /// terminal steps do not apply here, and each skill's name and description. `None` with no
     /// skills kept.
@@ -1329,7 +1324,7 @@ mod tests {
                 .note
                 .contains("Downloading 9f2e4c1: 0 of 4 files…"),
             "{}",
-            s.note()
+            s.status().note
         );
         // The old copy is used until the new one is whole.
         assert!(s.index().unwrap().contains("31886c3"));
@@ -1388,7 +1383,7 @@ mod tests {
                 };
                 out.extend(s.done(fetch.clone(), Ok((200, body.as_bytes().to_vec()))));
             }
-            let note = s.note();
+            let note = s.status().note;
             assert!(
                 note.contains("plugin/skills/trs80-develop/references/recipes.md"),
                 "{note}"
@@ -1421,7 +1416,7 @@ mod tests {
         assert!(
             s.index().is_some_and(|i| i.contains("9f2e4c1")),
             "{}",
-            s.note()
+            s.status().note
         );
         let recipes = s.read(&reading("trs80-develop", Some("references/recipes.md")));
         assert_eq!(recipes.text, "# Recipes\n");
@@ -1475,9 +1470,9 @@ mod tests {
             s.done(SkillFetch::Head, head_answer(COMMIT));
             assert!(s.done(SkillFetch::Tree, Ok((200, tree))).is_empty());
             assert!(
-                s.note().contains("larger than this app takes"),
+                s.status().note.contains("larger than this app takes"),
                 "{}",
-                s.note()
+                s.status().note
             );
             assert!(s.pending.is_empty());
         }
@@ -1583,19 +1578,26 @@ mod tests {
         let mut s = downloaded();
         s.keep_at(Some("/home/me/trs80-skills.json".into()));
         assert!(
-            s.note().contains("Kept in /home/me/trs80-skills.json."),
+            s.status()
+                .note
+                .contains("Kept in /home/me/trs80-skills.json."),
             "{}",
-            s.note()
+            s.status().note
         );
         s.not_kept("the disk is full".into());
         assert!(s
-            .note()
+            .status()
+            .note
             .contains("They could not be kept: the disk is full."));
         let mut s = downloaded();
         s.keep_at(None);
-        assert!(s.note().contains("They last this session"), "{}", s.note());
+        assert!(
+            s.status().note.contains("They last this session"),
+            "{}",
+            s.status().note
+        );
         // The copy lives in the user's folder, not beside a settings file.
-        assert!(!s.note().contains("beside"), "{}", s.note());
+        assert!(!s.status().note.contains("beside"), "{}", s.status().note);
     }
 
     /// Only a 403 that says it is the rate limit is called that: a blocked repository or a
@@ -1609,11 +1611,11 @@ mod tests {
             Ok((403, br#"{"message":"Repository access blocked"}"#.to_vec())),
         );
         assert!(
-            s.note().contains("Repository access blocked"),
+            s.status().note.contains("Repository access blocked"),
             "{}",
-            s.note()
+            s.status().note
         );
-        assert!(!s.note().contains("limit"), "{}", s.note());
+        assert!(!s.status().note.contains("limit"), "{}", s.status().note);
         let mut s = Skills::new();
         let refused = s.load(r#"{"format":2}"#).unwrap_err();
         assert!(
@@ -1639,14 +1641,22 @@ mod tests {
             let mut s = Skills::new();
             s.check();
             s.done(SkillFetch::Head, answer.clone());
-            assert!(s.note().contains("Could not check: "), "{}", s.note());
-            assert!(s.note().contains(said), "{}", s.note());
+            assert!(
+                s.status().note.contains("Could not check: "),
+                "{}",
+                s.status().note
+            );
+            assert!(s.status().note.contains(said), "{}", s.status().note);
             assert!(s.status().can_check, "it can be tried again");
             let mut s = Skills::new();
             s.download();
             s.done(SkillFetch::Head, answer);
-            assert!(s.note().contains("Could not download: "), "{}", s.note());
-            assert!(s.note().contains(said), "{}", s.note());
+            assert!(
+                s.status().note.contains("Could not download: "),
+                "{}",
+                s.status().note
+            );
+            assert!(s.status().note.contains(said), "{}", s.status().note);
             assert_eq!(s.index(), None);
         }
         // An answer nobody is waiting for is ignored.
@@ -1664,9 +1674,9 @@ mod tests {
         let files = s.done(SkillFetch::Tree, Ok((200, tree_of(&FILES, true))));
         serve_files(&mut s, files, COMMIT);
         assert!(
-            s.note().contains("cut the list of its files short"),
+            s.status().note.contains("cut the list of its files short"),
             "{}",
-            s.note()
+            s.status().note
         );
     }
 
@@ -1714,10 +1724,10 @@ mod tests {
         };
         let check = s.check();
         run(&mut s, check);
-        assert!(s.status().download.is_some(), "{}", s.note());
+        assert!(s.status().download.is_some(), "{}", s.status().note);
         let download = s.download();
         run(&mut s, download);
-        let index = s.index().unwrap_or_else(|| panic!("{}", s.note()));
+        let index = s.index().unwrap_or_else(|| panic!("{}", s.status().note));
         for skill in ["trs80-develop", "trs80-emulator", "z80-assembly"] {
             assert!(index.contains(&format!("- {skill}: ")), "{index}");
         }

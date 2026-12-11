@@ -255,9 +255,11 @@ fn skills_ready(chat: &mut Chat) {
     }
     assert!(chat.take_skills().is_some(), "a download is to be kept");
     assert!(
-        chat.skills_note().contains("1 from plugin commit 0123456"),
+        chat.skills_status()
+            .note
+            .contains("1 from plugin commit 0123456"),
         "{}",
-        chat.skills_note()
+        chat.skills_status().note
     );
 }
 

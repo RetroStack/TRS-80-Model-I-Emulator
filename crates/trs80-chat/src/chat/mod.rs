@@ -233,11 +233,6 @@ impl Chat {
         self.version
     }
 
-    /// What the settings say about the skills.
-    pub fn skills_note(&self) -> String {
-        self.skills.note()
-    }
-
     /// What the settings show of the skills: the line, and which buttons there are.
     pub fn skills_status(&self) -> Status {
         self.skills.status()

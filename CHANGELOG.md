@@ -129,6 +129,46 @@ This entry grows as each phase lands.
 - **On a Mac the main window has a unified title bar:** the toolbar's colour runs under the
   traffic lights and the title. Dragging there moves the window and a double-click zooms it.
 
+### L4 — the Settings window
+
+- **Settings is a window of its own, 660 points wide and the same height on every tab,
+  titled with the tab it shows.**
+  - On a Mac it runs under a unified title bar, as the main window does.
+  - A strip of icon tiles picks the tab: General, Display, Input and Chat, then Machine and
+    Video, then Search.
+  - Under the strip a line says where the tab's settings act: at once, or at Apply and
+    Restart.
+  - Each tab is grouped rows, as Lectern's are: a title and an ⓘ on the left, the control on
+    the right, toggles as switches named by their rows, and a footer under a box where one
+    explains it.
+- **It opens on General,** or on the tab and part where changes are waiting. The lamps, the pane
+  links, "Chat Settings…" and Keyboard Reference open their own tab and part. ⌘,, F10, the gear
+  and Settings… in the menu all open it.
+- **Machine is in three parts: Model, Expansion and Drives.** Video is in three: ROMs, Characters
+  and Options. A segmented switch under the scope line picks the part.
+- **A change waiting for Apply is marked where it was made:** a dot before its row, a dot on its
+  part, and on its tab the count badge the toolbar's Settings wears. Apply, Revert and the
+  change list are on Machine and Video, where the changes are; the other tabs keep the status
+  line.
+- **General:** When the Window Closes, Folders and Saved Settings.
+- **Display:** Scanline Gaps, Green Phosphor, Crisp Scaling and what the machine is showing.
+  - Full screen is in the View menu and on the toolbar. Entering it closes Settings first, from
+    every route.
+  - The screenshot is in the File menu and on the toolbar.
+- **Input:** Key Mode, Positional or Symbolic. Then every key the window answers to, built from
+  the command table and the keymap, so F10 shows as Settings' second key and F8 and F9 as the
+  panes'.
+- **Chat:** the provider, its key or Ollama's address, the model, Save, Forget Key and the
+  skills, moved from behind the assembler's gear. That gear is a "Chat Settings…" link.
+  - An unsaved form stays while Settings is open and goes when it closes.
+  - Closing Settings with a key typed and not saved asks first, on the Chat tab.
+- **Search finds any row by its name or what its ⓘ says,** and shows its page with the row lit.
+  Cmd+F (Ctrl+F on Windows and Linux) inside Settings goes there; nothing found reads "No
+  settings match.".
+- **What was "Setup" in the code is "Settings" throughout,** as it was on screen since the sweep.
+- **A test holds every control from before the rework to a home** in a tab, a pane, a menu or the
+  toolbar, by its name or that of what took its place.
+
 ## 0.2.0 - 21 November 2026 - Sweep at bc72d53
 
 A sweep of the whole repository as it stood at `bc72d53`: dead code, documentation, messages,

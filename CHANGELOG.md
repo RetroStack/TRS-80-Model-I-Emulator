@@ -16,10 +16,8 @@ No feature is removed. Behaviour changes only where something was broken or half
 such change is listed below under the phase it landed in.
 
 The version is 0.2.0 because some of the fixes change what a script or an agent can observe.
-`Cargo.toml` moves to 0.2.0 with the last commit of the sweep; until then a binary still reports
-0.1.0.
-
-This entry grows as each phase lands.
+The workspace, both bridge crates and both apps say 0.2.0, which is what the release workflow
+checks a `v0.2.0` tag against.
 
 ### Phase 0 — foundations
 
@@ -1335,3 +1333,125 @@ says otherwise.
 - **Android:** a build from Android Studio, which now runs the Rust build from
   `gradle/rust.gradle.kts`.
 - **iOS:** a build from Xcode, whose build phase now sources `scripts/find-cargo.sh`.
+
+### Phase 13 — documentation and close-out
+
+Documentation last, so it describes the code as it ended up. One fix landed with it, found by a
+card that only meant to correct the guide.
+
+**The fix**
+
+- **The BASIC readout's `CURLIN` is the line being run.** `trs80_state what:["basic"]` read it
+  from `40A7`, which holds the input buffer's address, so it always said `41E8`. Level II keeps
+  the line at `40A2`, with `FFFF` at the prompt.
+
+**What the agent and the servers are told**
+
+- **A `call` puts back its registers, and nothing else:** what the routine wrote to memory and
+  the screen stays. The schema, the MCP instructions and four replies said it left the machine
+  as it was.
+- **The agent's guide:**
+  - names all nine debug ops, every `until` and every `echo`, held to the code by a test;
+  - says an armed watch stops any run that touches it;
+  - names the pointers the BASIC readout prints;
+  - gives a recipe for holding BREAK through a disk machine's boot.
+- **Each request type says everything its tool does,** with its caps on the fields they limit.
+  The MCP descriptions name disks, serial, events, `/CMD` and the media library.
+- **The README has a section, "What an agent can reach":**
+  - one file root;
+  - only a media folder you named;
+  - what `serve` binds, and when it takes uploads.
+
+  The web server's docs list its six routes and describe its uploads.
+
+**The command line and the window**
+
+- **The CLI's help:**
+  - `--load` names `.asm`, `.z80` and `.cmd`;
+  - the tape-speed help says 500 for Level II and 250 for Level I;
+  - `--file-root` names every subcommand that drives the agent, and says a typed `--load` path
+    is not confined by it.
+- **The CLI README lists its eleven test files.**
+- **Every list of the window's keys names F8, F12 and Shift+F12,** the Input tab's among them.
+  A test holds the tab to the hotkey list.
+- **The window's README shows `run` with its seven arguments,** and calls F10 the Settings window.
+- **The README describes the assembler window:**
+  - opening it;
+  - Compile, Load and Compile & run;
+  - breakpoints on source lines;
+  - its panes;
+  - how it differs from the F9 debugger.
+- **The settings banner and the docs name the save controls** as the window labels them.
+
+**The phones**
+
+- **The C header, both `Machine` classes and the mobile crate say which calls wait** for the
+  machine thread, and for how long.
+- **The chat and debugger readouts' fields are listed once.** Five copies had drifted apart.
+- **Android's docs describe the teardown, the reconfigure and the ABI narrowing** the code has.
+- **iOS's README builds for the simulator without a team,** and lists every file the contract
+  tests read.
+- **What both apps decide alike is said once,** in the mobile crate's README.
+
+**The project**
+
+- **`CONTRIBUTING.md` says:**
+  - how to check a change, with CI's commands and the test switches;
+  - how a release is cut, and the six places the version is written;
+  - that each explanation has one home;
+  - that prose is British.
+- **Bug and feature forms for GitHub issues.** The bug form asks for `--version`,
+  `trs80 doctor` and a `TRS80_LOG=1` run.
+- **Every release archive carries `NOTICE.md`,** which now names the ROM images compiled into
+  every binary. The release text says what an archive holds.
+- **The README's ROM claims:** Level II v1.3 and all six character generators are built in, and
+  the other seven ROMs are in a checkout. It said all eight were built in.
+- **Every crate README's dependency list matches the manifests,** the phones' included. Their
+  tables name the public items they had left out.
+- **The README links the schematics repository.**
+- **The version is 0.2.0** in the workspace, both bridge crates and both apps.
+
+**Not done as the cards had it**
+
+- **Left to the owner:**
+  - a guard against narrowing a release build's ABIs;
+  - a generated list of third-party crate licences;
+  - a `/trs80.png` pattern in `.gitignore`.
+- **`WORKERS` and `ROUNDS` are not test switches.** No test reads either variable; `ROUNDS` is
+  the chat's limit on calls.
+- **Help text keeps what it needs:** `mcp`'s "not optional" note stays in the help, the
+  server's instructions and the README, as the card said.
+- **The Input tab is not generated from the hotkey list.** Its rows say what a key means, and a
+  test holds the two together.
+- **Found already done:**
+  - the install scripts' variables (C5.15);
+  - `SECURITY.md`, `CONTRIBUTING.md` and this file.
+
+**To check:**
+- **On GitHub, once pushed:**
+  - the New issue page offers the two forms;
+  - a `v0.2.0` release's archives hold `NOTICE.md`.
+- **The schematics link:** it is the local clone's remote. Whether that repository is public was
+  not checked.
+- **Both phones:** Settings' About says 0.2.0.
+- **The phones' build numbers** (`versionCode`, `CURRENT_PROJECT_VERSION`) are still 1. A store
+  needs each upload's to be higher than the last.
+
+### Left for later
+
+Every item of the sweep landed, or is listed here with the reason it waits:
+
+- **DC-40:** retiring two write-only snapshot fields waits for a `SNAPSHOT_VERSION` bump that
+  something else forces. Removing them on their own would make saved states unreadable.
+- **INC-63:** a separate iOS debug bundle id would orphan the documents of existing debug
+  installs. The owner's decision.
+- **REV-11:** signing and notarising the release binaries needs certificates.
+- **SEC-43, its metadata half:** Gradle's dependency verification file, generated on one OS,
+  breaks builds on the others, and Dependabot cannot update it. The owner's decision.
+- **STR-54:** the desktop crate first needs `fetch`'s request model split from its runner.
+- **PF-46, its tape half:** SYSTEM and BASIC tapes built from memory need a request field to say
+  which a save means.
+- **Moved to the Lectern rework:**
+  - UI-38: the debugger and the media library docked rather than floating;
+  - UI-71: a tablet layout with the source and the screen side by side;
+  - DUP-20: the phones' chat settings on the shared controller.

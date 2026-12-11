@@ -2,6 +2,7 @@
 //! Program pane that does both and keeps the saved states.
 
 use super::*;
+use crate::widgets::click;
 
 /// What the Program pane keeps: the program to load and where to start it, the slot to save to and
 /// what was mounted at each save, and the state file named.
@@ -128,10 +129,54 @@ impl App {
 }
 
 impl App {
-    /// The Program pane: what is in the machine's memory, a program to put there, and the
-    /// state of it. It was Settings' Program tab.
+    /// The Program pane: what is in the machine's memory — a program to put there, where to
+    /// start it, and the saved states — each a section that folds to a line saying what it
+    /// holds. It was Settings' Program tab. It has no Settings tab of its own to link to.
     pub(crate) fn program_pane(&mut self, ui: &mut egui::Ui, view: &MachineView) {
-        crate::widgets::group(ui, "Load a program");
+        use crate::window_state::Pane;
+        let typed = self.program.program_path.trim();
+        let chosen = match std::path::Path::new(typed).file_name() {
+            Some(name) if !typed.is_empty() => name.to_string_lossy().into_owned(),
+            _ => String::from("nothing chosen"),
+        };
+        self.section(
+            ui,
+            Pane::Program,
+            "Load a program",
+            &chosen,
+            false,
+            |app, ui| app.program_load(ui),
+        );
+        let from = match (self.program.run_from.trim(), view.halted) {
+            ("", false) => String::from("no address"),
+            ("", true) => String::from("no address · halted"),
+            (at, false) => at.to_owned(),
+            (at, true) => format!("{at} · halted"),
+        };
+        self.section(ui, Pane::Program, "Run from", &from, false, |app, ui| {
+            app.program_run(ui, view)
+        });
+        // Asked of the machine once a frame, for the summary and the section both.
+        let slots: Vec<String> = self
+            .session
+            .with(|ctx| ctx.checkpoints.keys().cloned().collect());
+        let name = self.program.slot_name.trim();
+        let held = match slots.len() {
+            0 => format!("slot {name} · none saved"),
+            n => format!("slot {name} · {n} in memory"),
+        };
+        self.section(
+            ui,
+            Pane::Program,
+            "Saved states",
+            &held,
+            false,
+            |app, ui| app.state_section(ui, &slots),
+        );
+    }
+
+    /// A program to put in memory: its path, Load, and how each kind goes in.
+    fn program_load(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             let program = Pick::File {
                 title: "Program",
@@ -139,11 +184,13 @@ impl App {
                 exts: &["cmd", "bas", "asm", "z80"],
             };
             let hint = "path to a .bas, .asm, .z80 or .cmd";
-            crate::widgets::path_field(ui, &mut self.program.program_path, hint, 280.0, program);
+            let typed = &mut self.program.program_path;
+            let never = crate::Focus::Never;
+            crate::widgets::path_field_with(ui, typed, hint, 280.0, program, never);
             let path = std::path::PathBuf::from(self.program.program_path.trim());
             let ready = !self.program.program_path.trim().is_empty() && path.is_file();
             if ui
-                .add_enabled(ready, egui::Button::new("Load"))
+                .add_enabled(ready, click("Load"))
                 .on_hover_text(
                     "straight into memory, through the same loader --load and an \
                      agent use",
@@ -163,8 +210,10 @@ impl App {
              A .cmd is the container the assembler writes, loaded at the addresses it \
              carries.",
         );
+    }
 
-        ui.separator();
+    /// Where to start what is in memory: an address, Go, and whether the CPU has halted.
+    fn program_run(&mut self, ui: &mut egui::Ui, view: &MachineView) {
         ui.horizontal_wrapped(|ui| {
             let label = ui.label("Run from");
             ui.add(
@@ -176,7 +225,7 @@ impl App {
             crate::addr::unread_mark(ui, &self.program.run_from);
             let addr = self.program.run_from.trim().to_string();
             if ui
-                .add_enabled(!addr.is_empty(), egui::Button::new("Go"))
+                .add_enabled(!addr.is_empty(), click("Go"))
                 .on_disabled_hover_text("type an address first, as in 7D00")
                 .on_hover_text(
                     "a jump, not a call: nothing is pushed and nothing is restored, so \
@@ -194,51 +243,60 @@ impl App {
             }
         });
         ui.small("Filled in for you by a .asm or .cmd that carries an entry point. A BASIC program is started by typing RUN.");
-
-        self.state_section(ui);
     }
 
-    /// Saved states, in two durabilities.
-    fn state_section(&mut self, ui: &mut egui::Ui) {
-        crate::widgets::group(ui, "Saved states");
-        ui.horizontal_wrapped(|ui| {
-            let label = ui.label("Slot");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.program.slot_name)
-                    .desired_width(100.0)
-                    .hint_text("quick"),
-            )
-            .labelled_by(label.id);
-            let name = self.program.slot_name.trim().to_string();
-            let named = !name.is_empty();
-            if ui
-                .add_enabled(named, egui::Button::new("Save State"))
-                .on_hover_text("F6 — in memory, and gone when the emulator closes")
-                .on_disabled_hover_text("name the slot first")
-                .clicked()
-            {
-                self.save_slot(&name);
-            }
-            let wanted = name.clone();
-            let exists = self
-                .session
-                .with(move |ctx| ctx.checkpoints.contains_key(&wanted));
-            if ui
-                .add_enabled(named && exists, egui::Button::new("Load State"))
-                .on_hover_text("F7 — put back the state saved in that slot")
-                .on_disabled_hover_text(if named {
-                    format!("nothing is saved in slot {name} yet")
+    /// Saved states, in two durabilities: Save State and Load State as tiles, with the slot they
+    /// act on beside them, the slots in memory, and a file. `slots` are the names in memory.
+    fn state_section(&mut self, ui: &mut egui::Ui, slots: &[String]) {
+        use crate::form::tile;
+        use crate::icons::Icon;
+        let name = self.program.slot_name.trim().to_string();
+        let named = !name.is_empty();
+        let exists = slots.contains(&name);
+        let never = crate::Focus::Never;
+        let (save, load) = ui
+            .horizontal(|ui| {
+                let save = ui
+                    .add_enabled_ui(named, |ui| {
+                        tile(ui, Icon::StateSave, "Save State", false, never)
+                    })
+                    .inner;
+                let said = if named {
+                    "F6 — in memory, and gone when the emulator closes"
                 } else {
-                    String::from("name the slot first")
-                })
-                .clicked()
-            {
-                self.load_slot_undoably(&name);
-            }
-        });
-        let slots: Vec<String> = self
-            .session
-            .with(|ctx| ctx.checkpoints.keys().cloned().collect());
+                    "name the slot first"
+                };
+                crate::tip(ui, &save, said);
+                let load = ui
+                    .add_enabled_ui(named && exists, |ui| {
+                        tile(ui, Icon::StateLoad, "Load State", false, never)
+                    })
+                    .inner;
+                let said = match (named, exists) {
+                    (true, true) => String::from("F7 — put back the state saved in that slot"),
+                    (true, false) => format!("nothing is saved in slot {name} yet"),
+                    (false, _) => String::from("name the slot first"),
+                };
+                crate::tip(ui, &load, &said);
+                // The slot both tiles act on, beside them and nowhere else.
+                ui.vertical(|ui| {
+                    let label = ui.label("Slot");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.program.slot_name)
+                            .desired_width(100.0)
+                            .hint_text("quick"),
+                    )
+                    .labelled_by(label.id);
+                });
+                (save, load)
+            })
+            .inner;
+        if save.clicked() {
+            self.save_slot(&name);
+        }
+        if load.clicked() {
+            self.load_slot_undoably(&name);
+        }
         if slots.is_empty() {
             ui.small("No states saved yet. A slot is the undo you take before trying something.");
         } else {
@@ -253,17 +311,18 @@ impl App {
                 kind: "state",
                 exts: &["state", "snap"],
             };
-            crate::widgets::path_field(
+            crate::widgets::path_field_with(
                 ui,
                 &mut self.program.state_path,
                 "path to a .state",
                 240.0,
                 state,
+                crate::Focus::Never,
             );
             let typed = self.program.state_path.trim().to_string();
             let path = std::path::PathBuf::from(&typed);
             if ui
-                .add_enabled(!typed.is_empty(), egui::Button::new("Save to file"))
+                .add_enabled(!typed.is_empty(), click("Save to file"))
                 .on_disabled_hover_text("type or browse to a file first, or use Save as…")
                 .clicked()
             {
@@ -272,7 +331,7 @@ impl App {
             // Browse… offers only files that already exist, which is right for Load and no use
             // for naming a new one.
             if ui
-                .small_button("Save as…")
+                .add(click("Save as…").small())
                 .on_hover_text("choose a new file to write the machine's state to")
                 .clicked()
             {
@@ -288,7 +347,7 @@ impl App {
                 }
             }
             if ui
-                .add_enabled(path.is_file(), egui::Button::new("Load file"))
+                .add_enabled(path.is_file(), click("Load file"))
                 .on_disabled_hover_text(crate::missing_file(&typed, "a .state file"))
                 .clicked()
             {

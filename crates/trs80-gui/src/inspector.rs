@@ -556,6 +556,12 @@ mod tests {
         tab_reaches_only_fields(Pane::Storage, crate::library::MediaTab::Folder);
     }
 
+    /// The Program pane's tiles, folds and buttons are clicked, never focused.
+    #[test]
+    fn tab_reaches_only_the_program_panes_fields() {
+        tab_reaches_only_fields(Pane::Program, crate::library::MediaTab::Folder);
+    }
+
     /// A pane's section folds to a line saying what it holds, and stays folded: the fold is kept
     /// in `window.toml`'s folded list as "pane/section", and opened again it is taken out.
     #[test]

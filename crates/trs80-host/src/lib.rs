@@ -38,6 +38,7 @@ pub mod keychain;
 pub mod lamps;
 pub mod media;
 pub mod pacer;
+pub mod palette;
 pub mod paste;
 pub mod printer;
 pub mod readout;

@@ -53,35 +53,34 @@ pub(crate) struct Palette {
     pub(crate) error: Color32,
 }
 
+/// A role's colour from [`trs80_host::palette`], the one source the desktop and both apps share.
+const fn role(name: &str, dark: bool) -> Color32 {
+    let c = trs80_host::palette::colour(name, dark);
+    Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
+}
+
+/// One theme, from the shared roles.
+const fn palette(dark: bool) -> Palette {
+    Palette {
+        window: role("window", dark),
+        group: role("group", dark),
+        control: role("control", dark),
+        field: role("field", dark),
+        float: role("float", dark),
+        line: role("line", dark),
+        text: role("text", dark),
+        secondary: role("secondary", dark),
+        accent: role("accent", dark),
+        warn: role("warn", dark),
+        error: role("error", dark),
+    }
+}
+
 /// The light theme.
-pub(crate) const LIGHT: Palette = Palette {
-    window: Color32::from_rgb(0xEC, 0xEC, 0xEC),
-    group: Color32::from_rgb(0xF7, 0xF7, 0xF7),
-    control: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-    field: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-    float: Color32::from_rgb(0xF6, 0xF6, 0xF6),
-    line: Color32::from_rgb(0xD2, 0xD2, 0xD7),
-    text: Color32::from_rgb(0x1D, 0x1D, 0x1F),
-    secondary: Color32::from_rgb(0x5E, 0x5E, 0x63),
-    accent: Color32::from_rgb(0x00, 0x66, 0xCC),
-    warn: Color32::from_rgb(0xA8, 0x4A, 0x00),
-    error: Color32::from_rgb(0xC4, 0x00, 0x12),
-};
+pub(crate) const LIGHT: Palette = palette(false);
 
 /// The dark theme.
-pub(crate) const DARK: Palette = Palette {
-    window: Color32::from_rgb(0x1F, 0x1F, 0x21),
-    group: Color32::from_rgb(0x2A, 0x2A, 0x2C),
-    control: Color32::from_rgb(0x48, 0x48, 0x4A),
-    field: Color32::from_rgb(0x1C, 0x1C, 0x1E),
-    float: Color32::from_rgb(0x2C, 0x2C, 0x2E),
-    line: Color32::from_rgb(0x42, 0x42, 0x45),
-    text: Color32::from_rgb(0xF5, 0xF5, 0xF7),
-    secondary: Color32::from_rgb(0xA1, 0xA1, 0xA6),
-    accent: Color32::from_rgb(0x4D, 0xA3, 0xFF),
-    warn: Color32::from_rgb(0xFF, 0x9F, 0x0A),
-    error: Color32::from_rgb(0xFF, 0x6B, 0x61),
-};
+pub(crate) const DARK: Palette = palette(true);
 
 impl Palette {
     /// The palette `visuals` were made from.
@@ -430,25 +429,23 @@ pub(crate) mod tests {
         (hi + 0.05) / (lo + 0.05)
     }
 
-    /// Every text colour reads, in both themes, on every surface text sits on: the window, a
-    /// group, a floating window and a field, and a button's label on the control. The failures
-    /// were in `WARN` orange at 2.81:1 on the light panel; "agent running" and "modified" had
-    /// their own colours, and egui's weak text, the text colour at 0.6 alpha, measured about
-    /// 2.9:1.
+    /// What this window adds to the shared roles reads too, in both themes: egui's weak text as
+    /// installed, on every surface text sits on, and each of the editor's syntax colours on the
+    /// editor. The roles themselves are held to 4.5:1 once, in `trs80_host::palette`, for all
+    /// three apps; here they are checked to be what the window draws with. egui's weak text, the
+    /// text colour at 0.6 alpha, measured about 2.9:1.
     #[test]
     fn theme_text_reads_in_both_themes() {
         use trs80_asm::hl::Kind;
         for (dark, p) in [(false, &LIGHT), (true, &DARK)] {
             let theme = if dark { "dark" } else { "light" };
             let v = visuals(dark);
-            let roles = [
-                ("text", text(&v)),
-                ("secondary", secondary(&v)),
-                ("weak text as installed", v.weak_text_color()),
-                ("warn", warn(&v)),
-                ("error", error(&v)),
-                ("accent", accent(&v)),
-            ];
+            assert_eq!(
+                [text(&v), secondary(&v), warn(&v), error(&v), accent(&v)],
+                [p.text, p.secondary, p.warn, p.error, p.accent],
+                "{theme}: the window draws text in the shared roles"
+            );
+            let roles = [("weak text as installed", v.weak_text_color())];
             let kinds = [
                 Kind::Label,
                 Kind::Mnemonic,
@@ -476,8 +473,6 @@ pub(crate) mod tests {
                     );
                 }
             }
-            let ratio = contrast(text(&v), p.control);
-            assert!(ratio >= 4.5, "{theme}: a button's label is {ratio:.2}:1");
             for kind in kinds {
                 let ratio = contrast(syntax(&v, kind), v.extreme_bg_color);
                 assert!(

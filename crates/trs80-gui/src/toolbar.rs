@@ -481,8 +481,13 @@ impl App {
     ///
     /// Like `lamp_row` below, it collects what was pressed and acts *after* the loop: the
     /// closure holds `ui` borrowed, and `self.session` cannot be touched from inside it.
-    pub(crate) fn toolbar_ui(&mut self, ui: &mut egui::Ui, view: &MachineView) {
-        let bar = self.bar(view, ui.ctx());
+    pub(crate) fn toolbar_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        view: &MachineView,
+        facts: &commands::Facts,
+    ) {
+        let bar = facts.bar;
 
         let mut fired: Option<toolbar::Action> = None;
         // One button, drawn and asked whether it was pressed.
@@ -1191,7 +1196,10 @@ mod tests {
             let rects = {
                 let mut harness = egui_kittest::Harness::builder()
                     .with_size(egui::vec2(width, 200.0))
-                    .build_ui(|ui| app.toolbar_ui(ui, &view));
+                    .build_ui(|ui| {
+                        let facts = app.facts(&view, ui.ctx());
+                        app.toolbar_ui(ui, &view, &facts)
+                    });
                 harness.run();
                 button_rects(&harness)
             };

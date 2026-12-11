@@ -21,6 +21,8 @@ mod lamps;
 mod last_exit;
 mod library;
 mod media;
+#[cfg(target_os = "macos")]
+mod menubar;
 mod menus;
 mod messages;
 mod pills;
@@ -263,6 +265,10 @@ pub(crate) struct App {
     screen_said: (u64, String),
     /// Which build this is, as `--version` says it, for the About group and the diagnostics.
     pub(crate) version: &'static str,
+    /// The macOS menu bar, once it is up: never in a test, which has no application to put it
+    /// in.
+    #[cfg(target_os = "macos")]
+    pub(crate) menubar: Option<menubar::MenuBar>,
     /// Where the window leaves `write_back_on_exit` as it closes, for [`run`]'s caller,
     /// which writes disks back after the window has gone.
     pub(crate) exit_write_back: std::rc::Rc<std::cell::Cell<bool>>,
@@ -419,6 +425,8 @@ impl App {
             screen_said: (u64::MAX, String::new()),
             not_saving: None,
             version: env!("CARGO_PKG_VERSION"),
+            #[cfg(target_os = "macos")]
+            menubar: None,
             confirm_restart: false,
             // Filled in once, here: the window refilled an emptied field every frame, so
             // select-all and Backspace put the old address back under the caret.
@@ -669,25 +677,35 @@ impl eframe::App for App {
         if std::mem::take(&mut self.editor.close_window) {
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
         }
+        #[cfg(target_os = "macos")]
+        self.run_menu_choices(ctx, &view);
         self.hotkeys(ctx, &view);
         self.handle_input(ctx, &view);
         self.refresh_texture(ctx, &view);
 
+        // What the commands read, once a frame: the menus and the toolbar share it, so asking
+        // whether the slot holds a state costs one trip to the machine thread, not one each.
+        let facts = self.facts(&view, ctx);
+        #[cfg(target_os = "macos")]
+        if let Some(bar) = &self.menubar {
+            bar.sync(&facts);
+        }
+
+        // Windows and Linux have no menu bar of their own, so the menus are a band above the
+        // toolbar. macOS has one, which the window fills instead.
+        if !commands::MAC {
+            egui::TopBottomPanel::top("menus").show(ctx, |ui| self.menu_band(ui, &view, &facts));
+        }
         // What you press is up here; what you read is at the bottom. They used to be one
         // strip of small text along the bottom edge, in the order they were added.
         //
         // `default_height`, because a top panel's first pass sizes itself to
         // `interact_size.y` plus its margins — 22 points — and a 46-point row of buttons
         // would be sliced in half for exactly one frame on the way up.
-        // Windows and Linux have no menu bar of their own, so the menus are a band above the
-        // toolbar. macOS has one, which the window fills instead.
-        if !commands::MAC {
-            egui::TopBottomPanel::top("menus").show(ctx, |ui| self.menu_band(ui, &view));
-        }
         egui::TopBottomPanel::top("toolbar")
             .frame(toolbar::bar_frame(&ctx.style()))
             .default_height(TOOLBAR_H)
-            .show(ctx, |ui| self.toolbar_ui(ui, &view));
+            .show(ctx, |ui| self.toolbar_ui(ui, &view, &facts));
 
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             // Everything here is read, not pressed — apart from the lamps, which open
@@ -785,6 +803,10 @@ pub fn run(
             app.exit_kept = kept_report;
             app.keep(keep);
             app.version = version;
+            #[cfg(target_os = "macos")]
+            {
+                app.menubar = menubar::MenuBar::install(&cc.egui_ctx);
+            }
             app.not_saving = not_saving;
             app.recovery = trs80_host::files::user_dir().map(|d| d.join("unsaved.asm"));
             app.recover_editor();
@@ -1765,6 +1787,7 @@ mod tests {
         own!("library.rs"),
         own!("media/mod.rs"),
         own!("media/tests.rs"),
+        own!("menubar.rs"),
         own!("menus.rs"),
         own!("messages.rs"),
         own!("pills.rs"),

@@ -80,6 +80,7 @@ pub(crate) enum Entry {
 /// One menu: its title and what it holds.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct MenuModel {
+    pub(crate) menu: Menu,
     pub(crate) title: &'static str,
     pub(crate) entries: Vec<Entry>,
 }
@@ -146,7 +147,11 @@ pub(crate) fn model(facts: &Facts, mac: bool) -> Vec<MenuModel> {
         if let Some((title, items)) = open {
             entries.push(Entry::Submenu(title, items));
         }
-        menus.push(MenuModel { title, entries });
+        menus.push(MenuModel {
+            menu,
+            title,
+            entries,
+        });
     }
     menus
 }
@@ -197,11 +202,10 @@ impl App {
     ///
     /// No part of the band takes the keyboard focus, as no toolbar button does: a menu that kept
     /// it after a choice left the machine deaf, with nothing on screen to say why.
-    pub(crate) fn menu_band(&mut self, ui: &mut egui::Ui, view: &MachineView) {
-        let facts = self.facts(view, ui.ctx());
+    pub(crate) fn menu_band(&mut self, ui: &mut egui::Ui, view: &MachineView, facts: &Facts) {
         let mut chosen = None;
         egui::MenuBar::new().ui(ui, |ui| {
-            for menu in model(&facts, false) {
+            for menu in model(facts, false) {
                 let title = egui::Button::new(menu.title).sense(egui::Sense::CLICK);
                 egui::containers::menu::MenuButton::from_button(title)
                     .ui(ui, |ui| draw(ui, &menu.entries, &mut chosen));
@@ -307,7 +311,8 @@ mod tests {
                 |ui, (app, posted): &mut (App, Vec<crate::input::Post>)| {
                     let view = (**app.session.view()).clone();
                     posted.extend(app.machine_posts(ui.ctx(), &view));
-                    app.menu_band(ui, &view);
+                    let facts = app.facts(&view, ui.ctx());
+                    app.menu_band(ui, &view, &facts);
                 },
                 (app, Vec::new()),
             )

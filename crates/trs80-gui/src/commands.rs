@@ -719,6 +719,12 @@ impl App {
                 continue;
             }
             for keys in command.all_keys(MAC) {
+                // The macOS menu bar takes its keys before the window sees them; one also run
+                // here would run twice.
+                #[cfg(target_os = "macos")]
+                if self.menubar.as_ref().is_some_and(|bar| bar.holds(keys)) {
+                    continue;
+                }
                 if ctx.input_mut(|i| i.consume_shortcut(&keys)) {
                     self.run(command, view, ctx);
                 }

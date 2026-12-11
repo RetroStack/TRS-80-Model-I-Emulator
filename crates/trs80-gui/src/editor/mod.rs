@@ -276,6 +276,11 @@ const PANEL_HEIGHT: f32 = 190.0;
 /// How much of what is left of the assembler window the chat's panel opens at.
 const CHAT_SHARE: f32 = 0.6;
 
+/// The assembler's own window, when the backend gives it one.
+pub(crate) fn viewport_id() -> egui::ViewportId {
+    egui::ViewportId::from_hash_of("trs80-editor")
+}
+
 /// The assembler bar's buttons, and closing its window.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum EditorCommand {
@@ -303,7 +308,7 @@ impl App {
         if !self.show_editor {
             return;
         }
-        let id = egui::ViewportId::from_hash_of("trs80-editor");
+        let id = viewport_id();
         let builder = egui::ViewportBuilder::default()
             .with_title(self.editor.title())
             .with_inner_size([760.0, 620.0])

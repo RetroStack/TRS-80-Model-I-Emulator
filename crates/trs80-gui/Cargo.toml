@@ -55,6 +55,27 @@ ab_glyph = "0.2.32"
 # dialog returns nothing, which is why every path field stays typeable.
 rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal"] }
 
+# The macOS menu bar: the menus the command table describes, in the system's own bar at the top of
+# the screen. Windows and Linux have none, and draw the same menus as a band in the window.
+[target.'cfg(target_os = "macos")'.dependencies]
+# 0.19 is the newest release that builds on the workspace's rust-version 1.85. Without its
+# defaults, which are Linux's GTK and xdo: it is only built for macOS here.
+muda = { version = "0.19.3", default-features = false }
+# The process named TRS-80, which the menu bar shows in bold where a bundle would give its name.
+# The versions eframe's own winit already takes.
+objc2 = "0.6.4"
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSProcessInfo",
+    "NSString",
+] }
+# Window tabbing turned off, so macOS adds no Show Tab Bar items beside the menus' own.
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSResponder",
+    "NSWindow",
+] }
+
 [features]
 default = ["audio", "accessibility"]
 audio = ["dep:trs80-audio"]

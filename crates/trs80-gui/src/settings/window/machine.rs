@@ -22,18 +22,18 @@ fn track_label(tracks: u8) -> String {
 }
 
 impl App {
-    pub(super) fn setup_machine_tab(&mut self, ui: &mut egui::Ui) {
-        self.setup_machine_section(ui);
-        self.setup_memory_section(ui);
-        self.setup_ei_section(ui);
-        self.setup_drives_section(ui);
+    pub(super) fn settings_machine_tab(&mut self, ui: &mut egui::Ui) {
+        self.settings_machine_section(ui);
+        self.settings_memory_section(ui);
+        self.settings_ei_section(ui);
+        self.settings_drives_section(ui);
     }
 
     /// What the machine starts from, how much RAM it has, and the keyboard modification.
-    pub(super) fn setup_machine_section(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn settings_machine_section(&mut self, ui: &mut egui::Ui) {
         section(ui, "The machine", None, |rows| {
             rows.row(
-                self.setup_label(Field::Preset, "Start from"),
+                self.settings_label(Field::Preset, "Start from"),
                 "a machine: how much RAM and what is on the bus. Modifications like the \
                  lowercase mod are kept.",
                 |ui| {
@@ -72,7 +72,7 @@ impl App {
                 },
             );
             rows.row(
-                self.setup_label(Field::Ram, "RAM"),
+                self.settings_label(Field::Ram, "RAM"),
                 "everything above 0x7FFF is on the Expansion Interface bus",
                 |ui| {
                     let now = self.model.config().ram;
@@ -95,7 +95,7 @@ impl App {
                 trs80_core::config::LOWERCASE_MOD_IS
             );
             rows.row(
-                self.setup_label(Field::Lowercase, "Lowercase modification"),
+                self.settings_label(Field::Lowercase, "Lowercase modification"),
                 &lowercase,
                 |ui| {
                     let now = self.model.config().lowercase_mod;
@@ -110,10 +110,10 @@ impl App {
     }
 
     /// What RAM holds at power-on.
-    pub(super) fn setup_memory_section(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn settings_memory_section(&mut self, ui: &mut egui::Ui) {
         section(ui, "Memory at power-on", None, |rows| {
             rows.row(
-                self.setup_label(Field::RamFill, "RAM at power-on"),
+                self.settings_label(Field::RamFill, "RAM at power-on"),
                 "",
                 |ui| {
                     ui.vertical(|ui| {
@@ -191,14 +191,14 @@ impl App {
     }
 
     /// The Expansion Interface and the cards on it, and what is wrong with them.
-    pub(super) fn setup_ei_section(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn settings_ei_section(&mut self, ui: &mut egui::Ui) {
         // Every card stays visible and enabled with the interface unticked, because
         // ticking one fits the interface for you — which is the route the disk panel's
         // own help text sends a newcomer down. Hiding them would close it.
         section(ui, "Expansion Interface", None, |rows| {
             let carries = format!("{} all live on it", trs80_core::config::EI_CARRIES);
             rows.row(
-                self.setup_label(Field::Ei, "Expansion Interface"),
+                self.settings_label(Field::Ei, "Expansion Interface"),
                 &carries,
                 |ui| {
                     let now = self.model.config().has_ei();
@@ -210,7 +210,7 @@ impl App {
                 },
             );
             rows.row(
-                self.setup_label(Field::Rtc, "Real-time clock"),
+                self.settings_label(Field::Rtc, "Real-time clock"),
                 "without it, and without the controller, the Z80's INT line has no source at all",
                 |ui| {
                     let now = self.model.config().ei.is_some_and(|e| e.rtc);
@@ -227,7 +227,7 @@ impl App {
                 },
             );
             rows.row(
-                self.setup_label(Field::Printer, "Parallel printer"),
+                self.settings_label(Field::Printer, "Parallel printer"),
                 "",
                 |ui| {
                     ui.vertical(|ui| {
@@ -244,7 +244,7 @@ impl App {
             // Fitting the card here only fits the card. What it is plugged into is on the
             // Storage pane, which changes it without a restart.
             rows.row(
-                self.setup_label(Field::Rs232, "RS-232 card"),
+                self.settings_label(Field::Rs232, "RS-232 card"),
                 "the card itself, on ports E8–EB. What is on the other end is chosen on \
                  the Storage pane, or with --serial on the command line",
                 |ui| {
@@ -257,7 +257,7 @@ impl App {
                 },
             );
             rows.row(
-                self.setup_label(Field::Controller, "Floppy controller"),
+                self.settings_label(Field::Controller, "Floppy controller"),
                 "",
                 |ui| {
                     let now = self.model.disk().fitted;
@@ -270,7 +270,7 @@ impl App {
             );
             if self.model.disk().fitted {
                 rows.row(
-                    self.setup_label(Field::Doubler, "Doubler"),
+                    self.settings_label(Field::Doubler, "Doubler"),
                     "double density, and the only route to side 1",
                     |ui| {
                         let now = self.model.disk().doubler;
@@ -286,11 +286,11 @@ impl App {
             }
         });
 
-        self.setup_warnings_about(ui, |f| f == Field::Ei);
+        self.settings_warnings_about(ui, |f| f == Field::Ei);
     }
 
     /// The floppy controller, its doubler and its drives, while the interface has one.
-    pub(super) fn setup_drives_section(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn settings_drives_section(&mut self, ui: &mut egui::Ui) {
         if self.model.disk().fitted {
             section(ui, "Drives", None, |rows| {
                 // Four checkboxes, not a count. The slider this replaces could not
@@ -299,7 +299,7 @@ impl App {
                 // existed.
                 for n in 0..4 {
                     rows.row(
-                        self.setup_label(Field::Drive(n), &format!("Drive {n}")),
+                        self.settings_label(Field::Drive(n), &format!("Drive {n}")),
                         "",
                         |ui| {
                             ui.horizontal(|ui| {
@@ -336,6 +336,6 @@ impl App {
             });
         }
 
-        self.setup_warnings_about(ui, |f| matches!(f, Field::Controller | Field::Drive(_)));
+        self.settings_warnings_about(ui, |f| matches!(f, Field::Controller | Field::Drive(_)));
     }
 }

@@ -211,7 +211,7 @@ impl App {
             MediaTab::Folder => self.media_folder(ui),
             MediaTab::RetroStore => self.store_tab(ui),
         }
-        let general = crate::settings::setup::Tab::General;
+        let general = crate::settings::window::Tab::General;
         self.pane_foot(ui, "The media folder, in Settings…", general);
     }
 

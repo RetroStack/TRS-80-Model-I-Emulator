@@ -25,7 +25,7 @@ pub(crate) const ASSEMBLER: &str = "Assembler";
 pub(crate) const NAME_A_SLOT: &str = "name a state slot on the Program pane first";
 
 /// Why a store switch is refused while Settings holds edits.
-pub(crate) const SETUP_WAITING: &str =
+pub(crate) const SETTINGS_WAITING: &str =
     "Settings has machine changes waiting: apply or revert them, then switch";
 
 /// The floppy controller's live state, in one line.

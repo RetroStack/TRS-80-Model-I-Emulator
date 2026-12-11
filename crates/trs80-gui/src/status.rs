@@ -345,7 +345,7 @@ impl App {
             Some(lamps::Opens::Pane(pane)) => self.show_pane(ui.ctx(), pane),
             Some(lamps::Opens::Tab(tab)) => {
                 self.tab = tab;
-                self.show_setup = true;
+                self.show_settings = true;
             }
             None => {}
         }
@@ -415,11 +415,11 @@ mod tests {
             harness.state().window.pane,
             crate::window_state::Pane::Storage
         );
-        assert!(!harness.state().show_setup);
+        assert!(!harness.state().show_settings);
         harness.get_by_label_contains("clock:").click();
         harness.run();
-        assert!(harness.state().show_setup);
-        assert_eq!(harness.state().tab, crate::settings::setup::Tab::Machine);
+        assert!(harness.state().show_settings);
+        assert_eq!(harness.state().tab, crate::settings::window::Tab::Machine);
         harness.state().session.shutdown();
     }
 

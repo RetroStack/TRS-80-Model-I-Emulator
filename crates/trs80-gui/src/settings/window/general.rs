@@ -5,7 +5,7 @@ use super::*;
 
 impl App {
     /// How the picture is drawn. None of it touches the machine.
-    pub(super) fn setup_display_tab(&mut self, ui: &mut egui::Ui, view: &MachineView) {
+    pub(super) fn settings_display_tab(&mut self, ui: &mut egui::Ui, view: &MachineView) {
         crate::widgets::group(ui, "The picture");
         ui.checkbox(&mut self.scanlines, "Scanline gaps")
             .on_hover_text(
@@ -55,7 +55,7 @@ impl App {
         {
             // Closed first, rather than left on the other Space out of reach.
             if !full {
-                self.show_setup = false;
+                self.show_settings = false;
             }
             crate::set_fullscreen(ui.ctx(), !full);
         }
@@ -75,7 +75,7 @@ impl App {
     /// A tab of its own because what it saves spans every other one — the machine, the
     /// folders, the picture, the sound and what is loaded — so filing it under any single
     /// tab would describe only a fraction of what the tick does.
-    pub(super) fn setup_general_tab(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn settings_general_tab(&mut self, ui: &mut egui::Ui) {
         let save_to = self.save_to.clone();
 
         // Both things that happen on the way out, under one heading. They were a tab
@@ -101,7 +101,7 @@ impl App {
         crate::widgets::group(ui, "Folders");
         // Both of them, because they are the same kind of thing and are saved together.
         // The disk one lived on Storage; the media one was only ever in the F8 window,
-        // so the setup window never mentioned it at all.
+        // so the Settings window never mentioned it at all.
         crate::widgets::folder_row(
             ui,
             "Disk images",
@@ -155,7 +155,7 @@ impl App {
     }
 
     /// How the host keyboard reaches the matrix.
-    pub(super) fn setup_input_tab(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn settings_input_tab(&mut self, ui: &mut egui::Ui) {
         crate::widgets::group(ui, "How typing reaches the machine");
         ui.radio_value(
             &mut self.key_mode,

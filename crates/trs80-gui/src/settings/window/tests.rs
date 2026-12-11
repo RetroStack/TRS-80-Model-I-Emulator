@@ -11,17 +11,17 @@ use trs80_host::Speed;
 fn full_screen_closes_settings_first() {
     use egui_kittest::kittest::Queryable;
     let mut app = crate::testkit::app(MachineConfig::base_16k(), Speed::Paused);
-    app.show_setup = true;
+    app.show_settings = true;
     let view = (**app.session.view()).clone();
     {
         let mut harness = Harness::builder()
             .with_size(egui::vec2(700.0, 900.0))
-            .build_ui(|ui| app.setup_display_tab(ui, &view));
+            .build_ui(|ui| app.settings_display_tab(ui, &view));
         harness.run();
         harness.get_by_label("Full screen").click();
         harness.run();
     }
-    assert!(!app.show_setup);
+    assert!(!app.show_settings);
     app.session.shutdown();
 }
 
@@ -39,9 +39,9 @@ fn the_jumpers_warning_is_with_the_jumper() {
             .with_size(egui::vec2(900.0, 1600.0))
             .build_ui(|ui| {
                 if video {
-                    app.setup_video_tab(ui)
+                    app.settings_video_tab(ui)
                 } else {
-                    app.setup_machine_tab(ui)
+                    app.settings_machine_tab(ui)
                 }
             });
         harness.run();
@@ -75,7 +75,7 @@ fn the_open_preset_list_marks_the_current_machine() {
     {
         let mut harness = Harness::builder()
             .with_size(egui::vec2(900.0, 1400.0))
-            .build_ui(|ui| app.setup_machine_tab(ui));
+            .build_ui(|ui| app.settings_machine_tab(ui));
         harness.run();
         harness
             .get_by_role_and_label(Role::ComboBox, "Start from")
@@ -146,7 +146,7 @@ fn snapshot() -> String {
             // Input tab's key table stopped after its first row.
             let mut harness = Harness::builder()
                 .with_size(egui::vec2(900.0, 2400.0))
-                .build_ui(|ui| app.setup_ui(ui, &view));
+                .build_ui(|ui| app.settings_ui(ui, &view));
             harness.run();
             out.push_str(&crate::testkit::describe(&harness));
         }
@@ -169,7 +169,7 @@ fn every_picker_and_tick_box_has_a_name_of_its_own() {
         {
             let mut harness = Harness::builder()
                 .with_size(egui::vec2(900.0, 2400.0))
-                .build_ui(|ui| app.setup_ui(ui, &view));
+                .build_ui(|ui| app.settings_ui(ui, &view));
             harness.run();
             for node in crate::testkit::nodes(&harness) {
                 match node.role() {
@@ -224,7 +224,7 @@ fn a_random_fill_keeps_its_seed_and_the_seed_can_be_edited() {
     {
         let mut harness = Harness::builder()
             .with_size(egui::vec2(700.0, 1400.0))
-            .build_ui(|ui| app.setup_machine_tab(ui));
+            .build_ui(|ui| app.settings_machine_tab(ui));
         harness.run();
         harness.get_by_label("random").click();
         harness.run();
@@ -237,17 +237,17 @@ fn a_random_fill_keeps_its_seed_and_the_seed_can_be_edited() {
     app.session.shutdown();
 }
 
-/// What an action in Setup says is shown in Setup. Load, Go, a slot, Eject, Save settings
+/// What an action in Settings says is shown in Settings. Load, Go, a slot, Eject, Save settings
 /// now: each reported only in the main window's status bar, behind this window, and gone
 /// in eight seconds, so a Go that failed said nothing where it was pressed.
 #[test]
-fn what_a_setup_action_says_is_shown_in_setup() {
+fn what_a_settings_action_says_is_shown_in_settings() {
     let mut app = crate::testkit::app(MachineConfig::base_16k(), Speed::Paused);
     app.fail("unknown address \"zz\"");
     let said = {
         let mut harness = Harness::builder()
             .with_size(egui::vec2(700.0, 300.0))
-            .build_ui(|ui| app.setup_footer(ui));
+            .build_ui(|ui| app.settings_footer(ui));
         harness.run();
         crate::testkit::text(&harness, crate::testkit::any)
     };
@@ -256,7 +256,7 @@ fn what_a_setup_action_says_is_shown_in_setup() {
     let said = {
         let mut harness = Harness::builder()
             .with_size(egui::vec2(700.0, 300.0))
-            .build_ui(|ui| app.setup_footer(ui));
+            .build_ui(|ui| app.settings_footer(ui));
         harness.run();
         crate::testkit::text(&harness, crate::testkit::any)
     };
@@ -264,19 +264,19 @@ fn what_a_setup_action_says_is_shown_in_setup() {
     app.session.shutdown();
 }
 
-/// At the smallest the Setup window can be made, every tab and every footer button is
+/// At the smallest the Settings window can be made, every tab and every footer button is
 /// inside it. The tabs were a plain row, which clips whatever runs past the edge.
 #[test]
-fn setup_fits_its_smallest_window() {
+fn settings_fits_its_smallest_window() {
     use egui_kittest::kittest::NodeT as _;
     let mut app = crate::testkit::app(MachineConfig::ei_48k(), Speed::Paused);
     let view = (**app.session.view()).clone();
-    let width = MIN_SETUP.x;
+    let width = MIN_SETTINGS.x;
     let inside = |rect: egui::Rect| rect.left() >= -0.5 && rect.right() <= width + 0.5;
     {
-        let mut harness = Harness::builder().with_size(MIN_SETUP).build_ui(|ui| {
+        let mut harness = Harness::builder().with_size(MIN_SETTINGS).build_ui(|ui| {
             crate::testkit::themed(ui);
-            app.setup_ui(ui, &view);
+            app.settings_ui(ui, &view);
         });
         harness.run();
         use egui_kittest::kittest::Queryable;
@@ -289,7 +289,7 @@ fn setup_fits_its_smallest_window() {
         .with_size(egui::vec2(width, 120.0))
         .build_ui(|ui| {
             crate::testkit::themed(ui);
-            app.setup_footer(ui);
+            app.settings_footer(ui);
         });
     harness.run();
     for node in harness.root().children_recursive() {
@@ -304,10 +304,10 @@ fn setup_fits_its_smallest_window() {
 }
 
 /// The question before a restart goes when there is nothing left to restart for: the
-/// change edited back by hand, or Setup closed. It stayed, and a later Apply found it
+/// change edited back by hand, or Settings closed. It stayed, and a later Apply found it
 /// already asked.
 #[test]
-fn the_restart_question_goes_with_the_changes_and_with_setup() {
+fn the_restart_question_goes_with_the_changes_and_with_settings() {
     let mut app = crate::testkit::app(MachineConfig::ei_48k(), Speed::Paused);
     app.model.set(Edit::Ram(trs80_core::RamSize::K32));
     app.confirm_restart = true;
@@ -316,38 +316,38 @@ fn the_restart_question_goes_with_the_changes_and_with_setup() {
     {
         let mut harness = Harness::builder()
             .with_size(egui::vec2(700.0, 400.0))
-            .build_ui(|ui| app.setup_footer(ui));
+            .build_ui(|ui| app.settings_footer(ui));
         harness.run();
     }
     assert!(!app.confirm_restart, "asked with nothing to restart for");
 
     app.model.set(Edit::Ram(trs80_core::RamSize::K32));
     app.confirm_restart = true;
-    app.show_setup = false;
+    app.show_settings = false;
     let view = (**app.session.view()).clone();
     let _ = egui::Context::default().run(Default::default(), |ctx| {
-        app.setup_window(ctx, &view);
+        app.settings_window(ctx, &view);
     });
-    assert!(!app.confirm_restart, "still asking with Setup closed");
+    assert!(!app.confirm_restart, "still asking with Settings closed");
     app.session.shutdown();
 }
 
-/// Where there is no second window to open, Setup is drawn inside the main one with its
+/// Where there is no second window to open, Settings is drawn inside the main one with its
 /// footer: the change list, Revert and Apply. The fallback drew the tabs alone, so a change
-/// made there could never be applied or reverted, and a store switch waiting on Setup's
+/// made there could never be applied or reverted, and a store switch waiting on Settings'
 /// question waited for good.
 #[test]
-fn setup_drawn_inside_the_main_window_can_apply() {
+fn settings_drawn_inside_the_main_window_can_apply() {
     use egui_kittest::kittest::Queryable;
     let mut app = crate::testkit::app(MachineConfig::ei_48k(), Speed::Paused);
-    app.show_setup = true;
+    app.show_settings = true;
     app.model.set(Edit::Ram(trs80_core::RamSize::K32));
     let view = (**app.session.view()).clone();
     let mut harness = Harness::builder()
         .with_size(egui::vec2(900.0, 800.0))
         .build(|ctx| {
             ctx.set_embed_viewports(true);
-            app.setup_window(ctx, &view);
+            app.settings_window(ctx, &view);
         });
     harness.run();
     assert!(harness.query_by_label("Apply and restart").is_some());
@@ -370,7 +370,7 @@ fn the_footer_says_a_saved_state_will_not_restore() {
     let said = {
         let mut harness = Harness::builder()
             .with_size(egui::vec2(700.0, 400.0))
-            .build_ui(|ui| app.setup_footer(ui));
+            .build_ui(|ui| app.settings_footer(ui));
         harness.run();
         crate::testkit::text(&harness, crate::testkit::any)
     };
@@ -393,7 +393,7 @@ fn the_general_tab_says_why_nothing_is_saved() {
     let said = {
         let mut harness = Harness::builder()
             .with_size(egui::vec2(700.0, 900.0))
-            .build_ui(|ui| app.setup_general_tab(ui));
+            .build_ui(|ui| app.settings_general_tab(ui));
         harness.run();
         crate::testkit::text(&harness, crate::testkit::any)
     };
@@ -413,7 +413,7 @@ fn every_tab_holds_what_it_is_supposed_to() {
         // The same shape `snapshot_format.rs` uses: print the new text so it can be
         // read, compared, and pasted over the file if the change was intended.
         panic!(
-            "the setup window's tabs changed.\n\n\
+            "the Settings window's tabs changed.\n\n\
              If that was deliberate, replace crates/trs80-gui/src/settings/\
              tabs.snapshot with:\n\n{actual}"
         );

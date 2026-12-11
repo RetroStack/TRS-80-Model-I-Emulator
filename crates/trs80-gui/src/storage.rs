@@ -638,7 +638,7 @@ impl App {
         self.section(ui, Pane::Storage, "RS-232", &serial, false, |app, ui| {
             app.rs232_panel(ui, view)
         });
-        let machine = crate::settings::setup::Tab::Machine;
+        let machine = crate::settings::window::Tab::Machine;
         self.pane_foot(ui, "Drives and cards, in Settings…", machine);
     }
 

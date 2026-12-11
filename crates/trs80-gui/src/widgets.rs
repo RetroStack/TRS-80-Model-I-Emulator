@@ -88,7 +88,7 @@ pub(crate) fn tip(ui: &egui::Ui, response: &egui::Response, text: &str) {
 
 /// Whether Tab can land on a control. Never in the machine's window or the assembler, which
 /// can be drawn inside it: a focused control lets `wants_keyboard_input` turn true, and the
-/// machine goes deaf with nothing on screen to say why. A window of its own, such as Setup,
+/// machine goes deaf with nothing on screen to say why. A window of its own, such as Settings,
 /// may let the keyboard reach its controls.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Focus {
@@ -126,7 +126,7 @@ pub(crate) fn button(
     response.clicked()
 }
 
-/// One tab of a row of them, lit while it is the one shown. Setup's, the media window's and the
+/// One tab of a row of them, lit while it is the one shown. Settings', the media window's and the
 /// assembler's panes each wrote theirs.
 pub(crate) fn tab(
     ui: &mut egui::Ui,

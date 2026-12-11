@@ -50,7 +50,7 @@
 
 use crate::icons::Icon;
 use crate::settings::model::Printer;
-use crate::settings::setup::Tab;
+use crate::settings::window::Tab;
 use crate::window_state::Pane;
 use egui::{Color32, Visuals};
 use trs80_core::MachineConfig;

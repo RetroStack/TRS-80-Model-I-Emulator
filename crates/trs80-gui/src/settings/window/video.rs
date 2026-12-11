@@ -9,7 +9,7 @@ impl App {
     /// This was called "ROMs" and held no ROM — two character generators and a jumper.
     /// The system ROM is the one thing a person would look here for, and it was the one
     /// thing the window never said a word about.
-    pub(super) fn setup_video_tab(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn settings_video_tab(&mut self, ui: &mut egui::Ui) {
         crate::widgets::group(ui, "System ROM");
         // Read-only. Every system ROM this program reads is read at startup from a flag,
         // and only the character generators below can be swapped from a file at a
@@ -33,17 +33,17 @@ impl App {
 
         section(ui, "Character generators", None, |rows| {
             rows.row(
-                self.setup_label(Field::CharSet, "Character generator"),
+                self.settings_label(Field::CharSet, "Character generator"),
                 "",
-                |ui| self.setup_charset_row(ui, "charset", false),
+                |ui| self.settings_charset_row(ui, "charset", false),
             );
             rows.row(
-                self.setup_label(Field::CharSetB, "Second generator"),
+                self.settings_label(Field::CharSetB, "Second generator"),
                 "",
-                |ui| self.setup_charset_row(ui, "charset-b", true),
+                |ui| self.settings_charset_row(ui, "charset-b", true),
             );
             rows.row(
-                self.setup_label(Field::Chargen, "Jumper JP4/JP5"),
+                self.settings_label(Field::Chargen, "Jumper JP4/JP5"),
                 "which generator is wired up, or whether port FF chooses",
                 |ui| {
                     let now = self.model.config().video.chargen;
@@ -57,11 +57,11 @@ impl App {
                 },
             );
         });
-        self.setup_warnings_about(ui, |f| f == Field::Chargen);
+        self.settings_warnings_about(ui, |f| f == Field::Chargen);
 
         section(ui, "Timing", None, |rows| {
             rows.row(
-                self.setup_label(Field::AllowWide, "Wide mode"),
+                self.settings_label(Field::AllowWide, "Wide mode"),
                 "32 double-width columns, which some programs switch to",
                 |ui| {
                     let now = self.model.config().video.allow_wide;
@@ -74,7 +74,7 @@ impl App {
                 },
             );
             rows.row(
-                self.setup_label(Field::GlyphLine, "Glyph first line"),
+                self.settings_label(Field::GlyphLine, "Glyph first line"),
                 "which of the twelve scanlines of a cell the eight glyph rows start on. 0 is \
                  top-aligned, which leaves the inter-line gap real hardware shows.",
                 |ui| {
@@ -91,7 +91,7 @@ impl App {
         });
     }
 
-    pub(super) fn setup_charset_row(
+    pub(super) fn settings_charset_row(
         &mut self,
         ui: &mut egui::Ui,
         salt: &str,

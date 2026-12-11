@@ -194,11 +194,11 @@ pub(crate) struct App {
     pub(crate) request: Option<Request>,
     /// The machine being built, and the rules that keep it buildable.
     pub(crate) model: settings::model::Model,
-    pub(crate) show_setup: bool,
+    pub(crate) show_settings: bool,
     /// The About window, where the system has no About panel, and the Licences window.
     pub(crate) show_about: bool,
     pub(crate) show_licences: bool,
-    pub(crate) tab: settings::setup::Tab,
+    pub(crate) tab: settings::window::Tab,
     /// What the Storage panels keep: the paths typed for each deck and drive, where a recording goes,
     /// the system picked to boot, and the two questions that wait for an answer.
     pub(crate) storage: storage::Storage,
@@ -288,7 +288,7 @@ pub(crate) struct App {
     /// band, which takes it.
     pub(crate) last_field: Option<egui::Id>,
     /// Whether a field had the keyboard in Settings' window at its last pass.
-    pub(crate) setup_typing: bool,
+    pub(crate) settings_typing: bool,
     /// Where Paste reads the clipboard: the system's, or a test's.
     pub(crate) clipboard: fn() -> Option<String>,
     /// Where the window leaves `write_back_on_exit` as it closes, for [`run`]'s caller,
@@ -419,10 +419,10 @@ impl App {
             request: None,
             key_mode,
             model: settings::model::Model::new(running),
-            show_setup: false,
+            show_settings: false,
             show_about: false,
             show_licences: false,
-            tab: settings::setup::Tab::default(),
+            tab: settings::window::Tab::default(),
             storage: storage::Storage::default(),
             disk_dir,
             program: program::Program::default(),
@@ -456,7 +456,7 @@ impl App {
             menubar: None,
             pending_edit: None,
             last_field: None,
-            setup_typing: false,
+            settings_typing: false,
             clipboard: edit::clipboard,
             confirm_restart: false,
             // Filled in once, here: the window refilled an emptied field every frame, so
@@ -795,7 +795,7 @@ impl eframe::App for App {
             self.messages_window(ctx);
         }
         self.editor_window(ctx, &view);
-        self.setup_window(ctx, &view);
+        self.settings_window(ctx, &view);
         self.about_window(ctx);
         self.licences_window(ctx);
 
@@ -1884,11 +1884,11 @@ mod tests {
         own!("settings/apply.rs"),
         own!("settings/mod.rs"),
         own!("settings/saved.rs"),
-        own!("settings/setup/general.rs"),
-        own!("settings/setup/machine.rs"),
-        own!("settings/setup/mod.rs"),
-        own!("settings/setup/tests.rs"),
-        own!("settings/setup/video.rs"),
+        own!("settings/window/general.rs"),
+        own!("settings/window/machine.rs"),
+        own!("settings/window/mod.rs"),
+        own!("settings/window/tests.rs"),
+        own!("settings/window/video.rs"),
         own!("widgets.rs"),
         own!("window_state.rs"),
         // The Machine tab's change list and coercion notes are the setup model's words, which
@@ -1923,7 +1923,7 @@ mod tests {
         theirs!("trs80-retrostore", "load.rs"),
         theirs!("trs80-retrostore", "store.rs"),
         theirs!("trs80-retrostore", "wire.rs"),
-        // What a restart would lose, worded by the host and shown in Setup's warning.
+        // What a restart would lose, worded by the host and shown in Settings' warning.
         theirs!("trs80-host", "restart.rs"),
     ];
 

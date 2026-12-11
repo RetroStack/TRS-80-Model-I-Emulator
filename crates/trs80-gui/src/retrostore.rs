@@ -11,7 +11,7 @@
 //!
 //! A title the machine cannot run has its button greyed. Hovering it says why, and holds a
 //! button that switches the machine to one that can, through the same pending edits and
-//! restart the Setup window uses, so a switch is a change a person could have made there.
+//! restart the Settings window uses, so a switch is a change a person could have made there.
 
 use crate::courier::Courier;
 use crate::settings::model::Edit;
@@ -221,15 +221,15 @@ impl App {
         }
     }
 
-    /// Change the machine to one a title can load on, as Setup would.
+    /// Change the machine to one a title can load on, as Settings would.
     ///
     /// The change is made as the pending edits a person would make on the Machine tab, then
     /// applied by the same restart. When that restart would lose something (a disk not written
-    /// back, a recording), Setup opens with the edits pending and asks, as it always does.
+    /// back, a recording), Settings opens with the edits pending and asks, as it always does.
     pub(crate) fn store_switch(&mut self, switch: Switch) {
         // Edits already waiting would be applied along with the switch, unasked.
         if !self.model.changes().is_empty() {
-            return self.fail(crate::text::SETUP_WAITING);
+            return self.fail(crate::text::SETTINGS_WAITING);
         }
         let now = self.session.view().config.clone();
         if let Some(ram) = switch.ram.filter(|r| r.top() > now.ram.top()) {
@@ -242,8 +242,8 @@ impl App {
             self.model.set(Edit::Lowercase(true));
         }
         if self.restart_plan().needs_confirmation() {
-            self.tab = crate::settings::setup::Tab::Machine;
-            self.show_setup = true;
+            self.tab = crate::settings::window::Tab::Machine;
+            self.show_settings = true;
             self.confirm_restart = true;
             self.say("the switch is waiting in Settings, which asks before this restart");
         } else {
@@ -297,7 +297,7 @@ impl App {
     }
 }
 
-/// One title's row. Returns what its buttons asked for. `waiting` says Setup has edits not yet
+/// One title's row. Returns what its buttons asked for. `waiting` says Settings has edits not yet
 /// applied, which a switch would apply too.
 fn row(
     ui: &mut egui::Ui,
@@ -371,7 +371,7 @@ fn button(ui: &mut egui::Ui, loading: &Loading, waiting: bool) -> Option<Press> 
                 ui.weak(why);
             });
             if waiting {
-                ui.weak(crate::text::SETUP_WAITING);
+                ui.weak(crate::text::SETTINGS_WAITING);
             } else if ui.add(click(switch.label())).clicked() {
                 switched = true;
             }
@@ -661,9 +661,9 @@ pub(crate) mod tests {
     }
 
     /// A restart that would throw something away is asked about where every restart is: in
-    /// Setup, with the switch waiting there as its edits.
+    /// Settings, with the switch waiting there as its edits.
     #[test]
-    fn a_switch_that_would_lose_a_recording_waits_in_setup() {
+    fn a_switch_that_would_lose_a_recording_waits_in_settings() {
         let dir = Scratch::new("recording");
         let mut app = app(base_4k(), store_of(None), &dir);
         app.session.with(|c| {
@@ -675,17 +675,17 @@ pub(crate) mod tests {
             ..Switch::default()
         });
         assert!(app.request.is_none(), "it restarted without asking");
-        assert!(app.show_setup && app.confirm_restart);
-        assert_eq!(app.tab, crate::settings::setup::Tab::Machine);
+        assert!(app.show_settings && app.confirm_restart);
+        assert_eq!(app.tab, crate::settings::window::Tab::Machine);
         assert_eq!(app.model.config().ram, trs80_core::RamSize::K16);
         assert_eq!(app.session.view().config.ram, trs80_core::RamSize::K4);
         app.session.shutdown();
     }
 
-    /// Edits already waiting in Setup are not the store's to apply, so the switch waits for
+    /// Edits already waiting in Settings are not the store's to apply, so the switch waits for
     /// them to be applied or reverted.
     #[test]
-    fn the_switch_waits_while_setup_has_changes_of_its_own() {
+    fn the_switch_waits_while_settings_has_changes_of_its_own() {
         let dir = Scratch::new("pending");
         let mut app = app(base_4k(), store_of(None), &dir);
         app.model.set(Edit::Rtc(true));
@@ -695,7 +695,7 @@ pub(crate) mod tests {
             harness.run();
             harness.get_by_label("Load").hover();
             harness.run();
-            harness.get_by_label(crate::text::SETUP_WAITING);
+            harness.get_by_label(crate::text::SETTINGS_WAITING);
             assert!(harness.query_by_label("Switch to 16K").is_none());
         }
         app.store_switch(Switch {

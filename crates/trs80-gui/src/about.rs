@@ -404,7 +404,7 @@ mod tests {
         choose(Command::Licences);
         choose(Command::About);
         let app = &h.state().0;
-        assert!(app.show_setup && app.tab == crate::settings::setup::Tab::Input);
+        assert!(app.show_settings && app.tab == crate::settings::window::Tab::Input);
         assert!(app.show_licences && app.show_about);
         app.session.shutdown();
     }

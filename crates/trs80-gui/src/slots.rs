@@ -201,7 +201,7 @@ impl App {
         }
     }
 
-    /// A slot loaded from the toolbar, F7 or Setup, with Undo offered after it.
+    /// A slot loaded from the toolbar, F7 or Settings, with Undo offered after it.
     pub(crate) fn load_slot_undoably(&mut self, name: &str) {
         self.keep_undo("load");
         self.load_slot(name);

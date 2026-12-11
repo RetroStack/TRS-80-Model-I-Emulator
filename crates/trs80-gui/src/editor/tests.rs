@@ -1463,7 +1463,7 @@ fn app() -> App {
 
 /// What the report panel says, as text, read out of the accessibility tree.
 ///
-/// Unlike `settings::setup`'s snapshot, this keeps `Role::TextRun` and reads `value()` as
+/// Unlike `settings::window`'s snapshot, this keeps `Role::TextRun` and reads `value()` as
 /// well as `label()`. Neither is a preference: this panel is built from `ui.small` and
 /// `ui.colored_label`, whose own nodes carry no label at all — every word of it lives in a
 /// `TextRun` child, as that child's *value*. Copying the other test's filter across gave an

@@ -125,7 +125,7 @@ impl App {
     pub(crate) fn typing(&self, ctx: &egui::Context) -> bool {
         match Front::of(ctx) {
             Front::Assembler => self.editor.typing,
-            Front::Settings => self.setup_typing,
+            Front::Settings => self.settings_typing,
             Front::Main => self.last_field.is_some(),
         }
     }

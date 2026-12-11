@@ -1,4 +1,4 @@
-//! The machine setup window: what to build, and what it will cost to build it.
+//! The machine Settings window: what to build, and what it will cost to build it.
 //!
 //! A window of its own rather than a strip down the side. The strip was 260px of an
 //! 879px window — 30% of the screen given up whether or not anyone was using it — and
@@ -28,7 +28,7 @@ mod video;
 pub(crate) const TITLE: &str = "TRS-80 — Settings";
 pub(crate) const FALLBACK: &str = crate::text::SETTINGS;
 
-/// Which page of the setup window is showing.
+/// Which page of the Settings window is showing.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Tab {
     #[default]
@@ -73,8 +73,8 @@ impl Tab {
     }
 }
 
-/// The smallest the Setup window may be made.
-pub(crate) const MIN_SETUP: egui::Vec2 = egui::vec2(480.0, 360.0);
+/// The smallest the Settings window may be made.
+pub(crate) const MIN_SETTINGS: egui::Vec2 = egui::vec2(480.0, 360.0);
 
 /// A combo box over `options`, each shown by `name`, with `now` selected, and what was picked when
 /// it differs. `label` is what a screen reader calls it. RAM, Doubler, Tracks and the jumper each
@@ -113,12 +113,12 @@ fn tick(ui: &mut egui::Ui, now: bool, text: &str, name: &str) -> (egui::Response
 
 /// Settings' own window, when the backend gives it one.
 pub(crate) fn viewport_id() -> egui::ViewportId {
-    egui::ViewportId::from_hash_of("trs80-setup")
+    egui::ViewportId::from_hash_of("trs80-settings")
 }
 
 impl App {
-    pub(crate) fn setup_window(&mut self, ctx: &egui::Context, view: &MachineView) {
-        if !self.show_setup {
+    pub(crate) fn settings_window(&mut self, ctx: &egui::Context, view: &MachineView) {
+        if !self.show_settings {
             // Closed, it asks nothing: the question stayed, and a later Apply found it asked.
             self.confirm_restart = false;
             return;
@@ -128,7 +128,7 @@ impl App {
             .with_title(TITLE)
             .with_inner_size([640.0, 520.0])
             // The tabs wrap below this, and the footer's buttons still fit on their row.
-            .with_min_inner_size(MIN_SETUP);
+            .with_min_inner_size(MIN_SETTINGS);
         ctx.show_viewport_immediate(id, builder, |ctx, class| {
             if class != egui::ViewportClass::Embedded {
                 // An edit chosen from a menu with this window in front, to its focused field.
@@ -141,30 +141,31 @@ impl App {
                 egui::Window::new(FALLBACK)
                     .open(&mut open)
                     .default_width(560.0)
-                    .show(ctx, |ui| self.setup_layout(ui, view));
-                self.show_setup = open;
+                    .show(ctx, |ui| self.settings_layout(ui, view));
+                self.show_settings = open;
             } else {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
-                    .show(ctx, |ui| self.setup_layout(ui, view));
+                    .show(ctx, |ui| self.settings_layout(ui, view));
                 if ctx.input(|i| i.viewport().close_requested()) {
-                    self.show_setup = false;
+                    self.show_settings = false;
                 }
-                self.setup_typing = ctx.memory(|m| m.focused().is_some());
+                self.settings_typing = ctx.memory(|m| m.focused().is_some());
             }
         });
     }
 
-    /// All of Setup: the footer, with the change list, Revert and Apply, and the tabs above it.
+    /// All of Settings: the footer, with the change list, Revert and Apply, and the tabs above it.
     /// One layout for its own window and for the one drawn inside the main window where there
     /// is no second, as `editor_layout` is for the assembler: the fallback drew the tabs alone,
     /// so nothing changed there could be applied.
-    fn setup_layout(&mut self, ui: &mut egui::Ui, view: &MachineView) {
-        egui::TopBottomPanel::bottom("setup-footer").show_inside(ui, |ui| self.setup_footer(ui));
-        egui::CentralPanel::default().show_inside(ui, |ui| self.setup_ui(ui, view));
+    fn settings_layout(&mut self, ui: &mut egui::Ui, view: &MachineView) {
+        egui::TopBottomPanel::bottom("settings-footer")
+            .show_inside(ui, |ui| self.settings_footer(ui));
+        egui::CentralPanel::default().show_inside(ui, |ui| self.settings_ui(ui, view));
     }
 
-    fn setup_ui(&mut self, ui: &mut egui::Ui, view: &MachineView) {
+    fn settings_ui(&mut self, ui: &mut egui::Ui, view: &MachineView) {
         // Wrapped, so a narrow window moves tabs to a second row rather than clipping them.
         ui.horizontal_wrapped(|ui| {
             for (i, tab) in Tab::ALL.into_iter().enumerate() {
@@ -179,17 +180,17 @@ impl App {
         });
         ui.separator();
         egui::ScrollArea::vertical().show(ui, |ui| match self.tab {
-            Tab::Machine => self.setup_machine_tab(ui),
-            Tab::Video => self.setup_video_tab(ui),
-            Tab::Display => self.setup_display_tab(ui, view),
-            Tab::General => self.setup_general_tab(ui),
-            Tab::Input => self.setup_input_tab(ui),
+            Tab::Machine => self.settings_machine_tab(ui),
+            Tab::Video => self.settings_video_tab(ui),
+            Tab::Display => self.settings_display_tab(ui, view),
+            Tab::General => self.settings_general_tab(ui),
+            Tab::Input => self.settings_input_tab(ui),
         });
     }
 
     /// A row's label, marked when the row differs from the running machine. Made before the row
     /// is drawn, so the row's control can then change the model.
-    fn setup_label(&self, field: Field, text: &str) -> RowLabel {
+    fn settings_label(&self, field: Field, text: &str) -> RowLabel {
         RowLabel {
             text: text.to_string(),
             changed: self.model.differs(field),
@@ -198,7 +199,7 @@ impl App {
 
     /// The hardware warnings about the rows `about` picks, under those rows. They were printed
     /// together at the foot of the Machine tab, the jumper's a tab away from the jumper.
-    fn setup_warnings_about(&self, ui: &mut egui::Ui, about: impl Fn(Field) -> bool) {
+    fn settings_warnings_about(&self, ui: &mut egui::Ui, about: impl Fn(Field) -> bool) {
         for (field, w) in self.model.placed_warnings() {
             if about(field) {
                 ui.colored_label(crate::theme::warn(ui.visuals()), w);
@@ -207,7 +208,7 @@ impl App {
     }
 
     /// What the last action said, then what Apply will do, and the buttons that do it.
-    fn setup_footer(&mut self, ui: &mut egui::Ui) {
+    fn settings_footer(&mut self, ui: &mut egui::Ui) {
         // This window sits over the main one's status bar, where every action here reported,
         // so a Go that failed said nothing where it was pressed. The library and the store
         // repeat the status the same way.
@@ -221,7 +222,7 @@ impl App {
         // In a scroll of their own, as the change list is: kept until Apply, the notes can
         // grow, and the footer did not scroll, so a long list pushed Apply off the window.
         egui::ScrollArea::vertical()
-            .id_salt("setup-coercions")
+            .id_salt("settings-coercions")
             .max_height(80.0)
             .show(ui, |ui| {
                 for c in self.model.coercions() {
@@ -249,7 +250,7 @@ impl App {
         .default_open(true)
         .show(ui, |ui| {
             egui::ScrollArea::vertical()
-                .id_salt("setup-changes")
+                .id_salt("settings-changes")
                 .max_height(120.0)
                 .show(ui, |ui| {
                     for c in &changes {

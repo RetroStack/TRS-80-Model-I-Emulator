@@ -777,7 +777,7 @@ impl Front {
         match self {
             Front::Main => egui::ViewportId::ROOT,
             Front::Assembler => crate::editor::viewport_id(),
-            Front::Settings => crate::settings::setup::viewport_id(),
+            Front::Settings => crate::settings::window::viewport_id(),
         }
     }
 }
@@ -792,7 +792,7 @@ impl From<Action> for Command {
             Action::LoadSlot => Command::LoadState,
             Action::WriteDisks => Command::WriteDisksBack,
             Action::Screenshot => Command::SaveScreenshot,
-            Action::Setup => Command::Settings,
+            Action::Settings => Command::Settings,
             Action::Editor => Command::Assembler,
             Action::Fullscreen => Command::FullScreen,
             Action::Sidebar => Command::ToggleSidebar,
@@ -893,7 +893,7 @@ impl App {
             Command::Unthrottled => {
                 self.speed_to(Speed::Unthrottled, speed_said(Speed::Unthrottled))
             }
-            Command::Settings => self.show_setup = !self.show_setup,
+            Command::Settings => self.show_settings = !self.show_settings,
             Command::Step => DebugAction::Step.act(&self.session),
             Command::StepOver => DebugAction::Over.act(&self.session),
             // The debugger's listing, moved to where the processor is.
@@ -923,8 +923,8 @@ impl App {
             Command::ProgramPane => self.toggle_pane(ctx, Pane::Program),
             Command::About => self.show_about = true,
             Command::KeyboardReference => {
-                self.tab = crate::settings::setup::Tab::Input;
-                self.show_setup = true;
+                self.tab = crate::settings::window::Tab::Input;
+                self.show_settings = true;
             }
             Command::CopyDiagnostics => self.copy_diagnostics(ctx),
             Command::ReportProblem => ctx.open_url(egui::OpenUrl::new_tab(crate::about::REPORT_AT)),
@@ -936,7 +936,7 @@ impl App {
     pub(crate) fn close_window(&mut self, front: Front) {
         match front {
             Front::Assembler => self.editor_command(EditorCommand::Close),
-            Front::Settings => self.show_setup = false,
+            Front::Settings => self.show_settings = false,
             Front::Main => {}
         }
     }
@@ -983,7 +983,7 @@ mod tests {
             Action::LoadSlot,
             Action::WriteDisks,
             Action::Screenshot,
-            Action::Setup,
+            Action::Settings,
             Action::Editor,
             Action::Fullscreen,
             Action::Sidebar,
@@ -1308,11 +1308,11 @@ mod tests {
             trs80_host::Speed::Paused,
         );
         app.show_editor = true;
-        app.show_setup = true;
+        app.show_settings = true;
         app.close_window(Front::Main);
-        assert!(app.show_editor && app.show_setup);
+        assert!(app.show_editor && app.show_settings);
         app.close_window(Front::Settings);
-        assert!(app.show_editor && !app.show_setup);
+        assert!(app.show_editor && !app.show_settings);
         app.close_window(Front::Assembler);
         assert!(!app.show_editor);
         app.session.shutdown();

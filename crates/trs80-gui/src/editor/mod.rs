@@ -9,7 +9,7 @@
 //! machine goes deaf for as long as the editor has focus. A separate viewport gives each
 //! window its own focus, so clicking back onto the machine simply works.
 //!
-//! `settings::setup` opens the same way and falls back to an `egui::Window` on a backend with
+//! `settings::window` opens the same way and falls back to an `egui::Window` on a backend with
 //! no multi-window support, which is worse but better than being unreachable.
 //!
 //! # Why the layouter caches

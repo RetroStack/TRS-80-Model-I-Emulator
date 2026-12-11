@@ -2,7 +2,7 @@
 //!
 //! This was a 260px strip down the right-hand side of the window — 30% of the screen
 //! given up whether or not anyone was using it, and too narrow to lay a form out in. It
-//! is now a window of its own ([`setup`]), driven by a model that has no `egui` in it at
+//! is now a window of its own ([`window`]), driven by a model that has no `egui` in it at
 //! all ([`model`]) so the hardware dependency rules can be tested without a GL context,
 //! and a plan for what a rebuild costs ([`trs80_host::restart`]).
 //!
@@ -35,7 +35,7 @@
 //!   disks, the tick is one of the two things that happen when the window closes, and it
 //!   sits beside the other one.
 //!
-//! The arrangement is pinned by `setup::tests::every_tab_holds_what_it_is_supposed_to`,
+//! The arrangement is pinned by `window::tests::every_tab_holds_what_it_is_supposed_to`,
 //! which renders each tab and compares what it holds against `settings/tabs.snapshot`. A
 //! setting that moves tabs, loses its caption or disappears behind a `#[cfg]` fails that
 //! test with the new text printed ready to read — so a deliberate move is one paste, and
@@ -45,4 +45,4 @@
 pub use trs80_host::setup as model;
 pub mod apply;
 pub mod saved;
-pub mod setup;
+pub mod window;

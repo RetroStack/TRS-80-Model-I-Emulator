@@ -17,7 +17,7 @@ use super::model::CharSource;
 /// Everything the window can see about itself at the moment it is asked to save.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Snapshot {
-    /// The machine that is *running*, not the one being edited in the setup window.
+    /// The machine that is *running*, not the one being edited in the Settings window.
     pub machine: MachineConfig,
     pub charset: CharSource,
     pub charset_b: CharSource,
@@ -174,7 +174,7 @@ mod tests {
 
     /// What gets saved is the machine that is running, not the one being edited.
     ///
-    /// The setup window holds a pending build that only becomes real on Apply, and the
+    /// The Settings window holds a pending build that only becomes real on Apply, and the
     /// window draws that distinction everywhere. Quitting is not Apply: a half-made change
     /// nobody committed must not be what comes back next launch.
     #[test]

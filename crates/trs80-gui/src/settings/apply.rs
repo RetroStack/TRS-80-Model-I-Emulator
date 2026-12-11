@@ -1,4 +1,4 @@
-//! Carrying out what the Setup window decides: rebuilding the machine with its media put back,
+//! Carrying out what the Settings window decides: rebuilding the machine with its media put back,
 //! and writing the settings file.
 //!
 //! The decisions are pure and live beside this: [`trs80_host::restart`] works out what a restart
@@ -136,7 +136,7 @@ impl App {
             Ok((back, lost)) => {
                 self.chargen = CharGen::new(&running).expect("character ROM is 1024 bytes");
                 self.roms = running;
-                // What was pending is what is running now, so Setup has nothing left to list
+                // What was pending is what is running now, so Settings has nothing left to list
                 // as a change. Without this, every restart left its edits on show, and
                 // pressing Apply again restarted the machine a second time for nothing.
                 self.model.applied();
@@ -184,7 +184,7 @@ impl App {
         let view = self.session.view();
         let (disks, tapes) = self.mounted_paths();
         settings::saved::Snapshot {
-            // The machine that is *running*. The setup window's pending build only becomes
+            // The machine that is *running*. The Settings window's pending build only becomes
             // real on Apply, and quitting is not Apply.
             machine: view.config.clone(),
             charset: self.model.running().charset.clone(),

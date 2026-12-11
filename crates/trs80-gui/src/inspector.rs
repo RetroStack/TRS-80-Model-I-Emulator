@@ -14,7 +14,7 @@
 //! Tab cannot park the keyboard here and leave the machine deaf.
 
 use crate::icons::{self, Icon};
-use crate::settings::setup::Tab;
+use crate::settings::window::Tab;
 use crate::window_state::{Pane, SIDEBAR_MAX, SIDEBAR_MIN};
 use crate::App;
 use trs80_host::MachineView;
@@ -203,7 +203,7 @@ impl App {
         let link = crate::widgets::click(egui::RichText::new(caption).color(ink)).frame(false);
         if ui.add(link).clicked() {
             self.tab = tab;
-            self.show_setup = true;
+            self.show_settings = true;
         }
     }
 

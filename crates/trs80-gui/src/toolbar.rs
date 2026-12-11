@@ -213,7 +213,7 @@ pub(crate) enum Action {
     LoadSlot,
     WriteDisks,
     Screenshot,
-    Setup,
+    Settings,
     Editor,
     Fullscreen,
     Sidebar,
@@ -251,11 +251,11 @@ pub(crate) enum Slot {
 pub(crate) struct Bar {
     pub(crate) paused: bool,
     pub(crate) fullscreen: bool,
-    pub(crate) setup_open: bool,
+    pub(crate) settings_open: bool,
     pub(crate) editor_open: bool,
     /// Whether the inspector shows beside the screen.
     pub(crate) sidebar_open: bool,
-    /// Changes waiting on a restart, shown as a badge on Setup.
+    /// Changes waiting on a restart, shown as a badge on Settings.
     pub(crate) pending: usize,
     /// Whether the Program pane's slot field holds a name. Without one, F6 and F7 do
     /// nothing, so the buttons that share their job must not pretend otherwise.
@@ -403,7 +403,7 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
             held(bar.fullscreen),
             true,
         ),
-        // The windows, held against the right-hand edge with Setup last.
+        // The windows, held against the right-hand edge with Settings last.
         Slot::Spring,
         button(
             Icon::Listing,
@@ -421,9 +421,9 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
             Icon::Gear,
             crate::text::SETTINGS,
             "F10 — Settings: the machine itself, its storage, its ROMs and how it is drawn",
-            Action::Setup,
+            Action::Settings,
             State {
-                selected: bar.setup_open,
+                selected: bar.settings_open,
                 badge: (bar.pending > 0).then_some(bar.pending),
             },
             true,
@@ -488,7 +488,7 @@ impl App {
         toolbar::Bar {
             paused: view.paused,
             fullscreen: is_fullscreen(ctx),
-            setup_open: self.show_setup,
+            settings_open: self.show_settings,
             editor_open: self.show_editor,
             sidebar_open: self.window.sidebar,
             pending: self.model.changes().len(),
@@ -773,11 +773,11 @@ mod tests {
                 })
                 .unwrap()
         };
-        assert_eq!(item(Action::Setup).caption, crate::text::SETTINGS);
+        assert_eq!(item(Action::Settings).caption, crate::text::SETTINGS);
         assert!(item(Action::Editor).tip.contains(crate::text::ASSEMBLER));
         for title in [
-            crate::settings::setup::TITLE,
-            crate::settings::setup::FALLBACK,
+            crate::settings::window::TITLE,
+            crate::settings::window::FALLBACK,
         ] {
             assert!(title.contains(crate::text::SETTINGS), "{title}");
             assert!(!title.to_lowercase().contains("setup"), "{title}");
@@ -788,7 +788,7 @@ mod tests {
             "{}",
             editor.title()
         );
-        assert!(!crate::text::SETUP_WAITING.contains("Setup"));
+        assert!(!crate::text::SETTINGS_WAITING.contains("Setup"));
     }
 
     /// The pending badge is large enough to read: its text at least 10 points, and "9+" inside
@@ -987,7 +987,7 @@ mod tests {
     }
 
     /// Load is off while the slot holds nothing, and says so: it was on whenever a slot was
-    /// named, where Setup's button already wanted something saved there. Both tips say the
+    /// named, where Settings' button already wanted something saved there. Both tips say the
     /// state is kept in memory and gone when the emulator closes.
     #[test]
     fn load_waits_for_something_saved() {
@@ -1042,7 +1042,7 @@ mod tests {
         // And the ones that do have a key say so, or the rule above is vacuous.
         for (action, key) in [
             (Action::Reset, "F5"),
-            (Action::Setup, "F10"),
+            (Action::Settings, "F10"),
             (Action::SaveSlot, "F6"),
             (Action::LoadSlot, "F7"),
         ] {

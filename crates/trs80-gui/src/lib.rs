@@ -9,6 +9,7 @@ mod about;
 mod addr;
 mod browser;
 mod chat;
+mod courier;
 mod debugger;
 mod editor;
 mod icons;
@@ -804,7 +805,7 @@ impl App {
             media_scanning: None,
             show_media: false,
             media_tab: Default::default(),
-            store: Default::default(),
+            store: retrostore::StoreTab::system(),
             chat,
             flash: Default::default(),
             started,
@@ -5408,6 +5409,7 @@ mod tests {
         own!("addr.rs"),
         own!("browser.rs"),
         own!("chat.rs"),
+        own!("courier.rs"),
         own!("debugger.rs"),
         own!("editor.rs"),
         own!("icons.rs"),

@@ -13,10 +13,11 @@
 //! button that switches the machine to one that can, through the same pending edits and
 //! restart the Setup window uses, so a switch is a change a person could have made there.
 
+use crate::courier::Courier;
 use crate::settings::model::Edit;
 use crate::{App, Request};
 use std::collections::HashMap;
-use std::sync::{mpsc, Arc, OnceLock};
+use std::sync::{Arc, OnceLock};
 use trs80_host::fetch::{downloader, Downloader, Progress};
 use trs80_host::media::human_size as human;
 use trs80_retrostore::{Action, Loading, Status, Store, StoreRequest, Switch, Title, Verdict};
@@ -30,55 +31,45 @@ type Answer = (u64, Result<Vec<u8>, String>);
 pub(crate) struct StoreTab {
     pub(crate) store: Store,
     transport: Transport,
-    /// Whether each answer is waited for in the frame that asked. Only tests do, so that what a
-    /// frame shows does not depend on how quickly a thread ran.
-    inline: bool,
-    sent: mpsc::Sender<Answer>,
-    answers: mpsc::Receiver<Answer>,
+    /// Carries each request off the frame, or in a test, within it.
+    courier: Courier<Answer>,
     /// Each title's picture as a texture, once decoded; `None` for one that would not decode.
     pictures: HashMap<String, Option<egui::TextureHandle>>,
     /// Part of a title's name or author, to narrow hundreds of titles to a few.
     pub(crate) filter: String,
 }
 
-impl Default for StoreTab {
-    fn default() -> StoreTab {
+impl StoreTab {
+    /// The tab as the window has it: requests carried by this machine's downloader.
+    pub(crate) fn system() -> StoreTab {
         StoreTab::new(Arc::new(fetch), false)
     }
-}
 
-impl StoreTab {
     pub(crate) fn new(transport: Transport, inline: bool) -> StoreTab {
-        let (sent, answers) = mpsc::channel();
         StoreTab {
             store: Store::new(),
             transport,
-            inline,
-            sent,
+            courier: Courier::new(inline),
             filter: String::new(),
-            answers,
             pictures: HashMap::new(),
         }
     }
 
     /// Hand the store what has come back, and send off what it wants next.
     pub(crate) fn pump(&mut self, ctx: &egui::Context) {
+        self.courier.frame(ctx);
         self.store.open();
-        while let Ok((ticket, answer)) = self.answers.try_recv() {
+        while let Some((ticket, answer)) = self.courier.next() {
             self.store.done(ticket, answer);
         }
         while let Some(request) = self.store.next_request() {
-            if self.inline {
-                let answer = (self.transport)(&request);
-                self.store.done(request.ticket, answer);
-                continue;
+            let transport = self.transport.clone();
+            if let Some((ticket, answer)) = self
+                .courier
+                .run(move || (request.ticket, transport(&request)))
+            {
+                self.store.done(ticket, answer);
             }
-            let (sent, transport, ctx) = (self.sent.clone(), self.transport.clone(), ctx.clone());
-            std::thread::spawn(move || {
-                let answer = transport(&request);
-                let _ = sent.send((request.ticket, answer));
-                ctx.request_repaint();
-            });
         }
     }
 

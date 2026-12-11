@@ -13,10 +13,11 @@
 //!
 //! Nothing is fetched and no key is read until the tab is first shown.
 
+use crate::courier::Courier;
 use crate::App;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use trs80_chat::form::{Form, Saving, Settings, Want};
 use trs80_chat::providers::{Provider, OLLAMA_ADDRESS};
 use trs80_chat::wire::Request;
@@ -149,13 +150,8 @@ pub(crate) struct ChatTab {
     pub(crate) prompt: String,
     transport: Transport,
     keys: Arc<dyn Keys>,
-    /// Whether each answer is waited for in the frame that asked. Only tests do, so that what a
-    /// frame shows does not depend on how quickly a thread ran.
-    inline: bool,
-    sent: mpsc::Sender<News>,
-    news: mpsc::Receiver<News>,
-    /// Asked to draw again when a thread brings something back.
-    repaint: Option<egui::Context>,
+    /// Carries each piece of work off the frame, or in a test, within it.
+    courier: Courier<News>,
     /// The transcript as drawn, with what the fonts lack swapped out, and the chat's version it
     /// was made from.
     shown: Option<(u64, Vec<Row>)>,
@@ -244,7 +240,6 @@ impl ChatTab {
         skills_file: Option<PathBuf>,
     ) -> ChatTab {
         let provider = saved.provider.as_deref().and_then(Provider::from_id);
-        let (sent, news) = mpsc::channel();
         let setup = Setup {
             provider: provider.unwrap_or(Provider::Anthropic),
             model: saved.model.clone().unwrap_or_default(),
@@ -259,10 +254,7 @@ impl ChatTab {
             prompt: String::new(),
             transport,
             keys,
-            inline,
-            sent,
-            news,
-            repaint: None,
+            courier: Courier::new(inline),
             shown: None,
             skills_file,
             addresses_file: None,
@@ -411,17 +403,9 @@ impl ChatTab {
 
     /// Run `work` on a thread of its own and hear what it brings back, or in a test, now.
     fn background(&mut self, work: impl FnOnce() -> News + Send + 'static) {
-        if self.inline {
-            let news = work();
-            return self.hear(news);
+        if let Some(news) = self.courier.run(work) {
+            self.hear(news);
         }
-        let (sent, repaint) = (self.sent.clone(), self.repaint.clone());
-        std::thread::spawn(move || {
-            let _ = sent.send(work());
-            if let Some(ctx) = repaint {
-                ctx.request_repaint();
-            }
-        });
     }
 
     fn hear(&mut self, news: News) {
@@ -459,8 +443,8 @@ impl ChatTab {
     /// Take in what has come back, and carry what the chat wants next. Answers whether an edit of
     /// the model's changed `source`, the editor's buffer.
     pub(crate) fn pump(&mut self, ctx: &egui::Context, source: &mut String) -> bool {
-        self.repaint = Some(ctx.clone());
-        while let Ok(news) = self.news.try_recv() {
+        self.courier.frame(ctx);
+        while let Some(news) = self.courier.next() {
             self.hear(news);
         }
         let mut changed = false;

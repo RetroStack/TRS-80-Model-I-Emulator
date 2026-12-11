@@ -1760,12 +1760,9 @@ impl App {
     ///
     /// Shared by the toolbar button and the Storage tab's, so the two cannot drift.
     pub(crate) fn flush_disks_now(&mut self) {
-        let failed: Vec<String> = self.session.with(|ctx| {
+        let failed = self.session.with(|ctx| {
             let trs80_host::Ctx { disk, machine, .. } = ctx;
-            disk.flush_all(machine)
-                .into_iter()
-                .filter_map(|(n, r)| r.err().map(|e| format!("drive {n}: {e}")))
-                .collect()
+            disk.flush_failures(machine)
         });
         if failed.is_empty() {
             self.say("disks written back");
@@ -2300,10 +2297,7 @@ impl eframe::App for App {
         if self.write_back_on_exit {
             match self.session.try_with(|ctx| {
                 let trs80_host::Ctx { disk, machine, .. } = ctx;
-                disk.flush_all(machine)
-                    .into_iter()
-                    .filter_map(|(n, r)| r.err().map(|e| format!("drive {n}: {e}")))
-                    .collect::<Vec<_>>()
+                disk.flush_failures(machine)
             }) {
                 Ok(failed) if !failed.is_empty() => {
                     wrong.push(format!("could not write back: {}", failed.join("; ")));

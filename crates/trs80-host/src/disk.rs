@@ -281,6 +281,16 @@ impl DiskHost {
             .collect()
     }
 
+    /// Write every drive back, and say which could not be, each as `drive N: why`: what a
+    /// front end shows when a write-back went wrong. Empty when every drive was written or had
+    /// nothing to write.
+    pub fn flush_failures(&mut self, m: &mut Machine) -> Vec<String> {
+        self.flush_all(m)
+            .into_iter()
+            .filter_map(|(n, r)| r.err().map(|e| format!("drive {n}: {e}")))
+            .collect()
+    }
+
     /// Write the drive's contents somewhere else, in whatever container is asked for.
     ///
     /// `force` replaces an image that is already there. This is the one of the two that
@@ -650,6 +660,39 @@ mod tests {
         assert!(host.drives[0].label.contains("stuck-first"));
         let _ = std::fs::set_permissions(&first, std::fs::Permissions::from_mode(0o644));
         for p in [first, second] {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+
+    /// What a write-back that went wrong says, drive by drive, in the words every message uses:
+    /// only the drives that failed, each as `drive N: why`.
+    #[test]
+    fn a_failed_write_back_is_said_drive_by_drive() {
+        let zero = temp("failures0.jv1");
+        let one = temp("failures1.jv1");
+        write_blank(&zero, Format::Jv1);
+        write_blank(&one, Format::Jv1);
+        let mut m = machine();
+        let mut host = DiskHost::default();
+        host.insert(&mut m, 0, &zero).unwrap();
+        host.insert(&mut m, 1, &one).unwrap();
+        dirty_drive(&mut m, 0);
+        dirty_drive(&mut m, 1);
+        let mut perms = std::fs::metadata(&zero).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&zero, perms).unwrap();
+
+        let failed = host.flush_failures(&mut m);
+        assert_eq!(
+            failed,
+            vec![format!(
+                "drive 0: {} cannot be written back to",
+                zero.display()
+            )],
+            "drive 1 was written and says nothing"
+        );
+
+        for p in [zero, one] {
             let _ = std::fs::remove_file(p);
         }
     }

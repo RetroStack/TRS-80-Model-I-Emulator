@@ -72,12 +72,9 @@ impl App {
             // unwritable image should not stop the other three from being saved. But a
             // restart discards whatever did not get written, so any failure here stops
             // the restart rather than being reported after the disk is gone.
-            let failed: Vec<String> = self.session.with(|ctx| {
+            let failed = self.session.with(|ctx| {
                 let trs80_host::Ctx { disk, machine, .. } = ctx;
-                disk.flush_all(machine)
-                    .into_iter()
-                    .filter_map(|(n, r)| r.err().map(|e| format!("drive {n}: {e}")))
-                    .collect()
+                disk.flush_failures(machine)
             });
             if !failed.is_empty() {
                 return self.fail(format!("nothing was restarted — {}", failed.join("; ")));

@@ -572,3 +572,171 @@ impl App {
             );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit;
+
+    /// A new blank disk follows the machine: double density in DMK with a doubler fitted, on
+    /// the drive's own 40 tracks; and a `.jv3` name gets a JV3. It was always a 35-track
+    /// single-density JV1, whatever the drive, the doubler or the name.
+    #[test]
+    fn a_new_blank_disk_follows_the_drive_and_the_doubler() {
+        let mut cfg = trs80_core::MachineConfig::preset("ei-48k-doubler").unwrap();
+        cfg.ei.as_mut().unwrap().disk.drives[0].tracks = 40;
+        let mut app = crate::testkit::app(cfg, trs80_host::Speed::Paused);
+        let s = crate::testkit::Scratch::new("blank");
+        let dsk = s.0.join("dd.dsk");
+        app.make_blank(0, &dsk, false);
+        let (format, image) = trs80_disk::detect::parse(&std::fs::read(&dsk).unwrap()).unwrap();
+        assert_eq!(format, trs80_disk::Format::Dmk);
+        assert_eq!(image.tracks(), 40);
+        // Track 0 stays single density on a double-density disk, so the boot ROM can read it.
+        let track = image.track(1, 0).unwrap();
+        assert_eq!(track.density(), trs80_disk::Density::Double);
+        let jv3 = s.0.join("other.jv3");
+        app.make_blank(1, &jv3, false);
+        let (format, _) = trs80_disk::detect::parse(&std::fs::read(&jv3).unwrap()).unwrap();
+        assert_eq!(format, trs80_disk::Format::Jv3);
+        app.session.shutdown();
+    }
+
+    /// Discard asks first. It sat beside Eject as a small button of the same size, and one
+    /// click threw away every write the session had made to the disk, with no undo.
+    #[test]
+    fn discarding_a_disk_asks_first() {
+        use egui_kittest::kittest::Queryable;
+        let dir = testkit::Scratch::new("discard");
+        let disk = dir.disk("game.dsk");
+        let mut app = testkit::app(trs80_core::MachineConfig::ei_48k_disk(), Speed::Paused);
+        app.session.with(move |ctx| {
+            ctx.disk.insert(&mut ctx.machine, 0, &disk).unwrap();
+            let fdc = ctx.machine.hw.fdc.as_mut().unwrap();
+            fdc.drives[0].track_mut(0).unwrap().bytes[100] ^= 0xFF;
+        });
+        let mounted = |app: &App| {
+            app.session
+                .with(|ctx| ctx.machine.hw.fdc.as_ref().unwrap().drives[0].loaded())
+        };
+        std::thread::sleep(std::time::Duration::from_millis(50));
+
+        let press = |app: &mut App, label: &str| {
+            let view = (**app.session.view()).clone();
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(900.0, 600.0))
+                .build_ui(|ui| app.disk_panel(ui, &view));
+            harness.run();
+            harness.get_by_label(label).click();
+            harness.run();
+        };
+        press(&mut app, "Discard");
+        assert!(mounted(&app), "one click threw the writes away");
+        assert_eq!(app.discard_confirm, Some(0));
+
+        press(&mut app, "Cancel");
+        assert!(mounted(&app));
+        assert_eq!(app.discard_confirm, None);
+
+        press(&mut app, "Discard");
+        press(&mut app, "Discard changes");
+        assert!(
+            !mounted(&app),
+            "the confirmed discard did not take the disk out"
+        );
+        app.session.shutdown();
+    }
+
+    /// Deck 1 is offered only on a machine with an Expansion Interface, the only thing that
+    /// can select it.
+    ///
+    /// The panel offered a path, Browse and Insert for both decks whatever the machine, and
+    /// reported "tape in deck 1" for a tape the machine could never read. Dropping a file and
+    /// the media library already kept to deck 0 without one.
+    #[test]
+    fn deck_one_needs_an_expansion_interface() {
+        let browses = |config: trs80_core::MachineConfig| {
+            let mut app = testkit::app(config, Speed::Paused);
+            let (browse, said) = {
+                let mut harness = egui_kittest::Harness::builder()
+                    .with_size(egui::vec2(700.0, 500.0))
+                    .build_ui(|ui| app.cassette_panel(ui));
+                harness.run();
+                let browse = testkit::labels(&harness, testkit::button)
+                    .iter()
+                    .filter(|l| l.starts_with("Browse"))
+                    .count();
+                (browse, testkit::text(&harness, testkit::any))
+            };
+            app.session.shutdown();
+            (browse, said)
+        };
+
+        let (browse, said) = browses(trs80_core::MachineConfig::base_16k());
+        assert_eq!(
+            browse, 1,
+            "deck 1 offered on a machine that cannot select it"
+        );
+        assert!(said.contains("needs an Expansion Interface"), "{said}");
+
+        let (browse, said) = browses(trs80_core::MachineConfig::ei_48k());
+        assert_eq!(browse, 2, "both decks, with an interface");
+        assert!(!said.contains("needs an Expansion Interface"), "{said}");
+    }
+
+    /// "Mount in 0" is offered only where there is a drive 0, and says why not where there is
+    /// none: it put the system disk into a drive the machine did not have.
+    #[test]
+    fn mount_in_0_needs_a_drive_0() {
+        assert!(mount_blocked(&trs80_core::MachineConfig::base_16k()).is_some());
+        let disk = trs80_core::MachineConfig::ei_48k_disk();
+        assert_eq!(mount_blocked(&disk), None);
+        let mut no_zero = disk;
+        if let Some(ei) = &mut no_zero.ei {
+            ei.disk.drives[0].present = false;
+        }
+        assert!(mount_blocked(&no_zero).is_some_and(|why| why.contains("drive 0")));
+    }
+
+    /// A greyed Insert says why when hovered: nothing typed, or no file at the path. It said
+    /// nothing at all, and "exists" was drawn in warning orange beside a path that worked.
+    #[test]
+    fn a_greyed_insert_says_why() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let mut app = testkit::app(trs80_core::MachineConfig::ei_48k_disk(), Speed::Paused);
+        app.disk_path[1] = "/nowhere/game.dsk".into();
+        let view = (**app.session.view()).clone();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(800.0, 600.0))
+            .build_ui(|ui| app.disk_panel(ui, &view));
+        harness.ctx.style_mut(|s| s.interaction.tooltip_delay = 0.0);
+        harness.run();
+        harness.get_by_label("no file there");
+        let inserts = harness.query_all_by_label("Insert").collect::<Vec<_>>();
+        assert!(!inserts.is_empty());
+        for insert in &inserts {
+            assert!(insert.accesskit_node().is_disabled());
+        }
+        inserts[0].hover();
+        harness.run();
+        assert!(
+            harness
+                .query_by_label_contains("type or browse to a disk image first")
+                .is_some()
+                || harness
+                    .query_by_label_contains("there is no file at")
+                    .is_some(),
+            "the greyed Insert's tooltip says why"
+        );
+        drop(harness);
+        assert_eq!(
+            missing_file("", "a disk image"),
+            "type or browse to a disk image first"
+        );
+        assert_eq!(
+            missing_file(" /x.dsk ", "a disk"),
+            "there is no file at /x.dsk"
+        );
+        app.session.shutdown();
+    }
+}

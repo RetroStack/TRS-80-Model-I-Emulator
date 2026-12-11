@@ -132,8 +132,8 @@ machine the system expects: the doubler it needs, and the lowercase modification
 that assumes it, which is why LDOS's banner reads `Copyright 1991 MISOSYS` this way and
 `C/092)'(4 1991 MISOSYS` on a stock machine.
 
-Images are looked for in `--disk-dir`, then `$TRS80_DISK_DIR`, then `./disks`; `trs80 dos
-where` prints that path and what it found in each.
+Images are looked for in `--disk-dir` (without it, the folder a settings file saved), then
+`$TRS80_DISK_DIR`, then `./disks`; `trs80 dos where` prints that path and what it found in each.
 
 **Settings that stick.** Tick "Save these settings" under "When the window closes" on the
 Settings window's General tab, or press "Save settings now" further down, and the emulator writes
@@ -243,7 +243,8 @@ those it offers that can call tools.
   until you ask.
 
 The model's files are confined:
-- What it saves lands in a `chat` folder in the media folder, so it cannot write over a disk or a
+- What it saves lands in a `chat` folder in the media folder (with no media folder, in your own
+  folder, where the skills are), so it cannot write over a disk or a
   source of yours.
 - It is not shown the media library, for the reason an agent is not shown `./media` (see
   [What an agent can reach](#what-an-agent-can-reach)).
@@ -263,15 +264,16 @@ only when you say so:
 - In the chat's settings, **Check for updates** asks GitHub for the latest commit of the plugin's
   `main`, and nothing more. **Download** fetches every skill and reference of that commit, and keeps
   them in your own folder: `~/Library/Application Support/trs80/skills.json` on macOS,
-  `%APPDATA%\trs80\skills.json` on Windows, `~/.local/share/trs80/skills.json` on Linux. Never in
+  `%APPDATA%\trs80\skills.json` on Windows, `$XDG_DATA_HOME/trs80/skills.json` on Linux
+  (`~/.local/share/trs80/skills.json` when that is not set). Never in
   the folder you started in, so a folder of games cannot bring skills of its own. Nothing goes to GitHub until you press one.
 - Until you download them, the chat works without them. Once downloaded, they are used at every
   start; a newer version is offered, with its commit, only when you check.
 - The model is given each skill's name and description, and reads a skill's text, or one of its
   references, from the kept copy only when it needs it. That is how Claude Code loads them, and
   every provider gets them the same way.
-- With no settings file (`--no-config`), the skills last the session, and nothing is kept or
-  read.
+- With no settings file (`--no-config`), and in the window beside `trs80 mcp --gui`, which keeps
+  no settings, the skills last the session, and nothing is kept or read.
 - Nothing of the plugin ships with the emulator.
 
 Disks:
@@ -502,7 +504,7 @@ budget a test enforces. Three are worth calling out:
   Interface decoding eight ports and the card claiming four. Both directions run at
   their own baud rate, the frame format changes how long a character takes, and
   `--serial` says what is on the other end: `loopback`, `tcp:HOST:PORT` to dial out,
-  `listen:PORT` to wait for a connection, or `none` for a card with nothing attached. The
+  `listen:PORT` to wait for a connection on this machine (it binds `127.0.0.1` only), or `none` for a card with nothing attached. The
   Settings window's Storage tab, opened from the RS-232 lamp, plugs the card into any of those
   while the machine runs, shows what went each way and saves the transcript. A
   peer on a socket raises carrier and data set ready, with clear to send following the
@@ -526,7 +528,7 @@ budget a test enforces. Three are worth calling out:
 ## How it is put together
 
 ```
-trs80-z80     the CPU. no_std, no dependencies, generic over a Bus trait
+trs80-z80     the CPU. no_std, no required dependencies, generic over a Bus trait
 trs80-core    the machine: memory map, video, keyboard, cassette, floppy, serial
 trs80-tape    tape codecs: pulses <-> bits <-> CAS/CPT/WAV, and file framing
 trs80-disk    disk codecs: tracks <-> JV1/JV3/DMK, gaps and CRCs included

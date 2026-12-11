@@ -3,8 +3,8 @@
 Cycle-counted Zilog Z80 CPU emulation, including undocumented opcodes and flags.
 
 The processor on its own, with nothing of the TRS-80 in it. The crate is `no_std`, has
-no dependencies, and reaches memory and ports only through a `Bus` trait the caller
-implements — so the same core runs inside the emulator, inside the assembler's
+no required dependencies (`serde` is optional), and reaches memory and ports only through a
+`Bus` trait the caller implements — so the same core runs inside the emulator, inside the assembler's
 round-trip proof and inside two conformance harnesses without any of them knowing about
 the others.
 

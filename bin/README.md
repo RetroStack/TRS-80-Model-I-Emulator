@@ -52,8 +52,8 @@ cp target/x86_64-pc-windows-gnu/release/trs80.exe bin/
 ```
 
 That is the full window-and-sound build; add `--no-default-features` for the headless
-one. The result is a GNU-ABI binary — functionally the same as the MSVC build the
-release publishes, so smoke-test it on Windows before shipping it as one.
+one. The result is a GNU-ABI binary: it does what the MSVC build the release publishes does,
+but it is not byte-identical to it, so smoke-test it on Windows before shipping it as one.
 
 ## Checking it works
 

@@ -56,8 +56,6 @@ for arch in $archs; do
         iphoneos:arm64)          targets="$targets aarch64-apple-ios" ;;
         iphonesimulator:arm64)   targets="$targets aarch64-apple-ios-sim" ;;
         iphonesimulator:x86_64)  targets="$targets x86_64-apple-ios" ;;
-        macosx:arm64)            targets="$targets aarch64-apple-darwin" ;;
-        macosx:x86_64)           targets="$targets x86_64-apple-darwin" ;;
         *)
             echo "error: no Rust target for $platform/$arch" >&2
             exit 1

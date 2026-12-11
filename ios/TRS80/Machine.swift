@@ -309,8 +309,6 @@ final class Machine {
     @ObservationIgnored private var doubles = [Double](repeating: 0, count: 3)
     @ObservationIgnored private var lampBytes: [UInt8]
 
-    var closed: Bool { handle == nil }
-
     // MARK: - Starting and stopping
 
     /// Start a machine in the app's Documents directory.

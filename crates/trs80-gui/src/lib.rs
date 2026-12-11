@@ -2006,6 +2006,7 @@ mod tests {
         own!("chat/form.rs"),
         own!("chat/keys.rs"),
         own!("chat/transcript.rs"),
+        own!("chat/tests.rs"),
         own!("courier.rs"),
         own!("debugger.rs"),
         own!("editor/mod.rs"),

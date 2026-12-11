@@ -1,4 +1,5 @@
 import SwiftUI
+import TRS80Core
 
 /// The colours, and the two decisions in them that are not taste.
 ///
@@ -15,15 +16,29 @@ import SwiftUI
 /// amber that clears the floor on light and `#FFC83C` the brightest on dark.
 enum Palette {
 
-    /// The green-screen conversion, for anyone who had a monitor rather than a television.
-    static let green = Color(red: 0x66 / 255, green: 0xFF / 255, blue: 0x88 / 255)
+    /// The colours the library serves by role (`theme.rs`), for light and dark: what each role
+    /// falls back on when it cannot answer. A contract test holds these to the library's.
+    private static let fallback: [String: (light: UInt32, dark: UInt32)] = [
+        "flash": (0xFF9E_7400, 0xFFFF_C83C),
+        "lamp_live": (0xFF0A_7A33, 0xFF66_FF88),
+        "lamp_attention": (0xFF7A_1200, 0xFFFF_9048),
+    ]
+
+    /// The roles, read once: each mode's colours by role.
+    private static let roles: [String: [String: NSNumber]] = {
+        let top = Readout.object("theme", Native.takingString(trs80_text(nil, Native.Text.theme.rawValue, 0, 0))) ?? [:]
+        return top.compactMapValues { $0 as? [String: NSNumber] }
+    }()
+
+    private static func role(_ name: String, dark: Bool) -> Color {
+        let fall = fallback[name]!
+        // Through `NSNumber`: these are above `Int32.max`, as the syntax palette's are.
+        let served = roles[dark ? "dark" : "light"]?[name].map { UInt32(truncatingIfNeeded: $0.uint64Value) }
+        return Color(argb: served ?? (dark ? fall.dark : fall.light))
+    }
 
     /// Activity. See the note above about why this is amber and not yellow.
-    static func flash(_ dark: Bool) -> Color {
-        dark
-            ? Color(red: 0xFF / 255, green: 0xC8 / 255, blue: 0x3C / 255)
-            : Color(red: 0x9E / 255, green: 0x74 / 255, blue: 0x00 / 255)
-    }
+    static func flash(_ dark: Bool) -> Color { role("flash", dark: dark) }
 
     /// The colour a lamp burns at, before activity is taken into account.
     static func lamp(_ level: Lamp.Level, dark: Bool) -> Color {
@@ -32,11 +47,8 @@ enum Palette {
         // not-fitted read apart at 20 pt, which 0.6 never quite did.
         case .absent: .primary.opacity(0.30)
         case .idle: .primary
-        case .live: dark ? green : Color(red: 0x0A / 255, green: 0x7A / 255, blue: 0x33 / 255)
-        case .attention:
-            dark
-                ? Color(red: 0xFF / 255, green: 0x90 / 255, blue: 0x48 / 255)
-                : Color(red: 0x7A / 255, green: 0x12 / 255, blue: 0x00 / 255)
+        case .live: role("lamp_live", dark: dark)
+        case .attention: role("lamp_attention", dark: dark)
         }
     }
 

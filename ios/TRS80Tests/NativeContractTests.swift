@@ -159,6 +159,21 @@ struct NativeContractTests {
         }
     }
 
+    /// The colours the theme falls back on, if the library cannot answer, are the ones it serves:
+    /// the same roles, and the same colour for each on light and on dark.
+    @Test("The theme's fallback colours are the library's")
+    func themeFallbacks() throws {
+        func hex(_ s: Substring) -> UInt64 { UInt64(s.replacingOccurrences(of: "_", with: "").dropFirst(2), radix: 16)! }
+        let rust = try Self.shared("src/theme.rs")
+            .matches(of: try Regex(#"\("(\w+)", (0x[0-9A-F_]+), (0x[0-9A-F_]+)\)"#))
+            .map { "\($0.output[1].substring!) \(hex($0.output[2].substring!)) \(hex($0.output[3].substring!))" }
+        let app = try Self.app("Theme.swift")
+            .matches(of: try Regex(#""(\w+)": \((0x[0-9A-F_]+), (0x[0-9A-F_]+)\)"#))
+            .map { "\($0.output[1].substring!) \(hex($0.output[2].substring!)) \(hex($0.output[3].substring!))" }
+        #expect(rust.count >= 3, "no roles were found to check")
+        #expect(Set(rust) == Set(app))
+    }
+
     @Test("Text readouts have the same numbers on both sides")
     func textReadouts() throws {
         let abi = try Self.shared("src/abi.rs")

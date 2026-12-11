@@ -193,16 +193,11 @@ pub(crate) struct App {
     pub(crate) storage: storage::Storage,
     /// Searched before $TRS80_DISK_DIR and ./disks, the way `--disk-dir` is.
     pub(crate) disk_dir: String,
-    /// The program to load, and where to jump once it is in.
-    pub(crate) program_path: String,
-    pub(crate) run_from: String,
-    /// What was mounted when each slot was saved, so a restore can say if it moved.
-    slot_media: std::collections::BTreeMap<String, slots::Mounted>,
-    /// The name the state controls act on.
-    pub(crate) slot_name: String,
+    /// What the Program panel keeps: the program to load and where to start it, the slot to save to and
+    /// what was mounted at each save, and the state file named.
+    pub(crate) program: program::Program,
     /// The main window's title as last sent, so it is sent again only when it changes.
     title: String,
-    pub(crate) state_path: String,
     /// Draw the raster at a whole number of host pixels per dot.
     pub(crate) integer_scale: bool,
     pub(crate) chargen: CharGen,
@@ -396,12 +391,8 @@ impl App {
             tab: settings::setup::Tab::default(),
             storage: storage::Storage::default(),
             disk_dir,
-            program_path: String::new(),
-            run_from: String::new(),
-            slot_media: Default::default(),
-            slot_name: "quick".into(),
+            program: program::Program::default(),
             title: MAIN_TITLE.to_string(),
-            state_path: String::new(),
             integer_scale,
             show_debugger: false,
             show_editor: false,

@@ -152,7 +152,7 @@ impl App {
         // Quick save and quick restore, which is the whole point of a slot. The name is
         // whatever the Program tab's field says, so the keys and the buttons act on the
         // same thing.
-        let slot = self.slot_name.trim().to_string();
+        let slot = self.program.slot_name.trim().to_string();
         if !slot.is_empty() {
             if pressed(egui::Key::F6) {
                 self.save_slot(&slot);

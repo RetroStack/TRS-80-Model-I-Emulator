@@ -123,7 +123,9 @@ impl App {
         match self.state_file(path, "save") {
             Ok(_) => {
                 let mounted = self.mounted();
-                self.slot_media.insert(path.display().to_string(), mounted);
+                self.program
+                    .slot_media
+                    .insert(path.display().to_string(), mounted);
                 self.say(format!("wrote {}", path.display()));
             }
             Err(e) => self.fail(e),
@@ -154,7 +156,9 @@ impl App {
             ..Default::default()
         })) {
             Ok(_) => {
-                self.slot_media.insert(name.to_string(), self.mounted());
+                self.program
+                    .slot_media
+                    .insert(name.to_string(), self.mounted());
                 self.say(format!("saved state {name:?}"));
             }
             Err(e) => self.fail(e),
@@ -232,7 +236,7 @@ impl App {
     pub(crate) fn after_restore(&mut self, what: String, name: &str, was_recording: bool) {
         self.drawn = None;
         let mut notes: Vec<String> = Vec::new();
-        if let Some(then) = self.slot_media.get(name) {
+        if let Some(then) = self.program.slot_media.get(name) {
             notes.extend(self.mounted().differences(then));
         }
         // The swap rewinds the emulated clock, which the tape host reads as a rewind and
@@ -328,7 +332,7 @@ mod tests {
     #[test]
     fn f6_with_no_slot_named_says_what_to_fill_in() {
         let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
-        app.slot_name.clear();
+        app.program.slot_name.clear();
         let view = (**app.session.view()).clone();
         let input = egui::RawInput {
             events: vec![egui::Event::Key {
@@ -427,7 +431,7 @@ mod tests {
 
         app.save_slot("quick");
         app.session.with(|c| c.machine.poke(0x7000, 0x5A));
-        app.slot_name = "quick".into();
+        app.program.slot_name = "quick".into();
         app.toolbar_action(toolbar::Action::LoadSlot, &view, &ctx);
         assert_eq!(app.session.with(|c| c.machine.peek(0x7000)), 0xA5);
         app.undo_last();

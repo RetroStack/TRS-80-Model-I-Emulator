@@ -571,16 +571,19 @@ impl App {
                 exts: &["cmd", "bas", "asm", "z80"],
             };
             let hint = "path to a .bas, .asm, .z80 or .cmd";
-            crate::widgets::path_field(ui, &mut self.program_path, hint, 280.0, program);
-            let path = std::path::PathBuf::from(self.program_path.trim());
-            let ready = !self.program_path.trim().is_empty() && path.is_file();
+            crate::widgets::path_field(ui, &mut self.program.program_path, hint, 280.0, program);
+            let path = std::path::PathBuf::from(self.program.program_path.trim());
+            let ready = !self.program.program_path.trim().is_empty() && path.is_file();
             if ui
                 .add_enabled(ready, egui::Button::new("Load"))
                 .on_hover_text(
                     "straight into memory, through the same loader --load and an \
                      agent use",
                 )
-                .on_disabled_hover_text(crate::missing_file(&self.program_path, "a program"))
+                .on_disabled_hover_text(crate::missing_file(
+                    &self.program.program_path,
+                    "a program",
+                ))
                 .clicked()
             {
                 self.load_program(&path);
@@ -597,13 +600,13 @@ impl App {
         ui.horizontal(|ui| {
             let label = ui.label("Run from");
             ui.add(
-                egui::TextEdit::singleline(&mut self.run_from)
+                egui::TextEdit::singleline(&mut self.program.run_from)
                     .desired_width(80.0)
                     .hint_text("7D00"),
             )
             .labelled_by(label.id);
-            crate::addr::unread_mark(ui, &self.run_from);
-            let addr = self.run_from.trim().to_string();
+            crate::addr::unread_mark(ui, &self.program.run_from);
+            let addr = self.program.run_from.trim().to_string();
             if ui
                 .add_enabled(!addr.is_empty(), egui::Button::new("Go"))
                 .on_disabled_hover_text("type an address first, as in 7D00")
@@ -633,12 +636,12 @@ impl App {
         ui.horizontal(|ui| {
             let label = ui.label("Slot");
             ui.add(
-                egui::TextEdit::singleline(&mut self.slot_name)
+                egui::TextEdit::singleline(&mut self.program.slot_name)
                     .desired_width(100.0)
                     .hint_text("quick"),
             )
             .labelled_by(label.id);
-            let name = self.slot_name.trim().to_string();
+            let name = self.program.slot_name.trim().to_string();
             let named = !name.is_empty();
             if ui
                 .add_enabled(named, egui::Button::new("Save State"))
@@ -682,8 +685,14 @@ impl App {
                 kind: "state",
                 exts: &["state", "snap"],
             };
-            crate::widgets::path_field(ui, &mut self.state_path, "path to a .state", 240.0, state);
-            let typed = self.state_path.trim().to_string();
+            crate::widgets::path_field(
+                ui,
+                &mut self.program.state_path,
+                "path to a .state",
+                240.0,
+                state,
+            );
+            let typed = self.program.state_path.trim().to_string();
             let path = std::path::PathBuf::from(&typed);
             if ui
                 .add_enabled(!typed.is_empty(), egui::Button::new("Save to file"))
@@ -706,7 +715,7 @@ impl App {
                     "machine.state",
                     None,
                 ) {
-                    self.state_path = p.display().to_string();
+                    self.program.state_path = p.display().to_string();
                     self.save_state_file(&p);
                 }
             }

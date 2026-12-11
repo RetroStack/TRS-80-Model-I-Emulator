@@ -3,6 +3,31 @@
 
 use super::*;
 
+/// What the Program panel keeps: the program to load and where to start it, the slot to save to and
+/// what was mounted at each save, and the state file named.
+pub(crate) struct Program {
+    /// The program to load, and where to jump once it is in.
+    pub(crate) program_path: String,
+    pub(crate) run_from: String,
+    /// The name the state controls act on.
+    pub(crate) slot_name: String,
+    pub(crate) state_path: String,
+    /// What was mounted when each slot was saved, so a restore can say if it moved.
+    pub(crate) slot_media: std::collections::BTreeMap<String, slots::Mounted>,
+}
+
+impl Default for Program {
+    fn default() -> Self {
+        Program {
+            program_path: String::new(),
+            run_from: String::new(),
+            slot_name: "quick".into(),
+            state_path: String::new(),
+            slot_media: Default::default(),
+        }
+    }
+}
+
 impl App {
     /// Start the program in memory at `addr`, leaving it running. What went wrong comes back
     /// in words for people.
@@ -61,7 +86,7 @@ impl App {
                 // anyone wants; a `.bas` does not, because `RUN` is how you start one.
                 let entry = reply.entry();
                 if let Some(entry) = entry {
-                    self.run_from = format!("{entry:04X}");
+                    self.program.run_from = format!("{entry:04X}");
                 }
                 self.drawn = None;
                 // The body alone: the header line is for a model, and in the one-line status bar

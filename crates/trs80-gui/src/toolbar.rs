@@ -469,9 +469,9 @@ impl App {
             pending: self.model.changes().len(),
             // F6 and F7 do nothing without a name, so the buttons that share their job
             // must not look ready when they are not.
-            slot_named: !self.slot_name.trim().is_empty(),
+            slot_named: !self.program.slot_name.trim().is_empty(),
             slot_exists: {
-                let slot = self.slot_name.trim().to_string();
+                let slot = self.program.slot_name.trim().to_string();
                 self.session
                     .try_with(move |ctx| ctx.checkpoints.contains_key(&slot))
                     .unwrap_or(false)
@@ -691,11 +691,11 @@ impl App {
                 self.say("power cycled: memory cleared");
             }
             toolbar::Action::SaveSlot => {
-                let slot = self.slot_name.trim().to_owned();
+                let slot = self.program.slot_name.trim().to_owned();
                 self.save_slot(&slot);
             }
             toolbar::Action::LoadSlot => {
-                let slot = self.slot_name.trim().to_owned();
+                let slot = self.program.slot_name.trim().to_owned();
                 self.load_slot_undoably(&slot);
             }
             toolbar::Action::Media => {

@@ -356,6 +356,11 @@ struct NativeContractTests {
             .joined(separator: "\n")
     }
 
+    /// The app's files that decode what the library writes, read as one text.
+    static func decoders() throws -> String {
+        try ["Machine.swift", "Debug.swift"].map { try app($0) }.joined(separator: "\n")
+    }
+
     /// A file of one of the workspace's crates, by its path under `crates/`.
     static func crate(_ path: String) throws -> String {
         let url = sharedDirectory.deletingLastPathComponent().appendingPathComponent(path)
@@ -402,7 +407,7 @@ struct NativeContractTests {
                 written.insert(String(parts[0]) + parts.dropFirst().map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined())
             }
         }
-        let read = Set(try Regex(#"\[\s*"(\w+)"\s*\]"#).matchesAsStrings(in: try Self.app("Machine.swift"), group: 1))
+        let read = Set(try Regex(#"\[\s*"(\w+)"\s*\]"#).matchesAsStrings(in: try Self.decoders(), group: 1))
         #expect(read.count > 40, "no keys were found to check")
         #expect(read.subtracting(written).isEmpty, "read but never written: \(read.subtracting(written))")
     }

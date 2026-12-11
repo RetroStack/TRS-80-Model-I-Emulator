@@ -33,6 +33,9 @@ class NativeContractTest {
     /** A file of one of the workspace's crates, by its path under `crates/`. */
     private fun crate(path: String) = File("../../crates/$path").readText()
 
+    /** The app's files that decode what the bridge writes. */
+    private val decoders = listOf("Machine.kt", "Debug.kt")
+
     /** One of the app's own sources, by its path under the package. */
     private fun app(path: String) = File("src/main/java/org/retrostack/trs80/$path").readText()
 
@@ -430,7 +433,7 @@ class NativeContractTest {
             }
         }
         val read = Regex("""\b(?:opt\w+|get\w+|isNull|has)\("(\w+)"""")
-            .findAll(app("Machine.kt"))
+            .findAll(decoders.joinToString("\n") { app(it) })
             .map { it.groupValues[1] }
             .toSet()
         assertTrue("no keys were found to check", read.size > 40)

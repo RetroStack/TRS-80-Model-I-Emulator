@@ -259,7 +259,14 @@ struct EditorView: View {
         .sheet(
             isPresented: Binding(get: { chat.settings.form != nil }, set: { if !$0 { chat.close() } })
         ) {
-            if let form = chat.settings.form { ChatSettings(chat: chat, form: form) }
+            NavigationStack {
+                ChatPage(chat: chat)
+                    .navigationTitle("Chat settings")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Close") { chat.close() } }
+                    }
+            }
         }
         // At every stop and every step; while the machine runs, twice a second is enough to watch
         // the registers go by. Keyed on the cycle count as well as the address, because a

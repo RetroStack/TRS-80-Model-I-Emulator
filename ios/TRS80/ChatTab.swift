@@ -160,110 +160,113 @@ func returnPressed(_ prompt: String) -> String? {
     prompt.hasSuffix("\n") ? String(prompt.dropLast()) : nil
 }
 
-struct ChatSettings: View {
+/// Settings' Chat page: the provider, its key or Ollama's address, the model, what is sent where,
+/// and the skills. It begins the chat if nothing has yet, and opens the form on what is in use;
+/// the form stays, with whatever is typed in it, until Settings closes.
+struct ChatPage: View {
     let chat: ChatModel
-    /// The form as the controller has it: every change goes to it, and comes back in this.
-    let form: ChatSettingsState.Form
     @State private var askingForget = false
     @State private var revealKey = false
 
     var body: some View {
-        let provider = chat.providerOf(form.provider)
+        Form {
+            if let form = chat.settings.form, let provider = chat.providerOf(form.provider) {
+                fields(form, provider)
+            }
+        }
+        .formStyle(.grouped)
+        .task {
+            chat.open()
+            if chat.settings.form == nil { chat.openSettings() }
+        }
+    }
+
+    @ViewBuilder
+    private func fields(_ form: ChatSettingsState.Form, _ provider: ChatProvider) -> some View {
         let idle = form.idle
         let key = Binding(get: { chat.key }, set: { chat.typeKey($0) })
         let address = Binding(
             get: { chat.settings.form?.address ?? "" }, set: { chat.typeAddress($0) }
         )
-        NavigationStack {
-            Form {
-                Section {
-                    Picker(
-                        "Provider",
-                        selection: Binding(get: { form.provider }, set: { chat.showing($0) })
-                    ) {
-                        ForEach(chat.providers) { Text($0.name).tag($0.id) }
-                    }
-                    if let provider, provider.keyed {
-                        // Shown on asking, to check a paste: it was always masked.
-                        HStack {
-                            if revealKey {
-                                TextField(provider.hint, text: key)
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                                    .accessibilityLabel("Key")
-                            } else {
-                                SecureField(provider.hint, text: key)
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                                    .accessibilityLabel("Key")
-                            }
-                            Button(revealKey ? "Hide" : "Show") { revealKey.toggle() }
-                                .buttonStyle(.borderless)
-                        }
-                    } else {
-                        TextField("http://192.168.1.20:11434", text: address)
-                            .keyboardType(.URL)
+        Section {
+            Picker(
+                "Provider",
+                selection: Binding(get: { form.provider }, set: { chat.showing($0) })
+            ) {
+                ForEach(chat.providers) { Text($0.name).tag($0.id) }
+            }
+            if provider.keyed {
+                // Shown on asking, to check a paste: it was always masked.
+                HStack {
+                    if revealKey {
+                        TextField(provider.hint, text: key)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
-                            .accessibilityLabel("Address")
+                            .accessibilityLabel("Key")
+                    } else {
+                        SecureField(provider.hint, text: key)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .accessibilityLabel("Key")
                     }
-                    ModelPicker(chat: chat, form: form)
-                } footer: {
-                    if let provider, provider.keyed {
-                        switch form.kept {
-                        case true?: Text("A key is kept on this device, in its Keychain.")
-                        case false?: Text("None kept yet. Save checks it, then keeps it on this device.")
-                        case nil: EmptyView()
-                        }
-                    }
+                    Button(revealKey ? "Hide" : "Show") { revealKey.toggle() }
+                        .buttonStyle(.borderless)
                 }
-                Section {
-                    if let provider { Text(provider.sends).font(.footnote) }
-                    switch form.saving {
-                    case "checking": Busy(what: "checking the key")
-                    case "keeping": Busy(what: "keeping the key")
-                    default: EmptyView()
-                    }
-                    if let said = form.said {
-                        Text(said)
-                            .font(.footnote)
-                            .foregroundStyle(form.failed ? Palette.error : Color.primary)
-                    }
-                    if let provider, provider.keyed, form.kept == true {
-                        Button("Forget key", role: .destructive) { askingForget = true }
-                            .disabled(!idle)
-                            .confirmationDialog(
-                                forgetQuestion(provider.name),
-                                isPresented: $askingForget,
-                                titleVisibility: .visible
-                            ) {
-                                Button("Forget", role: .destructive) { chat.forget() }
-                                Button("Cancel", role: .cancel) {}
-                            }
-                    }
-                }
-                Section {
-                    Button("Check for updates") { chat.checkSkills() }
-                        .disabled(!chat.state.skills.check)
-                    if let label = chat.state.skills.download {
-                        Button(label) { chat.downloadSkills() }
-                    }
-                } header: {
-                    Text("RetroStack skills")
-                } footer: {
-                    Text(chat.state.skills.note)
+            } else {
+                TextField("http://192.168.1.20:11434", text: address)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .accessibilityLabel("Address")
+            }
+            ModelPicker(chat: chat, form: form)
+        } header: {
+            ScopeLine(page: .chat)
+        } footer: {
+            if provider.keyed {
+                switch form.kept {
+                case true?: Text("A key is kept on this device, in its Keychain.")
+                case false?: Text("None kept yet. Save checks it, then keeps it on this device.")
+                case nil: EmptyView()
                 }
             }
-            .navigationTitle("Chat settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { chat.close() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { chat.save() }.disabled(!idle)
-                }
+        }
+        Section {
+            Text(provider.sends).font(.footnote)
+            switch form.saving {
+            case "checking": Busy(what: "checking the key")
+            case "keeping": Busy(what: "keeping the key")
+            default: EmptyView()
             }
+            if let said = form.said {
+                Text(said)
+                    .font(.footnote)
+                    .foregroundStyle(form.failed ? Palette.error : Color.primary)
+            }
+            Button("Save") { chat.save() }.disabled(!idle)
+            if provider.keyed, form.kept == true {
+                Button("Forget key", role: .destructive) { askingForget = true }
+                    .disabled(!idle)
+                    .confirmationDialog(
+                        forgetQuestion(provider.name),
+                        isPresented: $askingForget,
+                        titleVisibility: .visible
+                    ) {
+                        Button("Forget", role: .destructive) { chat.forget() }
+                        Button("Cancel", role: .cancel) {}
+                    }
+            }
+        }
+        Section {
+            Button("Check for updates") { chat.checkSkills() }
+                .disabled(!chat.state.skills.check)
+            if let label = chat.state.skills.download {
+                Button(label) { chat.downloadSkills() }
+            }
+        } header: {
+            Text("Skills")
+        } footer: {
+            Text(chat.state.skills.note)
         }
     }
 }

@@ -213,8 +213,17 @@ struct ContentView: View {
             case .pad:
                 // Half height and see-through, with the pad still answering: the full sheet
                 // covered the pad its sliders preview.
-                PadSheet(machine: machine, pad: $pad)
-                    .presentationDetents([.medium, .large])
+                NavigationStack {
+                    ControlsPage(machine: machine, pad: $pad)
+                        .navigationTitle("Game pad")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") { sheet = nil }
+                            }
+                        }
+                }
+                .presentationDetents([.medium, .large])
                     .presentationBackground(.ultraThinMaterial)
                     .presentationBackgroundInteraction(.enabled(upThrough: .medium))
 

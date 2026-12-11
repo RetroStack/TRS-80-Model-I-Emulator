@@ -1,19 +1,18 @@
 import SwiftUI
 
-/// The game pad's settings.
+/// Settings' Controls page: the game pad.
 ///
-/// A sheet of its own rather than a section of the main one, because it is the only thing
-/// here you set up *while looking at it*: the pad is still drawn behind this, so the size and
-/// the opacity sliders show their effect as they move.
+/// The only page set up *while looking at it*: opened from the toolbar's Pad, Settings comes up at
+/// half height with the pad still drawn and answering above it, so the size and the opacity
+/// sliders show their effect as they move.
 ///
 /// Every change goes straight to the machine and comes straight back. Rust owns the pad — it
 /// repairs anything that no longer makes sense — so this never holds a copy that could
 /// disagree with what is actually posted.
-struct PadSheet: View {
+struct ControlsPage: View {
     let machine: Machine
     @Binding var pad: Pad
 
-    @Environment(\.dismiss) private var dismiss
     @State private var keys: [KeyLayout.Assignable] = []
     @State private var picking: Slot?
 
@@ -32,67 +31,51 @@ struct PadSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Toggle(isOn: binding(\.on)) {
-                        VStack(alignment: .leading) {
-                            Text("Show the pad")
-                            Text("A joystick for the arrows and two buttons, over the screen")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    Toggle(isOn: binding(\.leftHanded)) {
-                        VStack(alignment: .leading) {
-                            Text("Left-handed")
-                            Text("Stick on the right, buttons on the left")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    Toggle(isOn: binding(\.diagonals)) {
-                        VStack(alignment: .leading) {
-                            Text("Diagonals")
-                            // Worth saying plainly rather than leaving to be discovered: the
-                            // ROM's own keyboard scan reports only newly-pressed keys, so a
-                            // game that goes through it sees one direction at a time however
-                            // many are held.
-                            Text("Hold two arrows at once. Only games that read the matrix "
-                                 + "themselves will notice")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                }
+        Form {
+            Section {
+                InfoToggle(
+                    title: String(localized: "Show the Pad"),
+                    info: String(localized: "A joystick for the arrows and two buttons, over the screen."),
+                    isOn: binding(\.on)
+                )
+                InfoToggle(
+                    title: String(localized: "Left-Handed"),
+                    info: String(localized: "The stick on the right, and the buttons on the left."),
+                    isOn: binding(\.leftHanded)
+                )
+                // Worth saying plainly rather than leaving to be discovered: the ROM's own
+                // keyboard scan reports only newly-pressed keys, so a game that goes through it
+                // sees one direction at a time however many are held.
+                InfoToggle(
+                    title: String(localized: "Diagonals"),
+                    info: String(localized: "Hold two arrows at once. Only games that read the matrix themselves will notice."),
+                    isOn: binding(\.diagonals)
+                )
+            } header: { ScopeLine(page: .controls) }
 
-                Section("Size and opacity") {
-                    amount("Size", binding(\.scale), 70...140)
-                    amount("Opacity", binding(\.opacity), 20...100)
-                    amount("Dead zone", binding(\.deadZone), 10...50)
-                }
-
-                Section("What the stick does") {
-                    assign("Up", pad.stick.up, .up)
-                    assign("Down", pad.stick.down, .down)
-                    assign("Left", pad.stick.left, .left)
-                    assign("Right", pad.stick.right, .right)
-                }
-
-                Section("What the buttons do") {
-                    ForEach(Array(pad.buttons.enumerated()), id: \.offset) { index, button in
-                        // Named by where the thumb finds them, not by their index: "button 1"
-                        // means nothing when you are looking at two circles.
-                        let where_ = index == 0 ? "Bottom" : (index == 1 ? "Top" : "Button \(index + 1)")
-                        assign(where_, button.code, .button(index))
-                    }
-                }
+            Section("Size and Opacity") {
+                amount(String(localized: "Size"), binding(\.scale), 70...140)
+                amount(String(localized: "Opacity"), binding(\.opacity), 20...100)
+                amount(String(localized: "Dead Zone"), binding(\.deadZone), 10...50)
             }
-            .navigationTitle("Game pad")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+
+            Section("What the Stick Does") {
+                assign(String(localized: "Up"), pad.stick.up, .up)
+                assign(String(localized: "Down"), pad.stick.down, .down)
+                assign(String(localized: "Left"), pad.stick.left, .left)
+                assign(String(localized: "Right"), pad.stick.right, .right)
+            }
+
+            Section("What the Buttons Do") {
+                ForEach(Array(pad.buttons.enumerated()), id: \.offset) { index, button in
+                    // Named by where the thumb finds them, not by their index: "button 1"
+                    // means nothing when you are looking at two circles.
+                    let where_ = index == 0 ? String(localized: "Bottom") : (index == 1 ? String(localized: "Top") : String(localized: "Button \(index + 1)"))
+                    assign(where_, button.code, .button(index))
                 }
             }
         }
+        .formStyle(.grouped)
         .task { if keys.isEmpty { keys = KeyLayout.assignable() } }
         .sheet(item: $picking) { slot in
             KeyPicker(keys: keys) { chosen in

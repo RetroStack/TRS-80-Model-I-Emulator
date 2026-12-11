@@ -27,6 +27,7 @@ mod gui;
 mod machine;
 mod mcp;
 mod media;
+mod presets;
 mod run;
 mod serve;
 mod session;
@@ -40,6 +41,7 @@ use gui::{gui, GuiArgs};
 use machine::MachineArgs;
 pub(crate) use machine::{pick, saved_settings};
 use mcp::{mcp, McpArgs};
+use presets::presets;
 use run::{run, RunArgs};
 use serve::{serve, ServeArgs};
 use session::{boot, booted_agent, end_session, load_file, print_screen, type_text};
@@ -278,22 +280,7 @@ fn main() -> Result<()> {
         Some(Command::Dos(a)) => dos::dos(a),
         Some(Command::Media(a)) => media::media(a),
         Some(Command::Doctor(a)) => doctor(a.machine),
-        Some(Command::Presets) => {
-            println!("Character generators (--charset-set):");
-            for c in CharSet::ALL {
-                println!("  {:<3} {}", c.number(), c.describe());
-            }
-            println!("\nMachines (--preset):");
-            for name in MachineConfig::PRESETS {
-                let cfg = MachineConfig::preset(name).unwrap();
-                println!("  {name:<18} {}", cfg.describe());
-            }
-            // A preset is a machine. Everything that was fitted to a machine rather
-            // than built into one is a flag, and the flags are not discoverable from a
-            // list of machine names — which is why `ei-48k-lowercase` existed at all.
-            println!("\n{}", modifications());
-            Ok(())
-        }
+        Some(Command::Presets) => presets(),
     }
 }
 
@@ -314,31 +301,6 @@ pub(crate) fn for_people(out: &trs80_agent::Response) -> String {
         Some(e) => format!("{body}\n({e})"),
         None => body,
     }
-}
-
-/// What `presets` says after the machines: the modifications, which are flags. The mod is
-/// described as every front end describes it, from the core, and wrapped under its flag.
-fn modifications() -> String {
-    let words = format!(
-        "the lowercase modification: {}. `--dos` turns it on by itself for a system that \
-         assumes it.",
-        trs80_core::config::LOWERCASE_MOD_IS
-    );
-    let (mut lines, mut line) = (Vec::new(), String::new());
-    for word in words.split_whitespace() {
-        if !line.is_empty() && line.len() + 1 + word.len() > 62 {
-            lines.push(std::mem::take(&mut line));
-        }
-        if !line.is_empty() {
-            line.push(' ');
-        }
-        line.push_str(word);
-    }
-    lines.push(line);
-    format!(
-        "Modifications fit any of them, and are flags rather than presets:\n  --lowercase   {}",
-        lines.join("\n                ")
-    )
 }
 
 /// Say something about the run on stderr, every line starting `trs80: ` as the warnings do.
@@ -432,6 +394,7 @@ pub(crate) fn diagnostics<D: std::fmt::Display>(
 mod tests {
     use super::*;
     use crate::machine::charset_numbers;
+    use crate::presets::modifications;
     use crate::run::type_timeout;
     use crate::run::wait_request;
     use crate::run::RUN_WAIT_MS;

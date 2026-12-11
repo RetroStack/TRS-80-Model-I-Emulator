@@ -426,6 +426,29 @@ struct NativeContractTests {
         #expect(try Self.chatSection().contains(#""address":"#), "the providers do not carry it")
     }
 
+    /// The pad's slider ranges and the drawn pad's clamps are the ranges its repair keeps it to,
+    /// named in `pad.rs`: five copies, tied to nothing. And the drawn keyboard's shift code is
+    /// the core's `Key::Shift`.
+    @Test("The pad's ranges and the shift code are the library's")
+    func padRangesAndShift() throws {
+        let pad = try Self.shared("src/pad.rs")
+        let sheet = try Self.app("Sheets.swift")
+        let drawn = try Self.app("GamePadView.swift")
+        for name in ["OPACITY", "SCALE", "DEAD_ZONE"] {
+            let pattern = try Regex("pub const \(name): RangeInclusive<u8> = (\\d+)..=(\\d+);")
+            let match = try #require(pad.firstMatch(of: pattern), "pad.rs names no \(name)")
+            let lo = try #require(match.output[1].substring), hi = try #require(match.output[2].substring)
+            #expect(sheet.contains("\(lo)...\(hi))"), "the sheet's \(name) slider is not \(lo)...\(hi)")
+            #expect(drawn.contains(", \(lo)), \(hi))"), "the drawn pad clamps \(name) to other than \(lo), \(hi)")
+        }
+        let core = try String(
+            contentsOf: Self.sharedDirectory.deletingLastPathComponent()
+                .appendingPathComponent("trs80-core/src/keyboard.rs"),
+            encoding: .utf8)
+        let shift = try #require(try Regex(#"\bShift = (\d+),"#).matchesAsStrings(in: core, group: 1).first)
+        #expect(try Self.app("KeyboardView.swift").contains("let shiftCode: Int32 = \(shift)"))
+    }
+
     /// Every key the store's JSON is read by is one Rust writes.
     ///
     /// The JSON is read with optional casts, which answer a missing key with nil rather than

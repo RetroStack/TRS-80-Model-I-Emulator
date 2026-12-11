@@ -20,6 +20,7 @@
 //! same table the drawn keyboard is, so the two cannot disagree about what exists.
 
 use crate::keys;
+use std::ops::RangeInclusive;
 use trs80_core::keyboard::Key;
 
 /// Which four keys the joystick posts.
@@ -83,6 +84,14 @@ pub struct Pad {
     /// `buttons[0]` is the **bottom** one, where the thumb rests.
     pub buttons: Vec<Button>,
 }
+
+/// How opaque the pad is drawn, in percent. The apps' sliders and clamps are held to these by
+/// their contract tests.
+pub const OPACITY: RangeInclusive<u8> = 20..=100;
+/// How large it is drawn, in percent.
+pub const SCALE: RangeInclusive<u8> = 70..=140;
+/// How far the stick must move before it counts, in percent of its reach.
+pub const DEAD_ZONE: RangeInclusive<u8> = 10..=50;
 
 impl Default for Pad {
     fn default() -> Pad {
@@ -242,12 +251,13 @@ impl Pad {
             self.buttons = d.buttons.clone();
         }
 
-        for (value, lo, hi, what) in [
-            (&mut self.opacity, 20u8, 100u8, "opacity"),
-            (&mut self.scale, 70, 140, "size"),
-            (&mut self.dead_zone, 10, 50, "dead zone"),
+        for (value, range, what) in [
+            (&mut self.opacity, OPACITY, "opacity"),
+            (&mut self.scale, SCALE, "size"),
+            (&mut self.dead_zone, DEAD_ZONE, "dead zone"),
         ] {
-            if *value < lo || *value > hi {
+            let (lo, hi) = (*range.start(), *range.end());
+            if !range.contains(&*value) {
                 fixed.push(format!("{what} was {value}, outside {lo} to {hi}"));
                 *value = (*value).clamp(lo, hi);
             }

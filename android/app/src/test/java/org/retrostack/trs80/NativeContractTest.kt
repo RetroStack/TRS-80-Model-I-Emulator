@@ -458,6 +458,29 @@ class NativeContractTest {
         assertTrue("the providers do not carry it", chat.contains(""""address":"""))
     }
 
+
+    /**
+     * The pad's slider ranges and the drawn pad's clamps are the ranges its repair keeps it to,
+     * named in `pad.rs`: five copies, tied to nothing. And the drawn keyboard's shift code is
+     * the core's `Key::Shift`.
+     */
+    @Test
+    fun `the pad's ranges and the shift code are Rust's`() {
+        val pad = File("../../crates/trs80-mobile/src/pad.rs").readText()
+        val sheet = File("src/main/java/org/retrostack/trs80/ui/Sheets.kt").readText()
+        val drawn = File("src/main/java/org/retrostack/trs80/ui/GamePad.kt").readText()
+        for (name in listOf("OPACITY", "SCALE", "DEAD_ZONE")) {
+            val m = Regex("""pub const $name: RangeInclusive<u8> = (\d+)..=(\d+);""").find(pad)
+            assertTrue("pad.rs names no $name", m != null)
+            val (lo, hi) = m!!.destructured
+            assertTrue("the sheet's $name slider is not $lo..$hi", sheet.contains("$lo..$hi)"))
+            assertTrue("the drawn pad clamps $name to other than $lo, $hi", drawn.contains("coerceIn($lo, $hi)"))
+        }
+        val core = File("../../crates/trs80-core/src/keyboard.rs").readText()
+        val shift = Regex("""\bShift = (\d+),""").find(core)!!.groupValues[1]
+        val keyboard = File("src/main/java/org/retrostack/trs80/ui/Keyboard.kt").readText()
+        assertTrue("SHIFT_CODE is not $shift", keyboard.contains("const val SHIFT_CODE = $shift"))
+    }
 }
 
 /**

@@ -244,23 +244,14 @@ impl Agent {
                 format!("restored {}", path.display())
             }
             ("load", "bas") => {
-                let src = match (&r.source, &r.path) {
-                    (Some(s), _) => s.clone(),
-                    (None, Some(p)) => super::request::read_text(p)?,
-                    _ => return Err(bad("load bas needs source or path")),
-                };
+                let src = super::request::source_or_path(&r, "load bas")?;
                 if r.r#type {
                     // The old path, kept for a machine that is not at READY: type the
                     // program in through the keyboard. Correct, but it costs about
                     // 65 ms of emulated debounce per character.
                     let lines = src.lines().count();
                     for line in src.lines() {
-                        self.key(KeyReq {
-                            text: Some(format!("{line}\n")),
-                            settle: Some("idle".into()),
-                            echo: Some("none".into()),
-                            ..Default::default()
-                        })?;
+                        self.key(KeyReq::typing(format!("{line}\n")))?;
                     }
                     format!("{lines} line(s) typed")
                 } else {
@@ -314,10 +305,7 @@ impl Agent {
                     "segments": image.segments.len(),
                     "not_stored": lost,
                 }));
-                let entry = image
-                    .entry
-                    .map(|e| format!(" entry={e:04X}"))
-                    .unwrap_or_default();
+                let entry = super::request::entry_note(image.entry);
                 let missing = if lost.is_empty() {
                     String::new()
                 } else {
@@ -380,10 +368,7 @@ impl Agent {
                     "bytes": n,
                     "segments": image.segments.len(),
                 }));
-                let entry = image
-                    .entry
-                    .map(|e| format!(" entry={e:04X}"))
-                    .unwrap_or_default();
+                let entry = super::request::entry_note(image.entry);
                 if super::request::write_file(path, &bytes)? {
                     format!("replaced {} with {n} bytes{entry}", path.display())
                 } else {
@@ -391,11 +376,7 @@ impl Agent {
                 }
             }
             ("load", "asm") => {
-                let src = match (&r.source, &r.path) {
-                    (Some(s), _) => s.clone(),
-                    (None, Some(p)) => super::request::read_text(p)?,
-                    _ => return Err(bad("load asm needs source or path")),
-                };
+                let src = super::request::source_or_path(&r, "load asm")?;
                 // A source file may INCLUDE its neighbours; a `source` string has no
                 // directory to resolve against, so INCLUDE is only available when a
                 // path was given. The crate never names a filesystem itself.
@@ -447,10 +428,7 @@ impl Agent {
                 self.seen = None;
 
                 let report = &built.report;
-                let entry = report
-                    .entry
-                    .map(|e| format!(" entry={e:04X}"))
-                    .unwrap_or_default();
+                let entry = super::request::entry_note(report.entry);
                 // The same facts, typed — now including where each segment went, which
                 // this arm used to discard, and what did not stay written.
                 data = Some(serde_json::json!({

@@ -219,6 +219,19 @@ pub struct KeyReq {
     pub echo: Option<String>,
 }
 
+impl KeyReq {
+    /// A line typed as a person would, waiting for the machine to go idle after it and echoing
+    /// nothing: how BASIC is typed in, which two paths each built by hand.
+    pub(super) fn typing(text: String) -> KeyReq {
+        KeyReq {
+            text: Some(text),
+            settle: Some("idle".into()),
+            echo: Some("none".into()),
+            ..Default::default()
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScreenReq {
@@ -658,6 +671,21 @@ pub(super) fn check_drive(drive: Option<usize>) -> Result<usize, ToolError> {
 /// Six arms of the file dispatcher opened with the same four lines and the same
 /// `"{what} needs a path"` wording; this is those, once, beside the other request-field
 /// validators.
+/// A load's source: `source` when given, else the file at `path`, and a load given neither says
+/// so. `load bas` and `load asm` each wrote the match.
+pub(super) fn source_or_path(r: &FileReq, what: &str) -> Result<String, ToolError> {
+    match (&r.source, &r.path) {
+        (Some(s), _) => Ok(s.clone()),
+        (None, Some(p)) => read_text(p),
+        _ => Err(bad(format!("{what} needs source or path"))),
+    }
+}
+
+/// ` entry=7D00` after a load's message, or nothing when there is no entry point.
+pub(super) fn entry_note(entry: Option<u16>) -> String {
+    entry.map(|e| format!(" entry={e:04X}")).unwrap_or_default()
+}
+
 pub(super) fn need_path(r: &FileReq, what: &str) -> Result<std::path::PathBuf, ToolError> {
     r.path
         .clone()
@@ -810,6 +838,28 @@ mod text_tests {
             body,
             data: None,
         }
+    }
+
+    /// A load's source comes from `source` or else from `path`, and a load given neither says
+    /// so: `load bas` and `load asm` each wrote the match. An entry point is noted one way.
+    #[test]
+    fn a_load_reads_its_source_or_its_path_and_notes_its_entry() {
+        let given = FileReq {
+            source: Some("10 END".into()),
+            ..Default::default()
+        };
+        assert_eq!(source_or_path(&given, "load bas").unwrap(), "10 END");
+        let neither = FileReq::default();
+        let e = source_or_path(&neither, "load asm").unwrap_err();
+        assert!(
+            e.to_string().contains("load asm needs source or path"),
+            "{e}"
+        );
+        assert_eq!(entry_note(Some(0x7D00)), " entry=7D00");
+        assert_eq!(entry_note(None), "");
+        let typed = KeyReq::typing("RUN\n".into());
+        assert_eq!(typed.settle.as_deref(), Some("idle"));
+        assert_eq!(typed.echo.as_deref(), Some("none"));
     }
 
     /// The text after the header, as the CLI prints it and the MCP server sends it: without the

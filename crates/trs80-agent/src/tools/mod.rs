@@ -59,6 +59,10 @@ use request::{
 /// milliseconds. Nothing may wedge the machine thread.
 const DEFAULT_TIMEOUT_MS: f64 = 10_000.0;
 
+/// How long the keyboard must go unread for the machine to count as idle: six frames, a tenth
+/// of a second, past any key-repeat or cursor-blink poll.
+const IDLE_QUIET: u64 = CYCLES_PER_FRAME * 6;
+
 /// The budget for a run or call: the tighter of `ms` and `timeout_ms`, either alone, or the
 /// default. `timeout_ms` is documented as always applied, so `ms` never lifts it.
 fn budget_ms(ms: Option<f64>, timeout_ms: Option<f64>) -> f64 {
@@ -236,6 +240,15 @@ impl Agent {
     ///
     /// That matters more here than anywhere else, because `v=` is what a caller passes
     /// back as `since:`. A stale version silently corrupts every delta read that follows.
+    /// A reply with its header and no typed values, which is most of them.
+    fn reply(&self, note: &str, body: Body) -> Response {
+        Response {
+            data: None,
+            header: self.header(note),
+            body,
+        }
+    }
+
     fn header(&self, extra: &str) -> String {
         // `running_job` is the one field the machine does not know: it lives in the
         // runner's own bookkeeping, not in `Ctx`. It changes at run boundaries rather
@@ -368,11 +381,7 @@ impl Agent {
         }
         if r.pause == Some(true) {
             self.session.pause();
-            return Ok(Response {
-                data: None,
-                header: self.header(""),
-                body: Body::Empty,
-            });
+            return Ok(self.reply("", Body::Empty));
         }
         if r.pause == Some(false) {
             self.session.resume();
@@ -403,7 +412,7 @@ impl Agent {
             }
             Some("idle") => {
                 stops = stops.with(Stop::Idle {
-                    quiet_cycles: CYCLES_PER_FRAME * 6,
+                    quiet_cycles: IDLE_QUIET,
                 })
             }
             Some("halt") => stops = stops.with(Stop::Halted),
@@ -478,11 +487,7 @@ impl Agent {
             }
         }
         let body = self.echo(r.echo.as_deref().unwrap_or("tail"))?;
-        Ok(Response {
-            data: None,
-            header: self.header(&note),
-            body,
-        })
+        Ok(self.reply(&note, body))
     }
 
     /// Call a machine-code routine and report what it did.
@@ -664,11 +669,7 @@ impl Agent {
             StopReason::Paused => "paused",
             StopReason::Cancelled => CANCELLED_NOTE,
         };
-        Ok(Response {
-            data: None,
-            header: self.header(note),
-            body: Body::Text(text),
-        })
+        Ok(self.reply(note, Body::Text(text)))
     }
 
     // ---- trs80_key ----------------------------------------------------------
@@ -773,11 +774,7 @@ impl Agent {
         };
 
         let body = self.echo(r.echo.as_deref().unwrap_or("tail"))?;
-        Ok(Response {
-            data: None,
-            header: self.header(waited.note()),
-            body,
-        })
+        Ok(self.reply(waited.note(), body))
     }
 
     /// Run until the machine is idle, and — if a needle was given — until that text
@@ -788,7 +785,7 @@ impl Agent {
     /// caller's run.
     fn settle_idle(&mut self, needle: Option<&str>, timeout: u64) -> Result<Waited, ToolError> {
         let idle = StopSet::new().with(Stop::Idle {
-            quiet_cycles: CYCLES_PER_FRAME * 6,
+            quiet_cycles: IDLE_QUIET,
         });
         let mut budget = timeout;
         loop {
@@ -930,11 +927,7 @@ impl Agent {
             other => return Err(unknown("mode", other, &MODES)),
         };
 
-        Ok(Response {
-            data: None,
-            header: self.header(&note),
-            body,
-        })
+        Ok(self.reply(&note, body))
     }
 
     // ---- trs80_mem ----------------------------------------------------------
@@ -965,11 +958,7 @@ impl Agent {
             } else {
                 format!("found at {}", shown.join(" "))
             };
-            return Ok(Response {
-                data: None,
-                header: self.header(""),
-                body: Body::Text(text),
-            });
+            return Ok(self.reply("", Body::Text(text)));
         }
 
         if let Some(hex) = &r.data {
@@ -988,11 +977,7 @@ impl Agent {
             } else {
                 format!("wrote={n} not_stored={lost}")
             };
-            return Ok(Response {
-                data: None,
-                header: self.header(&note),
-                body: Body::Empty,
-            });
+            return Ok(self.reply(&note, Body::Empty));
         }
 
         // Capped so one call cannot return the whole address space by accident.
@@ -1017,13 +1002,7 @@ impl Agent {
                 .join(" "),
             "text" => data
                 .iter()
-                .map(|&b| {
-                    if (0x20..0x7F).contains(&b) {
-                        b as char
-                    } else {
-                        '.'
-                    }
-                })
+                .map(|&b| encode::byte_char(b).unwrap_or('.'))
                 .collect(),
             "disasm" | "dis" => {
                 // Three bytes past the range as well: an instruction that starts inside
@@ -1047,11 +1026,7 @@ impl Agent {
             .lookup(addr)
             .map(|n| format!("({n})"))
             .unwrap_or_default();
-        Ok(Response {
-            data: None,
-            header: self.header(&note),
-            body: Body::Text(text),
-        })
+        Ok(self.reply(&note, Body::Text(text)))
     }
 
     // ---- trs80_state --------------------------------------------------------
@@ -1345,11 +1320,7 @@ impl Agent {
             ));
         }
 
-        Ok(Response {
-            data: None,
-            header: self.header(""),
-            body: Body::Text(out),
-        })
+        Ok(self.reply("", Body::Text(out)))
     }
 
     /// Tokenise a BASIC program and write it straight into memory.
@@ -1369,12 +1340,7 @@ impl Agent {
             bad(cut_list(lines, 20, 0).trim_end().to_string())
         })?;
 
-        self.key(KeyReq {
-            text: Some("NEW\n".into()),
-            settle: Some("idle".into()),
-            echo: Some("none".into()),
-            ..Default::default()
-        })?;
+        self.key(KeyReq::typing("NEW\n".into()))?;
 
         let (txttab, memsiz, first) = self.session.with(|ctx| {
             let txttab = ctx.machine.read_u16(trs80_basic::TXTTAB);
@@ -1644,11 +1610,7 @@ impl Agent {
             other => return Err(unknown("debug op", other, &DEBUG_OPS)),
         };
 
-        Ok(Response {
-            data: None,
-            header: self.header(""),
-            body: Body::Text(text),
-        })
+        Ok(self.reply("", Body::Text(text)))
     }
 
     // ---- trs80_file ---------------------------------------------------------

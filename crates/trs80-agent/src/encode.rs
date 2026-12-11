@@ -429,9 +429,29 @@ mod walk_tests {
     }
 }
 
+/// A byte as ASCII, when it is printable ASCII: what the memory tool's `as:"text"` and an
+/// editor's value tip show. Not the machine's display codes, which
+/// [`browse`](crate::browse) draws with `code_to_char`: a block-graphics byte is a shape on the
+/// screen and a dot in this text, and which of the two the tool and the tip should show is a
+/// question of its own.
+pub fn byte_char(b: u8) -> Option<char> {
+    (0x20..0x7F).contains(&b).then_some(b as char)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Which bytes read as ASCII, for the memory tool's text and an editor's tip: one rule, beside
+    /// the display codes the memory browser draws, where each wrote it out.
+    #[test]
+    fn a_byte_reads_as_ascii_only_when_it_is_printable() {
+        assert_eq!(byte_char(0x41), Some('A'));
+        assert_eq!(byte_char(0x5B), Some('['));
+        assert_eq!(byte_char(0x7F), None);
+        assert_eq!(byte_char(0x80), None);
+        assert_eq!(byte_char(0x1F), None);
+    }
     use trs80_core::video::COLS;
     use trs80_core::VideoConfig;
 

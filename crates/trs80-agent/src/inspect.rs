@@ -296,11 +296,9 @@ fn memory(at: u16, ram_top: u16, peek: &impl Fn(u16) -> u8) -> String {
 
 /// A byte as a quoted character, when it is one a person can read.
 fn character(b: u8) -> String {
-    if (0x20..0x7F).contains(&b) {
-        format!(", '{}'", b as char)
-    } else {
-        String::new()
-    }
+    crate::encode::byte_char(b)
+        .map(|c| format!(", '{c}'"))
+        .unwrap_or_default()
 }
 
 /// Where an address is, in a few words.

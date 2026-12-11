@@ -2011,6 +2011,7 @@ mod tests {
         own!("editor/highlight.rs"),
         own!("editor/panel.rs"),
         own!("editor/tip.rs"),
+        own!("editor/tests.rs"),
         own!("icons.rs"),
         own!("input.rs"),
         own!("keymap.rs"),

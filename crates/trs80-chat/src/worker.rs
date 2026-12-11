@@ -229,6 +229,7 @@ fn trouble(call: &Call, what: &str, why: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat::tests::factory;
     use serde_json::json;
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
@@ -237,11 +238,6 @@ mod tests {
 
     fn machine(speed: Speed) -> Session {
         Session::spawn(MachineConfig::base_16k(), Roms::embedded(), speed).unwrap()
-    }
-
-    fn factory(session: &Session) -> Factory {
-        let session = session.clone();
-        Box::new(move || Agent::new(session.clone(), &Roms::embedded()).map_err(|e| e.to_string()))
     }
 
     fn call(name: &str, input: serde_json::Value) -> Call {

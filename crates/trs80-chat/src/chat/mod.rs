@@ -714,4 +714,4 @@ mod settings;
 pub use settings::{Check, Listing};
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

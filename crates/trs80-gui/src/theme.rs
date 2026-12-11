@@ -110,7 +110,7 @@ pub(crate) fn install(ctx: &egui::Context) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn channel(c: u8) -> f32 {
@@ -124,7 +124,7 @@ mod tests {
 
     /// `Color32` is premultiplied, so a partly transparent colour is laid over its background
     /// before it is measured.
-    fn over(fg: Color32, bg: Color32) -> [u8; 3] {
+    pub(crate) fn over(fg: Color32, bg: Color32) -> [u8; 3] {
         let a = 1.0 - fg.a() as f32 / 255.0;
         [
             (fg.r() as f32 + bg.r() as f32 * a) as u8,
@@ -133,7 +133,7 @@ mod tests {
         ]
     }
 
-    fn luminance(c: [u8; 3]) -> f32 {
+    pub(crate) fn luminance(c: [u8; 3]) -> f32 {
         0.2126 * channel(c[0]) + 0.7152 * channel(c[1]) + 0.0722 * channel(c[2])
     }
 

@@ -5,14 +5,12 @@
 //! exactly the sort of thing that is wrong by 4% and stays wrong for a week.
 
 use std::sync::Arc;
-use trs80_core::CasEvent;
 mod common;
-use common::{booted, command, machine, screen, wait_for};
+use common::{booted, command, level_changes, machine, program_image, screen, wait_for};
 use trs80_core::{Machine, MachineConfig, MachineEvent, PrinterConfig, TapeImage};
 use trs80_tape::{file, pulse, Geometry, TapeFile};
 
 const STUB: u16 = 0x4400;
-use trs80_basic::{TXTTAB, VARTAB};
 
 /// Run a stub with the stack somewhere harmless and return the level transitions it
 /// produced, as `(cycle, level)`.
@@ -25,12 +23,7 @@ fn levels(cfg: MachineConfig, code: &[u8], cycles: u64) -> Vec<(u64, u8)> {
     assert!(m.cpu.halted, "the stub should reach its HALT");
     let (evs, dropped) = m.cassette_mut().out.take();
     assert_eq!(dropped, 0, "the log must not overflow in a test this small");
-    evs.iter()
-        .filter_map(|e| match e {
-            CasEvent::Level { cycle, level } => Some((*cycle, *level)),
-            _ => None,
-        })
-        .collect()
+    level_changes(&evs).collect()
 }
 
 /// The pulse geometry, read off the ROM's own write-byte routine at `0264h`.
@@ -194,11 +187,6 @@ fn the_rom_reads_the_bits_a_synthesised_tape_carries() {
 
 // ---- round trips against the real ROM -------------------------------------------
 
-fn program_image(m: &Machine) -> Vec<u8> {
-    let (start, end) = (m.read_u16(TXTTAB), m.read_u16(VARTAB));
-    (start..end).map(|a| m.peek(a)).collect()
-}
-
 /// Drain the machine's cassette output and decode it as a tape.
 fn recorded(m: &mut Machine) -> Vec<u8> {
     let (evs, dropped) = m.cassette_mut().out.take();
@@ -206,10 +194,7 @@ fn recorded(m: &mut Machine) -> Vec<u8> {
         dropped, 0,
         "the output log overflowed; the recording has a hole"
     );
-    let pulses = pulse::pulses_from_levels(evs.iter().filter_map(|e| match e {
-        CasEvent::Level { cycle, level } => Some((*cycle, *level)),
-        _ => None,
-    }));
+    let pulses = pulse::pulses_from_levels(level_changes(&evs));
     let (bytes, report) = pulse::decode_bytes(&pulses, Geometry::BAUD_500);
     assert!(report.dropouts.is_empty(), "{report:?}");
     assert!(
@@ -268,10 +253,7 @@ fn the_rom_writes_a_255_byte_leader() {
     command(&mut m, "CSAVE\"L\"\n", 30_000.0);
 
     let (evs, _) = m.cassette_mut().out.take();
-    let pulses = pulse::pulses_from_levels(evs.iter().filter_map(|e| match e {
-        CasEvent::Level { cycle, level } => Some((*cycle, *level)),
-        _ => None,
-    }));
+    let pulses = pulse::pulses_from_levels(level_changes(&evs));
     let (bits, _) = pulse::decode(&pulses, Geometry::BAUD_500);
     let sync_end = bits.find_sync(0).expect("a sync byte");
     // Everything before the sync is leader, and it is a whole number of zero bytes.

@@ -11,7 +11,7 @@ pub(super) fn machine(speed: Speed) -> Session {
 }
 
 /// Agents on `session`, as a front end makes them.
-pub(super) fn factory(session: &Session) -> Factory {
+pub(crate) fn factory(session: &Session) -> Factory {
     let session = session.clone();
     Box::new(move || Agent::new(session.clone(), &Roms::embedded()).map_err(|e| e.to_string()))
 }

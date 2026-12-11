@@ -12,12 +12,13 @@
 
 mod common;
 
-use common::{booted_with_rom, command, machine_with_rom, screen, wait_for, SystemRom};
+use common::{
+    booted_with_rom, command, level_changes, machine_with_rom, program_image, screen, wait_for,
+    SystemRom,
+};
 use std::sync::Arc;
-use trs80_core::{CasEvent, MachineConfig, TapeImage};
+use trs80_core::{MachineConfig, TapeImage};
 use trs80_tape::{file, pulse, pulse::Geometry};
-
-use trs80_basic::{TXTTAB, VARTAB};
 
 macro_rules! rom {
     ($name:literal) => {
@@ -152,11 +153,6 @@ fn every_level_two_rom_runs_basic() {
 
 // ---- the cassette claim ----------------------------------------------------------
 
-fn program_image(m: &trs80_core::Machine) -> Vec<u8> {
-    let (start, end) = (m.read_u16(TXTTAB), m.read_u16(VARTAB));
-    (start..end).map(|a| m.peek(a)).collect()
-}
-
 /// CLOAD reads a tape synthesised from a `.CAS` image on every Level II ROM.
 ///
 /// This was ignored as a known defect: on v1.0 to v1.2 CLOAD read the whole tape and sat
@@ -241,10 +237,7 @@ fn every_level_two_rom_reads_back_its_own_recording() {
         command(&mut m, "CSAVE\"B\"\n", 30_000.0);
         let (evs, dropped) = m.cassette_mut().out.take();
         assert_eq!(dropped, 0, "{}: the output log overflowed", rom.name);
-        let recorded = pulse::pulses_from_levels(evs.iter().filter_map(|e| match e {
-            CasEvent::Level { cycle, level } => Some((*cycle, *level)),
-            _ => None,
-        }));
+        let recorded = pulse::pulses_from_levels(level_changes(&evs));
         // The same tape, wound back to a fifth of a second before its first pulse.
         let first = recorded.instants[0];
         let tape: Vec<u64> = recorded
@@ -283,10 +276,7 @@ fn every_level_two_rom_writes_the_same_tape() {
         let (evs, dropped) = m.cassette_mut().out.take();
         assert_eq!(dropped, 0, "{}: the output log overflowed", rom.name);
 
-        let pulses = pulse::pulses_from_levels(evs.iter().filter_map(|e| match e {
-            CasEvent::Level { cycle, level } => Some((*cycle, *level)),
-            _ => None,
-        }));
+        let pulses = pulse::pulses_from_levels(level_changes(&evs));
         let (bytes, report) = pulse::decode_bytes(&pulses, Geometry::BAUD_500);
         assert!(report.dropouts.is_empty(), "{}: {report:?}", rom.name);
 
@@ -318,10 +308,7 @@ fn every_level_two_rom_reads_the_tape_it_wrote_through_a_cas_image() {
         m.cassette_mut().out.take();
         command(&mut m, "CSAVE\"W\"\n", 30_000.0);
         let (evs, _) = m.cassette_mut().out.take();
-        let pulses = pulse::pulses_from_levels(evs.iter().filter_map(|e| match e {
-            CasEvent::Level { cycle, level } => Some((*cycle, *level)),
-            _ => None,
-        }));
+        let pulses = pulse::pulses_from_levels(level_changes(&evs));
         let (bytes, _) = pulse::decode_bytes(&pulses, Geometry::BAUD_500);
 
         command(&mut m, "NEW\n", 4_000.0);
@@ -339,10 +326,7 @@ fn every_level_two_rom_reads_the_tape_it_wrote_through_a_cas_image() {
 /// Decode a CSAVE and report how many zero bytes precede the sync byte.
 fn leader_bytes(m: &mut trs80_core::Machine) -> usize {
     let (evs, _) = m.cassette_mut().out.take();
-    let pulses = pulse::pulses_from_levels(evs.iter().filter_map(|e| match e {
-        CasEvent::Level { cycle, level } => Some((*cycle, *level)),
-        _ => None,
-    }));
+    let pulses = pulse::pulses_from_levels(level_changes(&evs));
     let (bits, _) = pulse::decode(&pulses, Geometry::BAUD_500);
     let sync_end = bits.find_sync(0).expect("a sync byte");
     // Everything before the sync is leader, and it is a whole number of zero bytes.
@@ -368,10 +352,7 @@ fn the_level_one_rom_writes_a_128_byte_leader() {
 
     let (evs, dropped) = m.cassette_mut().out.take();
     assert_eq!(dropped, 0, "the output log overflowed");
-    let pulses = pulse::pulses_from_levels(evs.iter().filter_map(|e| match e {
-        CasEvent::Level { cycle, level } => Some((*cycle, *level)),
-        _ => None,
-    }));
+    let pulses = pulse::pulses_from_levels(level_changes(&evs));
     let (bits, _) = pulse::decode(&pulses, Geometry::BAUD_250);
     let sync_end = bits.find_sync(0).expect("a sync byte");
     assert_eq!(
@@ -406,10 +387,7 @@ fn a_level_one_tape_round_trips_through_its_rom() {
     command(&mut m, "CSAVE\n", 60_000.0);
     let (evs, dropped) = m.cassette_mut().out.take();
     assert_eq!(dropped, 0, "the output log overflowed");
-    let pulses = pulse::pulses_from_levels(evs.iter().filter_map(|e| match e {
-        CasEvent::Level { cycle, level } => Some((*cycle, *level)),
-        _ => None,
-    }));
+    let pulses = pulse::pulses_from_levels(level_changes(&evs));
     let (recorded, _) = trs80_tape::pulses_to_cas(&pulses, Geometry::BAUD_250);
     assert_eq!(
         file::parse_tape(&recorded),
@@ -468,10 +446,7 @@ fn the_level_one_rom_writes_the_geometry_we_claim_it_does() {
     command(&mut m, "CSAVE\n", 60_000.0);
 
     let (evs, _) = m.cassette_mut().out.take();
-    let pulses = pulse::pulses_from_levels(evs.iter().filter_map(|e| match e {
-        CasEvent::Level { cycle, level } => Some((*cycle, *level)),
-        _ => None,
-    }));
+    let pulses = pulse::pulses_from_levels(level_changes(&evs));
 
     // The most common gap across the leader is the zero-cell period. The ROM does a
     // little extra work once per byte, so a minority of gaps are longer; the mode is

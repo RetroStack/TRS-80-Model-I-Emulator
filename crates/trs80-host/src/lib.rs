@@ -987,9 +987,14 @@ mod tests {
 
     /// Wait until the machine is at rest, up to five seconds.
     fn settle(s: &Session) {
-        let mut waited = Duration::ZERO;
         std::thread::sleep(Duration::from_millis(20));
-        while !s.view().paused && waited < Duration::from_secs(5) {
+        wait_view(s, |v| v.paused);
+    }
+
+    /// Wait until what the machine publishes says `done`, up to five seconds.
+    fn wait_view(s: &Session, done: impl Fn(&MachineView) -> bool) {
+        let mut waited = Duration::ZERO;
+        while !done(&s.view()) && waited < Duration::from_secs(5) {
             std::thread::sleep(Duration::from_millis(10));
             waited += Duration::from_millis(10);
         }
@@ -1105,11 +1110,7 @@ mod tests {
             c.machine.breakpoints.add(0x03E3);
         });
 
-        let mut waited = Duration::ZERO;
-        while s.view().stopped.is_none() && waited < Duration::from_secs(5) {
-            std::thread::sleep(Duration::from_millis(10));
-            waited += Duration::from_millis(10);
-        }
+        wait_view(&s, |v| v.stopped.is_some());
 
         let view = s.view();
         let stop = view
@@ -1153,11 +1154,7 @@ mod tests {
         s.with(|c| {
             c.machine.breakpoints.add(0x03E3);
         });
-        let mut waited = Duration::ZERO;
-        while s.view().stopped.is_none() && waited < Duration::from_secs(5) {
-            std::thread::sleep(Duration::from_millis(10));
-            waited += Duration::from_millis(10);
-        }
+        wait_view(&s, |v| v.stopped.is_some());
         assert!(s.view().stopped.is_some(), "never reached the breakpoint");
         let held_at = s.view().cycles;
 
@@ -1186,19 +1183,11 @@ mod tests {
         s.with(|c| {
             c.machine.breakpoints.add(0x03E3);
         });
-        let mut waited = Duration::ZERO;
-        while s.view().stopped.is_none() && waited < Duration::from_secs(5) {
-            std::thread::sleep(Duration::from_millis(10));
-            waited += Duration::from_millis(10);
-        }
+        wait_view(&s, |v| v.stopped.is_some());
         assert!(s.view().stopped.is_some(), "never reached the breakpoint");
 
         s.with(|c| c.machine.cpu.pc = 0x7D00);
-        let mut waited = Duration::ZERO;
-        while s.view().pc != 0x7D00 && waited < Duration::from_secs(5) {
-            std::thread::sleep(Duration::from_millis(10));
-            waited += Duration::from_millis(10);
-        }
+        wait_view(&s, |v| v.pc == 0x7D00);
         let view = s.view();
         assert_eq!(view.pc, 0x7D00, "the move was published");
         assert!(view.paused, "and the machine is still paused");

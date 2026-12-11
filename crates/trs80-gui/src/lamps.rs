@@ -1254,33 +1254,7 @@ mod tests {
     /// 3:1 is the floor for a graphic that is not text.
     #[test]
     fn lamp_colours_are_far_enough_apart_to_read() {
-        fn channel(c: u8) -> f32 {
-            let c = c as f32 / 255.0;
-            if c <= 0.03928 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            }
-        }
-        // `Color32` is premultiplied, so a partly transparent colour has to be laid over
-        // the panel before it can be measured — which is exactly what `weak_text_color`
-        // returns.
-        fn over(fg: Color32, bg: Color32) -> [u8; 3] {
-            let a = 1.0 - fg.a() as f32 / 255.0;
-            [
-                (fg.r() as f32 + bg.r() as f32 * a) as u8,
-                (fg.g() as f32 + bg.g() as f32 * a) as u8,
-                (fg.b() as f32 + bg.b() as f32 * a) as u8,
-            ]
-        }
-        fn luminance(c: [u8; 3]) -> f32 {
-            0.2126 * channel(c[0]) + 0.7152 * channel(c[1]) + 0.0722 * channel(c[2])
-        }
-        fn contrast(fg: Color32, bg: Color32) -> f32 {
-            let (a, b) = (luminance(over(fg, bg)), luminance([bg.r(), bg.g(), bg.b()]));
-            let (hi, lo) = if a > b { (a, b) } else { (b, a) };
-            (hi + 0.05) / (lo + 0.05)
-        }
+        use crate::theme::tests::{contrast, luminance, over};
 
         for v in [Visuals::light(), Visuals::dark()] {
             let bg = v.panel_fill;

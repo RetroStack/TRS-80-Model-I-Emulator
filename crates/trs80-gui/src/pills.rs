@@ -212,22 +212,7 @@ mod tests {
     /// themes.
     #[test]
     fn a_changed_value_reads_in_both_themes() {
-        fn channel(c: u8) -> f32 {
-            let c = c as f32 / 255.0;
-            if c <= 0.03928 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            }
-        }
-        fn luminance(c: egui::Color32) -> f32 {
-            0.2126 * channel(c.r()) + 0.7152 * channel(c.g()) + 0.0722 * channel(c.b())
-        }
-        fn contrast(a: egui::Color32, b: egui::Color32) -> f32 {
-            let (a, b) = (luminance(a), luminance(b));
-            let (hi, lo) = if a > b { (a, b) } else { (b, a) };
-            (hi + 0.05) / (lo + 0.05)
-        }
+        use crate::theme::tests::contrast;
         for v in [egui::Visuals::light(), egui::Visuals::dark()] {
             let look = lit_look(&v);
             for (surface, bg) in [("panel", v.panel_fill), ("window", v.window_fill)] {

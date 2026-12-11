@@ -115,6 +115,24 @@ pub fn booted_with_rom(cfg: MachineConfig, rom: &SystemRom) -> Machine {
 ///
 /// `ms` is a ceiling, not a wait: tape operations take several emulated seconds — the
 /// leader alone is 4.1 — where an expression is done almost at once.
+/// The BASIC program in memory, TXTTAB to VARTAB: the bytes a `CSAVE` writes.
+pub fn program_image(m: &Machine) -> Vec<u8> {
+    let (start, end) = (
+        m.read_u16(trs80_basic::TXTTAB),
+        m.read_u16(trs80_basic::VARTAB),
+    );
+    (start..end).map(|a| m.peek(a)).collect()
+}
+
+/// The level changes in a cassette's output log, as `(cycle, level)`: what the tape codecs
+/// decode.
+pub fn level_changes(evs: &[trs80_core::CasEvent]) -> impl Iterator<Item = (u64, u8)> + '_ {
+    evs.iter().filter_map(|e| match e {
+        trs80_core::CasEvent::Level { cycle, level } => Some((*cycle, *level)),
+        _ => None,
+    })
+}
+
 pub fn command(m: &mut Machine, line: &str, ms: f64) {
     let until = m.type_text(line, &TypingTiming::FAST, InputSource::Agent);
     m.run_to_cycle(until);

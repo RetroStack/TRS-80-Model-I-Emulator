@@ -1081,3 +1081,151 @@ it in the same commit; fixes are test-first.
   - the start-failure screen after seeding `config` with `{bad`;
   - the Max switch;
   - an archive's dSYMs.
+
+### Phase 11 — duplication, consistency and dead code, low priority
+
+The low-priority consolidation, tidy-ups and dead-code removal. Behaviour is unchanged except where
+a fix says otherwise; fixes are test-first. It began with a `cargo-machete` run: the workspace
+was clean, and the two phone bridges still depended on trs80-core, which they reach through
+trs80-mobile. That dependency is gone.
+
+**The machine and the codecs**
+
+- **A machine says its own disk side and drives.** The key table is one table, and the catalogue
+  enums read their names one way.
+- **What a register cell says to a screen reader is built once,** by the core.
+- **A cassette deck reloaded from a snapshot equals the one saved** (fixed). Its accelerator
+  fields no longer count for equality.
+- **Dead code gone:**
+  - fifteen core accessors, a variant and nine serde derives nothing used;
+  - the trace's SP, which nothing read;
+  - five indirections;
+  - a tape length nothing read.
+
+  Test-only helpers now compile for tests alone.
+- **The register readout uses the z80 crate's flag names and shadow pairs.**
+- **The assembler's mnemonic list and branch rule sit beside the encoder,** checked against it.
+- **The highlighter marks a `$`, `%` or `&H` number too large to read as bad,** as the assembler
+  refuses it (fixed).
+- **BASIC's pointer addresses and default TXTTAB are trs80-basic's.** The token table's fallback
+  is one function.
+- **A disk image walks and counts its own sectors,** and JV3's last flag bit is checked rather than
+  excused.
+- **The tape crate has one flat error type,** as the disk crate has.
+- **The preset names are held in both directions:** every name `preset` answers to is listed, and
+  every listed name is a preset.
+
+**The host, the CLI, the agent and the servers**
+
+- **Said once, by the host:**
+  - a DOS name's system and image;
+  - the lowercase extension;
+  - a file size and a kind's heading;
+  - which names are assembly sources;
+  - the speed slider's ends;
+  - a disk's extensions;
+  - a slot's label.
+- **trs80-host members nothing called are gone.**
+- **A store request says how long it may take.** The store tab's words are the store crate's, for
+  every front end, and the store's and the skills' requests each have a name.
+- **Said once, by the agent:**
+  - a reply's text after its header, and its repeated reply, idle-stop, source, entry and typing
+    pieces;
+  - which bytes read as ASCII;
+  - where an address is;
+  - the nearest-symbol line.
+
+  A program's segments are written and checked by one function. The agent's file checks move
+  out of the wire contract into a module of their own.
+- **The browser-view server drains a refused body in one place.** The page's typeable keys come
+  from the core.
+- **The MCP schemas' region text is one constant.** The CLI reads remembered drives through
+  `Loaded`.
+- **What trs80-core re-exports is imported from its root,** across the workspace.
+
+**The chat**
+
+- **A request becomes what the host carries through one conversion,** and a success is one test.
+- **A fetch is handed out in one place,** and a provider says whether its model list needs the key.
+- **Keeping downloaded skills, and using the kept ones, is the chat's,** for the window and the
+  phones.
+- **The time limits:** Ollama's reply limit has a name of its own, and the 20 seconds a short
+  request may take is one constant.
+
+**The desktop window**
+
+- **Drawn by one helper each:**
+  - the Setup tabs' rows, combos and checkboxes;
+  - a path field with its Browse button;
+  - a text button, a tab and a drawn button.
+- **The chat and store tabs carry their background work through one courier.**
+- **Its colours are in its theme.** Its keyboard handling is in `input.rs`, and the function keys
+  it keeps are one list, held to the hotkeys.
+- **The model's edits are recorded by the editor's own methods.**
+- **The window imports egui directly.**
+
+**The phones**
+
+- **Each app is held to Rust's values by its contract tests:**
+  - Ollama's address, which now comes from the bridge;
+  - the pad's fallbacks, ranges and clamps, and the shift code;
+  - the pixel aspect and the sample rate;
+  - every key read from the machine's JSON.
+- **A line's highlight spans reach the apps in UTF-16 units,** as their text views count.
+- **The bridges say once:** a null return, a string-or-why answer and a chat guard.
+- **Every JNI entry point is in `jni_bridge.rs`,** and strings from Java are read one way.
+- **Each app's contract tests hold that every bridge binding is called from the app.**
+- **Unused declarations gone:** Android's `ScreenWith`, `Phosphor` and `BarPadding`, iOS's
+  `Palette.phosphor`, the eject icon, and iOS's `Machine.closed`.
+- **Each app names its stored settings once:** Android's `Prefs`, iOS's `Stored`. The values are
+  unchanged, so nothing kept is lost.
+- **JSON helpers:**
+  - Android reads JSON through `objects()` and `text()`;
+  - iOS parses objects through `jsonObject`;
+  - a Machine method that is one answer from the handle says so.
+- **Unused build pieces gone:** Android's dependencies, its instrumented-test set-up and three
+  imports nothing used, and the iOS build script's unreachable macOS arms.
+- **Each mobile test suite has a file of its own.** A test holds the two apps' icon sets to the
+  same coordinates.
+
+**The project**
+
+- **The release check reads every place the version is written.** Android's minimum API and its
+  ABI pairs are each written once.
+- **A test run leaves nothing in the temp directory;** it left 90 folders. Test helpers written
+  more than once inside a crate are written once.
+
+**Not done as the cards had it**
+
+- **DUP-64:** the editor's layout split stays in each app. It runs on every measure pass, and
+  Android's JVM tests cannot reach the bridge.
+- **Values held by tests rather than read at run time:**
+  - the phones' speed caption, the pad's ranges, the pixel aspect and the sample rate are held
+    by contract tests;
+  - Android's operation numbers stay plain numbers, held the same way.
+- **Kept per app, or kept apart:**
+  - the shift latch and the keyboard's fallback palette;
+  - the desktop's and the phones' agent factories, since only the desktop checks a planted chat
+    folder;
+  - the record icon, whose controls are text buttons for now.
+- **Left where they are:**
+  - the MCP schemas, in `trs80-mcp`, beside the tests that check them;
+  - Ollama's request times, in `ollama.rs`;
+  - the RetroStore's two reply loops and the two hex formatters;
+  - CI's three package lists, since sharing them needs a composite action only GitHub can run.
+- **No test-support features** expose one crate's fixtures to another's tests, and the two
+  bridges' icon tests stay apart.
+- **Found already done** on re-checking:
+  - DC-22, which is moot since "From file…" came back;
+  - DC-38;
+  - STR-63;
+  - DUP-54;
+  - the agent's BASIC literals;
+  - the CLI's `may_write`.
+
+**To check on a device:**
+- **Both phones:**
+  - the code editor's colours on a line with accented characters in its comment;
+  - the stored settings surviving the update: look, sound, keyboard, pad and the first-run tip;
+  - the pad sheet's sliders.
+- **Android:** a release build after the dependency removal, and the Rust build log naming API 26.

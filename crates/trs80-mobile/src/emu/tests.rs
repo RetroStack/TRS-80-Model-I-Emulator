@@ -1702,3 +1702,438 @@ fn next_job(e: &mut Emu) -> serde_json::Value {
         }
     }
 }
+
+/// Whether `session`'s machine still answers. Asked from a thread of its own, with a limit: a
+/// question that lands behind the order to stop is never answered, since the mailbox keeps it
+/// for as long as any handle on the machine is held. An idle machine answers at once.
+fn answers(session: &Session) -> bool {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let session = session.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(session.try_with(|_| ()).is_ok());
+    });
+    rx.recv_timeout(Duration::from_secs(1)).unwrap_or(false)
+}
+
+/// Claude, with a model, asked `prompt`; the request it makes, answered with `reply`.
+fn asked(e: &mut Emu, prompt: &str, reply: Vec<u8>) -> serde_json::Value {
+    e.chat_setup("anthropic", "claude-test", "").unwrap();
+    assert!(e.chat_ask(prompt));
+    let job = next_job(e);
+    e.chat_done(job["ticket"].as_u64().unwrap(), Ok((200, reply)));
+    job
+}
+
+/// The skills as the settings show them.
+fn skills(e: &Emu) -> serde_json::Value {
+    let state: serde_json::Value = serde_json::from_str(&e.chat_state()).unwrap();
+    state["skills"].clone()
+}
+
+/// Download pressed: GitHub's answers for a plugin of one skill, carried to the end.
+fn download_skills(e: &mut Emu) {
+    e.chat_skills_download();
+    let give_up = Instant::now() + Duration::from_secs(30);
+    while let Some(job) = e.chat_next() {
+        assert!(Instant::now() < give_up);
+        let job: serde_json::Value = serde_json::from_str(&job).unwrap();
+        let url = job["url"].as_str().unwrap();
+        assert_eq!(job["key"], "none", "the skills go without a key");
+        let body = if url.ends_with("/commits/main") {
+            "0123456789abcdef0123456789abcdef01234567".to_string()
+        } else if url.contains("/git/trees/") {
+            // At the skill's size and the name git gives it, which a download holds it to.
+            r#"{"tree":[{"path":"plugin/skills/z80/SKILL.md","type":"blob","size":50,"sha":"5a5e9585a6fba4787c456fc29758849a2f1ba8c3"}]}"#
+                .to_string()
+        } else {
+            "---\nname: z80\ndescription: Writing Z80.\n---\n# Z80\n".to_string()
+        };
+        e.chat_done(
+            job["ticket"].as_u64().unwrap(),
+            Ok((200, body.into_bytes())),
+        );
+    }
+}
+
+/// Nothing goes to GitHub until Download is pressed; what comes is kept in the file the app
+/// chose, and a new start, or a new machine, uses it with nothing fetched.
+#[test]
+fn the_chats_skills_are_downloaded_when_asked_and_kept() {
+    let mut e = emu("chat-skills");
+    let file = e.root.join("skills").join("skills.json");
+    e.chat_setup("anthropic", "claude-test", "").unwrap();
+    e.chat_keep(file.clone());
+    assert!(e.chat_next().is_none(), "nothing is fetched by itself");
+    let offered = skills(&e);
+    assert!(offered["note"].as_str().unwrap().contains("not downloaded"));
+    assert_eq!(
+        (&offered["check"], &offered["download"]),
+        (&true.into(), &"Download".into())
+    );
+
+    download_skills(&mut e);
+    let kept = skills(&e);
+    assert!(
+        kept["note"]
+            .as_str()
+            .unwrap()
+            .contains("1 from plugin commit 0123456"),
+        "{kept}"
+    );
+    assert_eq!(kept["download"], serde_json::Value::Null);
+    assert!(std::fs::read_to_string(&file)
+        .unwrap()
+        .contains("Writing Z80."));
+
+    // A new machine keeps the skills, and where they are kept.
+    e.reconfigure(MachineConfig::base_16k()).unwrap();
+    assert_eq!(e.skills_file.as_deref(), Some(file.as_path()));
+
+    // A new start, told where they are before the chat begins, uses them.
+    let mut again = emu("chat-skills-again");
+    again.chat_keep(file);
+    again.chat_setup("anthropic", "claude-test", "").unwrap();
+    assert!(skills(&again)["note"]
+        .as_str()
+        .unwrap()
+        .contains("1 from plugin commit 0123456"));
+    assert!(again.chat_next().is_none());
+}
+
+/// Skills that cannot be written are still used, and the settings say why they were not kept.
+#[test]
+fn skills_that_cannot_be_kept_are_used_and_said() {
+    let mut e = emu("chat-skills-unkept");
+    let blocker = e.root.join("not-a-folder");
+    std::fs::write(&blocker, b"a file").unwrap();
+    e.chat_setup("anthropic", "claude-test", "").unwrap();
+    e.chat_keep(blocker.join("skills.json"));
+    download_skills(&mut e);
+    let note = skills(&e)["note"].as_str().unwrap().to_string();
+    assert!(note.contains("1 from plugin commit 0123456"), "{note}");
+    assert!(note.contains("could not be kept"), "{note}");
+}
+
+/// A speed the pacer cannot keep is ignored, and the machine goes on at the one it has. A
+/// NaN, or a ratio such as 1e-300, reached `Duration::from_secs_f64` and panicked the
+/// machine thread; the slider sends only 0.1 to 20 today, so it waited for the first caller
+/// that did not.
+#[test]
+fn a_speed_the_pacer_cannot_keep_is_ignored() {
+    let mut e = emu("bad-speed");
+    e.set_speed(2.0);
+    for bad in [f64::NAN, 1e-300, 1e300] {
+        e.set_speed(bad);
+        assert_eq!(
+            e.session.with(|c| c.pacer.speed()),
+            Speed::Ratio(2.0),
+            "{bad}"
+        );
+    }
+    e.set_speed(0.0);
+    assert_eq!(e.session.with(|c| c.pacer.speed()), Speed::Unthrottled);
+}
+
+/// A preset tapped on a phone takes the preset's RAM and bus and keeps what fits any
+/// machine, as the desktop's preset list does. The bare preset was built, so the lowercase
+/// modification went with every tap.
+#[test]
+fn a_preset_keeps_what_fits_any_machine() {
+    let mut e = emu("preset-keeps");
+    let modded = MachineConfig {
+        lowercase_mod: true,
+        ..MachineConfig::base_16k()
+    };
+    e.reconfigure(modded).unwrap();
+    e.reconfigure_spec("ei-48k").unwrap();
+    let now = e.session.view().config.clone();
+    assert!(now.ei.is_some());
+    assert!(now.lowercase_mod, "the lowercase modification went");
+}
+
+/// A request says whose key goes in it and in which header, and never holds one. With a key
+/// in it, it never follows a redirect.
+#[test]
+fn a_chat_request_names_whose_key_it_needs_and_carries_none() {
+    let mut e = emu("chat-request");
+    let job = asked(&mut e, "hello", says("Hello."));
+    assert_eq!(job["kind"], "fetch");
+    assert_eq!(job["method"], "POST");
+    assert_eq!(job["url"], "https://api.anthropic.com/v1/messages");
+    assert_eq!(job["auth"]["header"], "x-api-key");
+    assert_eq!(
+        (&job["key"], &job["provider"]),
+        (&"kept".into(), &"anthropic".into())
+    );
+    assert_eq!(job["follow"], false);
+    assert_eq!(
+        job["max_bytes"],
+        trs80_chat::wire::REPLY_MOST,
+        "the most of an answer the app may read"
+    );
+    assert!(
+        job["body"].as_str().is_some_and(|b| !b.is_empty()),
+        "the body, in base64"
+    );
+
+    let state: serde_json::Value = serde_json::from_str(&e.chat_state()).unwrap();
+    assert_eq!(state["busy"], false);
+    assert_eq!(
+        state["rows"][1],
+        serde_json::json!({ "kind": "prose", "text": "Hello." })
+    );
+    e.shutdown();
+}
+
+/// The model edits the source through a job the app answers, and the edit can be undone.
+#[test]
+fn the_models_edit_comes_back_for_the_editor_and_can_be_undone() {
+    let mut e = emu("chat-editor");
+    let input = serde_json::json!({ "op": "replace", "old": "A,5", "new": "A,6" });
+    asked(&mut e, "make it six", calls("trs80_editor", input));
+    let job = next_job(&mut e);
+    assert_eq!(job["kind"], "editor");
+    let edited = e.chat_editor(job["ticket"].as_u64().unwrap(), "\tLD\tA,5\n");
+    assert_eq!(edited.as_deref(), Some("\tLD\tA,6\n"));
+    let job = next_job(&mut e);
+    e.chat_done(job["ticket"].as_u64().unwrap(), Ok((200, says("Done."))));
+    assert_eq!(e.chat_undo().as_deref(), Some("\tLD\tA,5\n"));
+    e.shutdown();
+}
+
+/// A machine saved by an earlier build, lacking fields this one has, still starts, with what
+/// it had kept and the rest from the default; and the app is told once.
+///
+/// The core's machine has no defaults of its own, so the first build that added a field
+/// turned every saved machine into "not a machine: missing field": iOS threw the person's
+/// machine away, and Android would not start.
+/// A saved machine is held to what the Setup sheet offers, and the app is told what moved.
+#[test]
+fn a_saved_machine_past_the_sheets_limits_is_brought_back_and_said() {
+    let mut saved = MachineConfig::preset("ei-48k-disk").unwrap();
+    saved.video.glyph_first_line = 200;
+    saved.ei.as_mut().unwrap().disk.drives[0].tracks = 0;
+    let (cfg, note) = Emu::stored_config(&serde_json::to_string(&saved).unwrap()).unwrap();
+    assert_eq!(cfg.video.glyph_first_line, 4);
+    assert_eq!(cfg.ei.unwrap().disk.drives[0].tracks, 35);
+    let note = note.expect("the app is told");
+    assert!(
+        note.contains("glyph_first_line") && note.contains("drive 0"),
+        "{note}"
+    );
+}
+
+#[test]
+fn a_machine_saved_by_an_earlier_build_starts_with_what_it_had() {
+    let mut saved =
+        serde_json::to_value(MachineConfig::preset("ei-48k-disk").unwrap()).unwrap();
+    saved.as_object_mut().unwrap().remove("printer");
+    saved.as_object_mut().unwrap().remove("video");
+    saved["ei"].as_object_mut().unwrap().remove("rs232");
+    let text = saved.to_string();
+    assert!(Emu::config_of_json(&text).is_err(), "Apply stays strict");
+
+    let (cfg, note) = Emu::stored_config(&text).unwrap();
+    assert_eq!(cfg.ram, MachineConfig::preset("ei-48k-disk").unwrap().ram);
+    assert!(
+        cfg.ei.is_some_and(|ei| ei.disk.fitted),
+        "what it had is kept"
+    );
+    let note = note.expect("the app is told");
+    for field in ["printer", "video", "ei.rs232"] {
+        assert!(note.contains(field), "{field} in {note}");
+    }
+    let current = serde_json::to_string(&MachineConfig::base_16k()).unwrap();
+    assert_eq!(
+        Emu::stored_config(&current).unwrap().1,
+        None,
+        "nothing to say"
+    );
+    assert!(Emu::stored_config("{not json").is_err());
+
+    let mut e = Emu::new(cfg, temp_root("stored-config"), Look::default()).unwrap();
+    e.note(Some(note.clone()));
+    assert_eq!(e.take_note(), Some(note));
+    assert_eq!(e.take_note(), None, "once");
+    e.shutdown();
+}
+
+/// The store's requests go out as the chat's do, so each app carries both with one carrier.
+/// Each app had a carrier of its own for the store, and Android's let any scheme through.
+#[test]
+fn a_store_request_is_a_chat_request() {
+    let mut e = emu("store-shape");
+    e.store_open();
+    let job: serde_json::Value = serde_json::from_str(&e.store_next().unwrap()).unwrap();
+    assert_eq!(job["kind"], "fetch");
+    assert_eq!(job["method"], "POST");
+    assert_eq!(job["key"], "none");
+    assert_eq!(job["cleartext"], false);
+    assert_eq!(job["follow"], true);
+    assert_eq!(job["timeout"], 30);
+    assert!(job["url"]
+        .as_str()
+        .unwrap()
+        .starts_with("https://retrostore.org/"));
+    assert_eq!(
+        job["headers"],
+        serde_json::json!([["content-type", "application/octet-stream"]])
+    );
+    e.shutdown();
+}
+
+/// A store request comes back with its status, and anything but a 200 is a refusal that names
+/// the host it came from, as the apps' own carriers said it.
+#[test]
+fn a_store_refusal_names_the_host() {
+    let mut e = emu("store-refused");
+    e.store_open();
+    let job: serde_json::Value = serde_json::from_str(&e.store_next().unwrap()).unwrap();
+    e.store_done(
+        job["ticket"].as_u64().unwrap(),
+        Ok((500, b"<html>".to_vec())),
+    );
+    let rows: serde_json::Value = serde_json::from_str(&e.store_rows()).unwrap();
+    assert_eq!(rows["status"], "failed");
+    // The tab's words come with the rows, from the store crate: both apps wrote them out.
+    assert_eq!(rows["asking"], trs80_retrostore::ASKING);
+    assert_eq!(rows["heading"], trs80_retrostore::titles_line(0));
+    let why = rows["why"].as_str().unwrap();
+    assert!(why.contains("retrostore.org answered 500"), "{why}");
+    e.shutdown();
+}
+
+/// A link in the app's storage that leads out of it, or to nothing, is refused, as the agent's
+/// sandbox refuses it. Only the folder holding a file was checked, so a link beside the
+/// disks was followed by whatever read or wrote it.
+#[cfg(unix)]
+#[test]
+fn a_link_out_of_the_storage_or_to_nothing_is_refused() {
+    let e = emu("links");
+    let outside = temp_root("links-outside");
+    std::fs::write(outside.join("far.cas"), b"x").unwrap();
+    std::fs::write(e.root.join("near.cas"), b"x").unwrap();
+    std::os::unix::fs::symlink(outside.join("far.cas"), e.root.join("out.cas")).unwrap();
+    std::os::unix::fs::symlink(e.root.join("gone.cas"), e.root.join("dangling.cas")).unwrap();
+    std::os::unix::fs::symlink(e.root.join("near.cas"), e.root.join("inside.cas")).unwrap();
+    assert!(e.resolve("out.cas").is_err(), "a link out was followed");
+    assert!(
+        e.resolve("dangling.cas").is_err(),
+        "a link to nothing was followed"
+    );
+    assert!(
+        e.resolve("inside.cas").is_ok(),
+        "a link that stays inside still works"
+    );
+    assert!(e.resolve("near.cas").is_ok());
+    assert!(e.resolve("new.cas").is_ok(), "a file not written yet");
+    e.shutdown();
+}
+
+/// Two screenshots in a row are two files, named here rather than by each app. iOS named its
+/// shots to the second, so a second shot within one replaced the first while both said they
+/// were saved.
+#[test]
+fn two_screenshots_in_a_row_are_two_files() {
+    let mut e = emu("two-shots");
+    let first = e.screenshot("").unwrap();
+    let second = e.screenshot("").unwrap();
+    assert_ne!(first, second);
+    assert!(first.exists() && second.exists());
+    assert!(first.parent().is_some_and(|d| d.ends_with("shots")));
+    e.shutdown();
+}
+
+/// A key the stick and a button both hold stays held until both let go, and so does one two
+/// buttons hold. Each was posted on its own, on one plane, so letting go of a button mapped
+/// to UP let UP go while the stick still held it up.
+#[test]
+fn a_key_held_twice_on_the_pad_stays_held_until_both_let_go() {
+    const UP: u8 = 51;
+    let mut e = emu("pad-shared");
+    e.pad.buttons[0].code = UP;
+    e.pad.buttons[1].code = UP;
+    let up_held = |e: &Emu| {
+        e.session.with(|c| {
+            c.machine.run_cycles(20_000);
+            c.machine.peek(0x3840) & 0x08 != 0
+        })
+    };
+    e.pad_stick(0.0, -1.0);
+    e.pad_button(0, true);
+    e.pad_button(0, false);
+    assert_ne!(e.pad_lit() & (1 << UP), 0, "the stick still holds UP");
+    assert!(up_held(&e), "and so does the machine");
+    e.pad_stick(0.0, 0.0);
+    assert!(!up_held(&e));
+
+    e.pad_button(0, true);
+    e.pad_button(1, true);
+    e.pad_button(0, false);
+    assert!(up_held(&e), "the second button still holds UP");
+    e.pad_button(1, false);
+    assert!(!up_held(&e));
+    assert_eq!(e.pad_lit(), 0);
+    e.shutdown();
+}
+
+/// Letting go of everything lets go of the pad too, so the same press works again; and Load
+/// State lets go of whatever the snapshot was holding.
+///
+/// `release_all` cleared the matrix's planes but not what the pad remembered holding, so the
+/// same direction or button afterwards changed nothing and posted nothing. And a snapshot
+/// keeps the keyboard as it was, so a state saved with a key down came back with it held,
+/// with nothing drawn pressed to let it go.
+#[test]
+fn letting_go_lets_go_of_the_pad_and_a_loaded_state_holds_nothing() {
+    const SPACE: u8 = 55;
+    let mut e = emu("let-go");
+    let space_held = |e: &Emu| e.session.with(|c| c.machine.peek(0x3840) & 0x80 != 0);
+    e.pad_button(0, true);
+    assert_ne!(e.pad_lit(), 0);
+    e.release_all();
+    assert_eq!(e.pad_lit(), 0, "the pad still thinks it is held");
+    e.pad_button(0, true);
+    assert_ne!(e.pad_lit(), 0, "and the same press works again");
+    e.release_all();
+
+    e.key(SPACE, true, keys::Source::Keyboard).unwrap();
+    e.session.with(|c| c.machine.run_cycles(20_000));
+    assert!(space_held(&e));
+    e.save_state("held.snap").unwrap();
+    e.key(SPACE, false, keys::Source::Keyboard).unwrap();
+    e.load_state("held.snap").unwrap();
+    e.session.with(|c| c.machine.run_cycles(20_000));
+    assert!(!space_held(&e), "the snapshot's key is still down");
+    e.shutdown();
+}
+
+/// A tap holds its key long enough for the ROM to see it, then lets it go, and lets the
+/// latched SHIFT go after it. A screen reader's double-tap on a drawn key was a down and an up
+/// in the same instant, which the ROM never saw.
+#[test]
+fn a_tap_holds_its_key_for_the_rom_then_lets_it_and_the_shift_go() {
+    use trs80_core::TypingTiming;
+    const A: u8 = 1;
+    const SHIFT: u8 = 56;
+    let e = emu("tap");
+    e.session.with(|c| c.machine.run_cycles(20_000));
+    let row = |e: &Emu, addr: u16| e.session.with(move |c| c.machine.peek(addr));
+    let a_held = |e: &Emu| row(e, 0x3801) & 0x02 != 0;
+    let shift_held = |e: &Emu| row(e, 0x3880) & 0x01 != 0;
+
+    e.key(SHIFT, true, keys::Source::Keyboard).unwrap();
+    e.tap(A, true).unwrap();
+    let hold = TypingTiming::SAFE.hold;
+    e.session.with(move |c| c.machine.run_cycles(hold / 2));
+    assert!(a_held(&e), "let go before the ROM could see it");
+    assert!(shift_held(&e), "SHIFT let go before the key");
+    e.session.with(move |c| c.machine.run_cycles(hold));
+    assert!(!a_held(&e), "the key is never let go");
+    e.session
+        .with(|c| c.machine.run_cycles(TypingTiming::SAFE.shift_lead * 2));
+    assert!(!shift_held(&e), "the latched SHIFT is never let go");
+
+    assert!(e.tap(200, false).is_err(), "no key there");
+    e.shutdown();
+}

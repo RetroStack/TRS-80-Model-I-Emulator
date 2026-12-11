@@ -21,6 +21,23 @@
 use crate::App;
 use trs80_host::{Media, MediaLibrary, Scan};
 
+/// What the media library window keeps: the folder it lists first, the filter, the last crawl and
+/// the one under way, whether it is open, and which tab it shows.
+#[derive(Default)]
+pub(crate) struct Library {
+    /// A folder typed into the library window, searched before the rest.
+    pub(crate) media_dir: String,
+    pub(crate) media_filter: String,
+    /// The last crawl. `None` until something asks, and never recomputed in a paint —
+    /// `update` repaints every 16 ms and a crawl is a syscall per candidate.
+    pub(crate) media_scan: Option<trs80_host::Scan>,
+    /// A crawl under way on a thread of its own, answered here.
+    pub(crate) media_scanning: Option<std::sync::mpsc::Receiver<trs80_host::Scan>>,
+    pub(crate) show_media: bool,
+    /// Which of the library window's tabs is showing.
+    pub(crate) media_tab: MediaTab,
+}
+
 /// The window's two tabs: the folder on this machine, and the RetroStore.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum MediaTab {
@@ -48,7 +65,7 @@ impl App {
     /// The library's own search path: the folder typed in the window, then whatever the
     /// command line and the environment named.
     pub(crate) fn library(&self) -> MediaLibrary {
-        let dir = self.media_dir.trim();
+        let dir = self.library_window.media_dir.trim();
         if dir.is_empty() {
             self.media.clone()
         } else {
@@ -65,39 +82,43 @@ impl App {
         std::thread::spawn(move || {
             let _ = sent.send(library.scan());
         });
-        self.media_scanning = Some(answer);
+        self.library_window.media_scanning = Some(answer);
     }
 
     /// The scan, if one has come: a crawl starts the first time anyone asks, and one that has
     /// finished since is taken here.
     pub(crate) fn media_items(&mut self) -> Option<&Scan> {
-        if let Some(answer) = &self.media_scanning {
+        if let Some(answer) = &self.library_window.media_scanning {
             match answer.try_recv() {
                 Ok(scan) => {
-                    self.media_scan = Some(scan);
-                    self.media_scanning = None;
+                    self.library_window.media_scan = Some(scan);
+                    self.library_window.media_scanning = None;
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.media_scanning = None,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.library_window.media_scanning = None
+                }
             }
-        } else if self.media_scan.is_none() {
+        } else if self.library_window.media_scan.is_none() {
             self.media_rescan();
         }
-        self.media_scan.as_ref()
+        self.library_window.media_scan.as_ref()
     }
 
     /// The scan, waiting for it: for what cannot draw a frame while it looks, as a test.
     #[cfg(test)]
     pub(crate) fn media_scan_now(&mut self) -> &Scan {
-        if self.media_scanning.is_none() {
+        if self.library_window.media_scanning.is_none() {
             self.media_rescan();
         }
-        if let Some(answer) = self.media_scanning.take() {
+        if let Some(answer) = self.library_window.media_scanning.take() {
             if let Ok(scan) = answer.recv() {
-                self.media_scan = Some(scan);
+                self.library_window.media_scan = Some(scan);
             }
         }
-        self.media_scan.get_or_insert_with(Scan::default)
+        self.library_window
+            .media_scan
+            .get_or_insert_with(Scan::default)
     }
 
     /// What the button says, and whether it should also start the program.
@@ -179,26 +200,26 @@ impl App {
 
     /// The floating window: a tab for the folder and a tab for the RetroStore.
     pub(crate) fn media_window(&mut self, ctx: &egui::Context) {
-        let mut open = self.show_media;
+        let mut open = self.library_window.show_media;
         egui::Window::new("Media library")
             .open(&mut open)
             .default_width(560.0)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     for tab in MediaTab::ALL {
-                        let lit = self.media_tab == tab;
+                        let lit = self.library_window.media_tab == tab;
                         if crate::tab(ui, lit, tab.title(), crate::Focus::Takes).clicked() {
-                            self.media_tab = tab;
+                            self.library_window.media_tab = tab;
                         }
                     }
                 });
                 ui.separator();
-                match self.media_tab {
+                match self.library_window.media_tab {
                     MediaTab::Folder => self.media_folder(ui),
                     MediaTab::RetroStore => self.store_tab(ui),
                 }
             });
-        self.show_media = open;
+        self.library_window.show_media = open;
     }
 
     /// The folder, a filter, and every file with its own button.
@@ -302,8 +323,13 @@ impl App {
             let folder = crate::Pick::Folder {
                 title: "Media library",
             };
-            let (field, browsed) =
-                crate::widgets::path_field(ui, &mut self.media_dir, MEDIA_FOLDERS, 300.0, folder);
+            let (field, browsed) = crate::widgets::path_field(
+                ui,
+                &mut self.library_window.media_dir,
+                MEDIA_FOLDERS,
+                300.0,
+                folder,
+            );
             let edited = field.labelled_by(label.id).lost_focus();
             if browsed {
                 self.media_rescan();
@@ -311,7 +337,7 @@ impl App {
             if ui.small_button("Rescan").clicked() || edited {
                 self.media_rescan();
             }
-            if self.media_scanning.is_some() {
+            if self.library_window.media_scanning.is_some() {
                 ui.spinner();
                 ui.weak("looking through the folder…");
                 ui.ctx()
@@ -331,17 +357,17 @@ impl App {
         ui.horizontal(|ui| {
             ui.label("Filter");
             ui.add(
-                egui::TextEdit::singleline(&mut self.media_filter)
+                egui::TextEdit::singleline(&mut self.library_window.media_filter)
                     .desired_width(200.0)
                     .hint_text("part of a name"),
             );
-            if !self.media_filter.is_empty() && ui.small_button("Clear").clicked() {
-                self.media_filter.clear();
+            if !self.library_window.media_filter.is_empty() && ui.small_button("Clear").clicked() {
+                self.library_window.media_filter.clear();
             }
         });
 
         // Copied out of the scan so the rows can borrow `self` mutably to act.
-        let filter = self.media_filter.trim().to_lowercase();
+        let filter = self.library_window.media_filter.trim().to_lowercase();
         let searched: Vec<String> = self
             .library()
             .dirs()
@@ -368,7 +394,7 @@ impl App {
         if rows.is_empty() && kept > 0 {
             ui.label(format!(
                 "No file names contain \"{}\".",
-                self.media_filter.trim()
+                self.library_window.media_filter.trim()
             ));
         } else if rows.is_empty() {
             ui.label(if searched.is_empty() {
@@ -556,7 +582,7 @@ mod tests {
             vec![dir.0.clone()],
             None,
         );
-        app.media_dir = dir.0.display().to_string();
+        app.library_window.media_dir = dir.0.display().to_string();
         assert!(app.insert_disk(0, disk));
         app.media_scan_now();
         {
@@ -588,7 +614,7 @@ mod tests {
             None,
         );
         app.media_scan_now();
-        app.media_filter = "zzz".into();
+        app.library_window.media_filter = "zzz".into();
         let said = {
             let mut harness = egui_kittest::Harness::builder()
                 .with_size(egui::vec2(700.0, 600.0))
@@ -615,14 +641,17 @@ mod tests {
             None,
         );
         app.media_rescan();
-        assert!(app.media_scanning.is_some(), "the crawl is out");
+        assert!(
+            app.library_window.media_scanning.is_some(),
+            "the crawl is out"
+        );
         let found = (0..500).any(|_| {
             std::thread::sleep(std::time::Duration::from_millis(2));
             app.media_items()
                 .is_some_and(|s| s.find("game.cas").is_some())
         });
         assert!(found, "the answer was never taken");
-        assert!(app.media_scanning.is_none());
+        assert!(app.library_window.media_scanning.is_none());
         app.session.shutdown();
     }
 }

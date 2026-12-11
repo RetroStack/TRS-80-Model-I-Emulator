@@ -43,7 +43,7 @@ fn a_library_label_is_found_in_the_library_first() {
     std::fs::write(lib.0.join(&name), b"library").unwrap();
     std::fs::write(&name, b"here").unwrap();
     let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
-    app.media_dir = lib.0.display().to_string();
+    app.library_window.media_dir = lib.0.display().to_string();
     let found = app.media_path(std::path::Path::new(&name));
     let _ = std::fs::remove_file(&name);
     assert_eq!(

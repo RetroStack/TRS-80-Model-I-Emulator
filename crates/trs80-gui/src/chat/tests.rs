@@ -333,7 +333,7 @@ fn a_chat_folder_that_is_a_link_is_refused() {
         trs80_core::MachineConfig::base_16k(),
         trs80_host::Speed::Paused,
     );
-    app.media_dir = media.0.display().to_string();
+    app.library_window.media_dir = media.0.display().to_string();
     assert!((app.chat_tools())().is_err(), "the chat gets no agent");
     assert_eq!(std::fs::read_dir(&outside.0).unwrap().count(), 0);
     app.session.shutdown();
@@ -357,7 +357,7 @@ fn the_settings_say_where_the_models_files_go() {
     let (keys, net) = (Arc::new(FakeKeys::default()), Arc::new(Net::default()));
     let media = Scratch::new("chat-folder-shown");
     let mut app = app(&keys, &net, Default::default());
-    app.media_dir = media.0.display().to_string();
+    app.library_window.media_dir = media.0.display().to_string();
     let mut harness = harness(app);
     harness.run();
     let said = text(&harness);

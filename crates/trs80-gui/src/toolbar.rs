@@ -465,7 +465,7 @@ impl App {
             setup_open: self.show_setup,
             debugger_open: self.show_debugger,
             editor_open: self.show_editor,
-            media_open: self.show_media,
+            media_open: self.library_window.show_media,
             pending: self.model.changes().len(),
             // F6 and F7 do nothing without a name, so the buttons that share their job
             // must not look ready when they are not.
@@ -698,7 +698,9 @@ impl App {
                 let slot = self.slot_name.trim().to_owned();
                 self.load_slot_undoably(&slot);
             }
-            toolbar::Action::Media => self.show_media = !self.show_media,
+            toolbar::Action::Media => {
+                self.library_window.show_media = !self.library_window.show_media
+            }
             toolbar::Action::WriteDisks => self.flush_disks_now(),
             toolbar::Action::Screenshot => self.save_screenshot(),
             toolbar::Action::Setup => self.show_setup = !self.show_setup,

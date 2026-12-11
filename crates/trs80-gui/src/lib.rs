@@ -294,17 +294,9 @@ pub(crate) struct App {
     /// had exactly this gap: the window rebuilt `DosLibrary::from_env()` and the flag
     /// was silently ignored.
     pub(crate) media: trs80_host::MediaLibrary,
-    /// A folder typed into the library window, searched before the rest.
-    pub(crate) media_dir: String,
-    pub(crate) media_filter: String,
-    /// The last crawl. `None` until something asks, and never recomputed in a paint —
-    /// `update` repaints every 16 ms and a crawl is a syscall per candidate.
-    pub(crate) media_scan: Option<trs80_host::Scan>,
-    /// A crawl under way on a thread of its own, answered here.
-    pub(crate) media_scanning: Option<std::sync::mpsc::Receiver<trs80_host::Scan>>,
-    pub(crate) show_media: bool,
-    /// Which of the library window's tabs is showing.
-    pub(crate) media_tab: library::MediaTab,
+    /// What the media library window keeps: the folder it lists first, the filter, the last crawl and
+    /// the one under way, whether it is open, and which tab it shows.
+    pub(crate) library_window: library::Library,
     /// The RetroStore tab's titles and pictures, kept while the window is closed.
     pub(crate) store: retrostore::StoreTab,
     /// The editor's Chat tab: the conversation and its settings, kept while the editor is closed.
@@ -455,12 +447,10 @@ impl App {
             // select-all and Backspace put the old address back under the caret.
             debugger: debugger::Debugger::default(),
             media,
-            media_dir,
-            media_filter: String::new(),
-            media_scan: None,
-            media_scanning: None,
-            show_media: false,
-            media_tab: Default::default(),
+            library_window: library::Library {
+                media_dir,
+                ..Default::default()
+            },
             store: retrostore::StoreTab::system(),
             chat,
             flash: Default::default(),
@@ -761,7 +751,7 @@ impl eframe::App for App {
         if self.show_debugger {
             self.debugger_window(ctx, &view);
         }
-        if self.show_media {
+        if self.library_window.show_media {
             self.media_window(ctx);
         }
         if self.messages.open {

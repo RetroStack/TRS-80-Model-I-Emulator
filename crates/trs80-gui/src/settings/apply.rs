@@ -201,7 +201,7 @@ impl App {
             integer_scale: self.integer_scale,
             key_mode: self.key_mode,
             disk_dir: self.disk_dir.clone(),
-            media_dir: self.media_dir.clone(),
+            media_dir: self.library_window.media_dir.clone(),
             disks,
             tapes,
             write_back_on_exit: self.write_back_on_exit,
@@ -302,7 +302,7 @@ mod tests {
         app.green = true;
         app.scanlines = false;
         app.key_mode = KeyMode::Positional;
-        app.media_dir = "/games".into();
+        app.library_window.media_dir = "/games".into();
         app.write_back_on_exit = true;
         app.save_on_exit = true;
 

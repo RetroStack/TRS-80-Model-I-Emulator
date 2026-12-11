@@ -128,7 +128,7 @@ impl App {
             self.say("RESET button (warm start)");
         }
         if pressed(egui::Key::F8) {
-            self.show_media = !self.show_media;
+            self.library_window.show_media = !self.library_window.show_media;
         }
         if pressed(egui::Key::F9) {
             self.show_debugger = !self.show_debugger;

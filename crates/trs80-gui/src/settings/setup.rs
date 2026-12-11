@@ -987,7 +987,7 @@ impl App {
         crate::widgets::folder_row(
             ui,
             "Media",
-            &mut self.media_dir,
+            &mut self.library_window.media_dir,
             crate::library::MEDIA_FOLDERS,
             "the tapes, disks and programs the Media library (F8) lists — --media-dir",
         );

@@ -483,7 +483,7 @@ mod tests {
     fn app(config: MachineConfig, transport: Transport, media: &Scratch) -> App {
         let mut app = testkit::app(config, trs80_host::Speed::Unthrottled);
         app.store = StoreTab::new(transport, true);
-        app.media_dir = media.0.display().to_string();
+        app.library_window.media_dir = media.0.display().to_string();
         app
     }
 

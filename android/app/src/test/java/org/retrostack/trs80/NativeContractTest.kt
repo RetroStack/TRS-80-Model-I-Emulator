@@ -331,7 +331,7 @@ class NativeContractTest {
     /** Every state the tab draws differently is one Rust can report. */
     @Test
     fun `the store tab's states are ones Rust reports`() {
-        val tab = app("ui/StoreTab.kt")
+        val tab = app("ui/StoreTab.kt") + app("ui/StoreModel.kt")
         val drawn = Regex("""(?:"(\w+)" ->|== "(\w+)")""")
             .findAll(tab)
             .map { m -> m.groupValues.drop(1).first { it.isNotEmpty() } }

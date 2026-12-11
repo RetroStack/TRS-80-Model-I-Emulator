@@ -532,7 +532,7 @@ struct NativeContractTests {
     @Test("The store tab's states are ones the library reports")
     func storeStates() throws {
         let store = try Self.storeSection()
-        let tab = try Self.app("StoreTab.swift")
+        let tab = try Self.app("StoreTab.swift") + Self.app("StoreModel.swift")
         let drawn = Set(
             try Regex(#"case "(\w+)":"#).matchesAsStrings(in: tab, group: 1)
                 + Regex(#"== "(\w+)""#).matchesAsStrings(in: tab, group: 1)

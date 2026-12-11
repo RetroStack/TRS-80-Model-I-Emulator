@@ -247,11 +247,6 @@ final class ChatModel {
         refresh()
     }
 
-    /// The gear: opens the settings, or closes them.
-    func toggleSettings() {
-        if settings.form != nil { close() } else { openSettings() }
-    }
-
     func openSettings() {
         key = ""
         setting("open")

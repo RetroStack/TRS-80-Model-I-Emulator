@@ -256,18 +256,6 @@ struct EditorView: View {
         .task { if sources.isEmpty { sources = sourceFiles(in: machine.root) } }
         // The chat begins the first time its tab shows: nothing is fetched before.
         .task(id: model.pane) { if model.pane == .chat { chat.open() } }
-        .sheet(
-            isPresented: Binding(get: { chat.settings.form != nil }, set: { if !$0 { chat.close() } })
-        ) {
-            NavigationStack {
-                ChatPage(chat: chat)
-                    .navigationTitle("Chat settings")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) { Button("Close") { chat.close() } }
-                    }
-            }
-        }
         // At every stop and every step; while the machine runs, twice a second is enough to watch
         // the registers go by. Keyed on the cycle count as well as the address, because a
         // breakpoint hit again at the same address is a new stop with new registers.
@@ -562,7 +550,7 @@ struct EditorView: View {
                 }
                 if chatShows {
                     Button {
-                        chat.toggleSettings()
+                        chat.showSettings()
                     } label: {
                         IconShape(icon: .gear)
                             .frame(width: 22, height: 22)

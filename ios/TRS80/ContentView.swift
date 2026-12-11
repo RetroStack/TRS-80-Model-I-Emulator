@@ -52,8 +52,12 @@ struct ContentView: View {
     /// Whether the recent messages are open, from a tap on the status bar's message.
     @State private var messagesOpen = false
     @State private var editorOpen = false
-    /// The lamp whose row Setup opens at, when a lamp opened it.
+    /// The lamp whose row the Machine page opens at, when a lamp opened it.
     @State private var setupLamp: Lamp?
+    /// The page Settings opens on: nil for its list, or General beside it.
+    @State private var settingsOpening: SettingsPage?
+    /// Whether the Machine page has changes waiting for Apply, so leaving it asks first.
+    @State private var machineDirty = false
     /// A hardware keyboard and any game controller, while the screen has them: see `HardwareInput`.
     @State private var hardware: HardwareInput
 
@@ -79,7 +83,7 @@ struct ContentView: View {
     }
 
     private enum Sheet: String, Identifiable {
-        case settings, media, debugger, pad
+        case settings, media, debugger
         var id: String { rawValue }
     }
 
@@ -129,6 +133,9 @@ struct ContentView: View {
             }
         }
         .animation(.smooth(duration: 0.3), value: editorOpen)
+        // The chat's gear, and a question to an Ollama not yet confirmed, open Settings' Chat page
+        // over the editor; closing it goes back to the editor.
+        .onAppear { chat.showSettings = { openSettings(.chat) } }
         // The frame clock. Sixty times a second is matched to the display rather than to
         // the machine: the emulator's own pacing is Rust's business, and looking faster
         // than the panel refreshes buys nothing.
@@ -172,27 +179,24 @@ struct ContentView: View {
                 UIAccessibility.post(notification: .screenChanged, argument: nil)
             }
         }
-        .sheet(item: $sheet) { which in
+        // The chat's settings, closed with Settings: nothing typed in them is kept.
+        .sheet(item: $sheet, onDismiss: { if chat.settings.form != nil { chat.close() } }) { which in
             VStack(spacing: 0) {
             // A failure raised while the sheet is open, which would otherwise land on the
             // status bar the sheet covers.
             SheetFailure(machine: machine)
             switch which {
             case .settings:
-                SettingsSheet(
-                    machine: machine,
-                    look: Binding(
-                        get: { Look(green: green, scanlines: scanlines) },
-                        set: { green = $0.green; scanlines = $0.scanlines }
-                    ),
-                    // On or off, by the speaker lamp or by this switch: one state.
-                    sound: Binding(get: { audio.on }, set: { setSound($0) }),
-                    onApplied: {
-                        savedConfig = machine.configJSON()
-                        refreshPanels()
-                    },
-                    lamp: setupLamp
-                )
+                let fromPad = settingsOpening == .controls
+                SettingsView(opening: settingsOpening, dirty: machineDirty) { page in
+                    settingsPage(page)
+                }
+                // From Pad, at half height and see-through, with the pad still answering: the
+                // full sheet covered the pad its sliders preview.
+                .presentationDetents(fromPad ? [.medium, .large] : [.large])
+                .presentationBackground(
+                    fromPad ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Color(.systemGroupedBackground)))
+                .presentationBackgroundInteraction(fromPad ? .enabled(upThrough: .medium) : .automatic)
 
             case .media:
                 MediaSheet(
@@ -209,23 +213,6 @@ struct ContentView: View {
                         refreshPanels()
                     }
                 )
-
-            case .pad:
-                // Half height and see-through, with the pad still answering: the full sheet
-                // covered the pad its sliders preview.
-                NavigationStack {
-                    ControlsPage(machine: machine, pad: $pad)
-                        .navigationTitle("Game pad")
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button("Done") { sheet = nil }
-                            }
-                        }
-                }
-                .presentationDetents([.medium, .large])
-                    .presentationBackground(.ultraThinMaterial)
-                    .presentationBackgroundInteraction(.enabled(upThrough: .medium))
 
             case .debugger:
                 DebuggerSheet(machine: machine, paused: machine.status.paused)
@@ -286,13 +273,10 @@ struct ContentView: View {
                 // only be found by browsing it in Files.
                 onScreenshot: { shot = machine.screenshot().map(SharedFile.init) },
                 onKeyboard: { keyboardChoice = keyboardShown ? 2 : 1 },
-                onPad: { sheet = .pad },
+                onPad: { openSettings(.controls) },
                 onEditor: { editorOpen = true },
                 onDebug: { sheet = .debugger },
-                onSettings: {
-                    setupLamp = nil
-                    sheet = .settings
-                }
+                onSettings: { openSettings(nil) }
             )
             BarRule()
 
@@ -368,6 +352,44 @@ struct ContentView: View {
 
     // MARK: - Actions
 
+    /// Opens Settings on `page`: nil for its list. A lamp opens the Machine page at its row.
+    private func openSettings(_ page: SettingsPage?, lamp: Lamp? = nil) {
+        setupLamp = lamp
+        settingsOpening = page
+        sheet = .settings
+    }
+
+    /// One of Settings' pages, with what it changes.
+    @ViewBuilder
+    private func settingsPage(_ page: SettingsPage) -> some View {
+        switch page {
+        case .general:
+            // On or off, by the speaker lamp or by this switch: one state.
+            GeneralPage(sound: Binding(get: { audio.on }, set: { setSound($0) }))
+        case .machine:
+            MachinePage(
+                machine: machine,
+                onApplied: {
+                    savedConfig = machine.configJSON()
+                    refreshPanels()
+                },
+                lamp: setupLamp,
+                dirtyOut: $machineDirty
+            )
+        case .display:
+            DisplayPage(look: Binding(
+                get: { Look(green: green, scanlines: scanlines) },
+                set: { green = $0.green; scanlines = $0.scanlines }
+            ))
+        case .controls:
+            ControlsPage(machine: machine, pad: $pad)
+        case .chat:
+            ChatPage(chat: chat)
+        case .about:
+            Form { AboutSection(machine: machine) }.formStyle(.grouped)
+        }
+    }
+
     /// Sound on or off, remembered: the speaker lamp and Setup's switch both come here.
     private func setSound(_ on: Bool) {
         guard on != audio.on else { return }
@@ -405,10 +427,13 @@ struct ContentView: View {
             setSound(!audio.on)
             return
         }
-        setupLamp = lamp.section == .storage ? nil : lamp
         refreshPanels()
-        if lamp.section == .storage { mediaTab = .library }
-        sheet = lamp.section == .storage ? .media : .settings
+        if lamp.section == .storage {
+            mediaTab = .library
+            sheet = .media
+        } else {
+            openSettings(.machine, lamp: lamp)
+        }
     }
 
     private func applyLook() {

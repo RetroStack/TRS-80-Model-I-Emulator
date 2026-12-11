@@ -1,40 +1,44 @@
 import SwiftUI
 
-/// Two halves, and the difference between them is the whole design.
+/// Settings' Machine page.
 ///
-/// The **display** settings are this app's and take effect at once. The **machine**
-/// settings cannot: a Model I sizes its memory once, at power-on, so changing the RAM or
-/// fitting a card is a power cycle. Pretending otherwise would leave the ROM running
-/// against a memory map that no longer matched, so Apply says what it does.
-struct SettingsSheet: View {
+/// Unlike every other page, nothing here takes effect at once: a Model I sizes its memory once,
+/// at power-on, so changing the RAM or fitting a card is a power cycle. Pretending otherwise
+/// would leave the ROM running against a memory map that no longer matched, so Apply says what
+/// it does. The page is in the desktop's three parts, and a change is marked where it was made.
+struct MachinePage: View {
     let machine: Machine
-    @Binding var look: Look
-    /// The same switch as the speaker lamp, which was the only one.
-    @Binding var sound: Bool
     var onApplied: () -> Void
-    /// The lamp that opened Setup, whose row it scrolls to: a tap on the clock lamp opened it at
-    /// the top, with the clock's switch out of sight below.
+    /// The lamp that opened the page, whose part it opens on and whose row it scrolls to.
     var lamp: Lamp?
+    /// Told whether edits are waiting, so leaving the page or closing Settings can ask first.
+    @Binding var dirtyOut: Bool
 
     @Environment(\.dismiss) private var dismiss
     @State private var config: [String: Any] = [:]
     @State private var original = ""
     @State private var presets: [(name: String, describes: String)] = []
     /// What else moved with the last control, why the machine cannot be built if it cannot, and
-    /// the printer as the sheet shows it: all decided by the library, by the desktop's rules.
+    /// the printer as the page shows it: all decided by the library, by the desktop's rules.
     @State private var notes: [String] = []
     @State private var problem: String?
     @State private var printer = "none"
+    @State private var openedPrinter = "none"
     /// The preset the running machine is, marked in the list: nothing said which it was.
     @State private var running: String?
     @State private var changes = 0
-    /// Asking before unapplied edits go: Done and a swipe threw them away unasked.
-    @State private var askingDiscard = false
+    @State private var part = MachinePart.model
 
     private var ei: [String: Any]? { config["ei"] as? [String: Any] }
     private var disk: [String: Any]? { ei?["disk"] as? [String: Any] }
     private var edited: String { machineJSON(config) }
     private var dirty: Bool { machineChanged(config, from: original) }
+    private var opened: [String: Any] { machineObject(original) }
+
+    /// What the edits change, part by part and row by row: what the marks are drawn from.
+    private var edits: MachineEdits {
+        MachineEdits(edited: config, opened: opened, printer: printer, openedPrinter: openedPrinter)
+    }
 
     /// The row a tapped lamp opens at. A card that needs the Expansion Interface is its switch
     /// while the interface is off.
@@ -47,75 +51,49 @@ struct SettingsSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollViewReader { proxy in
-            Form {
-                Section("Display") {
-                    Toggle(isOn: $look.green) {
-                        Label {
-                            VStack(alignment: .leading) {
-                                Text("Green phosphor")
-                                Text("For anyone who had a monitor rather than a television")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        } icon: { EmptyView() }
-                    }
-                    Toggle(isOn: $look.scanlines) {
-                        VStack(alignment: .leading) {
-                            Text("Scanline gaps")
-                            Text("A softening between scans, half a dot tall — not a fence")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
+        ScrollViewReader { proxy in
+        Form {
+            Section {
+                Picker("Part", selection: $part) {
+                    ForEach(MachinePart.allCases) { p in
+                        Text(edits.parts.contains(p) ? "\(p.title) •" : p.title).tag(p)
+                            .accessibilityValue(edits.parts.contains(p) ? String(localized: "Changed") : "")
                     }
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            } header: { ScopeLine(page: .machine) }
 
-                Section("Sound") {
-                    Toggle(isOn: $sound) {
-                        VStack(alignment: .leading) {
-                            Text("Sound")
-                            Text(
-                                "What the cassette port plays, through the speaker. The speaker "
-                                    + "lamp on the status bar switches it too."
-                            )
-                            .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-
+            switch part {
+            case .model:
                 Section {
-                    ForEach(presets, id: \.name) { preset in
-                        Button {
-                            if machine.reconfigure(preset.name) {
-                                onApplied()
-                                dismiss()
-                            }
-                        } label: {
-                            // What it is first, its id under it, and a mark on the one running.
-                            HStack {
-                                VStack(alignment: .leading) {
-                                    Text(preset.describes).foregroundStyle(.primary)
-                                    Text(preset.name)
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if preset.name == running {
-                                    Image(systemName: "checkmark").foregroundStyle(.tint)
-                                        .accessibilityLabel("the machine running now")
+                    InfoRow(
+                        title: String(localized: "Start From"),
+                        info: String(localized: "A whole machine at once: one Tandy sold, or a common upgrade of one. Picking it restarts the machine as that.")
+                    ) {
+                        Menu("Presets") {
+                            ForEach(presets, id: \.name) { preset in
+                                Button {
+                                    if machine.reconfigure(preset.name) {
+                                        onApplied()
+                                        dismiss()
+                                    }
+                                } label: {
+                                    // What it is first, and a mark on the one running.
+                                    if preset.name == running {
+                                        Label(preset.describes, systemImage: "checkmark")
+                                    } else {
+                                        Text(preset.describes)
+                                    }
                                 }
                             }
                         }
                     }
-                } header: {
-                    Text("Presets")
-                } footer: {
-                    Text(
-                        "Choosing any of these powers the machine off and on: the ROM "
-                            + "sizes memory once, at power-on, so a Model I cannot gain "
-                            + "RAM while it is running."
-                    )
-                }
-
-                Section("This machine") {
+                    InfoRow(
+                        title: String(localized: "Memory"),
+                        info: String(localized: "How much RAM the machine has. 32K and 48K are on the Expansion Interface."),
+                        changed: edits.changed("ram")
+                    ) { EmptyView() }
                     Picker("RAM", selection: ramBinding) {
                         Text("4K").tag("K4")
                         Text("16K").tag("K16")
@@ -123,114 +101,145 @@ struct SettingsSheet: View {
                         Text("48K").tag("K48")
                     }
                     .pickerStyle(.segmented)
+                    pick(
+                        String(localized: "RAM at Power-On"), "ramFills", field: "ramFill",
+                        holding: config["ram_fill"],
+                        info: String(localized: "What memory holds before anything writes to it. A few programs read it."),
+                        changed: edits.changed("ram_fill"))
+                    captioned(
+                        String(localized: "Lowercase Modification"), "lowercase",
+                        isOn: flag("lowercase", holding: config["lowercase_mod"]),
+                        changed: edits.changed("lowercase_mod"))
+                    .id("lowercase")
+                    captioned(
+                        String(localized: "Wide Mode"), "allowWide",
+                        isOn: flag("allowWide", holding: (config["video"] as? [String: Any])?["allow_wide"]),
+                        changed: edits.changed("video", "allow_wide"))
+                } footer: {
                     if ei == nil {
-                        Text("32K and 48K are on the Expansion Interface, so they need it switched on below.")
-                            .font(.caption)
+                        Text("32K and 48K are on the Expansion Interface: switch it on under Expansion.")
+                    }
+                }
+            case .expansion:
+                Section {
+                    captioned(
+                        String(localized: "Expansion Interface"), "ei", isOn: eiBinding,
+                        changed: edits.eiChanged
+                    ).id("ei")
+                    if ei != nil {
+                        captioned(
+                            String(localized: "Real-Time Clock"), "rtc",
+                            isOn: flag("rtc", holding: ei?["rtc"]), changed: edits.changed("ei", "rtc")
+                        ).id("clock")
+                        pick(
+                            String(localized: "Printer"), "printers", field: "printer", holding: printer,
+                            info: String(localized: "What is on the printer port: nothing, a printer that never answers, or one whose output is kept."),
+                            changed: printer != openedPrinter
+                        ).id("printer")
+                        captioned(
+                            String(localized: "RS-232 Card"), "rs232",
+                            isOn: flag("rs232", holding: ei?["rs232"]), changed: edits.changed("ei", "rs232")
+                        ).id("rs232")
+                    }
+                }
+            case .drives:
+                if ei == nil {
+                    Section {
+                        Text("The drives are on the Expansion Interface: switch it on under Expansion.")
                             .foregroundStyle(.secondary)
                     }
-
-                    pick("RAM at power-on", "ramFills", field: "ramFill", holding: config["ram_fill"])
-
-                    captioned("Expansion Interface", "ei", isOn: eiBinding).id("ei")
-                    if ei != nil {
-                        captioned("Real-time clock", "rtc", isOn: flag("rtc", holding: ei?["rtc"]))
-                            .id("clock")
-                        pick("Printer", "printers", field: "printer", holding: printer).id("printer")
-                        captioned("RS-232 card", "rs232", isOn: flag("rs232", holding: ei?["rs232"]))
-                            .id("rs232")
+                } else {
+                    Section {
                         captioned(
-                            "Floppy controller", "controller",
-                            isOn: flag("controller", holding: disk?["fitted"]))
+                            String(localized: "Floppy Controller"), "controller",
+                            isOn: flag("controller", holding: disk?["fitted"]),
+                            changed: edits.changed("ei", "disk", "fitted"))
                         if disk?["fitted"] as? Bool ?? false {
-                            pick("Doubler", "doublers", field: "doubler", holding: disk?["doubler"])
+                            pick(
+                                String(localized: "Doubler"), "doublers", field: "doubler",
+                                holding: disk?["doubler"],
+                                info: String(localized: "A double-density board for the controller, as Percom and Radio Shack sold them."),
+                                changed: edits.changed("ei", "disk", "doubler"))
                             ForEach(Array(drives.enumerated()), id: \.offset) { index, spec in
                                 captioned(
-                                    "Drive \(index) on the cable", index == 0 ? "drive0" : "drive",
-                                    isOn: flag("drivePresent", holding: spec["present"], drive: index))
+                                    String(localized: "Drive \(index)"), index == 0 ? "drive0" : "drive",
+                                    isOn: flag("drivePresent", holding: spec["present"], drive: index),
+                                    changed: edits.driveChanged(index, "present"))
                                 if spec["present"] as? Bool ?? false {
                                     pick(
-                                        "Drive \(index) tracks", "tracks", field: "driveTracks",
-                                        holding: spec["tracks"], drive: index)
+                                        String(localized: "Drive \(index) Tracks"), "tracks", field: "driveTracks",
+                                        holding: spec["tracks"],
+                                        info: String(localized: "How many tracks the drive's head can reach."),
+                                        changed: edits.driveChanged(index, "tracks"), drive: index)
                                 }
                             }
                         }
+                    } footer: {
+                        Text(
+                            "With no disk in drive 0 a machine with a floppy controller waits "
+                                + "for a boot sector for ever, which is what the real machine "
+                                + "does too."
+                        )
                     }
-                    captioned(
-                        "Lowercase modification", "lowercase",
-                        isOn: flag("lowercase", holding: config["lowercase_mod"]))
-                    .id("lowercase")
-                    captioned(
-                        "Wide mode", "allowWide",
-                        isOn: flag("allowWide", holding: (config["video"] as? [String: Any])?["allow_wide"]))
                 }
+            }
 
-                Section {
-                    Button(dirty ? applyLabel(changes) : "No changes") {
-                        if machine.reconfigure(edited) {
-                            onApplied()
-                            dismiss()
-                        }
-                    }
-                    .disabled(!dirty || problem != nil)
-                    // What else moved with the last control, as the desktop says it under its form.
-                    ForEach(notes, id: \.self) { note in
-                        Text(note).font(.caption).foregroundStyle(.secondary)
-                    }
-                    if let problem {
-                        Text(problem).font(.caption).foregroundStyle(Palette.error)
-                    }
-                } footer: {
-                    Text(
-                        "With no disk in drive 0 a machine with a floppy controller waits "
-                            + "for a boot sector for ever — which is what the real machine "
-                            + "does too."
-                    )
-                }
-
-                AboutSection(machine: machine)
-            }
-            // Once the machine is read, and the sheet has had a moment to come up.
-            .onChange(of: original) { _, _ in
-                guard let row = lampRow else { return }
-                Task {
-                    try? await Task.sleep(for: .milliseconds(300))
-                    withAnimation { proxy.scrollTo(row, anchor: .center) }
-                }
-            }
-            }
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    // Cancel while there are edits, and it asks before throwing them away.
-                    Button(dirty ? "Cancel" : "Done") {
-                        if dirty { askingDiscard = true } else { dismiss() }
+            // Apply and Revert under every part: the changes are the whole machine's.
+            Section {
+                Button(dirty ? applyLabel(changes) : String(localized: "No changes")) {
+                    if machine.reconfigure(edited) {
+                        onApplied()
+                        dismiss()
                     }
                 }
-            }
-            .confirmationDialog(
-                "Discard the changes to this machine?", isPresented: $askingDiscard,
-                titleVisibility: .visible
-            ) {
-                Button("Discard", role: .destructive) { dismiss() }
-                Button("Keep editing", role: .cancel) {}
-            } message: {
-                Text("They have not been applied, so the machine is as it was.")
+                .disabled(!dirty || problem != nil)
+                Button("Revert") { revert() }.disabled(!dirty)
+                // What else moved with the last control, as the desktop says it under its form.
+                ForEach(notes, id: \.self) { note in
+                    Text(note).font(.caption).foregroundStyle(.secondary)
+                }
+                if let problem {
+                    Text(problem).font(.caption).foregroundStyle(Palette.error)
+                }
             }
         }
-        // A swipe down would throw unapplied edits away: Cancel asks instead.
-        .interactiveDismissDisabled(dirty)
-        .onChange(of: look) { _, next in machine.setLook(next) }
+        .formStyle(.grouped)
+        // Once the machine is read, and the page has had a moment to come up.
+        .onChange(of: original) { _, _ in
+            guard let row = lampRow else { return }
+            Task {
+                try? await Task.sleep(for: .milliseconds(300))
+                withAnimation { proxy.scrollTo(row, anchor: .center) }
+            }
+        }
+        }
+        .onChange(of: dirty) { _, now in dirtyOut = now }
+        .onDisappear { dirtyOut = false }
         .task {
+            switch lamp {
+            case .clock, .printer, .rs232: part = .expansion
+            case .floppy: part = .drives
+            default: part = .model
+            }
             original = machine.configJSON()
             config = machineObject(original)
             presets = Machine.presets()
             if let opened = machine.editConfig(original, "none", from: original) {
                 problem = opened.problem
                 printer = opened.printer
+                openedPrinter = opened.printer
                 running = opened.preset
             }
         }
+    }
+
+    /// Puts the edits back, in place: the page stays.
+    private func revert() {
+        config = machineObject(original)
+        notes = []
+        printer = openedPrinter
+        changes = 0
+        problem = machine.editConfig(original, "none", from: original)?.problem
     }
 
     // MARK: Bindings into the machine's own JSON
@@ -262,15 +271,8 @@ struct SettingsSheet: View {
     /// An on-or-off control: shown as the machine holds it, moved through the library.
     /// A switch with its name and, under it, what it is: the library's sentence for `key`, which
     /// Android shows too. iOS showed bare switches.
-    private func captioned(_ title: String, _ key: String, isOn: Binding<Bool>) -> some View {
-        Toggle(isOn: isOn) {
-            VStack(alignment: .leading) {
-                Text(title)
-                if let caption = Machine.setupCaptions[key] {
-                    Text(caption).font(.caption).foregroundStyle(.secondary)
-                }
-            }
-        }
+    private func captioned(_ title: String, _ key: String, isOn: Binding<Bool>, changed: Bool = false) -> some View {
+        InfoToggle(title: title, info: Machine.setupCaptions[key] ?? "", isOn: isOn, changed: changed)
     }
 
     private func flag(_ field: String, holding: Any?, drive: Int = 0) -> Binding<Bool> {
@@ -284,10 +286,12 @@ struct SettingsSheet: View {
     /// marked by matching its value as the library sent it.
     @ViewBuilder
     private func pick(
-        _ label: String, _ list: String, field: String, holding: Any?, drive: Int = 0
+        _ label: String, _ list: String, field: String, holding: Any?, info: String = "",
+        changed: Bool = false, drive: Int = 0
     ) -> some View {
         let choices = Machine.setupChoices[list] ?? []
         let held = jsonText(holding)
+        InfoRow(title: label, info: info, changed: changed) {
         Picker(
             label,
             selection: Binding(
@@ -305,6 +309,8 @@ struct SettingsSheet: View {
             ForEach(Array(choices.enumerated()), id: \.offset) { index, choice in
                 Text(choice.says).tag(index)
             }
+        }
+        .labelsHidden()
         }
     }
 
@@ -372,4 +378,68 @@ func machineJSON(_ object: [String: Any]) -> String {
 /// the button power-cycled the machine for nothing. Both sides now take the one spelling.
 func machineChanged(_ edited: [String: Any], from opened: String) -> Bool {
     machineJSON(edited) != machineJSON(machineObject(opened))
+}
+
+/// The parts the machine's page is in, as the desktop's Machine tab has them.
+enum MachinePart: String, CaseIterable, Identifiable {
+    case model, expansion, drives
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .model: String(localized: "Model")
+        case .expansion: String(localized: "Expansion")
+        case .drives: String(localized: "Drives")
+        }
+    }
+}
+
+/// What a machine's edits change against the running machine: each row, and the parts of the
+/// Machine page they are in. Plain, for the tests.
+struct MachineEdits {
+    let edited: [String: Any]
+    let opened: [String: Any]
+    let printer: String
+    let openedPrinter: String
+
+    /// Whether the value at `path` differs from the running machine's.
+    func changed(_ path: String...) -> Bool {
+        jsonText(value(at: path, in: edited)) != jsonText(value(at: path, in: opened))
+    }
+
+    /// Whether the interface was fitted or taken away. A machine without one holds null for it.
+    var eiChanged: Bool {
+        (edited["ei"] as? [String: Any] == nil) != (opened["ei"] as? [String: Any] == nil)
+    }
+
+    /// Whether drive `index`'s `key` differs from the running machine's.
+    func driveChanged(_ index: Int, _ key: String) -> Bool {
+        func drive(_ machine: [String: Any]) -> Any? {
+            let drives = value(at: ["ei", "disk", "drives"], in: machine) as? [[String: Any]] ?? []
+            return drives.indices.contains(index) ? drives[index][key] : nil
+        }
+        return jsonText(drive(edited)) != jsonText(drive(opened))
+    }
+
+    /// The parts that hold a change.
+    var parts: Set<MachinePart> {
+        var parts = Set<MachinePart>()
+        if changed("ram") || changed("ram_fill") || changed("lowercase_mod") || changed("video", "allow_wide") {
+            parts.insert(.model)
+        }
+        if eiChanged || changed("ei", "rtc") || changed("ei", "rs232") || printer != openedPrinter {
+            parts.insert(.expansion)
+        }
+        if changed("ei", "disk", "fitted") || changed("ei", "disk", "doubler")
+            || (0..<4).contains(where: { driveChanged($0, "present") || driveChanged($0, "tracks") }) {
+            parts.insert(.drives)
+        }
+        return parts
+    }
+}
+
+/// The value at `path` in a machine's JSON, or nil where any step of it is missing.
+func value(at path: [String], in object: [String: Any]) -> Any? {
+    var here: Any? = object
+    for key in path { here = (here as? [String: Any])?[key] }
+    return here
 }

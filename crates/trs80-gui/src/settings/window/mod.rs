@@ -23,17 +23,19 @@ mod general;
 mod machine;
 mod video;
 
-/// The window's title, and the floating window's where there is no second window: one name,
-/// [`crate::text::SETTINGS`].
-pub(crate) const TITLE: &str = "TRS-80 — Settings";
-pub(crate) const FALLBACK: &str = crate::text::SETTINGS;
+/// The width Settings opens at, Lectern's.
+pub(crate) const WIDTH: f32 = 660.0;
+
+/// The height it opens at, the same on every tab: the tallest tab's, short of Lectern's 560.
+pub(crate) const HEIGHT: f32 = 520.0;
 
 /// Which page of the Settings window is showing.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Tab {
-    #[default]
     Machine,
-    /// Settings about the emulator rather than about the machine it is emulating.
+    /// Settings about the emulator rather than about the machine it is emulating. Where
+    /// Settings opens, unless changes are waiting on the Machine or Video tab.
+    #[default]
     General,
     Video,
     Display,
@@ -45,7 +47,6 @@ impl Tab {
     // spans every tab after it. Display and Input go with it, being the emulator's too, then
     // what the machine is; the tab bar puts a gap between the two. What is done to the machine
     // now is in the main window's sidebar.
-    // The selected tab still starts on Machine, which is what the window is for.
     pub const ALL: [Tab; 5] = [
         Tab::General,
         Tab::Display,
@@ -62,6 +63,41 @@ impl Tab {
         }
     }
 
+    /// The icon its tab shows in the strip along the top.
+    fn icon(self) -> crate::icons::Icon {
+        use crate::icons::Icon;
+        match self {
+            Tab::General => Icon::Gear,
+            Tab::Display => Icon::Monitor,
+            Tab::Input => Icon::Keyboard,
+            Tab::Machine => Icon::Computer,
+            Tab::Video => Icon::Glyph,
+        }
+    }
+
+    /// Where its settings act, in a line under the strip: at once, or when the machine is built
+    /// again.
+    fn scope(self) -> &'static str {
+        match self {
+            Tab::General | Tab::Display | Tab::Input => "These take effect at once.",
+            Tab::Machine | Tab::Video => {
+                "Changes wait for Apply and Restart, which builds the machine again."
+            }
+        }
+    }
+
+    /// The tab a change to `field` is made on.
+    pub(crate) fn of(field: Field) -> Tab {
+        match field {
+            Field::AllowWide
+            | Field::GlyphLine
+            | Field::Chargen
+            | Field::CharSet
+            | Field::CharSetB => Tab::Video,
+            _ => Tab::Machine,
+        }
+    }
+
     pub fn title(self) -> &'static str {
         match self {
             Tab::Machine => "Machine",
@@ -74,7 +110,7 @@ impl Tab {
 }
 
 /// The smallest the Settings window may be made.
-pub(crate) const MIN_SETTINGS: egui::Vec2 = egui::vec2(480.0, 360.0);
+pub(crate) const MIN_SETTINGS: egui::Vec2 = egui::vec2(520.0, 360.0);
 
 /// A combo box over `options`, each shown by `name`, with `now` selected, and what was picked when
 /// it differs. `label` is what a screen reader calls it. RAM, Doubler, Tracks and the jumper each
@@ -124,10 +160,13 @@ impl App {
             return;
         }
         let id = viewport_id();
-        let builder = egui::ViewportBuilder::default()
-            .with_title(TITLE)
-            .with_inner_size([640.0, 520.0])
-            // The tabs wrap below this, and the footer's buttons still fit on their row.
+        // Titled with its tab, as a Mac's settings window is; under a unified title bar on
+        // macOS, as the main window is.
+        let title = self.tab.title();
+        let builder = crate::toolbar::unified(egui::ViewportBuilder::default())
+            .with_title(title)
+            .with_inner_size([WIDTH, HEIGHT])
+            // The footer's buttons still fit on their row at this width.
             .with_min_inner_size(MIN_SETTINGS);
         ctx.show_viewport_immediate(id, builder, |ctx, class| {
             if class != egui::ViewportClass::Embedded {
@@ -138,15 +177,22 @@ impl App {
                 // No multi-window backend. A floating window is worse — it covers the
                 // screen — but it is better than the settings being unreachable.
                 let mut open = true;
-                egui::Window::new(FALLBACK)
+                egui::Window::new(title)
+                    .id(egui::Id::new("trs80-settings-fallback"))
                     .open(&mut open)
-                    .default_width(560.0)
+                    .default_size([WIDTH, HEIGHT])
                     .show(ctx, |ui| self.settings_layout(ui, view));
                 self.show_settings = open;
             } else {
+                // On the panel's colour, so the band under the title bar is the window's own
+                // surface rather than the clear colour behind it.
+                let fill = ctx.style().visuals.panel_fill;
                 egui::CentralPanel::default()
-                    .frame(egui::Frame::NONE)
-                    .show(ctx, |ui| self.settings_layout(ui, view));
+                    .frame(egui::Frame::NONE.fill(fill))
+                    .show(ctx, |ui| {
+                        crate::toolbar::title_band(ui, crate::commands::MAC);
+                        self.settings_layout(ui, view)
+                    });
                 if ctx.input(|i| i.viewport().close_requested()) {
                     self.show_settings = false;
                 }
@@ -166,17 +212,13 @@ impl App {
     }
 
     fn settings_ui(&mut self, ui: &mut egui::Ui, view: &MachineView) {
-        // Wrapped, so a narrow window moves tabs to a second row rather than clipping them.
-        ui.horizontal_wrapped(|ui| {
-            for (i, tab) in Tab::ALL.into_iter().enumerate() {
-                // A gap between the kinds, which nothing showed.
-                if i > 0 && Tab::ALL[i - 1].kind() != tab.kind() {
-                    ui.separator();
-                }
-                if crate::tab(ui, self.tab == tab, tab.title(), crate::Focus::Takes).clicked() {
-                    self.tab = tab;
-                }
-            }
+        self.settings_tabs(ui);
+        ui.vertical_centered(|ui| {
+            ui.label(
+                egui::RichText::new(self.tab.scope())
+                    .font(crate::theme::caption())
+                    .weak(),
+            );
         });
         ui.separator();
         egui::ScrollArea::vertical().show(ui, |ui| match self.tab {
@@ -186,6 +228,60 @@ impl App {
             Tab::General => self.settings_general_tab(ui),
             Tab::Input => self.settings_input_tab(ui),
         });
+    }
+
+    /// The strip of icon tabs along the top, centred, the chosen one lit: one a tab, each read
+    /// out by its name, as Lectern's Settings window has them. A tab of its own window, so it
+    /// takes the keyboard as the rest of Settings does.
+    fn settings_tabs(&mut self, ui: &mut egui::Ui) {
+        let tile = crate::form::TILE;
+        let gap = 4.0;
+        // A wider gap between the emulator's tabs and the machine's, as the old row's rule
+        // was: the kinds sat together with nothing to show where one stopped.
+        let apart = 16.0;
+        let n = Tab::ALL.len() as f32;
+        let width = tile.x * n + gap * (n - 1.0) + apart;
+        ui.vertical_centered(|ui| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(width, tile.y),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    for (i, tab) in Tab::ALL.into_iter().enumerate() {
+                        if i > 0 && Tab::ALL[i - 1].kind() != tab.kind() {
+                            ui.add_space(apart);
+                        }
+                        let on = self.tab == tab;
+                        let focus = crate::Focus::Takes;
+                        if crate::form::tile(ui, tab.icon(), tab.title(), on, focus).clicked() {
+                            self.tab = tab;
+                        }
+                    }
+                },
+            );
+        });
+    }
+
+    /// The tab Settings opens on: General, unless changes are waiting, when it is the tab they
+    /// were made on — Machine where any are, else Video.
+    pub(crate) fn opening_tab(&self) -> Tab {
+        use Field::*;
+        let fields = [
+            Ram, Ei, Rtc, Printer, Rs232, Controller, Doubler, Lowercase, RamFill, Preset,
+            AllowWide, GlyphLine, Chargen, CharSet, CharSetB,
+        ];
+        let drives = (0..4).map(Drive);
+        let waiting: Vec<Tab> = (fields.into_iter().chain(drives))
+            .filter(|&f| self.model.differs(f))
+            .map(Tab::of)
+            .collect();
+        if waiting.contains(&Tab::Machine) {
+            Tab::Machine
+        } else if waiting.contains(&Tab::Video) {
+            Tab::Video
+        } else {
+            Tab::General
+        }
     }
 
     /// A row's label, marked when the row differs from the running machine. Made before the row

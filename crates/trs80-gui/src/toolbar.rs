@@ -758,8 +758,8 @@ mod tests {
         assert!(!write.tip.contains("not in"), "{}", write.tip);
     }
 
-    /// Each window goes by one name in its button, its title, its fallback and its tips:
-    /// "Settings" and "Assembler". Setup was "Setup", "TRS-80 — machine setup" and "Machine
+    /// Each window goes by one name in its button, its menu item and its tips: "Settings" and
+    /// "Assembler". Settings' window is titled with the tab it shows, as a Mac's is. Setup was "Setup", "TRS-80 — machine setup" and "Machine
     /// setup", though it holds General, Display and Input; the assembler was "Code",
     /// "TRS-80 assembler" and "Assembler".
     #[test]
@@ -775,12 +775,16 @@ mod tests {
         };
         assert_eq!(item(Action::Settings).caption, crate::text::SETTINGS);
         assert!(item(Action::Editor).tip.contains(crate::text::ASSEMBLER));
-        for title in [
-            crate::settings::window::TITLE,
-            crate::settings::window::FALLBACK,
-        ] {
-            assert!(title.contains(crate::text::SETTINGS), "{title}");
-            assert!(!title.to_lowercase().contains("setup"), "{title}");
+        assert!(crate::commands::Command::Settings
+            .spec()
+            .title
+            .starts_with(crate::text::SETTINGS));
+        for tab in crate::settings::window::Tab::ALL {
+            assert!(
+                !tab.title().to_lowercase().contains("setup"),
+                "{}",
+                tab.title()
+            );
         }
         let editor = crate::editor::Editor::default();
         assert!(

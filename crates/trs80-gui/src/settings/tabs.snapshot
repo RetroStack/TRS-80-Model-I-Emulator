@@ -4,6 +4,7 @@
   Button Input
   Button Machine
   Button Video
+  Label These take effect at once.
   Label When the window closes
   CheckBox Save these settings
   CheckBox Write disks with unsaved changes back to their files
@@ -22,6 +23,7 @@
   Button Input
   Button Machine
   Button Video
+  Label These take effect at once.
   Label The picture
   CheckBox Scanline gaps
   CheckBox Green phosphor
@@ -39,6 +41,7 @@
   Button Input
   Button Machine
   Button Video
+  Label These take effect at once.
   Label How typing reaches the machine
   RadioButton Symbolic (comfortable)
   RadioButton Positional (for games)
@@ -132,6 +135,7 @@
   Button Input
   Button Machine
   Button Video
+  Label Changes wait for Apply and Restart, which builds the machine again.
   Label The machine
   Label Start from
   ComboBox Start from: ei-48k-disk
@@ -177,6 +181,7 @@
   Button Input
   Button Machine
   Button Video
+  Label Changes wait for Apply and Restart, which builds the machine again.
   Label System ROM
   Label Level II BASIC v1.3, built in.
   Label Set with --rom A B or --rom-image on the command line.

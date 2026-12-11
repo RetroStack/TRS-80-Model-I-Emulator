@@ -448,3 +448,19 @@ fn the_input_tab_names_every_function_key() {
         );
     }
 }
+
+/// Settings opens on General, unless changes are waiting: then on the tab they were made on,
+/// Machine where any are. It opened on Machine always.
+#[test]
+fn settings_opens_on_general_unless_changes_wait() {
+    let mut app = crate::testkit::app(MachineConfig::ei_48k(), Speed::Paused);
+    assert_eq!(app.opening_tab(), Tab::General);
+    let wide = !app.model.config().video.allow_wide;
+    app.model.set(Edit::AllowWide(wide));
+    assert_eq!(app.opening_tab(), Tab::Video);
+    app.model.set(Edit::Ram(trs80_core::RamSize::K16));
+    assert_eq!(app.opening_tab(), Tab::Machine, "Machine where any are");
+    app.model.revert();
+    assert_eq!(app.opening_tab(), Tab::General);
+    app.session.shutdown();
+}

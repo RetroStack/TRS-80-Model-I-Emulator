@@ -619,6 +619,11 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// Tab from the machine stays with the machine: [`input::hold_tab`].
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        input::hold_tab(raw_input, ctx.memory(|m| m.focused()).is_some());
+    }
+
     /// Write disks back if "Write modified disks back" is ticked, and say what is being
     /// thrown away if it is not.
     ///

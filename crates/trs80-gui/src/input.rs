@@ -26,6 +26,32 @@ pub(crate) const FUNCTION_KEYS: [egui::Key; 11] = [
     egui::Key::F12,
 ];
 
+/// Keep Tab from moving the keyboard off the machine: in the main window, while nothing there
+/// has the keyboard, Tab is taken out of the input before egui sees it.
+///
+/// The machine has no Tab key (`keymap` leaves it out), so in the main window Tab only moves
+/// egui's focus, and with the sidebar's panes beside the screen there is always something for it
+/// to move to. One press parked the keyboard on a pane's first control: the machine went deaf,
+/// and the Space bar BASIC needs pressed the button instead. Once someone has clicked into a
+/// field, Tab moves between the fields as usual, and Escape or a click on the screen gives the
+/// keyboard back.
+///
+/// Done here, on the way in, because egui reads Tab as it starts a pass and offers no way to
+/// take the move back once a pass has begun. The Settings and assembler windows are left alone.
+pub(crate) fn hold_tab(raw: &mut egui::RawInput, focused: bool) {
+    if raw.viewport_id == egui::ViewportId::ROOT && !focused {
+        raw.events.retain(|e| {
+            !matches!(
+                e,
+                egui::Event::Key {
+                    key: egui::Key::Tab,
+                    ..
+                }
+            )
+        });
+    }
+}
+
 impl App {
     /// Translate this frame's input events into matrix transitions.
     ///
@@ -278,6 +304,38 @@ pub(crate) fn keyboard_posts(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Tab is taken out only in the main window, and only while nothing there has the keyboard.
+    #[test]
+    fn tab_is_held_only_while_the_machine_has_the_keyboard() {
+        let tab = |viewport| egui::RawInput {
+            viewport_id: viewport,
+            events: vec![
+                egui::Event::Key {
+                    key: egui::Key::Tab,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::Text("a".into()),
+            ],
+            ..Default::default()
+        };
+        let mut raw = tab(egui::ViewportId::ROOT);
+        hold_tab(&mut raw, false);
+        assert_eq!(raw.events, vec![egui::Event::Text("a".into())]);
+        let mut raw = tab(egui::ViewportId::ROOT);
+        hold_tab(&mut raw, true);
+        assert_eq!(
+            raw.events.len(),
+            2,
+            "a field has the keyboard: Tab moves on"
+        );
+        let mut raw = tab(crate::editor::viewport_id());
+        hold_tab(&mut raw, false);
+        assert_eq!(raw.events.len(), 2, "another window keeps its Tab");
+    }
 
     /// Every function key a command runs on is in the list the machine is never given: one left
     /// off would also be typed into BASIC. The list was kept by hand beside the keys it had to

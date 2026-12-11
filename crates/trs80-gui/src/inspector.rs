@@ -457,4 +457,46 @@ mod tests {
         );
         h.state().session.shutdown();
     }
+
+    /// Tab from the machine moves the keyboard nowhere, even onto a pane full of controls; Tab
+    /// from a field someone clicked into still moves to the next. A pane's first button took
+    /// the keyboard at one Tab, and then the Space bar that BASIC needs pressed it.
+    #[test]
+    fn tab_from_the_machine_stays_with_the_machine() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = sidebar();
+        h.state_mut().window.pane = Pane::Storage;
+        h.run();
+        // Into the frame's own input, as eframe hands it to the hook: `key_press` queues it
+        // where the hook never sees it.
+        let tab = |h: &mut egui_kittest::Harness<'static, App>| {
+            let focused = h.ctx.memory(|m| m.focused()).is_some();
+            h.input_mut().events.push(egui::Event::Key {
+                key: egui::Key::Tab,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+            crate::input::hold_tab(h.input_mut(), focused);
+            h.run();
+            h.ctx.memory(|m| m.focused())
+        };
+        for _ in 0..3 {
+            assert_eq!(tab(&mut h), None, "Tab took the keyboard from the machine");
+        }
+        h.get_all_by_role(egui::accesskit::Role::TextInput)
+            .next()
+            .expect("a field on the Storage pane")
+            .click();
+        h.run();
+        let field = h.ctx.memory(|m| m.focused());
+        assert!(field.is_some(), "the click focused the field");
+        let next = tab(&mut h);
+        assert!(
+            next.is_some() && next != field,
+            "Tab in a field moved on: {next:?}"
+        );
+        h.state().session.shutdown();
+    }
 }

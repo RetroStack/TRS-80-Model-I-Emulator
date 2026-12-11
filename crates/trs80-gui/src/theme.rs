@@ -235,7 +235,9 @@ pub(crate) fn visuals(dark: bool) -> Visuals {
     } else {
         Visuals::light()
     };
-    let radius = CornerRadius::same(6);
+    // 4 rather than Lectern's 6: egui rounds a checkbox's 14-point box with the same radius as a
+    // button, and at 6 the box came out as round as a radio button.
+    let radius = CornerRadius::same(4);
     // Opaque shades of the control, a step and two towards the text, so hovered and pressed are
     // told from rest without the window showing through.
     let (towards, steps) = match dark {
@@ -541,10 +543,33 @@ pub(crate) mod tests {
             assert_eq!(v.warn_fg_color, p.warn);
             assert_eq!(v.error_fg_color, p.error);
             assert_eq!(v.weak_text_color, Some(p.secondary));
-            assert_eq!(v.widgets.inactive.corner_radius, CornerRadius::same(6));
+            assert_eq!(v.widgets.inactive.corner_radius, CornerRadius::same(4));
             assert_eq!(v.menu_corner_radius, CornerRadius::same(8));
             assert_eq!(v.window_corner_radius, CornerRadius::same(10));
             assert_eq!(Palette::of(&v), p);
+        }
+    }
+
+    /// A checkbox is drawn as a rounded square, not a circle: its corners leave straight edges
+    /// between them at the size egui draws it. At a radius of 6 the 14-point box came out as
+    /// round as a radio button, and an unticked "fitted" read as an empty choice among radio rows.
+    #[test]
+    fn a_checkbox_stays_square_beside_a_radio_button() {
+        for theme in [Theme::Light, Theme::Dark] {
+            let style = style(theme);
+            let box_side = style.spacing.icon_width;
+            for (state, look) in [
+                ("at rest", &style.visuals.widgets.inactive),
+                ("hovered", &style.visuals.widgets.hovered),
+                ("pressed", &style.visuals.widgets.active),
+            ] {
+                let corners = 2.0 * f32::from(look.corner_radius.nw);
+                assert!(
+                    corners <= 0.6 * box_side,
+                    "{theme:?} {state}: corners of {corners} leave no straight edge on a \
+                     {box_side}-point box"
+                );
+            }
         }
     }
 

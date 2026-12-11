@@ -21,7 +21,8 @@ This entry grows as each phase lands.
   - colour roles for light and dark: the window, a group, a control, a field, a floating window,
     hairlines, text, secondary text, the accent, warnings and failures;
   - a type scale with body text at 13 points and captions at 10;
-  - the spacing of a native form, and rounded controls;
+  - the spacing of a native form, and rounded controls, at a radius that leaves a checkbox
+    square rather than as round as a radio button;
   - the system blue as the one accent.
 
   Every text role reads at 4.5:1 or better on every surface it sits on, in both themes, and the

@@ -1,7 +1,8 @@
 //! `trs80 basic` — tokenise, detokenise, or inject and run a BASIC program.
 
-use crate::asm::{emit, geometry, level_two_geometry, Status};
-use crate::container::{read_tape, write_tape, Container};
+use crate::container::{
+    emit, geometry, level_two_geometry, read_tape, write_tape, Container, Status,
+};
 use crate::{print_screen, MachineArgs};
 use anyhow::{bail, Result};
 use clap::{Args, Subcommand};

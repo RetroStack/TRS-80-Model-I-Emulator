@@ -5,7 +5,7 @@
 //! three times over.
 
 use anyhow::{bail, Result};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use trs80_tape::pulse::Geometry;
 use trs80_tape::Format;
 
@@ -168,6 +168,66 @@ mod tests {
                 e.contains(name) && e.contains(".cas") && e.contains(".cmd"),
                 "{e}"
             );
+        }
+    }
+}
+
+pub fn geometry(baud: u32) -> Result<Geometry> {
+    Ok(match baud {
+        500 => Geometry::BAUD_500,
+        250 => Geometry::BAUD_250,
+        other => bail!("baud must be 500 or 250, got {other}"),
+    })
+}
+
+/// The speed for a tape framed as Level II frames one, a BASIC or a SYSTEM tape: 500 baud
+/// only. At 250, Level I's speed, such a tape loads on neither machine: Level II reads 500,
+/// and Level I's `CLOAD` takes a frame of its own, with no `D3` markers and no records. Both
+/// writers used to write it without a word.
+pub fn level_two_geometry(baud: u32) -> Result<Geometry> {
+    if baud == 250 {
+        bail!(
+            "--baud 250 is Level I's speed, and this writes a Level II tape, which loads at \
+             500 baud only (Level I's CLOAD reads a different format); leave out --baud"
+        );
+    }
+    geometry(baud)
+}
+
+/// Write to a file, or to stdout for `-`.
+pub fn emit(path: &std::path::Path, bytes: &[u8], status: Status) -> Result<()> {
+    if path.as_os_str() == "-" {
+        std::io::Write::write_all(&mut std::io::stdout().lock(), bytes)?;
+    } else {
+        crate::write_file(path, bytes)?;
+        status.say(format_args!("  wrote {}", path.display()));
+    }
+    Ok(())
+}
+
+/// Where a subcommand's status lines go.
+///
+/// Stdout, unless an output named `-` is sending data down it: then stderr, so the data
+/// comes out clean. `basic tokenize p.bas -o - > p.bin` wrote a file that began with the
+/// summary line, and `asm x.asm --symbols -` printed the summary above the table.
+#[derive(Clone, Copy)]
+pub struct Status {
+    to_stderr: bool,
+}
+
+impl Status {
+    /// For a command writing to `outputs`.
+    pub fn around<'a>(outputs: impl IntoIterator<Item = &'a PathBuf>) -> Status {
+        Status {
+            to_stderr: outputs.into_iter().any(|p| p.as_os_str() == "-"),
+        }
+    }
+
+    pub fn say(self, line: impl std::fmt::Display) {
+        if self.to_stderr {
+            eprintln!("{line}");
+        } else {
+            println!("{line}");
         }
     }
 }

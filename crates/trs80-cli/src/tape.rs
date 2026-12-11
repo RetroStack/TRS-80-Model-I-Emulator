@@ -1,7 +1,6 @@
 //! `trs80 tape` — convert between containers, inspect a tape, or pull a file off one.
 
-use crate::asm::{emit, geometry, Status};
-use crate::container::{read_tape, write_tape, Container};
+use crate::container::{emit, geometry, read_tape, write_tape, Container, Status};
 use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
 use std::path::{Path, PathBuf};

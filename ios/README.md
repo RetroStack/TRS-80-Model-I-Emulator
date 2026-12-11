@@ -82,11 +82,15 @@ sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
 
 ### Then
 
-Open `TRS80.xcodeproj` and run, or:
+Open `TRS80.xcodeproj` and run, or build for the simulator, which needs no signing:
 
 ```sh
-xcodebuild -scheme TRS80 -destination 'generic/platform=iOS' build
+xcodebuild -scheme TRS80 -destination 'generic/platform=iOS Simulator' build
 ```
+
+A device build signs automatically and so needs a development team, chosen in Xcode under
+Signing & Capabilities. To check that the device slice builds and links without one, add
+`CODE_SIGNING_ALLOWED=NO` to `-destination 'generic/platform=iOS'`.
 
 A build phase runs `rust/build-rust.sh`, which builds the emulator for whichever platform
 and architecture Xcode is currently building — one target, not four, so an incremental
@@ -110,28 +114,31 @@ Or the two halves by hand:
 ```sh
 cargo test -p trs80-mobile                              # from the repository root
 cd rust && cargo test                                   # the C ABI itself
-xcodebuild -scheme TRS80 -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M4)' test
+xcodebuild -scheme TRS80 -destination 'platform=iOS Simulator,name=<simulator>' test
 ```
 
-`test.sh` runs all three. CI runs the two Rust ones (the shared crate with the root
+`<simulator>` is one `xcrun simctl list devices available` names. `test.sh` runs all three. CI
+runs the two Rust ones (the shared crate with the root
 workspace, the bridge in its `bridges` job), but the simulator pass runs nowhere else, so
-`./test.sh` is what checks the two languages against each other. It picks whatever iPhone
-simulator the machine actually has, rather than naming one that a later Xcode may not ship.
+`./test.sh` is what checks the two languages against each other. It picks the first numbered iPhone
+simulator the machine has, rather than naming one that a later Xcode may not ship.
 
 `cargo test` needs no simulator and covers everything that decides what the app *does*,
 because that is all in Rust: the sandbox rule, the frame cache, the lamp logic, the
 keyboard layout, the audio ring, and the ABI's behaviour on a freed handle. The Xcode tests
 cover the boundary between the two languages, which nothing else checks — see below.
 
-Run the Xcode tests on the **simulator**. The contract tests read `ffi.rs` and `trs80.h`
-from the build machine's filesystem, which the simulator shares and a device does not.
+Run the Xcode tests on the **simulator**. The contract tests read source files from the build
+machine's filesystem, which the simulator shares and a device does not: the bridge's `ffi.rs`
+and `trs80.h`, the shared crate's `abi.rs`, `audio.rs`, `keys.rs`, `pad.rs`, `syntax.rs`,
+`theme.rs` and `emu/`, the core's video constants, and the app's own Swift files.
 
 ### What has actually been run, and what has not
 
 Worth stating plainly, because "it compiles" and "it works" are different claims and the gap is
 where this port's remaining risk lives.
 
-Run: the app builds, installs, launches and passes its 14 tests in an iOS 26.3 simulator
+Run: the app builds, installs, launches and passes its unit tests in an iOS 26.3 simulator
 (iPhone 17 Pro, on an Intel host, Xcode 26.3), and the arm64 device slice builds and links
 (`xcodebuild build -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO`).
 
@@ -151,10 +158,13 @@ tests check the library, not the app's instance of it.
 
 ```
 ios/
+  test.sh        everything in this folder that can be tested, tested
   rust/          A Rust static library: the C ABI over crates/trs80-mobile
+    build-rust.sh    Xcode's build phase: the one target Xcode is building
     src/lib.rs       re-exports the shared half
     src/ffi.rs       type conversion, and nothing else
     include/trs80.h  the boundary, hand-written and pinned by a test
+    include/module.modulemap   the header as the `TRS80Core` module Swift imports
     tests/app_icon.rs   the app icon, painted from the shared drawing
   TRS80/         The SwiftUI app
   TRS80Tests/    The contract tests

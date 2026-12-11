@@ -42,7 +42,7 @@ for arg in "$@"; do
     case "$arg" in
         --rust-only) rust_only=true ;;
         --strict) strict=true ;;
-        -h|--help) sed -n '2,13p' "$0" | sed 's/^#\{1,2\} \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '3,7p' "$0" | sed 's/^#\{1,2\} \{0,1\}//'; exit 0 ;;
         *) echo "error: unknown option $arg (try --help)" >&2; exit 2 ;;
     esac
 done

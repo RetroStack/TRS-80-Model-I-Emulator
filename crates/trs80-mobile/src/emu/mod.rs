@@ -50,6 +50,7 @@ const PRINTOUT_SHOWN: usize = 16 * 1024;
 use trs80_host::{MachineView, Session, Speed};
 mod assembly;
 mod gamepad;
+mod sound;
 
 /// How long a press of Pause or Run is believed over what the machine last published.
 ///
@@ -962,66 +963,6 @@ impl Emu {
         };
         self.speed = ratio.max(0.0);
         self.session.set_speed(speed);
-    }
-
-    // ---- sound ----------------------------------------------------------------------
-
-    /// Open or close the audio path.
-    ///
-    /// Closed on every launch, which is deliberate and is what the sound lamp is for: a
-    /// phone that made noise the moment it was opened would be the wrong default — and on
-    /// a device with a silent switch, one that made noise anyway would be worse. "Why can
-    /// I not hear anything" has a visible answer in the status row.
-    ///
-    /// The cassette-port *capture* runs either way, so a recording still works and the
-    /// app can still say what was played with the sound off.
-    pub fn set_audio(&mut self, on: bool) -> Result<(), String> {
-        if on == self.audio_on() {
-            return Ok(());
-        }
-        if on {
-            self.port.ring().flush();
-            self.plug_audio();
-        } else {
-            self.session.with(|c| c.set_audio(None));
-        }
-        self.port.set_on(on);
-        Ok(())
-    }
-
-    /// Give the machine the port's ring to play into.
-    fn plug_audio(&self) {
-        let sink = RingSink(Arc::clone(self.port.ring()));
-        self.session.with(|c| c.set_audio(Some(Box::new(sink))));
-    }
-
-    pub fn audio_on(&self) -> bool {
-        self.port.on()
-    }
-
-    /// A share of the port the audio thread pulls from, for the app to take when sound starts.
-    /// The audio thread pulls only through this, never through the machine: see [`AudioPort`].
-    pub fn audio_port(&self) -> Arc<AudioPort> {
-        Arc::clone(&self.port)
-    }
-
-    /// Fill an audio callback's buffer, as [`AudioPort::pull`]. For tests and the app's own
-    /// thread; the audio thread pulls through [`audio_port`](Self::audio_port).
-    pub fn pull_audio(&self, out: &mut [f32]) -> usize {
-        self.port.pull(out)
-    }
-
-    /// Frames the machine produced faster than the device could take them.
-    ///
-    /// Not an error on its own: above 1x the machine always outruns a 44.1 kHz device,
-    /// and the bridge's drift servo resamples to match within a fraction of a second.
-    /// Worth showing only if it keeps climbing at 1x, which means the device is starved.
-    pub fn audio_dropped(&self) -> u64 {
-        if self.audio_on() {
-            self.port.ring().dropped()
-        } else {
-            0
-        }
     }
 
     // ---- files ----------------------------------------------------------------------

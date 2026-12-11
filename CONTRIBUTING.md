@@ -74,7 +74,7 @@ message lists them. They are concentrated here:
 
 | Surface | Where the assertions are |
 |---|---|
-| Agent | `crates/trs80-agent/tests/tooling.rs`, and the test modules in `src/lib.rs` and `src/asm/mod.rs` |
+| Agent | `crates/trs80-agent/tests/tooling.rs`, and the test modules in `src/lib.rs`, `src/asm/tests.rs` and `src/asm/breaks/tests.rs` |
 | MCP | the test module in `crates/trs80-mcp/src/lib.rs` |
 | Chat | `crates/trs80-chat/src/chat/tests.rs`, and the test module in `src/chat/settings.rs` |
 | Command line | `crates/trs80-cli/tests/` |

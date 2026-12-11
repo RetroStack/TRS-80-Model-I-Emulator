@@ -820,7 +820,7 @@ impl Emu {
         &self.pixels
     }
 
-    /// What is on the screen, as text — for the share sheet, and for a screen reader.
+    /// What is on the screen, as text, for a screen reader.
     pub fn screen_text(&self) -> String {
         self.session
             .screen_text(CellRect::FULL, TextEncoding::Ascii, true)
@@ -1939,6 +1939,9 @@ impl Emu {
                     "id": p.id(), "name": p.name(), "keyed": p.keyed(),
                     "hint": p.key_hint(), "sends": p.sends(),
                     "open_list": !p.list_needs_key(),
+                    // Where Ollama is looked for on this machine: the chat crate's default.
+                    "address": (*p == Provider::Ollama)
+                        .then_some(trs80_chat::providers::OLLAMA_ADDRESS),
                 })
             })
             .collect();

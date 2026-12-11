@@ -62,9 +62,11 @@ final class ChatModel {
     private var defaults: UserDefaults { .standard }
     private var provider: String { defaults.string(forKey: Self.providerKey) ?? providers.first?.id ?? "" }
     private var model: String { defaults.string(forKey: Self.modelKey) ?? "" }
-    private var address: String { defaults.string(forKey: Self.addressKey) ?? Self.ollama }
+    private var address: String { defaults.string(forKey: Self.addressKey) ?? ollama }
 
     func providerOf(_ id: String) -> ChatProvider? { providers.first { $0.id == id } }
+    /// Where Ollama is looked for until another address is saved: the chat crate's default.
+    private var ollama: String { providers.lazy.compactMap(\.address).first ?? "" }
 
     /// Begins the chat, the first time the tab is shown, with the skills kept from an earlier run.
     /// With no key kept, or nothing to choose a model from, the settings open by themselves.
@@ -330,7 +332,7 @@ final class ChatModel {
             form.said = (ChatKeys.sentence(ChatKeys.malformed), true)
             return
         }
-        if form.address.trimmingCharacters(in: .whitespaces).isEmpty { form.address = Self.ollama }
+        if form.address.trimmingCharacters(in: .whitespaces).isEmpty { form.address = ollama }
         form.said = nil
         form.saving = .checking
         machine.chatCheck(provider: p.id, address: form.address.trimmingCharacters(in: .whitespaces))
@@ -373,7 +375,7 @@ final class ChatModel {
     private func apply() {
         guard let form else { return }
         let address = form.address.trimmingCharacters(in: .whitespaces)
-        let chosen = address.isEmpty ? Self.ollama : address
+        let chosen = address.isEmpty ? ollama : address
         let model = form.model.trimmingCharacters(in: .whitespaces)
         defaults.set(form.provider, forKey: Self.providerKey)
         defaults.set(model, forKey: Self.modelKey)
@@ -428,7 +430,6 @@ final class ChatModel {
     private static let providerKey = "chat.provider"
     private static let modelKey = "chat.model"
     private static let addressKey = "chat.address"
-    private static let ollama = "http://localhost:11434"
     private static let pollMilliseconds = 100
 }
 

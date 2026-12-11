@@ -62,7 +62,8 @@ import org.retrostack.trs80.R
  * ## The order
  *
  * Power, Reset, Pause, then the speed, then the media group, then — held against the
- * right-hand edge — full screen, the debugger and the settings. It is the order of how
+ * right-hand edge — the keyboard, the pad, the assembler, the debugger and the settings. It is
+ * the order of how
  * often a thing is reached for, with the two that open another screen last so they are
  * not next to Reset.
  *

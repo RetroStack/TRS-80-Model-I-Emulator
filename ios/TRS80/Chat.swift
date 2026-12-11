@@ -13,6 +13,8 @@ struct ChatProvider: Equatable, Identifiable {
     let sends: String
     /// Whether its models can be listed without a key. The others' wait until one is kept.
     let openList: Bool
+    /// Where it is looked for by default, for one on this machine: Ollama's.
+    var address: String? = nil
 
     static func all(_ json: String) -> [ChatProvider] {
         let rows = Readout.rows("chat providers", json) ?? []
@@ -23,7 +25,8 @@ struct ChatProvider: Equatable, Identifiable {
                 keyed: o["keyed"] as? Bool ?? false,
                 hint: o["hint"] as? String ?? "",
                 sends: o["sends"] as? String ?? "",
-                openList: o["open_list"] as? Bool ?? false
+                openList: o["open_list"] as? Bool ?? false,
+                address: o["address"] as? String
             )
         }
     }

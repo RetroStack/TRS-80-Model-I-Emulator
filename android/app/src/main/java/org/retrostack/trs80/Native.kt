@@ -470,8 +470,8 @@ object Native {
 
         /**
          * The machine presets. Static — it describes the build, not a machine — so it may
-         * be asked with a zero handle, which is what lets the first-run sheet offer a
-         * choice before anything has started.
+         * be asked with a zero handle: the settings sheet lists the machines without asking
+         * the running one.
          */
         const val PRESETS = 5
 

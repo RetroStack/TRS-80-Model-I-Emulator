@@ -394,6 +394,70 @@ class NativeContractTest {
         val dropped = Regex("""let _ = env\.set_\w+_array_region""").findAll(bridge).count()
         assertEquals("array writes whose failure is thrown away", 0, dropped)
     }
+
+    /**
+     * Every key the machine's JSON is read by is one Rust writes: by hand in the bridge or in
+     * the agent's replies, or as the field of a type serde names after it, the pad's in
+     * camelCase.
+     *
+     * Read with `opt` like the store's, so a key renamed on one side only would read as false or
+     * empty with nothing thrown: a drive would show as absent, a setting as off.
+     */
+    @Test
+    fun `the machine's JSON is read by the keys Rust writes`() {
+        val written = mutableSetOf<String>()
+        for (dir in listOf("trs80-mobile/src", "trs80-agent/src/tools")) {
+            for (f in File("../../crates/$dir").listFiles()!!.filter { it.name.endsWith(".rs") }) {
+                val text = f.readText()
+                Regex(""""(\w+)":""").findAll(text).forEach { written += it.groupValues[1] }
+                Regex("""\["(\w+)"\]\s*=""").findAll(text).forEach { written += it.groupValues[1] }
+            }
+        }
+        val typed = listOf(
+            "trs80-core/src/config.rs",
+            "trs80-core/src/regs.rs",
+            "trs80-mobile/src/pad.rs",
+            "trs80-agent/src/browse.rs",
+        )
+        for (path in typed) {
+            val text = File("../../crates/$path").readText()
+            Regex("""(?m)^\s*pub (\w+):""").findAll(text).forEach { m ->
+                val field = m.groupValues[1]
+                written += field
+                written += Regex("_(\\w)").replace(field) { it.groupValues[1].uppercase() }
+            }
+        }
+        val read = Regex("""\b(?:opt\w+|get\w+|isNull|has)\("(\w+)"""")
+            .findAll(File("src/main/java/org/retrostack/trs80/Machine.kt").readText())
+            .map { it.groupValues[1] }
+            .toSet()
+        assertTrue("no keys were found to check", read.size > 40)
+        assertEquals("read but never written: ${read - written}", emptySet<String>(), read - written)
+    }
+
+    /**
+     * What the pad reads in place of a missing setting is the pad's own default: the bridge
+     * always writes them, and these stand in only when it cannot answer.
+     */
+    @Test
+    fun `the pad's fallbacks are the pad's defaults`() {
+        val defaults = File("../../crates/trs80-mobile/src/pad.rs").readText()
+            .substringAfter("impl Default for Pad")
+        val machine = File("src/main/java/org/retrostack/trs80/Machine.kt").readText()
+        for ((rust, kotlin) in listOf("opacity" to "opacity", "scale" to "scale", "dead_zone" to "deadZone")) {
+            val want = Regex("""\b$rust: (\d+),""").find(defaults)!!.groupValues[1]
+            assertTrue("$kotlin falls back to other than $want", machine.contains("""optInt("$kotlin", $want)"""))
+        }
+    }
+
+    /** Ollama's address on this machine is the chat crate's, sent with the providers. */
+    @Test
+    fun `ollama's default address comes from the bridge`() {
+        val tab = File("src/main/java/org/retrostack/trs80/ui/ChatTab.kt").readText()
+        assertTrue("the app keeps its own copy", !tab.contains("localhost:11434"))
+        assertTrue("the providers do not carry it", chat.contains(""""address":"""))
+    }
+
 }
 
 /**
@@ -474,4 +538,5 @@ class LampTest {
         assertEquals(end("SLIDER_LOW"), org.retrostack.trs80.ui.SLIDER_LOW, 0.0)
         assertEquals(end("SLIDER_HIGH"), org.retrostack.trs80.ui.SLIDER_HIGH, 0.0)
     }
+
 }

@@ -144,9 +144,12 @@ class ChatTabState(
 
     private val provider get() = savedProvider(prefs.getString(PROVIDER, null), providers).first
     private val model get() = prefs.getString(MODEL, null) ?: ""
-    private val address get() = prefs.getString(ADDRESS, null) ?: OLLAMA
+    private val address get() = prefs.getString(ADDRESS, null) ?: ollama
 
     fun providerOf(id: String): ChatProvider? = providers.firstOrNull { it.id == id }
+
+    /** Where Ollama is looked for until another address is saved: the chat crate's default. */
+    private val ollama: String = providers.firstNotNullOfOrNull { it.address } ?: ""
 
     /**
      * Begins the chat, the first time the tab is shown, with the skills kept from an earlier run.
@@ -378,7 +381,7 @@ class ChatTabState(
             form.said = asSentence(ChatKeys.MALFORMED) to true
             return
         }
-        if (form.address.isBlank()) form.address = OLLAMA
+        if (form.address.isBlank()) form.address = ollama
         form.said = null
         form.saving = Saving.CHECKING
         machine.chatCheck(p.id, form.address.trim())
@@ -419,7 +422,7 @@ class ChatTabState(
     /** Uses what the settings say, and closes them. A provider with no model gets one listed. */
     private fun apply() {
         val form = form ?: return
-        val address = form.address.trim().ifEmpty { OLLAMA }
+        val address = form.address.trim().ifEmpty { ollama }
         prefs.edit()
             .putString(PROVIDER, form.provider)
             .putString(MODEL, form.model.trim())
@@ -480,7 +483,6 @@ class ChatTabState(
         const val PROVIDER = "chat.provider"
         const val MODEL = "chat.model"
         const val ADDRESS = "chat.address"
-        const val OLLAMA = "http://localhost:11434"
         const val POLL_MS = 100L
     }
 }

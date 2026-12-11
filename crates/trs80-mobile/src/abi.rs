@@ -110,7 +110,7 @@ pub fn config_of_spec(spec: &str, saved: bool) -> Result<(MachineConfig, Option<
 }
 
 /// A readout that describes the build rather than a machine, answered with no machine at all:
-/// what lets a first-run screen offer a choice before starting one. `None` for the rest.
+/// the settings sheet lists the machines without asking the running one. `None` for the rest.
 pub fn static_readout(what: i32) -> Option<String> {
     Some(match what {
         TEXT_PRESETS => Emu::presets_json(),

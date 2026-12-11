@@ -25,6 +25,8 @@ data class ChatProvider(
     val sends: String,
     /** Whether its models can be listed without a key. The others' wait until one is kept. */
     val openList: Boolean,
+    /** Where it is looked for by default, for one on this machine: Ollama's. */
+    val address: String? = null,
 ) {
     companion object {
         fun all(json: String): List<ChatProvider> {
@@ -38,6 +40,7 @@ data class ChatProvider(
                     hint = o.optString("hint"),
                     sends = o.optString("sends"),
                     openList = o.optBoolean("open_list"),
+                    address = if (o.isNull("address")) null else o.optString("address"),
                 )
             }
         }

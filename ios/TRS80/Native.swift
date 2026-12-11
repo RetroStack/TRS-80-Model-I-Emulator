@@ -91,8 +91,8 @@ enum Native {
         case disassembly = 4
 
         /// Static — it describes the build rather than a machine — so it answers with no
-        /// handle at all. That is what lets a first-run screen offer a choice of machines
-        /// before one has been started.
+        /// handle at all: the settings sheet lists the machines without asking the running
+        /// one.
         case presets = 5
 
         /// The drawn keyboard's layout, likewise static.

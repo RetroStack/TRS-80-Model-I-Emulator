@@ -370,6 +370,62 @@ struct NativeContractTests {
         return try String(contentsOf: url, encoding: .utf8)
     }
 
+    /// Every key the machine's JSON is read by is one Rust writes: by hand in the bridge or in
+    /// the agent's replies, or as the field of a type serde names after it, the pad's in
+    /// camelCase.
+    ///
+    /// Read with optional casts like the store's, so a key renamed on one side only would read
+    /// as false or empty with nothing thrown: a drive would show as absent, a setting as off.
+    @Test("The machine's JSON is read by the keys the library writes")
+    func machineKeys() throws {
+        let crates = Self.sharedDirectory.deletingLastPathComponent()
+        var written = Set<String>()
+        for dir in ["trs80-mobile/src", "trs80-agent/src/tools"] {
+            let folder = crates.appendingPathComponent(dir)
+            for name in try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            where name.hasSuffix(".rs") {
+                let text = try String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8)
+                written.formUnion(try Regex(#""(\w+)":"#).matchesAsStrings(in: text, group: 1))
+                written.formUnion(try Regex(#"\["(\w+)"\]\s*="#).matchesAsStrings(in: text, group: 1))
+            }
+        }
+        let typed = [
+            "trs80-core/src/config.rs", "trs80-core/src/regs.rs",
+            "trs80-mobile/src/pad.rs", "trs80-agent/src/browse.rs",
+        ]
+        for path in typed {
+            let text = try String(contentsOf: crates.appendingPathComponent(path), encoding: .utf8)
+            for field in try Regex(#"(?m)^\s*pub (\w+):"#).matchesAsStrings(in: text, group: 1) {
+                written.insert(field)
+                let parts = field.split(separator: "_")
+                written.insert(String(parts[0]) + parts.dropFirst().map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined())
+            }
+        }
+        let read = Set(try Regex(#"\[\s*"(\w+)"\s*\]"#).matchesAsStrings(in: try Self.app("Machine.swift"), group: 1))
+        #expect(read.count > 40, "no keys were found to check")
+        #expect(read.subtracting(written).isEmpty, "read but never written: \(read.subtracting(written))")
+    }
+
+    /// What the pad reads in place of a missing setting is the pad's own default: the bridge
+    /// always writes them, and these stand in only when it cannot answer.
+    @Test("The pad's fallbacks are the pad's defaults")
+    func padFallbacks() throws {
+        let pad = try Self.shared("src/pad.rs")
+        let defaults = String(pad[try #require(pad.range(of: "impl Default for Pad")).upperBound...])
+        let machine = try Self.app("Machine.swift")
+        for (rust, swift) in [("opacity", "opacity"), ("scale", "scale"), ("dead_zone", "deadZone")] {
+            let want = try #require(try Regex("\\b\(rust): (\\d+),").matchesAsStrings(in: defaults, group: 1).first)
+            #expect(machine.contains("o[\"\(swift)\"] as? Int ?? \(want)"), "\(swift) falls back to other than \(want)")
+        }
+    }
+
+    /// Ollama's address on this machine is the chat crate's, sent with the providers.
+    @Test("Ollama's default address comes from the library")
+    func ollamaAddress() throws {
+        #expect(!(try Self.app("ChatTab.swift")).contains("localhost:11434"), "the app keeps its own copy")
+        #expect(try Self.chatSection().contains(#""address":"#), "the providers do not carry it")
+    }
+
     /// Every key the store's JSON is read by is one Rust writes.
     ///
     /// The JSON is read with optional casts, which answer a missing key with nil rather than
@@ -655,7 +711,7 @@ struct LibraryTests {
 
     /// The presets and the keyboard answer with no machine at all.
     ///
-    /// Which is what lets a first-run screen offer a choice before one has been started.
+    /// Which is what lets the settings sheet list the machines without asking the running one.
     @Test("The build describes itself without a machine")
     func staticReadouts() {
         let presets = Native.presets()

@@ -366,6 +366,10 @@ pub fn pieces(src: &str) -> Vec<Piece> {
                     .count();
                 // `$` with hex after it is a number; a bare `$` is the program counter,
                 // which is a value too, so both colour the same way.
+                if digits > 0 && parse_radix(&b[i + 1..i + 1 + digits], 16).is_err() {
+                    push(PieceKind::Bad, start, b.len());
+                    return out;
+                }
                 i += 1 + digits;
                 push(PieceKind::Num, start, i);
             }
@@ -374,6 +378,10 @@ pub fn pieces(src: &str) -> Vec<Piece> {
                 while i < b.len() && matches!(b[i], b'0' | b'1') {
                     i += 1;
                 }
+                if parse_radix(&b[start + 1..i], 2).is_err() {
+                    push(PieceKind::Bad, start, b.len());
+                    return out;
+                }
                 push(PieceKind::Num, start, i);
             }
             b'&' if amp_radix(b, i).is_some() => {
@@ -381,6 +389,10 @@ pub fn pieces(src: &str) -> Vec<Piece> {
                 i += 2;
                 while i < b.len() && digit_val(b[i]).is_some_and(|d| d < radix) {
                     i += 1;
+                }
+                if parse_radix(&b[start + 2..i], radix).is_err() {
+                    push(PieceKind::Bad, start, b.len());
+                    return out;
                 }
                 push(PieceKind::Num, start, i);
             }
@@ -636,6 +648,9 @@ mod tests {
         "\tBIT\t7,(IX+3)",
         "NAME\tEQU\t1+2*(3-4)",
         "\tLD\tA,'x'",
+        // `&H` with no digit after it is AND and a name, in both.
+        "\tLD\tA,&H",
+        "\tDB\t1&H",
     ];
 
     /// **The pin between the two scanners.** Whatever `pieces` thinks is a token, `line`
@@ -716,6 +731,10 @@ mod tests {
             // number is AND now.)
             "\tDEFB 0FFFFFFFFFFFFFFFFFFFFFFh",
             "\tDEFB 99999999999999999999",
+            // The prefixed forms past 64 bits, which coloured as numbers the lexer refuses.
+            "\tDEFW $FFFFFFFFFFFFFFFFFFFF",
+            "\tDEFW &HFFFFFFFFFFFFFFFFFFFF",
+            "\tDEFB %11111111111111111111111111111111111111111111111111111111111111111111",
         ] {
             assert!(
                 line(src).is_err(),

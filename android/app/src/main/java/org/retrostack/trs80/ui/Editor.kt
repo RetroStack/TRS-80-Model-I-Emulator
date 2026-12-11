@@ -33,7 +33,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -73,77 +72,6 @@ import org.retrostack.trs80.Status
 import java.io.File
 import androidx.compose.ui.res.stringResource
 import org.retrostack.trs80.R
-
-/**
- * What the editor keeps while it is closed.
- *
- * Held by the activity rather than inside the sheet, which is composed from nothing every time
- * it opens: a source typed, compiled and stopped at a breakpoint would otherwise be gone the
- * moment the sheet was closed to watch the program run. The breakpoints are not here — they are
- * lines kept in Rust, beside the machine, and they outlive the sheet on their own.
- */
-@Stable
-class EditorModel {
-    var name by mutableStateOf(DEFAULT_NAME)
-
-    /**
-     * Whether [name] was chosen: by opening a source or saving under a name. Not for the template,
-     * whose name nobody chose, so its Save asks before it replaces a file already there.
-     */
-    var named by mutableStateOf(false)
-    var build by mutableStateOf<Build?>(null)
-    var note by mutableStateOf<String?>(null)
-    var failed by mutableStateOf(false)
-
-    /** The buffer as it was when the sheet last closed, put back when it opens. */
-    var text: String = TEMPLATE
-
-    /** Whether the buffer is empty, so there is nothing to assemble. */
-    var blank by mutableStateOf(TEMPLATE.isBlank())
-
-    /**
-     * Whether it has changed since it was opened or saved. Not at first: the template is a place
-     * to start, not work to keep.
-     */
-    var unsaved by mutableStateOf(false)
-
-    /**
-     * Where a source with no `ORG` of its own goes, in hex as typed. Empty for the assembler's
-     * default, which the field shows greyed. The desktop has had this field all along.
-     */
-    var origin by mutableStateOf("")
-
-    /** Which of the panel's tabs is showing. */
-    var pane by mutableStateOf(Pane.REGISTERS)
-
-    /** Whether the panel is open, rather than folded down to its tabs. */
-    var panelOpen by mutableStateOf(true)
-
-    /** The memory browser's page, cursor and fields. */
-    val memory = MemoryState()
-
-    /**
-     * The source view while the editor is open, so the chat can read and edit what is being
-     * typed. Null while it is closed, when [text] is the buffer.
-     */
-    var live: CodeEditText? = null
-
-    /** The buffer to keep while the app is away, or null when there is nothing unsaved. */
-    internal fun draft(): Draft? =
-        if (unsaved) Draft(name, named, origin, live?.source() ?: text) else null
-
-    /** Put back a buffer kept while the app was away, still unsaved, and say so. */
-    internal fun restore(draft: Draft) {
-        name = draft.name
-        named = draft.named
-        origin = draft.origin
-        text = draft.text
-        blank = draft.text.isBlank()
-        unsaved = true
-        note = "${draft.name.substringAfterLast('/')}: put back as it was left, not yet saved"
-        failed = false
-    }
-}
 
 /**
  * An unsaved buffer, kept in a file while the app is away.
@@ -951,10 +879,10 @@ data class Build(
 private val ORIGIN: Int get() = Machine.editorStart.origin
 
 /** What the template is called until it is saved under a name of its own, from Rust. */
-private val DEFAULT_NAME: String get() = Machine.editorStart.name
+internal val DEFAULT_NAME: String get() = Machine.editorStart.name
 
 /** What an assembly source can be called, here and in the source strip, from the host. */
 private val SOURCE_EXTENSIONS: Set<String> get() = Machine.editorStart.extensions
 
 /** What a new buffer holds: the agent's template, from Rust, as the desktop's would be. */
-private val TEMPLATE: String get() = Machine.editorStart.template
+internal val TEMPLATE: String get() = Machine.editorStart.template

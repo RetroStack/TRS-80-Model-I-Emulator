@@ -198,6 +198,8 @@ struct NativeContractTests {
             ("TEXT_KEYS", .keys),
             ("TEXT_PRINTOUT", .printout),
             ("TEXT_THEME", .theme),
+            ("TEXT_CHAT_SETTINGS", .chatSettings),
+            ("TEXT_LICENCES", .licences),
         ]
         for (name, text) in pairs {
             #expect(try Self.constant(name, in: abi) == Int(text.rawValue), "\(name)")
@@ -357,9 +359,10 @@ struct NativeContractTests {
         try shared("src/emu/store.rs")
     }
 
-    /// The part of `emu/` that answers for the chat: its jobs, its state and its providers.
+    /// The part of `emu/` that answers for the chat: its jobs, its state and its providers, and its
+    /// settings on the shared controller.
     static func chatSection() throws -> String {
-        try shared("src/emu/chat.rs")
+        try shared("src/emu/chat.rs") + shared("src/emu/chat_settings.rs")
     }
 
     /// The Rust side of the bridge, `emu/`, read as one text: what is declared or written in any

@@ -427,9 +427,12 @@ enum {
     TRS80_TEXT_TAPE_HINT = 15,
     /** What Setup offers that is not on or off, as JSON. Static: no machine needed. */
     TRS80_TEXT_SETUP_CHOICES = 16,
-    /** Which engine this is, as JSON: version, commit, snapshot format, target, report link. Static. */
+    /**
+     * Which engine this is, as JSON: its name, version, commit, snapshot format, target, report
+     * link and the copyright lines. Static.
+     */
     TRS80_TEXT_ABOUT = 17,
-    /** What "Copy diagnostics" carries after the app's own lines, as text. */
+    /** What "Copy Diagnostics" carries after the app's own lines, as text. */
     TRS80_TEXT_DIAGNOSTICS = 18,
     /** What a hardware keyboard's keys press on this machine, as JSON. */
     TRS80_TEXT_KEYS = 19,
@@ -437,6 +440,10 @@ enum {
     TRS80_TEXT_PRINTOUT = 20,
     /** The colours the lamps and the highlights are drawn in, by role, as JSON. Static. */
     TRS80_TEXT_THEME = 21,
+    /** The chat's settings as the Chat page draws them, as JSON. */
+    TRS80_TEXT_CHAT_SETTINGS = 22,
+    /** The project's licence and NOTICE.md, as JSON: `{"licences": [{"title", "text"}]}`. Static. */
+    TRS80_TEXT_LICENCES = 23,
 };
 
 /** A readout, as text. Caller frees. `addr` and `count` are only used by DISASM. */
@@ -581,14 +588,6 @@ char *trs80_store_switch(trs80_t *handle, const char *id);
  */
 
 /**
- * Talk to the provider `provider`, by its id, with `model`, and find Ollama at `address`. The
- * first call begins the conversation. False, with the reason in trs80_last_error, for a provider
- * there is no such thing as.
- */
-bool trs80_chat_setup(trs80_t *handle, const char *provider, const char *model,
-                      const char *address);
-
-/**
  * Keep the chat's downloaded skills in the file at `path`, and use the ones kept there. Nothing is
  * fetched: only TRS80_CHAT_SKILLS_CHECK and TRS80_CHAT_SKILLS_DOWNLOAD go to GitHub.
  */
@@ -666,12 +665,33 @@ enum {
 void trs80_chat_do(trs80_t *handle, int what);
 
 /**
- * Check the key typed for `provider` before it is kept, or with `list`, list the models it offers
- * that can call tools. For Ollama, at `address`. False, with the reason in trs80_last_error, for a
- * provider there is no such thing as.
+ * The chat's settings, on the desktop's controller (the mobile crate's emu/chat_settings.rs).
+ * trs80_chat_begin begins the chat with what the app remembered and the Ollama addresses off the
+ * device confirmed on an earlier run, as a JSON array. trs80_chat_settings changes the form:
+ * `open`, `close`, `toggle` or `confirm`; `provider`, `key`, `address` or `model`, set to `value`;
+ * `save`, `forget` or `list_again`. What they say is TEXT_CHAT_SETTINGS. Each is false, with the
+ * reason in trs80_last_error, for what it cannot do.
  */
-bool trs80_chat_ask_provider(trs80_t *handle, const char *provider, const char *address,
-                             bool list);
+bool trs80_chat_begin(trs80_t *handle, const char *provider, const char *model,
+                      const char *address, const char *confirmed);
+bool trs80_chat_settings(trs80_t *handle, const char *action, const char *value);
+
+/**
+ * The next thing the settings ask of the app, as JSON, or NULL: `look_up`, `keep` or `forget` a
+ * provider's key, answered with trs80_chat_answer; `confirmed` Ollama addresses and `remember`
+ * what is in use, to be kept for the next run. Caller frees.
+ */
+char *trs80_chat_want(trs80_t *handle);
+
+/**
+ * The answer to a want: `want` is `look_up`, `keep` or `forget`, for `provider`; `outcome` is
+ * `kept` or `none` for a look-up, `done` for a key kept or forgotten, or `failed` with `why`.
+ */
+bool trs80_chat_answer(trs80_t *handle, const char *want, const char *provider,
+                       const char *outcome, const char *why);
+
+/** The key typed for `provider` that its check carries, or NULL. Caller frees. */
+char *trs80_chat_typed_key(trs80_t *handle, const char *provider);
 
 #ifdef __cplusplus
 }

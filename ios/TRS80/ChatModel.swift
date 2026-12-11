@@ -1,35 +1,14 @@
 import SwiftUI
 
-/// Where a Save has got.
-enum Saving { case idle, checking, keeping }
-
-/// The chat's settings, while they are open.
-@Observable
-final class ChatForm {
-    var provider: String
-    /// The key as typed. Never shown, and kept nowhere until its check has passed.
-    var key = ""
-    var address: String
-    var model: String
-    var saving = Saving.idle
-    /// What the settings last had to say, and whether it is a failure.
-    var said: (text: String, failed: Bool)?
-
-    init(provider: String, model: String, address: String) {
-        self.provider = provider
-        self.model = model
-        self.address = address
-    }
-}
-
 /// What the Chat tab keeps while the editor is closed, and the jobs it carries.
 ///
 /// Held by `ContentView`, as the store's model is: an answer still coming when the editor closes
 /// must still be carried, or the conversation would wait on it for ever. What to send, what came
-/// back and what happens next are Rust's (see `emu/chat.rs`). This carries each request over
+/// back and what happens next are Rust's (see `emu/chat.rs`), and so is the settings' flow, on the
+/// desktop's own controller (`emu/chat_settings.rs`). This carries each request over
 /// `ChatCarrier`, adding the key the request names, answers the model's calls on the source, and
-/// keeps the settings: the provider, model and Ollama's address in the app's defaults, the key in
-/// `ChatKeys`.
+/// does what the settings ask: the key in `ChatKeys`, and the provider, model, Ollama's address
+/// and the confirmed addresses in the app's defaults.
 ///
 /// Every call into the machine is made on the main actor; the HTTP and the Keychain never are.
 @MainActor
@@ -42,12 +21,12 @@ final class ChatModel {
     /// What the tab draws, read again whenever the chat's version moves.
     private(set) var state = ChatState()
     var prompt = ""
-    private(set) var form: ChatForm?
-    /// Whether each provider has a key kept, once looked up.
-    private(set) var kept: [String: Bool] = [:]
-
-    /// Providers whose kept key can no longer be read, and why, for the settings to say.
-    private(set) var unreadable: [String: String] = [:]
+    /// What the settings say, read again after every change: their form while it is open.
+    private(set) var settings = ChatSettingsState()
+    /// The key as typed in the form. Never shown, and handed to the form as it is typed.
+    private(set) var key = ""
+    /// Shows Settings' Chat page: set by the view that hosts Settings.
+    @ObservationIgnored var showSettings: () -> Void = {}
 
     @ObservationIgnored private var begun = false
     @ObservationIgnored private var pumping = false
@@ -69,32 +48,27 @@ final class ChatModel {
     private var ollama: String { providers.lazy.compactMap(\.address).first ?? "" }
 
     /// Begins the chat, the first time the tab is shown, with the skills kept from an earlier run.
-    /// With no key kept, or nothing to choose a model from, the settings open by themselves.
+    /// With no key kept, or nothing to choose a model from, the settings open by themselves: the
+    /// controller asks whether a key is kept, and opens them on the answer.
     func open() {
         guard !begun else { return }
         begun = true
         if let file = Self.skillsFile() { machine.chatKeep(file) }
-        machine.chatSetup(provider: provider, model: model, address: address)
+        let confirmed = defaults.stringArray(forKey: Self.confirmedKey) ?? []
+        machine.chatBegin(provider: provider, model: model, address: address, confirmed: confirmed)
         pump()
-        let p = provider
-        if providerOf(p)?.keyed == true {
-            lookUp(p) { [weak self] has in
-                guard let self else { return }
-                if !has && self.form == nil {
-                    self.openSettings()
-                } else if has && self.model.isEmpty {
-                    self.list(p)
-                }
-            }
-        } else if model.isEmpty {
-            openSettings()
-        }
     }
 
     // MARK: - The conversation
 
-    /// Asks the model what the prompt says.
+    /// Asks the model what the prompt says. A question that would go to an Ollama off the device
+    /// that the person has not confirmed opens the settings on its address instead, saying why.
     func ask() -> Bool {
+        if settings.confirm {
+            setting("confirm")
+            showSettings()
+            return false
+        }
         guard machine.chatAsk(prompt) else { return false }
         prompt = ""
         pump()
@@ -238,8 +212,7 @@ final class ChatModel {
                 }
             }
         case "typed":
-            let typed = form.flatMap { $0.provider == p ? $0.key : nil }
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            let typed = machine.chatTypedKey(p)
             return {
                 guard let typed else {
                     throw KeyMissing(.typedKeyGone, "the key typed for \(name) has gone")
@@ -255,180 +228,118 @@ final class ChatModel {
     /// one call, where the state is the whole transcript as JSON. Typing asks on every keystroke.
     private func refresh() {
         if machine.chatVersion() != state.version { state = machine.chatState() }
-        follow()
-        fillModels()
+        let now = machine.chatSettings()
+        if now != settings { settings = now }
+        serve()
     }
 
     // MARK: - The settings
 
-    /// The gear: opens the settings, or closes them.
-    func toggleSettings() {
-        if form != nil { form = nil } else { openSettings() }
-    }
-
-    func close() { form = nil }
-
-    private func openSettings() {
-        form = ChatForm(provider: provider, model: model, address: address)
-        showing(provider)
-    }
-
-    /// The settings now show `p`: find out whether it has a key, and list its models if it can.
-    func showing(_ p: String) {
-        guard let form else { return }
-        if form.provider != p {
-            form.provider = p
-            form.key = ""
-            form.model = p == provider ? model : ""
-            form.said = nil
-            form.saving = .idle
-        }
-        guard let it = providerOf(p) else { return }
-        if it.openList { list(p) }
-        if it.keyed {
-            lookUp(p) { [weak self] has in
-                if has && !it.openList && self?.form?.provider == p { self?.list(p) }
-            }
-        }
-    }
-
-    private func list(_ p: String) {
-        let at = form.flatMap { $0.provider == p ? $0.address : nil } ?? address
-        machine.chatModels(provider: p, address: at.trimmingCharacters(in: .whitespaces))
+    /// Changes the settings, and carries whatever that asks for: a check, a list of models.
+    private func setting(_ action: String, _ value: String = "") {
+        machine.chatSettingsDo(action, value)
         pump()
     }
 
-    /// Asks for the models again, at the address as typed now, after a list that failed.
-    func listAgain() {
-        if let form { list(form.provider) }
-    }
-
-    private func lookUp(_ p: String, then: @escaping (Bool) -> Void) {
-        Task { [weak self] in
-            let state = await Task.detached { ChatKeys.state(p) }.value
-            let has: Bool
-            if case .kept = state { has = true } else { has = false }
-            self?.kept[p] = has
-            if case .unreadable(let why) = state {
-                self?.unreadable[p] = why
-            } else {
-                self?.unreadable[p] = nil
-            }
-            then(has)
-        }
-    }
-
-    /// Save: checks the key typed, keeps it once the check passes, and only then uses what the
-    /// settings say. A key whose check fails is kept nowhere.
-    func save() {
-        guard let form, let p = providerOf(form.provider) else { return }
-        let key = form.key.trimmingCharacters(in: .whitespacesAndNewlines)
-        if p.keyed && key.isEmpty {
-            if kept[p.id] == true { return apply() }
-            form.said = ("Paste a key first.", true)
-            return
-        }
-        if p.keyed && !ChatKeys.wellFormed(key) {
-            form.said = (ChatKeys.sentence(ChatKeys.malformed), true)
-            return
-        }
-        if form.address.trimmingCharacters(in: .whitespaces).isEmpty { form.address = ollama }
-        form.said = nil
-        form.saving = .checking
-        machine.chatCheck(provider: p.id, address: form.address.trimmingCharacters(in: .whitespaces))
-        pump()
-    }
-
-    /// Moves a Save on once its check has an answer.
-    private func follow() {
-        guard let form, form.saving == .checking, state.check.provider == form.provider else { return }
-        switch state.check.state {
-        case "failed":
-            form.said = (state.check.why, true)
-            form.saving = .idle
-        case "passed":
-            if providerOf(form.provider)?.keyed == true { keep(form) } else { apply() }
-        default:
-            break
-        }
-    }
-
-    private func keep(_ form: ChatForm) {
-        form.saving = .keeping
-        let (p, key) = (form.provider, form.key.trimmingCharacters(in: .whitespacesAndNewlines))
-        Task { [weak self] in
-            let kept = await Task.detached { Result { try ChatKeys.set(p, key) } }.value
-            guard let self, self.form === form else { return }
-            switch kept {
-            case .success:
-                self.kept[p] = true
-                self.unreadable[p] = nil
-                self.apply()
-            case .failure(let error):
-                form.said = (ChatKeys.sentence(error.localizedDescription), true)
-                form.saving = .idle
-            }
-        }
-    }
-
-    /// Uses what the settings say, and closes them. A provider with no model gets one listed.
-    private func apply() {
-        guard let form else { return }
-        let address = form.address.trimmingCharacters(in: .whitespaces)
-        let chosen = address.isEmpty ? ollama : address
-        let model = form.model.trimmingCharacters(in: .whitespaces)
-        defaults.set(form.provider, forKey: Self.providerKey)
-        defaults.set(model, forKey: Self.modelKey)
-        defaults.set(chosen, forKey: Self.addressKey)
-        machine.chatSetup(provider: form.provider, model: model, address: chosen)
-        self.form = nil
-        if model.isEmpty { list(form.provider) }
+    /// Changes a field of the form as it is typed in: nothing goes anywhere until Save.
+    private func type(_ field: String, _ value: String) {
+        machine.chatSettingsDo(field, value)
         refresh()
     }
 
-    func forget() {
-        guard let form else { return }
-        let p = form.provider
-        Task { [weak self] in
-            let done = await Task.detached { Result { try ChatKeys.forget(p) } }.value
-            guard let self else { return }
-            if case .success = done {
-                self.kept[p] = false
-                self.unreadable[p] = nil
-            }
-            guard self.form?.provider == p else { return }
-            switch done {
-            case .success: form.said = ("The key is forgotten.", false)
-            case .failure(let error): form.said = (ChatKeys.sentence(error.localizedDescription), true)
+    /// The gear: opens the settings, or closes them.
+    func toggleSettings() {
+        if settings.form != nil { close() } else { openSettings() }
+    }
+
+    func openSettings() {
+        key = ""
+        setting("open")
+    }
+
+    /// Closes the settings, keeping nothing typed in them.
+    func close() {
+        key = ""
+        setting("close")
+    }
+
+    /// The settings now show `p`: its form starts afresh, with no key typed.
+    func showing(_ p: String) {
+        if settings.form?.provider != p { key = "" }
+        setting("provider", p)
+    }
+
+    func typeKey(_ text: String) {
+        key = text
+        type("key", text)
+    }
+
+    func typeAddress(_ text: String) { type("address", text) }
+
+    func typeModel(_ text: String) { type("model", text) }
+
+    /// Asks for the models again, at the address as typed now, after a list that failed.
+    func listAgain() { setting("list_again") }
+
+    /// Save: checks the key typed, keeps it once the check passes, and only then uses what the
+    /// settings say. A key whose check fails is kept nowhere.
+    func save() { setting("save") }
+
+    func forget() { setting("forget") }
+
+    /// Does what the settings ask of the app: the Keychain off the main actor, the defaults.
+    private func serve() {
+        while let want = machine.chatWant() {
+            switch want {
+            case .lookUp(let p):
+                Task { [weak self] in
+                    let state = await Task.detached { ChatKeys.state(p) }.value
+                    switch state {
+                    case .kept: self?.answer("look_up", p, "kept")
+                    case .none: self?.answer("look_up", p, "none")
+                    case .unreadable(let why): self?.answer("look_up", p, "failed", why)
+                    }
+                }
+            case .keep(let p, let key):
+                Task { [weak self] in
+                    let done = await Task.detached { Result { try ChatKeys.set(p, key) } }.value
+                    self?.answered("keep", p, done)
+                }
+            case .forget(let p):
+                Task { [weak self] in
+                    let done = await Task.detached { Result { try ChatKeys.forget(p) } }.value
+                    self?.answered("forget", p, done)
+                }
+            case .confirmed(let addresses):
+                defaults.set(addresses, forKey: Self.confirmedKey)
+            case .remember(let p, let model, let address):
+                defaults.set(p, forKey: Self.providerKey)
+                defaults.set(model, forKey: Self.modelKey)
+                defaults.set(address, forKey: Self.addressKey)
             }
         }
     }
 
-    /// A model for whatever has none, once the provider's list is in: the one this project was
-    /// made with where it is there, and otherwise the newest. Rust names it.
-    private func fillModels() {
-        let list = state.models
-        guard list.state == "listed", let best = list.best else { return }
-        if let form, form.provider == list.provider, form.model.isEmpty { form.model = best }
-        if list.provider == provider && model.isEmpty {
-            defaults.set(best, forKey: Self.modelKey)
-            machine.chatSetup(provider: provider, model: best, address: address)
+    private func answer(_ want: String, _ provider: String, _ outcome: String, _ why: String = "") {
+        machine.chatAnswer(want, provider, outcome, why)
+        pump()
+    }
+
+    /// Answers a keep or a forget with how the Keychain took it.
+    private func answered(_ want: String, _ provider: String, _ done: Result<Void, Error>) {
+        switch done {
+        case .success: answer(want, provider, "done")
+        case .failure(let error): answer(want, provider, "failed", ChatKeys.sentence(error.localizedDescription))
         }
     }
 
     /// What the prompt says before anything is typed: who will be asked, or what is missing.
-    var hint: String {
-        let p = providerOf(state.provider)
-        if let p, p.keyed, unreadable[p.id] != nil {
-            return "The key kept for \(p.name) can no longer be read: save it again with the gear"
-        }
-        if let p, p.keyed, kept[p.id] == false { return "Add a key for \(p.name) with the gear" }
-        if state.model.isEmpty { return "Choose a model with the gear" }
-        return "Ask \(p?.name ?? state.provider), \(state.model)"
-    }
+    var hint: String { settings.hint }
 
     private static let providerKey = "chat.provider"
     private static let modelKey = "chat.model"
     private static let addressKey = "chat.address"
+    /// The Ollama addresses off the device the person pressed Save on.
+    private static let confirmedKey = "chat.confirmed"
     private static let pollMilliseconds = 100
 }

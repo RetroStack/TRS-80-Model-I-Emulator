@@ -212,3 +212,86 @@ struct ChatState: Equatable {
         )
     }
 }
+
+/// The chat's settings as the desktop's controller has them (`emu/chat_settings.rs`): what is in
+/// use, the hint, whether an Ollama off the device must be confirmed before anything goes to it,
+/// and the form while it is open.
+struct ChatSettingsState: Equatable {
+    var provider = ""
+    var model = ""
+    var address = ""
+    var hint = ""
+    var confirm = false
+    var form: Form?
+
+    /// The form: its provider, address and model; whether a key is typed, never the key; where a
+    /// Save has got, `idle`, `checking` or `keeping`; whether a key is kept for its provider, nil
+    /// while that is found out; and what it said, and whether that failed.
+    struct Form: Equatable {
+        var provider: String
+        var address: String
+        var model: String
+        var typed: Bool
+        var saving: String
+        var kept: Bool?
+        var said: String?
+        var failed: Bool
+        /// Whether nothing is under way: the form's buttons wait while a Save is.
+        var idle: Bool { saving == "idle" }
+    }
+
+    static func of(_ json: String) -> ChatSettingsState {
+        guard let o = Readout.object("chat settings", json) else { return ChatSettingsState() }
+        let setup = o["setup"] as? [String: Any] ?? [:]
+        let form = (o["form"] as? [String: Any]).map { f in
+            let said = f["said"] as? [String: Any]
+            return Form(
+                provider: f["provider"] as? String ?? "",
+                address: f["address"] as? String ?? "",
+                model: f["model"] as? String ?? "",
+                typed: f["typed"] as? Bool ?? false,
+                saving: f["saving"] as? String ?? "idle",
+                kept: f["kept"] as? Bool,
+                said: said?["text"] as? String,
+                failed: said?["failed"] as? Bool ?? false
+            )
+        }
+        return ChatSettingsState(
+            provider: setup["provider"] as? String ?? "",
+            model: setup["model"] as? String ?? "",
+            address: setup["address"] as? String ?? "",
+            hint: o["hint"] as? String ?? "",
+            confirm: o["confirm"] as? Bool ?? false,
+            form: form
+        )
+    }
+}
+
+/// Something only the app can do for the chat's settings: see `Machine.chatWant`.
+enum ChatWant: Equatable {
+    /// Say whether a key is kept for the provider.
+    case lookUp(String)
+    /// Keep this key for the provider: its check passed.
+    case keep(String, String)
+    /// Take the provider's key away.
+    case forget(String)
+    /// Remember these Ollama addresses off the device, which the person saved, for next time.
+    case confirmed([String])
+    /// Remember what is in use for next time: provider, model and address.
+    case remember(String, String, String)
+
+    static func of(_ json: String) -> ChatWant? {
+        guard let o = Readout.object("chat want", json) else { return nil }
+        let p = o["provider"] as? String ?? ""
+        switch o["want"] as? String {
+        case "look_up": return .lookUp(p)
+        case "keep": return .keep(p, o["key"] as? String ?? "")
+        case "forget": return .forget(p)
+        case "confirmed": return .confirmed(o["addresses"] as? [String] ?? [])
+        case "remember": return .remember(p, o["model"] as? String ?? "", o["address"] as? String ?? "")
+        default:
+            Diag.warn("a chat settings request this build does not know")
+            return nil
+        }
+    }
+}

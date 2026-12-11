@@ -707,19 +707,54 @@ final class Machine {
         )
     }
 
-    /// Talk to `provider`, by its id, with `model`, and find Ollama at `address`. The first call
-    /// begins the chat. `false`, with the reason on the status bar, for a provider there is no
-    /// such thing as.
+    /// Begin the chat: `provider` with `model`, Ollama at `address`, and the Ollama addresses off
+    /// the device the person confirmed on an earlier run. Later calls change nothing. `false`,
+    /// with the reason on the status bar, for a provider there is no such thing as.
     @discardableResult
-    func chatSetup(provider: String, model: String, address: String) -> Bool {
+    func chatBegin(provider: String, model: String, address: String, confirmed: [String]) -> Bool {
         guard let h = handle else { return false }
+        let list = (try? JSONSerialization.data(withJSONObject: confirmed))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
         let ok = provider.withCString { p in
             model.withCString { m in
-                address.withCString { a in trs80_chat_setup(h, p, m, a) }
+                address.withCString { a in list.withCString { c in trs80_chat_begin(h, p, m, a, c) } }
             }
         }
         if !ok { failed(String(localized: "the chat could not begin")) }
         return ok
+    }
+
+    /// What the chat's settings say: their form, the hint, and whether Ollama must be confirmed.
+    func chatSettings() -> ChatSettingsState { ChatSettingsState.of(text(.chatSettings) ?? "{}") }
+
+    /// Change the chat's settings: `open`, `close`, `toggle` or `confirm`; `provider`, `key`,
+    /// `address` or `model`, set to `value`; `save`, `forget` or `list_again`.
+    func chatSettingsDo(_ action: String, _ value: String = "") {
+        guard let h = handle else { return }
+        let ok = action.withCString { a in value.withCString { v in trs80_chat_settings(h, a, v) } }
+        if !ok { failed(String(localized: "the chat's settings could not do that")) }
+    }
+
+    /// The next thing the chat's settings ask of the app, or nil.
+    func chatWant() -> ChatWant? {
+        guard let h = handle, let json = Native.takingString(trs80_chat_want(h)) else { return nil }
+        return ChatWant.of(json)
+    }
+
+    /// The app's answer to a want the Keychain had to settle.
+    func chatAnswer(_ want: String, _ provider: String, _ outcome: String, _ why: String = "") {
+        call { h in
+            _ = want.withCString { w in
+                provider.withCString { p in
+                    outcome.withCString { o in why.withCString { y in trs80_chat_answer(h, w, p, o, y) } }
+                }
+            }
+        }
+    }
+
+    /// The key typed for `provider` that its check carries, or nil.
+    func chatTypedKey(_ provider: String) -> String? {
+        value(nil) { h in provider.withCString { Native.takingString(trs80_chat_typed_key(h, $0)) } }
     }
 
     /// Moves on whenever anything the Chat tab shows changes.
@@ -799,21 +834,6 @@ final class Machine {
 
     /// Download the skills the settings offer, to be used and kept.
     func chatSkillsDownload() { call { trs80_chat_do($0, Native.ChatDo.skillsDownload.rawValue) } }
-
-    /// Check the key typed for `provider` before it is kept; for Ollama, that it answers at
-    /// `address`.
-    func chatCheck(provider: String, address: String) { askProvider(provider, address, list: false) }
-
-    /// List the models `provider` offers that can call tools.
-    func chatModels(provider: String, address: String) { askProvider(provider, address, list: true) }
-
-    private func askProvider(_ provider: String, _ address: String, list: Bool) {
-        guard let h = handle else { return }
-        let ok = provider.withCString { p in
-            address.withCString { a in trs80_chat_ask_provider(h, p, a, list) }
-        }
-        if !ok { failed(String(localized: "that provider is not known")) }
-    }
 
     // MARK: - Panels
 

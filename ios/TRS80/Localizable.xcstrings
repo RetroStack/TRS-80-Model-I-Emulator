@@ -129,8 +129,8 @@
     "that file could not be written" : {},
     "that machine could not be built" : {},
     "that program could not be loaded" : {},
-    "that provider is not known" : {},
     "the chat could not begin" : {},
+    "the chat's settings could not do that" : {},
     "the machine running now" : {},
     "the screenshot could not be written" : {},
     "working" : {}

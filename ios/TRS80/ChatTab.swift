@@ -162,13 +162,18 @@ func returnPressed(_ prompt: String) -> String? {
 
 struct ChatSettings: View {
     let chat: ChatModel
-    @Bindable var form: ChatForm
+    /// The form as the controller has it: every change goes to it, and comes back in this.
+    let form: ChatSettingsState.Form
     @State private var askingForget = false
     @State private var revealKey = false
 
     var body: some View {
         let provider = chat.providerOf(form.provider)
-        let idle = form.saving == .idle
+        let idle = form.idle
+        let key = Binding(get: { chat.key }, set: { chat.typeKey($0) })
+        let address = Binding(
+            get: { chat.settings.form?.address ?? "" }, set: { chat.typeAddress($0) }
+        )
         NavigationStack {
             Form {
                 Section {
@@ -182,12 +187,12 @@ struct ChatSettings: View {
                         // Shown on asking, to check a paste: it was always masked.
                         HStack {
                             if revealKey {
-                                TextField(provider.hint, text: $form.key)
+                                TextField(provider.hint, text: key)
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
                                     .accessibilityLabel("Key")
                             } else {
-                                SecureField(provider.hint, text: $form.key)
+                                SecureField(provider.hint, text: key)
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
                                     .accessibilityLabel("Key")
@@ -196,7 +201,7 @@ struct ChatSettings: View {
                                 .buttonStyle(.borderless)
                         }
                     } else {
-                        TextField("http://192.168.1.20:11434", text: $form.address)
+                        TextField("http://192.168.1.20:11434", text: address)
                             .keyboardType(.URL)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
@@ -205,30 +210,26 @@ struct ChatSettings: View {
                     ModelPicker(chat: chat, form: form)
                 } footer: {
                     if let provider, provider.keyed {
-                        if chat.unreadable[provider.id] != nil {
-                            Text("The key kept on this device can no longer be read. Save it again.")
-                        } else {
-                            switch chat.kept[provider.id] {
-                            case true?: Text("A key is kept on this device, in its Keychain.")
-                            case false?: Text("None kept yet. Save checks it, then keeps it on this device.")
-                            case nil: EmptyView()
-                            }
+                        switch form.kept {
+                        case true?: Text("A key is kept on this device, in its Keychain.")
+                        case false?: Text("None kept yet. Save checks it, then keeps it on this device.")
+                        case nil: EmptyView()
                         }
                     }
                 }
                 Section {
                     if let provider { Text(provider.sends).font(.footnote) }
                     switch form.saving {
-                    case .checking: Busy(what: "checking the key")
-                    case .keeping: Busy(what: "keeping the key")
-                    case .idle: EmptyView()
+                    case "checking": Busy(what: "checking the key")
+                    case "keeping": Busy(what: "keeping the key")
+                    default: EmptyView()
                     }
                     if let said = form.said {
-                        Text(said.text)
+                        Text(said)
                             .font(.footnote)
-                            .foregroundStyle(said.failed ? Palette.error : Color.primary)
+                            .foregroundStyle(form.failed ? Palette.error : Color.primary)
                     }
-                    if let provider, provider.keyed, chat.kept[provider.id] == true {
+                    if let provider, provider.keyed, form.kept == true {
                         Button("Forget key", role: .destructive) { askingForget = true }
                             .disabled(!idle)
                             .confirmationDialog(
@@ -270,18 +271,19 @@ struct ChatSettings: View {
 /// The model: picked from the provider's list once it is in, typed otherwise.
 private struct ModelPicker: View {
     let chat: ChatModel
-    @Bindable var form: ChatForm
+    let form: ChatSettingsState.Form
 
     var body: some View {
         let list = chat.state.models.provider == form.provider ? chat.state.models : nil
+        let model = Binding(get: { chat.settings.form?.model ?? "" }, set: { chat.typeModel($0) })
         if let list, list.state == "listed", !list.models.isEmpty {
-            Picker("Model", selection: $form.model) {
+            Picker("Model", selection: model) {
                 if form.model.isEmpty { Text("choose one").tag("") }
                 ForEach(list.models, id: \.id) { Text($0.name).tag($0.id) }
             }
             if !list.why.isEmpty { Text(list.why).font(.footnote) }
         } else {
-            TextField("a model's id", text: $form.model)
+            TextField("a model's id", text: model)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .accessibilityLabel("Model")

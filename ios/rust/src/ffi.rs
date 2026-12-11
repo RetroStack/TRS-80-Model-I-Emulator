@@ -1167,27 +1167,6 @@ unsafe fn said(
 
 // ---- the chat ---------------------------------------------------------------------------
 
-/// Talk to `provider`, by its id, with `model`, and find Ollama at `address`. The first call
-/// begins the conversation. False, with the reason in [`trs80_last_error`], for a provider there
-/// is no such thing as.
-///
-/// # Safety
-///
-/// Each string must be null or a valid NUL-terminated string.
-#[no_mangle]
-pub unsafe extern "C" fn trs80_chat_setup(
-    handle: *mut c_void,
-    provider: *const c_char,
-    model: *const c_char,
-    address: *const c_char,
-) -> bool {
-    guarded(false, || {
-        let emu = emu!(handle, false);
-        let text = |p| borrow(p).unwrap_or("");
-        told(emu.chat_setup(text(provider), text(model), text(address)))
-    })
-}
-
 /// Moves on whenever anything the Chat tab shows changes. 0 before the chat has begun.
 ///
 /// # Safety
@@ -1348,29 +1327,98 @@ pub unsafe extern "C" fn trs80_chat_do(handle: *mut c_void, what: c_int) {
     })
 }
 
-/// Check the key typed for `provider` before it is kept, or with `list`, list its models. False,
-/// with the reason in [`trs80_last_error`], for a provider there is no such thing as.
+/// Begin the chat with what the app remembered: the provider (by id), model and Ollama address,
+/// and the Ollama addresses off the device confirmed on an earlier run, as a JSON array. False,
+/// with the reason in `trs80_last_error`, for a provider there is no such thing as.
 ///
 /// # Safety
-///
-/// `provider` and `address` must each be null or a valid NUL-terminated string.
+/// `handle` is null or a live handle from `trs80_new`; each string is null or a NUL-terminated
+/// C string that outlives the call.
 #[no_mangle]
-pub unsafe extern "C" fn trs80_chat_ask_provider(
+pub unsafe extern "C" fn trs80_chat_begin(
     handle: *mut c_void,
     provider: *const c_char,
+    model: *const c_char,
     address: *const c_char,
-    list: bool,
+    confirmed: *const c_char,
 ) -> bool {
     guarded(false, || {
         let emu = emu!(handle, false);
-        let (provider, address) = (
-            borrow(provider).unwrap_or(""),
-            borrow(address).unwrap_or(""),
-        );
-        told(match list {
-            true => emu.chat_list(provider, address),
-            false => emu.chat_check(provider, address),
-        })
+        let text = |p| borrow(p).unwrap_or("");
+        told(emu.chat_begin(text(provider), text(model), text(address), text(confirmed)))
+    })
+}
+
+/// Change the chat's settings: `action` and its `value`, as `Emu::chat_settings_do` takes them.
+/// False, with the reason in `trs80_last_error`, for an action there is none of, or before the
+/// chat has begun.
+///
+/// # Safety
+/// `handle` is null or a live handle from `trs80_new`; each string is null or a NUL-terminated
+/// C string that outlives the call.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_chat_settings(
+    handle: *mut c_void,
+    action: *const c_char,
+    value: *const c_char,
+) -> bool {
+    guarded(false, || {
+        let emu = emu!(handle, false);
+        let text = |p| borrow(p).unwrap_or("");
+        told(emu.chat_settings_do(text(action), text(value)))
+    })
+}
+
+/// The next thing the chat's settings ask of the app, as JSON, or NULL when there is nothing.
+/// Caller frees.
+///
+/// # Safety
+/// `handle` is null or a live handle from `trs80_new`.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_chat_want(handle: *mut c_void) -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        let emu = emu!(handle, std::ptr::null_mut());
+        emu.chat_settings_want()
+            .map_or(std::ptr::null_mut(), hand_over)
+    })
+}
+
+/// The app's answer to one of the settings' wants, as `Emu::chat_settings_answer` takes it.
+///
+/// # Safety
+/// `handle` is null or a live handle from `trs80_new`; each string is null or a NUL-terminated
+/// C string that outlives the call.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_chat_answer(
+    handle: *mut c_void,
+    want: *const c_char,
+    provider: *const c_char,
+    outcome: *const c_char,
+    why: *const c_char,
+) -> bool {
+    guarded(false, || {
+        let emu = emu!(handle, false);
+        let text = |p| borrow(p).unwrap_or("");
+        told(emu.chat_settings_answer(text(want), text(provider), text(outcome), text(why)))
+    })
+}
+
+/// The key typed for `provider` that its check carries, or NULL once the form is not checking.
+/// Caller frees.
+///
+/// # Safety
+/// `handle` is null or a live handle from `trs80_new`; `provider` is null or a NUL-terminated C
+/// string that outlives the call.
+#[no_mangle]
+pub unsafe extern "C" fn trs80_chat_typed_key(
+    handle: *mut c_void,
+    provider: *const c_char,
+) -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        let emu = emu!(handle, std::ptr::null_mut());
+        let provider = borrow(provider).unwrap_or("");
+        emu.chat_typed_key(provider)
+            .map_or(std::ptr::null_mut(), hand_over)
     })
 }
 
@@ -1451,23 +1499,28 @@ mod tests {
             );
             assert!(trs80_store_load(null, id.as_ptr()).is_null());
             assert!(trs80_store_switch(null, id.as_ptr()).is_null());
-            assert!(!trs80_chat_setup(
+            assert!(!trs80_chat_begin(
                 null,
+                id.as_ptr(),
                 id.as_ptr(),
                 id.as_ptr(),
                 id.as_ptr()
             ));
+            assert!(!trs80_chat_settings(null, id.as_ptr(), id.as_ptr()));
+            assert!(trs80_chat_want(null).is_null());
+            assert!(!trs80_chat_answer(
+                null,
+                id.as_ptr(),
+                id.as_ptr(),
+                id.as_ptr(),
+                id.as_ptr()
+            ));
+            assert!(trs80_chat_typed_key(null, id.as_ptr()).is_null());
             assert_eq!(trs80_chat_version(null), 0);
             assert!(!trs80_chat_ask(null, id.as_ptr()));
             assert!(trs80_chat_next(null).is_null());
             assert!(trs80_chat_editor(null, 1, id.as_ptr()).is_null());
             assert!(trs80_chat_undo(null).is_null());
-            assert!(!trs80_chat_ask_provider(
-                null,
-                id.as_ptr(),
-                id.as_ptr(),
-                true
-            ));
             assert!(trs80_text(null, TEXT_CHAT, 0, 0).is_null());
             // And the ones that return nothing simply return.
             trs80_key(null, 0, true, 0);
@@ -2042,12 +2095,12 @@ mod tests {
         let nobody = c("nobody");
         let none = std::ptr::null();
         // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
-        assert!(!unsafe { trs80_chat_setup(handle, nobody.as_ptr(), none, none) });
+        assert!(!unsafe { trs80_chat_begin(handle, nobody.as_ptr(), none, none, none) });
         assert!(take(trs80_last_error()).contains("nobody"));
 
         let (claude, model) = (c("anthropic"), c("claude-test"));
         // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
-        assert!(unsafe { trs80_chat_setup(handle, claude.as_ptr(), model.as_ptr(), none) });
+        assert!(unsafe { trs80_chat_begin(handle, claude.as_ptr(), model.as_ptr(), none, none) });
         // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         assert!(unsafe { trs80_chat_version(handle) } > 0);
 
@@ -2140,20 +2193,41 @@ mod tests {
         // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
         assert!(unsafe { trs80_chat_editor(handle, 999, source.as_ptr()) }.is_null());
 
-        // The settings' check is asked for with the key typed, and a list with the one kept.
-        let address = c("");
+        // The settings run on the shared controller: the form opens, a key typed is checked
+        // carrying that key, and the key comes back for the check to carry.
+        let (open, key, save, empty) = (c("open"), c("key"), c("save"), c(""));
+        let typed = c("sk-ant-test");
         // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
-        assert!(unsafe {
-            trs80_chat_ask_provider(handle, claude.as_ptr(), address.as_ptr(), false)
-        });
+        unsafe {
+            assert!(trs80_chat_settings(handle, open.as_ptr(), empty.as_ptr()));
+            assert!(trs80_chat_settings(handle, key.as_ptr(), typed.as_ptr()));
+            assert!(trs80_chat_settings(handle, save.as_ptr(), empty.as_ptr()));
+        }
         assert_eq!(next()["key"], "typed");
         // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
-        assert!(unsafe {
-            trs80_chat_ask_provider(handle, claude.as_ptr(), address.as_ptr(), true)
-        });
-        assert_eq!(next()["key"], "kept");
+        let carried = take(unsafe { trs80_chat_typed_key(handle, claude.as_ptr()) });
+        assert_eq!(carried, "sk-ant-test");
+        // What the settings ask of the app comes as JSON: first, whether a key is kept.
         // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
-        assert!(!unsafe { trs80_chat_ask_provider(handle, nobody.as_ptr(), none, true) });
+        let want = take(unsafe { trs80_chat_want(handle) });
+        assert!(want.contains("look_up"), "{want}");
+        let (look_up, kept) = (c("look_up"), c("none"));
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
+        assert!(unsafe {
+            trs80_chat_answer(
+                handle,
+                look_up.as_ptr(),
+                claude.as_ptr(),
+                kept.as_ptr(),
+                empty.as_ptr(),
+            )
+        });
+        let dance = c("dance");
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
+        assert!(!unsafe { trs80_chat_settings(handle, dance.as_ptr(), empty.as_ptr()) });
+        assert!(take(trs80_last_error()).contains("dance"));
+        // SAFETY: a live handle from `trs80_new`, and C strings and buffers that outlive the call.
+        assert!(!unsafe { trs80_chat_settings(handle, nobody.as_ptr(), none) });
         assert!(take(trs80_last_error()).contains("nobody"));
 
         // SAFETY: a handle from `trs80_new`, freed once and not used again.

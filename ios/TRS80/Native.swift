@@ -141,6 +141,10 @@ enum Native {
         case printout = 20
         /// The colours the lamps and the highlights are drawn in, by role. Static.
         case theme = 21
+        /// The chat's settings as the Chat page draws them. Needs a machine.
+        case chatSettings = 22
+        /// The project's licence and NOTICE.md, for the About page's Licences. Static.
+        case licences = 23
     }
 
     /// What `trs80_chat_do` does, matching the `CHAT_` constants in the mobile crate's `abi.rs`.

@@ -257,9 +257,9 @@ struct EditorView: View {
         // The chat begins the first time its tab shows: nothing is fetched before.
         .task(id: model.pane) { if model.pane == .chat { chat.open() } }
         .sheet(
-            isPresented: Binding(get: { chat.form != nil }, set: { if !$0 { chat.close() } })
+            isPresented: Binding(get: { chat.settings.form != nil }, set: { if !$0 { chat.close() } })
         ) {
-            if let form = chat.form { ChatSettings(chat: chat, form: form) }
+            if let form = chat.settings.form { ChatSettings(chat: chat, form: form) }
         }
         // At every stop and every step; while the machine runs, twice a second is enough to watch
         // the registers go by. Keyed on the cycle count as well as the address, because a

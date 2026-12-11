@@ -7,6 +7,7 @@
 //!
 //! The icons on the buttons are drawn, not typed: [`crate::icons`] says why.
 
+use super::*;
 use crate::icons::{self, Icon};
 use crate::theme::WARN;
 
@@ -437,6 +438,275 @@ pub(crate) fn width(slots: &[Slot]) -> f32 {
         .sum();
     // egui puts `item_spacing.x` between every pair, gaps included.
     widgets + ITEM_GAP * (items - 1.0)
+}
+
+impl App {
+    /// Six lamps saying what this machine has and what is in it.
+    ///
+    /// In their own `horizontal` inside the bar's `horizontal_wrapped`, so the six wrap
+    /// as one group. Six independent labels would happily break 4/2 at some window
+    /// widths and stop reading as a row.
+    ///
+    /// `+EI` stays beside them. It answers a different question — whether there is an
+    /// Expansion Interface at all — and a machine with one fitted but nothing on it
+    /// would otherwise show four dim lamps and no way to tell that case from a bare
+    /// keyboard unit.
+    /// The bar of actions across the top of the window.
+    ///
+    /// The order lives in `toolbar::slots`, as data, so it can be held still by a test
+    /// without a window. This walks it and draws it.
+    ///
+    /// Like `lamp_row` below, it collects what was pressed and acts *after* the loop: the
+    /// closure holds `ui` borrowed, and `self.session` cannot be touched from inside it.
+    pub(crate) fn toolbar_ui(&mut self, ui: &mut egui::Ui, view: &MachineView) {
+        let bar = toolbar::Bar {
+            paused: view.paused,
+            fullscreen: is_fullscreen(ui.ctx()),
+            setup_open: self.show_setup,
+            debugger_open: self.show_debugger,
+            editor_open: self.show_editor,
+            media_open: self.show_media,
+            pending: self.model.changes().len(),
+            // F6 and F7 do nothing without a name, so the buttons that share their job
+            // must not look ready when they are not.
+            slot_named: !self.slot_name.trim().is_empty(),
+            slot_exists: {
+                let slot = self.slot_name.trim().to_string();
+                self.session
+                    .try_with(move |ctx| ctx.checkpoints.contains_key(&slot))
+                    .unwrap_or(false)
+            },
+            disks_dirty: view.disk.drives.iter().flatten().any(|d| d.dirty),
+        };
+
+        let mut fired: Option<toolbar::Action> = None;
+        // One button, drawn and asked whether it was pressed.
+        let press = |ui: &mut egui::Ui, item: toolbar::Item, fired: &mut Option<_>| {
+            let hit = ui
+                .add_enabled_ui(item.enabled, |ui| {
+                    toolbar::icon_button(ui, item.icon, item.caption, item.state)
+                })
+                .inner;
+            // The same text either way: when the button is off, the tip is what is
+            // missing, and that is exactly when it is worth reading. A shortcut is named in
+            // front of it, as the function keys are.
+            let said = shortcuts::tip(
+                shortcuts::Command::Bar(item.action),
+                item.tip,
+                shortcuts::MAC,
+            );
+            tip(ui, &hit, &said);
+            if hit.clicked() {
+                *fired = Some(item.action);
+            }
+        };
+
+        // Wrapped, not a plain `horizontal`, for the reason the bottom bar records: a
+        // plain one clips whatever runs past the right edge, silently, and a button you
+        // cannot reach is worse than a row that wraps. `the_toolbar_fits_the_window_it_
+        // opens_in` keeps it on one row at the size the window opens.
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = toolbar::ITEM_GAP;
+            // Everything after the spring is held against the right-hand edge. Collected
+            // rather than drawn in place: a right-aligned run has to be laid out from its
+            // own end, so it cannot be emitted button by button as the row is filled.
+            let mut tail: Vec<toolbar::Item> = Vec::new();
+            let mut past_spring = false;
+
+            // A new row before anything that does not fit what is left of this one. The row
+            // cannot wrap these itself: each is drawn in a child `Ui` (`add_enabled_ui`, the
+            // speed group's own layout), placed where the cursor is, so below the one-row
+            // width they ran past the edge of the window and over the group beside them.
+            let fit = |ui: &mut egui::Ui, width: f32| {
+                if ui.available_size_before_wrap().x < width {
+                    ui.end_row();
+                }
+            };
+            for slot in toolbar::slots(bar) {
+                match slot {
+                    toolbar::Slot::Spring => past_spring = true,
+                    toolbar::Slot::Gap(w) => ui.add_space(w),
+                    toolbar::Slot::Speed => {
+                        fit(ui, toolbar::SPEED_W);
+                        self.speed_group(ui, view);
+                    }
+                    toolbar::Slot::Button(item) if past_spring => tail.push(item),
+                    toolbar::Slot::Button(item) => {
+                        fit(ui, toolbar::BUTTON.x);
+                        press(ui, item, &mut fired);
+                    }
+                }
+            }
+
+            if !tail.is_empty() {
+                // On a row of its own when what is left of this one cannot hold it. Laid out
+                // from the right in too little room, it ran back over Shot and Full: between
+                // about 650 and 790 points the two groups were drawn over each other.
+                fit(ui, toolbar::run_width(tail.len()) + toolbar::ITEM_GAP);
+                // `right_to_left` claims what is left of the row and fills it from the
+                // right, so the last button ends at the window's edge however wide the
+                // window is. Measuring the gap by hand instead does not survive: the
+                // spacing egui adds after the gap makes the tail a hair too wide for what
+                // is left, and it wraps to a second row that the panel's height clips
+                // away — which looks exactly like the buttons having been deleted.
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = toolbar::ITEM_GAP;
+                    // Reversed, because the first one added here is the rightmost.
+                    for item in tail.into_iter().rev() {
+                        press(ui, item, &mut fired);
+                    }
+                });
+            }
+        });
+
+        if let Some(action) = fired {
+            self.toolbar_action(action, view, ui.ctx());
+        }
+    }
+
+    /// The speed slider, its readout and the two speed buttons.
+    ///
+    /// Stacked into two short rows rather than laid along the bar. In one row this group
+    /// is about 250 points wide, and the bar has 782 for everything; stacked it is
+    /// [`toolbar::SPEED_W`], and that difference is what lets the whole toolbar sit on one
+    /// row at the size the window opens.
+    ///
+    /// The slider drops the `.text("speed")` it carried on the status bar: on a row of
+    /// captioned buttons its position says what it is, and the label cost 40 points.
+    pub(crate) fn speed_group(&mut self, ui: &mut egui::Ui, view: &MachineView) {
+        ui.allocate_ui_with_layout(
+            egui::vec2(toolbar::SPEED_W, toolbar::BUTTON.y),
+            egui::Layout::top_down(egui::Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.spacing_mut().slider_width = toolbar::SPEED_W - 24.0;
+                // The rail is painted in `widgets.inactive.bg_fill`, which is the colour
+                // the bar itself is now filled with — so the slider lost its track and
+                // became a handle floating on nothing. `extreme_bg_color` is what egui
+                // uses for the inside of a text box: an inset groove, which is exactly
+                // what a rail should look like against a raised bar.
+                ui.visuals_mut().widgets.inactive.bg_fill = ui.visuals().extreme_bg_color;
+                let mut ratio = match view.speed {
+                    Speed::Ratio(r) => r,
+                    // `max` and `paused` are not points on this scale. The handle parks at
+                    // 1x, dimmed, and the Max button below is shown chosen: the handle alone
+                    // said 1x while the machine ran flat out.
+                    _ => 1.0,
+                };
+                let in_use = toolbar::slider_in_use(view.speed, view.paused);
+                if ui
+                    .scope(|ui| {
+                        if !in_use {
+                            ui.multiply_opacity(0.45);
+                        }
+                        ui.add(
+                            egui::Slider::new(
+                                &mut ratio,
+                                trs80_host::Speed::SLIDER_LOW..=trs80_host::Speed::SLIDER_HIGH,
+                            )
+                            .logarithmic(true)
+                            .show_value(false)
+                            // Fill the rail up to the handle. Two cues rather than one:
+                            // the groove says "there is a track here" and the fill says
+                            // "and it is set this far along".
+                            .trailing_fill(true),
+                        )
+                    })
+                    .inner
+                    .on_hover_text(if view.paused {
+                        "paused: moving this resumes the machine at the speed it is set to"
+                    } else if !in_use {
+                        "running at Max, which is not on this scale: moving this sets a speed again"
+                    } else {
+                        "speed — F1 quarter · F2 authentic · F3 four times · F4 unthrottled"
+                    })
+                    .changed()
+                {
+                    self.speed_to(Speed::Ratio(ratio), None);
+                }
+                ui.horizontal(|ui| {
+                    // Padded in a monospace font so the two buttons beside it hold still
+                    // while the slider is being dragged.
+                    ui.monospace(format!("{:<6}", toolbar::speed_caption(view.speed)))
+                        .on_hover_text(format!(
+                            "{} — the MHz on the status bar is what it is actually managing",
+                            view.speed.label()
+                        ));
+                    // Shown chosen when they are the speed, so the three states read at a glance:
+                    // a ratio on the slider, 1x, or Max.
+                    // egui's Button draws `selected` but does not say it, so each says so itself.
+                    let chosen = |r: &egui::Response, on: bool, name: &str| {
+                        r.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::WidgetType::Button,
+                                r.enabled(),
+                                on,
+                                name,
+                            )
+                        });
+                    };
+                    let authentic = matches!(view.speed, Speed::Ratio(r) if r == 1.0);
+                    let one = ui.add(egui::Button::new("1x").small().selected(authentic));
+                    chosen(&one, authentic, "1x");
+                    if one
+                        .on_hover_text("F2 — the authentic speed, 1.774 MHz")
+                        .clicked()
+                    {
+                        self.speed_to(Speed::AUTHENTIC, speed_said(Speed::AUTHENTIC));
+                    }
+                    let max = matches!(view.speed, Speed::Unthrottled);
+                    let flat_out = ui.add(egui::Button::new("Max").small().selected(max));
+                    chosen(&flat_out, max, "Max");
+                    if flat_out
+                        .on_hover_text("F4 — as fast as this computer can run it")
+                        .clicked()
+                    {
+                        self.speed_to(Speed::Unthrottled, speed_said(Speed::Unthrottled));
+                    }
+                });
+            },
+        );
+    }
+
+    /// Carry out what a toolbar button asked for.
+    pub(crate) fn toolbar_action(
+        &mut self,
+        action: toolbar::Action,
+        view: &MachineView,
+        ctx: &egui::Context,
+    ) {
+        match action {
+            toolbar::Action::PauseResume => match view.paused {
+                true => self.session.resume(),
+                false => self.session.pause(),
+            },
+            // Said, as F5 always was: the two buttons changed the machine without a word.
+            toolbar::Action::Reset => {
+                self.session.reset(false);
+                self.say("RESET button (warm start)");
+            }
+            toolbar::Action::Power => {
+                self.keep_undo("power cycle");
+                self.session.reset(true);
+                self.say("power cycled: memory cleared");
+            }
+            toolbar::Action::SaveSlot => {
+                let slot = self.slot_name.trim().to_owned();
+                self.save_slot(&slot);
+            }
+            toolbar::Action::LoadSlot => {
+                let slot = self.slot_name.trim().to_owned();
+                self.load_slot_undoably(&slot);
+            }
+            toolbar::Action::Media => self.show_media = !self.show_media,
+            toolbar::Action::WriteDisks => self.flush_disks_now(),
+            toolbar::Action::Screenshot => self.save_screenshot(),
+            toolbar::Action::Setup => self.show_setup = !self.show_setup,
+            toolbar::Action::Debugger => self.show_debugger = !self.show_debugger,
+            toolbar::Action::Editor => self.show_editor = !self.show_editor,
+            toolbar::Action::Fullscreen => set_fullscreen(ctx, !is_fullscreen(ctx)),
+        }
+    }
 }
 
 #[cfg(test)]

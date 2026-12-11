@@ -117,7 +117,7 @@ const DESKTOP_MARGIN: f32 = 64.0;
 fn window_at(scale: f32, extra_width: f32) -> egui::Vec2 {
     egui::vec2(
         SCREEN_W as f32 * PIXEL_ASPECT * scale + extra_width,
-        SCREEN_H as f32 * scale + STATUS_H + TOOLBAR_H + menus::BAND_H,
+        SCREEN_H as f32 * scale + STATUS_H + TOOLBAR_H + menus::BAND_H + toolbar::TITLE_BAND,
     )
 }
 
@@ -759,10 +759,16 @@ impl eframe::App for App {
         // `default_height`, because a top panel's first pass sizes itself to
         // `interact_size.y` plus its margins — 22 points — and a 46-point row of buttons
         // would be sliced in half for exactly one frame on the way up.
+        // On macOS the band under the transparent title bar first, so the two read as one
+        // surface; not in full screen, where there is no title bar.
+        let band = commands::MAC && !is_fullscreen(ctx);
         egui::TopBottomPanel::top("toolbar")
             .frame(toolbar::bar_frame(&ctx.style()))
-            .default_height(TOOLBAR_H)
-            .show(ctx, |ui| self.toolbar_ui(ui, &view, &facts));
+            .default_height(TOOLBAR_H + toolbar::TITLE_BAND)
+            .show(ctx, |ui| {
+                toolbar::title_band(ui, band);
+                self.toolbar_ui(ui, &view, &facts)
+            });
 
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             // Everything here is read, not pressed — apart from the lamps, which open
@@ -839,7 +845,7 @@ pub fn run(
     let beside = if window.sidebar { window.width } else { 0.0 };
     let min_window = inspector::min_window(window.sidebar);
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
+        viewport: toolbar::unified(egui::ViewportBuilder::default())
             // The `+ 280` was the side panel's allowance, and there is no side panel
             // any more: the settings are a window of their own. What is left is the
             // screen at 4x plus the two bars that frame it.

@@ -54,6 +54,54 @@ pub(crate) fn run_width(n: usize) -> f32 {
     n as f32 * BUTTON.x + n.saturating_sub(1) as f32 * ITEM_GAP
 }
 
+/// How tall the band under a unified title bar is: the system's title bar, which the main
+/// window's content runs under on macOS, its traffic lights and title drawn over the band.
+const BAND: f32 = 28.0;
+
+/// What the band takes from the main window's height: [`BAND`] on macOS, and nothing on Windows
+/// and Linux, whose title bar is the system's own, outside the window.
+pub(crate) const TITLE_BAND: f32 = if crate::commands::MAC { BAND } else { 0.0 };
+
+/// The main window built with a transparent title bar its content runs under, on macOS, so the
+/// title bar and the toolbar read as one surface, as a Mac's unified toolbar does. As
+/// Arduino_Workbench has it: winit cannot move the traffic lights, so the toolbar keeps its own
+/// row under the title rather than sharing the title bar's.
+pub(crate) fn unified(builder: egui::ViewportBuilder) -> egui::ViewportBuilder {
+    if crate::commands::MAC {
+        builder
+            .with_fullsize_content_view(true)
+            .with_titlebar_shown(false)
+    } else {
+        builder
+    }
+}
+
+/// The band at the top of the toolbar, when `shown`: on macOS, and not in full screen, where the
+/// system shows no title bar. It is the bar's colour, so the title bar and the toolbar read as
+/// one surface; dragging it moves the window and a double-click zooms it, as dragging a title
+/// bar does. Clicked and dragged, never focused. Its response, when it was drawn.
+pub(crate) fn title_band(ui: &mut egui::Ui, shown: bool) -> Option<egui::Response> {
+    if !shown {
+        return None;
+    }
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), BAND), egui::Sense::hover());
+    let band = ui.interact(
+        rect,
+        ui.id().with("title-band"),
+        egui::Sense::CLICK | egui::Sense::DRAG,
+    );
+    let ctx = ui.ctx();
+    if band.drag_started() {
+        ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+    }
+    if band.double_clicked() {
+        let zoomed = ctx.input(|i| i.viewport().maximized).unwrap_or(false);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!zoomed));
+    }
+    Some(band)
+}
+
 /// The surface a row of these buttons is drawn on.
 ///
 /// The same fill the buttons use, so the bar and the buttons on it are one surface. They
@@ -774,6 +822,49 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join(" ")
+    }
+
+    /// The band under a unified title bar moves the window when dragged and zooms it on a
+    /// double-click, as a title bar does; in full screen there is none.
+    #[test]
+    fn the_title_band_drags_and_zooms_the_window() {
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(600.0, 80.0))
+            .build_ui(|ui| {
+                assert!(title_band(ui, false).is_none(), "full screen has no band");
+                title_band(ui, true);
+            });
+        h.run();
+        let at = egui::pos2(300.0, 10.0);
+        let commands = |h: &egui_kittest::Harness<'_>| {
+            let out = &h.output().viewport_output;
+            out.get(&egui::ViewportId::ROOT)
+                .map(|v| v.commands.clone())
+                .unwrap_or_default()
+        };
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut zoomed = false;
+        for _ in 0..2 {
+            h.input_mut().events.push(egui::Event::PointerMoved(at));
+            h.input_mut().events.push(button(true));
+            h.input_mut().events.push(button(false));
+            h.step();
+            zoomed |= commands(&h).contains(&egui::ViewportCommand::Maximized(true));
+        }
+        assert!(zoomed, "a double-click zooms the window");
+        h.input_mut().events.push(button(true));
+        h.step();
+        h.input_mut()
+            .events
+            .push(egui::Event::PointerMoved(at + egui::vec2(40.0, 0.0)));
+        h.step();
+        let dragged = commands(&h).contains(&egui::ViewportCommand::StartDrag);
+        assert!(dragged, "dragging the band moves the window");
     }
 
     /// The order the module doc argues for, held still.

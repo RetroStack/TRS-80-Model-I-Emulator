@@ -438,7 +438,7 @@ struct NativeContractTests {
     @Test("The pad's ranges and the shift code are the library's")
     func padRangesAndShift() throws {
         let pad = try Self.shared("src/pad.rs")
-        let sheet = try Self.app("Sheets.swift")
+        let sheet = try Self.app("PadSheet.swift")
         let drawn = try Self.app("GamePadView.swift")
         for name in ["OPACITY", "SCALE", "DEAD_ZONE"] {
             let pattern = try Regex("pub const \(name): RangeInclusive<u8> = (\\d+)..=(\\d+);")

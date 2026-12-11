@@ -279,10 +279,11 @@ const CHAT_SHARE: f32 = 0.6;
 
 /// Which of the assembler bar's buttons would do something: New, Save, and the four that need
 /// some source (Save as, Compile, Load, Compile & run).
-struct Ready {
-    new: bool,
-    save: bool,
-    build: bool,
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Ready {
+    pub(crate) new: bool,
+    pub(crate) save: bool,
+    pub(crate) build: bool,
 }
 
 impl App {
@@ -479,7 +480,7 @@ impl App {
     }
 
     /// Which of the bar's buttons would do something.
-    fn editor_ready(&self) -> Ready {
+    pub(crate) fn editor_ready(&self) -> Ready {
         let blank = self.editor.text.trim().is_empty();
         Ready {
             // Only an empty, untitled buffer has nothing to start again from.

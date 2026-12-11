@@ -441,6 +441,29 @@ pub(crate) fn width(slots: &[Slot]) -> f32 {
 }
 
 impl App {
+    /// What the bar, and the commands, know about the machine and the window this frame.
+    pub(crate) fn bar(&self, view: &MachineView, ctx: &egui::Context) -> toolbar::Bar {
+        toolbar::Bar {
+            paused: view.paused,
+            fullscreen: is_fullscreen(ctx),
+            setup_open: self.show_setup,
+            debugger_open: self.show_debugger,
+            editor_open: self.show_editor,
+            media_open: self.library_window.show_media,
+            pending: self.model.changes().len(),
+            // F6 and F7 do nothing without a name, so the buttons that share their job
+            // must not look ready when they are not.
+            slot_named: !self.program.slot_name.trim().is_empty(),
+            slot_exists: {
+                let slot = self.program.slot_name.trim().to_string();
+                self.session
+                    .try_with(move |ctx| ctx.checkpoints.contains_key(&slot))
+                    .unwrap_or(false)
+            },
+            disks_dirty: view.disk.drives.iter().flatten().any(|d| d.dirty),
+        }
+    }
+
     /// Six lamps saying what this machine has and what is in it.
     ///
     /// In their own `horizontal` inside the bar's `horizontal_wrapped`, so the six wrap
@@ -459,25 +482,7 @@ impl App {
     /// Like `lamp_row` below, it collects what was pressed and acts *after* the loop: the
     /// closure holds `ui` borrowed, and `self.session` cannot be touched from inside it.
     pub(crate) fn toolbar_ui(&mut self, ui: &mut egui::Ui, view: &MachineView) {
-        let bar = toolbar::Bar {
-            paused: view.paused,
-            fullscreen: is_fullscreen(ui.ctx()),
-            setup_open: self.show_setup,
-            debugger_open: self.show_debugger,
-            editor_open: self.show_editor,
-            media_open: self.library_window.show_media,
-            pending: self.model.changes().len(),
-            // F6 and F7 do nothing without a name, so the buttons that share their job
-            // must not look ready when they are not.
-            slot_named: !self.program.slot_name.trim().is_empty(),
-            slot_exists: {
-                let slot = self.program.slot_name.trim().to_string();
-                self.session
-                    .try_with(move |ctx| ctx.checkpoints.contains_key(&slot))
-                    .unwrap_or(false)
-            },
-            disks_dirty: view.disk.drives.iter().flatten().any(|d| d.dirty),
-        };
+        let bar = self.bar(view, ui.ctx());
 
         let mut fired: Option<toolbar::Action> = None;
         // One button, drawn and asked whether it was pressed.

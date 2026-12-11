@@ -3,6 +3,11 @@
 //! and in a sentence what it does. The keys, the toolbar's tips, the Input tab's list and the
 //! menus all read it, so a command has one name, one shortcut and one place.
 //!
+//! What a command may do now ([`Command::enabled`]), whether it is ticked ([`Command::checked`])
+//! and what it is called while it reads both ways ([`Command::title`]) come from [`Facts`]: a few
+//! things the window already knows each frame, read from the published `MachineView` and the
+//! window's own state, never from a trip to the machine thread.
+//!
 //! The rules the table keeps, each held by a test below:
 //! - titles are in Title Case;
 //! - "…" ends exactly the titles of commands that ask something before they act;
@@ -12,16 +17,21 @@
 //! - every function key the window keeps is in the table;
 //! - no shortcut reaches the machine.
 
-// What a command may do, and running it, come in the next commit; the keys, the tips and the
-// Input tab move onto the table after that, and the toolbar and the menus after them. `expect` rather than `allow`, so the build fails once all of it is
+// The keys, the tips and the Input tab move onto the table in the next commit, and the toolbar
+// and the menus after it. `expect` rather than `allow`, so the build fails once all of it is
 // used and this line is due to go.
 #![expect(
     dead_code,
     reason = "the window's keys, tips and buttons move onto this table next"
 )]
 
+use crate::debugger::DebugAction;
 use crate::input::FUNCTION_KEYS;
+use crate::shortcuts::EditorCommand;
+use crate::toolbar::{Action, Bar};
+use crate::{speed_said, App};
 use egui::{Key, KeyboardShortcut, ModifierNames, Modifiers};
+use trs80_host::{MachineView, Speed};
 
 /// Whether this is macOS, where a shortcut holds Cmd.
 pub(crate) const MAC: bool = cfg!(target_os = "macos");
@@ -510,6 +520,58 @@ impl Command {
             .into_iter()
             .filter(|c| c.keys(MAC).is_some() && !c.on_function_key())
     }
+
+    /// What the command is called now: Pause or Resume, Enter or Exit Full Screen.
+    pub(crate) fn title(self, facts: &Facts) -> &'static str {
+        match self {
+            Command::PauseResume if facts.bar.paused => "Resume",
+            Command::FullScreen if facts.bar.fullscreen => "Exit Full Screen",
+            other => other.spec().title,
+        }
+    }
+
+    /// Whether the command can act now, and if not, why not, in the words its button's tip
+    /// gives.
+    pub(crate) fn enabled(self, facts: &Facts) -> Result<(), &'static str> {
+        let bar = &facts.bar;
+        let ready = &facts.source;
+        let need = |ok: bool, why: &'static str| if ok { Ok(()) } else { Err(why) };
+        match self {
+            Command::SaveState => need(bar.slot_named, crate::text::NAME_A_SLOT),
+            Command::LoadState if !bar.slot_named => Err(crate::text::NAME_A_SLOT),
+            Command::LoadState => need(
+                bar.slot_exists,
+                "nothing saved in that slot yet: Save State first",
+            ),
+            Command::WriteDisksBack => need(
+                bar.disks_dirty,
+                "nothing to write: every mounted disk matches its file",
+            ),
+            Command::NewSource => need(ready.new, "this is a new source already"),
+            Command::SaveSource => need(ready.save, "no changes to save"),
+            Command::SaveSourceAs => need(ready.build, "nothing to save yet"),
+            Command::Compile | Command::CompileAndRun | Command::Load => {
+                need(ready.build, "nothing to assemble yet")
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether the command is ticked, for one that can be: the speed it is running at, and the
+    /// windows that are open.
+    pub(crate) fn checked(self, facts: &Facts) -> Option<bool> {
+        let at = |speed: Speed| Some(facts.speed == speed);
+        match self {
+            Command::QuarterSpeed => at(Speed::Ratio(0.25)),
+            Command::AuthenticSpeed => at(Speed::AUTHENTIC),
+            Command::FourTimes => at(Speed::Ratio(4.0)),
+            Command::Unthrottled => at(Speed::Unthrottled),
+            Command::MediaLibrary => Some(facts.bar.media_open),
+            Command::Debugger => Some(facts.bar.debugger_open),
+            Command::Assembler => Some(facts.bar.editor_open),
+            _ => None,
+        }
+    }
 }
 
 /// `tip` with the shortcut for `command` in front, as the function keys' tips put theirs:
@@ -521,16 +583,215 @@ pub(crate) fn tip(command: Command, tip: &str) -> String {
     }
 }
 
+/// What the commands read to decide whether they can act and what they are called: the
+/// toolbar's facts, the speed, and what the assembler has to work on.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Facts {
+    pub(crate) bar: Bar,
+    pub(crate) speed: Speed,
+    pub(crate) source: crate::editor::Ready,
+}
+
+impl From<Action> for Command {
+    fn from(action: Action) -> Command {
+        match action {
+            Action::PauseResume => Command::PauseResume,
+            Action::Reset => Command::Reset,
+            Action::Power => Command::PowerCycle,
+            Action::SaveSlot => Command::SaveState,
+            Action::LoadSlot => Command::LoadState,
+            Action::Media => Command::MediaLibrary,
+            Action::WriteDisks => Command::WriteDisksBack,
+            Action::Screenshot => Command::SaveScreenshot,
+            Action::Setup => Command::Settings,
+            Action::Debugger => Command::Debugger,
+            Action::Editor => Command::Assembler,
+            Action::Fullscreen => Command::FullScreen,
+        }
+    }
+}
+
+impl From<DebugAction> for Command {
+    /// Resume and Pause are the two halves of one command.
+    fn from(action: DebugAction) -> Command {
+        match action {
+            DebugAction::Step => Command::Step,
+            DebugAction::Over => Command::StepOver,
+            DebugAction::Resume | DebugAction::Pause => Command::PauseResume,
+            DebugAction::AtPc => Command::ShowPc,
+        }
+    }
+}
+
+impl From<EditorCommand> for Command {
+    fn from(command: EditorCommand) -> Command {
+        match command {
+            EditorCommand::New => Command::NewSource,
+            EditorCommand::Open => Command::OpenSource,
+            EditorCommand::Save => Command::SaveSource,
+            EditorCommand::SaveAs => Command::SaveSourceAs,
+            EditorCommand::Compile => Command::Compile,
+            EditorCommand::Load => Command::Load,
+            EditorCommand::Run => Command::CompileAndRun,
+            EditorCommand::Close => Command::CloseWindow,
+        }
+    }
+}
+
+impl App {
+    /// What the commands read now: the toolbar's facts, the speed and the assembler's.
+    pub(crate) fn facts(&self, view: &MachineView, ctx: &egui::Context) -> Facts {
+        Facts {
+            bar: self.bar(view, ctx),
+            speed: view.speed,
+            source: self.editor_ready(),
+        }
+    }
+
+    /// Carry out `command`, from a key, a button or a menu. A key whose command cannot act says
+    /// why, as F6, F7 and the write-back key always did; a button for one is greyed and never
+    /// gets here.
+    pub(crate) fn run(&mut self, command: Command, view: &MachineView, ctx: &egui::Context) {
+        let slot = self.program.slot_name.trim().to_owned();
+        match command {
+            Command::NewSource => self.editor_command(EditorCommand::New),
+            Command::Open => self.open_any(),
+            Command::OpenSource => self.editor_command(EditorCommand::Open),
+            Command::SaveSource => self.editor_command(EditorCommand::Save),
+            Command::SaveSourceAs => self.editor_command(EditorCommand::SaveAs),
+            Command::CloseWindow => self.editor_command(EditorCommand::Close),
+            Command::Compile => self.editor_command(EditorCommand::Compile),
+            Command::CompileAndRun => self.editor_command(EditorCommand::Run),
+            Command::Load => self.editor_command(EditorCommand::Load),
+            Command::SaveState | Command::LoadState if slot.is_empty() => {
+                self.fail(crate::text::NAME_A_SLOT)
+            }
+            Command::SaveState => self.save_slot(&slot),
+            Command::LoadState => self.load_slot_undoably(&slot),
+            // The button is off with nothing to write. The key says so, rather than saying
+            // "disks written back" about none.
+            Command::WriteDisksBack if !view.disk.drives.iter().flatten().any(|d| d.dirty) => {
+                self.say("no disk has changes to write back")
+            }
+            Command::WriteDisksBack => self.flush_disks_now(),
+            Command::SaveScreenshot => self.save_screenshot(),
+            Command::PauseResume => match view.paused {
+                true => self.session.resume(),
+                false => self.session.pause(),
+            },
+            // Said, as F5 always was: the two buttons changed the machine without a word.
+            Command::Reset => {
+                self.session.reset(false);
+                self.say("RESET button (warm start)");
+            }
+            Command::PowerCycle => {
+                self.keep_undo("power cycle");
+                self.session.reset(true);
+                self.say("power cycled: memory cleared");
+            }
+            Command::QuarterSpeed => {
+                self.speed_to(Speed::Ratio(0.25), speed_said(Speed::Ratio(0.25)))
+            }
+            Command::AuthenticSpeed => {
+                self.speed_to(Speed::AUTHENTIC, speed_said(Speed::AUTHENTIC))
+            }
+            Command::FourTimes => self.speed_to(Speed::Ratio(4.0), speed_said(Speed::Ratio(4.0))),
+            Command::Unthrottled => {
+                self.speed_to(Speed::Unthrottled, speed_said(Speed::Unthrottled))
+            }
+            Command::Settings => self.show_setup = !self.show_setup,
+            Command::Step => DebugAction::Step.act(&self.session),
+            Command::StepOver => DebugAction::Over.act(&self.session),
+            // The debugger's listing, moved to where the processor is.
+            Command::ShowPc => {
+                self.debugger.disasm_at = view.pc;
+                self.debugger.disasm_text = format!("{:04X}", view.pc);
+            }
+            Command::MediaLibrary => {
+                self.library_window.show_media = !self.library_window.show_media
+            }
+            Command::Debugger => self.show_debugger = !self.show_debugger,
+            Command::FullScreen => crate::set_fullscreen(ctx, !crate::is_fullscreen(ctx)),
+            Command::Assembler => self.show_editor = !self.show_editor,
+            // Straight to the chat, which was the assembler's sixth tab and found only by
+            // looking.
+            Command::AssemblerChat => {
+                self.show_editor = true;
+                self.editor.pane = crate::editor::Pane::Chat;
+                self.editor.panel_open = true;
+            }
+        }
+    }
+
+    /// Run the commands whose keys were pressed in `here`, consuming the keys so nothing after
+    /// this sees them.
+    pub(crate) fn run_keys(&mut self, ctx: &egui::Context, view: &MachineView, here: Scope) {
+        for command in Command::ALL {
+            if !command.spec().scope.includes(here) {
+                continue;
+            }
+            for keys in command.all_keys(MAC) {
+                if ctx.input_mut(|i| i.consume_shortcut(&keys)) {
+                    self.run(command, view, ctx);
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every command is in `ALL` once, so a key, a menu item or a test walking the table misses
+    /// none.
+    #[test]
+    fn every_command_is_listed_once() {
+        for (i, a) in Command::ALL.iter().enumerate() {
+            assert!(!Command::ALL[i + 1..].contains(a), "{a:?} twice");
+        }
+        let from_buttons: Vec<Command> = [
+            Action::PauseResume,
+            Action::Reset,
+            Action::Power,
+            Action::SaveSlot,
+            Action::LoadSlot,
+            Action::Media,
+            Action::WriteDisks,
+            Action::Screenshot,
+            Action::Setup,
+            Action::Debugger,
+            Action::Editor,
+            Action::Fullscreen,
+        ]
+        .into_iter()
+        .map(Command::from)
+        .chain(DebugAction::ALL.into_iter().map(Command::from))
+        .collect();
+        for c in from_buttons {
+            assert!(
+                Command::ALL.contains(&c),
+                "{c:?} is a button's but not listed"
+            );
+        }
+    }
 
     /// Titles are in Title Case, as every menu on a Mac is: each word capitalised but the short
     /// joining words inside a title.
     #[test]
     fn titles_are_in_title_case() {
         const SMALL: [&str; 9] = ["a", "an", "and", "at", "for", "in", "of", "or", "to"];
-        let titles = Command::ALL.iter().map(|c| c.spec().title);
+        let titles = Command::ALL.iter().flat_map(|c| {
+            let paused = Facts {
+                bar: Bar {
+                    paused: true,
+                    fullscreen: true,
+                    ..Bar::default()
+                },
+                ..Facts::default()
+            };
+            [c.title(&Facts::default()), c.title(&paused)]
+        });
         for title in titles {
             for (i, word) in title.trim_end_matches('…').split(' ').enumerate() {
                 let first = word.chars().next().unwrap();
@@ -696,5 +957,55 @@ mod tests {
             tip(Command::PauseResume, "pause"),
             format!("{keys} — pause")
         );
+        assert_eq!(
+            tip(Command::from(DebugAction::Resume), "run on"),
+            format!("{keys} — run on")
+        );
+    }
+
+    /// The commands that read two ways say which way they will act, and the ticks follow the
+    /// speed and the open windows.
+    #[test]
+    fn titles_and_ticks_follow_the_facts() {
+        let mut facts = Facts::default();
+        assert_eq!(Command::PauseResume.title(&facts), "Pause");
+        assert_eq!(Command::FullScreen.title(&facts), "Enter Full Screen");
+        facts.bar.paused = true;
+        facts.bar.fullscreen = true;
+        facts.bar.debugger_open = true;
+        facts.speed = Speed::Unthrottled;
+        assert_eq!(Command::PauseResume.title(&facts), "Resume");
+        assert_eq!(Command::FullScreen.title(&facts), "Exit Full Screen");
+        assert_eq!(Command::Unthrottled.checked(&facts), Some(true));
+        assert_eq!(Command::AuthenticSpeed.checked(&facts), Some(false));
+        assert_eq!(Command::Debugger.checked(&facts), Some(true));
+        assert_eq!(Command::Reset.checked(&facts), None);
+    }
+
+    /// A command that cannot act says why in its button's words.
+    #[test]
+    fn a_command_that_cannot_act_says_why() {
+        let facts = Facts::default();
+        assert_eq!(
+            Command::SaveState.enabled(&facts),
+            Err(crate::text::NAME_A_SLOT)
+        );
+        assert!(Command::WriteDisksBack
+            .enabled(&facts)
+            .unwrap_err()
+            .contains("nothing to write"));
+        assert_eq!(
+            Command::Compile.enabled(&facts),
+            Err("nothing to assemble yet")
+        );
+        assert_eq!(Command::Reset.enabled(&facts), Ok(()));
+        let mut ready = facts;
+        ready.bar.slot_named = true;
+        assert!(Command::LoadState
+            .enabled(&ready)
+            .unwrap_err()
+            .contains("nothing saved"));
+        ready.bar.slot_exists = true;
+        assert_eq!(Command::LoadState.enabled(&ready), Ok(()));
     }
 }

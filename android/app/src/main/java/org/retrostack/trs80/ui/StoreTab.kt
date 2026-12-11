@@ -49,7 +49,7 @@ import org.retrostack.trs80.R
  * with the switch that would let it load beside it. [onLoad] and [onSwitch] get the title's id.
  */
 @Composable
-fun StoreTab(store: StoreState, onLoad: (String) -> Unit, onSwitch: (String) -> Unit) {
+fun StoreTab(store: StoreModel, onLoad: (String) -> Unit, onSwitch: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
     // Every time the tab shows: the first time opens the store, and after that it reads the
     // rows again against whatever the machine has become since.

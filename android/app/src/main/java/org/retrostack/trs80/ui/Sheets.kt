@@ -712,7 +712,7 @@ fun MediaSheet(
     machine: Machine,
     files: List<File>,
     details: JSONObject,
-    store: StoreState,
+    store: StoreModel,
     tab: MediaTab,
     onTab: (MediaTab) -> Unit,
     onPick: () -> Unit,

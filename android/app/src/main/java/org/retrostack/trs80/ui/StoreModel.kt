@@ -27,7 +27,7 @@ import org.retrostack.trs80.carry
  * the answer back on the main thread, where every call into the machine is made.
  */
 @Stable
-class StoreState(private val machine: Machine, private val scope: CoroutineScope) {
+class StoreModel(private val machine: Machine, private val scope: CoroutineScope) {
     /** What the tab draws, read again after every answer and every change to the machine. */
     var rows by mutableStateOf(StoreRows())
         private set

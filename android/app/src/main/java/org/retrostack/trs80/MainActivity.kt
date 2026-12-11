@@ -84,7 +84,7 @@ import org.retrostack.trs80.ui.ShiftLatch
 import org.retrostack.trs80.ui.SettingsSheet
 import org.retrostack.trs80.ui.SheetFailure
 import org.retrostack.trs80.ui.StatusBar
-import org.retrostack.trs80.ui.StoreState
+import org.retrostack.trs80.ui.StoreModel
 import org.retrostack.trs80.ui.Toolbar
 import org.retrostack.trs80.ui.Trs80Theme
 import java.io.File
@@ -503,7 +503,7 @@ private fun Emulator(
     // so a copy still running when the sheet closes would keep the activity alive.
     val scope = rememberCoroutineScope()
     // Out here for the editor's reason, and on this scope so a request outlives the sheet.
-    val store = remember(machine) { StoreState(machine, scope) }
+    val store = remember(machine) { StoreModel(machine, scope) }
     // The same, for the editor's chat: an answer still coming when the editor closes is carried.
     val chat = remember(machine) {
         ChatTabState(

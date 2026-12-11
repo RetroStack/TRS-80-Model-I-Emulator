@@ -271,30 +271,7 @@ impl Machine {
     /// with its release still to come is let go.
     pub fn reset(&mut self) {
         self.cpu.reset();
-        self.hw.power_on_memory();
-        self.hw.port_ff = 0;
-        self.hw.video.wide = false;
-        // `video.alt_charset` is deliberately left alone. The character-generator
-        // flip-flop is a 74LS74 whose set and reset inputs are both tied idle in the
-        // switchable jumper position, so no reset line reaches it — only a port FF
-        // write can move it. See `Video::alt_charset`.
-        // The relay opens and the latch clears. Tapes stay in their decks, as they
-        // would on a real machine, but stop moving.
-        self.hw.cassette.reset(self.cpu.cycles);
-        // On the Expansion Interface `/SYSRES` reaches exactly two places — the
-        // FD1771's `/MR` and the internal expansion connector. So the controller
-        // resets and restores its head, while the drive-motor one-shot (`Z33B`, whose
-        // `/Clr` is tied high), the drive-select latch it clears, and the timer
-        // flip-flops (`Z26A`/`Z26B`, resets tied high too) are all untouched: the
-        // motors keep turning through a reset and a pending timer interrupt survives it.
-        let select = self
-            .hw
-            .ei
-            .as_ref()
-            .map_or(0, |ei| ei.drive_select(self.hw.cycle));
-        if let Some(fdc) = &mut self.hw.fdc {
-            fdc.reset(select);
-        }
+        self.hw.reset(self.cpu.cycles);
         // Scripted typing ends with the power, but a key already down lets go: its release
         // was still in the queue, and dropping that with the rest left the key held in its
         // source's plane, seen at MEM SIZE? and swallowing every later press of it. A key

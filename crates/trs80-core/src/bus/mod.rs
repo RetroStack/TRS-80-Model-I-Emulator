@@ -309,6 +309,31 @@ impl Hardware {
         self.video.power_on(cycle);
     }
 
+    /// What a reset does to the devices, at `cycle`: memory as a power cycle leaves it, the port
+    /// latch and the wide mode cleared, the cassette stopped and the floppy controller reset.
+    pub fn reset(&mut self, cycle: u64) {
+        self.power_on_memory();
+        self.port_ff = 0;
+        self.video.wide = false;
+        // `video.alt_charset` is deliberately left alone. The character-generator
+        // flip-flop is a 74LS74 whose set and reset inputs are both tied idle in the
+        // switchable jumper position, so no reset line reaches it — only a port FF
+        // write can move it. See `Video::alt_charset`.
+        // The relay opens and the latch clears. Tapes stay in their decks, as they
+        // would on a real machine, but stop moving.
+        self.cassette.reset(cycle);
+        // On the Expansion Interface `/SYSRES` reaches exactly two places — the
+        // FD1771's `/MR` and the internal expansion connector. So the controller
+        // resets and restores its head, while the drive-motor one-shot (`Z33B`, whose
+        // `/Clr` is tied high), the drive-select latch it clears, and the timer
+        // flip-flops (`Z26A`/`Z26B`, resets tied high too) are all untouched: the
+        // motors keep turning through a reset and a pending timer interrupt survives it.
+        let select = self.ei.as_ref().map_or(0, |ei| ei.drive_select(self.cycle));
+        if let Some(fdc) = &mut self.fdc {
+            fdc.reset(select);
+        }
+    }
+
     /// Restore the ROM image after a snapshot load. ROM is not part of a snapshot —
     /// it is identical for every machine with the same configuration, and carrying
     /// 12K in every checkpoint would make the agent's save/restore loop pointlessly

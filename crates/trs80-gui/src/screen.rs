@@ -168,11 +168,8 @@ impl App {
     /// The agent's `trs80_screen` is deliberately not this: it stays one grey channel,
     /// unshaded, because its output is paid for in tokens.
     pub(crate) fn save_screenshot(&mut self) {
-        let Some(path) = rfd::FileDialog::new()
-            .set_title("Save screenshot")
-            .add_filter("PNG", &["png"])
-            .set_file_name("trs80.png")
-            .save_file()
+        let Some(path) =
+            crate::widgets::save_file("Save screenshot", "PNG", &["png"], "trs80.png", None)
         else {
             return;
         };

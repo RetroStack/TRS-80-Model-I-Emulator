@@ -33,7 +33,7 @@ impl App {
         // Two decks *and* a "Save to" read as three ways to do one thing. They are two
         // directions: the decks are what the machine plays, the recording is what it
         // writes. Saying so is the fix — the controls were always right.
-        App::group(ui, "Decks — tapes the machine reads");
+        crate::widgets::group(ui, "Decks — tapes the machine reads");
         for deck in 0..2usize {
             ui.horizontal(|ui| {
                 match &cas.decks[deck] {
@@ -63,7 +63,7 @@ impl App {
                         exts: &["cas", "cpt", "wav"],
                     };
                     let hint = "path to a .cas, .cpt or .wav";
-                    App::path_field(ui, &mut self.tape_path[deck], hint, 150.0, tape);
+                    crate::widgets::path_field(ui, &mut self.tape_path[deck], hint, 150.0, tape);
                     let path = &mut self.tape_path[deck];
                     let here = std::path::PathBuf::from(path.trim());
                     let ready = !path.trim().is_empty() && here.is_file();
@@ -104,7 +104,7 @@ impl App {
         })
         .on_hover_text("a readout of the machine, not a setting: CLOAD and CSAVE start it");
 
-        App::group(ui, "Recording — what the machine writes");
+        crate::widgets::group(ui, "Recording — what the machine writes");
         ui.horizontal(|ui| {
             let armed = cas.recording.is_some();
             if ui
@@ -162,16 +162,20 @@ impl App {
                 let name = std::path::Path::new(self.record_to.trim())
                     .file_name()
                     .map_or("recording.cas".into(), |n| n.to_string_lossy().into_owned());
-                if let Some(path) =
-                    App::browse_new("Save the recording", "Tape", &["cas", "cpt", "wav"], &name)
-                {
+                if let Some(path) = crate::widgets::save_file(
+                    "Save the recording",
+                    "Tape",
+                    &["cas", "cpt", "wav"],
+                    &name,
+                    None,
+                ) {
                     self.record_to = path.display().to_string();
                     self.save_recording(path);
                 }
             }
         });
 
-        App::group(ui, "Sound");
+        crate::widgets::group(ui, "Sound");
         let mut on = cas.audio_on;
         if ui
             .checkbox(&mut on, "Speaker (games use the tape port for sound)")
@@ -244,7 +248,7 @@ impl App {
                 kind: "disk",
                 exts: trs80_host::media::DISK_EXTENSIONS,
             };
-            App::path_field(
+            crate::widgets::path_field(
                 ui,
                 &mut self.disk_path[drive],
                 "path to a .dsk",
@@ -292,7 +296,9 @@ impl App {
                     typed.clone()
                 };
                 let kinds = trs80_host::media::DISK_EXTENSIONS;
-                if let Some(p) = App::browse_new("New blank disk", "disk", kinds, &suggested) {
+                if let Some(p) =
+                    crate::widgets::save_file("New blank disk", "disk", kinds, &suggested, None)
+                {
                     // The dialog asks about replacing a file it can see, but not every
                     // portal does, and a mistyped name over a system disk is not
                     // recoverable. `insert_blank` refuses an existing path unless forced;
@@ -564,7 +570,7 @@ impl App {
         // Three unlabelled words under a list of drives read as a setting nobody could
         // find the control for. It is instrumentation: name each field, say so, and put
         // it under its own heading at the end rather than trailing off the drives.
-        App::group(ui, "Controller");
+        crate::widgets::group(ui, "Controller");
         ui.small(crate::text::controller_readout(&disk))
             .on_hover_text(
                 "a live readout of the floppy controller, for when a disk misbehaves. \

@@ -211,31 +211,6 @@ impl App {
         }
     }
 
-    /// A heading and a rule, so one piece of hardware stops where the next begins.
-    ///
-    /// The tab used to be a single flat grid, and a flat grid says nothing about what
-    /// belongs to what: the printer's radio buttons stacked in the value column directly
-    /// under the real-time clock's checkbox and read as three more clock options.
-    pub(crate) fn group(ui: &mut egui::Ui, title: &str) {
-        ui.add_space(10.0);
-        ui.strong(title);
-        ui.separator();
-    }
-
-    /// Every grid on this tab reserves the same label column.
-    ///
-    /// `egui::Grid` sizes its columns per grid id, so splitting one grid into three
-    /// would otherwise give each group its own label width and the controls would step
-    /// in and out between groups — losing the alignment the split is there to create.
-    const LABEL_COL: f32 = 150.0;
-
-    pub(crate) fn grid(id: &str) -> egui::Grid {
-        egui::Grid::new(id)
-            .num_columns(2)
-            .min_col_width(Self::LABEL_COL)
-            .spacing([16.0, 6.0])
-    }
-
     fn machine_tab(&mut self, ui: &mut egui::Ui) {
         section(ui, "The machine", None, |rows| {
             rows.row(
@@ -542,7 +517,7 @@ impl App {
         // These two sat between the Disk and Cassette headings under no heading of
         // their own, which made them read as a tail of the drive list.
         // The tick that used to share this group is on the General tab now.
-        Self::group(ui, "Saving disks");
+        crate::widgets::group(ui, "Saving disks");
         ui.horizontal(|ui| {
             // `flush_all` writes every drive back to the file it came from. It existed
             // and nothing in this window called it: the only way to save a disk was to
@@ -584,7 +559,7 @@ impl App {
     ///
     /// Nothing here needs a restart, so it takes no part in the footer's change list.
     fn program_tab(&mut self, ui: &mut egui::Ui, view: &MachineView) {
-        Self::group(ui, "Load a program");
+        crate::widgets::group(ui, "Load a program");
         ui.horizontal(|ui| {
             let program = Pick::File {
                 title: "Program",
@@ -592,7 +567,7 @@ impl App {
                 exts: &["cmd", "bas", "asm", "z80"],
             };
             let hint = "path to a .bas, .asm, .z80 or .cmd";
-            App::path_field(ui, &mut self.program_path, hint, 280.0, program);
+            crate::widgets::path_field(ui, &mut self.program_path, hint, 280.0, program);
             let path = std::path::PathBuf::from(self.program_path.trim());
             let ready = !self.program_path.trim().is_empty() && path.is_file();
             if ui
@@ -650,7 +625,7 @@ impl App {
 
     /// Saved states, in two durabilities.
     fn state_section(&mut self, ui: &mut egui::Ui) {
-        Self::group(ui, "Saved states");
+        crate::widgets::group(ui, "Saved states");
         ui.horizontal(|ui| {
             let label = ui.label("Slot");
             ui.add(
@@ -703,7 +678,7 @@ impl App {
                 kind: "state",
                 exts: &["state", "snap"],
             };
-            App::path_field(ui, &mut self.state_path, "path to a .state", 240.0, state);
+            crate::widgets::path_field(ui, &mut self.state_path, "path to a .state", 240.0, state);
             let typed = self.state_path.trim().to_string();
             let path = std::path::PathBuf::from(&typed);
             if ui
@@ -720,11 +695,12 @@ impl App {
                 .on_hover_text("choose a new file to write the machine's state to")
                 .clicked()
             {
-                if let Some(p) = App::browse_new(
+                if let Some(p) = crate::widgets::save_file(
                     "Save the machine's state",
                     "state",
                     &["state"],
                     "machine.state",
+                    None,
                 ) {
                     self.state_path = p.display().to_string();
                     self.save_state_file(&p);
@@ -746,16 +722,6 @@ impl App {
         );
     }
 
-    /// A folder field with a Browse button. Two of them now, spelled once.
-    fn folder_row(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str, help: &str) {
-        ui.horizontal(|ui| {
-            ui.label(label);
-            let folder = Pick::Folder { title: label };
-            let (field, _) = App::path_field(ui, value, hint, 240.0, folder);
-            field.on_hover_text(help);
-        });
-    }
-
     /// Everything that decides what reaches the screen: the ROM, the generators that
     /// turn bytes into glyphs, and the timing of the cell they are drawn in.
     ///
@@ -763,7 +729,7 @@ impl App {
     /// The system ROM is the one thing a person would look here for, and it was the one
     /// thing the window never said a word about.
     fn video_tab(&mut self, ui: &mut egui::Ui) {
-        Self::group(ui, "System ROM");
+        crate::widgets::group(ui, "System ROM");
         // Read-only. Every system ROM this program reads is read at startup from a flag,
         // and only the character generators below can be swapped from a file at a
         // restart. Saying which ROM is running is worth doing on its own; changing it is
@@ -890,7 +856,7 @@ impl App {
                     } else {
                         "Character generator"
                     };
-                    if let Some(p) = rfd::FileDialog::new().set_title(title).pick_file() {
+                    if let Some(p) = crate::widgets::open_file(title, "", &[], None) {
                         match crate::read_chargen(&p) {
                             Ok(_) => self.model.set(make(CharSource::File(p))),
                             Err(e) => self.fail(e),
@@ -909,7 +875,7 @@ impl App {
 
     /// How the picture is drawn. None of it touches the machine.
     fn display_tab(&mut self, ui: &mut egui::Ui, view: &MachineView) {
-        Self::group(ui, "The picture");
+        crate::widgets::group(ui, "The picture");
         ui.checkbox(&mut self.scanlines, "Scanline gaps")
             .on_hover_text(
                 "dim alternate raster lines, the way a photograph of the real tube looks",
@@ -917,7 +883,7 @@ impl App {
         ui.checkbox(&mut self.green, "Green phosphor")
             .on_hover_text("for anyone who had a monitor rather than a television");
 
-        Self::group(ui, "What the machine is showing");
+        crate::widgets::group(ui, "What the machine is showing");
         ui.label(format!(
             "The machine is showing {}.",
             if view.wide {
@@ -936,7 +902,7 @@ impl App {
             "Which generator is fitted, and whether the machine can switch, is on the Video tab.",
         );
 
-        Self::group(ui, "The window");
+        crate::widgets::group(ui, "The window");
         ui.checkbox(&mut self.integer_scale, "Crisp scaling")
             .on_hover_text(
                 "a whole number of host pixels per dot. Sharper, at the cost of a border when the window is not a multiple of the raster.",
@@ -963,7 +929,7 @@ impl App {
             crate::set_fullscreen(ui.ctx(), !full);
         }
 
-        Self::group(ui, "Capture");
+        crate::widgets::group(ui, "Capture");
         if ui
             .button("Save screenshot…")
             .on_hover_text("the machine's screen as a PNG, at four pixels per dot")
@@ -984,7 +950,7 @@ impl App {
         // Both things that happen on the way out, under one heading. They were a tab
         // apart — settings here, disks on Storage — which is two answers to one
         // question, and saying "when the window closes" twice is the same fault again.
-        Self::group(ui, "When the window closes");
+        crate::widgets::group(ui, "When the window closes");
         if save_to.is_some() {
             ui.checkbox(&mut self.save_on_exit, "Save these settings")
                 .on_hover_text(
@@ -1001,18 +967,18 @@ impl App {
              this is what --save-disks does on the command line",
         );
 
-        Self::group(ui, "Folders");
+        crate::widgets::group(ui, "Folders");
         // Both of them, because they are the same kind of thing and are saved together.
         // The disk one lived on Storage; the media one was only ever in the F8 window,
         // so the setup window never mentioned it at all.
-        Self::folder_row(
+        crate::widgets::folder_row(
             ui,
             "Disk images",
             &mut self.disk_dir,
             "$TRS80_DISK_DIR, then ./disks",
             "searched first, the same order --disk-dir uses",
         );
-        Self::folder_row(
+        crate::widgets::folder_row(
             ui,
             "Media",
             &mut self.media_dir,
@@ -1020,7 +986,7 @@ impl App {
             "the tapes, disks and programs the Media library (F8) lists — --media-dir",
         );
 
-        Self::group(ui, "Saved settings");
+        crate::widgets::group(ui, "Saved settings");
         let Some(path) = save_to else {
             // Nothing to offer rather than a tick that would do nothing: a run started
             // with --no-config, the courtesy window over `trs80 mcp`, or a run whose
@@ -1061,13 +1027,13 @@ impl App {
 
     /// Last on the tab, after everything that can be changed.
     fn about_section(&mut self, ui: &mut egui::Ui) {
-        Self::group(ui, "About");
+        crate::widgets::group(ui, "About");
         self.about_group(ui);
     }
 
     /// How the host keyboard reaches the matrix.
     fn input_tab(&mut self, ui: &mut egui::Ui) {
-        Self::group(ui, "How typing reaches the machine");
+        crate::widgets::group(ui, "How typing reaches the machine");
         ui.radio_value(
             &mut self.key_mode,
             KeyMode::Symbolic,
@@ -1083,7 +1049,7 @@ impl App {
             "the matrix key in the same place, for a game that reads the matrix directly",
         );
 
-        Self::group(ui, "Keys");
+        crate::widgets::group(ui, "Keys");
         // These were two `ui.small` lines at the bottom of a scroll, so they vanished
         // with the panel that carried them.
         egui::Grid::new("keys")

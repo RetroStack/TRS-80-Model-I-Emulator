@@ -583,67 +583,6 @@ impl App {
         }
     }
 
-    /// A native Open dialog, filtered to what the machine can read.
-    ///
-    /// The typed field beside every one of these stays: with no desktop portal running
-    /// this returns `None`, which is indistinguishable from someone pressing Cancel, and
-    /// a window whose only route to a file had silently stopped working would be worse
-    /// than one you can paste a path into.
-    pub(crate) fn browse(title: &str, kind: &str, extensions: &[&str]) -> Option<PathBuf> {
-        rfd::FileDialog::new()
-            .set_title(title)
-            .add_filter(kind, extensions)
-            .pick_file()
-    }
-
-    /// A path field and its Browse… button: the field's response, and whether Browse… filled
-    /// it. `pick` says what Browse… offers. Each caller keeps its own test of whether the path
-    /// is ready; this only draws the two and fills the one from the other.
-    pub(crate) fn path_field(
-        ui: &mut egui::Ui,
-        value: &mut String,
-        hint: &str,
-        width: f32,
-        pick: Pick,
-    ) -> (egui::Response, bool) {
-        let field = ui.add(
-            egui::TextEdit::singleline(value)
-                .desired_width(width)
-                .hint_text(hint),
-        );
-        let mut browsed = false;
-        if ui.small_button("Browse…").clicked() {
-            let picked = match pick {
-                Pick::File { title, kind, exts } => App::browse(title, kind, exts),
-                Pick::Folder { title } => rfd::FileDialog::new().set_title(title).pick_folder(),
-            };
-            if let Some(p) = picked {
-                *value = p.display().to_string();
-                browsed = true;
-            }
-        }
-        (field, browsed)
-    }
-
-    /// A native Save dialog: where should this new file go?
-    ///
-    /// The counterpart to [`browse`](Self::browse), and the reason a blank disk can be
-    /// made at all. A file chooser only offers files that already exist, so "Browse…"
-    /// could never name a disk that is not there yet — which left typing the path as the
-    /// only way in, and the New button lit only for a name that happened not to exist.
-    fn browse_new(
-        title: &str,
-        kind: &str,
-        extensions: &[&str],
-        default_name: &str,
-    ) -> Option<PathBuf> {
-        rfd::FileDialog::new()
-            .set_title(title)
-            .add_filter(kind, extensions)
-            .set_file_name(default_name)
-            .save_file()
-    }
-
     /// Take what the command line asked to keep when the session ends. Save starts from the
     /// `--record` path, so the cassette panel's field names the file the take will go to.
     pub(crate) fn keep(&mut self, keep: Keep) {

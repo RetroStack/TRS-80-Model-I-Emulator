@@ -867,13 +867,12 @@ impl App {
     fn editor_open(&mut self) {
         let media = self.library().destination().map(Path::to_path_buf);
         let (dir, _) = dialog_start(self.editor.path.as_deref(), media.as_deref());
-        let mut dialog = rfd::FileDialog::new()
-            .set_title("Open assembly source")
-            .add_filter("assembly", &trs80_host::media::SOURCE_EXTENSIONS);
-        if let Some(dir) = dir {
-            dialog = dialog.set_directory(dir);
-        }
-        let Some(path) = dialog.pick_file() else {
+        let Some(path) = crate::widgets::open_file(
+            "Open assembly source",
+            "assembly",
+            &trs80_host::media::SOURCE_EXTENSIONS,
+            dir.as_deref(),
+        ) else {
             return;
         };
         self.editor_open_path(path);
@@ -929,14 +928,13 @@ impl App {
             _ => {
                 let media = self.library().destination().map(Path::to_path_buf);
                 let (dir, name) = dialog_start(self.editor.path.as_deref(), media.as_deref());
-                let mut dialog = rfd::FileDialog::new()
-                    .set_title("Save assembly source")
-                    .add_filter("assembly", &["asm"])
-                    .set_file_name(name);
-                if let Some(dir) = dir {
-                    dialog = dialog.set_directory(dir);
-                }
-                dialog.save_file()
+                crate::widgets::save_file(
+                    "Save assembly source",
+                    "assembly",
+                    &["asm"],
+                    &name,
+                    dir.as_deref(),
+                )
             }
         };
         let Some(path) = path else { return };

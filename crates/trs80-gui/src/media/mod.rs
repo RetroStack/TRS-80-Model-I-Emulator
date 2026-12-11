@@ -66,7 +66,9 @@ impl App {
     /// file on the window was mentioned only while one was being dragged over it.
     pub(crate) fn open_any(&mut self) {
         let kinds = "disks, tapes, programs and sources";
-        if let Some(path) = Self::browse("Open", kinds, trs80_host::media::EXTENSIONS) {
+        if let Some(path) =
+            crate::widgets::open_file("Open", kinds, trs80_host::media::EXTENSIONS, None)
+        {
             self.open_path(path);
         }
     }

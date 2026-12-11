@@ -85,9 +85,13 @@ impl App {
                 .on_hover_text("write the printout to a text file")
                 .clicked()
             {
-                if let Some(path) =
-                    App::browse_new("Save the printout", "Text", &["txt"], "printout.txt")
-                {
+                if let Some(path) = crate::widgets::save_file(
+                    "Save the printout",
+                    "Text",
+                    &["txt"],
+                    "printout.txt",
+                    None,
+                ) {
                     let to = path.clone();
                     match self.session.with(move |c| c.printer.save(&to)) {
                         Ok(n) => self.say(format!("wrote {n} printed bytes to {}", path.display())),

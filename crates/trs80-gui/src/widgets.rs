@@ -2,7 +2,7 @@
 //! machine's keyboard, tips said over enabled and disabled controls alike, the rows and sections
 //! a form is laid out in, and the file dialogs.
 
-use crate::App;
+use std::path::{Path, PathBuf};
 
 /// A tooltip drawn on the same colour as the button it belongs to.
 ///
@@ -194,9 +194,133 @@ pub(crate) fn section(
     footer: Option<&str>,
     rows: impl FnOnce(&mut Rows),
 ) {
-    App::group(ui, header);
-    App::grid(header).show(ui, |ui| rows(&mut Rows { ui }));
+    group(ui, header);
+    grid(header).show(ui, |ui| rows(&mut Rows { ui }));
     if let Some(footer) = footer {
         ui.small(footer);
     }
+}
+
+/// A native Open dialog, filtered to what the machine can read.
+///
+/// The typed field beside every one of these stays: with no desktop portal running
+/// this returns `None`, which is indistinguishable from someone pressing Cancel, and
+/// a window whose only route to a file had silently stopped working would be worse
+/// than one you can paste a path into.
+///
+/// Starts in `dir` when there is one, and offers every file when `exts` is empty.
+pub(crate) fn open_file(
+    title: &str,
+    kind: &str,
+    exts: &[&str],
+    dir: Option<&Path>,
+) -> Option<PathBuf> {
+    let mut dialog = rfd::FileDialog::new().set_title(title);
+    if !exts.is_empty() {
+        dialog = dialog.add_filter(kind, exts);
+    }
+    if let Some(dir) = dir {
+        dialog = dialog.set_directory(dir);
+    }
+    dialog.pick_file()
+}
+
+/// A native Save dialog: where should this new file go?
+///
+/// The counterpart to [`open_file`], and the reason a blank disk can be
+/// made at all. A file chooser only offers files that already exist, so "Browse…"
+/// could never name a disk that is not there yet — which left typing the path as the
+/// only way in, and the New button lit only for a name that happened not to exist.
+///
+/// Starts in `dir` when there is one, with `name` filled in.
+pub(crate) fn save_file(
+    title: &str,
+    kind: &str,
+    exts: &[&str],
+    name: &str,
+    dir: Option<&Path>,
+) -> Option<PathBuf> {
+    let mut dialog = rfd::FileDialog::new()
+        .set_title(title)
+        .add_filter(kind, exts)
+        .set_file_name(name);
+    if let Some(dir) = dir {
+        dialog = dialog.set_directory(dir);
+    }
+    dialog.save_file()
+}
+
+/// A native folder picker: the folder chosen, or `None` for Cancel.
+pub(crate) fn pick_folder(title: &str) -> Option<PathBuf> {
+    rfd::FileDialog::new().set_title(title).pick_folder()
+}
+
+/// A path field and its Browse… button: the field's response, and whether Browse… filled
+/// it. `pick` says what Browse… offers. Each caller keeps its own test of whether the path
+/// is ready; this only draws the two and fills the one from the other.
+pub(crate) fn path_field(
+    ui: &mut egui::Ui,
+    value: &mut String,
+    hint: &str,
+    width: f32,
+    pick: Pick,
+) -> (egui::Response, bool) {
+    let field = ui.add(
+        egui::TextEdit::singleline(value)
+            .desired_width(width)
+            .hint_text(hint),
+    );
+    let mut browsed = false;
+    if ui.small_button("Browse…").clicked() {
+        let picked = match pick {
+            Pick::File { title, kind, exts } => open_file(title, kind, exts, None),
+            Pick::Folder { title } => pick_folder(title),
+        };
+        if let Some(p) = picked {
+            *value = p.display().to_string();
+            browsed = true;
+        }
+    }
+    (field, browsed)
+}
+
+/// A heading and a rule, so one piece of hardware stops where the next begins.
+///
+/// The tab used to be a single flat grid, and a flat grid says nothing about what
+/// belongs to what: the printer's radio buttons stacked in the value column directly
+/// under the real-time clock's checkbox and read as three more clock options.
+pub(crate) fn group(ui: &mut egui::Ui, title: &str) {
+    ui.add_space(10.0);
+    ui.strong(title);
+    ui.separator();
+}
+
+/// Every grid on this tab reserves the same label column.
+///
+/// `egui::Grid` sizes its columns per grid id, so splitting one grid into three
+/// would otherwise give each group its own label width and the controls would step
+/// in and out between groups — losing the alignment the split is there to create.
+const LABEL_COL: f32 = 150.0;
+
+pub(crate) fn grid(id: &str) -> egui::Grid {
+    egui::Grid::new(id)
+        .num_columns(2)
+        .min_col_width(LABEL_COL)
+        .spacing([16.0, 6.0])
+}
+
+/// A folder field with a Browse button. Two of them now, spelled once.
+pub(crate) fn folder_row(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut String,
+    hint: &str,
+    help: &str,
+) {
+    ui.horizontal(|ui| {
+        ui.label(label);
+        let folder = Pick::Folder { title: label };
+        let (field, _) = path_field(ui, value, hint, 240.0, folder);
+        field.on_hover_text(help);
+    });
 }

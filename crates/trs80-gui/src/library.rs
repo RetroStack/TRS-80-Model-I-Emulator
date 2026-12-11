@@ -208,7 +208,7 @@ impl App {
     fn media_mounted(&mut self, ui: &mut egui::Ui) {
         let disk = self.session.with(|c| trs80_host::disk_view(c));
         let cas = self.session.with(|c| trs80_host::cassette_view(c));
-        App::group(ui, "In the machine");
+        crate::widgets::group(ui, "In the machine");
         let (mut eject_disk, mut eject_tape, mut rewind) = (None, None, None);
         let mut any = false;
         for (n, slot) in disk.drives.iter().enumerate() {
@@ -303,7 +303,7 @@ impl App {
                 title: "Media library",
             };
             let (field, browsed) =
-                App::path_field(ui, &mut self.media_dir, MEDIA_FOLDERS, 300.0, folder);
+                crate::widgets::path_field(ui, &mut self.media_dir, MEDIA_FOLDERS, 300.0, folder);
             let edited = field.labelled_by(label.id).lost_focus();
             if browsed {
                 self.media_rescan();
@@ -405,7 +405,7 @@ impl App {
                 for (label, media, bytes) in &rows {
                     if media.tag() != group {
                         group = media.tag();
-                        App::group(ui, media.heading(true));
+                        crate::widgets::group(ui, media.heading(true));
                     }
                     ui.horizontal(|ui| {
                         ui.add_sized([300.0, 18.0], egui::Label::new(label.as_str()).truncate());

@@ -136,9 +136,13 @@ impl App {
             .on_hover_text("write everything the machine sent to a file")
             .clicked()
         {
-            if let Some(path) =
-                App::browse_new("Save the RS-232 transcript", "Text", &["txt"], "serial.txt")
-            {
+            if let Some(path) = crate::widgets::save_file(
+                "Save the RS-232 transcript",
+                "Text",
+                &["txt"],
+                "serial.txt",
+                None,
+            ) {
                 self.rs232_save(&path);
             }
         }

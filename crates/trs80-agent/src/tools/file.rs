@@ -1,8 +1,8 @@
 //! `trs80_file`: everything that crosses between the machine and a file.
 //!
-//! Six unrelated container families in one `match (op, kind)` — checkpoints and
-//! snapshots of machine state, BASIC and assembler source, cassettes, and floppy
-//! images. It is the largest single unit in the crate and shares nothing with the other
+//! Unrelated container families in one `match (op, kind)` — checkpoints and snapshots of
+//! machine state, BASIC and assembler source, `/CMD` programs, cassettes, floppy images and
+//! the media library. It is the largest single unit in the crate and shares nothing with the other
 //! six handlers except the `Agent` it hangs off, which is why it is its own file.
 //!
 //! Everything here reads `r.path`, and every one of those paths was chosen by a

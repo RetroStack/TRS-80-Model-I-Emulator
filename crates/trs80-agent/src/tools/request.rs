@@ -158,9 +158,9 @@ pub struct RunReq {
     pub start: Option<String>,
     /// Call the machine-code routine at this address and report what it returned.
     ///
-    /// Runs until the routine's own `RET`, then puts the machine back exactly as it
-    /// was, so a routine can be tried without a BASIC program underneath it and
-    /// without disturbing whatever was on screen.
+    /// Runs until the routine's own `RET`, then puts every register back, the program
+    /// counter with it, so a routine can be tried without a BASIC program underneath it and
+    /// tried again after an edit. What the routine wrote to memory or the screen stays.
     #[serde(default)]
     pub call: Option<String>,
     /// Register values to pass to `call`, each an address-style number.

@@ -43,7 +43,7 @@ After the state, a note says how the call ended, when there is something to say:
 | `paused before the run ended` | something else paused the machine part way |
 | `cancelled` | another caller, such as the window, the chat or another agent, started a run before this one ended; one run goes at a time, so try again once it is done |
 | `returned` | a `call` came back to its caller |
-| `no-return` | a `call` ran out of time without returning; the machine is put back as it was |
+| `no-return` | a `call` ran out of time without returning; its registers are put back as they were |
 | `wrote=12` | `trs80_mem` wrote that many bytes |
 | `not_stored=9000-9003` | those bytes of the write did not stay: ROM, or memory the machine does not have |
 | `region=0,0,64,16` | `trs80_screen` read that region, as `col,row,w,h` |
@@ -105,6 +105,12 @@ the point. A few things to know:
   stopping there again; `unbreak` it to stop stopping.
 - To get out: `reset:"soft"` warm-starts BASIC with memory intact, or load a checkpoint.
 
+`until` takes `change` (the screen changed since the version in `since`), `idle` (the machine
+sits waiting for a key), `halt`, `input` (every key queued so far has been delivered) and `pc`
+(the program counter reaches the address in `pc`). A run or a key press echoes some of the
+screen as it ends: `echo:"tail"`, the default, the last three non-blank lines; `delta` the rows
+changed since the last reply; `full` the whole screen; `none` nothing.
+
 Then look:
 
 ```json
@@ -115,9 +121,19 @@ Then look:
 
 `trs80_state what:["cpu"]` names the routine the program counter is inside, your own
 labels included. `trs80_mem as:"disasm"` reads your code back with labels on the branch
-targets. `trs80_debug` does `break`/`unbreak`, `step` (with `count`, disassembling as it
-goes), `over`, `trace` and `watch`; a breakpoint hit inside a `call` abandons the call and
-restores the machine, so use `start` when you mean to stop and step through.
+targets. `trs80_debug` takes nine ops:
+
+- `break` and `unbreak` an address; `breaks` lists the breakpoints and the watches;
+- `step` (with `count`, disassembling as it goes), `over` a call or a block instruction, and
+  `trace`;
+- `watch` an address, or `addr` to `end`, for writes (`write:false` for reads); `unwatch` the
+  same range, or every range when given no address;
+- `clear` removes every breakpoint and every watch.
+
+An armed watch stops any run that touches it, and the header says `watch=3C00`; a watch armed
+and forgotten keeps stopping runs until it is unwatched. A breakpoint hit inside a `call`
+abandons the call and puts its registers back, so use `start` when you mean to stop and step
+through.
 
 BASIC is tokenised and written into memory, not typed — a thousand characters cost nothing
 instead of a minute. The machine must be at `READY`, because `NEW` is typed first
@@ -220,9 +236,16 @@ group is a four-byte alias. The controller is the exception — the FD1771 has `
 | `37EC` | FD1771 status | FD1771 command |
 | `37ED`/`37EE`/`37EF` | track / sector / data | track / sector / data |
 
-Useful variables: `4020` cursor pointer, `40A4` start of the BASIC program,
-`40B1` top of memory, `40F9` variables. `trs80_state` with `what:["basic"]`
-prints them.
+`trs80_state` with `what:["basic"]` prints BASIC's pointers: `TXTTAB` (at `40A4`, the
+start of the program), `VARTAB` (`40F9`, the simple variables), `ARYTAB` (`40FB`, the arrays),
+`STREND` (`40FD`, the end of the arrays), `FRETOP` (`40D6`, string space), `MEMSIZ` (`40B1`,
+the top of memory) and `CURLIN` (`40A2`, the line being run, `FFFF` at the prompt). The
+cursor's address is at `4020`.
+
+`trs80_mem` formats: `hex` (default), `rle` (collapses runs — use it for large
+reads of mostly-empty RAM), `b64`, `u16`, `text`, `disasm`. `find` searches instead, from
+`addr` through `len` bytes or the whole space: `"SCORE"` in quotes for text, `=7D00` for a
+16-bit value, or hex bytes; it lists up to 32 addresses.
 
 ## Disks
 
@@ -241,12 +264,15 @@ where its head is, and whether anything is waiting to be written back.
 
 A machine with a controller and nothing in drive 0 hangs at power-on polling the
 data register — which is what the real one does. Hold `BREAK` while it boots to
-skip the disk and reach BASIC.
+skip the disk and reach BASIC. The ROM looks for it at once, so reset paused and hold it
+from the first cycle:
 
-`trs80_mem` formats: `hex` (default), `rle` (collapses runs — use it for large
-reads of mostly-empty RAM), `b64`, `u16`, `text`, `disasm`. `find` searches instead, from
-`addr` through `len` bytes or the whole space: `"SCORE"` in quotes for text, `=7D00` for a
-16-bit value, or hex bytes; it lists up to 32 addresses.
+```json
+{"tool":"trs80_run","reset":"hard","pause":true}
+{"tool":"trs80_key","keys":["BREAK"],"hold_ms":500,"until_text":"MEM SIZE"}
+{"tool":"trs80_key","text":"\n","until_text":"READY"}
+{"tool":"trs80_run","pause":false,"until":"idle"}
+```
 
 ## The media library
 
@@ -260,8 +286,9 @@ You select by the **name the listing gave you**, never by a path: the library is
 only thing that turns one into a path, and it checks the answer is still inside the
 folder. A path in `name:` is simply not a name it knows.
 
-`load` does whatever the file is: a `.asm` is assembled and a `.cmd` unpacked straight
-into memory and the entry point reported, a tape goes into deck 0, a disk into drive 0.
+`load` does whatever the file is: a `.asm` or `.z80` is assembled and a `.cmd` unpacked
+straight into memory and the entry point reported, a `.bas` is tokenised into memory (the
+machine at `READY`), a tape goes into deck 0, a disk into drive 0.
 A `.bin` is listed but refused — it carries no load address, so nothing can load it.
 
 With no folder named the op refuses and says so. `--file-root` is unchanged and still

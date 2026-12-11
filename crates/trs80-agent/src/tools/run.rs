@@ -192,8 +192,7 @@ impl Agent {
 
     /// Call a machine-code routine and report what it did.
     ///
-    /// The machine is put back exactly as it was afterwards — every register, and the
-    /// program counter with it — so a routine can be tried on a machine sitting at the
+    /// Every register is put back afterwards, the program counter with it, so a routine can be tried on a machine sitting at the
     /// BASIC prompt without disturbing it, and tried again after an edit. The only
     /// trace left behind is the two bytes of return address written below the stack
     /// pointer, which is dead space by definition, plus whatever the routine itself
@@ -305,11 +304,11 @@ impl Agent {
             // state *at* the breakpoint, which is what it was set for.
             StopReason::Breakpoint(a) => format!(
                 "called {entry:04X}, stopped at breakpoint {a:04X} after {ran} cycles \
-                 (the call was abandoned there; the machine is back as it was)"
+                 (the call was abandoned there; its registers are put back)"
             ),
             StopReason::Watchpoint(w) => format!(
                 "called {entry:04X}, stopped on the watchpoint at {:04X} after {ran} cycles \
-                 (the call was abandoned there; the machine is back as it was)",
+                 (the call was abandoned there; its registers are put back)",
                 w.addr
             ),
             StopReason::Halted => {
@@ -322,11 +321,11 @@ impl Agent {
             ),
             StopReason::Paused => format!(
                 "called {entry:04X}, but the machine was paused after {ran} cycles, before it \
-                 returned (the call was abandoned there; the machine is back as it was)"
+                 returned (the call was abandoned there; its registers are put back)"
             ),
             StopReason::Cancelled => format!(
                 "called {entry:04X}, but another caller started a run after {ran} cycles, \
-                 before it returned (the call was abandoned there; the machine is back as it was)"
+                 before it returned (the call was abandoned there; its registers are put back)"
             ),
         };
         text.push('\n');

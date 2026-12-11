@@ -49,7 +49,7 @@ pub fn tool_schemas() -> Value {
                     "since": {"type": "integer", "description": "screen version, for until:change"},
                     "pc": {"type": "string", "description": "target address for until:pc"},
                     "start": {"type": "string", "description": "set PC here (and sp) and run on; nothing is restored, so a program that never returns keeps running. Not with call, reset or pause"},
-                    "call": {"type": "string", "description": "call the machine-code routine at this address (hex needs 0x), run to its RET, report registers and cycles; every register is restored afterwards, so the machine is left as it was"},
+                    "call": {"type": "string", "description": "call the machine-code routine at this address (hex needs 0x), run to its RET, report registers and cycles; every register is restored afterwards; memory writes stay"},
                     "a": {"type": "string", "description": "register arguments for call; also bc, de, hl, ix, iy, sp"},
                     "bc": {"type": "string"},
                     "de": {"type": "string"},

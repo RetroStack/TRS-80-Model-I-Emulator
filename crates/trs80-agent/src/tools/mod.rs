@@ -3,8 +3,9 @@
 //! # Why seven
 //!
 //! Tool schemas are re-sent on every request, so each one is a permanent tax on the
-//! whole conversation: seven terse tools cost roughly 550 tokens per request, twenty
-//! verbose ones about 3,200. Over a long session that difference is comparable to
+//! whole conversation: seven terse tools cost under 1,700 tokens per request (the MCP
+//! crate's budget test holds their schemas under 6,700 characters), twenty verbose ones
+//! several times that. Over a long session that difference is comparable to
 //! everything else put together. So the surface is small and each tool is polymorphic
 //! over an operation field, and the long reference material — character set, memory
 //! map, block-graphics bit layout — lives in a resource that is fetched once rather

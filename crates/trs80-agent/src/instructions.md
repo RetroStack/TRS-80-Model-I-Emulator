@@ -22,7 +22,7 @@ Boot in two calls:
 Code you write goes straight into memory, never typed character by character:
 
     {"tool":"trs80_file","op":"load","kind":"asm","source":"..."}   assembles it, reports entry=
-    {"tool":"trs80_run","call":"0x7D00"}                            calls it, reports registers, restores the machine
+    {"tool":"trs80_run","call":"0x7D00"}                            calls it, reports registers, restores them
     {"tool":"trs80_run","start":"0x7D00"}                           starts it and leaves it running
     {"tool":"trs80_file","op":"load","kind":"bas","source":"..."}   tokenises BASIC into memory (machine at READY)
     {"tool":"trs80_key","text":"RUN\n","until_text":"READY"}        runs it

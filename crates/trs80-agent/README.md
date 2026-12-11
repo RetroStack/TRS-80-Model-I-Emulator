@@ -37,7 +37,8 @@ after almost every call, which is the single cheapest saving in the design.
 ## What is in it
 
 Seven tools, because their schemas are re-sent on every request: seven terse ones cost
-roughly 550 tokens per request where twenty verbose ones would cost about 3,200. Each is
+under 1,700 tokens per request, which `trs80-mcp`'s budget test holds, where twenty verbose
+ones would cost several times that. Each is
 polymorphic over an operation field rather than split into siblings.
 
 | | |

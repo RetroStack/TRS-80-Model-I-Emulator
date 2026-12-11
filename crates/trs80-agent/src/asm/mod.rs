@@ -10,16 +10,15 @@
 //!
 //! Every front end already depends on `trs80-agent`, and this crate already depends on both
 //! `trs80-asm` and `trs80-host`, so nothing new is pulled in anywhere. Putting the assembler
-//! into `trs80-host` instead would have made it dead weight in `trs80-mcp` and `trs80-http`,
-//! neither of which assembles anything.
+//! into `trs80-host` instead would have put it in every crate that drives a session, where
+//! `trs80-mcp` and `trs80-http` reach it only through the agent's `load asm` anyway.
 //!
 //! # The one thing this does that the tool arm could not
 //!
 //! [`build`] **never fails.** A failed assembly is not an error condition in an editor, it is
-//! the normal state of a file somebody is halfway through typing. The tool arm flattens the
-//! diagnostics with `.take(8)` and `join("\n")` into a single string, which is fine for a
-//! sentence in a terminal and useless for a list you click to jump to a line — nine errors
-//! become eight, then one.
+//! the normal state of a file somebody is halfway through typing. So a [`Report`] carries
+//! every problem with its line and column: the editors draw them as a list to click, and the
+//! tool arm puts up to twenty of them into its refusal, a line each, and says how many more.
 
 use serde::{Deserialize, Serialize};
 use std::vec::Vec;

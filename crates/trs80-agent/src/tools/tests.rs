@@ -344,6 +344,20 @@ fn the_guide_names_every_word_the_header_can_carry() {
     );
 }
 
+/// The guide names every debug op, every `until` and every `echo`, so a model that reads it
+/// knows all it can ask for. It named six of the nine debug ops, and neither of the other lists.
+#[test]
+fn the_guide_names_every_debug_op_until_and_echo() {
+    use crate::tools::{DEBUG_OPS, ECHO, UNTIL};
+    for word in DEBUG_OPS.iter().chain(&UNTIL).chain(&ECHO) {
+        assert!(
+            crate::GUIDE.contains(&format!("`{word}`"))
+                || crate::GUIDE.contains(&format!("\"{word}\"")),
+            "the guide never names {word:?}"
+        );
+    }
+}
+
 /// Boot to the BASIC prompt the way an agent would: two calls.
 fn booted() -> Agent {
     let mut a = agent();

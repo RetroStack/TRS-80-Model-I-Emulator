@@ -4,7 +4,7 @@
 //!
 //! Because you write a program *and then watch it run*, and those want to be visible at the
 //! same time. A floating window covers the machine it is about to load into. It also takes
-//! the keyboard: `App::pump_keys` already stands aside when `ctx.wants_keyboard_input()` is
+//! the keyboard: `App::handle_input` already stands aside when `ctx.wants_keyboard_input()` is
 //! true, so typing in the editor does not reach BASIC — which is right, and means the
 //! machine goes deaf for as long as the editor has focus. A separate viewport gives each
 //! window its own focus, so clicking back onto the machine simply works.

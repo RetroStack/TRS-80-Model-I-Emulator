@@ -397,7 +397,7 @@ fn a_session_boots_and_can_be_inspected_from_another_handle() {
 
 /// `cycles_run` is the difference between where the machine ended and where the
 /// run started — and a teardown can move the end backwards. Restoring a snapshot
-/// rewinds `cpu.cycles` (the recorder in cassette.rs:167 guards against exactly
+/// rewinds `cpu.cycles` (the recorder in `TapeHost::feed` guards against exactly
 /// this), and the teardown runs *before* the subtraction, so the plain `-` here
 /// panicked in a debug build and wrapped to something near `u64::MAX` in a release
 /// one — a number that then went out over the wire as a cycle count.

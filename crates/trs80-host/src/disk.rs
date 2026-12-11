@@ -72,7 +72,7 @@ pub struct DriveState {
 
 impl DriveState {
     pub fn loaded(&self) -> bool {
-        self.path.is_some() || !self.label.is_empty()
+        crate::media::holds(self.path.as_deref(), &self.label)
     }
 }
 
@@ -187,11 +187,7 @@ impl DiskHost {
         // The image's own write-protect flag counts too: DMK and JV3 both carry one.
         let protect = read_only(path) || image.write_protected() || shared;
 
-        state.label = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("disk")
-            .to_string();
+        state.label = crate::media::label(path, "disk");
         state.path = Some(path.to_path_buf());
         state.format = Some(format);
         state.write_protect = protect;

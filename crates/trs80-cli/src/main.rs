@@ -1003,21 +1003,18 @@ impl MachineArgs {
     fn disks(&self) -> Result<[Option<PathBuf>; 4]> {
         let saved = match self.ei {
             Some(false) => Default::default(),
-            _ => self.saved_media(),
+            _ => self.saved_media().disks(),
         };
-        let drive0 = match self.dos()? {
-            // `--dos` names drive 0 and wins over anything remembered there. The clash
-            // check in `dos()` stays keyed on `--disk0` the flag, so a disk the emulator
-            // wrote down for itself never produces an error about a flag nobody typed.
-            Some((_, path)) => Some(path),
-            None => self.disk0.clone().or_else(|| saved.disk0.clone()),
-        };
-        Ok([
-            drive0,
-            self.disk1.clone().or_else(|| saved.disk1.clone()),
-            self.disk2.clone().or_else(|| saved.disk2.clone()),
-            self.disk3.clone().or_else(|| saved.disk3.clone()),
-        ])
+        let typed = [&self.disk0, &self.disk1, &self.disk2, &self.disk3];
+        let mut disks: [Option<PathBuf>; 4] =
+            std::array::from_fn(|n| typed[n].clone().or_else(|| saved[n].clone()));
+        // `--dos` names drive 0 and wins over anything remembered there. The clash check in
+        // `dos()` stays keyed on `--disk0` the flag, so a disk the emulator wrote down for
+        // itself never produces an error about a flag nobody typed.
+        if let Some((_, path)) = self.dos()? {
+            disks[0] = Some(path);
+        }
+        Ok(disks)
     }
 
     /// The tape to put in deck 0.

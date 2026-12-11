@@ -1989,7 +1989,7 @@ impl App {
             let disk = Pick::File {
                 title: "Disk image",
                 kind: "disk",
-                exts: &["dsk", "dmk", "jv1", "jv3"],
+                exts: trs80_host::media::DISK_EXTENSIONS,
             };
             App::path_field(
                 ui,
@@ -2038,8 +2038,8 @@ impl App {
                 } else {
                     typed.clone()
                 };
-                let kinds = ["dsk", "dmk", "jv3", "jv1"];
-                if let Some(p) = App::browse_new("New blank disk", "disk", &kinds, &suggested) {
+                let kinds = trs80_host::media::DISK_EXTENSIONS;
+                if let Some(p) = App::browse_new("New blank disk", "disk", kinds, &suggested) {
                     // The dialog asks about replacing a file it can see, but not every
                     // portal does, and a mistyped name over a system disk is not
                     // recoverable. `insert_blank` refuses an existing path unless forced;

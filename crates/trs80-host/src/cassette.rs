@@ -87,7 +87,7 @@ pub struct DeckState {
 
 impl DeckState {
     pub fn loaded(&self) -> bool {
-        self.path.is_some() || !self.label.is_empty()
+        crate::media::holds(self.path.as_deref(), &self.label)
     }
 }
 
@@ -158,11 +158,7 @@ impl TapeHost {
         m.insert_tape(deck, std::sync::Arc::new(image));
         if let Some(d) = self.decks.get_mut(deck) {
             d.path = Some(path.to_path_buf());
-            d.label = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("tape")
-                .to_string();
+            d.label = crate::media::label(path, "tape");
         }
         Ok(())
     }

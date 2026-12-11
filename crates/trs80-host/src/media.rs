@@ -39,6 +39,24 @@ pub const EXTENSIONS: &[&str] = &[
     "asm", "z80", "bas", "cmd", "dsk", "dmk", "jv1", "jv3", "cas", "cpt", "wav", "bin",
 ];
 
+/// The extensions a disk image travels under, lower case: all three containers as `.dsk`, and
+/// the two that sometimes say what they are. What a file picker for a disk offers.
+pub const DISK_EXTENSIONS: &[&str] = &["dsk", "dmk", "jv1", "jv3"];
+
+/// What a drive or a deck holds something: a file, or a label with no file behind it (a title
+/// from the store).
+pub(crate) fn holds(path: Option<&Path>, label: &str) -> bool {
+    path.is_some() || !label.is_empty()
+}
+
+/// What a drive or a deck shows for the file `path`: its name, or `fallback` for one with none.
+pub(crate) fn label(path: &Path, fallback: &str) -> String {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(fallback)
+        .to_string()
+}
+
 /// What the machine can do with a file.
 ///
 /// `Program` carries the *agent's* own `kind` string rather than a display name, so the
@@ -694,6 +712,13 @@ mod tests {
         for ext in ["txt", "zip", "rom"] {
             assert!(!EXTENSIONS.contains(&ext));
         }
+        // The disk extensions are exactly the ones the classifier calls a disk.
+        let disks: Vec<&str> = EXTENSIONS
+            .iter()
+            .copied()
+            .filter(|ext| Media::of_path(Path::new(&format!("x.{ext}"))) == Media::Disk)
+            .collect();
+        assert_eq!(disks, DISK_EXTENSIONS);
     }
 
     #[test]

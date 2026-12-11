@@ -30,6 +30,9 @@ pub const SUPPORTED_VERSIONS: &[&str] = &[PROTOCOL_VERSION, "2024-11-05"];
 /// These are re-sent on every request for the whole conversation, so the wording is
 /// under a strict budget: the detail lives in the `trs80://guide` resource, which is
 /// fetched once when the model wants it.
+/// What a screen region may be, as both tools that take one describe it.
+const REGION: &str = r#""all"|"cursor"|"line"|"top"|"bottom", [col,row,w,h], or {"px":[x,y,w,h]}"#;
+
 pub fn tool_schemas() -> Value {
     json!([
         {
@@ -42,7 +45,7 @@ pub fn tool_schemas() -> Value {
                     "ms": {"type": "number", "description": "advance this many ms of emulated time"},
                     "until": {"type": "string", "enum": ["change", "idle", "halt", "input", "pc"]},
                     "until_text": {"type": "string", "description": "run until this text appears"},
-                    "region": {"description": "\"all\"|\"cursor\"|\"line\"|\"top\"|\"bottom\", [col,row,w,h], or {\"px\":[x,y,w,h]}"},
+                    "region": {"description": REGION},
                     "since": {"type": "integer", "description": "screen version, for until:change"},
                     "pc": {"type": "string", "description": "target address for until:pc"},
                     "start": {"type": "string", "description": "set PC here (and sp) and run on; nothing is restored, so a program that never returns keeps running. Not with call, reset or pause"},
@@ -85,7 +88,7 @@ pub fn tool_schemas() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "region": {"description": "\"all\"|\"cursor\"|\"line\"|\"top\"|\"bottom\", [col,row,w,h], or {\"px\":[x,y,w,h]}"},
+                    "region": {"description": REGION},
                     "mode": {"type": "string", "enum": ["text", "blocks", "pixels", "raw"], "description": "blocks = the 128x48 graphics layer; pixels = the true 384x192 raster"},
                     "since": {"type": "integer", "description": "return only rows changed since this screen version"},
                     "trim": {"type": "boolean"},

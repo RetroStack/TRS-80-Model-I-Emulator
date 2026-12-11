@@ -339,20 +339,9 @@ struct NativeContractTests {
         try shared("src/emu/store.rs")
     }
 
-    /// The part of `emu.rs` that answers for the chat: its jobs, its state and its providers.
+    /// The part of `emu/` that answers for the chat: its jobs, its state and its providers.
     static func chatSection() throws -> String {
-        try section(from: "// ---- the chat", to: "/// Everything a panel needs")
-    }
-
-    static func section(from start: String, to end: String) throws -> String {
-        let emu = try emu()
-        guard let from = emu.range(of: start),
-              let to = emu.range(of: end, range: from.upperBound..<emu.endIndex)
-        else {
-            Issue.record("the section of emu.rs from \(start) has moved")
-            return ""
-        }
-        return String(emu[from.lowerBound..<to.lowerBound])
+        try shared("src/emu/chat.rs")
     }
 
     /// The Rust side of the bridge, `emu/`, read as one text: what is declared or written in any

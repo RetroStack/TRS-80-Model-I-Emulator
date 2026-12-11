@@ -246,14 +246,8 @@ class NativeContractTest {
     /** The part of `emu/` that answers for the RetroStore: its requests and its rows. */
     private val store: String by lazy { crate("trs80-mobile/src/emu/store.rs") }
 
-    /** The part of `emu.rs` that answers for the chat: its jobs, its state and its providers. */
-    private val chat: String by lazy {
-        val emu = emu()
-        val from = emu.indexOf("// ---- the chat")
-        val to = emu.indexOf("/// Everything a panel needs", from)
-        assertTrue("the chat section of emu.rs has moved", from >= 0 && to > from)
-        emu.substring(from, to)
-    }
+    /** The part of `emu/` that answers for the chat: its jobs, its state and its providers. */
+    private val chat: String by lazy { crate("trs80-mobile/src/emu/chat.rs") }
 
     /**
      * Every key the chat's JSON is read by is one Rust writes.

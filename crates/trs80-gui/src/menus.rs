@@ -13,7 +13,7 @@ use trs80_host::MachineView;
 
 /// The order the commands sit in their menus: the table's own order is the one that keeps a key
 /// before any key that contains it, which is not the order a person reads.
-const ORDER: [Command; 40] = [
+const ORDER: [Command; 42] = [
     Command::About,
     Command::Settings,
     Command::NewSource,
@@ -46,6 +46,8 @@ const ORDER: [Command; 40] = [
     Command::Load,
     Command::ToggleSidebar,
     Command::MediaLibrary,
+    Command::StoragePane,
+    Command::ProgramPane,
     Command::Debugger,
     Command::FullScreen,
     Command::Assembler,

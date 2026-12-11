@@ -21,6 +21,7 @@ use crate::debugger::DebugAction;
 use crate::editor::EditorCommand;
 use crate::input::FUNCTION_KEYS;
 use crate::toolbar::{Action, Bar};
+use crate::window_state::Pane;
 use crate::{speed_said, App};
 use egui::{Key, KeyboardShortcut, ModifierNames, Modifiers};
 use trs80_host::{MachineView, Speed};
@@ -55,6 +56,8 @@ pub(crate) enum Command {
     CompileAndRun,
     Load,
     MediaLibrary,
+    StoragePane,
+    ProgramPane,
     Debugger,
     FullScreen,
     ToggleSidebar,
@@ -155,7 +158,7 @@ impl Command {
     /// whether or not Shift is also held, so Cmd+T would take Shift+Cmd+T if it came first, and
     /// F12 would take Shift+F12. The ones with Cmd or Ctrl come first, in the order the Input
     /// tab lists them.
-    pub(crate) const ALL: [Command; 40] = [
+    pub(crate) const ALL: [Command; 42] = [
         Command::PauseResume,
         Command::StepOver,
         Command::Step,
@@ -187,6 +190,8 @@ impl Command {
         Command::SaveState,
         Command::LoadState,
         Command::MediaLibrary,
+        Command::StoragePane,
+        Command::ProgramPane,
         Command::Debugger,
         Command::AssemblerChat,
         Command::Assembler,
@@ -412,6 +417,23 @@ impl Command {
                 Scope::Main,
                 f(Key::F8),
                 "show or hide the media library",
+            ),
+            // The sidebar's panes, numbered in the switcher's order.
+            StoragePane => same(
+                "Storage",
+                Menu::View,
+                0,
+                Scope::Main,
+                keys(CMD, Key::Num2),
+                "show the Storage pane, or hide the sidebar if it is showing",
+            ),
+            ProgramPane => same(
+                "Program",
+                Menu::View,
+                0,
+                Scope::Main,
+                keys(CMD, Key::Num3),
+                "show the Program pane, or hide the sidebar if it is showing",
             ),
             Debugger => same(
                 "Debugger",
@@ -691,6 +713,8 @@ impl Command {
             Command::Unthrottled => at(Speed::Unthrottled),
             Command::MediaLibrary => Some(facts.bar.media_open),
             Command::Debugger => Some(facts.bar.debugger_open),
+            Command::StoragePane => Some(facts.pane == Some(Pane::Storage)),
+            Command::ProgramPane => Some(facts.pane == Some(Pane::Program)),
             Command::Assembler => Some(facts.bar.editor_open),
             _ => None,
         }
@@ -717,6 +741,8 @@ pub(crate) struct Facts {
     pub(crate) typing: bool,
     /// The window in front, which the menus act for.
     pub(crate) front: Front,
+    /// The sidebar's pane in view, or none while it is hidden.
+    pub(crate) pane: Option<Pane>,
 }
 
 /// The window in front: the menus serve every window, and some commands act for this one.
@@ -802,6 +828,7 @@ impl App {
             source: self.editor_ready(),
             typing: self.typing(ctx),
             front: Front::of(ctx),
+            pane: self.pane_in_view(),
         }
     }
 
@@ -886,6 +913,8 @@ impl App {
             | Command::Paste
             | Command::SelectAll => self.edit(command, ctx),
             Command::ToggleSidebar => self.set_sidebar(ctx, !self.window.sidebar),
+            Command::StoragePane => self.toggle_pane(ctx, Pane::Storage),
+            Command::ProgramPane => self.toggle_pane(ctx, Pane::Program),
             Command::About => self.show_about = true,
             Command::KeyboardReference => {
                 self.tab = crate::settings::setup::Tab::Input;
@@ -1175,6 +1204,10 @@ mod tests {
         assert_eq!(Command::ToggleSidebar.title(&facts), "Show Sidebar");
         facts.bar.sidebar_open = true;
         assert_eq!(Command::ToggleSidebar.title(&facts), "Hide Sidebar");
+        assert_eq!(Command::StoragePane.checked(&facts), Some(false));
+        facts.pane = Some(Pane::Storage);
+        assert_eq!(Command::StoragePane.checked(&facts), Some(true));
+        assert_eq!(Command::ProgramPane.checked(&facts), Some(false));
         assert_eq!(Command::Unthrottled.checked(&facts), Some(true));
         assert_eq!(Command::AuthenticSpeed.checked(&facts), Some(false));
         assert_eq!(Command::Debugger.checked(&facts), Some(true));

@@ -176,6 +176,20 @@ impl App {
         self.set_sidebar(ctx, true);
     }
 
+    /// The pane in view, or none while the sidebar is hidden.
+    pub(crate) fn pane_in_view(&self) -> Option<Pane> {
+        self.window.sidebar.then_some(self.window.pane)
+    }
+
+    /// What a pane's command does: show `pane`, or hide the sidebar when it is already showing.
+    pub(crate) fn toggle_pane(&mut self, ctx: &egui::Context, pane: Pane) {
+        if self.pane_in_view() == Some(pane) {
+            self.set_sidebar(ctx, false);
+        } else {
+            self.show_pane(ctx, pane);
+        }
+    }
+
     /// Show or hide the sidebar, widening the window by its width or giving back what showing it
     /// added, where [`resized`] says the window may change.
     pub(crate) fn set_sidebar(&mut self, ctx: &egui::Context, shown: bool) {
@@ -412,5 +426,35 @@ mod tests {
             }
             app.session.shutdown();
         }
+    }
+
+    /// A pane's command shows its pane, or hides the sidebar when that pane is already showing:
+    /// F8 and F9 toggled their windows that way, and ⌘1 to ⌘4 do the same.
+    #[test]
+    fn a_panes_command_shows_it_or_hides_the_sidebar() {
+        let mut h = sidebar();
+        h.state_mut().window.sidebar = false;
+        h.run();
+        let ctx = h.ctx.clone();
+        h.state_mut().toggle_pane(&ctx, Pane::Program);
+        assert!(h.state().window.sidebar);
+        assert_eq!(h.state().window.pane, Pane::Program);
+        h.state_mut().toggle_pane(&ctx, Pane::Storage);
+        assert!(
+            h.state().window.sidebar,
+            "another pane switches, and keeps the sidebar"
+        );
+        assert_eq!(h.state().window.pane, Pane::Storage);
+        h.state_mut().toggle_pane(&ctx, Pane::Storage);
+        assert!(
+            !h.state().window.sidebar,
+            "the pane showing hides the sidebar"
+        );
+        assert_eq!(
+            h.state().window.pane,
+            Pane::Storage,
+            "and is kept for next time"
+        );
+        h.state().session.shutdown();
     }
 }

@@ -44,6 +44,8 @@
 == View ==
   Show Sidebar  [Ctrl+Cmd+S]
   Media  [F8]  (not ticked)
+  Storage  [Cmd+2]  (not ticked)
+  Program  [Cmd+3]  (not ticked)
   Debugger  [F9]  (not ticked)
   ---
   Enter Full Screen  [Ctrl+Cmd+F]
@@ -102,6 +104,8 @@
 == View ==
   Show Sidebar  [Ctrl+Shift+I]
   Media  [F8]  (not ticked)
+  Storage  [Ctrl+2]  (not ticked)
+  Program  [Ctrl+3]  (not ticked)
   Debugger  [F9]  (not ticked)
   ---
   Enter Full Screen  [Ctrl+Shift+F]

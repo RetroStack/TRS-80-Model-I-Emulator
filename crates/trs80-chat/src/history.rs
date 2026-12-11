@@ -41,6 +41,27 @@ pub struct Outcome {
     pub picture: Option<Picture>,
 }
 
+impl Outcome {
+    /// A call answered with `text`.
+    pub fn ok(call: &Call, text: String) -> Outcome {
+        Outcome {
+            id: call.id.clone(),
+            name: call.name.clone(),
+            text,
+            error: false,
+            picture: None,
+        }
+    }
+
+    /// A call refused or failed, saying why.
+    pub fn failed(call: &Call, why: &str) -> Outcome {
+        Outcome {
+            error: true,
+            ..Outcome::ok(call, why.to_string())
+        }
+    }
+}
+
 /// An image, as the tool sent it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picture {
@@ -238,6 +259,25 @@ pub(crate) fn made_up_id(n: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An outcome answers its call by the call's id and name, with no picture: five places built
+    /// one by hand.
+    #[test]
+    fn an_outcome_answers_its_call() {
+        let call = Call {
+            id: "c1".into(),
+            name: "trs80_screen".into(),
+            input: json!({}),
+        };
+        let ok = Outcome::ok(&call, "READY".into());
+        assert_eq!((ok.id.as_str(), ok.name.as_str()), ("c1", "trs80_screen"));
+        assert_eq!(
+            (ok.text.as_str(), ok.error, ok.picture),
+            ("READY", false, None)
+        );
+        let failed = Outcome::failed(&call, "no");
+        assert_eq!((failed.text.as_str(), failed.error), ("no", true));
+    }
     use serde_json::json;
 
     #[test]

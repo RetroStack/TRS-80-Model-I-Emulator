@@ -13,9 +13,9 @@
 use crate::history::{Call, Conversation, Outcome, Stop, Turn, CUT_OFF};
 use crate::providers::{Provider, MAX_TOKENS};
 use crate::skills::{SkillFetch, Skills, Status};
-use crate::tools::{self, failed, Kind, Seen};
+use crate::tools::{self, Kind, Seen};
 use crate::transcript::{self, said, summary, Row};
-use crate::wire::{failure, Failure, Request};
+use crate::wire::{Failure, Request};
 use crate::worker::{Factory, Worker};
 use std::collections::{HashMap, VecDeque};
 
@@ -477,11 +477,10 @@ impl Chat {
     fn reply(&mut self, provider: Provider, answer: Answer) {
         let name = provider.name();
         let body = match answer {
-            Ok((status, body)) if (200..300).contains(&status) => body,
-            Ok((status, body)) => {
-                let why = failure(status, &body, provider.keyed());
-                return self.fail(format!("{name}: {why}"));
-            }
+            Ok((status, body)) => match crate::wire::succeeded(status, &body, provider.keyed()) {
+                Ok(()) => body,
+                Err(why) => return self.fail(format!("{name}: {why}")),
+            },
             Err(missed) => {
                 let said = self.missed_said(provider, &missed);
                 return self.fail(format!("{name}: {said}"));
@@ -514,13 +513,13 @@ impl Chat {
             self.rows.push(Row::Tool(summary(call)));
             if answer.stop == Stop::CutOff {
                 // Its arguments may have been cut off with the rest, so it is not run.
-                self.answer(index, failed(call, CUT_OFF));
+                self.answer(index, Outcome::failed(call, CUT_OFF));
                 continue;
             }
             // Answered, so the history stays one every provider accepts.
             if index >= MAX_CALLS {
                 let why = format!("not run: one reply may make at most {MAX_CALLS} calls");
-                self.answer(index, failed(call, &why));
+                self.answer(index, Outcome::failed(call, &why));
                 continue;
             }
             self.dispatch(index, call);
@@ -537,7 +536,7 @@ impl Chat {
                 self.waiting
                     .insert(ticket, Waiting::Call { generation, index });
                 if let Err(call) = self.worker.call(generation, ticket, call.clone()) {
-                    self.answer(index, failed(&call, trs80_host::MACHINE_STOPPED));
+                    self.answer(index, Outcome::failed(&call, trs80_host::MACHINE_STOPPED));
                 }
             }
             Kind::Editor => {
@@ -549,7 +548,7 @@ impl Chat {
             Kind::Guide => self.answer(index, tools::guide(call)),
             Kind::Skill => self.answer(index, self.skills.read(call)),
             Kind::Unknown => {
-                let o = failed(call, &format!("there is no tool {}", call.name));
+                let o = Outcome::failed(call, &format!("there is no tool {}", call.name));
                 self.answer(index, o)
             }
         }
@@ -662,7 +661,9 @@ impl Chat {
                 .calls
                 .iter()
                 .zip(round.outcomes)
-                .map(|(call, done)| done.unwrap_or_else(|| failed(call, "stopped by the person")))
+                .map(|(call, done)| {
+                    done.unwrap_or_else(|| Outcome::failed(call, "stopped by the person"))
+                })
                 .collect();
             self.turns.push(Turn::Results(outcomes));
         }

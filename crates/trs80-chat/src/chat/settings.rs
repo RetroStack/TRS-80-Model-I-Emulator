@@ -155,11 +155,10 @@ impl Chat {
             return;
         }
         let body = match answer {
-            Ok((status, body)) if (200..300).contains(&status) => body,
-            Ok((status, body)) => {
-                let why = crate::wire::failure(status, &body, self.survey.keyed).to_string();
-                return self.listed(Listing::Failed(provider, why));
-            }
+            Ok((status, body)) => match crate::wire::succeeded(status, &body, self.survey.keyed) {
+                Ok(()) => body,
+                Err(why) => return self.listed(Listing::Failed(provider, why.to_string())),
+            },
             Err(missed) => {
                 let said = self.missed_said(provider, &missed);
                 return self.listed(Listing::Failed(provider, said));

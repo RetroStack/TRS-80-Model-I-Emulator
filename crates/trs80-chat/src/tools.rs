@@ -117,7 +117,7 @@ pub fn tools(format: Format) -> Vec<Tool> {
 /// Answer a machine call through the MCP dispatcher.
 pub fn machine(agent: &mut Agent, call: &Call) -> Outcome {
     let Some(mut input) = arguments(call) else {
-        return failed(call, crate::text::NOT_AN_OBJECT);
+        return Outcome::failed(call, crate::text::NOT_AN_OBJECT);
     };
     // A region the stricter formats had to send as text goes back to being what it holds.
     if let Some(region) = input.get("region").and_then(Value::as_str) {
@@ -154,7 +154,7 @@ pub fn machine(agent: &mut Agent, call: &Call) -> Outcome {
                 picture,
             }
         }
-        Err((_, message)) => failed(call, &message),
+        Err((_, message)) => Outcome::failed(call, &message),
     }
 }
 
@@ -181,16 +181,10 @@ fn digest(text: &str) -> u64 {
 /// comes back with the outcome when the call changed it.
 pub fn editor(call: &Call, buffer: &str, seen: &mut Seen) -> (Outcome, Option<String>) {
     let Some(input) = arguments(call) else {
-        let o = failed(call, crate::text::NOT_AN_OBJECT);
+        let o = Outcome::failed(call, crate::text::NOT_AN_OBJECT);
         return (o, None);
     };
-    let ok = |text: String| Outcome {
-        id: call.id.clone(),
-        name: call.name.clone(),
-        text: capped(text),
-        error: false,
-        picture: None,
-    };
+    let ok = |text: String| Outcome::ok(call, capped(text));
     match input["op"].as_str() {
         Some("read") => {
             let lines: Vec<&str> = buffer.lines().collect();
@@ -233,10 +227,13 @@ pub fn editor(call: &Call, buffer: &str, seen: &mut Seen) -> (Outcome, Option<St
         }
         Some("replace") => {
             let (Some(old), Some(new)) = (input["old"].as_str(), input["new"].as_str()) else {
-                return (failed(call, "replace needs old and new"), None);
+                return (Outcome::failed(call, "replace needs old and new"), None);
             };
             if old.is_empty() {
-                return (failed(call, "old is empty; give the text to find"), None);
+                return (
+                    Outcome::failed(call, "old is empty; give the text to find"),
+                    None,
+                );
             }
             // `read` shows a CRLF source without its CRs, so the model's text has bare line
             // feeds: matched as written first, then with CRLF, and new text takes the source's
@@ -268,7 +265,7 @@ pub fn editor(call: &Call, buffer: &str, seen: &mut Seen) -> (Outcome, Option<St
                     (ok(said), Some(changed))
                 }
                 0 => (
-                    failed(
+                    Outcome::failed(
                         call,
                         "old is not in the source; read it again and copy the text exactly, \
                          spaces and tabs included",
@@ -276,7 +273,7 @@ pub fn editor(call: &Call, buffer: &str, seen: &mut Seen) -> (Outcome, Option<St
                     None,
                 ),
                 n => (
-                    failed(
+                    Outcome::failed(
                         call,
                         &format!(
                             "old is in {n} places; include more of the lines around it so it \
@@ -289,12 +286,12 @@ pub fn editor(call: &Call, buffer: &str, seen: &mut Seen) -> (Outcome, Option<St
         }
         Some("write") => {
             let Some(text) = input["text"].as_str() else {
-                return (failed(call, "write needs text"), None);
+                return (Outcome::failed(call, "write needs text"), None);
             };
             let fresh = buffer.trim().is_empty();
             if !fresh && seen.0 != Some(digest(buffer)) {
                 return (
-                    failed(
+                    Outcome::failed(
                         call,
                         "the source has changed since you last read it; read it again first, \
                          and prefer replace",
@@ -306,7 +303,7 @@ pub fn editor(call: &Call, buffer: &str, seen: &mut Seen) -> (Outcome, Option<St
             let lines = text.lines().count();
             (ok(format!("wrote {lines} lines")), Some(text.to_string()))
         }
-        _ => (failed(call, "op is read, replace or write"), None),
+        _ => (Outcome::failed(call, "op is read, replace or write"), None),
     }
 }
 
@@ -317,13 +314,7 @@ pub fn guide(call: &Call) -> Outcome {
         .and_then(|input| input["offset"].as_u64())
         .unwrap_or(0) as usize;
     let text = page(all, offset, PAGE_CHARS);
-    Outcome {
-        id: call.id.clone(),
-        name: call.name.clone(),
-        text,
-        error: false,
-        picture: None,
-    }
+    Outcome::ok(call, text)
 }
 
 /// A page of `all` from `offset` characters in, at most `size` characters long, with a line that
@@ -343,16 +334,6 @@ pub(crate) fn page(all: &str, offset: usize, size: usize) -> String {
 }
 
 /// An outcome saying the call failed, and why.
-pub fn failed(call: &Call, why: &str) -> Outcome {
-    Outcome {
-        id: call.id.clone(),
-        name: call.name.clone(),
-        text: why.to_string(),
-        error: true,
-        picture: None,
-    }
-}
-
 /// A call's arguments as an object, or `None` if they are anything else.
 /// `text` with every line ending a CRLF, whichever it had.
 fn to_crlf(text: &str) -> String {

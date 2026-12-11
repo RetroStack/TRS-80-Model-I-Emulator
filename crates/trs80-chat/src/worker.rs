@@ -7,7 +7,7 @@
 //! its machine gone, and the front end never waits for it.
 
 use crate::history::{Call, Outcome};
-use crate::tools::{self, failed};
+use crate::tools;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use trs80_agent::Agent;
@@ -158,7 +158,12 @@ fn work(
                         Err(why) => {
                             let said = trouble(&call, "could not run", &why);
                             heard = outbox
-                                .send((generation, ticket, failed(&call, &why), Some(said)))
+                                .send((
+                                    generation,
+                                    ticket,
+                                    Outcome::failed(&call, &why),
+                                    Some(said),
+                                ))
                                 .is_ok();
                             continue;
                         }
@@ -185,7 +190,7 @@ fn work(
                             panic_text(&*payload)
                         );
                         let said = trouble(&call, "did not finish", &why);
-                        (failed(&call, &why), Some(said))
+                        (Outcome::failed(&call, &why), Some(said))
                     }
                 };
                 heard = outbox.send((generation, ticket, outcome, said)).is_ok();

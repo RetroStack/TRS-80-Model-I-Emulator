@@ -17,7 +17,7 @@
 //! [`Request`], and its answer comes back through [`Skills::done`] with the same `SkillFetch`.
 
 use crate::history::{Call, Outcome, Tool};
-use crate::tools::{failed, page, PAGE_CHARS};
+use crate::tools::{page, PAGE_CHARS};
 use crate::wire::{failure, Request};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -596,13 +596,13 @@ impl Skills {
     pub fn read(&self, call: &Call) -> Outcome {
         let input = &call.input;
         let Some(name) = input["name"].as_str() else {
-            return failed(call, "name the skill to read");
+            return Outcome::failed(call, "name the skill to read");
         };
         if name == SETUP {
-            return answer(call, NOT_NEEDED.to_string());
+            return Outcome::ok(call, NOT_NEEDED.to_string());
         }
         let Some(pack) = &self.kept else {
-            return failed(call, "there are no skills here: none have been downloaded");
+            return Outcome::failed(call, "there are no skills here: none have been downloaded");
         };
         let Some(folder) = pack
             .index
@@ -611,7 +611,7 @@ impl Skills {
             .map(|s| s.folder.clone())
         else {
             let known: Vec<&str> = pack.index.iter().map(|s| s.name.as_str()).collect();
-            return failed(
+            return Outcome::failed(
                 call,
                 &format!("there is no skill {name}; there are {}", known.join(", ")),
             );
@@ -621,7 +621,7 @@ impl Skills {
             Some(file) => match resolve(&folder, file) {
                 Some(path) => path,
                 None => {
-                    return failed(
+                    return Outcome::failed(
                         call,
                         "that file is outside the skills; name it as the skill does",
                     )
@@ -629,21 +629,21 @@ impl Skills {
             },
         };
         if path.starts_with(&format!("{ROOT}{SETUP}/")) {
-            return answer(call, NOT_NEEDED.to_string());
+            return Outcome::ok(call, NOT_NEEDED.to_string());
         }
         let Some(&size) = pack.tree.get(&path) else {
-            return failed(call, "there is no such file in the skills");
+            return Outcome::failed(call, "there is no such file in the skills");
         };
         if size > LARGEST {
-            return failed(call, "that file is too large to read here");
+            return Outcome::failed(call, "that file is too large to read here");
         }
         let offset = input["offset"].as_u64().unwrap_or(0) as usize;
         match pack.files.get(&path) {
             Some(text) => {
                 let (_, body) = front_matter(text);
-                answer(call, page(body, offset, PAGE_CHARS))
+                Outcome::ok(call, page(body, offset, PAGE_CHARS))
             }
-            None => failed(call, "that file is missing from the downloaded skills"),
+            None => Outcome::failed(call, "that file is missing from the downloaded skills"),
         }
     }
 }
@@ -879,16 +879,6 @@ fn unpack(text: &str) -> Result<Pack, String> {
         files,
         index,
     })
-}
-
-fn answer(call: &Call, text: String) -> Outcome {
-    Outcome {
-        id: call.id.clone(),
-        name: call.name.clone(),
-        text,
-        error: false,
-        picture: None,
-    }
 }
 
 /// A commit id, from an answer that should be nothing else.
@@ -1709,21 +1699,12 @@ mod tests {
     #[test]
     #[ignore]
     fn the_real_skills_come_from_github() {
-        use trs80_host::fetch::{downloader, Http, Method};
+        use trs80_host::fetch::{downloader, Http};
         let curl = downloader().expect("curl");
         let mut s = Skills::new();
         let run = |s: &mut Skills, mut queue: Vec<(SkillFetch, Request)>| {
             while let Some((fetch, r)) = queue.pop() {
-                let http = Http {
-                    method: Method::Get,
-                    url: r.url.clone(),
-                    headers: r.headers.clone(),
-                    body: None,
-                    timeout: r.timeout,
-                    follow: r.follows(),
-                    cleartext: false,
-                    max_bytes: r.max_bytes,
-                };
+                let http = Http::from(&r);
                 let answer = curl
                     .exchange(&http, &[])
                     .map(|reply| (reply.status, reply.body))

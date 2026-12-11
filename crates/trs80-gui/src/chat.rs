@@ -19,9 +19,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex, OnceLock, PoisonError};
 use trs80_chat::form::{Form, Saving, Settings, Want};
 use trs80_chat::providers::{Provider, OLLAMA_ADDRESS};
-use trs80_chat::wire::{Method, Request};
+use trs80_chat::wire::Request;
 use trs80_chat::{Chat, Job, Key, KeyTrouble, Listing, Row, Setup};
-use trs80_host::fetch::{self, Downloader, Http};
+use trs80_host::fetch::{Downloader, Http};
 use trs80_host::keychain::{self, Keychain};
 
 /// How a request travels, with the key it carries if it carries one: the status and body that came
@@ -102,19 +102,7 @@ impl Keys for SystemKeys {
 
 /// The real transport: curl, with the key in the header the request names.
 fn curl(request: &Request, key: Option<&str>) -> Result<(u16, Vec<u8>), String> {
-    let http = Http {
-        method: match request.method {
-            Method::Get => fetch::Method::Get,
-            Method::Post => fetch::Method::Post,
-        },
-        url: request.url.clone(),
-        headers: request.headers.clone(),
-        body: request.body.clone(),
-        timeout: request.timeout,
-        follow: request.follows(),
-        cleartext: request.cleartext,
-        max_bytes: request.max_bytes,
-    };
+    let http = Http::from(request);
     let secret = match (request.auth, key) {
         (Some(auth), Some(key)) => vec![(auth.header.to_string(), format!("{}{key}", auth.prefix))],
         _ => Vec::new(),

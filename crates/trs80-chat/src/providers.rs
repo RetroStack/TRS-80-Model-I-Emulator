@@ -5,7 +5,7 @@
 //! address can be changed, and it is never given a key.
 
 use crate::history::{Answer, Conversation};
-use crate::wire::{failure, Auth, Failure, Request};
+use crate::wire::{Auth, Failure, Request};
 use crate::{completions, messages};
 use serde_json::Value;
 
@@ -256,11 +256,7 @@ impl Provider {
 
     /// What the answer to [`Provider::check`] says about the key.
     pub fn checked(self, status: u16, body: &[u8]) -> Result<(), Failure> {
-        if (200..300).contains(&status) {
-            Ok(())
-        } else {
-            Err(failure(status, body, self.keyed()))
-        }
+        crate::wire::succeeded(status, body, self.keyed())
     }
 
     /// The request for the models on offer. OpenRouter's list is public, so it goes without the
@@ -665,7 +661,7 @@ mod tests {
     #[test]
     #[ignore]
     fn every_keyed_provider_refuses_a_made_up_key() {
-        use trs80_host::fetch::{self, Downloader, Http};
+        use trs80_host::fetch::{Downloader, Http};
         // Made up as the test runs, so the only place it can be is this process: a key written in
         // the source would be on the command line of whatever shell ran an edit of it.
         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
@@ -673,19 +669,7 @@ mod tests {
         for provider in Provider::ALL.into_iter().filter(|p| p.keyed()) {
             let r = provider.check("");
             let auth = r.auth.expect("a key check carries the key");
-            let http = Http {
-                method: match r.method {
-                    Method::Get => fetch::Method::Get,
-                    Method::Post => fetch::Method::Post,
-                },
-                url: r.url.clone(),
-                headers: r.headers.clone(),
-                body: r.body.clone(),
-                timeout: r.timeout,
-                follow: r.follows(),
-                cleartext: r.cleartext,
-                max_bytes: r.max_bytes,
-            };
+            let http = Http::from(&r);
             let secret = vec![(auth.header.to_string(), format!("{}{key}", auth.prefix))];
             let carried = std::thread::spawn(move || Downloader::Curl.exchange(&http, &secret));
             #[cfg(unix)]

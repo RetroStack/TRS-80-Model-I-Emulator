@@ -83,6 +83,47 @@ impl Request {
     }
 }
 
+impl From<&Request> for trs80_host::fetch::Http {
+    /// What the host carries for a request: every field, with the redirect rule applied. The key
+    /// is not in it; the carrier puts it in the header [`Request::auth`] names. Written as a
+    /// destructuring, so a field added to either side does not compile until it is carried.
+    fn from(r: &Request) -> Self {
+        let Request {
+            method,
+            url,
+            headers,
+            body,
+            timeout,
+            auth: _,
+            follow: _,
+            cleartext,
+            max_bytes,
+        } = r;
+        trs80_host::fetch::Http {
+            method: match method {
+                Method::Get => trs80_host::fetch::Method::Get,
+                Method::Post => trs80_host::fetch::Method::Post,
+            },
+            url: url.clone(),
+            headers: headers.clone(),
+            body: body.clone(),
+            timeout: *timeout,
+            follow: r.follows(),
+            cleartext: *cleartext,
+            max_bytes: *max_bytes,
+        }
+    }
+}
+
+/// Whether an answer's status is a success, which is any 2xx, and why not when it is not.
+pub fn succeeded(status: u16, body: &[u8], keyed: bool) -> Result<(), Failure> {
+    if (200..300).contains(&status) {
+        Ok(())
+    } else {
+        Err(failure(status, body, keyed))
+    }
+}
+
 /// Why a request did not bring back what it was sent for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
@@ -175,6 +216,52 @@ pub fn said(body: &[u8]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A request becomes what the host carries with every field it has, and a keyed one never
+    /// follows a redirect. The window and two tests each copied the fields by hand.
+    #[test]
+    fn a_request_is_carried_with_every_field() {
+        let r = Request {
+            method: Method::Post,
+            url: "https://example.org/v1".into(),
+            headers: vec![("content-type".into(), "application/json".into())],
+            body: Some(b"{}".to_vec()),
+            timeout: 7,
+            auth: None,
+            follow: true,
+            cleartext: true,
+            max_bytes: 99,
+        };
+        let http = trs80_host::fetch::Http::from(&r);
+        assert_eq!(http.method, trs80_host::fetch::Method::Post);
+        assert_eq!(http.url, r.url);
+        assert_eq!(http.headers, r.headers);
+        assert_eq!(http.body, r.body);
+        assert_eq!(http.timeout, 7);
+        assert!(http.follow && http.cleartext);
+        assert_eq!(http.max_bytes, 99);
+        let keyed = Request {
+            auth: Some(Auth {
+                header: "x-api-key",
+                prefix: "",
+            }),
+            ..r
+        };
+        assert!(
+            !trs80_host::fetch::Http::from(&keyed).follow,
+            "a key is never redirected"
+        );
+    }
+
+    /// Any 2xx is a success, and anything else says why: the reply, the list and the key check
+    /// each wrote the test.
+    #[test]
+    fn a_status_succeeds_only_in_the_two_hundreds() {
+        assert_eq!(succeeded(200, b"", true), Ok(()));
+        assert_eq!(succeeded(204, b"", true), Ok(()));
+        assert_eq!(succeeded(401, b"", true), Err(failure(401, b"", true)));
+        assert!(succeeded(500, b"", false).is_err());
+    }
 
     /// A provider's own words keep the status they came with, a code to search for: a 400
     /// read "<message>" alone.

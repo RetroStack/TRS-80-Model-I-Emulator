@@ -48,7 +48,7 @@ class NativeContractTest {
      */
     @Test
     fun `the quick slot is the one the library names`() {
-        val emu = crate("trs80-mobile/src/emu.rs")
+        val emu = emu()
         val m = Regex("""pub const QUICK_SLOT: &str = "([^"]+)";""").find(emu)
         assertTrue("QUICK_SLOT is not declared in emu.rs", m != null)
         assertEquals(m!!.groupValues[1], QUICK_SLOT)
@@ -175,7 +175,7 @@ class NativeContractTest {
      */
     @Test
     fun `the keyboard's colours are read by the names Rust writes`() {
-        val emu = crate("trs80-mobile/src/emu.rs")
+        val emu = emu()
         val from = emu.indexOf("\"palette\": {")
         assertTrue("the keyboard's palette has moved in emu.rs", from >= 0)
         val written = Regex(""""(\w+)": PALETTE\.""")
@@ -233,9 +233,19 @@ class NativeContractTest {
         assertEquals("these have no Rust entry point: $missing", emptyList<String>(), missing)
     }
 
+    /**
+     * The Rust side of the bridge, `emu/`, read as one text: what is declared or written in any of
+     * its files.
+     */
+    private fun emu(): String =
+        File("../../crates/trs80-mobile/src/emu").listFiles()!!
+            .filter { it.name.endsWith(".rs") }
+            .sortedBy { it.name }
+            .joinToString("\n") { it.readText() }
+
     /** The part of `emu.rs` that answers for the RetroStore: its requests and its rows. */
     private val store: String by lazy {
-        val emu = crate("trs80-mobile/src/emu.rs")
+        val emu = emu()
         val from = emu.indexOf("// ---- the RetroStore")
         val to = emu.indexOf("// ---- the chat", from)
         assertTrue("the RetroStore section of emu.rs has moved", from >= 0 && to > from)
@@ -244,7 +254,7 @@ class NativeContractTest {
 
     /** The part of `emu.rs` that answers for the chat: its jobs, its state and its providers. */
     private val chat: String by lazy {
-        val emu = crate("trs80-mobile/src/emu.rs")
+        val emu = emu()
         val from = emu.indexOf("// ---- the chat")
         val to = emu.indexOf("/// Everything a panel needs", from)
         assertTrue("the chat section of emu.rs has moved", from >= 0 && to > from)
@@ -313,7 +323,7 @@ class NativeContractTest {
      */
     @Test
     fun `the register pills and a tap's tip are read by the keys Rust writes`() {
-        val emu = crate("trs80-mobile/src/emu.rs")
+        val emu = emu()
         val regs = crate("trs80-core/src/regs.rs")
         val written = Regex(""""(\w+)":""").findAll(emu).map { it.groupValues[1] }.toSet() +
             Regex("""pub (\w+):""").findAll(regs).map { it.groupValues[1] }.toSet()
@@ -410,7 +420,7 @@ class NativeContractTest {
     @Test
     fun `the machine's JSON is read by the keys Rust writes`() {
         val written = mutableSetOf<String>()
-        for (dir in listOf("trs80-mobile/src", "trs80-agent/src/tools")) {
+        for (dir in listOf("trs80-mobile/src", "trs80-mobile/src/emu", "trs80-agent/src/tools")) {
             for (f in File("../../crates/$dir").listFiles()!!.filter { it.name.endsWith(".rs") }) {
                 val text = f.readText()
                 Regex(""""(\w+)":""").findAll(text).forEach { written += it.groupValues[1] }

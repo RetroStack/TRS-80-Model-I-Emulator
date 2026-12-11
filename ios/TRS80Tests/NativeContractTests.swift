@@ -126,14 +126,14 @@ struct NativeContractTests {
     /// never looks.
     @Test("The quick slot is the one the library names")
     func quickSlot() throws {
-        let emu = try Self.shared("src/emu.rs")
+        let emu = try Self.emu()
         let named = try Regex(#"pub const QUICK_SLOT: &str = "([^"]+)";"#).matchesAsStrings(in: emu, group: 1)
         #expect(named == [Machine.quickSlot])
     }
 
     @Test("The keyboard's colours are read by the names the library writes")
     func keyboardColours() throws {
-        let emu = try Self.shared("src/emu.rs")
+        let emu = try Self.emu()
         let palette = try #require(emu.range(of: "\"palette\": {"), "the palette has moved in emu.rs")
         let written = Set(
             try Regex(#""(\w+)": PALETTE\."#).matchesAsStrings(in: String(emu[palette.lowerBound...]), group: 1)
@@ -302,7 +302,7 @@ struct NativeContractTests {
     /// neighbour, which is the kind of wrongness nobody notices in a screenshot.
     @Test("The debug readout's sentence and stop are read under the names the library writes")
     func debugReadout() throws {
-        let emu = try Self.shared("src/emu.rs")
+        let emu = try Self.emu()
         for key in ["paused", "line", "place", "rest"] {
             #expect(emu.contains("\"\(key)\":"), "emu.rs no longer writes \(key)")
         }
@@ -321,7 +321,7 @@ struct NativeContractTests {
     /// no tip, rather than fail.
     @Test("The register pills and a tap's tip are read by the keys the library writes")
     func registerKeys() throws {
-        let emu = try Self.shared("src/emu.rs")
+        let emu = try Self.emu()
         let regs = try Self.crate("trs80-core/src/regs.rs")
         let written = Set(try Regex(#""(\w+)":"#).matchesAsStrings(in: emu, group: 1))
             .union(try Regex(#"pub (\w+):"#).matchesAsStrings(in: regs, group: 1))
@@ -345,7 +345,7 @@ struct NativeContractTests {
     }
 
     static func section(from start: String, to end: String) throws -> String {
-        let emu = try shared("src/emu.rs")
+        let emu = try emu()
         guard let from = emu.range(of: start),
               let to = emu.range(of: end, range: from.upperBound..<emu.endIndex)
         else {
@@ -353,6 +353,18 @@ struct NativeContractTests {
             return ""
         }
         return String(emu[from.lowerBound..<to.lowerBound])
+    }
+
+    /// The Rust side of the bridge, `emu/`, read as one text: what is declared or written in any
+    /// of its files.
+    static func emu() throws -> String {
+        let folder = sharedDirectory.appendingPathComponent("src/emu")
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            .filter { $0.hasSuffix(".rs") }
+            .sorted()
+        return try names
+            .map { try String(contentsOf: folder.appendingPathComponent($0), encoding: .utf8) }
+            .joined(separator: "\n")
     }
 
     /// A file of one of the workspace's crates, by its path under `crates/`.
@@ -380,7 +392,7 @@ struct NativeContractTests {
     func machineKeys() throws {
         let crates = Self.sharedDirectory.deletingLastPathComponent()
         var written = Set<String>()
-        for dir in ["trs80-mobile/src", "trs80-agent/src/tools"] {
+        for dir in ["trs80-mobile/src", "trs80-mobile/src/emu", "trs80-agent/src/tools"] {
             let folder = crates.appendingPathComponent(dir)
             for name in try FileManager.default.contentsOfDirectory(atPath: folder.path)
             where name.hasSuffix(".rs") {

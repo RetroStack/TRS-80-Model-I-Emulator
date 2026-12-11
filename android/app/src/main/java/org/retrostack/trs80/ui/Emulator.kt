@@ -1,0 +1,520 @@
+package org.retrostack.trs80.ui
+
+import android.content.Context
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import org.retrostack.trs80.Audio
+import org.retrostack.trs80.ChatKeys
+import org.retrostack.trs80.Lamp
+import org.retrostack.trs80.Look
+import org.retrostack.trs80.Machine
+import org.retrostack.trs80.Pad
+import org.retrostack.trs80.Prefs
+import org.retrostack.trs80.QUICK_SLOT
+import org.retrostack.trs80.Shortcut
+import org.retrostack.trs80.addingFile
+import org.retrostack.trs80.backLeavesApp
+import org.retrostack.trs80.failedBecause
+import org.retrostack.trs80.library
+import org.retrostack.trs80.libraryName
+import org.retrostack.trs80.pump
+import org.retrostack.trs80.text
+import org.retrostack.trs80.R
+import org.retrostack.trs80.copyIntoLibrary
+import org.retrostack.trs80.displayName
+import java.io.File
+
+/**
+ * What the toolbar, the status bar and the rules between take from the machine's column, in dp:
+ * the rest is shared by the screen and the drawn keyboard.
+ */
+private const val BARS = 120f
+
+/** How often an open sheet's panel details are read again, in milliseconds. */
+private const val DETAILS_MS = 250L
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun Emulator(
+    machine: Machine,
+    audio: Audio,
+    editor: EditorModel,
+    onLookChanged: (Look) -> Unit,
+    onConfigChanged: (String) -> Unit,
+    onSoundChanged: (Boolean) -> Unit,
+    onPadChanged: (String) -> Unit,
+    keyboardSaved: Boolean?,
+    onKeyboardChanged: (Boolean) -> Unit,
+    tipSaved: Boolean,
+    onTipSeen: () -> Unit,
+    shortcuts: Flow<Shortcut>,
+    onBack: () -> Unit = {},
+) {
+    val context = LocalContext.current
+    // Shown on the first launch until it is dismissed, then never again.
+    var tipSeen by remember { mutableStateOf(tipSaved) }
+    val status by machine.status.collectAsStateWithLifecycle()
+    val lamps by machine.lamps.collectAsStateWithLifecycle()
+    val look by machine.look.collectAsStateWithLifecycle()
+    val message by machine.message.collectAsStateWithLifecycle()
+    val history by machine.history.collectAsStateWithLifecycle()
+    var messagesOpen by remember { mutableStateOf(false) }
+    // Whether Setup holds edits not yet applied, and whether to ask before they go.
+    var settingsDirty by remember { mutableStateOf(false) }
+    var askDiscard by remember { mutableStateOf(false) }
+    // A success goes after a few seconds; a failure stays until it is replaced or opened.
+    LaunchedEffect(message) {
+        val shown = message ?: return@LaunchedEffect
+        val left = shown.remaining(System.nanoTime()) ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(left)
+        machine.clearMessage(shown)
+    }
+    // Undo after Power or a load, taken away when its time is up.
+    val undo by machine.undo.collectAsStateWithLifecycle()
+    LaunchedEffect(undo) {
+        val offer = undo ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(offer.until - android.os.SystemClock.uptimeMillis())
+        machine.forgetUndo(offer)
+    }
+
+    var generation by remember { mutableLongStateOf(0L) }
+    var sheet by remember { mutableStateOf<Sheet?>(null) }
+    var section by remember { mutableStateOf(Lamp.Section.MACHINE) }
+    // The lamp whose row Setup opens at, when a lamp opened it.
+    var setupLamp by remember { mutableStateOf<Lamp?>(null) }
+    // On or off, by the speaker lamp or by Setup's switch: one state, which the lamp shows.
+    val soundOn = lamps.getOrNull(Lamp.SOUND.ordinal)?.level == Lamp.Level.LIVE
+    fun sound(on: Boolean) {
+        if (on == audio.on) return
+        if (on) audio.start() else audio.stop()
+        onSoundChanged(audio.on)
+    }
+    // Kept across launches. On the first, out only where there is room for it and a usable
+    // screen both: on a phone on its side it left the picture 0 to 75 dp tall.
+    val screenHeight = LocalConfiguration.current.screenHeightDp.toFloat()
+    var keyboardOpen by remember {
+        mutableStateOf(keyboardSaved ?: startsWithKeyboard(screenHeight))
+    }
+    // Held here rather than inside `Keyboard`, so the game pad can clear it too — see
+    // [ShiftLatch]. Keyed on the machine: a restart is a new matrix with nothing held.
+    val shift = remember(machine) { ShiftLatch(machine) }
+    // Every key let go at once, on the way to the background or by a state loaded: the latch
+    // and every cap drawn down start again from nothing.
+    val released by machine.released.collectAsStateWithLifecycle()
+    LaunchedEffect(released) { shift.reset() }
+    // The pad as the machine has it. Stored in Rust, which repairs anything a preference
+    // store hands back that no longer makes sense, so this is always usable.
+    var pad by remember(machine) { mutableStateOf(Pad.of(machine.padJson())) }
+    var files by remember { mutableStateOf(library(machine.root)) }
+    var details by remember { mutableStateOf(JSONObject()) }
+    // The editor's state is the activity's rather than the sheet's, which is composed from
+    // nothing each time it opens, so `onStop` can keep an unsaved buffer.
+
+    // Tied to this composition, not a `MainScope()` — one of those is never cancelled,
+    // so a copy still running when the sheet closes would keep the activity alive.
+    val scope = rememberCoroutineScope()
+    // Out here for the editor's reason, and on this scope so a request outlives the sheet.
+    val store = remember(machine) { StoreModel(machine, scope) }
+    // The same, for the editor's chat: an answer still coming when the editor closes is carried.
+    val chat = remember(machine) {
+        ChatModel(
+            machine,
+            ChatKeys(context),
+            context.getSharedPreferences(Prefs.FILE, Context.MODE_PRIVATE),
+            editor,
+            scope,
+        )
+    }
+    var mediaTab by remember { mutableStateOf(MediaTab.LIBRARY) }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        // Copied in rather than opened where it lies: a `content://` grant does not
+        // survive a reboot, and a disk that cannot be written back after one loses
+        // whatever was saved to it.
+        scope.launch {
+            runCatching {
+                // The provider's name for it: the URI's last segment is often a document id
+                // with no extension. See `libraryName`.
+                val name = displayName(context, uri)
+                addingFile.value = name
+                try {
+                    copyIntoLibrary(context, uri, name, machine)
+                } finally {
+                    addingFile.value = null
+                }
+                files = library(machine.root)
+            }.onFailure { machine.fail("that file could not be added: ${failedBecause(it)}") }
+        }
+    }
+
+    // The frame clock. `poll` returns true when the picture moved, and `generation` is
+    // what makes the canvas recompose — so at a READY prompt, where the machine writes no
+    // video RAM at all, nothing redraws and the phone's GPU stays asleep.
+    LaunchedEffect(machine) {
+        pump(machine) { moved -> if (moved) generation++ }
+    }
+
+    // Kept fresh while a sheet that reads it is open, paused or not, a few times a second. It
+    // is a JSON round trip, and doing it every frame would be a needless allocation sixty
+    // times a second. Keyed on the cycle counter, as it was, a paused machine never refreshed
+    // it: an Eject left the disk listed.
+    LaunchedEffect(sheet) {
+        if (sheet == null) return@LaunchedEffect
+        while (true) {
+            details = machine.details()
+            delay(DETAILS_MS)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { machine.clearMessage() }
+    }
+
+    val disksDirty = Lamp.disksDirty(lamps)
+    // Whether there is a quick save to load: Load waits for one.
+    var quickSaved by remember(machine) {
+        mutableStateOf(File(machine.root, QUICK_SLOT).exists())
+    }
+
+    // A hardware keyboard's function keys and Ctrl+P, doing what the toolbar's buttons do, by
+    // the desktop's keys.
+    LaunchedEffect(machine) {
+        shortcuts.collect { key ->
+            when (key) {
+                Shortcut.QUARTER_SPEED -> machine.setSpeed(0.25)
+                Shortcut.AUTHENTIC_SPEED -> machine.setSpeed(1.0)
+                Shortcut.FOUR_TIMES -> machine.setSpeed(4.0)
+                Shortcut.MAX_SPEED -> machine.setSpeed(0.0)
+                Shortcut.RESET -> machine.reset(hard = false)
+                Shortcut.QUICK_SAVE -> if (machine.saveState(QUICK_SLOT)) quickSaved = true
+                // The toolbar's Load waits for a save; the key says why it did nothing.
+                Shortcut.QUICK_LOAD -> if (quickSaved) {
+                    machine.loadState(QUICK_SLOT)
+                } else {
+                    machine.fail("nothing has been saved to load yet: F6 saves")
+                }
+                Shortcut.PAUSE_RESUME ->
+                    if (machine.status.value.paused) machine.resume() else machine.pause()
+            }
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
+        val column = maxHeight.value
+        Column(Modifier.fillMaxSize()) {
+            Toolbar(
+                paused = status.paused,
+                speed = status.speed,
+                disksDirty = disksDirty,
+                quickSaved = quickSaved,
+                keyboardOpen = keyboardOpen,
+                padOn = pad.on,
+                onPower = { machine.reset(hard = true) },
+                onReset = { machine.reset(hard = false) },
+                onPlayPause = { if (status.paused) machine.resume() else machine.pause() },
+                onSpeed = { machine.setSpeed(it) },
+                onMedia = {
+                    files = library(machine.root)
+                    details = machine.details()
+                    sheet = Sheet.MEDIA
+                },
+                onSaveState = { if (machine.saveState(QUICK_SLOT)) quickSaved = true },
+                onLoadState = { machine.loadState(QUICK_SLOT) },
+                onWriteDisks = { machine.flushDisks() },
+                // Handed straight to the app the person chooses: the picture is otherwise in the
+            // app's private storage, where nothing else can reach it.
+            onScreenshot = {
+                machine.screenshot()?.let { path ->
+                    val shot = File(path).let { if (it.isAbsolute) it else File(machine.root, path) }
+                    runCatching { share(context, shot) }
+                        .onFailure { machine.fail("the screenshot could not be shared: ${it.message}") }
+                }
+            },
+                onKeyboard = {
+                    keyboardOpen = !keyboardOpen
+                    onKeyboardChanged(keyboardOpen)
+                },
+                onPad = { sheet = Sheet.PAD },
+                onEditor = { sheet = Sheet.EDITOR },
+                onDebug = { sheet = Sheet.DEBUGGER },
+                onSettings = {
+                    section = Lamp.Section.MACHINE
+                    setupLamp = null
+                    sheet = Sheet.SETTINGS
+                },
+            )
+            BarRule()
+
+            // A long press on the screen offers Paste: what was copied is typed into the machine
+            // at the ROM's pace. The bridge could always type, and nothing called it.
+            var pasting by remember { mutableStateOf(false) }
+            val clipboard = LocalClipboardManager.current
+            Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black)) {
+                Screen(
+                    machine,
+                    Modifier.fillMaxSize().pointerInput(Unit) {
+                        detectTapGestures(onLongPress = { pasting = true })
+                    },
+                    generation,
+                )
+                DropdownMenu(expanded = pasting, onDismissRequest = { pasting = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.paste_into_the_machine)) },
+                        onClick = {
+                            pasting = false
+                            val text = clipboard.getText()?.text
+                            if (text.isNullOrEmpty()) {
+                                machine.fail("nothing has been copied to paste")
+                            } else {
+                                machine.type(text)
+                            }
+                        },
+                    )
+                }
+                if (status.paused) {
+                    PausedChip(
+                        onResume = { machine.resume() },
+                        modifier = Modifier.align(Alignment.TopEnd),
+                    )
+                }
+                // Over the screen and nothing else: a pad that covered the status bar would hide
+                // the lamps, which are how you tell what the machine is doing.
+                key(released) { GamePad(machine, pad, shift) }
+                if (!tipSeen) {
+                    FirstRunTip(
+                        onDismiss = {
+                            tipSeen = true
+                            onTipSeen()
+                        },
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
+            }
+
+            if (keyboardOpen) {
+                BarRule()
+                key(released) {
+                    Keyboard(machine, shift, column, reserved = BARS, modifier = Modifier.fillMaxWidth())
+                }
+            }
+
+            BarRule()
+            StatusBar(
+                status = status,
+                lamps = lamps,
+                message = message?.text,
+                failed = message?.failed == true,
+                undo = undo?.what,
+                onUndo = { machine.undo() },
+                // The dialog shows the failure in full, so the bar can let it go.
+                onMessage = {
+                    messagesOpen = true
+                    message?.takeIf { it.failed }?.let { machine.clearMessage(it) }
+                },
+                onLamp = { lamp ->
+                    // The sound lamp *is* the switch, rather than a link to one. "Why can I
+                    // not hear anything" is the question this lamp exists to answer, and the
+                    // answer being one tap away on the thing you are already looking at beats
+                    // a sheet that has to be found first.
+                    if (lamp == Lamp.SOUND) {
+                        sound(!audio.on)
+                        return@StatusBar
+                    }
+                    section = lamp.section
+                    setupLamp = lamp
+                    // The two that are about media open media; the rest open setup. Tapping
+                    // the floppy lamp because there is no disk in the drive should land on
+                    // the drives, not on a list of switches.
+                    sheet = if (lamp.section == Lamp.Section.STORAGE) {
+                        files = library(machine.root)
+                        details = machine.details()
+                        mediaTab = MediaTab.LIBRARY
+                        Sheet.MEDIA
+                    } else {
+                        Sheet.SETTINGS
+                    }
+                },
+            )
+        }
+    }
+
+    // Only on the main screen: a sheet and the messages dialog take Back to close themselves.
+    BackHandler(enabled = backLeavesApp(sheet != null, messagesOpen), onBack = onBack)
+
+    if (messagesOpen) {
+        MessagesDialog(history) { messagesOpen = false }
+    }
+    if (askDiscard) {
+        DiscardSetup(
+            onDiscard = {
+                askDiscard = false
+                settingsDirty = false
+                sheet = null
+            },
+            onKeep = { askDiscard = false },
+        )
+    }
+
+    if (sheet != null) {
+        // The editor fills the screen, because a phone on its side has too little height to
+        // share: at half height it showed its buttons and nothing else. It goes the way it
+        // came — the X, Back, or a drag down on its handle — and Code brings it back as it was
+        // left. The other sheets stay cards.
+        val editing = sheet == Sheet.EDITOR
+        // Unapplied Setup edits are asked about rather than thrown away by a swipe, the scrim
+        // or Back.
+        val state = rememberModalBottomSheetState(
+            skipPartiallyExpanded = true,
+            confirmValueChange = { next ->
+                val losing = next == SheetValue.Hidden && sheet == Sheet.SETTINGS && settingsDirty
+                if (losing) askDiscard = true
+                !losing
+            },
+        )
+        ModalBottomSheet(
+            onDismissRequest = { sheet = null },
+            sheetState = state,
+            sheetMaxWidth = if (editing) Dp.Unspecified else BottomSheetDefaults.SheetMaxWidth,
+            // Square at the top: rounded corners would show the app under the status bar.
+            shape = if (editing) RectangleShape else BottomSheetDefaults.ExpandedShape,
+            // Clear, so the machine shows as the editor slides away.
+            scrimColor = if (editing) Color.Transparent else BottomSheetDefaults.ScrimColor,
+            dragHandle = if (editing) {
+                {
+                    EditorHandle(onClose = {
+                        // Slid away as a drag would, and only then gone.
+                        scope.launch { state.hide() }.invokeOnCompletion {
+                            if (!state.isVisible) sheet = null
+                        }
+                    })
+                }
+            } else {
+                { BottomSheetDefaults.DragHandle() }
+            },
+            // The sheet's window reaches under the status bar, a camera cutout and a navigation
+            // bar at the side, and the default pads only the bottom. Full width, the handle row
+            // and its X would sit under all three.
+            contentWindowInsets = {
+                if (editing) WindowInsets.safeDrawing else BottomSheetDefaults.windowInsets
+            },
+        ) {
+            // A failure raised while the sheet is open, which would otherwise land on the status
+            // line the sheet covers. The editor keeps its own status line.
+            val atOpen = remember(sheet) { message }
+            if (!editing) SheetFailure(message, atOpen)
+            when (sheet) {
+                Sheet.SETTINGS -> SettingsSheet(
+                    machine = machine,
+                    look = look,
+                    section = section,
+                    onLook = {
+                        machine.setLook(it)
+                        onLookChanged(it)
+                        // The look changes the picture without the machine writing a byte
+                        // of video RAM, so nothing else would ask for a redraw.
+                        generation++
+                    },
+                    onClose = {
+                        onConfigChanged(machine.configJson())
+                        sheet = null
+                    },
+                    onDirty = { settingsDirty = it },
+                    sound = soundOn,
+                    onSound = { sound(it) },
+                    lamp = setupLamp,
+                )
+
+                Sheet.PAD -> PadSheet(machine, pad) {
+                    pad = it
+                    onPadChanged(machine.padJson())
+                }
+
+                Sheet.EDITOR -> EditorSheet(
+                    machine,
+                    editor,
+                    chat,
+                    status,
+                    below = {
+                        // Unknown until the sheet has measured itself and has stops to be at.
+                        try {
+                            state.requireOffset()
+                        } catch (e: IllegalStateException) {
+                            null
+                        }
+                    },
+                    generation = { generation },
+                )
+
+                Sheet.MEDIA -> MediaSheet(
+                    machine = machine,
+                    files = files,
+                    details = details,
+                    store = store,
+                    tab = mediaTab,
+                    onTab = { mediaTab = it },
+                    onPick = { picker.launch(arrayOf("*/*")) },
+                    // A switch changes the machine as Apply does, so it is kept as Apply's is.
+                    onSwitched = { onConfigChanged(machine.configJson()) },
+                    onClose = { sheet = null },
+                    onFilesChanged = { files = library(machine.root) },
+                    adding = addingFile.value,
+                )
+
+                Sheet.DEBUGGER -> DebuggerSheet(
+                    machine = machine,
+                    onClose = { sheet = null },
+                )
+
+                null -> {}
+            }
+        }
+    }
+}
+
+private enum class Sheet { SETTINGS, MEDIA, DEBUGGER, PAD, EDITOR }

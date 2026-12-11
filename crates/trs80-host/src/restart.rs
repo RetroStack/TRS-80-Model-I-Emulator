@@ -21,7 +21,7 @@ pub enum Lost {
     /// The machine being built has no drive to put it in.
     DriveRemoved(usize, String),
     /// The machine being built has no floppy controller at all.
-    ControllerRemoved(usize, String),
+    ControllerRemoved(String),
     /// The machine being built has no such deck: deck 1 is the Expansion Interface's.
     DeckRemoved(usize, String),
 }
@@ -33,7 +33,7 @@ impl Lost {
             Lost::DriveRemoved(n, what) => {
                 format!("{what} is in drive {n}, which the new machine does not have")
             }
-            Lost::ControllerRemoved(_, what) => {
+            Lost::ControllerRemoved(what) => {
                 format!("{what} has nowhere to go: the new machine has no floppy controller")
             }
             Lost::DeckRemoved(n, what) => format!(
@@ -95,7 +95,7 @@ impl RestartPlan {
             // have gone, so that reason is reported first.
             match &drive.path {
                 None => plan.lost.push(Lost::NeverSaved(what)),
-                Some(_) if !disk.fitted => plan.lost.push(Lost::ControllerRemoved(n, what)),
+                Some(_) if !disk.fitted => plan.lost.push(Lost::ControllerRemoved(what)),
                 Some(_) if !disk.drives[n].present => plan.lost.push(Lost::DriveRemoved(n, what)),
                 Some(p) => plan.remount_disks.push((n, p.clone())),
             }
@@ -270,7 +270,7 @@ mod tests {
         assert!(p
             .lost
             .iter()
-            .all(|l| matches!(l, Lost::ControllerRemoved(..))));
+            .all(|l| matches!(l, Lost::ControllerRemoved(_))));
     }
 
     /// Unwritten changes are the thing worth stopping for.

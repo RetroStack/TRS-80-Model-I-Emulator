@@ -2561,11 +2561,6 @@ impl App {
         // them change width — the emulated clock alone grows a column at every
         // power of ten.
         //
-        // Last, and inside a layout of its own: `right_to_left` claims what is
-        // left of the row and fills it from that edge. Putting the lamps first
-        // and the readouts inside a nested layout also right-aligns them, on
-        // paper — in practice it took the panel's whole height with it and the
-        // status bar grew until the screen was squeezed out of the window.
         // Pushed to the right-hand edge by a gap of everything that is left,
         // rather than by a right-to-left layout: the row inside `lamp_row` takes
         // the whole rect it is offered and draws from *its* left, so aligning the

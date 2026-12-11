@@ -1,26 +1,11 @@
-//! The row of buttons across the top of the window, and the icons on them.
+//! The row of buttons across the top of the window.
 //!
 //! Every active control used to live in the bottom status bar, interleaved with the
 //! readouts: twelve things you press and ten things you read, in one strip of small text
 //! at the bottom edge. Nothing about the arrangement said which was which. The actions
 //! are up here now and the bottom is a readout.
 //!
-//! # Why the icons are drawn and not typed
-//!
-//! egui reaches four bundled fonts, and the icon-like characters in them are split
-//! between `NotoEmoji` (colourless pictographs, drawn 19% smaller than everything else)
-//! and `emoji-icon-font`. Both are a hazard here. `lamps.rs:73-80` records the field
-//! report: a glyph that exists only in `emoji-icon-font` "did not render at all for the
-//! person who asked for these" — and `has_glyph` said it was present, so the crate's own
-//! gate could not catch it. A drawn icon has no font to be missing from, scales with the
-//! button rather than with a font's metrics, and takes the widget's colour so it follows
-//! the theme and the hover state for nothing.
-//!
-//! # Why `shapes` returns a `Vec` instead of painting
-//!
-//! `egui::Painter` is write-only — there is no way to ask it what was added. Returning
-//! the shapes means a test can assert that an icon drew something and that it stayed
-//! inside its box, with no context, no frame and no GL. `paint` is then one line.
+//! The icons on the buttons are drawn, not typed: [`crate::icons`] says why.
 
 use crate::icons::{self, Icon};
 use crate::theme::WARN;

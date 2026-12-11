@@ -276,7 +276,7 @@ impl Hardware {
             ram,
             ram_top: cfg.ram.top(),
             video: Video::new(cfg.video, cfg.lowercase_mod),
-            keyboard: Keyboard::new(),
+            keyboard: Keyboard::default(),
             cassette: Cassette::default(),
             ei: cfg.ei.map(|_| Ei::default()),
             fdc: cfg

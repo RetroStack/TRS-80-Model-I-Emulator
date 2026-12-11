@@ -286,7 +286,7 @@ struct EditorView: View {
             }
             if !typing && !chatting { statusBar }
         }
-        .task { if sources.isEmpty { sources = machine.sourceFiles() } }
+        .task { if sources.isEmpty { sources = sourceFiles(in: machine.root) } }
         // The chat begins the first time its tab shows: nothing is fetched before.
         .task(id: model.pane) { if model.pane == .chat { chat.open() } }
         .sheet(
@@ -442,7 +442,7 @@ struct EditorView: View {
         model.name = name
         model.named = true
         model.unsaved = false
-        sources = machine.sourceFiles()
+        sources = sourceFiles(in: machine.root)
         say("saved \(fileName(name))")
         return true
     }

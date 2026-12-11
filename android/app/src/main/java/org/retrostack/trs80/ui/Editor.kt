@@ -68,6 +68,7 @@ import org.retrostack.trs80.editorKeyOf
 import org.retrostack.trs80.KeyLayout
 import org.retrostack.trs80.Machine
 import org.retrostack.trs80.Readout
+import org.retrostack.trs80.sourcesIn
 import org.retrostack.trs80.Status
 import java.io.File
 import androidx.compose.ui.res.stringResource
@@ -957,11 +958,3 @@ private val SOURCE_EXTENSIONS: Set<String> get() = Machine.editorStart.extension
 
 /** What a new buffer holds: the agent's template, from Rust, as the desktop's would be. */
 private val TEMPLATE: String get() = Machine.editorStart.template
-
-/** The assembly already in the app's storage, so a file can be opened without a picker. */
-private fun sourcesIn(root: File): List<String> =
-    listOf("src", "media").flatMap { dir ->
-        File(root, dir).listFiles().orEmpty()
-            .filter { it.isFile && it.extension.lowercase() in SOURCE_EXTENSIONS }
-            .map { "$dir/${it.name}" }
-    }.sorted()

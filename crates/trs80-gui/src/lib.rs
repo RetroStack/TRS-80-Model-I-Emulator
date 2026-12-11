@@ -9,6 +9,7 @@ mod about;
 mod addr;
 mod browser;
 mod chat;
+mod commands;
 mod courier;
 mod debugger;
 mod editor;
@@ -1755,6 +1756,7 @@ mod tests {
         own!("browser.rs"),
         own!("chat/mod.rs"),
         own!("chat/form.rs"),
+        own!("commands.rs"),
         own!("chat/keys.rs"),
         own!("chat/transcript.rs"),
         own!("chat/tests.rs"),

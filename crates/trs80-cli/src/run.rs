@@ -190,12 +190,12 @@ pub(crate) fn run_steps(args: &RunArgs, session: &Session, agent: &mut Agent) ->
         print_screen(session, &mut out)?;
     }
     if args.blocks {
-        let bmp = session.with(|c| c.machine.hw.video.render_blocks(CellRect::FULL));
+        let bmp = session.with(|c| c.machine.video().render_blocks(CellRect::FULL));
         write!(out, "{}", bmp.to_ascii('#', '.'))?;
     }
     if args.pixels || args.png.is_some() {
         let gen = CharGen::new(&args.machine.roms()?).unwrap();
-        let bmp = session.with(move |c| c.machine.hw.video.render(&gen, CellRect::FULL));
+        let bmp = session.with(move |c| c.machine.video().render(&gen, CellRect::FULL));
         if args.pixels {
             write!(out, "{}", bmp.to_ascii('#', ' '))?;
         }

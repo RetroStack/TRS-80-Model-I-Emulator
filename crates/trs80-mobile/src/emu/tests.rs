@@ -665,7 +665,7 @@ fn a_file_operation_says_what_it_did() {
     let mut e = Emu::new(MachineConfig::ei_48k_disk(), root, Look::default()).unwrap();
     let scribble = |e: &Emu| {
         e.session.with(|c| {
-            let fdc = c.machine.hw.fdc.as_mut().unwrap();
+            let fdc = c.machine.fdc_mut().unwrap();
             fdc.drives[1].track_mut(0).unwrap().bytes[100] ^= 0xFF;
         })
     };
@@ -1383,7 +1383,7 @@ fn written_disk_in_drive_0(e: &Emu) -> PathBuf {
     std::fs::write(&path, blank_disk()).unwrap();
     e.insert_disk(0, "media/mine.dsk").unwrap();
     e.session.with(|c| {
-        let fdc = c.machine.hw.fdc.as_mut().expect("a floppy controller");
+        let fdc = c.machine.fdc_mut().expect("a floppy controller");
         fdc.drives[0].seek_to(3);
         let track = fdc.drives[0].track_mut(0).expect("a disk");
         let found = track

@@ -663,12 +663,12 @@ mod tests {
         let mut app = testkit::app(trs80_core::MachineConfig::ei_48k_disk(), Speed::Paused);
         app.session.with(move |ctx| {
             ctx.disk.insert(&mut ctx.machine, 0, &disk).unwrap();
-            let fdc = ctx.machine.hw.fdc.as_mut().unwrap();
+            let fdc = ctx.machine.fdc_mut().unwrap();
             fdc.drives[0].track_mut(0).unwrap().bytes[100] ^= 0xFF;
         });
         let mounted = |app: &App| {
             app.session
-                .with(|ctx| ctx.machine.hw.fdc.as_ref().unwrap().drives[0].loaded())
+                .with(|ctx| ctx.machine.fdc().unwrap().drives[0].loaded())
         };
         std::thread::sleep(std::time::Duration::from_millis(50));
 

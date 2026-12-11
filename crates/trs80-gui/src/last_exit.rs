@@ -123,7 +123,7 @@ mod tests {
         app.write_back_on_exit = false;
         app.session.with(move |ctx| {
             ctx.disk.insert(&mut ctx.machine, 0, &disk).unwrap();
-            let fdc = ctx.machine.hw.fdc.as_mut().unwrap();
+            let fdc = ctx.machine.fdc_mut().unwrap();
             fdc.drives[0].track_mut(0).unwrap().bytes[100] ^= 0xFF;
         });
         for _ in 0..200 {

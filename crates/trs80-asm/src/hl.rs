@@ -25,7 +25,7 @@
 
 use crate::inst;
 use crate::lex::{self, PieceKind};
-use crate::{is_directive, is_label};
+use crate::pass::{is_directive, is_label};
 use alloc::vec::Vec;
 
 /// What a run of source is.

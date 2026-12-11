@@ -51,7 +51,7 @@ import org.retrostack.trs80.text
  * disagree with what is actually posted.
  */
 @Composable
-fun PadSheet(machine: Machine, pad: Pad, onPad: (Pad) -> Unit) {
+fun ControlsPage(machine: Machine, pad: Pad, onPad: (Pad) -> Unit) {
     val keys = remember { runCatching { KeyLayout.assignable() }.getOrDefault(emptyList()) }
     var picking by remember { mutableStateOf<String?>(null) }
 

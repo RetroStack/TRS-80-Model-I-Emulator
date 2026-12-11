@@ -585,7 +585,7 @@ internal fun Emulator(
                             // of video RAM, so nothing else would ask for a redraw.
                             generation++
                         }
-                        SettingsPage.CONTROLS -> PadSheet(machine, pad) {
+                        SettingsPage.CONTROLS -> ControlsPage(machine, pad) {
                             pad = it
                             onPadChanged(machine.padJson())
                         }

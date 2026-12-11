@@ -1165,7 +1165,6 @@ fn the_debugger_lists_the_editors_labels() {
     );
     app.editor_compile(Some(trs80_agent::asm::Start::AtEntry));
     assert_eq!(app.editor.breaks.state(), trs80_agent::asm::MapState::Live);
-    app.show_debugger = true;
     app.debugger.disasm_at = 0x7D00;
     app.debugger.disasm_text = "7D00".into();
     // Kept where it was put. The published view can still carry the PC from before the
@@ -1173,8 +1172,8 @@ fn the_debugger_lists_the_editors_labels() {
     // label: the test failed now and then under load.
     app.debugger.follow_pc = false;
     let view = (**app.session.view()).clone();
-    let mut harness = egui_kittest::Harness::new_state(
-        move |ctx, app: &mut crate::App| app.debugger_window(ctx, &view),
+    let mut harness = egui_kittest::Harness::new_ui_state(
+        move |ui, app: &mut crate::App| app.debugger_pane(ui, &view),
         app,
     );
     harness.run();

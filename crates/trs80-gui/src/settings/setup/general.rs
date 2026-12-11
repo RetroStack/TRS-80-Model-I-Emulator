@@ -201,7 +201,10 @@ impl App {
                         "save and restore the state slot named on the Program pane",
                     ),
                     ("F8", "the Media pane, or hide the sidebar if it is showing"),
-                    ("F9", "debugger"),
+                    (
+                        "F9",
+                        "the Debugger pane, or hide the sidebar if it is showing",
+                    ),
                     ("F10", "this window"),
                     ("F12", "assembler"),
                     ("Shift+F12", "the assembler's Chat tab"),

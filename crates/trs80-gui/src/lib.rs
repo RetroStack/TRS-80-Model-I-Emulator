@@ -225,7 +225,6 @@ pub(crate) struct App {
     /// cell without touching video RAM, so the version alone would miss it.
     drawn: Option<TextureKey>,
     pub(crate) key_mode: KeyMode,
-    pub(crate) show_debugger: bool,
     pub(crate) show_editor: bool,
     /// The assembly editor's buffer, its file, and the caches that make a long one typeable.
     pub(crate) editor: editor::Editor,
@@ -429,7 +428,6 @@ impl App {
             program: program::Program::default(),
             title: MAIN_TITLE.to_string(),
             integer_scale,
-            show_debugger: false,
             show_editor: false,
             editor: editor::Editor::default(),
             scanlines,
@@ -787,9 +785,6 @@ impl eframe::App for App {
             .frame(egui::Frame::NONE.fill(theme::SURROUND))
             .show(ctx, |ui| self.screen_panel(ui, &view));
 
-        if self.show_debugger {
-            self.debugger_window(ctx, &view);
-        }
         if self.messages.open {
             self.messages_window(ctx);
         }

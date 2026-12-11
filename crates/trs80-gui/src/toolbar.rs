@@ -204,7 +204,6 @@ pub(crate) struct Bar {
     pub(crate) paused: bool,
     pub(crate) fullscreen: bool,
     pub(crate) setup_open: bool,
-    pub(crate) debugger_open: bool,
     pub(crate) editor_open: bool,
     /// Whether the inspector shows beside the screen.
     pub(crate) sidebar_open: bool,
@@ -442,7 +441,6 @@ impl App {
             paused: view.paused,
             fullscreen: is_fullscreen(ctx),
             setup_open: self.show_setup,
-            debugger_open: self.show_debugger,
             editor_open: self.show_editor,
             sidebar_open: self.window.sidebar,
             pending: self.model.changes().len(),

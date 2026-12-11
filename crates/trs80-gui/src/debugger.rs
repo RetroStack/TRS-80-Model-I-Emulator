@@ -1,4 +1,5 @@
-//! The debugger window: registers, disassembly and a memory dump.
+//! The sidebar's Debugger pane: registers, disassembly and a memory dump. It was a floating
+//! window over the screen it debugs (UI-38).
 //!
 //! Split out of `lib.rs` alongside the settings panel, and kept apart from it because
 //! the two share nothing but `App` itself.
@@ -8,7 +9,7 @@ use crate::App;
 use trs80_agent::browse::parse_hex_addr;
 use trs80_host::MachineView;
 
-/// What the debugger window keeps between frames: where its listing and its memory dump are, the
+/// What the Debugger pane keeps between frames: where its listing and its memory dump are, the
 /// addresses typed for them, the breakpoint being typed, and whether it follows the program counter.
 pub(crate) struct Debugger {
     pub(crate) disasm_at: u16,
@@ -133,230 +134,236 @@ fn marked(listing: &str, pc: u16, breaks: &[u16]) -> String {
 }
 
 impl App {
-    pub(crate) fn debugger_window(&mut self, ctx: &egui::Context, view: &MachineView) {
-        let mut open = self.show_debugger;
-        egui::Window::new("Debugger")
-            .open(&mut open)
-            .default_width(520.0)
-            .show(ctx, |ui| {
-                // A toolbar, drawn like the main window's and on the same surface, so
-                // the two windows look like one program. These were plain text buttons —
-                // the last row in the emulator that was not.
-                crate::toolbar::bar_frame(&ctx.style()).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = crate::toolbar::ITEM_GAP;
-                        let mut pressed = None;
-                        // "Step" and "At PC" in particular are guesses until you press them,
-                        // and pressing a debugger button to find out what it does is the
-                        // wrong way round.
-                        for (action, tip) in [
-                            (DebugAction::Step, STEP_TIP),
-                            (
-                                DebugAction::Over,
-                                "run one line: a call, a restart or a block move runs to the next \
-                                 instruction instead of being stepped into",
-                            ),
-                            (
-                                DebugAction::Resume,
-                                "let the machine run again, at the speed set on the toolbar",
-                            ),
-                            (
-                                DebugAction::Pause,
-                                "stop the machine where it is, leaving everything in place",
-                            ),
-                            (
-                                DebugAction::AtPc,
-                                "point the listing below at whatever the machine is about to execute",
-                            ),
-                        ] {
-                            // Off when it would do nothing, as on the assembler's strip: Resume
-                            // while running, Pause while stopped. Both were always on.
-                            let enabled = match action {
-                                DebugAction::Resume => view.paused,
-                                DebugAction::Pause => !view.paused,
-                                _ => true,
-                            };
-                            let hit = ui
-                                .add_enabled_ui(enabled, |ui| {
-                                    crate::toolbar::icon_button(
-                                        ui,
-                                        action.icon(),
-                                        action.caption(),
-                                        crate::toolbar::State::default(),
-                                    )
-                                })
-                                .inner;
-                            let said = crate::commands::tip(action.into(), tip);
-                            crate::tip(ui, &hit, &said);
-                            if hit.clicked() {
-                                pressed = Some(action);
-                            }
-                        }
-                        // After the loop, for the reason `lamp_row` does the same: the
-                        // closure has `ui` borrowed and `self.session` cannot be touched
-                        // from inside it.
-                        match pressed {
-                            Some(DebugAction::AtPc) => {
-                                self.debugger.disasm_at = view.pc;
-                                // The field is the user's text now, so a button that moves
-                                // the address has to write it — otherwise the box goes on
-                                // showing where the view used to be.
-                                self.debugger.disasm_text = format!("{:04X}", view.pc);
-                            }
-                            Some(action) => action.act(&self.session),
-                            None => {}
-                        }
-                    });
-                });
-
-                // From the published view, not a mailbox round trip. This window used to make
-                // three of those per frame — registers, disassembly, memory — each of which
-                // blocks the window until the machine thread finishes its slice. The registers
-                // ride in the view now, and they arrived with the flags, the shadow set and the
-                // top of the stack, which this window never showed.
-                // Why it is stopped, when it stopped itself. One sentence, written in the core
-                // so that this window, the editor and both phones cannot describe the same stop
-                // three different ways.
-                if let Some(stop) = &view.stopped {
-                    ui.colored_label(crate::theme::warn(ui.visuals()), stop.note());
+    /// The Debugger pane: its own row of buttons, the registers, a listing that follows the
+    /// PC, the breakpoints and memory. It was the floating Debugger window.
+    pub(crate) fn debugger_pane(&mut self, ui: &mut egui::Ui, view: &MachineView) {
+        // A toolbar, drawn like the main window's and on the same surface, so
+        // the two windows look like one program. These were plain text buttons —
+        // the last row in the emulator that was not.
+        crate::toolbar::bar_frame(&ui.ctx().style()).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = crate::toolbar::ITEM_GAP;
+                let mut pressed = None;
+                // "Step" and "At PC" in particular are guesses until you press them,
+                // and pressing a debugger button to find out what it does is the
+                // wrong way round.
+                for (action, tip) in [
+                    (DebugAction::Step, STEP_TIP),
+                    (
+                        DebugAction::Over,
+                        "run one line: a call, a restart or a block move runs to the next \
+                         instruction instead of being stepped into",
+                    ),
+                    (
+                        DebugAction::Resume,
+                        "let the machine run again, at the speed set on the toolbar",
+                    ),
+                    (
+                        DebugAction::Pause,
+                        "stop the machine where it is, leaving everything in place",
+                    ),
+                    (
+                        DebugAction::AtPc,
+                        "point the listing below at whatever the machine is about to execute",
+                    ),
+                ] {
+                    // Off when it would do nothing, as on the assembler's strip: Resume
+                    // while running, Pause while stopped. Both were always on.
+                    let enabled = match action {
+                        DebugAction::Resume => view.paused,
+                        DebugAction::Pause => !view.paused,
+                        _ => true,
+                    };
+                    let hit = ui
+                        .add_enabled_ui(enabled, |ui| {
+                            crate::toolbar::icon_button(
+                                ui,
+                                action.icon(),
+                                action.caption(),
+                                crate::toolbar::State::default(),
+                            )
+                        })
+                        .inner;
+                    let said = crate::commands::tip(action.into(), tip);
+                    crate::tip(ui, &hit, &said);
+                    if hit.clicked() {
+                        pressed = Some(action);
+                    }
                 }
-                crate::pills::draw(ui, &view.regs, &self.flash);
-                // The editor's labels while its build is the one in memory, over the ROM's
-                // names, as the agent overlays its own after assembling.
-                let mut syms = trs80_agent::symbols::Overlay::default();
-                syms.set(self.editor.live_labels().iter().cloned());
-                if let Some(context) = syms.context(view.pc) {
-                    ui.small(context);
-                }
-
-                ui.separator();
-                // A new stop the listing does not show moves the listing there. Only a new
-                // stop, so an address typed while stopped stays put; and only while stopped,
-                // since a running machine's PC moves every frame. Step and Over used to leave
-                // the listing where it was, so stepping walked off the bottom of it.
-                if self.debugger.follow_pc && view.paused && self.debugger.followed != Some(view.pc) {
-                    self.debugger.followed = Some(view.pc);
-                    if view.pc.wrapping_sub(self.debugger.disasm_at) >= LISTED {
+                // After the loop, for the reason `lamp_row` does the same: the
+                // closure has `ui` borrowed and `self.session` cannot be touched
+                // from inside it.
+                match pressed {
+                    Some(DebugAction::AtPc) => {
                         self.debugger.disasm_at = view.pc;
+                        // The field is the user's text now, so a button that moves
+                        // the address has to write it — otherwise the box goes on
+                        // showing where the view used to be.
                         self.debugger.disasm_text = format!("{:04X}", view.pc);
                     }
+                    Some(action) => action.act(&self.session),
+                    None => {}
                 }
-                ui.horizontal(|ui| {
-                    ui.label("Disassemble at");
-                    crate::addr::addr_field(ui, &mut self.debugger.disasm_text, &mut self.debugger.disasm_at, 80.0);
-                    ui.checkbox(&mut self.debugger.follow_pc, "Follow PC").on_hover_text(
-                        "when the machine stops somewhere the listing does not show, move the \
-                         listing there",
-                    );
-                });
-                let at = self.debugger.disasm_at;
-                let listed = syms.clone();
-                let (listing, next) = self.session.with(move |c| {
-                    let read = |a| c.machine.peek(a);
-                    let next = trs80_agent::encode::walk(at, LISTED, read)
-                        .last()
-                        .map_or(at.wrapping_add(LISTED), |(pc, insn)| {
-                            pc.wrapping_add(insn.len.max(1) as u16)
-                        });
-                    let listing = trs80_agent::encode::disassemble(at, LISTED, read, Some(&listed));
-                    (listing, next)
-                });
-                let listing = marked(&listing, view.pc, &view.breaks);
-                // What the window leaves after the memory dump and its controls below, and never
-                // less than the 220 points it always had.
-                egui::ScrollArea::vertical()
-                    .max_height((ui.available_height() - 240.0).max(220.0))
-                    .id_salt("disasm")
-                    .show(ui, |ui| ui.monospace(listing));
-                ui.horizontal(|ui| {
-                    let mut to = None;
-                    if ui
-                        .small_button("Earlier")
-                        .on_hover_text(
-                            "the 48 bytes before; Z80 code cannot be read backwards for certain, \
-                             so the first line may start inside an instruction",
-                        )
-                        .clicked()
-                    {
-                        to = Some(at.wrapping_sub(LISTED));
-                    }
-                    if ui
-                        .small_button("Later")
-                        .on_hover_text("carry on from the end of this listing")
-                        .clicked()
-                    {
-                        to = Some(next);
-                    }
-                    if let Some(to) = to {
-                        self.debugger.disasm_at = to;
-                        self.debugger.disasm_text = format!("{to:04X}");
-                    }
-                });
-
-                // Breakpoints by address: ROM code, a /CMD, anything the assembler did not
-                // build. They could be set only beside a line of the editor's source, and one
-                // an agent set was nowhere to be seen.
-                ui.separator();
-                let mut add = false;
-                ui.horizontal(|ui| {
-                    ui.label("Breakpoint at");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.debugger.break_text)
-                            .desired_width(80.0)
-                            .font(egui::TextStyle::Monospace)
-                            .hint_text("0049"),
-                    );
-                    crate::addr::unread_mark(ui, &self.debugger.break_text);
-                    let ready = parse_hex_addr(&self.debugger.break_text).is_some();
-                    add = ui
-                        .add_enabled(ready, egui::Button::new("Add").small())
-                        .on_hover_text("stop the machine when it is about to run this address")
-                        .clicked();
-                });
-                if view.breaks.is_empty() {
-                    ui.small("none armed: add an address here, or click beside a line in the assembler");
-                }
-                let mut remove = None;
-                for &at in view.breaks.iter() {
-                    ui.horizontal(|ui| {
-                        ui.monospace(format!("{at:04X}"));
-                        let lines = self.editor.breaks.lines_armed_at(at);
-                        match (lines.first(), syms.lookup(at)) {
-                            (Some(line), _) => {
-                                ui.small(format!("line {line} in the assembler"));
-                            }
-                            (None, Some(name)) => {
-                                ui.small(name);
-                            }
-                            (None, None) => {}
-                        }
-                        if ui.small_button("Remove").clicked() {
-                            remove = Some(at);
-                        }
-                    });
-                }
-                if add {
-                    self.debugger_add_break();
-                }
-                if let Some(at) = remove {
-                    self.debugger_remove_break(at);
-                }
-
-                ui.separator();
-                ui.horizontal(|ui| {
-                    ui.label("Memory at");
-                    crate::addr::addr_field(ui, &mut self.debugger.mem_text, &mut self.debugger.mem_at, 80.0);
-                });
-                let at = self.debugger.mem_at;
-                let dump = self.session.with(move |c| {
-                    trs80_agent::encode::hex_dump(at, &c.machine.read_bytes(at, 128))
-                });
-                egui::ScrollArea::vertical()
-                    .max_height(ui.available_height().max(160.0))
-                    .id_salt("mem")
-                    .show(ui, |ui| ui.monospace(dump));
             });
-        self.show_debugger = open;
+        });
+
+        // From the published view, not a mailbox round trip. This window used to make
+        // three of those per frame — registers, disassembly, memory — each of which
+        // blocks the window until the machine thread finishes its slice. The registers
+        // ride in the view now, and they arrived with the flags, the shadow set and the
+        // top of the stack, which this window never showed.
+        // Why it is stopped, when it stopped itself. One sentence, written in the core
+        // so that this window, the editor and both phones cannot describe the same stop
+        // three different ways.
+        if let Some(stop) = &view.stopped {
+            ui.colored_label(crate::theme::warn(ui.visuals()), stop.note());
+        }
+        crate::pills::draw(ui, &view.regs, &self.flash);
+        // The editor's labels while its build is the one in memory, over the ROM's
+        // names, as the agent overlays its own after assembling.
+        let mut syms = trs80_agent::symbols::Overlay::default();
+        syms.set(self.editor.live_labels().iter().cloned());
+        if let Some(context) = syms.context(view.pc) {
+            ui.small(context);
+        }
+
+        ui.separator();
+        // A new stop the listing does not show moves the listing there. Only a new
+        // stop, so an address typed while stopped stays put; and only while stopped,
+        // since a running machine's PC moves every frame. Step and Over used to leave
+        // the listing where it was, so stepping walked off the bottom of it.
+        if self.debugger.follow_pc && view.paused && self.debugger.followed != Some(view.pc) {
+            self.debugger.followed = Some(view.pc);
+            if view.pc.wrapping_sub(self.debugger.disasm_at) >= LISTED {
+                self.debugger.disasm_at = view.pc;
+                self.debugger.disasm_text = format!("{:04X}", view.pc);
+            }
+        }
+        ui.horizontal(|ui| {
+            ui.label("Disassemble at");
+            crate::addr::addr_field(
+                ui,
+                &mut self.debugger.disasm_text,
+                &mut self.debugger.disasm_at,
+                80.0,
+            );
+            ui.checkbox(&mut self.debugger.follow_pc, "Follow PC")
+                .on_hover_text(
+                    "when the machine stops somewhere the listing does not show, move the \
+                 listing there",
+                );
+        });
+        let at = self.debugger.disasm_at;
+        let listed = syms.clone();
+        let (listing, next) = self.session.with(move |c| {
+            let read = |a| c.machine.peek(a);
+            let next = trs80_agent::encode::walk(at, LISTED, read)
+                .last()
+                .map_or(at.wrapping_add(LISTED), |(pc, insn)| {
+                    pc.wrapping_add(insn.len.max(1) as u16)
+                });
+            let listing = trs80_agent::encode::disassemble(at, LISTED, read, Some(&listed));
+            (listing, next)
+        });
+        let listing = marked(&listing, view.pc, &view.breaks);
+        // What the window leaves after the memory dump and its controls below, and never
+        // less than the 220 points it always had.
+        egui::ScrollArea::vertical()
+            .max_height((ui.available_height() - 240.0).max(220.0))
+            .id_salt("disasm")
+            .show(ui, |ui| ui.monospace(listing));
+        ui.horizontal(|ui| {
+            let mut to = None;
+            if ui
+                .small_button("Earlier")
+                .on_hover_text(
+                    "the 48 bytes before; Z80 code cannot be read backwards for certain, \
+                     so the first line may start inside an instruction",
+                )
+                .clicked()
+            {
+                to = Some(at.wrapping_sub(LISTED));
+            }
+            if ui
+                .small_button("Later")
+                .on_hover_text("carry on from the end of this listing")
+                .clicked()
+            {
+                to = Some(next);
+            }
+            if let Some(to) = to {
+                self.debugger.disasm_at = to;
+                self.debugger.disasm_text = format!("{to:04X}");
+            }
+        });
+
+        // Breakpoints by address: ROM code, a /CMD, anything the assembler did not
+        // build. They could be set only beside a line of the editor's source, and one
+        // an agent set was nowhere to be seen.
+        ui.separator();
+        let mut add = false;
+        ui.horizontal(|ui| {
+            ui.label("Breakpoint at");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.debugger.break_text)
+                    .desired_width(80.0)
+                    .font(egui::TextStyle::Monospace)
+                    .hint_text("0049"),
+            );
+            crate::addr::unread_mark(ui, &self.debugger.break_text);
+            let ready = parse_hex_addr(&self.debugger.break_text).is_some();
+            add = ui
+                .add_enabled(ready, egui::Button::new("Add").small())
+                .on_hover_text("stop the machine when it is about to run this address")
+                .clicked();
+        });
+        if view.breaks.is_empty() {
+            ui.small("none armed: add an address here, or click beside a line in the assembler");
+        }
+        let mut remove = None;
+        for &at in view.breaks.iter() {
+            ui.horizontal(|ui| {
+                ui.monospace(format!("{at:04X}"));
+                let lines = self.editor.breaks.lines_armed_at(at);
+                match (lines.first(), syms.lookup(at)) {
+                    (Some(line), _) => {
+                        ui.small(format!("line {line} in the assembler"));
+                    }
+                    (None, Some(name)) => {
+                        ui.small(name);
+                    }
+                    (None, None) => {}
+                }
+                if ui.small_button("Remove").clicked() {
+                    remove = Some(at);
+                }
+            });
+        }
+        if add {
+            self.debugger_add_break();
+        }
+        if let Some(at) = remove {
+            self.debugger_remove_break(at);
+        }
+
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label("Memory at");
+            crate::addr::addr_field(
+                ui,
+                &mut self.debugger.mem_text,
+                &mut self.debugger.mem_at,
+                80.0,
+            );
+        });
+        let at = self.debugger.mem_at;
+        let dump = self
+            .session
+            .with(move |c| trs80_agent::encode::hex_dump(at, &c.machine.read_bytes(at, 128)));
+        egui::ScrollArea::vertical()
+            .max_height(ui.available_height().max(160.0))
+            .id_salt("mem")
+            .show(ui, |ui| ui.monospace(dump));
     }
 
     /// Arm a breakpoint at the address typed in the debugger.
@@ -403,13 +410,12 @@ mod tests {
     fn resume_and_pause_are_off_when_they_would_do_nothing() {
         use egui_kittest::kittest::{NodeT as _, Queryable};
         let mut app = crate::testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
-        app.show_debugger = true;
         let mut view = (**app.session.view()).clone();
         for paused in [false, true] {
             view.paused = paused;
             let mut harness = Harness::builder()
                 .with_size(egui::vec2(700.0, 500.0))
-                .build(|ctx| app.debugger_window(ctx, &view));
+                .build_ui(|ui| app.debugger_pane(ui, &view));
             harness.run();
             let off = |label: &str| harness.get_by_label(label).accesskit_node().is_disabled();
             assert_eq!(off("Resume"), !paused, "running: {}", !paused);
@@ -452,7 +458,6 @@ mod tests {
     #[test]
     fn an_emptied_address_field_stays_empty() {
         let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
-        app.show_debugger = true;
         assert_eq!(
             (
                 app.debugger.disasm_text.as_str(),
@@ -463,8 +468,8 @@ mod tests {
         app.debugger.disasm_text.clear();
         app.debugger.mem_text.clear();
         let view = (**app.session.view()).clone();
-        let mut harness = Harness::new_state(
-            move |ctx, app: &mut crate::App| app.debugger_window(ctx, &view),
+        let mut harness = Harness::new_ui_state(
+            move |ui, app: &mut crate::App| app.debugger_pane(ui, &view),
             app,
         );
         harness.run();
@@ -498,11 +503,10 @@ mod tests {
             v.breaks.contains(&0x0049) && v.breaks.contains(&0x1234)
         });
 
-        app.show_debugger = true;
-        let mut harness = Harness::new_state(
-            |ctx, app: &mut crate::App| {
+        let mut harness = Harness::new_ui_state(
+            |ui, app: &mut crate::App| {
                 let view = (**app.session.view()).clone();
-                app.debugger_window(ctx, &view);
+                app.debugger_pane(ui, &view);
             },
             app,
         );
@@ -525,12 +529,11 @@ mod tests {
     /// the listing where it was, with nothing saying which line was next.
     #[test]
     fn the_listing_follows_the_pc_and_marks_it() {
-        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
-        app.show_debugger = true;
-        let mut harness = Harness::new_state(
-            |ctx, app: &mut crate::App| {
+        let app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        let mut harness = Harness::new_ui_state(
+            |ui, app: &mut crate::App| {
                 let view = (**app.session.view()).clone();
-                app.debugger_window(ctx, &view);
+                app.debugger_pane(ui, &view);
             },
             app,
         );

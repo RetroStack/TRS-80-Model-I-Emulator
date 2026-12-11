@@ -70,4 +70,62 @@
   Button Load file
   Label A file outlives the run. It records the machine it was taken on, so it will not load into a different one — changing RAM, the Expansion Interface or a ROM makes an old state unusable, and so can another version of the emulator.
 == Debugger ==
-  Label Debugger
+  Button Step
+  Button Over
+  Button Resume
+  Button Pause
+  Button At PC
+  Label Program
+  Label PC 0000
+  Label SP FFFF
+  Label Main
+  Label AF FFFF
+  Label BC FFFF
+  Label DE FFFF
+  Label HL FFFF
+  Label Index
+  Label IX FFFF
+  Label IY FFFF
+  Label Flags
+  Label S set
+  Label Z set
+  Label 5 set
+  Label H set
+  Label 3 set
+  Label P/V set
+  Label N set
+  Label C set
+  Label Shadow
+  Label AF' FFFF
+  Label BC' FFFF
+  Label DE' FFFF
+  Label HL' FFFF
+  Label Interrupts
+  Label I 00
+  Label R 00
+  Label IM 0
+  Label IFF1 0
+  Label IFF2 0
+  Label HALT 0
+  Label Stack
+  Label Stack F300
+  Label Stack C3AF
+  Label Stack 0674
+  Label Stack 00C3
+  Label Stack C340
+  Label Stack 4000
+  Label Stack E9E1
+  Label Stack 9FC3
+  Label 0000+0  RESET — cold start: DI / XOR A / JP 0674h
+  Label Disassemble at
+  TextInput 0000
+  CheckBox Follow PC
+  Label >  0000  F3          DI /    0001  AF          XOR  A /    0002  C3 74 06    JP   0674h   ; INIT — copy the DCB image to 4000h /    0005  C3 00 40    JP   4000h   ; RST08 relay /    0008  C3 00 40    JP   4000h   ; RST08 relay /    000B  E1          POP  HL /    000C  E9          JP   (HL) /    000D  C3 9F 06    JP   069Fh /    0010  C3 03 40    JP   4003h /    0013  C5          PUSH BC /    0014  06 01       LD   B,01h /    0016  18 2E       JR   0046h   ; DCBDISP — device control block dispatcher /    0018  C3 06 40    JP   4006h /    001B  C5          PUSH BC /    001C  06 02       LD   B,02h /    001E  18 26       JR   0046h   ; DCBDISP — device control block dispatcher /    0020  C3 09 40    JP   4009h /    0023  C5          PUSH BC /    0024  06 04       LD   B,04h /    0026  18 1E       JR   0046h   ; DCBDISP — device control block dispatcher /    0028  C3 0C 40    JP   400Ch /    002B  11 15 40    LD   DE,4015h /    002E  18 E3       JR   0013h
+  Button Earlier
+  Button Later
+  Label Breakpoint at
+  Button Add
+  Label none armed: add an address here, or click beside a line in the assembler
+  Label Memory at
+  TextInput 3C00
+  Label 3C00: 40 40 40 40 40 40 40 40 40 40 40 40 40 40 40 40 / 3C10: 40 40 40 40 40 40 40 40 40 40 40 40 40 40 40 40 / 3C20: 40 40 40 40 40 40 40 40 40 40 40 40 40 40 40 40 / 3C30: 40 40 40 40 40 40 40 40 40 40 40 40 40 40 40 40 / 3C40: 40 40 40 40 40 40 40 40 40 40 40 40 40 40 40 40 / 3C50: 40 40 40 40 40 40 40 40 40 40 40 40 40 40 40 40 / 3C60: 40 40 40 40 40 40 40 40 40 40 40 40 40 40 40 40 / 3C70: 40 40 40 40 40 40 40 40 40 40 40 40 40 40 40 40

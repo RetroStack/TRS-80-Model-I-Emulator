@@ -62,7 +62,7 @@
   Label F8
   Label the Media pane, or hide the sidebar if it is showing
   Label F9
-  Label debugger
+  Label the Debugger pane, or hide the sidebar if it is showing
   Label F10
   Label this window
   Label F12
@@ -123,6 +123,8 @@
   Label show the Storage pane, or hide the sidebar if it is showing
   Label Cmd+3 / Ctrl+3
   Label show the Program pane, or hide the sidebar if it is showing
+  Label Cmd+4 / Ctrl+4
+  Label show the Debugger pane, or hide the sidebar if it is showing
   Label On macOS the function keys are brightness and volume unless "use F1, F2, etc. as standard function keys" is on, or you hold fn.
 == Machine ==
   Button General

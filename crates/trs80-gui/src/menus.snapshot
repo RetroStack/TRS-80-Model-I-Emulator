@@ -46,7 +46,7 @@
   Media  [Cmd+1]  (not ticked)
   Storage  [Cmd+2]  (not ticked)
   Program  [Cmd+3]  (not ticked)
-  Debugger  [F9]  (not ticked)
+  Debugger  [Cmd+4]  (not ticked)
   ---
   Enter Full Screen  [Ctrl+Cmd+F]
 == Window ==
@@ -106,7 +106,7 @@
   Media  [Ctrl+1]  (not ticked)
   Storage  [Ctrl+2]  (not ticked)
   Program  [Ctrl+3]  (not ticked)
-  Debugger  [F9]  (not ticked)
+  Debugger  [Ctrl+4]  (not ticked)
   ---
   Enter Full Screen  [Ctrl+Shift+F]
 == Window ==

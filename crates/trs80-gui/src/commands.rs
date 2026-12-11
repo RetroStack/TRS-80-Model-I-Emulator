@@ -439,14 +439,18 @@ impl Command {
                 keys(CMD, Key::Num3),
                 "show the Program pane, or hide the sidebar if it is showing",
             ),
-            Debugger => same(
-                "Debugger",
-                Menu::View,
-                0,
-                Scope::Main,
-                f(Key::F9),
-                "show or hide the debugger",
-            ),
+            // ⌘4 as the last pane, and F9 as it always was.
+            Debugger => Spec {
+                alt: f(Key::F9),
+                ..same(
+                    "Debugger",
+                    Menu::View,
+                    0,
+                    Scope::Main,
+                    keys(CMD, Key::Num4),
+                    "show the Debugger pane, or hide the sidebar if it is showing",
+                )
+            },
             // The keys every text field already answers to. The window leaves them to egui; the
             // macOS menu bar takes them, and hands each edit to the field that has the keyboard.
             Undo => same(
@@ -716,7 +720,7 @@ impl Command {
             Command::FourTimes => at(Speed::Ratio(4.0)),
             Command::Unthrottled => at(Speed::Unthrottled),
             Command::MediaLibrary => Some(facts.pane == Some(Pane::Media)),
-            Command::Debugger => Some(facts.bar.debugger_open),
+            Command::Debugger => Some(facts.pane == Some(Pane::Debugger)),
             Command::StoragePane => Some(facts.pane == Some(Pane::Storage)),
             Command::ProgramPane => Some(facts.pane == Some(Pane::Program)),
             Command::Assembler => Some(facts.bar.editor_open),
@@ -898,7 +902,7 @@ impl App {
                 self.debugger.disasm_text = format!("{:04X}", view.pc);
             }
             Command::MediaLibrary => self.toggle_pane(ctx, Pane::Media),
-            Command::Debugger => self.show_debugger = !self.show_debugger,
+            Command::Debugger => self.toggle_pane(ctx, Pane::Debugger),
             Command::FullScreen => crate::set_fullscreen(ctx, !crate::is_fullscreen(ctx)),
             Command::Assembler => self.show_editor = !self.show_editor,
             // Straight to the chat, which was the assembler's sixth tab and found only by
@@ -1199,7 +1203,6 @@ mod tests {
         assert_eq!(Command::FullScreen.title(&facts), "Enter Full Screen");
         facts.bar.paused = true;
         facts.bar.fullscreen = true;
-        facts.bar.debugger_open = true;
         facts.speed = Speed::Unthrottled;
         assert_eq!(Command::PauseResume.title(&facts), "Resume");
         assert_eq!(Command::FullScreen.title(&facts), "Exit Full Screen");
@@ -1212,6 +1215,8 @@ mod tests {
         assert_eq!(Command::ProgramPane.checked(&facts), Some(false));
         assert_eq!(Command::Unthrottled.checked(&facts), Some(true));
         assert_eq!(Command::AuthenticSpeed.checked(&facts), Some(false));
+        assert_eq!(Command::Debugger.checked(&facts), Some(false));
+        facts.pane = Some(Pane::Debugger);
         assert_eq!(Command::Debugger.checked(&facts), Some(true));
         assert_eq!(Command::Reset.checked(&facts), None);
     }

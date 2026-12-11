@@ -159,15 +159,13 @@ impl App {
         });
     }
 
-    /// The pane the switcher picks. Each fills in as its window or Settings tab moves here.
+    /// The pane the switcher picks.
     fn pane(&mut self, ui: &mut egui::Ui, view: &MachineView) {
         match self.window.pane {
             Pane::Media => self.media_pane(ui),
             Pane::Storage => self.storage_pane(ui, view),
             Pane::Program => self.program_pane(ui, view),
-            pane => {
-                ui.label(egui::RichText::new(pane.name()).strong());
-            }
+            Pane::Debugger => self.debugger_pane(ui, view),
         }
     }
 

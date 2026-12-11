@@ -1229,3 +1229,109 @@ trs80-mobile. That dependency is gone.
   - the stored settings surviving the update: look, sound, keyboard, pad and the first-run tip;
   - the pad sheet's sliders.
 - **Android:** a release build after the dependency removal, and the Rust build log naming API 26.
+
+### Phase 12 — file splits and module moves
+
+Every pure restructure, held until the behaviour work was done. Each series is one commit per
+module moved, with nothing but the move in it. Tests keep their names, and the tests that read
+source files by path follow the files. Nothing a person can see changes, except where an entry
+says otherwise.
+
+**The machine and the codecs**
+
+- **trs80-core:**
+  - the bus is a folder: the Expansion Interface, the ports and the activity stamps each have a
+    file, and the tests have theirs;
+  - the machine's stop and snapshot types, and the screen's text decoding, have files of their
+    own.
+- **Machine answers for its video, floppy controller and watchpoints.** Nothing outside the core
+  reaches through `hw` any more. The devices' half of a reset is `Hardware::reset`.
+- **The register readout's presentation leaves the core for trs80-host,** which every front end
+  already uses.
+- **The assembler's diagnostics, INCLUDE handling and pass each have a file.**
+
+**The host, the CLI, the agent and the servers**
+
+- **trs80-host:**
+  - what a front end reads, the machine's context and the session each have a file;
+  - its error enums are all thiserror's, and a pure wrapper is transparent;
+  - its tape error is `DeckError`, which no longer collides with the tape crate's.
+- **The CLI:**
+  - its 2,283-line `main.rs` is a module per subcommand, with the machine flags, the session,
+    output, files and containers beside them;
+  - its subcommands share one folder rule.
+- **The agent:**
+  - one file per tool;
+  - the editor's line map and breakpoints apart from the build.
+- **The web server's request handler** reads a head, applies its gates and hands each route to a
+  method of its own.
+- **The chat's skills** are a folder: GitHub, the kept copy and the tool.
+
+**The desktop window**
+
+- **Out of `lib.rs`:**
+  - the screen pipeline;
+  - file routing;
+  - the Storage panels;
+  - slots and programs;
+  - the toolbar and the status bar;
+  - the window's icon.
+
+  Each took its tests with it. A write-back's failures are put into words in one place.
+- **The editor and the chat are folders,** along their highlighter, tip, caret, gutter and panel
+  seams, and their keys, form and transcript.
+- **Setup is a folder of tabs.** The Machine tab is four sections, each a method, so the Lectern
+  rework can frame them anew.
+- **Shared widgets and the file dialogs are in `widgets.rs`.** The debugger, the library, the
+  Storage panels and the Program panel each keep their own state.
+
+**The phones**
+
+- **The mobile crate's `emu.rs` is a folder,** by subject.
+- **Both apps lay their files out alike, under the same names:**
+  - Machine is the handle;
+  - the debugger's readouts, the keyboard's layout, the pad and the library have files;
+  - so do the chat and store models, each sheet, the toolbar, the status bar and the shared
+    controls, the editor's model and its build;
+  - Android's root composable is in `ui/`.
+
+  `CONTRIBUTING.md` names them.
+- **The lamps' and the activity colours are served by Rust, by role, for light and dark.** Each
+  app keeps today's values as its fallback, held to Rust's by a contract test.
+- **Android's Rust build is a script of its own.** The three shell scripts share one cargo
+  search, which now honours `CARGO_HOME`.
+- **The C header's input sources are an enum,** like its other constants.
+
+**Not done as the cards had it**
+
+- **STR-54, the desktop crate, is deferred:**
+  - since C11.15, the chat crate, which both phones link, uses `fetch`'s request type and
+    `keychain`'s key check;
+  - the move first needs `fetch`'s request model split from its runner.
+- **Test modules kept whole:**
+  - the CLI's unit tests, which parse whole command lines and share their helpers;
+  - the mobile crate's, which share a machine, a scratch library and fake carriers.
+- **The window's message shape:** it keeps its three levels, and the editor keeps the agent's
+  `Said`, which the phones share.
+- **Kept where they are:**
+  - the agent's `disk_format_of` is not reused by the CLI;
+  - the phones' presets went to `Machine`, not `KeyLayout`.
+- **Optional, and not done:**
+  - splitting the Z80's `exec.rs`, which sits on the hot path behind the single-step vectors;
+  - generating the C header with cbindgen.
+- **Found already done** on re-checking:
+  - the transparent `FetchError::Io` and `ToolError` wrappers, and `LayoutError`'s `Error`;
+  - the CLI's address flags and disk helpers;
+  - the agent's reply helpers and segment writer;
+  - the web server's drain;
+  - one store transport;
+  - the source listing's move to `Library`.
+- **One commit is over the 1,000-line limit:** Android's 437-line root composable, moved whole.
+
+**To check on a device:**
+- **Both phones:**
+  - each sheet opens as before: settings, media, debugger and pad;
+  - the lamps and the drive light in light and dark mode.
+- **Android:** a build from Android Studio, which now runs the Rust build from
+  `gradle/rust.gradle.kts`.
+- **iOS:** a build from Xcode, whose build phase now sources `scripts/find-cargo.sh`.

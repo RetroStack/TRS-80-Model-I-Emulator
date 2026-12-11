@@ -31,11 +31,11 @@ pub struct MediaArgs {
     #[arg(long, global = true)]
     no_config: bool,
     #[command(subcommand)]
-    command: MediaCommand,
+    op: MediaOp,
 }
 
 #[derive(Subcommand)]
-enum MediaCommand {
+enum MediaOp {
     /// Every tape, disk and program on the search path.
     List,
     /// The directories searched, and what was found in each.
@@ -45,25 +45,23 @@ enum MediaCommand {
 /// The search path, and the settings file its first folder came from, when it came from one.
 /// The flag wins over the saved folder, as it does in the window.
 fn library(args: &MediaArgs) -> Result<(MediaLibrary, Option<PathBuf>)> {
-    let saved = crate::saved_settings(args.config.as_deref(), args.no_config)?
-        .and_then(|(file, s)| Some((s.folders.media_dir?, file)))
-        .filter(|_| args.media_dir.is_none());
+    let (first, saved_in) = crate::folder_or_saved(
+        args.media_dir.as_deref(),
+        args.config.as_deref(),
+        args.no_config,
+        |f| f.media_dir,
+    )?;
     if let Some(dir) = &args.media_dir {
         crate::warn_missing_media_dir(dir);
     }
-    let first = args
-        .media_dir
-        .clone()
-        .or_else(|| saved.as_ref().map(|(d, _)| d.clone()));
-    let lib = MediaLibrary::from_env().with_dir_opt(first);
-    Ok((lib, saved.map(|(_, file)| file)))
+    Ok((MediaLibrary::from_env().with_dir_opt(first), saved_in))
 }
 
 pub fn media(args: MediaArgs) -> Result<()> {
     let (lib, saved_in) = library(&args)?;
-    match args.command {
-        MediaCommand::List => list(&lib),
-        MediaCommand::Where => where_(&lib, saved_in.as_deref()),
+    match args.op {
+        MediaOp::List => list(&lib),
+        MediaOp::Where => where_(&lib, saved_in.as_deref()),
     }
 }
 

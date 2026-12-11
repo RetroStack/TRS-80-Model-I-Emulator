@@ -206,13 +206,25 @@ pub(crate) fn saved_settings(
     }
 }
 
-/// Turn a value the user typed into one of a fixed set, naming the set when it is not.
-///
-/// Every `--flag` that takes a word wants this, and each used to write its own — so the
-/// lists drifted from what the parser accepted. `--doubler` said "use percom or tandy"
-/// while accepting four spellings, and the character-generator message named three of
-/// its own. Built from the enum's `ALL` table, so it cannot say anything the parser will
-/// not take.
+/// The first folder `trs80 dos` or `trs80 media` lists, and the settings file it came from when
+/// it came from one. The flag wins over the folder `saved` takes from the settings, as it does in
+/// the window; the settings are read either way, so a named file that will not parse is still
+/// refused.
+pub(crate) fn folder_or_saved(
+    flag: Option<&Path>,
+    config: Option<&Path>,
+    no_config: bool,
+    saved: impl FnOnce(trs80_host::settings::Folders) -> Option<PathBuf>,
+) -> Result<(Option<PathBuf>, Option<PathBuf>)> {
+    let saved = saved_settings(config, no_config)?
+        .and_then(|(file, s)| Some((saved(s.folders)?, file)))
+        .filter(|_| flag.is_none());
+    let first = flag
+        .map(Path::to_path_buf)
+        .or_else(|| saved.as_ref().map(|(d, _)| d.clone()));
+    Ok((first, saved.map(|(_, file)| file)))
+}
+
 /// The character sets there are, as "1, 2, 4, 8, 16 and 17", from the catalogue rather than
 /// typed out at each refusal.
 pub(crate) fn charset_numbers() -> String {
@@ -226,6 +238,13 @@ pub(crate) fn charset_numbers() -> String {
     }
 }
 
+/// Turn a value the user typed into one of a fixed set, naming the set when it is not.
+///
+/// Every `--flag` that takes a word wants this, and each used to write its own — so the
+/// lists drifted from what the parser accepted. `--doubler` said "use percom or tandy"
+/// while accepting four spellings, and the character-generator message named three of
+/// its own. Built from the enum's `ALL` table, so it cannot say anything the parser will
+/// not take.
 pub(crate) fn pick<T: Copy>(
     what: &str,
     given: &str,

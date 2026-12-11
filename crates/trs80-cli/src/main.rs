@@ -44,7 +44,7 @@ use files::{read_file, read_text, said_replaced, write_file, written_at};
 use gui::{as_closed, kept, window_failed};
 use gui::{gui, GuiArgs};
 use machine::MachineArgs;
-pub(crate) use machine::{pick, saved_settings};
+pub(crate) use machine::{folder_or_saved, pick};
 use mcp::{mcp, McpArgs};
 use output::{diagnostics, for_people, say, warn_missing_media_dir};
 use presets::presets;

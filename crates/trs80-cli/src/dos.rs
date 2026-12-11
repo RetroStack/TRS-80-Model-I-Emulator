@@ -95,15 +95,13 @@ pub struct AddArgs {
 /// The search path, and the settings file its first folder came from, when it came from one.
 /// The flag wins over the saved folder, as it does for `--dos`.
 fn library(args: &DosArgs) -> Result<(DosLibrary, Option<PathBuf>)> {
-    let saved = crate::saved_settings(args.config.as_deref(), args.no_config)?
-        .and_then(|(file, s)| Some((s.folders.disk_dir?, file)))
-        .filter(|_| args.disk_dir.is_none());
-    let first = args
-        .disk_dir
-        .clone()
-        .or_else(|| saved.as_ref().map(|(d, _)| d.clone()));
-    let lib = DosLibrary::from_env().with_dir_opt(first);
-    Ok((lib, saved.map(|(_, file)| file)))
+    let (first, saved_in) = crate::folder_or_saved(
+        args.disk_dir.as_deref(),
+        args.config.as_deref(),
+        args.no_config,
+        |f| f.disk_dir,
+    )?;
+    Ok((DosLibrary::from_env().with_dir_opt(first), saved_in))
 }
 
 pub fn dos(args: DosArgs) -> Result<()> {

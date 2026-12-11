@@ -344,10 +344,9 @@ impl App {
                     .request_repaint_after(std::time::Duration::from_millis(100));
             }
             // A file anywhere, not only in the folder: Browse… beside it picks a folder.
-            let open = crate::shortcuts::tip(
-                crate::shortcuts::Command::Open,
+            let open = crate::commands::tip(
+                crate::commands::Command::Open,
                 "open one file from anywhere: a disk, tape or program, or a source",
-                crate::shortcuts::MAC,
             );
             if ui.small_button("Open…").on_hover_text(open).clicked() {
                 self.open_any();

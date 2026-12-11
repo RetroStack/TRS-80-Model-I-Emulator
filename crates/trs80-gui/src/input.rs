@@ -5,12 +5,13 @@
 //! given sit together.
 
 use crate::keymap::{self, KeyMode};
-use crate::{editor, shortcuts, speed_said, App};
+use crate::App;
 use trs80_core::{InputKind, InputSource, Key, TypingTiming};
-use trs80_host::{MachineView, Speed};
+use trs80_host::MachineView;
 
-/// The function keys the emulator keeps for itself, which the machine is never given: what
-/// [`App::hotkeys`] acts on. F11 is left to the window manager, and no key of the machine's.
+/// The function keys the emulator keeps for itself, which the machine is never given: the
+/// commands' keys in [`crate::commands`]. F11 is left to the window manager, and no key of the
+/// machine's.
 pub(crate) const FUNCTION_KEYS: [egui::Key; 11] = [
     egui::Key::F1,
     egui::Key::F2,
@@ -101,69 +102,10 @@ impl App {
         });
     }
 
+    /// The window's keys: every command's shortcut and function key, from the command table,
+    /// consumed so nothing after this sees them.
     pub(crate) fn hotkeys(&mut self, ctx: &egui::Context, view: &MachineView) {
-        // Consumed, so nothing after this sees them.
-        for s in &shortcuts::SHORTCUTS {
-            if !s.window.includes(shortcuts::Window::Main) {
-                continue;
-            }
-            let keys = s.keys(shortcuts::MAC);
-            if ctx.input_mut(|i| i.consume_shortcut(&keys)) {
-                self.shortcut(s.command, view, ctx);
-            }
-        }
-        let pressed = |k: egui::Key| ctx.input(|i| i.key_pressed(k));
-        for (key, speed) in [
-            (egui::Key::F1, Speed::Ratio(0.25)),
-            (egui::Key::F2, Speed::AUTHENTIC),
-            (egui::Key::F3, Speed::Ratio(4.0)),
-            (egui::Key::F4, Speed::Unthrottled),
-        ] {
-            if pressed(key) {
-                self.speed_to(speed, speed_said(speed));
-            }
-        }
-        if pressed(egui::Key::F5) {
-            self.session.reset(false);
-            self.say("RESET button (warm start)");
-        }
-        if pressed(egui::Key::F8) {
-            self.library_window.show_media = !self.library_window.show_media;
-        }
-        if pressed(egui::Key::F9) {
-            self.show_debugger = !self.show_debugger;
-        }
-        if pressed(egui::Key::F10) {
-            self.show_setup = !self.show_setup;
-        }
-        // F11 is the window manager's on most desktops, so the editor takes F12 — the only
-        // function key this window had left.
-        // Shift+F12 goes straight to the chat, which was the assembler's sixth tab and found
-        // only by looking.
-        if pressed(egui::Key::F12) {
-            if ctx.input(|i| i.modifiers.shift) {
-                self.show_editor = true;
-                self.editor.pane = editor::Pane::Chat;
-                self.editor.panel_open = true;
-            } else {
-                self.show_editor = !self.show_editor;
-            }
-        }
-        // Quick save and quick restore, which is the whole point of a slot. The name is
-        // whatever the Program tab's field says, so the keys and the buttons act on the
-        // same thing.
-        let slot = self.program.slot_name.trim().to_string();
-        if !slot.is_empty() {
-            if pressed(egui::Key::F6) {
-                self.save_slot(&slot);
-            }
-            if pressed(egui::Key::F7) {
-                self.load_slot_undoably(&slot);
-            }
-        } else if pressed(egui::Key::F6) || pressed(egui::Key::F7) {
-            // They did nothing, silently.
-            self.fail(crate::text::NAME_A_SLOT);
-        }
+        self.run_keys(ctx, view, crate::commands::Scope::Main);
     }
 }
 
@@ -313,30 +255,25 @@ pub(crate) fn keyboard_posts(
 mod tests {
     use super::*;
 
-    /// Every function key `hotkeys` acts on is in the list the machine is never given: one left
+    /// Every function key a command runs on is in the list the machine is never given: one left
     /// off would also be typed into BASIC. The list was kept by hand beside the keys it had to
     /// match, with nothing tying the two together.
     #[test]
     fn every_function_key_the_emulator_keeps_is_held_back_from_the_machine() {
-        let source = include_str!("input.rs");
-        let from = source.find("pub(crate) fn hotkeys(").expect("hotkeys");
-        let to = from + source[from..].find("\n    }\n").expect("its end");
-        let mut acted = Vec::new();
-        for (at, _) in source[from..to].match_indices("egui::Key::F") {
-            let name: String = source[from + at + "egui::Key::".len()..]
-                .chars()
-                .take_while(char::is_ascii_alphanumeric)
-                .collect();
-            acted.push(name);
+        use crate::commands::{Command, MAC};
+        for command in Command::ALL {
+            for keys in command.all_keys(MAC) {
+                let name = format!("{:?}", keys.logical_key);
+                let function = name.len() > 1
+                    && name.starts_with('F')
+                    && name[1..].bytes().all(|b| b.is_ascii_digit());
+                assert!(
+                    !function || FUNCTION_KEYS.contains(&keys.logical_key),
+                    "{name} drives {command:?} and reaches the machine"
+                );
+            }
         }
-        assert!(acted.len() >= 11, "{acted:?}");
         let kept: Vec<String> = FUNCTION_KEYS.iter().map(|k| format!("{k:?}")).collect();
-        for name in &acted {
-            assert!(
-                kept.contains(name),
-                "{name} drives the emulator and reaches the machine"
-            );
-        }
         for f in [
             "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F12",
         ] {

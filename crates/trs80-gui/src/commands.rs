@@ -26,8 +26,8 @@
 )]
 
 use crate::debugger::DebugAction;
+use crate::editor::EditorCommand;
 use crate::input::FUNCTION_KEYS;
-use crate::shortcuts::EditorCommand;
 use crate::toolbar::{Action, Bar};
 use crate::{speed_said, App};
 use egui::{Key, KeyboardShortcut, ModifierNames, Modifiers};
@@ -497,8 +497,22 @@ impl Command {
 
     /// The keys in words: "Cmd+P" on macOS, "Ctrl+P" elsewhere. Words, not the symbols macOS
     /// menus use, so they read the same in a tooltip and a screen reader.
+    /// A key that types a character is named by it, "Cmd+," rather than egui's "Cmd+Comma"; one
+    /// whose symbol is not plain ASCII, such as an arrow, keeps its name, which every font has.
     pub(crate) fn key_text(self, mac: bool) -> Option<String> {
-        self.keys(mac).map(|k| k.format(&ModifierNames::NAMES, mac))
+        self.keys(mac).map(|k| {
+            let names = ModifierNames::NAMES;
+            let symbol = k.logical_key.symbol_or_name();
+            let key = match symbol.is_ascii() {
+                true => symbol,
+                false => k.logical_key.name(),
+            };
+            let held = names.format(&k.modifiers, mac);
+            match held.is_empty() {
+                true => key.to_owned(),
+                false => format!("{held}{}{key}", names.concat),
+            }
+        })
     }
 
     /// Both platforms' keys, for the Input tab: one list, the same on every machine.
@@ -948,6 +962,9 @@ mod tests {
         assert_eq!(write.key_text(false).unwrap(), "Ctrl+Shift+D");
         assert!(write.both_key_texts().unwrap().contains("(macOS)"));
         assert_eq!(Command::PowerCycle.key_text(false), None);
+        assert_eq!(Command::Settings.key_text(true).unwrap(), "Cmd+,");
+        assert_eq!(Command::Settings.key_text(false).unwrap(), "Ctrl+,");
+        assert_eq!(Command::AssemblerChat.key_text(false).unwrap(), "Shift+F12");
         assert!(
             tip(Command::Reset, "warm start").starts_with("warm"),
             "F5 is in its tip already"

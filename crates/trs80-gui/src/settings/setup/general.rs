@@ -224,9 +224,9 @@ impl App {
                     ui.end_row();
                 }
                 // From the table the keys are read from, so the list cannot drift from them.
-                for s in &crate::shortcuts::SHORTCUTS {
-                    ui.monospace(s.both_texts());
-                    ui.label(s.does);
+                for c in crate::commands::Command::listed() {
+                    ui.monospace(c.both_key_texts().unwrap_or_default());
+                    ui.label(c.spec().does);
                     ui.end_row();
                 }
             });

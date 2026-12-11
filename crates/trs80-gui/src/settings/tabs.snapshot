@@ -113,6 +113,8 @@
   Label enter or leave full screen
   Label Option+Cmd+S (macOS) / Ctrl+Shift+D
   Label write disks with unsaved changes back to their files
+  Label Cmd+, / Ctrl+,
+  Label open or close Settings
   Label On macOS the function keys are brightness and volume unless "use F1, F2, etc. as standard function keys" is on, or you hold fn.
 == Machine ==
   Button General

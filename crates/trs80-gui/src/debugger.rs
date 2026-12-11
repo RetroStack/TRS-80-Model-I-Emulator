@@ -186,8 +186,8 @@ impl App {
                                     )
                                 })
                                 .inner;
-                            use crate::shortcuts::{Command, MAC};
-                            crate::tip(ui, &hit, &crate::shortcuts::tip(Command::Debug(action), tip, MAC));
+                            let said = crate::commands::tip(action.into(), tip);
+                            crate::tip(ui, &hit, &said);
                             if hit.clicked() {
                                 pressed = Some(action);
                             }

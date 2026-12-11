@@ -495,11 +495,7 @@ impl App {
             // The same text either way: when the button is off, the tip is what is
             // missing, and that is exactly when it is worth reading. A shortcut is named in
             // front of it, as the function keys are.
-            let said = shortcuts::tip(
-                shortcuts::Command::Bar(item.action),
-                item.tip,
-                shortcuts::MAC,
-            );
+            let said = commands::tip(commands::Command::from(item.action), item.tip);
             tip(ui, &hit, &said);
             if hit.clicked() {
                 *fired = Some(item.action);
@@ -673,46 +669,14 @@ impl App {
         );
     }
 
-    /// Carry out what a toolbar button asked for.
+    /// Carry out what a toolbar button asked for: its command.
     pub(crate) fn toolbar_action(
         &mut self,
         action: toolbar::Action,
         view: &MachineView,
         ctx: &egui::Context,
     ) {
-        match action {
-            toolbar::Action::PauseResume => match view.paused {
-                true => self.session.resume(),
-                false => self.session.pause(),
-            },
-            // Said, as F5 always was: the two buttons changed the machine without a word.
-            toolbar::Action::Reset => {
-                self.session.reset(false);
-                self.say("RESET button (warm start)");
-            }
-            toolbar::Action::Power => {
-                self.keep_undo("power cycle");
-                self.session.reset(true);
-                self.say("power cycled: memory cleared");
-            }
-            toolbar::Action::SaveSlot => {
-                let slot = self.program.slot_name.trim().to_owned();
-                self.save_slot(&slot);
-            }
-            toolbar::Action::LoadSlot => {
-                let slot = self.program.slot_name.trim().to_owned();
-                self.load_slot_undoably(&slot);
-            }
-            toolbar::Action::Media => {
-                self.library_window.show_media = !self.library_window.show_media
-            }
-            toolbar::Action::WriteDisks => self.flush_disks_now(),
-            toolbar::Action::Screenshot => self.save_screenshot(),
-            toolbar::Action::Setup => self.show_setup = !self.show_setup,
-            toolbar::Action::Debugger => self.show_debugger = !self.show_debugger,
-            toolbar::Action::Editor => self.show_editor = !self.show_editor,
-            toolbar::Action::Fullscreen => set_fullscreen(ctx, !is_fullscreen(ctx)),
-        }
+        self.run(commands::Command::from(action), view, ctx);
     }
 }
 

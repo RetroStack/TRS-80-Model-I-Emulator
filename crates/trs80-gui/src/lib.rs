@@ -29,7 +29,6 @@ mod retrostore;
 mod rs232;
 mod screen;
 mod settings;
-mod shortcuts;
 mod slots;
 mod status;
 mod storage;
@@ -81,8 +80,9 @@ fn first_run(marker: Option<&std::path::Path>) -> bool {
 /// What the window says the first time it opens: the machine asks MEM SIZE? and waits, and
 /// nothing said what to press or where software comes from.
 fn welcome() -> String {
-    let open =
-        shortcuts::of(shortcuts::Command::Open).map_or(String::new(), |s| s.text(shortcuts::MAC));
+    let open = commands::Command::Open
+        .key_text(commands::MAC)
+        .unwrap_or_default();
     format!(
         "Welcome: press ENTER at MEM SIZE? to start BASIC, or drop a disk, tape or program on \
          the window ({open} opens one, F8 shows the media library)"
@@ -483,28 +483,6 @@ impl App {
             self.say(format!("resumed at {at}"));
         } else if let Some(said) = said {
             self.say(said);
-        }
-    }
-
-    /// Carry out a shortcut, as the toolbar or debugger button it stands for would.
-    pub(crate) fn shortcut(
-        &mut self,
-        command: shortcuts::Command,
-        view: &MachineView,
-        ctx: &egui::Context,
-    ) {
-        match command {
-            // The button is off with nothing to write. The key says so, rather than saying
-            // "disks written back" about none.
-            shortcuts::Command::Bar(toolbar::Action::WriteDisks)
-                if !view.disk.drives.iter().flatten().any(|d| d.dirty) =>
-            {
-                self.say("no disk has changes to write back");
-            }
-            shortcuts::Command::Bar(action) => self.toolbar_action(action, view, ctx),
-            shortcuts::Command::Debug(action) => action.act(&self.session),
-            shortcuts::Command::Editor(command) => self.editor_command(command),
-            shortcuts::Command::Open => self.open_any(),
         }
     }
 
@@ -1804,7 +1782,6 @@ mod tests {
         own!("settings/setup/program.rs"),
         own!("settings/setup/tests.rs"),
         own!("settings/setup/video.rs"),
-        own!("shortcuts.rs"),
         own!("widgets.rs"),
         own!("window_state.rs"),
         // The Machine tab's change list and coercion notes are the setup model's words, which

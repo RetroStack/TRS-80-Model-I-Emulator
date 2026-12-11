@@ -32,7 +32,6 @@
 //! `one_keystroke_relexes_one_line` holds that to a count rather than to a stopwatch.
 
 use crate::debugger::DebugAction;
-use crate::shortcuts::EditorCommand;
 use crate::theme::WARN;
 use crate::App;
 use egui::text::LayoutJob;
@@ -277,6 +276,19 @@ const PANEL_HEIGHT: f32 = 190.0;
 /// How much of what is left of the assembler window the chat's panel opens at.
 const CHAT_SHARE: f32 = 0.6;
 
+/// The assembler bar's buttons, and closing its window.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum EditorCommand {
+    New,
+    Open,
+    Save,
+    SaveAs,
+    Compile,
+    Load,
+    Run,
+    Close,
+}
+
 /// Which of the assembler bar's buttons would do something: New, Save, and the four that need
 /// some source (Save as, Compile, Load, Compile & run).
 #[derive(Clone, Copy, Default)]
@@ -446,16 +458,7 @@ impl App {
     /// Run the assembler's shortcuts: the bar's actions, closing the window, and those the main
     /// window shares with it (pause, step, step over).
     fn editor_shortcuts(&mut self, ctx: &egui::Context, view: &MachineView) {
-        use crate::shortcuts::{Window, MAC, SHORTCUTS};
-        for s in &SHORTCUTS {
-            if !s.window.includes(Window::Assembler) {
-                continue;
-            }
-            let keys = s.keys(MAC);
-            if ctx.input_mut(|i| i.consume_shortcut(&keys)) {
-                self.shortcut(s.command, view, ctx);
-            }
-        }
+        self.run_keys(ctx, view, crate::commands::Scope::Assembler);
     }
 
     /// One of the assembler bar's actions, from its button or its shortcut. A shortcut does
@@ -498,19 +501,23 @@ impl App {
     /// leaves the machine deaf. Their shortcuts are the keyboard's way to them, and each tip
     /// names its own.
     fn editor_bar(&mut self, ui: &mut egui::Ui) {
-        use crate::shortcuts::{tip, Command, MAC};
+        use crate::commands::tip;
         let ready = self.editor_ready();
         let mut pressed = None;
-        let mut button =
-            |ui: &mut egui::Ui, caption: &str, command, on: bool, said: &str, off: &str| {
-                let hit = ui
-                    .add_enabled(on, egui::Button::new(caption).sense(egui::Sense::CLICK))
-                    .on_hover_text(tip(Command::Editor(command), said, MAC))
-                    .on_disabled_hover_text(off);
-                if hit.clicked() {
-                    pressed = Some(command);
-                }
-            };
+        let mut button = |ui: &mut egui::Ui,
+                          caption: &str,
+                          command: EditorCommand,
+                          on: bool,
+                          said: &str,
+                          off: &str| {
+            let hit = ui
+                .add_enabled(on, egui::Button::new(caption).sense(egui::Sense::CLICK))
+                .on_hover_text(tip(command.into(), said))
+                .on_disabled_hover_text(off);
+            if hit.clicked() {
+                pressed = Some(command);
+            }
+        };
         ui.horizontal_wrapped(|ui| {
             button(
                 ui,
@@ -1021,12 +1028,7 @@ impl App {
                         )
                     })
                     .inner;
-                use crate::shortcuts::{Command, MAC};
-                crate::tip(
-                    ui,
-                    &hit,
-                    &crate::shortcuts::tip(Command::Debug(action), tip, MAC),
-                );
+                crate::tip(ui, &hit, &crate::commands::tip(action.into(), tip));
                 if hit.clicked() {
                     pressed = Some(action);
                 }

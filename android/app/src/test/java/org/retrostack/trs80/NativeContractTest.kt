@@ -104,6 +104,8 @@ class NativeContractTest {
         assertEquals(rustConst("TEXT_ABOUT"), Native.Text.ABOUT)
         assertEquals(rustConst("TEXT_DIAGNOSTICS"), Native.Text.DIAGNOSTICS)
         assertEquals(rustConst("TEXT_KEYS"), Native.Text.KEYS)
+        assertEquals(rustConst("TEXT_PRINTOUT"), Native.Text.PRINTOUT)
+        assertEquals(rustConst("TEXT_THEME"), Native.Text.THEME)
     }
 
     @Test

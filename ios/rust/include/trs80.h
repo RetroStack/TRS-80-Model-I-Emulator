@@ -430,6 +430,8 @@ enum {
     TRS80_TEXT_KEYS = 19,
     /** The end of what the printer printed, as text. */
     TRS80_TEXT_PRINTOUT = 20,
+    /** The colours the lamps and the highlights are drawn in, by role, as JSON. Static. */
+    TRS80_TEXT_THEME = 21,
 };
 
 /** A readout, as text. Caller frees. `addr` and `count` are only used by DISASM. */

@@ -24,6 +24,7 @@ pub mod setup;
 pub mod syntax;
 #[cfg(test)]
 mod testutil;
+pub mod theme;
 
 pub use emu::{Emu, Status};
 pub use frame::Look;

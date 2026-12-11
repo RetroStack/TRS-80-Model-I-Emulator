@@ -1,0 +1,64 @@
+//! The colours both apps draw their lamps and their highlights in, by role, for light and dark.
+//!
+//! They were written in Kotlin and again in Swift, with nothing holding the two together. The
+//! values are measured rather than chosen; each app's theme says why. The lamp ramp clears 3 : 1
+//! against the surface it sits on, and the activity amber is the darkest amber that does on light
+//! and the brightest on dark.
+//!
+//! Keyed by role, so that a role can be added without a readout of its own.
+
+use serde_json::{Map, Value};
+
+/// Every role, with its colour on a light surface and on a dark one, as `0xAARRGGBB`.
+pub const ROLES: [(&str, u32, u32); 3] = [
+    // Activity: a drive light is yellow, and pure yellow is invisible on a light surface.
+    ("flash", 0xFF9E_7400, 0xFFFF_C83C),
+    // A lamp whose card is fitted and live. On dark it is the screen's own green.
+    ("lamp_live", 0xFF0A_7A33, 0xFF66_FF88),
+    // A lamp asking to be looked at.
+    ("lamp_attention", 0xFF7A_1200, 0xFFFF_9048),
+];
+
+/// The roles as JSON: `{"light": {role: colour}, "dark": {role: colour}}`.
+pub fn json() -> String {
+    let mode = |dark: bool| -> Map<String, Value> {
+        ROLES
+            .iter()
+            .map(|&(role, light, on_dark)| {
+                (
+                    role.to_string(),
+                    Value::from(if dark { on_dark } else { light }),
+                )
+            })
+            .collect()
+    };
+    serde_json::json!({ "light": mode(false), "dark": mode(true) }).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A lit lamp on dark is the green the screen turns when the phosphor is green: one colour,
+    /// whichever draws it.
+    #[test]
+    fn a_live_lamp_on_dark_is_the_screens_green() {
+        let [r, g, b] = trs80_host::screen::GREEN;
+        let green = 0xFF00_0000 | u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b);
+        assert_eq!(ROLES[1], ("lamp_live", 0xFF0A_7A33, green));
+    }
+
+    /// Every role is in both modes, as an opaque colour.
+    #[test]
+    fn every_role_has_a_colour_for_light_and_for_dark() {
+        let v: Value = serde_json::from_str(&json()).unwrap();
+        for mode in ["light", "dark"] {
+            let m = v[mode].as_object().unwrap();
+            assert_eq!(m.len(), ROLES.len(), "{mode}");
+            for (role, ..) in ROLES {
+                let c = m[role].as_u64().unwrap();
+                assert_eq!(c >> 24, 0xFF, "{mode} {role} is not opaque");
+            }
+        }
+    }
+}

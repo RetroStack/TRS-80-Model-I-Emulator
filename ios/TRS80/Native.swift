@@ -141,6 +141,8 @@ enum Native {
         case keys = 19
         /// The end of what the printer printed. Needs a machine.
         case printout = 20
+        /// The colours the lamps and the highlights are drawn in, by role. Static.
+        case theme = 21
     }
 
     /// What `trs80_chat_do` does, matching the `CHAT_` constants in the mobile crate's `abi.rs`.

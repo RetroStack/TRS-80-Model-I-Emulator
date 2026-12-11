@@ -80,6 +80,8 @@ pub const TEXT_DIAGNOSTICS: i32 = 18;
 pub const TEXT_KEYS: i32 = 19;
 /// The end of what the printer printed, as text. Needs a machine.
 pub const TEXT_PRINTOUT: i32 = 20;
+/// The colours the lamps and the highlights are drawn in, by role, for light and dark. Static.
+pub const TEXT_THEME: i32 = 21;
 
 // ---- the chat ------------------------------------------------------------------------------
 
@@ -123,6 +125,7 @@ pub fn static_readout(what: i32) -> Option<String> {
         TEXT_EDITOR => Emu::editor_json(),
         TEXT_SETUP_CHOICES => crate::setup::choices_json(),
         TEXT_ABOUT => Emu::about_json(),
+        TEXT_THEME => crate::theme::json(),
         _ => return None,
     })
 }
@@ -333,6 +336,7 @@ mod tests {
             TEXT_MEDIA,
             TEXT_EDITOR,
             TEXT_ABOUT,
+            TEXT_THEME,
         ] {
             assert!(
                 static_readout(what).is_some_and(|t| !t.is_empty()),

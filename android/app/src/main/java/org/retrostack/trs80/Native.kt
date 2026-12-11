@@ -527,6 +527,9 @@ object Native {
 
         /** The end of what the printer printed. Needs a machine. */
         const val PRINTOUT = 20
+
+        /** The colours the lamps and the highlights are drawn in, by role. Static. */
+        const val THEME = 21
     }
 
     /** What [nativeChatDo] does, matching the `CHAT_` constants in the mobile crate's `abi.rs`. */

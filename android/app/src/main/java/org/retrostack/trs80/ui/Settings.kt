@@ -1,6 +1,7 @@
 package org.retrostack.trs80.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -58,7 +60,14 @@ fun SettingsScreen(
                 Page(shown, Modifier.weight(1f), content)
             }
         } else if (page == null) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            // Scrolled: a phone on its side has room for four pages and not six.
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 600.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
+            ) {
                 Title(stringResource(R.string.settings))
                 PageList(null, onPage)
             }
@@ -102,12 +111,16 @@ private fun PageList(shown: SettingsPage?, onPage: (SettingsPage) -> Unit) {
         SettingsPage.entries.forEachIndexed { i, p ->
             if (i > 0) RowRule()
             val selected = p == shown
+            // The page showing beside the list is tinted with the accent, as a sidebar's is.
+            val tint = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent
             SettingRow(
                 stringResource(p.title),
                 info = "",
                 modifier = Modifier
+                    .background(tint, MaterialTheme.shapes.small)
                     .clickable(role = Role.Button) { onPage(p) }
-                    .semantics { this.selected = selected },
+                    .semantics { this.selected = selected }
+                    .padding(horizontal = 4.dp),
             ) {
                 if (shown == null) Chevron(back = false)
             }

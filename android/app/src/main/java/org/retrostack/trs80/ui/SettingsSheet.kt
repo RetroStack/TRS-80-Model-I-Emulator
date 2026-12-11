@@ -38,6 +38,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -125,175 +127,253 @@ fun MachinePage(
         lampRow.bringIntoView()
     }
 
+    // Which part shows: where the tapped lamp's row is, or Model.
+    var part by remember {
+        mutableStateOf(
+            when (lamp) {
+                Lamp.CLOCK, Lamp.PRINTER, Lamp.RS232 -> MachinePart.EXPANSION
+                Lamp.FLOPPY -> MachinePart.DRIVES
+                else -> MachinePart.MODEL
+            },
+        )
+    }
+    /** Whether the value at [path] differs from the running machine's: its row is marked. */
+    fun changed(vararg path: String): Boolean = at(draft, path) != at(config, path)
+    val disks = disk?.optJSONArray("drives")
+    fun driveChanged(i: Int, key: String): Boolean =
+        disks?.optJSONObject(i)?.opt(key)?.toString() !=
+            config.optJSONObject("ei")?.optJSONObject("disk")?.optJSONArray("drives")
+                ?.optJSONObject(i)?.opt(key)?.toString()
+    val partChanged = mapOf(
+        MachinePart.MODEL to (changed("ram") || changed("ram_fill") || changed("lowercase_mod") ||
+            changed("video", "allow_wide")),
+        MachinePart.EXPANSION to ((ei == null) != (config.optJSONObject("ei") == null) ||
+            changed("ei", "rtc") || changed("ei", "rs232") || printer != (opened?.printer ?: "none")),
+        MachinePart.DRIVES to (changed("ei", "disk", "fitted") || changed("ei", "disk", "doubler") ||
+            (0 until (disks?.length() ?: 0)).any { driveChanged(it, "present") || driveChanged(it, "tracks") }),
+    )
+
     Column(Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Heading(stringResource(R.string.machine))
-            Spacer(Modifier.weight(1f))
-            Box {
-                OutlinedButton(onClick = { presetsOpen = true }) { Text(stringResource(R.string.presets)) }
-                DropdownMenu(presetsOpen, onDismissRequest = { presetsOpen = false }) {
-                    presets.forEach { (name, describes) ->
-                        // What it is first, its id under it: an id like ei-48k-doubler led.
-                        DropdownMenuItem(
-                            leadingIcon = { RadioButton(selected = name == running, onClick = null) },
-                            text = {
-                                Column {
-                                    Text(describes)
-                                    Text(
-                                        name,
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        PartSwitch(part, partChanged) { part = it }
+        when (part) {
+            MachinePart.MODEL -> {
+                Section {
+                    SettingRow(stringResource(R.string.row_start_from), stringResource(R.string.row_start_from_info)) {
+                        Box {
+                            OutlinedButton(onClick = { presetsOpen = true }) {
+                                Text(stringResource(R.string.presets))
+                            }
+                            DropdownMenu(presetsOpen, onDismissRequest = { presetsOpen = false }) {
+                                presets.forEach { (name, describes) ->
+                                    // What it is first, its id under it: an id like ei-48k-doubler led.
+                                    DropdownMenuItem(
+                                        leadingIcon = { RadioButton(selected = name == running, onClick = null) },
+                                        text = {
+                                            Column {
+                                                Text(describes)
+                                                Text(
+                                                    name,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        },
+                                        onClick = {
+                                            presetsOpen = false
+                                            if (machine.reconfigure(name)) onClose()
+                                        },
                                     )
                                 }
-                            },
-                            onClick = {
-                                presetsOpen = false
-                                if (machine.reconfigure(name)) onClose()
-                            },
-                        )
+                            }
+                        }
                     }
+                    RowRule()
+                    SettingRow(
+                        stringResource(R.string.row_memory),
+                        stringResource(R.string.row_memory_info),
+                        changed = changed("ram"),
+                    ) {}
+                    RamRow(draft.optString("ram", "K16")) { set("ram", it) }
+                    RowRule()
+                    Pick(
+                        stringResource(R.string.row_ram_fill),
+                        stringResource(R.string.row_ram_fill_info),
+                        choices["ramFills"].orEmpty(),
+                        draft.opt("ram_fill"),
+                        changed = changed("ram_fill"),
+                    ) { set("ramFill", it) }
+                    RowRule()
+                    SwitchRow(
+                        stringResource(R.string.row_lowercase),
+                        captions["lowercase"].orEmpty(),
+                        draft.optBoolean("lowercase_mod", false),
+                        rowOf(Lamp.LOWERCASE),
+                        changed = changed("lowercase_mod"),
+                    ) { set("lowercase", it) }
+                    RowRule()
+                    SwitchRow(
+                        stringResource(R.string.row_wide),
+                        captions["allowWide"].orEmpty(),
+                        draft.optJSONObject("video")?.optBoolean("allow_wide", false) ?: false,
+                        changed = changed("video", "allow_wide"),
+                    ) { set("allowWide", it) }
+                }
+                if (ei == null) Note(stringResource(R.string.memory_needs_ei))
+            }
+            MachinePart.EXPANSION -> Section {
+                SwitchRow(
+                    stringResource(R.string.row_ei),
+                    captions["ei"].orEmpty(),
+                    ei != null,
+                    rowOf(null),
+                    changed = (ei == null) != (config.optJSONObject("ei") == null),
+                ) { set("ei", it) }
+                if (ei != null) {
+                    RowRule()
+                    SwitchRow(
+                        stringResource(R.string.row_rtc),
+                        captions["rtc"].orEmpty(),
+                        ei.optBoolean("rtc", true),
+                        rowOf(Lamp.CLOCK),
+                        changed = changed("ei", "rtc"),
+                    ) { set("rtc", it) }
+                    RowRule()
+                    Pick(
+                        stringResource(R.string.printer),
+                        stringResource(R.string.row_printer_info),
+                        choices["printers"].orEmpty(),
+                        printer,
+                        rowOf(Lamp.PRINTER),
+                        changed = printer != (opened?.printer ?: "none"),
+                    ) { set("printer", it) }
+                    RowRule()
+                    SwitchRow(
+                        stringResource(R.string.row_rs232),
+                        captions["rs232"].orEmpty(),
+                        ei.optBoolean("rs232", false),
+                        rowOf(Lamp.RS232),
+                        changed = changed("ei", "rs232"),
+                    ) { set("rs232", it) }
                 }
             }
-        }
-
-        Text(
-            "Changing any of these powers the machine off and on: the ROM sizes memory " +
-                "once, at power-on, so a Model I cannot gain RAM while it is running.",
-            fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        RamRow(draft.optString("ram", "K16")) { set("ram", it) }
-        if (ei == null) {
-            Text(
-                "32K and 48K are on the Expansion Interface, so they need it switched on below.",
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        Pick(
-            "RAM at power-on",
-            choices["ramFills"].orEmpty(),
-            draft.opt("ram_fill"),
-        ) { set("ramFill", it) }
-
-        Toggle(
-            "Expansion Interface",
-            captions["ei"].orEmpty(),
-            ei != null,
-            rowOf(null),
-        ) { set("ei", it) }
-
-        if (ei != null) {
-            Toggle(
-                "Real-time clock",
-                captions["rtc"].orEmpty(),
-                ei.optBoolean("rtc", true),
-                rowOf(Lamp.CLOCK),
-            ) { set("rtc", it) }
-            Pick(stringResource(R.string.printer), choices["printers"].orEmpty(), printer, rowOf(Lamp.PRINTER)) {
-                set("printer", it)
-            }
-            Toggle(
-                "RS-232 card",
-                captions["rs232"].orEmpty(),
-                ei.optBoolean("rs232", false),
-                rowOf(Lamp.RS232),
-            ) { set("rs232", it) }
-            Toggle(
-                "Floppy controller",
-                captions["controller"].orEmpty(),
-                disk?.optBoolean("fitted", false) ?: false,
-            ) { set("controller", it) }
-            if (disk?.optBoolean("fitted", false) == true) {
-                Pick(
-                    "Doubler",
-                    choices["doublers"].orEmpty(),
-                    disk.opt("doubler"),
-                ) { set("doubler", it) }
-                val drives = disk.optJSONArray("drives")
-                for (i in 0 until (drives?.length() ?: 0)) {
-                    val spec = drives!!.getJSONObject(i)
-                    val present = spec.optBoolean("present")
-                    Toggle(
-                        "Drive $i on the cable",
-                        captions[if (i == 0) "drive0" else "drive"].orEmpty(),
-                        present,
-                    ) { set("drivePresent", it, drive = i) }
-                    if (present) {
+            MachinePart.DRIVES -> if (ei == null) {
+                Note(stringResource(R.string.drives_need_ei))
+            } else {
+                Section {
+                    SwitchRow(
+                        stringResource(R.string.row_controller),
+                        captions["controller"].orEmpty(),
+                        disk?.optBoolean("fitted", false) ?: false,
+                        changed = changed("ei", "disk", "fitted"),
+                    ) { set("controller", it) }
+                    if (disk?.optBoolean("fitted", false) == true) {
+                        RowRule()
                         Pick(
-                            "Drive $i tracks",
-                            choices["tracks"].orEmpty(),
-                            spec.opt("tracks"),
-                        ) { set("driveTracks", it, drive = i) }
+                            stringResource(R.string.row_doubler),
+                            stringResource(R.string.row_doubler_info),
+                            choices["doublers"].orEmpty(),
+                            disk.opt("doubler"),
+                            changed = changed("ei", "disk", "doubler"),
+                        ) { set("doubler", it) }
+                        for (i in 0 until (disks?.length() ?: 0)) {
+                            val spec = disks!!.getJSONObject(i)
+                            val present = spec.optBoolean("present")
+                            RowRule()
+                            SwitchRow(
+                                stringResource(R.string.row_drive, i),
+                                captions[if (i == 0) "drive0" else "drive"].orEmpty(),
+                                present,
+                                changed = driveChanged(i, "present"),
+                            ) { set("drivePresent", it, drive = i) }
+                            if (present) {
+                                RowRule()
+                                Pick(
+                                    stringResource(R.string.row_drive_tracks, i),
+                                    stringResource(R.string.row_tracks_info),
+                                    choices["tracks"].orEmpty(),
+                                    spec.opt("tracks"),
+                                    changed = driveChanged(i, "tracks"),
+                                ) { set("driveTracks", it, drive = i) }
+                            }
+                        }
                     }
                 }
             }
         }
-
-        Toggle(
-            "Lowercase modification",
-            captions["lowercase"].orEmpty(),
-            draft.optBoolean("lowercase_mod", false),
-            rowOf(Lamp.LOWERCASE),
-        ) { set("lowercase", it) }
-        Toggle(
-            "Wide mode",
-            captions["allowWide"].orEmpty(),
-            draft.optJSONObject("video")?.optBoolean("allow_wide", false) ?: false,
-        ) { set("allowWide", it) }
 
         // What else moved with the last control, as the desktop says it under its form.
-        for (note in notes) {
-            Text(note, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        problem?.let {
-            Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
-        }
+        for (note in notes) Note(note)
+        problem?.let { Note(it, failed = true) }
 
-        Spacer(Modifier.padding(6.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Apply and Revert, under every part: the changes are the whole machine's.
+        Row(
+            Modifier.padding(top = 10.dp, bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Button(
                 onClick = { if (machine.reconfigure(edited)) onClose() },
                 enabled = dirty && problem == null,
-            ) { Text(if (dirty) applyLabel(changes) else "No changes") }
-            // Cancel while there are edits, and it asks before throwing them away.
-            OutlinedButton(onClick = { if (dirty) asking = true else onClose() }) {
-                Text(if (dirty) "Cancel" else "Done")
-            }
+            ) { Text(if (dirty) applyLabel(changes) else stringResource(R.string.no_changes)) }
+            OutlinedButton(
+                enabled = dirty,
+                onClick = {
+                    edited = config.toString()
+                    notes = emptyList()
+                    problem = opened?.problem
+                    printer = opened?.printer ?: "none"
+                    changes = 0
+                },
+            ) { Text(stringResource(R.string.revert)) }
         }
 
-        if (section == Lamp.Section.STORAGE) {
-            Text(
-                "Disks and tapes are in Media, on the toolbar.",
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 8.dp),
-            )
+        if (section == Lamp.Section.STORAGE) Note(stringResource(R.string.disks_and_tapes_are_in_media))
+    }
+}
+
+/** The part switch: Model, Expansion and Drives, each marked while a change waits in it. */
+@Composable
+@OptIn(ExperimentalMaterial3Api::class)
+private fun PartSwitch(part: MachinePart, changed: Map<MachinePart, Boolean>, onPart: (MachinePart) -> Unit) {
+    val marked = stringResource(R.string.changed)
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        MachinePart.entries.forEachIndexed { i, p ->
+            val title = stringResource(p.title)
+            SegmentedButton(
+                selected = p == part,
+                onClick = { onPart(p) },
+                shape = SegmentedButtonDefaults.itemShape(i, MachinePart.entries.size),
+                modifier = Modifier.semantics {
+                    if (changed[p] == true) stateDescription = marked
+                },
+            ) { Text(if (changed[p] == true) "$title •" else title) }
         }
     }
 }
 
+/** The value at [path] in [o], as text, or null where any step of it is missing. */
+private fun at(o: JSONObject, path: Array<out String>): String? {
+    var here: Any? = o
+    for (key in path) here = (here as? JSONObject)?.opt(key) ?: return null
+    return here?.toString()
+}
+
 /**
- * One of Setup's lists, as a menu: what each choice says, and the one the machine holds marked
- * by matching its value as the bridge sent it.
+ * One of the machine's lists, as a row whose control is a menu: what each choice says, and the
+ * one the machine holds marked by matching its value as the bridge sent it.
  */
 @Composable
 private fun Pick(
     label: String,
+    info: String,
     choices: List<org.retrostack.trs80.SetupChoice>,
     current: Any?,
     modifier: Modifier = Modifier,
+    changed: Boolean = false,
     onPick: (Any) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
     val now = choices.firstOrNull { sameValue(it.value, current) }
-    Row(
-        modifier.fillMaxWidth().padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, Modifier.weight(1f))
+    SettingRow(label, info, modifier, changed) {
         Box {
             OutlinedButton(onClick = { open = true }) {
                 Text(now?.says ?: "other", maxLines = 1, overflow = TextOverflow.Ellipsis)

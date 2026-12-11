@@ -19,6 +19,7 @@ import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
@@ -457,6 +458,8 @@ internal fun Emulator(
             shape = if (editing) RectangleShape else BottomSheetDefaults.ExpandedShape,
             // Clear, so the machine shows as the editor slides away.
             scrimColor = if (editing) Color.Transparent else BottomSheetDefaults.ScrimColor,
+            // The window's colour, so a group's box shows a step off it, as Lectern draws them.
+            containerColor = if (editing) BottomSheetDefaults.ContainerColor else MaterialTheme.colorScheme.surface,
             dragHandle = if (editing) {
                 {
                     EditorHandle(onClose = {

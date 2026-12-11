@@ -22,6 +22,13 @@ enum class SettingsPage(@StringRes val title: Int, @StringRes val scope: Int?) {
     val staged: Boolean get() = this == MACHINE
 }
 
+/** The parts the machine's page is in, as the desktop's Machine tab has them. */
+enum class MachinePart(@StringRes val title: Int) {
+    MODEL(R.string.part_model),
+    EXPANSION(R.string.part_expansion),
+    DRIVES(R.string.part_drives),
+}
+
 /** One row of Settings whose words this app holds: where it is, its title, and its ⓘ. */
 data class SettingRowInfo(val page: SettingsPage, @StringRes val title: Int, @StringRes val info: Int)
 
@@ -33,6 +40,11 @@ val SETTING_ROWS: List<SettingRowInfo> = listOf(
     SettingRowInfo(SettingsPage.GENERAL, R.string.row_sound, R.string.row_sound_info),
     SettingRowInfo(SettingsPage.DISPLAY, R.string.row_green_phosphor, R.string.row_green_phosphor_info),
     SettingRowInfo(SettingsPage.DISPLAY, R.string.row_scanline_gaps, R.string.row_scanline_gaps_info),
+    SettingRowInfo(SettingsPage.MACHINE, R.string.row_start_from, R.string.row_start_from_info),
+    SettingRowInfo(SettingsPage.MACHINE, R.string.row_memory, R.string.row_memory_info),
+    SettingRowInfo(SettingsPage.MACHINE, R.string.row_ram_fill, R.string.row_ram_fill_info),
+    SettingRowInfo(SettingsPage.MACHINE, R.string.printer, R.string.row_printer_info),
+    SettingRowInfo(SettingsPage.MACHINE, R.string.row_doubler, R.string.row_doubler_info),
 )
 
 /**

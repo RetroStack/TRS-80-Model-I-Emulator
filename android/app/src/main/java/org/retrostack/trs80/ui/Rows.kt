@@ -101,10 +101,13 @@ internal fun SettingRow(
         modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ChangedDot(changed)
-        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f, fill = false))
-        if (info.isNotEmpty()) InfoButton(title, info)
-        Spacer(Modifier.weight(0.01f).width(8.dp))
+        // The title and its ⓘ take what is left; a long title wraps rather than push the control.
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            ChangedDot(changed)
+            Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f, fill = false))
+            if (info.isNotEmpty()) InfoButton(title, info)
+        }
+        Spacer(Modifier.width(8.dp))
         control()
     }
 }

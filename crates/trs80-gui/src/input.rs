@@ -10,6 +10,22 @@ use eframe::egui;
 use trs80_core::{InputKind, InputSource, Key, TypingTiming};
 use trs80_host::{MachineView, Speed};
 
+/// The function keys the emulator keeps for itself, which the machine is never given: what
+/// [`App::hotkeys`] acts on. F11 is left to the window manager, and no key of the machine's.
+pub(crate) const FUNCTION_KEYS: [egui::Key; 11] = [
+    egui::Key::F1,
+    egui::Key::F2,
+    egui::Key::F3,
+    egui::Key::F4,
+    egui::Key::F5,
+    egui::Key::F6,
+    egui::Key::F7,
+    egui::Key::F8,
+    egui::Key::F9,
+    egui::Key::F10,
+    egui::Key::F12,
+];
+
 impl App {
     /// Translate this frame's input events into matrix transitions.
     ///
@@ -247,20 +263,7 @@ pub(crate) fn keyboard_posts(
                     continue;
                 }
                 // Function keys drive the emulator, not the machine.
-                if matches!(
-                    key,
-                    egui::Key::F1
-                        | egui::Key::F2
-                        | egui::Key::F3
-                        | egui::Key::F4
-                        | egui::Key::F5
-                        | egui::Key::F6
-                        | egui::Key::F7
-                        | egui::Key::F8
-                        | egui::Key::F9
-                        | egui::Key::F10
-                        | egui::Key::F12
-                ) {
+                if FUNCTION_KEYS.contains(key) {
                     continue;
                 }
                 if let Some(k) = keymap::special(*key) {
@@ -305,4 +308,40 @@ pub(crate) fn keyboard_posts(
         follow_shift(&mut posts, held, shift);
     }
     posts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every function key `hotkeys` acts on is in the list the machine is never given: one left
+    /// off would also be typed into BASIC. The list was kept by hand beside the keys it had to
+    /// match, with nothing tying the two together.
+    #[test]
+    fn every_function_key_the_emulator_keeps_is_held_back_from_the_machine() {
+        let source = include_str!("input.rs");
+        let from = source.find("pub(crate) fn hotkeys(").expect("hotkeys");
+        let to = from + source[from..].find("\n    }\n").expect("its end");
+        let mut acted = Vec::new();
+        for (at, _) in source[from..to].match_indices("egui::Key::F") {
+            let name: String = source[from + at + "egui::Key::".len()..]
+                .chars()
+                .take_while(char::is_ascii_alphanumeric)
+                .collect();
+            acted.push(name);
+        }
+        assert!(acted.len() >= 11, "{acted:?}");
+        let kept: Vec<String> = FUNCTION_KEYS.iter().map(|k| format!("{k:?}")).collect();
+        for name in &acted {
+            assert!(
+                kept.contains(name),
+                "{name} drives the emulator and reaches the machine"
+            );
+        }
+        for f in [
+            "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F12",
+        ] {
+            assert!(kept.iter().any(|k| k == f), "{f}");
+        }
+    }
 }

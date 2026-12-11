@@ -745,6 +745,12 @@ impl eframe::App for App {
 }
 
 /// Open the window. Blocks until it is closed, and says how it was left.
+///
+/// `media` is the library the window lists, `started` the settings the machine was started
+/// with (what Settings shows and saves from), and `save_to` where those settings are written,
+/// or why this run writes none: with [`SaveTo::Off`], nothing is ever written. `keep` is what
+/// the command line asked to keep: the recording, the serial log and a source already loaded.
+/// `version` is the build, as the About group shows it.
 pub fn run(
     session: Session,
     roms: Roms,

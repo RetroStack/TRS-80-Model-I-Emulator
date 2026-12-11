@@ -208,8 +208,11 @@ impl App {
                         "F6 / F7",
                         "save and restore the state slot named on the Program tab",
                     ),
+                    ("F8", "media library"),
                     ("F9", "debugger"),
                     ("F10", "this window"),
+                    ("F12", "assembler"),
+                    ("Shift+F12", "the assembler's Chat tab"),
                     (
                         "Cmd+V / Ctrl+V",
                         "types what you copied into the machine, at the ROM's pace; what has \

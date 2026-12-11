@@ -443,3 +443,32 @@ fn every_tab_holds_what_it_is_supposed_to() {
         );
     }
 }
+
+/// The Input tab names every function key the window answers to. Its table went from F7 to F9
+/// and stopped at F10, so F8 and F12 were found only by pressing them.
+#[test]
+fn the_input_tab_names_every_function_key() {
+    let labels: Vec<&str> = include_str!("../tabs.snapshot")
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("Label "))
+        .collect();
+    let number = |s: &str| {
+        s.trim()
+            .strip_prefix('F')
+            .and_then(|n| n.parse::<u32>().ok())
+    };
+    let covers = |label: &str, n: u32| {
+        if let Some((a, b)) = label.split_once(" – ") {
+            matches!((number(a), number(b)), (Some(a), Some(b)) if (a..=b).contains(&n))
+        } else {
+            label.split(" / ").any(|k| number(k) == Some(n))
+        }
+    };
+    for key in crate::input::FUNCTION_KEYS {
+        let n = number(&format!("{key:?}")).unwrap();
+        assert!(
+            labels.iter().any(|l| covers(l, n)),
+            "the Input tab never names F{n}"
+        );
+    }
+}

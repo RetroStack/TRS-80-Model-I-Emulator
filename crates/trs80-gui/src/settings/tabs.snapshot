@@ -71,10 +71,16 @@
   Label RESET button — a warm start, not a power cycle
   Label F6 / F7
   Label save and restore the state slot named on the Program tab
+  Label F8
+  Label media library
   Label F9
   Label debugger
   Label F10
   Label this window
+  Label F12
+  Label assembler
+  Label Shift+F12
+  Label the assembler's Chat tab
   Label Cmd+V / Ctrl+V
   Label types what you copied into the machine, at the ROM's pace; what has no key on a Model I is left out
   Label Cmd+P / Ctrl+P

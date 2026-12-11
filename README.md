@@ -306,7 +306,7 @@ per peripheral that opens the tab which configures it.
 
 By key: **F1–F4** speed, **F5** the RESET button, **F6**/**F7** save and restore the state
 slot named on the Program tab, **F8** the media folder, **F9** the debugger, **F10**
-Settings. **Esc** is BREAK, **Home** is CLEAR, **Backspace** is the left
+Settings, **F12** the assembler and **Shift-F12** its Chat tab. **Esc** is BREAK, **Home** is CLEAR, **Backspace** is the left
 arrow. **Cmd-V** (**Ctrl-V** off macOS) types what you copied into the machine at the ROM's
 pace, leaving out and counting anything a Model I has no key for.
 

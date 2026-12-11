@@ -178,25 +178,30 @@ pub(crate) fn icon_button(
             v.fg_stroke.color,
         );
         if let Some(n) = state.badge {
-            let at = egui::pos2(box_rect.right(), box_rect.top());
-            painter.circle_filled(at, BADGE_R, WARN);
-            // ASCII, unlike the `•` this replaces — which shipped as a replacement box
-            // in warning orange and was reported as "this red square".
-            let text = if n > 9 {
-                "9+".to_owned()
-            } else {
-                n.to_string()
-            };
-            painter.text(
-                at,
-                egui::Align2::CENTER_CENTER,
-                text,
-                egui::FontId::proportional(BADGE_TEXT),
-                egui::Color32::BLACK,
-            );
+            badge(painter, egui::pos2(box_rect.right(), box_rect.top()), n);
         }
     }
     response
+}
+
+/// The count badge, centred on `at`: `n` in a warning-orange circle, "9+" past nine. Settings'
+/// button wears it here, and Settings' own tabs for the changes waiting on each.
+pub(crate) fn badge(painter: &egui::Painter, at: egui::Pos2, n: usize) {
+    painter.circle_filled(at, BADGE_R, WARN);
+    // ASCII, unlike the `•` this replaces — which shipped as a replacement box
+    // in warning orange and was reported as "this red square".
+    let text = if n > 9 {
+        "9+".to_owned()
+    } else {
+        n.to_string()
+    };
+    painter.text(
+        at,
+        egui::Align2::CENTER_CENTER,
+        text,
+        egui::FontId::proportional(BADGE_TEXT),
+        egui::Color32::BLACK,
+    );
 }
 
 /// What pressing a button asks for.

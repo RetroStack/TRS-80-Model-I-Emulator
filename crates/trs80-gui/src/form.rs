@@ -72,11 +72,26 @@ impl Rows<'_> {
         info: Option<&str>,
         add: impl FnOnce(&mut Ui, &Response) -> R,
     ) -> R {
+        self.staged(label, false, info, add)
+    }
+
+    /// [`row`](Self::row), with a dot before `label` while `changed`: a setting that waits for
+    /// Apply and differs from the running machine.
+    pub(crate) fn staged<R>(
+        &mut self,
+        label: &str,
+        changed: bool,
+        info: Option<&str>,
+        add: impl FnOnce(&mut Ui, &Response) -> R,
+    ) -> R {
         self.rule();
         let focus = self.focus;
         let ui = &mut *self.ui;
         ui.horizontal(|ui| {
             ui.set_min_height(ROW_HEIGHT);
+            if changed {
+                changed_dot(ui);
+            }
             let said = ui.label(label);
             if let Some(info) = info {
                 info_button(ui, label, info, focus);
@@ -115,6 +130,16 @@ impl Rows<'_> {
         }
         self.rows += 1;
     }
+}
+
+/// The dot before a changed row: in the warning colour, read out as "Changed", and what that
+/// means on hover. Painted, so no font has to carry it: a `•` label rendered as a box in one.
+fn changed_dot(ui: &mut Ui) {
+    let (rect, response) = ui.allocate_exact_size(vec2(8.0, 8.0), egui::Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, "Changed"));
+    let ink = crate::theme::warn(ui.visuals());
+    ui.painter().circle_filled(rect.center(), 3.5, ink);
+    response.on_hover_text("Changed: the machine is built with it when you apply.");
 }
 
 /// A section: `header` above the box in bold, the rows `add` draws inside it, and `footer` under
@@ -227,16 +252,30 @@ pub(crate) fn segmented<T: PartialEq + Copy>(
     choices: &[(T, &str)],
     focus: Focus,
 ) -> bool {
+    segmented_marked(ui, value, choices, &[], focus)
+}
+
+/// [`segmented`], with a dot after each choice in `marked`, read out as "Model (changed)": the
+/// parts of a Settings tab with a change waiting in them.
+pub(crate) fn segmented_marked<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    value: &mut T,
+    choices: &[(T, &str)],
+    marked: &[T],
+    focus: Focus,
+) -> bool {
+    const DOT: f32 = 10.0;
     let p = *Palette::of(ui.visuals());
     let dark = ui.visuals().dark_mode;
     let font = egui::TextStyle::Button.resolve(ui.style());
     let pad = 10.0;
     let widths: Vec<f32> = (choices.iter())
-        .map(|(_, label)| {
+        .map(|(choice, label)| {
             let galley = ui
                 .painter()
                 .layout_no_wrap(label.to_string(), font.clone(), p.text);
-            galley.size().x + 2.0 * pad
+            let dot = if marked.contains(choice) { DOT } else { 0.0 };
+            galley.size().x + 2.0 * pad + dot
         })
         .collect();
     let height = ui.spacing().interact_size.y;
@@ -257,8 +296,13 @@ pub(crate) fn segmented<T: PartialEq + Copy>(
         let id = ui.id().with(("segment", label));
         let response = ui.interact(rect, id, focus.sense());
         let chosen = *value == *choice;
+        let dotted = marked.contains(choice);
+        let said = match dotted {
+            true => format!("{label} (changed)"),
+            false => label.to_string(),
+        };
         response.widget_info(|| {
-            WidgetInfo::selected(WidgetType::SelectableLabel, ui.is_enabled(), chosen, *label)
+            WidgetInfo::selected(WidgetType::SelectableLabel, ui.is_enabled(), chosen, &said)
         });
         if response.clicked() && !chosen {
             *value = *choice;
@@ -280,13 +324,22 @@ pub(crate) fn segmented<T: PartialEq + Copy>(
         } else if response.hovered() {
             painter.rect_filled(rect, 5, p.text.gamma_multiply(0.06));
         }
-        painter.text(
-            rect.center(),
+        let shift = if dotted { DOT / 2.0 } else { 0.0 };
+        let text = painter.text(
+            rect.center() - vec2(shift, 0.0),
             egui::Align2::CENTER_CENTER,
             *label,
             font.clone(),
             p.text,
         );
+        if dotted {
+            let ink = crate::theme::warn(ui.visuals());
+            painter.circle_filled(
+                pos2(text.right() + DOT / 2.0 + 1.0, text.center().y),
+                3.0,
+                ink,
+            );
+        }
     }
     changed
 }
@@ -397,8 +450,20 @@ pub(crate) const TILE: egui::Vec2 = egui::vec2(64.0, 52.0);
 /// A tile: `icon` over `caption`, on [`button_ground`], lit while `on`. Read out as a button
 /// named `caption`, pressed while it is on.
 pub(crate) fn tile(ui: &mut Ui, icon: Icon, caption: &str, on: bool, focus: Focus) -> Response {
+    tile_named(ui, icon, caption, caption, on, focus)
+}
+
+/// [`tile`], read out as `name`: its caption and what it carries, such as "Machine (2 waiting)".
+pub(crate) fn tile_named(
+    ui: &mut Ui,
+    icon: Icon,
+    caption: &str,
+    name: &str,
+    on: bool,
+    focus: Focus,
+) -> Response {
     let (rect, response) = ui.allocate_exact_size(TILE, focus.sense());
-    response.widget_info(|| WidgetInfo::selected(WidgetType::Button, ui.is_enabled(), on, caption));
+    response.widget_info(|| WidgetInfo::selected(WidgetType::Button, ui.is_enabled(), on, name));
     if ui.is_rect_visible(rect) {
         let ink = button_ground(ui, rect, &response, on);
         let glyph =
@@ -673,5 +738,38 @@ mod tests {
             });
         });
         assert_eq!(inks, [crate::theme::LIGHT.text, crate::theme::LIGHT.accent]);
+    }
+
+    /// A changed row is marked by a dot read out as "Changed" just before its label, and a
+    /// marked segment is read out as changed. Neither is there while nothing has changed.
+    #[test]
+    fn a_change_is_marked_on_its_row_and_its_segment() {
+        for changed in [false, true] {
+            let mut h = Harness::builder()
+                .with_size(egui::vec2(600.0, 200.0))
+                .build_state(
+                    move |ctx, part: &mut u8| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            crate::testkit::themed(ui);
+                            section(ui, None, None, Focus::Takes, |rows| {
+                                rows.staged("RAM", changed, None, |ui, _| ui.label("16K"));
+                            });
+                            let marked: &[u8] = if changed { &[1] } else { &[] };
+                            let parts = [(0, "Model"), (1, "Drives")];
+                            segmented_marked(ui, part, &parts, marked, Focus::Takes);
+                        });
+                    },
+                    0_u8,
+                );
+            h.run();
+            let said = crate::testkit::describe(&h);
+            assert_eq!(
+                said.contains("Label Changed\n  Label RAM\n"),
+                changed,
+                "{said}"
+            );
+            assert_eq!(h.query_by_label("Drives (changed)").is_some(), changed);
+            assert_eq!(h.query_by_label("Drives").is_some(), !changed);
+        }
     }
 }

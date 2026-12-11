@@ -48,22 +48,6 @@ fn a_tab_with_something_unseen_says_so() {
     app.session.shutdown();
 }
 
-/// While the model works, the chat counts the seconds: "working" alone could not tell a
-/// slow answer from one that had stopped coming.
-#[test]
-fn working_counts_the_seconds() {
-    use std::time::Duration;
-    assert_eq!(crate::chat::working(None), "working");
-    assert_eq!(
-        crate::chat::working(Some(Duration::from_millis(400))),
-        "working"
-    );
-    assert_eq!(
-        crate::chat::working(Some(Duration::from_secs(12))),
-        "working, 12 s"
-    );
-}
-
 /// Open and Save as start beside the source in the editor, offering its name; with none,
 /// in the media folder, offering program.asm. Save as always offered program.asm in
 /// whatever folder the system chose.

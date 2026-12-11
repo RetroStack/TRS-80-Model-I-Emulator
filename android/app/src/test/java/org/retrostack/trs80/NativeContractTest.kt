@@ -34,7 +34,7 @@ class NativeContractTest {
     private fun crate(path: String) = File("../../crates/$path").readText()
 
     /** The app's files that decode what the bridge writes. */
-    private val decoders = listOf("Machine.kt", "Debug.kt", "KeyLayout.kt")
+    private val decoders = listOf("Machine.kt", "Debug.kt", "KeyLayout.kt", "Pad.kt")
 
     /** One of the app's own sources, by its path under the package. */
     private fun app(path: String) = File("src/main/java/org/retrostack/trs80/$path").readText()
@@ -448,7 +448,7 @@ class NativeContractTest {
     fun `the pad's fallbacks are the pad's defaults`() {
         val defaults = crate("trs80-mobile/src/pad.rs")
             .substringAfter("impl Default for Pad")
-        val machine = app("Machine.kt")
+        val machine = app("Pad.kt")
         for ((rust, kotlin) in listOf("opacity" to "opacity", "scale" to "scale", "dead_zone" to "deadZone")) {
             val want = Regex("""\b$rust: (\d+),""").find(defaults)!!.groupValues[1]
             assertTrue("$kotlin falls back to other than $want", machine.contains("""optInt("$kotlin", $want)"""))

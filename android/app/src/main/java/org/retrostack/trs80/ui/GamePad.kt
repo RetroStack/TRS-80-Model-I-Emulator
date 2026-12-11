@@ -38,6 +38,7 @@ import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
 import androidx.compose.ui.res.stringResource
+import org.retrostack.trs80.Pad
 import org.retrostack.trs80.R
 
 /**
@@ -65,7 +66,7 @@ import org.retrostack.trs80.R
 @Composable
 fun BoxScope.GamePad(
     machine: Machine,
-    pad: Machine.Pad,
+    pad: Pad,
     shift: ShiftLatch,
     modifier: Modifier = Modifier,
 ) {
@@ -147,7 +148,7 @@ fun stickDirection(dx: Float, dy: Float, deadZone: Int): String {
 @Composable
 private fun Stick(
     machine: Machine,
-    pad: Machine.Pad,
+    pad: Pad,
     lit: Long,
     alpha: Float,
     onLit: (Long) -> Unit,
@@ -244,7 +245,7 @@ private fun BoxScope.Arrow(code: Int, lit: Long, alpha: Float, where: Alignment)
 @Composable
 private fun Buttons(
     machine: Machine,
-    pad: Machine.Pad,
+    pad: Pad,
     lit: Long,
     alpha: Float,
     size: androidx.compose.ui.unit.Dp,

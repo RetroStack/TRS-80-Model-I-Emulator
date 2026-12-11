@@ -73,6 +73,7 @@ import org.retrostack.trs80.Machine
 import org.retrostack.trs80.MediaKind
 import java.util.Locale
 import androidx.compose.ui.res.stringResource
+import org.retrostack.trs80.Pad
 import org.retrostack.trs80.R
 import org.retrostack.trs80.text
 
@@ -139,13 +140,13 @@ private fun Toggle(
  * disagree with what is actually posted.
  */
 @Composable
-fun PadSheet(machine: Machine, pad: Machine.Pad, onPad: (Machine.Pad) -> Unit) {
+fun PadSheet(machine: Machine, pad: Pad, onPad: (Pad) -> Unit) {
     val keys = remember { runCatching { KeyLayout.assignable() }.getOrDefault(emptyList()) }
     var picking by remember { mutableStateOf<String?>(null) }
 
-    fun store(next: Machine.Pad) {
+    fun store(next: Pad) {
         machine.setPad(next.toJson())
-        onPad(Machine.Pad.of(machine.padJson()))
+        onPad(Pad.of(machine.padJson()))
     }
 
     Column(
@@ -222,7 +223,7 @@ fun PadSheet(machine: Machine, pad: Machine.Pad, onPad: (Machine.Pad) -> Unit) {
                         val i = slot.removePrefix("button").toInt()
                         pad.copy(
                             buttons = pad.buttons.mapIndexed { at, b ->
-                                if (at == i) Machine.PadButton(chosen.code, chosen.label) else b
+                                if (at == i) Pad.PadButton(chosen.code, chosen.label) else b
                             },
                         )
                     }

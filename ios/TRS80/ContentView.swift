@@ -34,7 +34,7 @@ struct ContentView: View {
     @State private var shift: ShiftLatch
     /// The pad as the machine has it. Stored in Rust, which repairs anything a preference
     /// store hands back that no longer makes sense, so this is always usable.
-    @State private var pad = Machine.Pad.of("{}")
+    @State private var pad = Pad.of("{}")
     @State private var files: [URL] = []
     @State private var details: [String: Any] = [:]
     @State private var picking = false
@@ -71,7 +71,7 @@ struct ContentView: View {
         self.audio = audio
         _shift = State(initialValue: ShiftLatch(machine: machine))
         _hardware = State(initialValue: HardwareInput(machine: machine))
-        _pad = State(initialValue: Machine.Pad.of(machine.padJSON()))
+        _pad = State(initialValue: Pad.of(machine.padJSON()))
         _store = State(initialValue: StoreModel(machine: machine))
         let editor = EditorModel()
         _editor = State(initialValue: editor)

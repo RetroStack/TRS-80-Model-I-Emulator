@@ -22,7 +22,7 @@ import SwiftUI
 /// parallel switches on one key would be.
 struct GamePadView: View {
     let machine: Machine
-    let pad: Machine.Pad
+    let pad: Pad
     let shift: ShiftLatch
 
     /// What the machine says is held, refreshed after every gesture rather than polled. A
@@ -98,7 +98,7 @@ struct GamePadView: View {
 /// The eight-way stick: a ring, the dead zone, and the thumb's own position on top.
 private struct StickView: View {
     let machine: Machine
-    let pad: Machine.Pad
+    let pad: Pad
     let lit: UInt64
     let alpha: Double
     let onLit: (UInt64) -> Void

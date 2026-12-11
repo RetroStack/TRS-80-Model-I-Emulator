@@ -358,7 +358,7 @@ struct NativeContractTests {
 
     /// The app's files that decode what the library writes, read as one text.
     static func decoders() throws -> String {
-        try ["Machine.swift", "Debug.swift"].map { try app($0) }.joined(separator: "\n")
+        try ["Machine.swift", "Debug.swift", "Pad.swift"].map { try app($0) }.joined(separator: "\n")
     }
 
     /// A file of one of the workspace's crates, by its path under `crates/`.
@@ -418,7 +418,7 @@ struct NativeContractTests {
     func padFallbacks() throws {
         let pad = try Self.shared("src/pad.rs")
         let defaults = String(pad[try #require(pad.range(of: "impl Default for Pad")).upperBound...])
-        let machine = try Self.app("Machine.swift")
+        let machine = try Self.app("Pad.swift")
         for (rust, swift) in [("opacity", "opacity"), ("scale", "scale"), ("dead_zone", "deadZone")] {
             let want = try #require(try Regex("\\b\(rust): (\\d+),").matchesAsStrings(in: defaults, group: 1).first)
             #expect(machine.contains("o[\"\(swift)\"] as? Int ?? \(want)"), "\(swift) falls back to other than \(want)")

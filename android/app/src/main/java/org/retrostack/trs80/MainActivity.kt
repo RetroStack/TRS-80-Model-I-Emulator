@@ -493,7 +493,7 @@ private fun Emulator(
     LaunchedEffect(released) { shift.reset() }
     // The pad as the machine has it. Stored in Rust, which repairs anything a preference
     // store hands back that no longer makes sense, so this is always usable.
-    var pad by remember(machine) { mutableStateOf(Machine.Pad.of(machine.padJson())) }
+    var pad by remember(machine) { mutableStateOf(Pad.of(machine.padJson())) }
     var files by remember { mutableStateOf(library(machine.root)) }
     var details by remember { mutableStateOf(JSONObject()) }
     // The editor's state is the activity's rather than the sheet's, which is composed from

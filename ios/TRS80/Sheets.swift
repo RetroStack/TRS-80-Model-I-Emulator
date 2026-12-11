@@ -985,7 +985,7 @@ struct DebuggerSheet: View {
 /// disagree with what is actually posted.
 struct PadSheet: View {
     let machine: Machine
-    @Binding var pad: Machine.Pad
+    @Binding var pad: Pad
 
     @Environment(\.dismiss) private var dismiss
     @State private var keys: [KeyLayout.Assignable] = []
@@ -1078,7 +1078,7 @@ struct PadSheet: View {
                 case .left: next.stick.left = chosen.code
                 case .right: next.stick.right = chosen.code
                 case .button(let i) where next.buttons.indices.contains(i):
-                    next.buttons[i] = Machine.PadButton(code: chosen.code, label: chosen.label)
+                    next.buttons[i] = Pad.PadButton(code: chosen.code, label: chosen.label)
                 case .button: break
                 }
                 store(next)
@@ -1088,16 +1088,16 @@ struct PadSheet: View {
 
     /// Every edit goes to the machine and the machine's answer comes back, so the sheet and
     /// what is posted cannot drift apart.
-    private func store(_ next: Machine.Pad) {
+    private func store(_ next: Pad) {
         machine.setPad(next.json())
         let stored = machine.padJSON()
-        pad = Machine.Pad.of(stored)
+        pad = Pad.of(stored)
         // Kept, and put back at the next launch: it was never saved, so every launch began
         // again from the default pad.
         UserDefaults.standard.set(stored, forKey: Stored.pad)
     }
 
-    private func binding<T>(_ path: WritableKeyPath<Machine.Pad, T>) -> Binding<T> {
+    private func binding<T>(_ path: WritableKeyPath<Pad, T>) -> Binding<T> {
         Binding(
             get: { pad[keyPath: path] },
             set: { value in

@@ -1253,3 +1253,452 @@ fn the_memory_page_shows_what_is_there_and_find_finds_it() {
         "it should say how: {unreadable}"
     );
 }
+
+/// A watch set here is in the machine, and in the readout the editor draws.
+#[test]
+fn a_watch_is_listed_where_the_editor_can_show_it() {
+    let e = emu("watch");
+    e.watch(0x3FFF, 0x3C00, true, true);
+    let j = until(&e, "the watch", |j| {
+        j["watches"].as_array().is_some_and(|w| !w.is_empty())
+    });
+    assert_eq!(
+        j["watches"],
+        serde_json::json!([{ "lo": 0x3C00, "hi": 0x3FFF, "write": true }]),
+        "given backwards, stored the right way round"
+    );
+
+    e.watch(0x3C00, 0x3FFF, true, false);
+    until(&e, "no watches", |j| {
+        j["watches"].as_array().is_some_and(|w| w.is_empty())
+    });
+}
+
+/// A pause the machine took itself shows as paused, once the press window has passed.
+///
+/// The app's own flag used to be the whole answer, so a machine stopped by a breakpoint went
+/// on showing a Pause button — the one control that could not do anything.
+#[test]
+fn a_machine_that_stops_itself_reads_as_paused() {
+    let mut e = emu("selfstop");
+    e.resume();
+    assert!(!e.status().paused);
+    e.session.with(|c| c.pause());
+    std::thread::sleep(ANSWER + Duration::from_millis(50));
+    assert!(
+        e.status().paused,
+        "the machine's own pause was not reported"
+    );
+}
+
+// ---- the RetroStore -------------------------------------------------------------
+
+/// A protobuf message written by hand, field by field, as the store's schema numbers them.
+#[derive(Default)]
+struct Msg(Vec<u8>);
+
+impl Msg {
+    fn varint(mut self, field: u64, value: u64) -> Msg {
+        self.raw(field << 3);
+        self.raw(value);
+        self
+    }
+
+    fn bytes(mut self, field: u64, value: &[u8]) -> Msg {
+        self.raw(field << 3 | 2);
+        self.raw(value.len() as u64);
+        self.0.extend_from_slice(value);
+        self
+    }
+
+    fn raw(&mut self, mut value: u64) {
+        loop {
+            let low = (value & 0x7F) as u8;
+            value >>= 7;
+            if value == 0 {
+                return self.0.push(low);
+            }
+            self.0.push(low | 0x80);
+        }
+    }
+}
+
+/// A reply that worked, holding `items`.
+fn worked(items: Vec<Msg>) -> Vec<u8> {
+    let mut reply = Msg::default().varint(1, 1);
+    for item in items {
+        reply = reply.bytes(3, &item.0);
+    }
+    reply.0
+}
+
+/// The store's answer to `url`. It holds one Model I title, "Game", which comes as `file`:
+/// a `/CMD` program when `kind` is 3, a disk when it is 1.
+fn answer(url: &str, kind: u64, file: &[u8]) -> Vec<u8> {
+    let name: &[u8] = if kind == 3 {
+        b"command.CMD"
+    } else {
+        b"disk_0.dsk"
+    };
+    let named = || Msg::default().varint(1, kind).bytes(2, name);
+    match url.rsplit('/').next().unwrap_or_default() {
+        "listApps" => worked(vec![Msg::default()
+            .bytes(1, b"g")
+            .bytes(2, b"Game")
+            .varint(5, 1981)
+            .bytes(6, b"https://lh3.googleusercontent.com/pic=s800")
+            .bytes(7, b"Someone")
+            .bytes(8, &Msg::default().varint(1, 1).0)]),
+        "fetchMediaImageRefs" => worked(vec![named().varint(6, file.len() as u64)]),
+        "fetchMediaImages" => worked(vec![named().bytes(3, file)]),
+        _ => trs80_agent::encode::png_rgb(2, 3, &[0x80; 18]).unwrap(),
+    }
+}
+
+/// Open the store and answer everything it asks, in the order it asks.
+fn fill(e: &mut Emu, kind: u64, file: &[u8]) {
+    e.store_open();
+    while let Some(next) = e.store_next() {
+        let next: serde_json::Value = serde_json::from_str(&next).unwrap();
+        let reply = answer(next["url"].as_str().unwrap(), kind, file);
+        e.store_done(next["ticket"].as_u64().unwrap(), Ok((200, reply)));
+    }
+}
+
+fn rows(e: &Emu) -> serde_json::Value {
+    serde_json::from_str(&e.store_rows()).expect("the rows are JSON")
+}
+
+/// `JR $` at `at`, loaded there and started there, so a started program stays put.
+fn program(at: u16) -> Vec<u8> {
+    let [lo, hi] = at.to_le_bytes();
+    vec![0x01, 0x04, lo, hi, 0x18, 0xFE, 0x02, 0x02, lo, hi]
+}
+
+fn blank_disk() -> Vec<u8> {
+    trs80_disk::Format::Jv1
+        .write(&trs80_disk::jv1::blank(35))
+        .unwrap()
+}
+
+/// A disk of the person's own in drive 0, which the machine has written to and which has
+/// not been written back.
+fn written_disk_in_drive_0(e: &Emu) -> PathBuf {
+    let path = e.root.join("media/mine.dsk");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, blank_disk()).unwrap();
+    e.insert_disk(0, "media/mine.dsk").unwrap();
+    e.session.with(|c| {
+        let fdc = c.machine.hw.fdc.as_mut().expect("a floppy controller");
+        fdc.drives[0].seek_to(3);
+        let track = fdc.drives[0].track_mut(0).expect("a disk");
+        let found = track
+            .find(0, 2, None, trs80_disk::Density::Single)
+            .expect("sector 2");
+        track.write_sector_data(&found, &[0xA5; 256]);
+    });
+    path
+}
+
+/// The app is told what to fetch one request at a time, and the rows say what came, in the
+/// words the store crate uses. The keys pinned here are the ones the app reads.
+#[test]
+fn the_store_says_what_to_fetch_and_the_rows_say_what_came() {
+    let mut e = emu("store-rows");
+    assert_eq!(
+        e.store_next(),
+        None,
+        "nothing is fetched before the tab is opened"
+    );
+    e.store_open();
+    let first: serde_json::Value = serde_json::from_str(&e.store_next().unwrap()).unwrap();
+    assert_eq!(first["url"], "https://retrostore.org/api/listApps");
+    assert_eq!(first["max_bytes"], trs80_host::fetch::FETCH_MOST);
+    assert_eq!(
+        first["body"], "EOgH",
+        "the catalogue's request, 10 E8 07, in base64"
+    );
+    assert_eq!(e.store_next(), None, "the catalogue goes first and alone");
+
+    e.store_done(first["ticket"].as_u64().unwrap(), Err("no network".into()));
+    let failed = rows(&e);
+    assert_eq!(failed["status"], "failed");
+    assert_eq!(failed["why"], "RetroStore: no network");
+    assert_eq!(failed["retry"], true);
+
+    e.store_retry();
+    fill(&mut e, 3, &program(0x5200));
+    let ready = rows(&e);
+    assert_eq!(ready["status"], "ready");
+    assert_eq!(ready["retry"], false);
+    assert_eq!(
+        ready["heading"],
+        "1 title for the Model I, from retrostore.org"
+    );
+    assert_eq!(
+        ready["titles"],
+        serde_json::json!([{
+            "id": "g",
+            "name": "Game",
+            "version": "",
+            "author": "Someone",
+            "year": 1981,
+            "description": "",
+            "size": 10,
+            "about": "Someone, 1981, 10 B",
+            "picture": true,
+            "state": "ready",
+            "why": null,
+            "button": "Load and start",
+            "switch": null,
+        }])
+    );
+    assert!(e.store_picture("g").unwrap().starts_with(b"\x89PNG"));
+    assert_eq!(e.store_picture("nothing"), None);
+}
+
+/// A title the machine is too small for says why and what would fix it, and the fix is a
+/// rebuild that keeps everything the store has fetched.
+#[test]
+fn a_switch_rebuilds_the_machine_and_keeps_the_store() {
+    let base_4k = MachineConfig::preset("base-4k").unwrap();
+    let mut e = Emu::new(base_4k, temp_root("store-switch"), Look::default()).unwrap();
+    fill(&mut e, 3, &program(0x5200));
+    let title = &rows(&e)["titles"][0];
+    assert_eq!(title["state"], "blocked");
+    assert_eq!(title["why"], "it needs 16K; this machine has 4K");
+    assert_eq!(title["switch"], "Switch to 16K");
+    assert_eq!(
+        e.store_load("g").unwrap_err(),
+        "it needs 16K; this machine has 4K"
+    );
+
+    assert_eq!(
+        e.store_switch("g").unwrap(),
+        "machine rebuilt and powered on"
+    );
+    assert_eq!(e.config().ram, trs80_core::RamSize::K16);
+    let title = &rows(&e)["titles"][0];
+    assert_eq!(title["state"], "ready", "the store was lost: {title}");
+    assert!(
+        e.store_switch("g").is_err(),
+        "a title that loads needs no switch"
+    );
+}
+
+/// Apply and a preset write the disks back, and put back what the new machine can hold.
+///
+/// `reconfigure` built the new machine and shut the old one down with neither: what DOS had
+/// written since the last save was lost, the drives came up empty, and nothing said so.
+#[test]
+fn a_rebuild_writes_disks_back_and_puts_them_back() {
+    let ei_48k_disk = MachineConfig::ei_48k_disk();
+    let mut e = Emu::new(
+        ei_48k_disk.clone(),
+        temp_root("rebuild-disks"),
+        Look::default(),
+    )
+    .unwrap();
+    let mine = written_disk_in_drive_0(&e);
+
+    let ei_32k_disk = MachineConfig {
+        ram: trs80_core::RamSize::K32,
+        ..ei_48k_disk
+    };
+    let said = e.reconfigure(ei_32k_disk).expect("it rebuilds");
+    assert_ne!(
+        std::fs::read(&mine).unwrap(),
+        blank_disk(),
+        "the write was lost"
+    );
+    assert!(
+        e.session.with(|c| c.disk.drives[0].loaded()),
+        "the disk did not go back in"
+    );
+    assert_eq!(said, "machine rebuilt and powered on, 1 back in place");
+
+    // No controller to put it in: still written back, and named as left out.
+    let said = e
+        .reconfigure(MachineConfig::base_16k())
+        .expect("it rebuilds");
+    assert!(
+        said.contains("mine.dsk") && said.contains("no floppy controller"),
+        "{said}"
+    );
+}
+
+/// A switch is a power cycle, so every disk is written back first and put back in the new
+/// machine, and the message says so.
+#[test]
+fn a_switch_writes_every_disk_back_first() {
+    let ei_32k_disk = MachineConfig {
+        ram: trs80_core::RamSize::K32,
+        ..MachineConfig::ei_48k_disk()
+    };
+    let mut e = Emu::new(ei_32k_disk, temp_root("store-flush"), Look::default()).unwrap();
+    fill(&mut e, 3, &program(0xC000));
+    assert_eq!(rows(&e)["titles"][0]["switch"], "Switch to 48K");
+    let mine = written_disk_in_drive_0(&e);
+
+    assert_eq!(
+        e.store_switch("g").unwrap(),
+        "machine rebuilt and powered on, 1 back in place"
+    );
+    assert_eq!(e.config().ram, trs80_core::RamSize::K48);
+    assert_ne!(
+        std::fs::read(&mine).unwrap(),
+        blank_disk(),
+        "what the machine wrote went with the old machine"
+    );
+}
+
+/// A disk that cannot be written back stops a switch, which would otherwise lose it.
+#[test]
+fn a_switch_is_refused_while_a_disk_cannot_be_written_back() {
+    let ei_32k_disk = MachineConfig {
+        ram: trs80_core::RamSize::K32,
+        ..MachineConfig::ei_48k_disk()
+    };
+    let mut e = Emu::new(ei_32k_disk, temp_root("store-stuck"), Look::default()).unwrap();
+    fill(&mut e, 3, &program(0xC000));
+    let mine = written_disk_in_drive_0(&e);
+    // Unwritable after it went in, so the drive is not write-protected and the write back
+    // is really tried.
+    let mut perms = std::fs::metadata(&mine).unwrap().permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(&mine, perms).unwrap();
+
+    let refused = e.store_switch("g").unwrap_err();
+    assert!(refused.starts_with("nothing was switched"), "{refused}");
+    assert_eq!(
+        e.config().ram,
+        trs80_core::RamSize::K32,
+        "it switched anyway"
+    );
+    // Unlinking needs no write permission on the file, so nothing has to be put back.
+    let _ = std::fs::remove_file(&mine);
+}
+
+/// A file the person adds never replaces one already in the library.
+///
+/// Both apps used to copy straight over `media/<name>`: Android truncated it and wrote,
+/// iOS deleted it and copied. A disk the machine had written to was replaced by the fresh
+/// copy, and on iOS, opening a library file from Files deleted it outright, since the source
+/// and the target were the same file.
+#[test]
+fn a_file_added_to_the_library_never_replaces_one_there() {
+    let e = emu("add-to-library");
+    let media = e.root.join("media");
+
+    let (path, said) = e.add_to_library("game.dsk", b"played").unwrap();
+    assert_eq!(path, "media/game.dsk");
+    assert_eq!(said, "added game.dsk");
+
+    let (path, said) = e.add_to_library("game.dsk", b"fresh copy").unwrap();
+    assert_eq!(path, "media/game (2).dsk");
+    assert_eq!(
+        said,
+        "added game (2).dsk; the library already had a different game.dsk"
+    );
+    assert_eq!(std::fs::read(media.join("game.dsk")).unwrap(), b"played");
+
+    let (path, said) = e.add_to_library("game.dsk", b"played").unwrap();
+    assert_eq!(
+        path, "media/game.dsk",
+        "the same bytes again are the same file"
+    );
+    assert_eq!(said, "game.dsk is already in the library");
+    assert_eq!(std::fs::read_dir(&media).unwrap().count(), 2);
+
+    assert!(e.add_to_library("../escape.dsk", b"x").is_err());
+}
+
+/// A loaded title is saved in the library, beside a file of the same name rather than over
+/// it, and runs. Loading it again uses the copy already there.
+#[test]
+fn a_loaded_title_lands_in_the_library_beside_what_is_there_and_runs() {
+    let mut e = emu("store-load");
+    fill(&mut e, 3, &program(0x5200));
+    let media = e.root.join("media");
+    std::fs::create_dir_all(&media).unwrap();
+    std::fs::write(media.join("Game.cmd"), b"mine").unwrap();
+
+    let said = e.store_load("g").unwrap();
+    assert_eq!(said, "Game (2).cmd: started at 5200");
+    assert_eq!(std::fs::read(media.join("Game.cmd")).unwrap(), b"mine");
+    assert_eq!(
+        std::fs::read(media.join("Game (2).cmd")).unwrap(),
+        program(0x5200)
+    );
+    let running = (0..400).any(|_| {
+        std::thread::sleep(Duration::from_millis(5));
+        (0x5200..=0x5201).contains(&e.status().pc)
+    });
+    assert!(running, "the program never ran: {said}");
+
+    e.store_load("g").unwrap();
+    assert_eq!(std::fs::read_dir(&media).unwrap().count(), 2);
+}
+
+/// Booting a title takes out the disk in drive 0 the way Eject does, writing it back, so
+/// nothing the machine wrote to it is lost.
+#[test]
+fn booting_a_title_writes_back_the_disk_it_replaces() {
+    let disk_machine = MachineConfig::ei_48k_disk();
+    let mut e = Emu::new(disk_machine, temp_root("store-boot"), Look::default()).unwrap();
+    fill(&mut e, 1, &blank_disk());
+    assert_eq!(rows(&e)["titles"][0]["button"], "Insert and boot");
+    let mine = written_disk_in_drive_0(&e);
+
+    assert_eq!(e.store_load("g").unwrap(), "drive 0: Game.dsk, booting");
+    assert_ne!(
+        std::fs::read(&mine).unwrap(),
+        blank_disk(),
+        "the disk taken out lost what was written to it"
+    );
+    let label = e.session.with(|c| {
+        trs80_host::disk_view(c).drives[0]
+            .as_ref()
+            .map(|d| d.label.clone())
+    });
+    assert_eq!(label.as_deref(), Some("Game.dsk"));
+}
+
+// ---- the chat ---------------------------------------------------------------------------
+
+/// What the model says next, as Claude's Messages API puts it: a call, or the last word.
+fn calls(name: &str, input: serde_json::Value) -> Vec<u8> {
+    let reply = serde_json::json!({
+        "content": [{ "type": "tool_use", "id": "toolu_1", "name": name, "input": input }],
+        "stop_reason": "tool_use",
+    });
+    reply.to_string().into_bytes()
+}
+
+fn says(text: &str) -> Vec<u8> {
+    let reply = serde_json::json!({
+        "content": [{ "type": "text", "text": text }],
+        "stop_reason": "end_turn",
+    });
+    reply.to_string().into_bytes()
+}
+
+/// The next job. Nothing goes to GitHub unasked. Waits for the chat's machine calls to come
+/// back.
+fn next_job(e: &mut Emu) -> serde_json::Value {
+    let give_up = Instant::now() + Duration::from_secs(30);
+    loop {
+        match e.chat_next() {
+            Some(job) => {
+                let job: serde_json::Value = serde_json::from_str(&job).unwrap();
+                let url = job["url"].as_str().unwrap_or("");
+                assert!(!url.contains("github"), "{url}");
+                return job;
+            }
+            None => {
+                assert!(Instant::now() < give_up, "no job came");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+}

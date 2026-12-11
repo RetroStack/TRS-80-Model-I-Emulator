@@ -1256,7 +1256,7 @@ mod tests {
     fn lamp_colours_are_far_enough_apart_to_read() {
         use crate::theme::tests::{contrast, luminance, over};
 
-        for v in [Visuals::light(), Visuals::dark()] {
+        for v in [crate::theme::visuals(false), crate::theme::visuals(true)] {
             let bg = v.panel_fill;
             let name = if v.dark_mode { "dark" } else { "light" };
             for level in [Level::Idle, Level::Live, Level::Attention] {

@@ -431,6 +431,7 @@ mod tests {
             let mut harness = egui_kittest::Harness::builder()
                 .with_size(egui::vec2(MIN_WINDOW.x, 40.0))
                 .build_ui(|ui| {
+                    testkit::themed(ui);
                     let ctx = ui.ctx().clone();
                     app.status_row(&ctx, ui, &view);
                 });

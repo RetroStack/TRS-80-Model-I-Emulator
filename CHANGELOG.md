@@ -5,6 +5,29 @@ One entry per piece of planned work, newest first, headed
 minor version for a change that breaks something a script or an agent relies on, the major
 version for a rewrite.
 
+## 0.3.0 - 10 December 2026 - Lectern-style window and apps
+
+The desktop window and both phone apps reworked after the design of Lectern, a macOS app: one
+look, a menu bar, an inspector beside the screen, a Settings window and an About panel. The
+browser view and the command line stay as they are.
+
+No feature is removed. Every control keeps a home, and the README will list where each went.
+
+This entry grows as each phase lands.
+
+### L1 — desktop foundations
+
+- **The window's look is Lectern's:**
+  - colour roles for light and dark: the window, a group, a control, a field, a floating window,
+    hairlines, text, secondary text, the accent, warnings and failures;
+  - a type scale with body text at 13 points and captions at 10;
+  - the spacing of a native form, and rounded controls;
+  - the system blue as the one accent.
+
+  Every text role reads at 4.5:1 or better on every surface it sits on, in both themes, and the
+  test that held the old roles holds the new ones. The lamps and the register pills are measured
+  on the new fills, and still clear their floors.
+
 ## 0.2.0 - 21 November 2026 - Sweep at bc72d53
 
 A sweep of the whole repository as it stood at `bc72d53`: dead code, documentation, messages,

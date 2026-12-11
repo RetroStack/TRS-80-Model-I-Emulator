@@ -937,6 +937,7 @@ fn the_assembler_fits_its_smallest_window() {
         let mut harness = egui_kittest::Harness::builder()
             .with_size(MIN_EDITOR)
             .build_ui(|ui| {
+                crate::testkit::themed(ui);
                 let _ = app.editor_layout(ui, &view);
             });
         harness.run();

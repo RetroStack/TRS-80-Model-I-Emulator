@@ -214,7 +214,7 @@ mod tests {
     #[test]
     fn a_changed_value_reads_in_both_themes() {
         use crate::theme::tests::contrast;
-        for v in [egui::Visuals::light(), egui::Visuals::dark()] {
+        for v in [crate::theme::visuals(false), crate::theme::visuals(true)] {
             let look = lit_look(&v);
             for (surface, bg) in [("panel", v.panel_fill), ("window", v.window_fill)] {
                 let ratio = contrast(look.ink, look.marker.unwrap_or(bg));

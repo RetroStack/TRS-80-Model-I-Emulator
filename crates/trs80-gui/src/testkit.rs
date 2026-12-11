@@ -41,6 +41,18 @@ pub(crate) fn app_with(
     )
 }
 
+/// The window's look on the context a harness draws in, as the real window installs it when it
+/// opens. Called at the top of a harness's closure: the first frame lays out before it, so it
+/// asks for another, and a test that measures after `run` measures the window people see.
+pub(crate) fn themed(ui: &egui::Ui) {
+    let id = egui::Id::new("testkit::themed");
+    if !ui.ctx().data(|d| d.get_temp::<bool>(id).unwrap_or(false)) {
+        crate::theme::apply(ui.ctx());
+        ui.ctx().data_mut(|d| d.insert_temp(id, true));
+        ui.ctx().request_repaint();
+    }
+}
+
 /// What the status bar is saying, or nothing.
 pub(crate) fn said(app: &App) -> String {
     app.status

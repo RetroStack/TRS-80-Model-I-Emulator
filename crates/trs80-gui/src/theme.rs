@@ -1,14 +1,90 @@
-//! The window's colours by role, read from the current theme: text, secondary, warn, error and
-//! accent.
+//! The window's look, after Lectern's (the owner's macOS app for document cameras): a few colour
+//! roles in light and dark, the type scale and spacing of a native form, rounded controls, and
+//! the system blue as the one accent.
 //!
-//! Every one of them clears 4.5:1 against the panel, window and text-field fills of both of
-//! egui's themes, the floor WCAG sets for text; `theme_text_reads_in_both_themes` holds them to
-//! it, and the assembler's palette with them. `WARN` stays for fills, a dot or the band behind a
-//! line: as text it measured 2.81:1 on the light panel.
+//! Everything reads its colours from here, through egui's [`Visuals`] or the roles below, so a
+//! light window and a dark one are the same drawing. What the window draws of the machine — the
+//! screen, its phosphor, the lamps, the replica keys — keeps its own inks: they are pictures of
+//! things, not chrome.
+//!
+//! Every text role clears 4.5:1 on every surface it is drawn on, in both themes, the floor WCAG
+//! sets for text; `theme_text_reads_in_both_themes` holds them to it, and the assembler's palette
+//! with them. `WARN` stays for fills, a dot or the band behind a line: as text it measured 2.81:1
+//! on the light panel.
+//!
+//! The palette, the spacing and the radii are Arduino_Workbench's translation of Lectern into
+//! this same egui, carried back: its window was first copied from this one.
 
-use egui::{Color32, Visuals};
+use egui::{Color32, CornerRadius, FontId, Shadow, Stroke, TextStyle, Theme, Visuals};
 use trs80_asm::hl::{self, Kind};
 use trs80_host::screen;
+
+/// One theme's colours, by role.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Palette {
+    /// The window behind everything: panels and bars.
+    pub(crate) window: Color32,
+    /// A grouped section's box: a step off the window.
+    pub(crate) group: Color32,
+    /// A button or a pop-up at rest.
+    pub(crate) control: Color32,
+    /// A text field, a list, the code editor: the brightest (or darkest) surface.
+    pub(crate) field: Color32,
+    /// A floating window, a menu, a tooltip.
+    pub(crate) float: Color32,
+    /// Hairlines: separators, a box's edge, a field's border.
+    pub(crate) line: Color32,
+    pub(crate) text: Color32,
+    /// Everything that explains rather than says: captions, footers, values, hints.
+    pub(crate) secondary: Color32,
+    /// The one accent: the system blue.
+    pub(crate) accent: Color32,
+    /// Text that warns.
+    pub(crate) warn: Color32,
+    /// Text that says something failed.
+    pub(crate) error: Color32,
+}
+
+/// The light theme.
+pub(crate) const LIGHT: Palette = Palette {
+    window: Color32::from_rgb(0xEC, 0xEC, 0xEC),
+    group: Color32::from_rgb(0xF7, 0xF7, 0xF7),
+    control: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+    field: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+    float: Color32::from_rgb(0xF6, 0xF6, 0xF6),
+    line: Color32::from_rgb(0xD2, 0xD2, 0xD7),
+    text: Color32::from_rgb(0x1D, 0x1D, 0x1F),
+    secondary: Color32::from_rgb(0x5E, 0x5E, 0x63),
+    accent: Color32::from_rgb(0x00, 0x66, 0xCC),
+    warn: Color32::from_rgb(0xA8, 0x4A, 0x00),
+    error: Color32::from_rgb(0xC4, 0x00, 0x12),
+};
+
+/// The dark theme.
+pub(crate) const DARK: Palette = Palette {
+    window: Color32::from_rgb(0x1F, 0x1F, 0x21),
+    group: Color32::from_rgb(0x2A, 0x2A, 0x2C),
+    control: Color32::from_rgb(0x48, 0x48, 0x4A),
+    field: Color32::from_rgb(0x1C, 0x1C, 0x1E),
+    float: Color32::from_rgb(0x2C, 0x2C, 0x2E),
+    line: Color32::from_rgb(0x42, 0x42, 0x45),
+    text: Color32::from_rgb(0xF5, 0xF5, 0xF7),
+    secondary: Color32::from_rgb(0xA1, 0xA1, 0xA6),
+    accent: Color32::from_rgb(0x4D, 0xA3, 0xFF),
+    warn: Color32::from_rgb(0xFF, 0x9F, 0x0A),
+    error: Color32::from_rgb(0xFF, 0x6B, 0x61),
+};
+
+impl Palette {
+    /// The palette `visuals` were made from.
+    pub(crate) fn of(visuals: &Visuals) -> &'static Palette {
+        if visuals.dark_mode {
+            &DARK
+        } else {
+            &LIGHT
+        }
+    }
+}
 
 /// A fill for anything to look twice at: a dot, a badge, the band behind a line. Not for text:
 /// on the light panel it measured 2.81:1, and [`warn`] is the text colour.
@@ -49,48 +125,33 @@ pub(crate) fn syntax(v: &Visuals, kind: Kind) -> Color32 {
     }
 }
 
-/// Ordinary text: the theme's own.
+/// Ordinary text.
 pub(crate) fn text(v: &Visuals) -> Color32 {
-    v.text_color()
+    Palette::of(v).text
 }
 
 /// Text that says less than the text around it. egui's weak text is the text colour at 0.6
-/// alpha, about 2.9:1; this is the dimmest grey above 4.5:1 in each theme, and [`install`]
-/// makes it what `weak()` draws.
+/// alpha, about 2.9:1; this reads at 4.5:1 or better, and the visuals make it what `weak()`
+/// draws.
 pub(crate) fn secondary(v: &Visuals) -> Color32 {
-    if v.dark_mode {
-        Color32::from_gray(132)
-    } else {
-        Color32::from_gray(110)
-    }
+    Palette::of(v).secondary
 }
 
 /// Something to look twice at: a file about to be replaced, a question before something
 /// cannot be undone, a setting the window had to change.
 pub(crate) fn warn(v: &Visuals) -> Color32 {
-    if v.dark_mode {
-        Color32::from_rgb(0xFF, 0xA0, 0x60)
-    } else {
-        Color32::from_rgb(0xA3, 0x3A, 0x00)
-    }
+    Palette::of(v).warn
 }
 
 /// Something that failed. Never alone: a failure says so in words as well.
 pub(crate) fn error(v: &Visuals) -> Color32 {
-    if v.dark_mode {
-        Color32::from_rgb(0xFF, 0x7B, 0x72)
-    } else {
-        Color32::from_rgb(0xB3, 0x26, 0x1E)
-    }
+    Palette::of(v).error
 }
 
-/// Something in progress that is not the person's doing, such as an agent at the machine.
+/// Something in progress that is not the person's doing, such as an agent at the machine, and
+/// a link.
 pub(crate) fn accent(v: &Visuals) -> Color32 {
-    if v.dark_mode {
-        Color32::from_rgb(0x60, 0xC0, 0xFF)
-    } else {
-        Color32::from_rgb(0x0B, 0x5C, 0xAD)
-    }
+    Palette::of(v).accent
 }
 
 /// What a status line says something in: the error colour when it failed, ordinary text when it
@@ -103,10 +164,127 @@ pub(crate) fn said(v: &Visuals, failed: bool) -> Color32 {
     }
 }
 
-/// Once, as the window opens: weak text in both themes is [`secondary`], so every `weak()` in
-/// the window reads.
-pub(crate) fn install(ctx: &egui::Context) {
-    ctx.all_styles_mut(|s| s.visuals.weak_text_color = Some(secondary(&s.visuals)));
+/// The look installed on `ctx`: the text sizes and both themes' visuals and spacing. The window
+/// installs it as it opens, and a test that measures a layout on its first frame
+/// (`testkit::themed`); which theme shows stays the system's.
+pub(crate) fn apply(ctx: &egui::Context) {
+    for theme in [Theme::Light, Theme::Dark] {
+        ctx.set_style_of(theme, style(theme));
+    }
+}
+
+/// One theme's whole style: the text sizes, the spacing, the visuals.
+pub(crate) fn style(theme: Theme) -> egui::Style {
+    let mut style = egui::Style {
+        visuals: visuals(theme == Theme::Dark),
+        ..Default::default()
+    };
+    style.text_styles = [
+        (TextStyle::Small, caption()),
+        (TextStyle::Body, FontId::proportional(13.0)),
+        (TextStyle::Button, FontId::proportional(13.0)),
+        (TextStyle::Monospace, FontId::monospace(12.0)),
+        (TextStyle::Heading, FontId::proportional(17.0)),
+    ]
+    .into();
+    let s = &mut style.spacing;
+    s.item_spacing = egui::vec2(8.0, 4.0);
+    s.button_padding = egui::vec2(8.0, 3.0);
+    s.interact_size = egui::vec2(40.0, 22.0);
+    s.menu_margin = egui::Margin::same(6);
+    s.window_margin = egui::Margin::same(12);
+    s.indent = 18.0;
+    s.combo_width = 120.0;
+    style.interaction.tooltip_delay = 0.35;
+    style
+}
+
+/// One theme's visuals, from its [`Palette`].
+pub(crate) fn visuals(dark: bool) -> Visuals {
+    let p = if dark { &DARK } else { &LIGHT };
+    let mut v = if dark {
+        Visuals::dark()
+    } else {
+        Visuals::light()
+    };
+    let radius = CornerRadius::same(6);
+    // Opaque shades of the control, a step and two towards the text, so hovered and pressed are
+    // told from rest without the window showing through.
+    let (towards, steps) = match dark {
+        true => (Color32::WHITE, [0.045, 0.09]),
+        false => (Color32::BLACK, [0.06, 0.14]),
+    };
+    let hover = |c: Color32| c.lerp_to_gamma(towards, steps[0]);
+    let press = |c: Color32| c.lerp_to_gamma(towards, steps[1]);
+    let edge = if dark {
+        Stroke::NONE
+    } else {
+        Stroke::new(1.0_f32, Color32::from_rgb(0xC8, 0xC8, 0xCC))
+    };
+    let w = &mut v.widgets;
+    w.noninteractive.bg_fill = p.window;
+    w.noninteractive.weak_bg_fill = p.group;
+    w.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.line);
+    w.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.text);
+    w.noninteractive.corner_radius = radius;
+    for (state, fill) in [
+        (&mut w.inactive, p.control),
+        (&mut w.hovered, hover(p.control)),
+        (&mut w.active, press(p.control)),
+        (&mut w.open, hover(p.control)),
+    ] {
+        state.bg_fill = fill;
+        state.weak_bg_fill = fill;
+        state.bg_stroke = edge;
+        state.fg_stroke = Stroke::new(1.0_f32, p.text);
+        state.corner_radius = radius;
+        state.expansion = 0.0;
+    }
+    v.selection.bg_fill = p.accent.gamma_multiply(0.28);
+    v.selection.stroke = Stroke::new(1.0_f32, p.accent);
+    v.hyperlink_color = p.accent;
+    v.weak_text_color = Some(p.secondary);
+    v.faint_bg_color = if dark {
+        Color32::from_rgb(0x26, 0x26, 0x28)
+    } else {
+        Color32::from_rgb(0xF2, 0xF2, 0xF4)
+    };
+    v.extreme_bg_color = p.field;
+    v.text_edit_bg_color = Some(p.field);
+    v.code_bg_color = if dark {
+        Color32::from_rgb(0x2C, 0x2C, 0x2E)
+    } else {
+        Color32::from_rgb(0xF2, 0xF2, 0xF5)
+    };
+    v.warn_fg_color = p.warn;
+    v.error_fg_color = p.error;
+    v.window_corner_radius = CornerRadius::same(10);
+    v.menu_corner_radius = CornerRadius::same(8);
+    v.window_fill = p.float;
+    v.window_stroke = Stroke::new(1.0_f32, p.line);
+    v.window_shadow = Shadow {
+        offset: [0, 8],
+        blur: 24,
+        spread: 0,
+        color: Color32::from_black_alpha(if dark { 110 } else { 50 }),
+    };
+    v.popup_shadow = Shadow {
+        offset: [0, 4],
+        blur: 12,
+        spread: 0,
+        color: Color32::from_black_alpha(if dark { 90 } else { 40 }),
+    };
+    v.panel_fill = p.window;
+    v.collapsing_header_frame = false;
+    v.striped = false;
+    v.slider_trailing_fill = true;
+    v.disabled_alpha = 0.45;
+    v
+}
+
+/// A caption, a footer, a scope line: 10 points.
+pub(crate) fn caption() -> FontId {
+    FontId::proportional(10.0)
 }
 
 #[cfg(test)]
@@ -143,16 +321,17 @@ pub(crate) mod tests {
         (hi + 0.05) / (lo + 0.05)
     }
 
-    /// Every text colour reads, in both themes, on every fill text sits on. The failures were
-    /// in `WARN` orange at 2.81:1 on the light panel; "agent running" and "modified" had their
-    /// own colours, and egui's weak text, the text colour at 0.6 alpha, measured about 2.9:1.
+    /// Every text colour reads, in both themes, on every surface text sits on: the window, a
+    /// group, a floating window and a field, and a button's label on the control. The failures
+    /// were in `WARN` orange at 2.81:1 on the light panel; "agent running" and "modified" had
+    /// their own colours, and egui's weak text, the text colour at 0.6 alpha, measured about
+    /// 2.9:1.
     #[test]
     fn theme_text_reads_in_both_themes() {
         use trs80_asm::hl::Kind;
-        for v in [Visuals::light(), Visuals::dark()] {
-            let theme = if v.dark_mode { "dark" } else { "light" };
-            let mut v = v;
-            v.weak_text_color = Some(secondary(&v));
+        for (dark, p) in [(false, &LIGHT), (true, &DARK)] {
+            let theme = if dark { "dark" } else { "light" };
+            let v = visuals(dark);
             let roles = [
                 ("text", text(&v)),
                 ("secondary", secondary(&v)),
@@ -175,9 +354,10 @@ pub(crate) mod tests {
                 Kind::Bad,
             ];
             for (fill_name, fill) in [
-                ("panel", v.panel_fill),
-                ("window", v.window_fill),
-                ("text field", v.extreme_bg_color),
+                ("window", p.window),
+                ("group", p.group),
+                ("float", p.float),
+                ("field", p.field),
             ] {
                 for (role, colour) in roles {
                     let ratio = contrast(colour, fill);
@@ -187,6 +367,8 @@ pub(crate) mod tests {
                     );
                 }
             }
+            let ratio = contrast(text(&v), p.control);
+            assert!(ratio >= 4.5, "{theme}: a button's label is {ratio:.2}:1");
             for kind in kinds {
                 let ratio = contrast(syntax(&v, kind), v.extreme_bg_color);
                 assert!(
@@ -200,5 +382,100 @@ pub(crate) mod tests {
                 "{theme}: secondary is told from text"
             );
         }
+    }
+
+    /// A control's states are told from its rest on the window in both themes: hovered, pressed
+    /// and open each 1.1:1 or more from rest, and pressed from hovered. Each fill is opaque, so
+    /// the window under it cannot wash it out.
+    #[test]
+    fn a_controls_states_are_told_from_its_rest() {
+        for dark in [false, true] {
+            let v = visuals(dark);
+            let w = &v.widgets;
+            let on = |c: Color32| {
+                let [r, g, b] = over(c, v.panel_fill);
+                Color32::from_rgb(r, g, b)
+            };
+            let rest = on(w.inactive.weak_bg_fill);
+            for (state, look) in [
+                ("hovered", &w.hovered),
+                ("pressed", &w.active),
+                ("open", &w.open),
+            ] {
+                for fill in [look.bg_fill, look.weak_bg_fill] {
+                    assert!(fill.is_opaque(), "dark={dark}: {state} is {fill:?}");
+                }
+                let ratio = contrast(on(look.weak_bg_fill), rest);
+                assert!(
+                    ratio >= 1.1,
+                    "dark={dark}: {state} is {ratio:.2}:1 from rest"
+                );
+            }
+            let ratio = contrast(on(w.active.weak_bg_fill), on(w.hovered.weak_bg_fill));
+            assert!(
+                ratio >= 1.1,
+                "dark={dark}: pressed is {ratio:.2}:1 from hovered"
+            );
+        }
+    }
+
+    /// The visuals are the palette's: what egui draws with is what the roles say, and the
+    /// palette of a theme's visuals is that theme's.
+    #[test]
+    fn the_visuals_carry_the_palette() {
+        use egui::CornerRadius;
+        for (dark, p) in [(false, &LIGHT), (true, &DARK)] {
+            let v = visuals(dark);
+            assert_eq!(v.dark_mode, dark);
+            assert_eq!(v.panel_fill, p.window);
+            assert_eq!(v.window_fill, p.float);
+            assert_eq!(v.extreme_bg_color, p.field);
+            assert_eq!(v.hyperlink_color, p.accent);
+            assert_eq!(v.warn_fg_color, p.warn);
+            assert_eq!(v.error_fg_color, p.error);
+            assert_eq!(v.weak_text_color, Some(p.secondary));
+            assert_eq!(v.widgets.inactive.corner_radius, CornerRadius::same(6));
+            assert_eq!(v.menu_corner_radius, CornerRadius::same(8));
+            assert_eq!(v.window_corner_radius, CornerRadius::same(10));
+            assert_eq!(Palette::of(&v), p);
+        }
+    }
+
+    /// The installed style has both themes, the type scale, the spacing and the quicker
+    /// tooltips, and a frame draws with it.
+    #[test]
+    fn the_style_is_installed_for_both_themes() {
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        for theme in [Theme::Light, Theme::Dark] {
+            ctx.set_theme(theme);
+            let style = ctx.style();
+            assert_eq!(style.visuals.dark_mode, theme == Theme::Dark);
+            assert_eq!(style.text_styles[&TextStyle::Body].size, 13.0);
+            assert_eq!(style.text_styles[&TextStyle::Small].size, 10.0);
+            assert_eq!(style.spacing.item_spacing, egui::vec2(8.0, 4.0));
+            assert_eq!(style.interaction.tooltip_delay, 0.35);
+        }
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.heading("TRS-80");
+                ui.label(egui::RichText::new("READY").font(caption()));
+                ui.monospace("LD A,(HL)");
+            });
+        });
+    }
+
+    /// A harness that calls `testkit::themed` lays out with the window's look by the time `run`
+    /// returns, so a fit test measures the window people see rather than egui's defaults.
+    #[test]
+    fn a_themed_harness_measures_with_the_look() {
+        let mut seen = 0.0;
+        let mut harness = egui_kittest::Harness::builder().build_ui(|ui| {
+            crate::testkit::themed(ui);
+            seen = ui.style().spacing.interact_size.y;
+        });
+        harness.run();
+        drop(harness);
+        assert_eq!(seen, 22.0, "egui's own is 18");
     }
 }

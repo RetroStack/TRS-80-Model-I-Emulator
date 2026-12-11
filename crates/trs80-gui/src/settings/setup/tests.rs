@@ -302,9 +302,10 @@ fn setup_fits_its_smallest_window() {
     let width = MIN_SETUP.x;
     let inside = |rect: egui::Rect| rect.left() >= -0.5 && rect.right() <= width + 0.5;
     {
-        let mut harness = Harness::builder()
-            .with_size(MIN_SETUP)
-            .build_ui(|ui| app.setup_ui(ui, &view));
+        let mut harness = Harness::builder().with_size(MIN_SETUP).build_ui(|ui| {
+            crate::testkit::themed(ui);
+            app.setup_ui(ui, &view);
+        });
         harness.run();
         use egui_kittest::kittest::Queryable;
         for tab in Tab::ALL {
@@ -314,7 +315,10 @@ fn setup_fits_its_smallest_window() {
     }
     let mut harness = Harness::builder()
         .with_size(egui::vec2(width, 120.0))
-        .build_ui(|ui| app.setup_footer(ui));
+        .build_ui(|ui| {
+            crate::testkit::themed(ui);
+            app.setup_footer(ui);
+        });
     harness.run();
     for node in harness.root().children_recursive() {
         if node.accesskit_node().role() == Role::Button {

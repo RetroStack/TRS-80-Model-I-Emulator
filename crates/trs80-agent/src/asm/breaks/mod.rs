@@ -4,6 +4,9 @@
 
 use super::*;
 
+#[cfg(test)]
+mod tests;
+
 /// The line-to-address map, with the two rules a source-level debugger needs.
 ///
 /// [`Report::line_addr`] is the raw material and is not enough on its own. It is ascending by

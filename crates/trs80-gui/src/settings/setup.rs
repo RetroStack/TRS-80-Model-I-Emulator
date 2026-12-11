@@ -212,6 +212,14 @@ impl App {
     }
 
     fn setup_machine_tab(&mut self, ui: &mut egui::Ui) {
+        self.setup_machine_section(ui);
+        self.setup_memory_section(ui);
+        self.setup_ei_section(ui);
+        self.setup_drives_section(ui);
+    }
+
+    /// What the machine starts from, how much RAM it has, and the keyboard modification.
+    fn setup_machine_section(&mut self, ui: &mut egui::Ui) {
         section(ui, "The machine", None, |rows| {
             rows.row(
                 self.setup_label(Field::Preset, "Start from"),
@@ -288,7 +296,10 @@ impl App {
                 },
             );
         });
+    }
 
+    /// What RAM holds at power-on.
+    fn setup_memory_section(&mut self, ui: &mut egui::Ui) {
         section(ui, "Memory at power-on", None, |rows| {
             rows.row(
                 self.setup_label(Field::RamFill, "RAM at power-on"),
@@ -366,7 +377,10 @@ impl App {
                 },
             );
         });
+    }
 
+    /// The Expansion Interface and the cards on it, and what is wrong with them.
+    fn setup_ei_section(&mut self, ui: &mut egui::Ui) {
         // Every card stays visible and enabled with the interface unticked, because
         // ticking one fits the interface for you — which is the route the disk panel's
         // own help text sends a newcomer down. Hiding them would close it.
@@ -462,7 +476,10 @@ impl App {
         });
 
         self.setup_warnings_about(ui, |f| f == Field::Ei);
+    }
 
+    /// The floppy controller, its doubler and its drives, while the interface has one.
+    fn setup_drives_section(&mut self, ui: &mut egui::Ui) {
         if self.model.disk().fitted {
             section(ui, "Drives", None, |rows| {
                 // Four checkboxes, not a count. The slider this replaces could not

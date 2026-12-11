@@ -83,7 +83,7 @@ import org.retrostack.trs80.R
  * lines kept in Rust, beside the machine, and they outlive the sheet on their own.
  */
 @Stable
-class EditorState {
+class EditorModel {
     var name by mutableStateOf(DEFAULT_NAME)
 
     /**
@@ -297,7 +297,7 @@ fun EditorHandle(onClose: () -> Unit) {
 @Composable
 fun EditorSheet(
     machine: Machine,
-    state: EditorState,
+    state: EditorModel,
     chat: ChatModel,
     status: Status,
     below: () -> Float?,

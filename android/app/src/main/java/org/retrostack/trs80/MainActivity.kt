@@ -70,7 +70,7 @@ import org.retrostack.trs80.ui.DiscardSetup
 import org.retrostack.trs80.ui.Draft
 import org.retrostack.trs80.ui.EditorHandle
 import org.retrostack.trs80.ui.EditorSheet
-import org.retrostack.trs80.ui.EditorState
+import org.retrostack.trs80.ui.EditorModel
 import org.retrostack.trs80.ui.FirstRunTip
 import org.retrostack.trs80.ui.GamePad
 import org.retrostack.trs80.ui.Keyboard
@@ -163,7 +163,7 @@ class MainActivity : ComponentActivity() {
 
     private var machine: Machine? = null
     private var audio: Audio? = null
-    private var editor: EditorState? = null
+    private var editor: EditorModel? = null
 
     /** Where an unsaved editor buffer is kept while the app is away: see [Draft]. */
     private val draftFile get() = File(filesDir, "editor.draft")
@@ -222,7 +222,7 @@ class MainActivity : ComponentActivity() {
         // greeting, and the sound lamp says plainly that it is off.
         if (prefs.getBoolean(Prefs.SOUND, false)) pump.start()
         // The editor's buffer as it was left, if it was unsaved when the app last went away.
-        val kept = EditorState().also { e -> takeDraft(draftFile, filesDir)?.let { e.restore(it) } }
+        val kept = EditorModel().also { e -> takeDraft(draftFile, filesDir)?.let { e.restore(it) } }
         editor = kept
 
         setContent {
@@ -427,7 +427,7 @@ private const val DETAILS_MS = 250L
 private fun Emulator(
     machine: Machine,
     audio: Audio,
-    editor: EditorState,
+    editor: EditorModel,
     onLookChanged: (Look) -> Unit,
     onConfigChanged: (String) -> Unit,
     onSoundChanged: (Boolean) -> Unit,

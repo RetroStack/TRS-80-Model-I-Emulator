@@ -63,7 +63,7 @@ class ChatModel(
     private val machine: Machine,
     private val keys: ChatKeys,
     private val prefs: SharedPreferences,
-    private val editor: EditorState,
+    private val editor: EditorModel,
     private val scope: CoroutineScope,
 ) {
     val providers: List<ChatProvider> = Machine.chatProviders()

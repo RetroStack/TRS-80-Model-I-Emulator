@@ -2449,3 +2449,28 @@ fn an_ollama_off_the_device_is_confirmed_before_it_is_used() {
         .unwrap();
     assert_eq!(chat_settings(&again)["confirm"], false);
 }
+
+/// The About page's lines are the desktop's: the name, the copyright lines from the licence, and
+/// where to report; the Licences are the files the repository holds.
+#[test]
+fn the_about_page_says_what_the_desktop_says() {
+    let about: serde_json::Value = serde_json::from_str(&Emu::about_json()).unwrap();
+    assert_eq!(about["name"], "TRS-80 Model I");
+    assert_eq!(about["report"], trs80_host::notice::REPORT_AT);
+    assert_eq!(
+        about["copyright"],
+        serde_json::json!(trs80_host::notice::copyright())
+    );
+    let licences: serde_json::Value = serde_json::from_str(&Emu::licences_json()).unwrap();
+    let titles: Vec<&str> = licences["licences"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, ["LICENSE", "NOTICE.md"]);
+    assert!(licences["licences"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("MIT License"));
+}

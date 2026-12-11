@@ -83,6 +83,8 @@ pub const TEXT_THEME: i32 = 21;
 /// The chat's settings as the Chat page draws them: `Emu::chat_settings` lists the fields. Needs
 /// a machine.
 pub const TEXT_CHAT_SETTINGS: i32 = 22;
+/// The project's licence and `NOTICE.md`, for the About page's Licences. Static.
+pub const TEXT_LICENCES: i32 = 23;
 
 // ---- the chat ------------------------------------------------------------------------------
 
@@ -127,6 +129,7 @@ pub fn static_readout(what: i32) -> Option<String> {
         TEXT_SETUP_CHOICES => crate::setup::choices_json(),
         TEXT_ABOUT => Emu::about_json(),
         TEXT_THEME => crate::theme::json(),
+        TEXT_LICENCES => Emu::licences_json(),
         _ => return None,
     })
 }
@@ -339,6 +342,7 @@ mod tests {
             TEXT_EDITOR,
             TEXT_ABOUT,
             TEXT_THEME,
+            TEXT_LICENCES,
         ] {
             assert!(
                 static_readout(what).is_some_and(|t| !t.is_empty()),

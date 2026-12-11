@@ -588,13 +588,24 @@ impl Emu {
     /// it.
     pub fn about_json() -> String {
         serde_json::json!({
+            "name": "TRS-80 Model I",
             "engine": env!("CARGO_PKG_VERSION"),
             "commit": trs80_host::diag::build_commit().unwrap_or("unknown"),
             "snapshot": trs80_core::machine::SNAPSHOT_VERSION,
             "target": format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
-            "report": concat!(env!("CARGO_PKG_REPOSITORY"), "/issues"),
+            "report": trs80_host::notice::REPORT_AT,
+            "copyright": trs80_host::notice::copyright(),
         })
         .to_string()
+    }
+
+    /// The project's licence and `NOTICE.md`, as the desktop's Licences window shows them:
+    /// `{"licences": [{"title", "text"}]}`. Static.
+    pub fn licences_json() -> String {
+        use trs80_host::notice::{LICENSE, NOTICE};
+        let all = [("LICENSE", LICENSE), ("NOTICE.md", NOTICE)]
+            .map(|(title, text)| serde_json::json!({ "title": title, "text": text }));
+        serde_json::json!({ "licences": all }).to_string()
     }
 
     /// What a hardware keyboard's keys press on this machine: [`keys::host_keys`], with a

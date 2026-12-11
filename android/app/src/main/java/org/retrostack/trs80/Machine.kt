@@ -616,7 +616,7 @@ class Machine private constructor(
     /** What a hardware keyboard's keys press on this machine, or null if it could not be read. */
     fun hostKeys(): HostKeys? = text(Native.Text.KEYS)?.let(HostKeys::parse)
 
-    /** What Copy diagnostics carries after the app's own lines, built in Rust. */
+    /** What Copy Diagnostics carries after the app's own lines, built in Rust. */
     fun diagnostics(): String = text(Native.Text.DIAGNOSTICS) ?: ""
 
     /** The end of what the printer printed, with the printer capturing. */
@@ -794,14 +794,31 @@ class Machine private constructor(
             return machine
         }
 
-        /** Which engine this is: version and commit, snapshot format and target, where to report. */
-        fun about(): List<String> {
+        /**
+         * Which engine this is, and what the About page says of whose work it is: the name, the
+         * engine's lines (version and commit, snapshot format and target), the copyright lines
+         * and where to report, each as the desktop's About says it.
+         */
+        fun about(): About {
             val o = JSONObject(Native.nativeText(0L, Native.Text.ABOUT, 0, 0) ?: "{}")
-            return listOf(
-                "engine ${o.optString("engine", "?")}, commit ${o.optString("commit", "unknown")}",
-                "snapshot format ${o.optInt("snapshot")}, built for ${o.optString("target", "?")}",
-                "report problems at ${o.optString("report", "?")}",
+            val copyright = o.optJSONArray("copyright") ?: JSONArray()
+            return About(
+                name = o.optString("name", "TRS-80 Model I"),
+                engine = listOf(
+                    "engine ${o.optString("engine", "?")}, commit ${o.optString("commit", "unknown")}",
+                    "snapshot format ${o.optInt("snapshot")}, built for ${o.optString("target", "?")}",
+                ),
+                copyright = (0 until copyright.length()).map { copyright.optString(it) },
+                report = o.optString("report"),
             )
+        }
+
+        /** The project's licence and `NOTICE.md`, each as its title and its text. */
+        fun licences(): List<Pair<String, String>> {
+            val o = JSONObject(Native.nativeText(0L, Native.Text.LICENCES, 0, 0) ?: "{}")
+            return (o.optJSONArray("licences") ?: JSONArray()).objects().map {
+                it.optString("title") to it.optString("text")
+            }
         }
 
         /**
@@ -885,3 +902,11 @@ internal fun CoroutineScope.pump(machine: Machine, onFrame: (Boolean) -> Unit) =
 internal fun nativeFailure(e: RuntimeException): String =
     e.message?.takeIf { it.isNotBlank() }
         ?: "the emulator could not do that and gave no reason (${e.javaClass.simpleName})"
+
+/** What the About page says: see [Machine.about]. */
+data class About(
+    val name: String,
+    val engine: List<String>,
+    val copyright: List<String>,
+    val report: String,
+)

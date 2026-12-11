@@ -8,7 +8,7 @@
     <!-- What the app draws, read with stringResource: one place to review, check and translate.
          Sentences both apps share are the library's, in Rust. -->
     <string name="about">About</string>
-    <string name="copy_diagnostics">Copy diagnostics</string>
+    <string name="copy_diagnostics">Copy Diagnostics</string>
     <string name="at">At</string>
     <string name="follow">Follow</string>
     <string name="find_3e_05_score_or_7d00">Find: 3E 05, \"SCORE\" or =7D00</string>
@@ -167,4 +167,6 @@
     <string name="row_diagonals">Diagonals</string>
     <string name="row_diagonals_info">Hold two arrows at once. Only games that read the matrix themselves will notice.</string>
     <string name="skills">Skills</string>
+    <string name="licences">Licences</string>
+    <string name="report_a_problem">Report a Problem</string>
 </resources>

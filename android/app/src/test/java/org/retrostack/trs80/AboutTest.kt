@@ -7,7 +7,7 @@ import org.retrostack.trs80.ui.appLines
 import org.retrostack.trs80.ui.diagnosticsText
 
 /**
- * The About block says which build this is, and Copy diagnostics carries it ahead of the engine's
+ * The About page says which build this is, and Copy Diagnostics carries it ahead of the engine's
  * sections. Neither phone said its version, so a report could only say "the app".
  */
 class AboutTest {

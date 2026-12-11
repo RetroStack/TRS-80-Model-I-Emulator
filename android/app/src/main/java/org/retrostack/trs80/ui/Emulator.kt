@@ -522,7 +522,7 @@ internal fun Emulator(
                             onPadChanged(machine.padJson())
                         }
                         SettingsPage.CHAT -> ChatPage(chat)
-                        SettingsPage.ABOUT -> AboutBlock(machine)
+                        SettingsPage.ABOUT -> AboutPage(machine)
                     }
                 }
 

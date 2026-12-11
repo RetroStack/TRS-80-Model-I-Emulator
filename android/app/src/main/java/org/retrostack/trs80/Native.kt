@@ -542,7 +542,7 @@ object Native {
         /** Which engine this is, and where to report. Static. */
         const val ABOUT = 17
 
-        /** What Copy diagnostics carries after the app's own lines. Needs a machine. */
+        /** What Copy Diagnostics carries after the app's own lines. Needs a machine. */
         const val DIAGNOSTICS = 18
 
         /** What a hardware keyboard's keys press on this machine. Needs a machine. */
@@ -556,6 +556,9 @@ object Native {
 
         /** The chat's settings as the Chat page draws them. Needs a machine. */
         const val CHAT_SETTINGS = 22
+
+        /** The project's licence and `NOTICE.md`, for the About page's Licences. Static. */
+        const val LICENCES = 23
     }
 
     /** What [nativeChatDo] does, matching the `CHAT_` constants in the mobile crate's `abi.rs`. */

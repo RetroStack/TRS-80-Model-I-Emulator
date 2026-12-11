@@ -296,6 +296,9 @@ impl Server {
     }
 
     /// A server over the working directory, for a caller with no opinion.
+    ///
+    /// Only the tests and the README's example call it: `trs80 serve` builds its agent, root and
+    /// media library itself and hands them to [`Server::with_agent`].
     pub fn new(session: Session, roms: &Roms) -> Result<Self, trs80_agent::ToolError> {
         Ok(Server::with_agent(Agent::new(session, roms)?))
     }
@@ -468,83 +471,14 @@ impl Server {
             stream: stream.try_clone()?,
             until: Some(Instant::now() + self.head_time),
         });
-        let mut line = String::new();
-        (&mut reader).take(MAX_LINE).read_line(&mut line)?;
-        let mut parts = line.split_whitespace();
-        let method = parts.next().unwrap_or("");
-        let target = parts.next().unwrap_or("/");
-        // The query is not part of the route. Matching the raw target meant
-        // `/screen.png?1730000000000` reached the 404 arm — and that is exactly what
-        // the bundled page requests, cache-busting every frame, so its picture had
-        // never once loaded.
-        let (path, query) = target.split_once('?').unwrap_or((target, ""));
-        // For the request log: the route, never the query, which is where the token rides.
-        ASKED.with(|a| *a.borrow_mut() = (diag::clean(method), diag::clean(path)));
-        // Who is asking, from the kernel rather than from anything the request says.
-        let peer = stream.peer_addr().ok().map(|a| a.ip());
-        // Not the two the page polls several times a second, which would bury everything
-        // else; and never the query, which is where the run token rides.
-        if !matches!(path, "/screen.png" | "/screen.txt") {
-            trs80_host::diag::debug(|| {
-                let (method, path) = (diag::clean(method), diag::clean(path));
-                let from = peer.map(|ip| ip.to_string()).unwrap_or_default();
-                format!("http {method} {path} from {from}")
-            });
-        }
-
-        // Headers: the content length, and the Origin/Host pair that says whether a
-        // browser POST came from our own page or someone else's. Bounded in count as
-        // well as in what we read: a peer that never sends a blank line would otherwise
-        // keep this thread reading for as long as it cared to.
-        let mut len = 0usize;
-        // Absent and unreadable are told apart from zero: read as 0, either made an empty
-        // file of an upload and reported success, and gave `/tool` an empty body.
-        let mut has_len = false;
-        let mut bad_len = false;
-        let mut origin = String::new();
-        let mut host = String::new();
-        let mut token = String::new();
-        let mut filename = String::new();
-        let mut chunked = false;
-        for _ in 0..MAX_HEADERS {
-            let mut h = String::new();
-            if (&mut reader).take(MAX_LINE).read_line(&mut h)? == 0 || h.trim().is_empty() {
-                break;
-            }
-            let lower = h.to_ascii_lowercase();
-            if let Some(v) = lower.strip_prefix("content-length:") {
-                match v.trim().parse() {
-                    Ok(n) => {
-                        len = n;
-                        has_len = true;
-                    }
-                    Err(_) => bad_len = true,
-                }
-            } else if let Some(v) = lower.strip_prefix("origin:") {
-                origin = v.trim().to_string();
-            } else if let Some(v) = lower.strip_prefix("host:") {
-                host = v.trim().to_string();
-            } else if lower.starts_with(TOKEN_HEADER) {
-                // Not lowercased: the value is compared byte for byte.
-                token = h[TOKEN_HEADER.len()..].trim().to_string();
-            } else if lower.starts_with(FILENAME_HEADER) {
-                filename = h[FILENAME_HEADER.len()..].trim().to_string();
-            } else if let Some(v) = lower.strip_prefix("transfer-encoding:") {
-                chunked = v.trim().eq_ignore_ascii_case("chunked");
-            }
-        }
+        let head = read_head(&mut reader, &stream)?;
         // The head's deadline stands until a route lets the request in (`allowed`), so a
         // refused body drained below is bounded by it too.
-
-        // A header if the caller can set one, the query string if it cannot. The header
-        // wins so that a page carrying both is not weakened by a stale URL.
-        if token.is_empty() {
-            token = query_token(query);
-        }
+        let (method, path, len) = (head.method.as_str(), head.path.as_str(), head.len);
 
         // A length that cannot be read leaves no way to tell where the body ends, so nothing
         // is read: refused, and the connection closed.
-        if bad_len {
+        if head.bad_len {
             return refuse(&mut stream, 400, b"Content-Length is not a number");
         }
 
@@ -572,7 +506,7 @@ impl Server {
         // Chunked bodies are parsed nowhere here, and `Content-Length` is absent from
         // one — so a chunked upload would read zero bytes, write an empty file and
         // report success. Refuse it rather than accept it wrongly.
-        if chunked {
+        if head.chunked {
             return refuse(
                 &mut stream,
                 411,
@@ -580,173 +514,294 @@ impl Server {
             );
         }
         // And an upload with no length at all would write an empty file the same way.
-        if method == "POST" && path == "/upload" && !has_len {
+        if method == "POST" && path == "/upload" && !head.has_len {
             return refuse(&mut stream, 411, b"an upload needs a Content-Length");
         }
 
         // Before the route: every one of these reveals or drives the machine.
-        if let Err(why) = self.may_view(peer, &host, &token) {
+        if let Err(why) = self.may_view(head.peer, &head.host, &head.token) {
             return drain_and_refuse(&mut stream, (&mut reader).take(len as u64), 403, &why);
         }
 
         match (method, path) {
-            ("GET", "/") => reply(
-                &mut stream,
-                200,
-                "text/html; charset=utf-8",
-                PAGE.replace("{{TOKEN}}", &self.token)
-                    .replace("{{MAX_UPLOAD}}", &MAX_UPLOAD.to_string())
-                    .replace("{{TYPEABLE}}", &js_string(trs80_core::Key::typeable()))
-                    .as_bytes(),
-            ),
-            // Which build is answering, for someone chasing a page that says "disconnected".
-            // Behind the same check as the rest: it says what this machine runs.
-            ("GET", "/version") => reply(
-                &mut stream,
-                200,
-                "application/json",
-                serde_json::json!({"name": "trs80", "version": env!("CARGO_PKG_VERSION")})
-                    .to_string()
-                    .as_bytes(),
-            ),
-            ("GET", "/screen.txt") => {
-                let text =
-                    self.agent()
-                        .session
-                        .screen_text(CellRect::FULL, TextEncoding::Unicode, false);
-                reply(
-                    &mut stream,
-                    200,
-                    "text/plain; charset=utf-8",
-                    text.as_bytes(),
-                )
-            }
-            ("GET", "/screen.png") => {
-                let bmp = self.agent().screen_bitmap(CellRect::FULL);
-                match encode::png(&bmp, 2) {
-                    Ok(png) => reply(&mut stream, 200, "image/png", &png),
-                    Err(e) => reply(&mut stream, 500, "text/plain", e.to_string().as_bytes()),
-                }
-            }
-            ("POST", "/tool") => {
-                // A tool call drives the real machine and reads and writes files, so who
-                // is allowed to make one is decided before the body is even read.
-                // Host and token were settled before the route; this adds the
-                // `Origin` check, which only applies to a browser POST.
-                if let Err(why) = self.may_call(peer, &host, &origin, &token) {
-                    return drain_and_refuse(
-                        &mut stream,
-                        (&mut reader).take(len as u64),
-                        403,
-                        &why,
-                    );
-                }
-                allowed(&mut reader)?;
-                let mut body = vec![0u8; len];
-                reader.read_exact(&mut body)?;
-                let text = String::from_utf8_lossy(&body).to_string();
-                let out = {
-                    let mut agent = self.agent();
-                    match agent.dispatch_json(&text) {
-                        Ok(r) => {
-                            let body = match &r.body {
-                                Body::Text(t) => serde_json::json!({"text": t}),
-                                Body::Image { mime, base64 } => {
-                                    serde_json::json!({"image": base64, "mime": mime})
-                                }
-                                Body::Empty => serde_json::json!({}),
-                            };
-                            let mut out = serde_json::json!({"header": r.header, "body": body});
-                            // Structured values travel alongside the prose rather
-                            // than instead of it, so a client can read either.
-                            if let Some(data) = r.data {
-                                out["data"] = data;
-                            }
-                            out
-                        }
-                        Err(e) => serde_json::json!({"error": e.to_string()}),
-                    }
-                };
-                reply(
-                    &mut stream,
-                    200,
-                    "application/json",
-                    out.to_string().as_bytes(),
-                )
-            }
-            ("POST", "/upload") => {
-                let drain =
-                    |stream: &mut TcpStream, reader: &mut BufReader<Timed>, code, why: &str| {
-                        drain_and_refuse(stream, reader.take(len as u64), code, why)
-                    };
-                let Some(uploads) = &self.uploads else {
-                    return drain(
-                        &mut stream,
-                        &mut reader,
-                        403,
-                        "this server was not started with uploads. Restart it with \
-                         `trs80 serve --allow-upload`",
-                    );
-                };
-                // Unlike every other route, loopback is not enough. `may_view` lets any
-                // loopback request through with no token, which for reading a screen is
-                // the accepted model and for writing a file is not: it would let any
-                // process on this machine put bytes on the disk.
-                if self.token.is_empty() || token != self.token {
-                    return drain(
-                        &mut stream,
-                        &mut reader,
-                        403,
-                        "an upload needs this run's token, even on loopback",
-                    );
-                }
-                if let Err(why) = self.may_call(peer, &host, &origin, &token) {
-                    return drain(&mut stream, &mut reader, 403, &why);
-                }
-                if !is_local(peer, &host) && !self.remote_uploads {
-                    return drain(
-                        &mut stream,
-                        &mut reader,
-                        403,
-                        "uploads from off loopback need `trs80 serve --allow-upload`",
-                    );
-                }
-                allowed(&mut reader)?;
-                let mut body = (&mut reader).take(len as u64);
-                match uploads.accept(&filename, len, &mut body) {
-                    Ok(path) => {
-                        // Always said: it is the one thing this server writes to disk.
-                        let from = peer.map(|ip| ip.to_string()).unwrap_or_default();
-                        diag::warn(format!(
-                            "serve: saved {} ({len} bytes) from {from}",
-                            path.display()
-                        ));
-                        let name = path
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .unwrap_or_default()
-                            .to_string();
-                        reply(
-                            &mut stream,
-                            200,
-                            "application/json",
-                            serde_json::json!({ "name": name }).to_string().as_bytes(),
-                        )
-                    }
-                    Err(e) => {
-                        // Whatever was not read is drained, as for every refusal.
-                        let code = match e {
-                            upload::UploadError::TooLarge | upload::UploadError::Spent => 413,
-                            upload::UploadError::Exists => 409,
-                            _ => 400,
-                        };
-                        drain_and_refuse(&mut stream, body, code, &e.to_string())
-                    }
-                }
-            }
+            ("GET", "/") => self.page(&mut stream),
+            ("GET", "/version") => self.version(&mut stream),
+            ("GET", "/screen.txt") => self.screen_txt(&mut stream),
+            ("GET", "/screen.png") => self.screen_png(&mut stream),
+            ("POST", "/tool") => self.tool(&mut stream, &mut reader, &head),
+            ("POST", "/upload") => self.upload(&mut stream, &mut reader, &head),
             _ => reply(&mut stream, 404, "text/plain", b"not found"),
         }
     }
+
+    /// `GET /`: the page, with this run's token, the upload limit and the typeable keys written
+    /// into it.
+    fn page(&self, stream: &mut TcpStream) -> std::io::Result<()> {
+        reply(
+            stream,
+            200,
+            "text/html; charset=utf-8",
+            PAGE.replace("{{TOKEN}}", &self.token)
+                .replace("{{MAX_UPLOAD}}", &MAX_UPLOAD.to_string())
+                .replace("{{TYPEABLE}}", &js_string(trs80_core::Key::typeable()))
+                .as_bytes(),
+        )
+    }
+
+    /// `GET /version`: which build is answering, for someone chasing a page that says
+    /// "disconnected". Behind the same check as the rest: it says what this machine runs.
+    fn version(&self, stream: &mut TcpStream) -> std::io::Result<()> {
+        reply(
+            stream,
+            200,
+            "application/json",
+            serde_json::json!({"name": "trs80", "version": env!("CARGO_PKG_VERSION")})
+                .to_string()
+                .as_bytes(),
+        )
+    }
+
+    /// `GET /screen.txt`: the screen as text.
+    fn screen_txt(&self, stream: &mut TcpStream) -> std::io::Result<()> {
+        let text = self
+            .agent()
+            .session
+            .screen_text(CellRect::FULL, TextEncoding::Unicode, false);
+        reply(stream, 200, "text/plain; charset=utf-8", text.as_bytes())
+    }
+
+    /// `GET /screen.png`: the screen as a picture, at twice its size.
+    fn screen_png(&self, stream: &mut TcpStream) -> std::io::Result<()> {
+        let bmp = self.agent().screen_bitmap(CellRect::FULL);
+        match encode::png(&bmp, 2) {
+            Ok(png) => reply(stream, 200, "image/png", &png),
+            Err(e) => reply(stream, 500, "text/plain", e.to_string().as_bytes()),
+        }
+    }
+
+    /// `POST /tool`: one agent call, answered as JSON.
+    fn tool(
+        &self,
+        stream: &mut TcpStream,
+        reader: &mut BufReader<Timed>,
+        head: &Head,
+    ) -> std::io::Result<()> {
+        let len = head.len;
+        // A tool call drives the real machine and reads and writes files, so who
+        // is allowed to make one is decided before the body is even read.
+        // Host and token were settled before the route; this adds the
+        // `Origin` check, which only applies to a browser POST.
+        if let Err(why) = self.may_call(head.peer, &head.host, &head.origin, &head.token) {
+            return drain_and_refuse(stream, (&mut *reader).take(len as u64), 403, &why);
+        }
+        allowed(reader)?;
+        let mut body = vec![0u8; len];
+        reader.read_exact(&mut body)?;
+        let text = String::from_utf8_lossy(&body).to_string();
+        let out = {
+            let mut agent = self.agent();
+            match agent.dispatch_json(&text) {
+                Ok(r) => {
+                    let body = match &r.body {
+                        Body::Text(t) => serde_json::json!({"text": t}),
+                        Body::Image { mime, base64 } => {
+                            serde_json::json!({"image": base64, "mime": mime})
+                        }
+                        Body::Empty => serde_json::json!({}),
+                    };
+                    let mut out = serde_json::json!({"header": r.header, "body": body});
+                    // Structured values travel alongside the prose rather
+                    // than instead of it, so a client can read either.
+                    if let Some(data) = r.data {
+                        out["data"] = data;
+                    }
+                    out
+                }
+                Err(e) => serde_json::json!({"error": e.to_string()}),
+            }
+        };
+        reply(stream, 200, "application/json", out.to_string().as_bytes())
+    }
+
+    /// `POST /upload`: a file into the uploads folder, behind the token on every address.
+    fn upload(
+        &self,
+        stream: &mut TcpStream,
+        reader: &mut BufReader<Timed>,
+        head: &Head,
+    ) -> std::io::Result<()> {
+        let len = head.len;
+        let Some(uploads) = &self.uploads else {
+            return drain_and_refuse(
+                stream,
+                (&mut *reader).take(len as u64),
+                403,
+                "this server was not started with uploads. Restart it with \
+                     `trs80 serve --allow-upload`",
+            );
+        };
+        // Unlike every other route, loopback is not enough. `may_view` lets any
+        // loopback request through with no token, which for reading a screen is
+        // the accepted model and for writing a file is not: it would let any
+        // process on this machine put bytes on the disk.
+        if self.token.is_empty() || head.token != self.token {
+            return drain_and_refuse(
+                stream,
+                (&mut *reader).take(len as u64),
+                403,
+                "an upload needs this run's token, even on loopback",
+            );
+        }
+        if let Err(why) = self.may_call(head.peer, &head.host, &head.origin, &head.token) {
+            return drain_and_refuse(stream, (&mut *reader).take(len as u64), 403, &why);
+        }
+        if !is_local(head.peer, &head.host) && !self.remote_uploads {
+            return drain_and_refuse(
+                stream,
+                (&mut *reader).take(len as u64),
+                403,
+                "uploads from off loopback need `trs80 serve --allow-upload`",
+            );
+        }
+        allowed(reader)?;
+        let mut body = (&mut *reader).take(len as u64);
+        match uploads.accept(&head.filename, len, &mut body) {
+            Ok(path) => {
+                // Always said: it is the one thing this server writes to disk.
+                let from = head.peer.map(|ip| ip.to_string()).unwrap_or_default();
+                diag::warn(format!(
+                    "serve: saved {} ({len} bytes) from {from}",
+                    path.display()
+                ));
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or_default()
+                    .to_string();
+                reply(
+                    stream,
+                    200,
+                    "application/json",
+                    serde_json::json!({ "name": name }).to_string().as_bytes(),
+                )
+            }
+            Err(e) => {
+                // Whatever was not read is drained, as for every refusal.
+                let code = match e {
+                    upload::UploadError::TooLarge | upload::UploadError::Spent => 413,
+                    upload::UploadError::Exists => 409,
+                    _ => 400,
+                };
+                drain_and_refuse(stream, body, code, &e.to_string())
+            }
+        }
+    }
+}
+
+/// A request's line and headers, as `handle` reads them before any route.
+struct Head {
+    method: String,
+    /// The route. The query is not part of it.
+    path: String,
+    /// Who is asking, from the kernel rather than from anything the request says.
+    peer: Option<IpAddr>,
+    /// What `Content-Length` claims. Absent and unreadable are told apart from zero: read as 0,
+    /// either made an empty file of an upload and reported success, and gave `/tool` an empty
+    /// body.
+    len: usize,
+    has_len: bool,
+    bad_len: bool,
+    /// With `host`, what says whether a browser POST came from our own page or someone else's.
+    origin: String,
+    host: String,
+    /// This run's token, from its header, or else from the query string.
+    token: String,
+    filename: String,
+    chunked: bool,
+}
+
+/// Read the request line and the headers, within the head's deadline.
+fn read_head(reader: &mut BufReader<Timed>, stream: &TcpStream) -> std::io::Result<Head> {
+    let mut line = String::new();
+    (&mut *reader).take(MAX_LINE).read_line(&mut line)?;
+    let mut parts = line.split_whitespace();
+    let method = parts.next().unwrap_or("").to_string();
+    let target = parts.next().unwrap_or("/");
+    // The query is not part of the route. Matching the raw target meant
+    // `/screen.png?1730000000000` reached the 404 arm — and that is exactly what
+    // the bundled page requests, cache-busting every frame, so its picture had
+    // never once loaded.
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let path = path.to_string();
+    // For the request log: the route, never the query, which is where the token rides.
+    ASKED.with(|a| *a.borrow_mut() = (diag::clean(&method), diag::clean(&path)));
+    // Who is asking, from the kernel rather than from anything the request says.
+    let peer = stream.peer_addr().ok().map(|a| a.ip());
+    // Not the two the page polls several times a second, which would bury everything
+    // else; and never the query, which is where the run token rides.
+    if !matches!(path.as_str(), "/screen.png" | "/screen.txt") {
+        trs80_host::diag::debug(|| {
+            let (method, path) = (diag::clean(&method), diag::clean(&path));
+            let from = peer.map(|ip| ip.to_string()).unwrap_or_default();
+            format!("http {method} {path} from {from}")
+        });
+    }
+
+    // Bounded in count as well as in what is read: a peer that never sends a blank line
+    // would otherwise keep this thread reading for as long as it cared to.
+    let mut len = 0usize;
+    let mut has_len = false;
+    let mut bad_len = false;
+    let mut origin = String::new();
+    let mut host = String::new();
+    let mut token = String::new();
+    let mut filename = String::new();
+    let mut chunked = false;
+    for _ in 0..MAX_HEADERS {
+        let mut h = String::new();
+        if (&mut *reader).take(MAX_LINE).read_line(&mut h)? == 0 || h.trim().is_empty() {
+            break;
+        }
+        let lower = h.to_ascii_lowercase();
+        if let Some(v) = lower.strip_prefix("content-length:") {
+            match v.trim().parse() {
+                Ok(n) => {
+                    len = n;
+                    has_len = true;
+                }
+                Err(_) => bad_len = true,
+            }
+        } else if let Some(v) = lower.strip_prefix("origin:") {
+            origin = v.trim().to_string();
+        } else if let Some(v) = lower.strip_prefix("host:") {
+            host = v.trim().to_string();
+        } else if lower.starts_with(TOKEN_HEADER) {
+            // Not lowercased: the value is compared byte for byte.
+            token = h[TOKEN_HEADER.len()..].trim().to_string();
+        } else if lower.starts_with(FILENAME_HEADER) {
+            filename = h[FILENAME_HEADER.len()..].trim().to_string();
+        } else if let Some(v) = lower.strip_prefix("transfer-encoding:") {
+            chunked = v.trim().eq_ignore_ascii_case("chunked");
+        }
+    }
+    // A header if the caller can set one, the query string if it cannot. The header
+    // wins so that a page carrying both is not weakened by a stale URL.
+    if token.is_empty() {
+        token = query_token(query);
+    }
+    Ok(Head {
+        method,
+        path,
+        peer,
+        len,
+        has_len,
+        bad_len,
+        origin,
+        host,
+        token,
+        filename,
+        chunked,
+    })
 }
 
 /// Let a request that passed every check send its body at its own pace: only the per-read
@@ -1545,7 +1600,6 @@ mod tests {
         }
     }
 
-    /// A served machine on a loopback port, with `adjust` applied to the server first.
     /// POST `body` to `/tool` with `headers` (each line ending in CRLF), and read the whole reply.
     fn post_tool(addr: std::net::SocketAddr, headers: &str, body: &str) -> String {
         let mut s = TcpStream::connect(addr).unwrap();
@@ -1560,6 +1614,46 @@ mod tests {
         out
     }
 
+    /// A refusal's words arrive whole even when the body they refuse was never read.
+    ///
+    /// A refused POST is answered before its body is read, and closing a socket with unread
+    /// bytes in it sends a reset that discards whatever reply the peer has not read yet. So the
+    /// body is drained first, and a client that sent a large one still reads why it was refused.
+    #[test]
+    fn a_refusal_arrives_whole_after_a_body_nobody_read() {
+        let (_session, addr) = served(|s| s);
+        // More than the sockets between the two ends hold, sent from its own thread as a client
+        // would while it waits for the answer.
+        let len = MAX_BODY;
+        let mut s = TcpStream::connect(addr).unwrap();
+        write!(
+            s,
+            "POST /tool HTTP/1.1\r\nHost: {addr}\r\nOrigin: http://evil.example\r\n\
+             Content-Length: {len}\r\n\r\n"
+        )
+        .unwrap();
+        let mut sender = s.try_clone().unwrap();
+        let body = std::thread::spawn(move || {
+            let chunk = vec![b'x'; 16 << 10];
+            for _ in 0..len / chunk.len() {
+                if sender.write_all(&chunk).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut out = String::new();
+        let read = s.read_to_string(&mut out);
+        body.join().unwrap();
+        read.unwrap_or_else(|e| panic!("the answer was lost: {e}"));
+        assert!(out.starts_with("HTTP/1.1 403"), "{:.200}", out);
+        assert!(
+            out.ends_with("\r\n\r\ncross-origin POST refused"),
+            "the explanation was lost: {:?}",
+            &out[out.len().saturating_sub(200)..]
+        );
+    }
+
+    /// A served machine on a loopback port, with `adjust` applied to the server first.
     fn served(adjust: impl FnOnce(Server) -> Server) -> (Session, std::net::SocketAddr) {
         let session = Session::spawn(
             MachineConfig::base_16k(),

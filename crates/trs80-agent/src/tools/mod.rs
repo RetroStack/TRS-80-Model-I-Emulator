@@ -44,16 +44,14 @@ use trs80_host::{RunRequest, Session, Speed};
 /// address reads as does not matter.
 const CALL_RETURN: u16 = 0x3000;
 
+mod check;
 mod file;
 mod request;
+use check::{check_container, check_deck, check_drive, disk_format_of, parse_reg, parse_reg8};
 pub use file::snapshot_from;
 pub use request::*;
-// `bad` and the small validators are part of the contract, not of the dispatcher,
-// but every handler here reaches for them.
-use request::{
-    bad, check_container, check_deck, check_drive, disk_format_of, parse_reg, parse_reg8, Waited,
-    CANCELLED_NOTE, TIMEOUT_NOTE,
-};
+// `bad` is part of the contract, not of the dispatcher, but every handler here reaches for it.
+use request::{bad, Waited, CANCELLED_NOTE, TIMEOUT_NOTE};
 
 /// How long a run, call or key wait may take when the request names no limit, in emulated
 /// milliseconds. Nothing may wedge the machine thread.

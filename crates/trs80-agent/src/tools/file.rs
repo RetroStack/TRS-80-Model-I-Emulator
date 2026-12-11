@@ -225,16 +225,16 @@ impl Agent {
                 format!("dropped {name:?}")
             }
             ("save", "snapshot") => {
-                let path = super::request::need_path(&r, "save snapshot")?;
+                let path = super::check::need_path(&r, "save snapshot")?;
                 let bytes = self.session.with(|ctx| {
                     postcard::to_allocvec(&ctx.machine.snapshot()).map_err(|e| e.to_string())
                 });
-                let replaced = super::request::write_file(&path, &bytes.map_err(bad)?)?;
-                format!("{} {}", super::request::wrote(replaced), path.display())
+                let replaced = super::check::write_file(&path, &bytes.map_err(bad)?)?;
+                format!("{} {}", super::check::wrote(replaced), path.display())
             }
             ("load", "snapshot") => {
-                let path = super::request::need_path(&r, "load snapshot")?;
-                let bytes = super::request::read_file(&path)?;
+                let path = super::check::need_path(&r, "load snapshot")?;
+                let bytes = super::check::read_file(&path)?;
                 let shown = path.display().to_string();
                 let snap = snapshot_from(&bytes).map_err(|e| bad(format!("{shown}: {e}")))?;
                 self.session
@@ -244,7 +244,7 @@ impl Agent {
                 format!("restored {}", path.display())
             }
             ("load", "bas") => {
-                let src = super::request::source_or_path(&r, "load bas")?;
+                let src = super::check::source_or_path(&r, "load bas")?;
                 if r.r#type {
                     // The old path, kept for a machine that is not at READY: type the
                     // program in through the keyboard. Correct, but it costs about
@@ -277,7 +277,7 @@ impl Agent {
                 match &r.path {
                     Some(p) => {
                         let lines = program.lines.len();
-                        if super::request::write_file(p, text.as_bytes())? {
+                        if super::check::write_file(p, text.as_bytes())? {
                             format!("replaced {} with {lines} line(s)", p.display())
                         } else {
                             format!("wrote {lines} line(s) to {}", p.display())
@@ -290,8 +290,8 @@ impl Agent {
             // unlike `bas` and `asm` it can only arrive as a path — `source` is a
             // `String`.
             ("load", "cmd") => {
-                let path = &super::request::need_path(&r, "load cmd")?;
-                let bytes = super::request::read_file(path)?;
+                let path = &super::check::need_path(&r, "load cmd")?;
+                let bytes = super::check::read_file(path)?;
                 let image = trs80_asm::out::read_cmd(&bytes)
                     .map_err(|e| bad(format!("{}: {e}", path.display())))?;
                 self.program = Some(image.clone());
@@ -305,7 +305,7 @@ impl Agent {
                     "segments": image.segments.len(),
                     "not_stored": lost,
                 }));
-                let entry = super::request::entry_note(image.entry);
+                let entry = super::check::entry_note(image.entry);
                 let missing = if lost.is_empty() {
                     String::new()
                 } else {
@@ -368,15 +368,15 @@ impl Agent {
                     "bytes": n,
                     "segments": image.segments.len(),
                 }));
-                let entry = super::request::entry_note(image.entry);
-                if super::request::write_file(path, &bytes)? {
+                let entry = super::check::entry_note(image.entry);
+                if super::check::write_file(path, &bytes)? {
                     format!("replaced {} with {n} bytes{entry}", path.display())
                 } else {
                     format!("wrote {n} bytes{entry} to {}", path.display())
                 }
             }
             ("load", "asm") => {
-                let src = super::request::source_or_path(&r, "load asm")?;
+                let src = super::check::source_or_path(&r, "load asm")?;
                 // A source file may INCLUDE its neighbours; a `source` string has no
                 // directory to resolve against, so INCLUDE is only available when a
                 // path was given. The crate never names a filesystem itself.
@@ -405,7 +405,7 @@ impl Agent {
                     dir.map(|d| -> trs80_asm::IncludeResolver {
                         Box::new(move |name: &str| {
                             let path = root.resolve(&d.join(name)).map_err(|e| e.to_string())?;
-                            super::request::read_text(&path).map_err(|e| e.to_string())
+                            super::check::read_text(&path).map_err(|e| e.to_string())
                         })
                     }),
                 );
@@ -428,7 +428,7 @@ impl Agent {
                 self.seen = None;
 
                 let report = &built.report;
-                let entry = super::request::entry_note(report.entry);
+                let entry = super::check::entry_note(report.entry);
                 // The same facts, typed — now including where each segment went, which
                 // this arm used to discard, and what did not stay written.
                 data = Some(serde_json::json!({
@@ -548,14 +548,14 @@ impl Agent {
                 }
                 match &r.path {
                     Some(p) => {
-                        let replaced = super::request::write_file(p, text.as_bytes())?;
-                        format!("{} {}", super::request::wrote(replaced), p.display())
+                        let replaced = super::check::write_file(p, text.as_bytes())?;
+                        format!("{} {}", super::check::wrote(replaced), p.display())
                     }
                     None => text,
                 }
             }
             ("load", "disk") => {
-                let path = super::request::need_path(&r, "load disk")?;
+                let path = super::check::need_path(&r, "load disk")?;
                 let drive = check_drive(r.drive)?;
                 // With no controller the image is kept and reaches no drive, and the reply
                 // used to say "loaded" all the same.
@@ -601,7 +601,7 @@ impl Agent {
                 }
             }
             ("save", "disk") => {
-                let path = super::request::need_path(&r, "save disk")?;
+                let path = super::check::need_path(&r, "save disk")?;
                 let drive = check_drive(r.drive)?;
                 // Unlike reading, where the container is always sniffed, writing goes by
                 // the extension — here the name is the instruction.
@@ -612,14 +612,14 @@ impl Agent {
                 self.session
                     .with(move |ctx| ctx.disk.save_as(&ctx.machine, drive, &path, format, force))
                     .map_err(|e| bad(e.to_string()))?;
-                let wrote = super::request::wrote(replaced);
+                let wrote = super::check::wrote(replaced);
                 format!("{wrote} {shown} as {}", format.name())
             }
             // A freshly formatted disk, written to `path` and put in the drive, as this machine
             // formats one (`trs80_host::disk::blank_for`). The window and the CLI could make one
             // and the agent could not. An existing file is kept unless `force`.
             ("new", "disk") => {
-                let path = super::request::need_path(&r, "new disk")?;
+                let path = super::check::need_path(&r, "new disk")?;
                 let drive = check_drive(r.drive)?;
                 let shown = path.display().to_string();
                 let force = r.force;
@@ -651,7 +651,7 @@ impl Agent {
                 }
             }
             ("load", "cas" | "wav" | "cpt" | "tape") => {
-                let path = super::request::need_path(&r, "load tape")?;
+                let path = super::check::need_path(&r, "load tape")?;
                 let deck = check_deck(r.deck)?;
                 check_container(kind, &path)?;
                 // How the machine loads it, from the tape: the browser view shows this reply.
@@ -673,7 +673,7 @@ impl Agent {
                 }
             }
             ("save", "cas" | "wav" | "cpt" | "tape") => {
-                let path = super::request::need_path(&r, "save tape")?;
+                let path = super::check::need_path(&r, "save tape")?;
                 check_container(kind, &path)?;
                 let (shown, replaced) = (path.display().to_string(), path.exists());
                 let n = self

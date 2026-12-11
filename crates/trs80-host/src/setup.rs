@@ -184,6 +184,16 @@ pub struct Model {
     from_preset: Option<&'static str>,
 }
 
+/// Fit or remove one of the interface's cards. Fitting one fits the interface; removing one
+/// leaves the interface as it was. The clock, the RS-232 card and the controller each wrote this.
+fn fit_card(cfg: &mut MachineConfig, on: bool, card: fn(&mut EiConfig) -> &mut bool) {
+    if on {
+        *card(ei_or_default(cfg)) = true;
+    } else if let Some(ei) = &mut cfg.ei {
+        *card(ei) = false;
+    }
+}
+
 fn ei_or_default(cfg: &mut MachineConfig) -> &mut EiConfig {
     cfg.ei.get_or_insert_with(EiConfig::default)
 }
@@ -276,13 +286,7 @@ impl Model {
                 ei_or_default(cfg);
             }
             Edit::Ei(false) => cfg.ei = None,
-            Edit::Rtc(on) => {
-                if on {
-                    ei_or_default(cfg).rtc = true;
-                } else if let Some(ei) = &mut cfg.ei {
-                    ei.rtc = false;
-                }
-            }
+            Edit::Rtc(on) => fit_card(cfg, on, |ei| &mut ei.rtc),
             Edit::Printer(p) => {
                 cfg.printer = if p == Printer::Capturing {
                     PrinterConfig::Capture
@@ -297,20 +301,8 @@ impl Model {
                     ei_or_default(cfg).printer_port = true;
                 }
             }
-            Edit::Rs232(on) => {
-                if on {
-                    ei_or_default(cfg).rs232 = true;
-                } else if let Some(ei) = &mut cfg.ei {
-                    ei.rs232 = false;
-                }
-            }
-            Edit::Controller(on) => {
-                if on {
-                    ei_or_default(cfg).disk.fitted = true;
-                } else if let Some(ei) = &mut cfg.ei {
-                    ei.disk.fitted = false;
-                }
-            }
+            Edit::Rs232(on) => fit_card(cfg, on, |ei| &mut ei.rs232),
+            Edit::Controller(on) => fit_card(cfg, on, |ei| &mut ei.disk.fitted),
             Edit::Doubler(d) => {
                 if d == Doubler::None {
                     if let Some(ei) = &mut cfg.ei {

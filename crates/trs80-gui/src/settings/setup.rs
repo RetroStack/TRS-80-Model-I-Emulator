@@ -88,6 +88,96 @@ use trs80_core::DRIVE_TRACKS as TRACK_CHOICES;
 /// The smallest the Setup window may be made.
 pub(crate) const MIN_SETUP: egui::Vec2 = egui::vec2(480.0, 360.0);
 
+/// A row's label: its words, and whether the row differs from the running machine.
+pub(crate) struct RowLabel {
+    text: String,
+    changed: bool,
+}
+
+/// The rows of a [`section`], in the label column every section shares.
+pub(crate) struct Rows<'u> {
+    ui: &'u mut egui::Ui,
+}
+
+impl Rows<'_> {
+    /// One row: `label` in the label column, the control `control` draws beside it, and `info`,
+    /// what the row is for, as that control's hover text. Empty `info` adds none.
+    ///
+    /// A `•` comes before a label that differs from the running machine. `•` and not `●`: the
+    /// filled circle is in Hack, which is the *monospace* family, and this is proportional text
+    /// — so it rendered as `◻`, epaint's replacement box. See the glyph test in `lib.rs`.
+    pub(crate) fn row(
+        &mut self,
+        label: RowLabel,
+        info: &str,
+        control: impl FnOnce(&mut egui::Ui) -> egui::Response,
+    ) {
+        self.ui.horizontal(|ui| {
+            if label.changed {
+                ui.colored_label(crate::theme::warn(ui.visuals()), "•")
+                    .on_hover_text("changed — the machine has to restart");
+            }
+            ui.label(label.text);
+        });
+        let response = control(self.ui);
+        if !info.is_empty() {
+            response.on_hover_text(info);
+        }
+        self.ui.end_row();
+    }
+}
+
+/// One part of a tab: a heading and a rule, so one piece of hardware stops where the next
+/// begins; its rows, in the label column every section shares; and `footer` under them, when
+/// there is one.
+pub(crate) fn section(
+    ui: &mut egui::Ui,
+    header: &str,
+    footer: Option<&str>,
+    rows: impl FnOnce(&mut Rows),
+) {
+    App::group(ui, header);
+    App::grid(header).show(ui, |ui| rows(&mut Rows { ui }));
+    if let Some(footer) = footer {
+        ui.small(footer);
+    }
+}
+
+/// A combo box over `options`, each shown by `name`, with `now` selected, and what was picked when
+/// it differs. `label` is what a screen reader calls it. RAM, Doubler, Tracks and the jumper each
+/// wrote this out.
+fn enum_combo<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    salt: impl std::hash::Hash,
+    now: T,
+    options: impl IntoIterator<Item = T>,
+    name: impl Fn(T) -> String,
+    label: &str,
+) -> (egui::Response, Option<T>) {
+    let mut value = now;
+    let shown = name(now);
+    let response = egui::ComboBox::from_id_salt(salt)
+        .selected_text(shown.clone())
+        .show_ui(ui, |ui| {
+            for option in options {
+                ui.selectable_value(&mut value, option, name(option));
+            }
+        })
+        .response;
+    crate::named(&response, label, &shown);
+    (response, (value != now).then_some(value))
+}
+
+/// A checkbox for one setting, and its new value when it was clicked. `name` is what a screen
+/// reader calls it. Seven rows wrote this out.
+fn tick(ui: &mut egui::Ui, now: bool, text: &str, name: &str) -> (egui::Response, Option<bool>) {
+    let mut on = now;
+    let response = ui.checkbox(&mut on, text);
+    crate::ticked(&response, on, name);
+    let changed = response.changed().then_some(on);
+    (response, changed)
+}
+
 fn track_label(tracks: u8) -> String {
     let what = match tracks {
         35 => " — what TRSDOS formats",
@@ -167,19 +257,13 @@ impl App {
         });
     }
 
-    /// A `•` in the label column for a row that differs from the running machine.
-    ///
-    /// `•` and not `●`: the filled circle is in Hack, which is the *monospace* family,
-    /// and this is proportional text — so it rendered as `◻`, epaint's replacement box.
-    /// See the glyph test in `lib.rs`.
-    fn row(&self, ui: &mut egui::Ui, field: Field, label: &str) {
-        ui.horizontal(|ui| {
-            if self.model.differs(field) {
-                ui.colored_label(crate::theme::warn(ui.visuals()), "•")
-                    .on_hover_text("changed — the machine has to restart");
-            }
-            ui.label(label);
-        });
+    /// A row's label, marked when the row differs from the running machine. Made before the row
+    /// is drawn, so the row's control can then change the model.
+    fn label(&self, field: Field, text: &str) -> RowLabel {
+        RowLabel {
+            text: text.to_string(),
+            changed: self.model.differs(field),
+        }
     }
 
     /// A heading and a rule, so one piece of hardware stops where the next begins.
@@ -208,79 +292,85 @@ impl App {
     }
 
     fn machine_tab(&mut self, ui: &mut egui::Ui) {
-        Self::group(ui, "The machine");
-        Self::grid("machine-core").show(ui, |ui| {
-            self.row(ui, Field::Preset, "Start from");
-            ui.horizontal(|ui| {
-                let current = self
-                    .model
-                    .matched_preset()
-                    .map(|n| n.to_string())
-                    .unwrap_or_else(|| match self.model.diverged_from() {
-                        Some(from) => format!("{from} + changes"),
-                        None => String::from("Custom"),
-                    });
-                // `from_id_salt`, not `from_label`: in a grid the label is its own
-                // cell, and `from_label` derives the widget id from the label text —
-                // so two combos with the same label would share an id and open
-                // together.
-                let shown = current.clone();
-                let matched = self.model.matched_preset();
-                let picked = egui::ComboBox::from_id_salt("preset")
-                    .selected_text(current)
-                    .width(300.0)
-                    .show_ui(ui, |ui| {
-                        for name in MachineConfig::PRESETS {
-                            let cfg = MachineConfig::preset(name).unwrap();
-                            let text = format!("{name} — {}", cfg.describe());
-                            if crate::choice(ui, matched == Some(*name), text).clicked() {
-                                self.model.set(Edit::Preset(name));
-                            }
-                        }
+        section(ui, "The machine", None, |rows| {
+            rows.row(
+                self.label(Field::Preset, "Start from"),
+                "a machine: how much RAM and what is on the bus. Modifications like the \
+                 lowercase mod are kept.",
+                |ui| {
+                    ui.horizontal(|ui| {
+                        let current = self
+                            .model
+                            .matched_preset()
+                            .map(|n| n.to_string())
+                            .unwrap_or_else(|| match self.model.diverged_from() {
+                                Some(from) => format!("{from} + changes"),
+                                None => String::from("Custom"),
+                            });
+                        // `from_id_salt`, not `from_label`: in a grid the label is its own
+                        // cell, and `from_label` derives the widget id from the label text —
+                        // so two combos with the same label would share an id and open
+                        // together.
+                        let shown = current.clone();
+                        let matched = self.model.matched_preset();
+                        let picked = egui::ComboBox::from_id_salt("preset")
+                            .selected_text(current)
+                            .width(300.0)
+                            .show_ui(ui, |ui| {
+                                for name in MachineConfig::PRESETS {
+                                    let cfg = MachineConfig::preset(name).unwrap();
+                                    let text = format!("{name} — {}", cfg.describe());
+                                    if crate::choice(ui, matched == Some(*name), text).clicked() {
+                                        self.model.set(Edit::Preset(name));
+                                    }
+                                }
+                            })
+                            .response;
+                        crate::named(&picked, "Start from", &shown);
+                        picked
                     })
-                    .response
-                    .on_hover_text(
-                        "a machine: how much RAM and what is on the bus. \
-                         Modifications like the lowercase mod are kept.",
+                    .inner
+                },
+            );
+            rows.row(
+                self.label(Field::Ram, "RAM"),
+                "everything above 0x7FFF is on the Expansion Interface bus",
+                |ui| {
+                    let now = self.model.config().ram;
+                    let (r, picked) = enum_combo(
+                        ui,
+                        "ram",
+                        now,
+                        RamSize::ALL,
+                        |r| r.name().to_string(),
+                        "RAM",
                     );
-                crate::named(&picked, "Start from", &shown);
-            });
-            ui.end_row();
-
-            self.row(ui, Field::Ram, "RAM");
-            let mut ram = self.model.config().ram;
-            let shown = ram.name();
-            let picked = egui::ComboBox::from_id_salt("ram")
-                .selected_text(ram.name())
-                .show_ui(ui, |ui| {
-                    for r in RamSize::ALL {
-                        ui.selectable_value(&mut ram, r, r.name());
+                    if let Some(ram) = picked {
+                        self.model.set(Edit::Ram(ram));
                     }
-                })
-                .response
-                .on_hover_text("everything above 0x7FFF is on the Expansion Interface bus");
-            crate::named(&picked, "RAM", shown);
-            if ram != self.model.config().ram {
-                self.model.set(Edit::Ram(ram));
-            }
-            ui.end_row();
-
-            self.row(ui, Field::Lowercase, "Lowercase modification");
-            let mut on = self.model.config().lowercase_mod;
-            let tick = ui.checkbox(&mut on, "fitted").on_hover_text(format!(
+                    r
+                },
+            );
+            let lowercase = format!(
                 "{}. Fits any machine, which is why it is not a preset.",
                 trs80_core::config::LOWERCASE_MOD_IS
-            ));
-            crate::ticked(&tick, on, "Lowercase modification fitted");
-            if tick.changed() {
-                self.model.set(Edit::Lowercase(on));
-            }
-            ui.end_row();
+            );
+            rows.row(
+                self.label(Field::Lowercase, "Lowercase modification"),
+                &lowercase,
+                |ui| {
+                    let now = self.model.config().lowercase_mod;
+                    let (r, ticked) = tick(ui, now, "fitted", "Lowercase modification fitted");
+                    if let Some(on) = ticked {
+                        self.model.set(Edit::Lowercase(on));
+                    }
+                    r
+                },
+            );
         });
 
-        Self::group(ui, "Memory at power-on");
-        Self::grid("machine-memory").show(ui, |ui| {
-                self.row(ui, Field::RamFill, "RAM at power-on");
+        section(ui, "Memory at power-on", None, |rows| {
+            rows.row(self.label(Field::RamFill, "RAM at power-on"), "", |ui| {
                 ui.vertical(|ui| {
                     let now = self.model.config().ram_fill;
                     if ui.radio(matches!(now, RamFill::Zero), "zeroed").clicked() {
@@ -341,134 +431,144 @@ impl App {
                             }
                         }
                     });
-                });
-                ui.end_row();
+                })
+                .response
+            });
         });
 
-        Self::group(ui, "Expansion Interface");
         // Every card stays visible and enabled with the interface unticked, because
         // ticking one fits the interface for you — which is the route the disk panel's
         // own help text sends a newcomer down. Hiding them would close it.
-        Self::grid("machine-ei").show(ui, |ui| {
-            self.row(ui, Field::Ei, "Expansion Interface");
-            let mut ei = self.model.config().has_ei();
-            let tick = ui
-                .checkbox(&mut ei, "fitted")
-                .on_hover_text(format!("{} all live on it", trs80_core::config::EI_CARRIES));
-            crate::ticked(&tick, ei, "Expansion Interface fitted");
-            if tick.changed() {
-                self.model.set(Edit::Ei(ei));
-            }
-            ui.end_row();
-
-            self.row(ui, Field::Rtc, "Real-time clock");
-            let mut on = self.model.config().ei.is_some_and(|e| e.rtc);
-            let tick = ui.checkbox(&mut on, "40 Hz interrupt").on_hover_text(
-                "without it, and without the controller, the Z80's INT line has no source at all",
-            );
-            crate::ticked(&tick, on, "Real-time clock 40 Hz interrupt");
-            if tick.changed() {
-                self.model.set(Edit::Rtc(on));
-            }
-            ui.end_row();
-
-            self.row(ui, Field::Printer, "Parallel printer");
-            ui.vertical(|ui| {
-                let now = self.model.printer();
-                for p in [Printer::None, Printer::Fitted, Printer::Capturing] {
-                    if ui.radio(now == p, p.describe()).clicked() && now != p {
-                        self.model.set(Edit::Printer(p));
+        section(ui, "Expansion Interface", None, |rows| {
+            let carries = format!("{} all live on it", trs80_core::config::EI_CARRIES);
+            rows.row(
+                self.label(Field::Ei, "Expansion Interface"),
+                &carries,
+                |ui| {
+                    let now = self.model.config().has_ei();
+                    let (r, ticked) = tick(ui, now, "fitted", "Expansion Interface fitted");
+                    if let Some(on) = ticked {
+                        self.model.set(Edit::Ei(on));
                     }
-                }
+                    r
+                },
+            );
+            rows.row(
+                self.label(Field::Rtc, "Real-time clock"),
+                "without it, and without the controller, the Z80's INT line has no source at all",
+                |ui| {
+                    let now = self.model.config().ei.is_some_and(|e| e.rtc);
+                    let (r, ticked) = tick(
+                        ui,
+                        now,
+                        "40 Hz interrupt",
+                        "Real-time clock 40 Hz interrupt",
+                    );
+                    if let Some(on) = ticked {
+                        self.model.set(Edit::Rtc(on));
+                    }
+                    r
+                },
+            );
+            rows.row(self.label(Field::Printer, "Parallel printer"), "", |ui| {
+                ui.vertical(|ui| {
+                    let now = self.model.printer();
+                    for p in [Printer::None, Printer::Fitted, Printer::Capturing] {
+                        if ui.radio(now == p, p.describe()).clicked() && now != p {
+                            self.model.set(Edit::Printer(p));
+                        }
+                    }
+                })
+                .response
             });
-            ui.end_row();
-
-            self.row(ui, Field::Rs232, "RS-232 card");
-            let mut on = self.model.config().ei.is_some_and(|e| e.rs232);
             // Fitting the card here only fits the card. What it is plugged into is on the
             // Storage tab, which changes it without a restart.
-            let tick = ui.checkbox(&mut on, "fitted").on_hover_text(
+            rows.row(
+                self.label(Field::Rs232, "RS-232 card"),
                 "the card itself, on ports E8–EB. What is on the other end is chosen on \
                  the Storage tab, or with --serial on the command line",
+                |ui| {
+                    let now = self.model.config().ei.is_some_and(|e| e.rs232);
+                    let (r, ticked) = tick(ui, now, "fitted", "RS-232 card fitted");
+                    if let Some(on) = ticked {
+                        self.model.set(Edit::Rs232(on));
+                    }
+                    r
+                },
             );
-            crate::ticked(&tick, on, "RS-232 card fitted");
-            if tick.changed() {
-                self.model.set(Edit::Rs232(on));
-            }
-            ui.end_row();
-
-            self.row(ui, Field::Controller, "Floppy controller");
-            let mut on = self.model.disk().fitted;
-            let tick = ui.checkbox(&mut on, "fitted");
-            crate::ticked(&tick, on, "Floppy controller fitted");
-            if tick.changed() {
-                self.model.set(Edit::Controller(on));
-            }
-            ui.end_row();
-
+            rows.row(
+                self.label(Field::Controller, "Floppy controller"),
+                "",
+                |ui| {
+                    let now = self.model.disk().fitted;
+                    let (r, ticked) = tick(ui, now, "fitted", "Floppy controller fitted");
+                    if let Some(on) = ticked {
+                        self.model.set(Edit::Controller(on));
+                    }
+                    r
+                },
+            );
             if self.model.disk().fitted {
-                self.row(ui, Field::Doubler, "Doubler");
-                let mut d = self.model.disk().doubler;
-                let shown = d.describe();
-                let picked = egui::ComboBox::from_id_salt("doubler")
-                    .selected_text(d.describe())
-                    .show_ui(ui, |ui| {
-                        for option in Doubler::ALL {
-                            ui.selectable_value(&mut d, option, option.describe());
+                rows.row(
+                    self.label(Field::Doubler, "Doubler"),
+                    "double density, and the only route to side 1",
+                    |ui| {
+                        let now = self.model.disk().doubler;
+                        let name = |d: Doubler| d.describe().to_string();
+                        let (r, picked) =
+                            enum_combo(ui, "doubler", now, Doubler::ALL, name, "Doubler");
+                        if let Some(d) = picked {
+                            self.model.set(Edit::Doubler(d));
                         }
-                    })
-                    .response
-                    .on_hover_text("double density, and the only route to side 1");
-                crate::named(&picked, "Doubler", shown);
-                if d != self.model.disk().doubler {
-                    self.model.set(Edit::Doubler(d));
-                }
-                ui.end_row();
+                        r
+                    },
+                );
             }
         });
 
         self.warnings_about(ui, |f| f == Field::Ei);
 
         if self.model.disk().fitted {
-            Self::group(ui, "Drives");
-            Self::grid("machine-drives").show(ui, |ui| {
+            section(ui, "Drives", None, |rows| {
                 // Four checkboxes, not a count. The slider this replaces could not
                 // express drives 0 and 2 — a perfectly legal cable — and touching it
                 // silently moved a disk off drive 2 onto a drive that no longer
                 // existed.
                 for n in 0..4 {
-                    self.row(ui, Field::Drive(n), &format!("Drive {n}"));
-                    ui.horizontal(|ui| {
-                        let spec = self.model.disk().drives[n];
-                        let mut present = spec.present;
-                        let tick = ui.checkbox(&mut present, "on the cable");
-                        crate::ticked(&tick, present, &format!("Drive {n} on the cable"));
-                        if tick.changed() {
-                            self.model.set(Edit::DrivePresent(n, present));
-                        }
-                        if present {
-                            let mut tracks = spec.tracks;
-                            let shown = track_label(tracks);
-                            let picked = egui::ComboBox::from_id_salt(("tracks", n))
-                                .selected_text(track_label(tracks))
-                                .show_ui(ui, |ui| {
-                                    for t in TRACK_CHOICES {
-                                        ui.selectable_value(&mut tracks, t, track_label(t));
-                                    }
-                                })
-                                .response
-                                .on_hover_text(
-                                    "how far the head can seek. A 40-track disk in a \
+                    rows.row(
+                        self.label(Field::Drive(n), &format!("Drive {n}")),
+                        "",
+                        |ui| {
+                            ui.horizontal(|ui| {
+                                let spec = self.model.disk().drives[n];
+                                let cable = format!("Drive {n} on the cable");
+                                let (_, ticked) = tick(ui, spec.present, "on the cable", &cable);
+                                if let Some(on) = ticked {
+                                    self.model.set(Edit::DrivePresent(n, on));
+                                }
+                                if ticked.unwrap_or(spec.present) {
+                                    let name = format!("Drive {n} tracks");
+                                    let (r, picked) = enum_combo(
+                                        ui,
+                                        ("tracks", n),
+                                        spec.tracks,
+                                        TRACK_CHOICES,
+                                        track_label,
+                                        &name,
+                                    );
+                                    r.on_hover_text(
+                                        "how far the head can seek. A 40-track disk in a \
                                      35-track drive genuinely cannot read its outer \
                                      tracks, exactly as it could not in 1979.",
-                                );
-                            crate::named(&picked, &format!("Drive {n} tracks"), &shown);
-                            if tracks != spec.tracks {
-                                self.model.set(Edit::DriveTracks(n, tracks));
-                            }
-                        }
-                    });
-                    ui.end_row();
+                                    );
+                                    if let Some(tracks) = picked {
+                                        self.model.set(Edit::DriveTracks(n, tracks));
+                                    }
+                                }
+                            })
+                            .response
+                        },
+                    );
                 }
             });
         }
@@ -754,73 +854,65 @@ impl App {
         }
         ui.small("Set with --rom A B or --rom-image on the command line.");
 
-        Self::group(ui, "Character generators");
-        egui::Grid::new("roms")
-            .num_columns(2)
-            .spacing([16.0, 6.0])
-            .show(ui, |ui| {
-                self.row(ui, Field::CharSet, "Character generator");
-                self.charset_row(ui, "charset", false);
-                ui.end_row();
-
-                self.row(ui, Field::CharSetB, "Second generator");
-                self.charset_row(ui, "charset-b", true);
-                ui.end_row();
-
-                self.row(ui, Field::Chargen, "Jumper JP4/JP5");
-                let mut j = self.model.config().video.chargen;
-                let shown = j.describe();
-                let picked = egui::ComboBox::from_id_salt("chargen")
-                    .selected_text(j.describe())
-                    .show_ui(ui, |ui| {
-                        for option in CharGenJumper::ALL {
-                            ui.selectable_value(&mut j, option, option.describe());
-                        }
-                    })
-                    .response
-                    .on_hover_text("which generator is wired up, or whether port FF chooses");
-                crate::named(&picked, "Jumper JP4/JP5", shown);
-                if j != self.model.config().video.chargen {
-                    self.model.set(Edit::Chargen(j));
-                }
-                ui.end_row();
+        section(ui, "Character generators", None, |rows| {
+            rows.row(
+                self.label(Field::CharSet, "Character generator"),
+                "",
+                |ui| self.charset_row(ui, "charset", false),
+            );
+            rows.row(self.label(Field::CharSetB, "Second generator"), "", |ui| {
+                self.charset_row(ui, "charset-b", true)
             });
+            rows.row(
+                self.label(Field::Chargen, "Jumper JP4/JP5"),
+                "which generator is wired up, or whether port FF chooses",
+                |ui| {
+                    let now = self.model.config().video.chargen;
+                    let name = |j: CharGenJumper| j.describe().to_string();
+                    let all = CharGenJumper::ALL;
+                    let (r, picked) = enum_combo(ui, "chargen", now, all, name, "Jumper JP4/JP5");
+                    if let Some(j) = picked {
+                        self.model.set(Edit::Chargen(j));
+                    }
+                    r
+                },
+            );
+        });
         self.warnings_about(ui, |f| f == Field::Chargen);
 
-        Self::group(ui, "Timing");
-        Self::grid("video-timing").show(ui, |ui| {
-            self.row(ui, Field::AllowWide, "Wide mode");
-            let mut wide = self.model.config().video.allow_wide;
-            let tick = ui
-                .checkbox(&mut wide, "honour port FF bit 3")
-                .on_hover_text("32 double-width columns, which some programs switch to");
-            crate::ticked(&tick, wide, "Wide mode: honour port FF bit 3");
-            if tick.changed() {
-                self.model.set(Edit::AllowWide(wide));
-            }
-            ui.end_row();
-
-            self.row(ui, Field::GlyphLine, "Glyph first line");
-            let mut first = self.model.config().video.glyph_first_line as u32;
-            if ui
-                .add(egui::DragValue::new(&mut first).range({
+        section(ui, "Timing", None, |rows| {
+            rows.row(
+                self.label(Field::AllowWide, "Wide mode"),
+                "32 double-width columns, which some programs switch to",
+                |ui| {
+                    let now = self.model.config().video.allow_wide;
+                    let what = "honour port FF bit 3";
+                    let (r, ticked) = tick(ui, now, what, "Wide mode: honour port FF bit 3");
+                    if let Some(on) = ticked {
+                        self.model.set(Edit::AllowWide(on));
+                    }
+                    r
+                },
+            );
+            rows.row(
+                self.label(Field::GlyphLine, "Glyph first line"),
+                "which of the twelve scanlines of a cell the eight glyph rows start on. 0 is \
+                 top-aligned, which leaves the inter-line gap real hardware shows.",
+                |ui| {
+                    let mut first = self.model.config().video.glyph_first_line as u32;
                     let lines = trs80_core::GLYPH_FIRST_LINES;
-                    u32::from(*lines.start())..=u32::from(*lines.end())
-                }))
-                .on_hover_text(
-                    "which of the twelve scanlines of a cell the eight glyph rows \
-                         start on. 0 is top-aligned, which leaves the inter-line gap \
-                         real hardware shows.",
-                )
-                .changed()
-            {
-                self.model.set(Edit::GlyphFirstLine(first as u8));
-            }
-            ui.end_row();
+                    let range = u32::from(*lines.start())..=u32::from(*lines.end());
+                    let r = ui.add(egui::DragValue::new(&mut first).range(range));
+                    if r.changed() {
+                        self.model.set(Edit::GlyphFirstLine(first as u8));
+                    }
+                    r
+                },
+            );
         });
     }
 
-    fn charset_row(&mut self, ui: &mut egui::Ui, salt: &str, second: bool) {
+    fn charset_row(&mut self, ui: &mut egui::Ui, salt: &str, second: bool) -> egui::Response {
         let now = if second {
             self.model.pending().charset_b.clone()
         } else {
@@ -882,6 +974,7 @@ impl App {
             "Character generator"
         };
         crate::named(&picked.response, name, &shown);
+        picked.response
     }
 
     /// How the picture is drawn. None of it touches the machine.

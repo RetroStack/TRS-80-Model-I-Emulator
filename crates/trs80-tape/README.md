@@ -40,6 +40,12 @@ assert!(report.baud.abs_diff(500) < 20);
 | `wav_to_pulses` / `pulses_to_wav` | `.WAV` — read liberally (8/16/24/32-bit integer, 32- and 64-bit float, A-law and µ-law, extensible, mono or stereo, any rate), written narrowly (8-bit mono at 11,025 Hz, which is what xtrs accepts) |
 | `parse_tape` / `basic_tape` / `system_tape` / `level1_tape` | the framing above the bits: a BASIC tape's `D3 D3 D3` and one name byte, a SYSTEM tape's `55` records and additive checksum, and Level I's own frame, an address header, the bytes and a negated sum, read off its ROM |
 | `segment` / `describe` | what a tape *sounded* like, as a few lines of tones with pitch and duration — because an agent cannot listen to a waveform |
+| `TapeFile` / `SystemRecord` | what `parse_tape` found: a BASIC, SYSTEM or Level I tape, and a SYSTEM tape's records |
+| `Format` / `Decoded` | which of the three containers a file is, with one way into and out of each, and what reading one found |
+| `TapeError` / `WavError` | why a tape could not be read or written |
+| `CPU_HZ`, `LEVEL_MV`, `LEADER_BYTE`, `LEADER_LEN`, `LEADER_LEN_LEVEL1`, `SYNC_BYTE`, `LEAD_IN` | the clock, the cassette port's voltages, and the leader and sync every tape opens with |
+
+The types these name are public too; `cargo doc -p trs80-tape --open` lists every one.
 
 Several published descriptions of this format are wrong and the code says so where it
 matters. The encoding is a clock/data pulse train of roughly 256 µs spikes, not FSK and

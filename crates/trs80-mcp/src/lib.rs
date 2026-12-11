@@ -1,6 +1,6 @@
 //! A Model Context Protocol server over stdio.
 //!
-//! The protocol surface an emulator needs is small — `initialize`, `tools/list`,
+//! The protocol surface an emulator needs is small — `initialize`, `ping`, `tools/list`,
 //! `tools/call`, `resources/list`, `resources/read` — so it is implemented directly
 //! rather than through an SDK. That keeps the dependency footprint at serde_json and
 //! makes the wire format visible at the point where it matters.

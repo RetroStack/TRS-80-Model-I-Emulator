@@ -55,6 +55,12 @@ blocks the machine at all.
 | `keychain` | a secret such as an API key kept in the system's own store, through a program it already has: `security` on macOS, `secret-tool` on Linux, the PasswordVault through Windows PowerShell 5.1. The secret goes in on standard input and never in an argument; `Keychain::system()` is `None` where there is no store |
 | `diag` | what the program says about itself on stderr: `warn` always, `debug` only when `TRS80_LOG` is set (and then the line is built), `place` to strip a URL's query before it is logged; `build_commit` and `version`, the commit the build was made from when it named one (`TRS80_BUILD_COMMIT`) and the version with it as semver build metadata. Never stdout, never a header, body or key |
 | `HostError` | a bad config, or a machine thread that has stopped |
+| `Settings` / `settings` | what `trs80.toml` holds, and reading and writing it whole |
+| `DosLibrary` / `dos` | where catalogued operating systems are looked for and kept: `--disk-dir`, `$TRS80_DISK_DIR`, then `./disks` |
+| `screen`, `lamps`, `readout` | what the desktop window and both phones draw the same way: the screen's colours, the row of lamps and the register readout |
+| `paste`, `restart`, `doctor` | text turned into keys at the ROM's pace, what a rebuilt machine keeps and loses, and `trs80 doctor`'s report |
+
+The types these name are public too; `cargo doc -p trs80-host --open` lists every one.
 
 Two behaviours are worth knowing before they surprise you. The pacer resyncs rather than
 fast-forwards once it is more than 100 ms behind, so a closed laptop lid cannot race the

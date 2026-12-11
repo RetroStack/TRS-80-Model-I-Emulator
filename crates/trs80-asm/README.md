@@ -43,11 +43,16 @@ trs80 asm demo.asm --symbols -           # symbol table to stdout, nothing writt
 | `Assembly` | `image`, `symbols`, the `listing` text, and any warnings |
 | `Image` / `Segment` | the assembled bytes by origin, plus the `END` entry point |
 | `Symbol` | name, value, reference count, and whether it is an address |
-| `Diagnostic` / `Severity` | line, message and the source line it came from; for a line from an `INCLUDE`d file, that file's name and its own line number |
+| `Diagnostic` / `Severity` | line, message and the source line it came from, with the column and length of the token it is about when there is one; for a line from an `INCLUDE`d file, that file's name and its own line number |
 | `out::raw` | one flat image, gaps filled with a byte you choose |
 | `out::cmd` | a `/CMD` disk command file |
 | `out::symbol_table` | the symbol listing, as `trs80 asm --symbols` prints it |
 | `lex`, `inst`, `expr` | the pieces, public because the round-trip test drives them directly |
+| `out::read_cmd` | a `/CMD` file read back into its segments and entry point |
+| `NO_ENTRY_HINT` | the one sentence that says a program needs an `END` naming its entry |
+| `hl` | the editor's highlighter: a line classified into spans, which the window and both phones colour |
+
+The types these name are public too; `cargo doc -p trs80-asm --open` lists every one.
 
 Directives: `ORG`, `EQU`, `DB`/`DEFB`, `DM`/`DEFM`, `DW`/`DEFW`, `DS`/`DEFS`, `END`,
 `ALIGN`, `INCLUDE`, with a leading `.` accepted on any of them; `TITLE`, `PAGE`,

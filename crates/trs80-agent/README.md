@@ -61,6 +61,14 @@ polymorphic over an operation field rather than split into siblings.
 | `inspect` | what a register, an address or a label in a line of source holds, worded once for the tip every editor shows over the word |
 | `symbols` | 77 ROM entry points and system variables, each checked against the images in `roms/`, plus an overlay so a caller's own labels win |
 | `maximal_requests` | every field of every request, which is how `trs80-mcp` proves its schemas and the dispatcher have not drifted apart |
+| `RunReq`, `KeyReq`, `ScreenReq`, `MemReq`, `StateReq`, `DebugReq`, `FileReq` | each tool's request, as the wire carries it |
+| `ToolError` | why a call was refused |
+| `asm` | assembling for an editor: a build that never fails, its report, and the line map and breakpoints |
+| `browse` | the memory browser every front end draws: paging, the character column, readings of the cursor's bytes, and search |
+| `root` / `Root` | the one directory a file request may reach, and why a path is refused |
+| `snapshot_from`, `file_at`, `folder_and_name` | a saved state read version first; a file request for a path anywhere, with an agent rooted at its folder; and a path split into that folder and the name inside it |
+
+The types these name are public too; `cargo doc -p trs80-agent --open` lists every one.
 
 Later subsystems arrived as new *kinds* on `trs80_file` and new selectors on
 `trs80_state` rather than as new tools, so the schema budget has not moved. Two are worth

@@ -46,6 +46,11 @@ program would.
 | `Tokens` | the keyword table: `level2()` compiled in, or `from_rom(&rom)` read out of a real image at `1650h` |
 | `BasicError` | a missing or out-of-order line number, a body over 240 bytes, a truncated image |
 | `fold`, `T_PRINT`, `T_REM`, `T_DATA`, … | the byte-level pieces, for callers that walk an image themselves |
+| `TooBig` | a program that does not fit below BASIC's top of memory, `MEMSIZ`, with the room it needs for the stack and strings |
+| `TXTTAB`, `VARTAB`, `ARYTAB`, `STREND`, `MEMSIZ`, `DEFAULT_TXTTAB` | where Level II keeps its pointers, and where a program starts on a stock machine |
+| `MAX_LINE_BODY`, `MAX_LINE_NUMBER` | the longest line and the highest line number the ROM takes |
+
+The types these name are public too; `cargo doc -p trs80-basic --open` lists every one.
 
 `Tokens::from_rom` returns `None` unless a plausibility check passes, so a Level I or
 patched ROM falls back to the built-in table rather than silently disagreeing with the

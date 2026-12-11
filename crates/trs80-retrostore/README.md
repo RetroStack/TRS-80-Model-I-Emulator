@@ -53,6 +53,11 @@ and nothing that worked.
 | `Switch` | the change to the machine that would let it load, with `label()` and `apply(&config)` |
 | `file_name` | what the file is called in the library: the title, safe as a file name on every system |
 | `Store` | all of it put together: `open`, then `next_request` for each request to make and `done` with its answer; `titles`, `picture`, `size`, `loading` and `file` say what is known |
+| `Status` / `Loading` / `StoreRequest` | how far the catalogue has got, what is known about loading a title, and a request for a front end to make with the ticket to hand its answer back |
+| `TIMEOUT`, `ASKING`, `titles_line` | how long a request may take, and the words every front end shows while asking and once answered |
+| `File` / `FileRef` / `Needs` / `Verdict` | what `files`, `refs`, `needs` and `judge` answer with |
+
+The types these name are public too; `cargo doc -p trs80-retrostore --open` lists every one.
 
 The protobuf reading is the crate's own, about a hundred lines: a varint and four wire types are
 all the store's schema uses. Every read is checked against the end of the buffer, so a reply cut

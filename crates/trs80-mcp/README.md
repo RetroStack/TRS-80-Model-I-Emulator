@@ -66,10 +66,10 @@ cargo test -p trs80-mcp --release
 
 The schemas and the dispatcher are held together from both directions, because they are
 the classic place for documentation to drift from behaviour: one test feeds every enum
-value in every schema through the real dispatcher, and another walks
-`trs80_agent::maximal_requests()` the other way and fails if a request field is missing
-from its schema. A third asserts the whole schema block stays under 6,000 characters,
-which is the token budget that made seven tools the right number.
+value in every schema through the real dispatcher, another checks every kind the dispatcher
+takes is in the schema, and another walks `trs80_agent::maximal_requests()` and fails if a
+request field is missing from its schema. `the_tool_schemas_stay_within_budget` holds the
+whole schema block to the character budget that made seven tools the right number.
 
 `tests/stress.rs` replays whole sessions across more threads than the machine has cores.
 Repeating a test never catches a scheduling-dependent bug; oversubscribing does. CI turns

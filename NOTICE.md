@@ -19,6 +19,13 @@ is reachable through it, is not this project's work. This says what, and whose.
   eight-option replacement ROM** numbers them. That device is also where the system
   images were dumped from, and its layout is RetroStack's work.
 
+## Compiled into every binary
+
+Every desktop binary, and both phone apps, carry Level II BASIC v1.3 and the six character
+generators from `roms/` compiled in, so a machine can start with no file to find. That is
+Radio Shack / Tandy firmware and RetroStack's character sets, under the terms above; the other
+seven system ROMs are not in any binary. The release archives carry this file for that reason.
+
 ## Not included, and reachable by name
 
 `trs80 dos list` names several disk operating systems, and `trs80 dos fetch` downloads one

@@ -112,3 +112,55 @@ two bridge crates are outside the workspace and carry their own copies of some o
   draws a model of the same name, so the two names differ: `StickView` draws a `Pad.Stick`. A
   view inside one of those is named for what it is, with no suffix: `MediaSheet`, `MemoryPane`,
   `StoreTab`, `LibraryRow`, `SpeedChip`.
+
+## Checking a change
+
+What CI runs, in the order it runs it (`.github/workflows/ci.yml`):
+
+```sh
+cargo fmt --all --check
+sh scripts/check-lockfiles.sh
+cargo check -p trs80-core --locked --no-default-features
+cargo clippy --workspace --all-targets --release --locked -- -D warnings
+cargo clippy --all-targets --release --locked --no-default-features -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked --document-private-items
+cargo test --workspace --release --locked --no-fail-fast
+cargo test --release --locked --no-default-features --no-fail-fast
+```
+
+- **The oldest Rust it builds with is 1.85.** CI builds the headless binary with it:
+  `RUSTUP_TOOLCHAIN=1.85 cargo build --release --locked --no-default-features`.
+- **The phones' bridges sit outside the workspace.** CI lints and tests each with
+  `--manifest-path`. A change to a crate they use, `trs80-mobile` above all, is also run
+  through `android/test.sh` and `ios/test.sh`, which test the apps against it; CI cannot run
+  the apps.
+- **What some tests read from the environment:**
+
+  | | |
+  |---|---|
+  | `Z80_STRICT=1` | a missing set of SingleStepTests vectors fails instead of skipping; CI sets it |
+  | `Z80_TESTS=cb,dd` | run only the vector files with those prefixes |
+  | `TRS80_TEST_DISKS=<dir>` | the real-disk tests in `trs80-core` and `trs80-disk` read every image there; without it they skip |
+  | `TRS80_WRITE_ICONS=1` | the icon tests write the app icons instead of comparing them |
+
+  The vectors are fetched as the README's Tests section says, at the commit `SST_COMMIT` in
+  `ci.yml` names.
+
+## Releasing
+
+A release is a tag, `v` and the version: `v0.2.0`. Pushing it runs
+`.github/workflows/release.yml`, which builds every archive, writes `SHA256SUMS` and an
+attestation, and publishes the release once all of it is in place.
+
+Before tagging, the version is written in six places, and the workflow refuses a tag that
+any of them disagrees with:
+- `version` in `Cargo.toml`, `android/rust/Cargo.toml` and `ios/rust/Cargo.toml`;
+- `versionName` in `android/app/build.gradle.kts`;
+- every `MARKETING_VERSION` in `ios/TRS80.xcodeproj/project.pbxproj`.
+
+The phones' build numbers, Android's `versionCode` beside `versionName` and iOS's
+`CURRENT_PROJECT_VERSION` beside `MARKETING_VERSION`, are not checked. A store needs each
+upload's to be higher than the last.
+
+The entry for the release goes at the top of `CHANGELOG.md`, headed
+`## <version> - <day month year> - <title>`.

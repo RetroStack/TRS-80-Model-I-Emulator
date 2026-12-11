@@ -35,7 +35,9 @@ $ cargo run --release -p trs80-cli -- run --type '10 FOR I=1 TO 5\n' \
 and check it against the release's `SHA256SUMS` before unpacking it. A release that
 publishes none (v0.1.0 is one) is refused unless `TRS80_ALLOW_UNVERIFIED=1` says otherwise;
 [bin/README.md](bin/README.md) lists the other variables they read. To report a security
-problem, see [SECURITY.md](SECURITY.md). The checksums sit in the
+problem, see [SECURITY.md](SECURITY.md); to change something,
+[CONTRIBUTING.md](CONTRIBUTING.md); for what each release changed, [CHANGELOG.md](CHANGELOG.md).
+The checksums sit in the
 release beside the archives, so they catch a damaged or mismatched download, not a release
 whose archive and checksum were both replaced. From 0.2.0 each archive also carries a build
 attestation, which they cannot fake:
@@ -85,7 +87,7 @@ Building from source needs Rust 1.85 or later; see [How it is put together](#how
 ./target/release/trs80 gui --tape game.cas --audio   # a tape in deck 0, sound on
 ./target/release/trs80 run --preset ei-48k --disk0 trsdos23.dsk    # boots to DOS READY
 ./target/release/trs80 gui --doubler percom --disk0 trsdos27.dsk   # double density
-./target/release/trs80 run --rom-image roms/system/level1.bin --ram 4k  # Level I BASIC
+./target/release/trs80 run --rom-image roms/system/level1.bin --ram 4k  # Level I, from a checkout
 ./target/release/trs80 dos fetch ldos && ./target/release/trs80 run --dos ldos
 
 ./target/release/trs80 run --tape game.cas \
@@ -452,10 +454,11 @@ schema budget is unchanged. Two are worth calling out:
 - **Two character generators**, as the Japanese Model I has: a 74LS74 clocked by every
   `OUT` to port `FF` selects between them on bit 7, with the board's own jumper able to
   pin either one instead. `--charset-b` fits the second image.
-- **Eight system ROMs and six character generators**, built in. Level I, Level II v1.0
-  through v1.3, the patched v1.3 and the community test ROM; the four Model I
-  character sets plus the Japanese Kana generator. `--rom-image` loads any of them from
-  `roms/`; `--charset-set` picks a generator by number, and `trs80 presets` lists those.
+- **Eight system ROMs and six character generators.** Level II v1.3 and all six
+  generators are built in; the other seven ROMs (Level I, Level II v1.0 to v1.2, the patched
+  v1.3 and the community test ROM) are in a checkout's `roms/system/`. The generators are the
+  five Model I character sets and the Japanese Kana one. `--rom-image` loads any ROM from a
+  file; `--charset-set` picks a generator by number, and `trs80 presets` lists those.
 - **The keyboard matrix**, wire-OR'd across input sources so an agent and a person can
   type at once, with typing timings derived from the ROM's own debounce loops. Reachable
   from the desktop window, from `--type`, from the agent's `trs80_key`, and from the
@@ -634,9 +637,9 @@ because the specifications turned out to be wrong:
 
 ## The ROMs
 
-`roms/` holds Level II BASIC v1.3 and the CG2 character generator, built into the binary
+`roms/` holds Level II BASIC v1.3 and the six character generators, built into the binary
 so every test and every front-end can make a working machine with no path to get wrong.
-Beside them in `roms/system/` are the other seven system ROMs, one **combined image**
+Beside v1.3 in `roms/system/` are the other seven system ROMs, one **combined image**
 each — ROM A and ROM B written end to end, which is exactly what goes into the address
 space, so `--rom-image <FILE>` needs nothing but the file:
 

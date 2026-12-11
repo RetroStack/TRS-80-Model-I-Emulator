@@ -192,29 +192,29 @@ impl App {
         });
         ui.separator();
         egui::ScrollArea::vertical().show(ui, |ui| match self.tab {
-            Tab::Machine => self.machine_tab(ui),
-            Tab::Storage => self.storage_tab(ui, view),
-            Tab::Program => self.program_tab(ui, view),
-            Tab::Video => self.video_tab(ui),
-            Tab::Display => self.display_tab(ui, view),
-            Tab::General => self.general_tab(ui),
-            Tab::Input => self.input_tab(ui),
+            Tab::Machine => self.setup_machine_tab(ui),
+            Tab::Storage => self.setup_storage_tab(ui, view),
+            Tab::Program => self.setup_program_tab(ui, view),
+            Tab::Video => self.setup_video_tab(ui),
+            Tab::Display => self.setup_display_tab(ui, view),
+            Tab::General => self.setup_general_tab(ui),
+            Tab::Input => self.setup_input_tab(ui),
         });
     }
 
     /// A row's label, marked when the row differs from the running machine. Made before the row
     /// is drawn, so the row's control can then change the model.
-    fn label(&self, field: Field, text: &str) -> RowLabel {
+    fn setup_label(&self, field: Field, text: &str) -> RowLabel {
         RowLabel {
             text: text.to_string(),
             changed: self.model.differs(field),
         }
     }
 
-    fn machine_tab(&mut self, ui: &mut egui::Ui) {
+    fn setup_machine_tab(&mut self, ui: &mut egui::Ui) {
         section(ui, "The machine", None, |rows| {
             rows.row(
-                self.label(Field::Preset, "Start from"),
+                self.setup_label(Field::Preset, "Start from"),
                 "a machine: how much RAM and what is on the bus. Modifications like the \
                  lowercase mod are kept.",
                 |ui| {
@@ -253,7 +253,7 @@ impl App {
                 },
             );
             rows.row(
-                self.label(Field::Ram, "RAM"),
+                self.setup_label(Field::Ram, "RAM"),
                 "everything above 0x7FFF is on the Expansion Interface bus",
                 |ui| {
                     let now = self.model.config().ram;
@@ -276,7 +276,7 @@ impl App {
                 trs80_core::config::LOWERCASE_MOD_IS
             );
             rows.row(
-                self.label(Field::Lowercase, "Lowercase modification"),
+                self.setup_label(Field::Lowercase, "Lowercase modification"),
                 &lowercase,
                 |ui| {
                     let now = self.model.config().lowercase_mod;
@@ -290,7 +290,7 @@ impl App {
         });
 
         section(ui, "Memory at power-on", None, |rows| {
-            rows.row(self.label(Field::RamFill, "RAM at power-on"), "", |ui| {
+            rows.row(self.setup_label(Field::RamFill, "RAM at power-on"), "", |ui| {
                 ui.vertical(|ui| {
                     let now = self.model.config().ram_fill;
                     if ui.radio(matches!(now, RamFill::Zero), "zeroed").clicked() {
@@ -362,7 +362,7 @@ impl App {
         section(ui, "Expansion Interface", None, |rows| {
             let carries = format!("{} all live on it", trs80_core::config::EI_CARRIES);
             rows.row(
-                self.label(Field::Ei, "Expansion Interface"),
+                self.setup_label(Field::Ei, "Expansion Interface"),
                 &carries,
                 |ui| {
                     let now = self.model.config().has_ei();
@@ -374,7 +374,7 @@ impl App {
                 },
             );
             rows.row(
-                self.label(Field::Rtc, "Real-time clock"),
+                self.setup_label(Field::Rtc, "Real-time clock"),
                 "without it, and without the controller, the Z80's INT line has no source at all",
                 |ui| {
                     let now = self.model.config().ei.is_some_and(|e| e.rtc);
@@ -390,21 +390,25 @@ impl App {
                     r
                 },
             );
-            rows.row(self.label(Field::Printer, "Parallel printer"), "", |ui| {
-                ui.vertical(|ui| {
-                    let now = self.model.printer();
-                    for p in [Printer::None, Printer::Fitted, Printer::Capturing] {
-                        if ui.radio(now == p, p.describe()).clicked() && now != p {
-                            self.model.set(Edit::Printer(p));
+            rows.row(
+                self.setup_label(Field::Printer, "Parallel printer"),
+                "",
+                |ui| {
+                    ui.vertical(|ui| {
+                        let now = self.model.printer();
+                        for p in [Printer::None, Printer::Fitted, Printer::Capturing] {
+                            if ui.radio(now == p, p.describe()).clicked() && now != p {
+                                self.model.set(Edit::Printer(p));
+                            }
                         }
-                    }
-                })
-                .response
-            });
+                    })
+                    .response
+                },
+            );
             // Fitting the card here only fits the card. What it is plugged into is on the
             // Storage tab, which changes it without a restart.
             rows.row(
-                self.label(Field::Rs232, "RS-232 card"),
+                self.setup_label(Field::Rs232, "RS-232 card"),
                 "the card itself, on ports E8–EB. What is on the other end is chosen on \
                  the Storage tab, or with --serial on the command line",
                 |ui| {
@@ -417,7 +421,7 @@ impl App {
                 },
             );
             rows.row(
-                self.label(Field::Controller, "Floppy controller"),
+                self.setup_label(Field::Controller, "Floppy controller"),
                 "",
                 |ui| {
                     let now = self.model.disk().fitted;
@@ -430,7 +434,7 @@ impl App {
             );
             if self.model.disk().fitted {
                 rows.row(
-                    self.label(Field::Doubler, "Doubler"),
+                    self.setup_label(Field::Doubler, "Doubler"),
                     "double density, and the only route to side 1",
                     |ui| {
                         let now = self.model.disk().doubler;
@@ -446,7 +450,7 @@ impl App {
             }
         });
 
-        self.warnings_about(ui, |f| f == Field::Ei);
+        self.setup_warnings_about(ui, |f| f == Field::Ei);
 
         if self.model.disk().fitted {
             section(ui, "Drives", None, |rows| {
@@ -456,7 +460,7 @@ impl App {
                 // existed.
                 for n in 0..4 {
                     rows.row(
-                        self.label(Field::Drive(n), &format!("Drive {n}")),
+                        self.setup_label(Field::Drive(n), &format!("Drive {n}")),
                         "",
                         |ui| {
                             ui.horizontal(|ui| {
@@ -493,12 +497,12 @@ impl App {
             });
         }
 
-        self.warnings_about(ui, |f| matches!(f, Field::Controller | Field::Drive(_)));
+        self.setup_warnings_about(ui, |f| matches!(f, Field::Controller | Field::Drive(_)));
     }
 
     /// The hardware warnings about the rows `about` picks, under those rows. They were printed
     /// together at the foot of the Machine tab, the jumper's a tab away from the jumper.
-    fn warnings_about(&self, ui: &mut egui::Ui, about: impl Fn(Field) -> bool) {
+    fn setup_warnings_about(&self, ui: &mut egui::Ui, about: impl Fn(Field) -> bool) {
         for (field, w) in self.model.placed_warnings() {
             if about(field) {
                 ui.colored_label(crate::theme::warn(ui.visuals()), w);
@@ -511,7 +515,7 @@ impl App {
     /// They are in this window rather than the main one only because there is room for
     /// them here. Nothing on this tab needs a restart, which is why it has no `●` marks
     /// and takes no part in the footer's change list.
-    fn storage_tab(&mut self, ui: &mut egui::Ui, view: &MachineView) {
+    fn setup_storage_tab(&mut self, ui: &mut egui::Ui, view: &MachineView) {
         self.disk_panel(ui, view);
 
         // These two sat between the Disk and Cassette headings under no heading of
@@ -558,7 +562,7 @@ impl App {
     /// What is in the machine's memory: a program to put there, and the state of it.
     ///
     /// Nothing here needs a restart, so it takes no part in the footer's change list.
-    fn program_tab(&mut self, ui: &mut egui::Ui, view: &MachineView) {
+    fn setup_program_tab(&mut self, ui: &mut egui::Ui, view: &MachineView) {
         crate::widgets::group(ui, "Load a program");
         ui.horizontal(|ui| {
             let program = Pick::File {
@@ -620,11 +624,11 @@ impl App {
         });
         ui.small("Filled in for you by a .asm or .cmd that carries an entry point. A BASIC program is started by typing RUN.");
 
-        self.state_section(ui);
+        self.setup_state_section(ui);
     }
 
     /// Saved states, in two durabilities.
-    fn state_section(&mut self, ui: &mut egui::Ui) {
+    fn setup_state_section(&mut self, ui: &mut egui::Ui) {
         crate::widgets::group(ui, "Saved states");
         ui.horizontal(|ui| {
             let label = ui.label("Slot");
@@ -728,7 +732,7 @@ impl App {
     /// This was called "ROMs" and held no ROM — two character generators and a jumper.
     /// The system ROM is the one thing a person would look here for, and it was the one
     /// thing the window never said a word about.
-    fn video_tab(&mut self, ui: &mut egui::Ui) {
+    fn setup_video_tab(&mut self, ui: &mut egui::Ui) {
         crate::widgets::group(ui, "System ROM");
         // Read-only. Every system ROM this program reads is read at startup from a flag,
         // and only the character generators below can be swapped from a file at a
@@ -752,15 +756,17 @@ impl App {
 
         section(ui, "Character generators", None, |rows| {
             rows.row(
-                self.label(Field::CharSet, "Character generator"),
+                self.setup_label(Field::CharSet, "Character generator"),
                 "",
-                |ui| self.charset_row(ui, "charset", false),
+                |ui| self.setup_charset_row(ui, "charset", false),
             );
-            rows.row(self.label(Field::CharSetB, "Second generator"), "", |ui| {
-                self.charset_row(ui, "charset-b", true)
-            });
             rows.row(
-                self.label(Field::Chargen, "Jumper JP4/JP5"),
+                self.setup_label(Field::CharSetB, "Second generator"),
+                "",
+                |ui| self.setup_charset_row(ui, "charset-b", true),
+            );
+            rows.row(
+                self.setup_label(Field::Chargen, "Jumper JP4/JP5"),
                 "which generator is wired up, or whether port FF chooses",
                 |ui| {
                     let now = self.model.config().video.chargen;
@@ -774,11 +780,11 @@ impl App {
                 },
             );
         });
-        self.warnings_about(ui, |f| f == Field::Chargen);
+        self.setup_warnings_about(ui, |f| f == Field::Chargen);
 
         section(ui, "Timing", None, |rows| {
             rows.row(
-                self.label(Field::AllowWide, "Wide mode"),
+                self.setup_label(Field::AllowWide, "Wide mode"),
                 "32 double-width columns, which some programs switch to",
                 |ui| {
                     let now = self.model.config().video.allow_wide;
@@ -791,7 +797,7 @@ impl App {
                 },
             );
             rows.row(
-                self.label(Field::GlyphLine, "Glyph first line"),
+                self.setup_label(Field::GlyphLine, "Glyph first line"),
                 "which of the twelve scanlines of a cell the eight glyph rows start on. 0 is \
                  top-aligned, which leaves the inter-line gap real hardware shows.",
                 |ui| {
@@ -808,7 +814,7 @@ impl App {
         });
     }
 
-    fn charset_row(&mut self, ui: &mut egui::Ui, salt: &str, second: bool) -> egui::Response {
+    fn setup_charset_row(&mut self, ui: &mut egui::Ui, salt: &str, second: bool) -> egui::Response {
         let now = if second {
             self.model.pending().charset_b.clone()
         } else {
@@ -874,7 +880,7 @@ impl App {
     }
 
     /// How the picture is drawn. None of it touches the machine.
-    fn display_tab(&mut self, ui: &mut egui::Ui, view: &MachineView) {
+    fn setup_display_tab(&mut self, ui: &mut egui::Ui, view: &MachineView) {
         crate::widgets::group(ui, "The picture");
         ui.checkbox(&mut self.scanlines, "Scanline gaps")
             .on_hover_text(
@@ -944,7 +950,7 @@ impl App {
     /// A tab of its own because what it saves spans every other one — the machine, the
     /// folders, the picture, the sound and what is loaded — so filing it under any single
     /// tab would describe only a fraction of what the tick does.
-    fn general_tab(&mut self, ui: &mut egui::Ui) {
+    fn setup_general_tab(&mut self, ui: &mut egui::Ui) {
         let save_to = self.save_to.clone();
 
         // Both things that happen on the way out, under one heading. They were a tab
@@ -1003,7 +1009,7 @@ impl App {
                      be read. Name a file with --config to keep them.",
                 ),
             };
-            self.about_section(ui);
+            self.setup_about_section(ui);
             return;
         };
         let shown = path.display().to_string();
@@ -1022,17 +1028,17 @@ impl App {
         ui.add_space(4.0);
         ui.small(format!("Written to {shown}"));
         ui.small("A command-line flag always beats what is saved here.");
-        self.about_section(ui);
+        self.setup_about_section(ui);
     }
 
     /// Last on the tab, after everything that can be changed.
-    fn about_section(&mut self, ui: &mut egui::Ui) {
+    fn setup_about_section(&mut self, ui: &mut egui::Ui) {
         crate::widgets::group(ui, "About");
         self.about_group(ui);
     }
 
     /// How the host keyboard reaches the matrix.
-    fn input_tab(&mut self, ui: &mut egui::Ui) {
+    fn setup_input_tab(&mut self, ui: &mut egui::Ui) {
         crate::widgets::group(ui, "How typing reaches the machine");
         ui.radio_value(
             &mut self.key_mode,
@@ -1232,7 +1238,7 @@ mod tests {
         {
             let mut harness = Harness::builder()
                 .with_size(egui::vec2(700.0, 900.0))
-                .build_ui(|ui| app.display_tab(ui, &view));
+                .build_ui(|ui| app.setup_display_tab(ui, &view));
             harness.run();
             harness.get_by_label("Full screen").click();
             harness.run();
@@ -1255,9 +1261,9 @@ mod tests {
                 .with_size(egui::vec2(900.0, 1600.0))
                 .build_ui(|ui| {
                     if video {
-                        app.video_tab(ui)
+                        app.setup_video_tab(ui)
                     } else {
-                        app.machine_tab(ui)
+                        app.setup_machine_tab(ui)
                     }
                 });
             harness.run();
@@ -1292,7 +1298,7 @@ mod tests {
         {
             let mut harness = Harness::builder()
                 .with_size(egui::vec2(900.0, 1400.0))
-                .build_ui(|ui| app.machine_tab(ui));
+                .build_ui(|ui| app.setup_machine_tab(ui));
             harness.run();
             harness
                 .get_by_role_and_label(Role::ComboBox, "Start from")
@@ -1468,7 +1474,7 @@ mod tests {
         {
             let mut harness = Harness::builder()
                 .with_size(egui::vec2(700.0, 1400.0))
-                .build_ui(|ui| app.machine_tab(ui));
+                .build_ui(|ui| app.setup_machine_tab(ui));
             harness.run();
             harness.get_by_label("random").click();
             harness.run();
@@ -1633,7 +1639,7 @@ mod tests {
         let said = {
             let mut harness = Harness::builder()
                 .with_size(egui::vec2(700.0, 900.0))
-                .build_ui(|ui| app.general_tab(ui));
+                .build_ui(|ui| app.setup_general_tab(ui));
             harness.run();
             crate::testkit::text(&harness, crate::testkit::any)
         };

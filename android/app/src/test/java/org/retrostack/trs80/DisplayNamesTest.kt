@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The picture's two switches go by the desktop's names, Scanline gaps and Green phosphor, and a
+ * The picture's two switches go by the desktop's names, Scanline Gaps and Green Phosphor, and a
  * first launch has the gaps on and the phosphor white, as the desktop does. The phones said
  * Scanlines and Green screen, and started with the gaps off. A choice already stored is kept.
  */
@@ -19,10 +19,10 @@ class DisplayNamesTest {
 
     @Test
     fun `the switches go by the desktop's names`() {
-        val sheets = File("src/main/java/org/retrostack/trs80/ui/SettingsSheet.kt").readText()
-        assertTrue(sheets.contains("\"Scanline gaps\""))
-        assertTrue(sheets.contains("\"Green phosphor\""))
-        assertFalse(sheets.contains("\"Scanlines\""))
-        assertFalse(sheets.contains("\"Green screen\""))
+        val strings = File("src/main/res/values/strings.xml").readText()
+        assertTrue(strings.contains(">Scanline Gaps<"))
+        assertTrue(strings.contains(">Green Phosphor<"))
+        assertFalse(strings.contains(">Scanlines<"))
+        assertFalse(strings.contains(">Green screen<"))
     }
 }

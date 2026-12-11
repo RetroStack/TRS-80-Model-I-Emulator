@@ -50,25 +50,20 @@ import org.retrostack.trs80.R
 import org.retrostack.trs80.text
 
 /**
- * The settings sheet.
+ * Settings' Machine page.
  *
- * Two halves, and the difference between them is the whole design. The **display**
- * settings take effect at once, because they are this app's. The **machine** settings do
- * not: a Model I sizes its memory once at power-on, so changing the RAM or fitting a card
- * is a power cycle. Apply says so rather than pretending otherwise, and the sheet shows
- * how many changes are waiting so nobody applies one they have forgotten about.
+ * Unlike every other page, nothing here takes effect at once: a Model I sizes its memory once at
+ * power-on, so changing the RAM or fitting a card is a power cycle. Apply says so rather than
+ * pretending otherwise, and the page shows how many changes are waiting so nobody applies one
+ * they have forgotten about.
  */
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
-fun SettingsSheet(
+fun MachinePage(
     machine: Machine,
-    look: Look,
     section: Lamp.Section,
-    onLook: (Look) -> Unit,
     onClose: () -> Unit,
     onDirty: (Boolean) -> Unit = {},
-    sound: Boolean = false,
-    onSound: (Boolean) -> Unit = {},
     lamp: Lamp? = null,
 ) {
     val config = remember { JSONObject(machine.configJson()) }
@@ -130,38 +125,7 @@ fun SettingsSheet(
         lampRow.bringIntoView()
     }
 
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(max = 520.dp)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-    ) {
-        Text(stringResource(R.string.settings), style = MaterialTheme.typography.titleMedium)
-
-        Heading(stringResource(R.string.display))
-        Toggle(
-            "Green phosphor",
-            "For anyone who had a monitor rather than a television",
-            look.green,
-        ) { onLook(look.copy(green = it)) }
-        Toggle(
-            "Scanline gaps",
-            "A softening between scans, half a dot tall — not a fence",
-            look.scanlines,
-        ) { onLook(look.copy(scanlines = it)) }
-
-        // The same switch as the speaker lamp, which was the only one.
-        Heading(stringResource(R.string.sound))
-        Toggle(
-            "Sound",
-            "What the cassette port plays, through the speaker. The speaker lamp on the " +
-                "status bar switches it too.",
-            sound,
-        ) { onSound(it) }
-
-        HorizontalDivider(Modifier.padding(vertical = 10.dp))
-
+    Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Heading(stringResource(R.string.machine))
             Spacer(Modifier.weight(1f))
@@ -308,8 +272,6 @@ fun SettingsSheet(
                 modifier = Modifier.padding(top = 8.dp),
             )
         }
-
-        AboutBlock(machine)
     }
 }
 
@@ -363,13 +325,25 @@ internal fun applyLabel(changes: Int): String = when (changes) {
     else -> "Apply $changes changes and restart"
 }
 
-/** Asked before unapplied Setup edits go: a swipe, the scrim or Cancel threw them away unasked. */
+/**
+ * Asked before what Settings holds unsaved goes: machine changes not applied, or a key typed for
+ * the chat. A swipe, the scrim or Cancel threw them away unasked. [question] is [closeAsks]'s.
+ */
 @Composable
-fun DiscardSetup(onDiscard: () -> Unit, onKeep: () -> Unit) {
+fun DiscardSetup(
+    onDiscard: () -> Unit,
+    onKeep: () -> Unit,
+    question: String = "",
+    machine: Boolean = true,
+) {
     AlertDialog(
         onDismissRequest = onKeep,
-        title = { Text(stringResource(R.string.discard_the_changes_to_this_machine)) },
-        text = { Text(stringResource(R.string.they_have_not_been_applied_so_the_machine_is_as)) },
+        title = {
+            Text(question.ifEmpty { stringResource(R.string.discard_the_changes_to_this_machine) })
+        },
+        text = {
+            if (machine) Text(stringResource(R.string.they_have_not_been_applied_so_the_machine_is_as))
+        },
         confirmButton = { TextButton(onClick = onDiscard) { Text(stringResource(R.string.discard)) } },
         dismissButton = { TextButton(onClick = onKeep) { Text(stringResource(R.string.keep_editing)) } },
     )

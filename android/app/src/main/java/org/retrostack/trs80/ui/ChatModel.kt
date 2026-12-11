@@ -66,6 +66,9 @@ class ChatModel(
 
     var prompt by mutableStateOf("")
 
+    /** Shows Settings' Chat page: set by the screen that hosts Settings. */
+    var showSettings: () -> Unit = {}
+
     private var begun = false
     private var pumping = false
 
@@ -131,6 +134,7 @@ class ChatModel(
     fun ask(): Boolean {
         if (settings.confirm) {
             setting("confirm")
+            showSettings()
             return false
         }
         if (!machine.chatAsk(prompt)) return false
@@ -262,11 +266,6 @@ class ChatModel(
     private fun type(field: String, value: String) {
         machine.chatSettingsDo(field, value)
         refresh()
-    }
-
-    /** The gear: opens the settings, or closes them. */
-    fun toggleSettings() {
-        if (settings.form != null) close() else openSettings()
     }
 
     fun openSettings() {

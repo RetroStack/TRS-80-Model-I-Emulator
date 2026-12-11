@@ -1,5 +1,6 @@
 package org.retrostack.trs80.ui
 
+import androidx.annotation.StringRes
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -106,7 +107,9 @@ internal fun Emulator(
     var messagesOpen by remember { mutableStateOf(false) }
     // Whether Setup holds edits not yet applied, and whether to ask before they go.
     var settingsDirty by remember { mutableStateOf(false) }
-    var askDiscard by remember { mutableStateOf(false) }
+    // What to do once the person agrees to throw away what Settings holds: close it, or move to
+    // another page, which leaves the machine's edits behind. Null while nothing is being asked.
+    var discarding by remember { mutableStateOf<Discard?>(null) }
     // A success goes after a few seconds; a failure stays until it is replaced or opened.
     LaunchedEffect(message) {
         val shown = message ?: return@LaunchedEffect
@@ -124,6 +127,10 @@ internal fun Emulator(
 
     var generation by remember { mutableLongStateOf(0L) }
     var sheet by remember { mutableStateOf<Sheet?>(null) }
+    // The page Settings shows, null for its list; and the sheet to go back to when it closes,
+    // when one opened it: the editor's Chat Settings.
+    var settingsPage by remember { mutableStateOf<SettingsPage?>(null) }
+    var settingsFrom by remember { mutableStateOf<Sheet?>(null) }
     var section by remember { mutableStateOf(Lamp.Section.MACHINE) }
     // The lamp whose row Setup opens at, when a lamp opened it.
     var setupLamp by remember { mutableStateOf<Lamp?>(null) }
@@ -171,6 +178,19 @@ internal fun Emulator(
         )
     }
     var mediaTab by remember { mutableStateOf(MediaTab.LIBRARY) }
+    fun openSettings(page: SettingsPage?, from: Sheet? = null) {
+        settingsPage = page
+        settingsFrom = from
+        sheet = Sheet.SETTINGS
+    }
+    // The editor's Chat Settings, and a question that needs an Ollama confirmed first.
+    chat.showSettings = { openSettings(SettingsPage.CHAT, from = sheet.takeIf { it == Sheet.EDITOR }) }
+    /** Settings closes: the chat's form goes with whatever was typed, and the editor comes back. */
+    fun closeSettings() {
+        if (chat.settings.form != null) chat.close()
+        sheet = settingsFrom
+        settingsFrom = null
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -280,13 +300,13 @@ internal fun Emulator(
                     keyboardOpen = !keyboardOpen
                     onKeyboardChanged(keyboardOpen)
                 },
-                onPad = { sheet = Sheet.PAD },
+                onPad = { openSettings(SettingsPage.CONTROLS) },
                 onEditor = { sheet = Sheet.EDITOR },
                 onDebug = { sheet = Sheet.DEBUGGER },
                 onSettings = {
                     section = Lamp.Section.MACHINE
                     setupLamp = null
-                    sheet = Sheet.SETTINGS
+                    openSettings(null)
                 },
             )
             BarRule()
@@ -377,6 +397,8 @@ internal fun Emulator(
                         mediaTab = MediaTab.LIBRARY
                         Sheet.MEDIA
                     } else {
+                        settingsPage = SettingsPage.MACHINE
+                        settingsFrom = null
                         Sheet.SETTINGS
                     }
                 },
@@ -390,14 +412,16 @@ internal fun Emulator(
     if (messagesOpen) {
         MessagesDialog(history) { messagesOpen = false }
     }
-    if (askDiscard) {
+    discarding?.let { asked ->
         DiscardSetup(
+            question = asked.question?.let { stringResource(it) }.orEmpty(),
+            machine = settingsDirty,
             onDiscard = {
-                askDiscard = false
+                discarding = null
                 settingsDirty = false
-                sheet = null
+                asked.then()
             },
-            onKeep = { askDiscard = false },
+            onKeep = { discarding = null },
         )
     }
 
@@ -412,15 +436,23 @@ internal fun Emulator(
         val state = rememberModalBottomSheetState(
             skipPartiallyExpanded = true,
             confirmValueChange = { next ->
-                val losing = next == SheetValue.Hidden && sheet == Sheet.SETTINGS && settingsDirty
-                if (losing) askDiscard = true
+                val losing = next == SheetValue.Hidden && sheet == Sheet.SETTINGS &&
+                    closeAsks(settingsDirty, chatKeyTyped(chat)) != null
+                if (losing) {
+                    discarding = Discard(closeAsks(settingsDirty, chatKeyTyped(chat))) { closeSettings() }
+                }
                 !losing
             },
         )
         ModalBottomSheet(
-            onDismissRequest = { sheet = null },
+            onDismissRequest = { if (sheet == Sheet.SETTINGS) closeSettings() else sheet = null },
             sheetState = state,
-            sheetMaxWidth = if (editing) Dp.Unspecified else BottomSheetDefaults.SheetMaxWidth,
+            // Wider for Settings, whose pages sit beside their list on a tablet.
+            sheetMaxWidth = when {
+                editing -> Dp.Unspecified
+                sheet == Sheet.SETTINGS -> 960.dp
+                else -> BottomSheetDefaults.SheetMaxWidth
+            },
             // Square at the top: rounded corners would show the app under the status bar.
             shape = if (editing) RectangleShape else BottomSheetDefaults.ExpandedShape,
             // Clear, so the machine shows as the editor slides away.
@@ -449,30 +481,46 @@ internal fun Emulator(
             val atOpen = remember(sheet) { message }
             if (!editing) SheetFailure(message, atOpen)
             when (sheet) {
-                Sheet.SETTINGS -> SettingsSheet(
-                    machine = machine,
-                    look = look,
-                    section = section,
-                    onLook = {
-                        machine.setLook(it)
-                        onLookChanged(it)
-                        // The look changes the picture without the machine writing a byte
-                        // of video RAM, so nothing else would ask for a redraw.
-                        generation++
+                Sheet.SETTINGS -> SettingsScreen(
+                    settingsPage,
+                    onPage = { next ->
+                        // The machine's edits live on its page: leaving it with some asks first.
+                        val leaving = (settingsPage ?: SettingsPage.GENERAL) == SettingsPage.MACHINE
+                        if (leaving && settingsDirty && next != SettingsPage.MACHINE) {
+                            discarding = Discard(closeAsks(machineChanged = true, keyTyped = false)) {
+                                settingsPage = next
+                            }
+                        } else {
+                            settingsPage = next
+                        }
                     },
-                    onClose = {
-                        onConfigChanged(machine.configJson())
-                        sheet = null
-                    },
-                    onDirty = { settingsDirty = it },
-                    sound = soundOn,
-                    onSound = { sound(it) },
-                    lamp = setupLamp,
-                )
-
-                Sheet.PAD -> PadSheet(machine, pad) {
-                    pad = it
-                    onPadChanged(machine.padJson())
+                ) { page ->
+                    when (page) {
+                        SettingsPage.GENERAL -> GeneralPage(soundOn) { sound(it) }
+                        SettingsPage.MACHINE -> MachinePage(
+                            machine = machine,
+                            section = section,
+                            onClose = {
+                                onConfigChanged(machine.configJson())
+                                closeSettings()
+                            },
+                            onDirty = { settingsDirty = it },
+                            lamp = setupLamp,
+                        )
+                        SettingsPage.DISPLAY -> DisplayPage(look) {
+                            machine.setLook(it)
+                            onLookChanged(it)
+                            // The look changes the picture without the machine writing a byte
+                            // of video RAM, so nothing else would ask for a redraw.
+                            generation++
+                        }
+                        SettingsPage.CONTROLS -> PadSheet(machine, pad) {
+                            pad = it
+                            onPadChanged(machine.padJson())
+                        }
+                        SettingsPage.CHAT -> ChatPage(chat)
+                        SettingsPage.ABOUT -> AboutBlock(machine)
+                    }
                 }
 
                 Sheet.EDITOR -> EditorSheet(
@@ -517,4 +565,11 @@ internal fun Emulator(
     }
 }
 
-private enum class Sheet { SETTINGS, MEDIA, DEBUGGER, PAD, EDITOR }
+private enum class Sheet { SETTINGS, MEDIA, DEBUGGER, EDITOR }
+
+/** Whether the chat's settings hold a key typed and not saved, which closing them would drop. */
+private fun chatKeyTyped(chat: ChatModel): Boolean =
+    chat.settings.form?.typed == true && chat.key.isNotBlank()
+
+/** A question about throwing away what Settings holds, and what to do once the person agrees. */
+private class Discard(@StringRes val question: Int?, val then: () -> Unit)

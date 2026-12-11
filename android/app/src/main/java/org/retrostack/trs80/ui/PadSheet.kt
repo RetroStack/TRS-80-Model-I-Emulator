@@ -60,14 +60,8 @@ fun PadSheet(machine: Machine, pad: Pad, onPad: (Pad) -> Unit) {
         onPad(Pad.of(machine.padJson()))
     }
 
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(max = 520.dp)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-    ) {
-        Text(stringResource(R.string.game_pad), style = MaterialTheme.typography.titleMedium)
+    Column(Modifier.fillMaxWidth()) {
+        Heading(stringResource(R.string.game_pad))
 
         Toggle(
             "Show the pad",

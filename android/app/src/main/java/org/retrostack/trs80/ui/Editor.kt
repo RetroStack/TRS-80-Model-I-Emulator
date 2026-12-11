@@ -635,7 +635,7 @@ fun EditorSheet(
                         state.panelOpen = true
                     },
                     onFold = { state.panelOpen = !state.panelOpen },
-                    onGear = chat::toggleSettings.takeIf { chatShows },
+                    onGear = { chat.showSettings() }.takeIf { chatShows },
                 )
             }
         },
@@ -675,7 +675,6 @@ fun EditorSheet(
             }
         },
     )
-    ChatSettings(chat)
 }
 
 /**

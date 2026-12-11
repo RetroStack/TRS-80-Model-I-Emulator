@@ -118,4 +118,20 @@
     <string name="sound_lamp">sound</string>
     <string name="trs_80_screen">TRS-80 screen</string>
     <string name="assigned">assigned</string>
+    <!-- Settings: its pages, where their settings act, and the rows this app holds the words of. -->
+    <string name="page_general">General</string>
+    <string name="page_controls">Controls</string>
+    <string name="page_chat">Chat</string>
+    <string name="scope_at_once">These take effect at once.</string>
+    <string name="scope_machine">These take effect at Apply and Restart: the machine powers off and on.</string>
+    <string name="scope_chat">These take effect at Save, once a key has been checked.</string>
+    <string name="row_sound">Sound</string>
+    <string name="row_sound_info">What the cassette port plays, through the speaker. The speaker lamp on the status bar switches it too.</string>
+    <string name="row_green_phosphor">Green Phosphor</string>
+    <string name="row_green_phosphor_info">A green screen, for anyone who had a monitor rather than a television.</string>
+    <string name="row_scanline_gaps">Scanline Gaps</string>
+    <string name="row_scanline_gaps_info">A softening between scans, half a dot tall, as a television showed them.</string>
+    <string name="changed">Changed</string>
+    <string name="discard_machine_and_key">Discard the machine\'s changes and the key typed for the chat?</string>
+    <string name="discard_key">Discard the key typed for the chat? It has not been checked or kept.</string>
 </resources>

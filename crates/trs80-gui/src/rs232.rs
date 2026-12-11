@@ -55,7 +55,6 @@ fn count(n: u64) -> String {
 
 impl App {
     pub(crate) fn rs232_panel(&mut self, ui: &mut egui::Ui, view: &MachineView) {
-        ui.heading("RS-232");
         if !view.config.ei.is_some_and(|e| e.rs232) {
             ui.label(
                 "no RS-232 card: tick \"RS-232 card\" on the Machine tab, then Apply and \
@@ -88,7 +87,10 @@ impl App {
             let spec = self.rs232.typed.trim().to_string();
             let caption = if dialling { "Connecting…" } else { "Connect" };
             if ui
-                .add_enabled(!dialling && !spec.is_empty(), egui::Button::new(caption))
+                .add_enabled(
+                    !dialling && !spec.is_empty(),
+                    crate::widgets::click(caption),
+                )
                 .on_hover_text(
                     "plug the card into this: loopback ties what it sends back to what it \
                      receives, tcp: dials out, listen: waits for a caller on this computer",
@@ -100,7 +102,7 @@ impl App {
             if ui
                 .add_enabled(
                     !dialling && view.serial.endpoint != EndpointKind::None,
-                    egui::Button::new("Unplug"),
+                    crate::widgets::click("Unplug"),
                 )
                 .on_hover_text("leave the card with nothing on the other end")
                 .clicked()
@@ -132,7 +134,7 @@ impl App {
                 });
         }
         if ui
-            .add_enabled(sent > 0, egui::Button::new("Save transcript…"))
+            .add_enabled(sent > 0, crate::widgets::click("Save transcript…"))
             .on_hover_text("write everything the machine sent to a file")
             .clicked()
         {

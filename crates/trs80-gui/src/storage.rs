@@ -2,6 +2,8 @@
 //! Free of the tab around it, so the panels can be drawn wherever the window puts them.
 
 use super::*;
+use crate::widgets::click;
+use trs80_host::DiskView;
 
 /// What the Storage panels keep: the paths typed for each deck and drive, where a recording goes,
 /// the system picked to boot, and the two questions that wait for an answer.
@@ -58,7 +60,6 @@ impl App {
     /// The capture behind it runs regardless, so an agent sharing this machine can
     /// still ask what was played.
     pub(crate) fn cassette_panel(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Cassette");
         let cas = self.session.view().cassette.clone();
         // Deck 1 is selected through the Expansion Interface. Without one the machine cannot
         // read it, as dropping a file and the media library already knew.
@@ -84,7 +85,7 @@ impl App {
                 }
                 if cas.decks[deck].is_none() && deck == 1 && !has_ei {
                     ui.label("needs an Expansion Interface (fit one on the Machine tab)");
-                    ui.add_enabled(false, egui::Button::new("Insert").small())
+                    ui.add_enabled(false, click("Insert").small())
                         .on_disabled_hover_text(
                         "deck 1 is on the Expansion Interface, which this machine does not have",
                     );
@@ -97,18 +98,19 @@ impl App {
                         exts: &["cas", "cpt", "wav"],
                     };
                     let hint = "path to a .cas, .cpt or .wav";
-                    crate::widgets::path_field(
+                    crate::widgets::path_field_with(
                         ui,
                         &mut self.storage.tape_path[deck],
                         hint,
                         150.0,
                         tape,
+                        crate::Focus::Never,
                     );
                     let path = &mut self.storage.tape_path[deck];
                     let here = std::path::PathBuf::from(path.trim());
                     let ready = !path.trim().is_empty() && here.is_file();
                     if ui
-                        .add_enabled(ready, egui::Button::new("Insert").small())
+                        .add_enabled(ready, click("Insert").small())
                         .on_hover_text(".cas, .cpt or .wav — the format is read from the name")
                         .on_disabled_hover_text(missing_file(path.trim(), "a .cas, .cpt or .wav"))
                         .clicked()
@@ -127,10 +129,10 @@ impl App {
                     }
                 }
                 if cas.decks[deck].is_some() {
-                    if ui.small_button("Eject").clicked() {
+                    if ui.add(click("Eject").small()).clicked() {
                         self.eject_tape(deck);
                     }
-                    if ui.small_button("Rewind").clicked() {
+                    if ui.add(click("Rewind").small()).clicked() {
                         self.rewind_tape(deck);
                     }
                 }
@@ -151,7 +153,7 @@ impl App {
                 // A verb, like Eject, Rewind and Save beside it — "Recording" was the
                 // one state label in a row of actions, so it read as a readout rather
                 // than the button that stops the thing it names.
-                .small_button(if armed { "Stop" } else { "Record" })
+                .add(click(if armed { "Stop" } else { "Record" }).small())
                 .clicked()
             {
                 self.session.with(move |ctx| {
@@ -191,11 +193,11 @@ impl App {
                     "that file exists and will be overwritten",
                 );
             }
-            if ui.small_button("Save").clicked() {
+            if ui.add(click("Save").small()).clicked() {
                 self.save_recording(std::path::PathBuf::from(self.storage.record_to.trim()));
             }
             if ui
-                .small_button("Save as…")
+                .add(click("Save as…").small())
                 .on_hover_text("choose where the recording goes: .cas, .cpt or .wav")
                 .clicked()
             {
@@ -214,19 +216,6 @@ impl App {
                 }
             }
         });
-
-        crate::widgets::group(ui, "Sound");
-        let mut on = cas.audio_on;
-        if ui
-            .checkbox(&mut on, "Speaker (games use the tape port for sound)")
-            .on_hover_text(
-                "independent of the recording above: the capture runs whether or not \
-                 anything is listening, so you can hear a CSAVE while you save it",
-            )
-            .changed()
-        {
-            self.set_audio(on);
-        }
     }
 
     /// Write the recording to `path` and say where, whole: a bare `recording.cas` said
@@ -288,19 +277,20 @@ impl App {
                 kind: "disk",
                 exts: trs80_host::media::DISK_EXTENSIONS,
             };
-            crate::widgets::path_field(
+            crate::widgets::path_field_with(
                 ui,
                 &mut self.storage.disk_path[drive],
                 "path to a .dsk",
                 180.0,
                 disk,
+                crate::Focus::Never,
             );
             let typed = self.storage.disk_path[drive].trim().to_string();
             let path = std::path::PathBuf::from(&typed);
             let exists = !typed.is_empty() && path.exists();
 
             if ui
-                .add_enabled(exists, egui::Button::new("Insert"))
+                .add_enabled(exists, click("Insert"))
                 .on_hover_text("put this image in the drive")
                 .on_disabled_hover_text(missing_file(&typed, "a disk image"))
                 .clicked()
@@ -323,7 +313,7 @@ impl App {
             );
             let made = trs80_host::disk::blank_words(&layout, format);
             if ui
-                .button("New blank…")
+                .add(click("New blank…"))
                 .on_hover_text(format!(
                     "format an empty {made} disk and insert it; a .dmk, .jv3 or .jv1 name \
                      picks that container instead"
@@ -369,14 +359,14 @@ impl App {
                     format!("{} already exists", path.display()),
                 );
                 if ui
-                    .button("Overwrite")
+                    .add(click("Overwrite"))
                     .on_hover_text("format over it — whatever is in that file is gone")
                     .clicked()
                 {
                     self.storage.blank_confirm = None;
                     self.make_blank(d, &path, true);
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.add(click("Cancel")).clicked() {
                     self.storage.blank_confirm = None;
                 }
             });
@@ -442,9 +432,7 @@ impl App {
     /// path is typed, as the debugger's addresses are. What has changed is that disks no
     /// longer arrive only from `--disk0` before the window opened, which meant a user who
     /// did not think about disks in advance had to close the window and start again.
-    pub(crate) fn disk_panel(&mut self, ui: &mut egui::Ui, view: &MachineView) {
-        let disk = self.session.with(|ctx| trs80_host::disk_view(ctx));
-        ui.heading("Disk");
+    pub(crate) fn disk_panel(&mut self, ui: &mut egui::Ui, view: &MachineView, disk: &DiskView) {
         // The panel used to return here, so on a preset with no controller the whole
         // section was invisible — to exactly the person who most needed it. Say what is
         // missing and where the switch is instead.
@@ -487,28 +475,22 @@ impl App {
         };
         ui.horizontal_wrapped(|ui| {
             let shown = self.storage.pending_dos.name();
-            let picked = egui::ComboBox::from_id_salt("dos")
-                .selected_text(self.storage.pending_dos.name())
-                .show_ui(ui, |ui| {
-                    for dos in Dos::ALL {
-                        let here = library.find(dos).is_some();
-                        ui.selectable_value(
-                            &mut self.storage.pending_dos,
-                            dos,
-                            // Say which are actually here, so a disabled-looking choice
-                            // is explained rather than mysterious.
-                            dos_label(dos, here),
-                        );
+            let pending = &mut self.storage.pending_dos;
+            crate::widgets::click_picker(ui, "Operating system", shown, |ui| {
+                for dos in Dos::ALL {
+                    let here = library.find(dos).is_some();
+                    // Say which are actually here, so a disabled-looking choice is explained
+                    // rather than mysterious.
+                    let item = egui::Button::selectable(*pending == dos, dos_label(dos, here));
+                    if ui.add(item.sense(egui::Sense::CLICK)).clicked() {
+                        *pending = dos;
                     }
-                });
-            named(&picked.response, "Operating system", shown);
+                }
+            });
             let dos = self.storage.pending_dos;
             let found = library.find(dos);
             let blocked = mount_blocked(&self.session.view().config);
-            let button = ui.add_enabled(
-                found.is_some() && blocked.is_none(),
-                egui::Button::new("Mount in 0"),
-            );
+            let button = ui.add_enabled(found.is_some() && blocked.is_none(), click("Mount in 0"));
             let about = format!("{} — {}", dos.title(), dos.describe());
             if button
                 .on_hover_text(about.as_str())
@@ -553,7 +535,7 @@ impl App {
                     shown.on_hover_text(tip.join("\n"));
                 }
                 if ui
-                    .small_button("Eject")
+                    .add(click("Eject").small())
                     .on_hover_text("writes changes back to the file it came from")
                     .clicked()
                 {
@@ -566,7 +548,7 @@ impl App {
                 if slot.dirty {
                     ui.add_space(12.0);
                     if ui
-                        .small_button("Discard")
+                        .add(click("Discard").small())
                         .on_hover_text("take the disk out and throw away what was written to it")
                         .clicked()
                     {
@@ -574,7 +556,10 @@ impl App {
                     }
                 }
                 let mut protect = slot.write_protect;
-                if ui.checkbox(&mut protect, "protect").changed() {
+                // A switch draws no words of its own: in a form its row's label says what it
+                // is, and here this does.
+                ui.label("protect");
+                if crate::form::switch(ui, &mut protect, "protect", crate::Focus::Never).changed() {
                     // Through the host, which keeps its record with the drive's and will not
                     // take protection off a file that cannot be written.
                     let set = self
@@ -595,7 +580,7 @@ impl App {
                         format!("Drive {drive}: throw away unsaved changes?"),
                     );
                     if ui
-                        .button("Discard changes")
+                        .add(click("Discard changes"))
                         .on_hover_text("take the disk out; the file stays as it was before them")
                         .clicked()
                     {
@@ -606,7 +591,7 @@ impl App {
                         });
                         self.say(format!("drive {drive} ejected, changes discarded"));
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.add(click("Cancel")).clicked() {
                         self.storage.discard_confirm = None;
                     }
                 });
@@ -616,7 +601,7 @@ impl App {
         // find the control for. It is instrumentation: name each field, say so, and put
         // it under its own heading at the end rather than trailing off the drives.
         crate::widgets::group(ui, "Controller");
-        ui.small(crate::text::controller_readout(&disk))
+        ui.small(crate::text::controller_readout(disk))
             .on_hover_text(
                 "a live readout of the floppy controller, for when a disk misbehaves. \
              Nothing here is a setting.",
@@ -625,50 +610,162 @@ impl App {
 }
 
 impl App {
-    /// The Storage pane: drives and decks, the things you change while the machine is running,
-    /// and the printer's output, the speaker and the RS-232 card. It was Settings' Storage tab.
+    /// The Storage pane: two tiles, writing every disk back and the speaker, then a section each
+    /// for the drives, the cassette decks, the printer and the RS-232 card, each folding to a
+    /// line saying what it holds, and at its foot a link to where the drives and cards are
+    /// fitted. It was Settings' Storage tab.
     pub(crate) fn storage_pane(&mut self, ui: &mut egui::Ui, view: &MachineView) {
-        self.disk_panel(ui, view);
+        use crate::window_state::Pane;
+        let disk = self.session.with(|ctx| trs80_host::disk_view(ctx));
+        self.storage_tiles(ui, view, &disk);
+        ui.add_space(8.0);
 
-        // These two sat between the Disk and Cassette headings under no heading of
-        // their own, which made them read as a tail of the drive list.
-        // The tick that used to share this group is on the General tab now.
-        crate::widgets::group(ui, "Saving disks");
-        ui.horizontal_wrapped(|ui| {
-            // `flush_all` writes every drive back to the file it came from. It existed
-            // and nothing in this window called it: the only way to save a disk was to
-            // eject it, and closing the window merely warned — to stderr, which nobody
-            // launching from an icon ever sees.
-            if ui
-                .button("Write all disks back")
-                .on_hover_text(
-                    "save every disk with unsaved changes to the file it came from, \
-                     without ejecting",
-                )
-                .clicked()
-            {
-                // The toolbar has a button for this too, and they share the body so the
-                // two cannot report differently on the same failure.
-                self.flush_disks_now();
-            }
-            // You were right that this wants to be a checkmark — but it wants to be
-            // both. "Save now" is a real thing to want in the middle of a session, and
-            // "do not lose my work when I quit" is a different one. Until this box
-            // existed the second was answered by a line on stderr that nobody launching
-            // from an icon ever sees.
+        let (held, attention) = drives_summary(&disk);
+        let attention = attention || self.storage.discard_confirm.is_some();
+        self.section(ui, Pane::Storage, "Drives", &held, attention, |app, ui| {
+            app.disk_panel(ui, view, &disk)
         });
-        // The "…and when the window closes" tick that used to sit beside that button is
-        // on General now, next to the other thing that happens when the window closes.
-        // The folder these images are looked for in is there too, beside the media one.
+        let cas = &view.cassette;
+        let (decks, armed) = decks_summary(cas);
+        self.section(ui, Pane::Storage, "Cassette", &decks, armed, |app, ui| {
+            app.cassette_panel(ui)
+        });
+        let printed = printer_summary(view);
+        self.section(ui, Pane::Storage, "Printer", &printed, false, |app, ui| {
+            app.printer_panel(ui, view)
+        });
+        let serial = serial_summary(view);
+        self.section(ui, Pane::Storage, "RS-232", &serial, false, |app, ui| {
+            app.rs232_panel(ui, view)
+        });
+        let machine = crate::settings::setup::Tab::Machine;
+        self.pane_foot(ui, "Drives and cards, in Settings…", machine);
+    }
 
-        ui.separator();
-        self.cassette_panel(ui);
+    /// The tiles at the top of the Storage pane: Write back, while a disk holds changes, and the
+    /// speaker, lit while it is on.
+    fn storage_tiles(&mut self, ui: &mut egui::Ui, view: &MachineView, disk: &DiskView) {
+        use crate::form::tile;
+        use crate::icons::Icon;
+        let dirty = disk.drives.iter().flatten().any(|d| d.dirty);
+        let on = view.cassette.audio_on;
+        let (write, speaker) = ui
+            .horizontal(|ui| {
+                let write = ui
+                    .add_enabled_ui(dirty, |ui| {
+                        tile(
+                            ui,
+                            Icon::DiskWrite,
+                            "Write back",
+                            false,
+                            crate::Focus::Never,
+                        )
+                    })
+                    .inner;
+                // `flush_all` writes every drive back to the file it came from. It existed
+                // and nothing in this window called it: the only way to save a disk was to
+                // eject it, and closing the window merely warned — to stderr, which nobody
+                // launching from an icon ever sees. The toolbar's Write is the same.
+                crate::tip(
+                    ui,
+                    &write,
+                    if dirty {
+                        "save every disk with unsaved changes to the file it came from, \
+                         without ejecting"
+                    } else {
+                        "no disk holds changes that are not in its file"
+                    },
+                );
+                let speaker = tile(ui, Icon::Speaker, "Speaker", on, crate::Focus::Never);
+                crate::tip(
+                    ui,
+                    &speaker,
+                    "the machine's sound: games use the tape port for it. The capture behind \
+                     it runs whether or not anything is listening, so a CSAVE can be heard \
+                     while it is saved",
+                );
+                (write, speaker)
+            })
+            .inner;
+        if write.clicked() {
+            // The toolbar has a button for this too, and they share the body so the two
+            // cannot report differently on the same failure.
+            self.flush_disks_now();
+        }
+        if speaker.clicked() {
+            self.set_audio(!on);
+        }
+    }
+}
 
-        ui.separator();
-        self.printer_panel(ui, view);
+/// What the Drives section says while folded, and whether it should stay open: each drive
+/// holding a disk, as "Drive 0 — LDOS.dsk, modified", that none does, or that there is no
+/// controller; open while a disk holds changes not yet written back.
+fn drives_summary(disk: &DiskView) -> (String, bool) {
+    if !disk.fitted {
+        return (String::from("no controller fitted"), false);
+    }
+    let held: Vec<String> = (disk.drives.iter().enumerate())
+        .filter_map(|(n, slot)| {
+            let slot = slot.as_ref()?;
+            let modified = if slot.dirty { ", modified" } else { "" };
+            Some(format!("Drive {n} — {}{modified}", slot.label))
+        })
+        .collect();
+    let dirty = disk.drives.iter().flatten().any(|d| d.dirty);
+    match held.is_empty() {
+        true => (String::from("no disk in any drive"), dirty),
+        false => (held.join(" · "), dirty),
+    }
+}
 
-        ui.separator();
-        self.rs232_panel(ui, view);
+/// What the Cassette section says while folded, and whether it should stay open: the tapes in
+/// the decks and whether a recording is armed; open while one is, since it is lost unless
+/// saved.
+fn decks_summary(cas: &trs80_host::CassetteView) -> (String, bool) {
+    let mut held: Vec<String> = (cas.decks.iter().enumerate())
+        .filter_map(|(n, deck)| {
+            deck.as_ref()
+                .map(|(label, _)| format!("Deck {n} — {label}"))
+        })
+        .collect();
+    let armed = cas.recording.is_some();
+    if armed {
+        held.push(String::from("recording"));
+    }
+    match held.is_empty() {
+        true => (String::from("no tape in"), armed),
+        false => (held.join(" · "), armed),
+    }
+}
+
+/// What the Printer section says while folded: how much was printed, or why nothing will be.
+fn printer_summary(view: &MachineView) -> String {
+    use crate::settings::model::Printer;
+    match Printer::of(&view.config) {
+        Printer::None => String::from("no printer card"),
+        Printer::Fitted => String::from("not capturing"),
+        Printer::Capturing => {
+            trs80_host::printer::PrinterHost::held_line(view.printer.held, view.printer.dropped)
+        }
+    }
+}
+
+/// What the RS-232 section says while folded: what the card is plugged into and how much went
+/// each way, or that there is no card.
+fn serial_summary(view: &MachineView) -> String {
+    if !view.config.ei.is_some_and(|e| e.rs232) {
+        return String::from("no card");
+    }
+    let serial = &view.serial;
+    match serial.endpoint {
+        trs80_host::EndpointKind::None => String::from("nothing plugged in"),
+        kind => format!(
+            "{} · {} sent · {} received",
+            kind.label(),
+            serial.sent,
+            serial.received
+        ),
     }
 }
 
@@ -722,9 +819,10 @@ mod tests {
 
         let press = |app: &mut App, label: &str| {
             let view = (**app.session.view()).clone();
+            let disk = app.session.with(|ctx| trs80_host::disk_view(ctx));
             let mut harness = egui_kittest::Harness::builder()
                 .with_size(egui::vec2(900.0, 600.0))
-                .build_ui(|ui| app.disk_panel(ui, &view));
+                .build_ui(|ui| app.disk_panel(ui, &view, &disk));
             harness.run();
             harness.get_by_label(label).click();
             harness.run();
@@ -805,9 +903,10 @@ mod tests {
         let mut app = testkit::app(trs80_core::MachineConfig::ei_48k_disk(), Speed::Paused);
         app.storage.disk_path[1] = "/nowhere/game.dsk".into();
         let view = (**app.session.view()).clone();
+        let disk = app.session.with(|ctx| trs80_host::disk_view(ctx));
         let mut harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(800.0, 600.0))
-            .build_ui(|ui| app.disk_panel(ui, &view));
+            .build_ui(|ui| app.disk_panel(ui, &view, &disk));
         harness.ctx.style_mut(|s| s.interaction.tooltip_delay = 0.0);
         harness.run();
         harness.get_by_label("no file there");

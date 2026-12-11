@@ -25,7 +25,6 @@ pub(crate) struct Printout {
 
 impl App {
     pub(crate) fn printer_panel(&mut self, ui: &mut egui::Ui, view: &MachineView) {
-        ui.heading("Printer");
         match Printer::of(&view.config) {
             Printer::None => {
                 ui.label(
@@ -81,7 +80,7 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             let any = held > 0;
             if ui
-                .add_enabled(any, egui::Button::new("Save…"))
+                .add_enabled(any, crate::widgets::click("Save…"))
                 .on_hover_text("write the printout to a text file")
                 .clicked()
             {
@@ -100,7 +99,7 @@ impl App {
                 }
             }
             if ui
-                .add_enabled(any, egui::Button::new("Clear"))
+                .add_enabled(any, crate::widgets::click("Clear"))
                 .on_hover_text("throw the printout away, as tearing off the paper does")
                 .clicked()
             {

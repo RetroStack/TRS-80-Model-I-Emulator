@@ -13,7 +13,9 @@
   Label No folder to look in. Choose one with Browse….
   Button The media folder, in Settings…
 == Storage ==
-  Label Disk
+  Button Write back
+  Button Speaker
+  Button Drives
   Label no disk in any drive
   Label The ROM waits for a boot sector for ever with drive 0 empty — that is what the real machine does. Mount something in drive 0 below, then press F5 to reset. Apply and restart works too, and now puts the disks back, but it is a whole new machine for the sake of a reset.
   ComboBox Operating system: ldos
@@ -28,9 +30,7 @@
   Button New blank…
   Label Controller
   Label motor stopped · single density · side 0
-  Label Saving disks
-  Button Write all disks back
-  Label Cassette
+  Button Cassette
   Label Decks — tapes the machine reads
   Label deck 0 (#-1)  (empty)
   Button Browse…
@@ -45,12 +45,11 @@
   TextInput recording.cas
   Button Save
   Button Save as…
-  Label Sound
-  CheckBox Speaker (games use the tape port for sound)
-  Label Printer
+  Button Printer
   Label the port is fitted but nothing is listening, so LPRINT waits for ever: set the printer to capture on the Machine tab, and what the machine prints appears here
-  Label RS-232
+  Button RS-232
   Label no RS-232 card: tick "RS-232 card" on the Machine tab, then Apply and restart, and what it is plugged into is chosen here
+  Button Drives and cards, in Settings…
 == Program ==
   Label Load a program
   Button Browse…

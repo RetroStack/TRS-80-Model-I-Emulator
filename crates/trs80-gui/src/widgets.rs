@@ -24,6 +24,21 @@ pub(crate) fn named(picker: &egui::Response, name: &str, choice: &str) {
     });
 }
 
+/// A picker for the main window's panes: a click-only button showing `shown`, named `name` to a
+/// screen reader as a picker is, that opens the list `choices` draws. egui's own picker takes
+/// the keyboard, which the machine's window cannot allow.
+pub(crate) fn click_picker(
+    ui: &mut egui::Ui,
+    name: &str,
+    shown: &str,
+    choices: impl FnOnce(&mut egui::Ui),
+) -> egui::Response {
+    let button = ui.add(click(format!("{shown} …")));
+    named(&button, name, shown);
+    egui::Popup::menu(&button).show(choices);
+    button
+}
+
 /// A choice in an open list, drawn chosen when `selected` and saying so to a screen reader:
 /// egui's selectable label draws the state without reporting it.
 pub(crate) fn choice(ui: &mut egui::Ui, selected: bool, text: impl Into<String>) -> egui::Response {

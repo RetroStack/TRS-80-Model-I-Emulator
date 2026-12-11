@@ -678,7 +678,7 @@ impl eframe::App for App {
             wrong.push(format!(
                 "{} has unsaved changes; \
                  tick \"Write disks with unsaved changes back\" on the General tab, \
-                 or press Write all disks back on the Storage pane, or Write on the toolbar",
+                 or press Write back on the Storage pane, or Write on the toolbar",
                 dirty.join(", ")
             ));
         }

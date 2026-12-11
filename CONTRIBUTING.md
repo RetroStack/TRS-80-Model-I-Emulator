@@ -104,3 +104,11 @@ two bridge crates are outside the workspace and carry their own copies of some o
 - A new source file in `trs80-gui`, `trs80-chat` or `trs80-retrostore` is added to
   `GLYPH_SOURCES` in `crates/trs80-gui/src/lib.rs`. `the_glyph_test_reads_every_source_file`
   fails until it is.
+- The phones keep one file map: `Store` and `Chat` decode, `ChatCarry` carries, `StoreModel`,
+  `ChatModel` and `EditorModel` hold the state, and `StoreTab` and `ChatTab` draw. A model is a
+  `Model` on both platforms.
+- On iOS a view is a `View` when it is a whole part of the window, the way `ScreenView`,
+  `KeyboardView`, `ToolbarView`, `StatusBarView`, `EditorView` and `GamePadView` are, or when it
+  draws a model of the same name, so the two names differ: `StickView` draws a `Pad.Stick`. A
+  view inside one of those is named for what it is, with no suffix: `MediaSheet`, `MemoryPane`,
+  `StoreTab`, `LibraryRow`, `SpeedChip`.

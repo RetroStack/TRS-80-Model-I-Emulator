@@ -355,3 +355,163 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::{self, said};
+
+    /// The status bar's lamps are at least 22 points tall, as they are wide: they were 18, and
+    /// they are what a click opens the machine's settings from.
+    #[test]
+    fn the_lamps_are_big_enough_to_click() {
+        use egui_kittest::kittest::NodeT as _;
+        let mut app = testkit::app(trs80_core::MachineConfig::ei_48k(), Speed::Paused);
+        let view = (**app.session.view()).clone();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(400.0, 60.0))
+            .build_ui(|ui| app.lamp_row(ui, &view));
+        harness.run();
+        let lamps: Vec<egui::Rect> = harness
+            .root()
+            .children_recursive()
+            .map(|n| n.rect())
+            .filter(|r| r.width() > 0.0)
+            .collect();
+        assert!(lamps.len() >= lamps::Which::ALL.len(), "{lamps:?}");
+        for rect in lamps {
+            assert!(rect.height() >= 22.0, "{rect:?}");
+        }
+        drop(harness);
+        app.session.shutdown();
+    }
+
+    /// A long message leaves the lamps inside the window.
+    ///
+    /// The message was cut to the room left on the row, which was all of it, so a disk error
+    /// naming its path took the row and the lamps were drawn past the right-hand edge.
+    #[test]
+    fn a_long_message_leaves_the_lamps_in_the_window() {
+        use egui_kittest::kittest::Queryable;
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        app.fail(format!(
+            "drive 0: {}/game.dsk could not be read",
+            "/a/long/folder".repeat(20)
+        ));
+        let view = (**app.session.view()).clone();
+        let width = 800.0;
+        {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(width, 40.0))
+                .build_ui(|ui| {
+                    let ctx = ui.ctx().clone();
+                    app.status_row(&ctx, ui, &view);
+                });
+            harness.run();
+            for which in lamps::Which::ALL {
+                // The label carries the state after the name: "floppy: not fitted".
+                let right = harness
+                    .get_by_label_contains(&format!("{}:", which.name()))
+                    .rect()
+                    .right();
+                assert!(right <= width, "the {} lamp ends at {right}", which.name());
+            }
+        }
+        app.session.shutdown();
+    }
+
+    /// The status bar's readouts and lamps fit the smallest the window can be made.
+    #[test]
+    fn the_status_bar_fits_the_smallest_window() {
+        use egui_kittest::kittest::NodeT as _;
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        app.fail("a message long enough to need cutting short, naming drive 0 and drive 1");
+        let view = (**app.session.view()).clone();
+        let rects = {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(MIN_WINDOW.x, 40.0))
+                .build_ui(|ui| {
+                    let ctx = ui.ctx().clone();
+                    app.status_row(&ctx, ui, &view);
+                });
+            harness.run();
+            harness
+                .root()
+                .children_recursive()
+                .map(|n| (n.accesskit_node().label().unwrap_or_default(), n.rect()))
+                .filter(|(_, r)| r.width() > 0.0)
+                .collect::<Vec<_>>()
+        };
+        for (label, rect) in &rects {
+            assert!(
+                rect.right() <= MIN_WINDOW.x + 0.5,
+                "{label:?} at {rect:?} is past the edge of a {} point window",
+                MIN_WINDOW.x
+            );
+        }
+        app.session.shutdown();
+    }
+
+    /// A failure in the status bar says so in words as well as in colour, for a reader who
+    /// cannot tell the colours apart: it was only orange.
+    #[test]
+    fn a_failure_in_the_status_bar_says_so_in_words() {
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        app.fail("could not read game.cas");
+        let view = (**app.session.view()).clone();
+        let said = {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(900.0, 40.0))
+                .build_ui(|ui| {
+                    let ctx = ui.ctx().clone();
+                    app.status_row(&ctx, ui, &view);
+                });
+            harness.run();
+            testkit::text(&harness, testkit::any)
+        };
+        assert!(said.contains("Error: could not read game.cas"), "{said}");
+        app.session.shutdown();
+    }
+
+    /// A success goes after [`STATUS_LIFETIME`]; a failure stays up until something replaces
+    /// it or it is opened, and the recent messages keep both. Failures went after eight seconds
+    /// too, so a disk error could be gone before it was read, and nothing kept it to copy.
+    #[test]
+    fn a_failure_stays_up_and_the_recent_messages_keep_everything() {
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        let later =
+            || std::time::Instant::now() + STATUS_LIFETIME + std::time::Duration::from_secs(1);
+        app.say("drive 0 ejected");
+        app.expire_status(later());
+        assert!(app.status.is_none(), "a success goes: {}", said(&app));
+
+        app.fail("could not read game.cas");
+        app.expire_status(later());
+        assert_eq!(said(&app), "could not read game.cas", "a failure stays");
+
+        let kept: Vec<(&str, bool)> = app
+            .messages
+            .iter()
+            .map(|s| (s.text.as_str(), s.failed()))
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                ("drive 0 ejected", false),
+                ("could not read game.cas", true)
+            ]
+        );
+        let copied = app.messages.text(std::time::Instant::now());
+        assert!(
+            copied.contains("Error: could not read game.cas"),
+            "{copied}"
+        );
+        assert!(copied.contains("drive 0 ejected"), "{copied}");
+
+        // Opening the list shows the failure in full, so the bar can let it go.
+        app.open_messages();
+        assert!(app.messages.open);
+        assert!(app.status.is_none(), "{}", said(&app));
+        app.session.shutdown();
+    }
+}

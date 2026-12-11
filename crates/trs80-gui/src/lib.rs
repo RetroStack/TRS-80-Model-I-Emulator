@@ -1228,7 +1228,6 @@ fn dos_hint(dos: Dos, folder: &str) -> String {
 mod tests {
     use super::*;
     use crate::input::{keyboard_posts, pasted, Post};
-    use crate::status::STATUS_LIFETIME;
 
     /// A stop says why in the status bar and in the window's title. With the debugger and the
     /// assembler closed, a breakpoint showed only a lit Resume, and the title never changed.
@@ -1288,62 +1287,6 @@ mod tests {
         assert!(shown.ends_with('…'), "{shown}");
     }
 
-    /// The status bar's lamps are at least 22 points tall, as they are wide: they were 18, and
-    /// they are what a click opens the machine's settings from.
-    #[test]
-    fn the_lamps_are_big_enough_to_click() {
-        use egui_kittest::kittest::NodeT as _;
-        let mut app = testkit::app(trs80_core::MachineConfig::ei_48k(), Speed::Paused);
-        let view = (**app.session.view()).clone();
-        let mut harness = egui_kittest::Harness::builder()
-            .with_size(egui::vec2(400.0, 60.0))
-            .build_ui(|ui| app.lamp_row(ui, &view));
-        harness.run();
-        let lamps: Vec<egui::Rect> = harness
-            .root()
-            .children_recursive()
-            .map(|n| n.rect())
-            .filter(|r| r.width() > 0.0)
-            .collect();
-        assert!(lamps.len() >= lamps::Which::ALL.len(), "{lamps:?}");
-        for rect in lamps {
-            assert!(rect.height() >= 22.0, "{rect:?}");
-        }
-        drop(harness);
-        app.session.shutdown();
-    }
-
-    /// Running at Max, the Max button is shown chosen and the slider is not in use; at 1x, the
-    /// 1x button is. The slider's handle sat at 1x whatever the speed, and nothing was chosen.
-    #[test]
-    fn the_speed_control_shows_which_speed_is_chosen() {
-        use egui_kittest::kittest::{NodeT as _, Queryable};
-        let mut app = crate::testkit::app(
-            trs80_core::MachineConfig::base_16k(),
-            trs80_host::Speed::Paused,
-        );
-        let mut view = (**app.session.view()).clone();
-        view.paused = false;
-        for (speed, chosen, other) in [
-            (Speed::Unthrottled, "Max", "1x"),
-            (Speed::AUTHENTIC, "1x", "Max"),
-        ] {
-            view.speed = speed;
-            let mut harness = egui_kittest::Harness::builder()
-                .with_size(egui::vec2(300.0, 80.0))
-                .build_ui(|ui| app.speed_group(ui, &view));
-            harness.run();
-            let is = |label: &str| harness.get_by_label(label).accesskit_node().toggled();
-            use egui::accesskit::Toggled;
-            assert_eq!(is(chosen), Some(Toggled::True), "{speed:?}: {chosen}");
-            assert_eq!(is(other), Some(Toggled::False), "{speed:?}: {other}");
-        }
-        assert!(!toolbar::slider_in_use(Speed::Unthrottled, false));
-        assert!(!toolbar::slider_in_use(Speed::AUTHENTIC, true));
-        assert!(toolbar::slider_in_use(Speed::AUTHENTIC, false));
-        app.session.shutdown();
-    }
-
     /// The app icon's text is drawn in the screen's phosphor, so a change to one has to be a
     /// change to both: `trs80-icon` is `no_std` and cannot ask the host.
     #[test]
@@ -1351,7 +1294,7 @@ mod tests {
         let trs80_icon::Rgb(r, g, b) = trs80_icon::PHOSPHOR;
         assert_eq!([r, g, b], trs80_host::screen::PHOSPHOR);
     }
-    use crate::testkit::{self, said, Scratch};
+    use crate::testkit::{self, Scratch};
 
     /// A disk written back on the way out is not then named as unsaved. The list was read from
     /// the published view, which is a slice behind, so straight after the write-back it still
@@ -1546,40 +1489,6 @@ mod tests {
         );
     }
 
-    /// A long message leaves the lamps inside the window.
-    ///
-    /// The message was cut to the room left on the row, which was all of it, so a disk error
-    /// naming its path took the row and the lamps were drawn past the right-hand edge.
-    #[test]
-    fn a_long_message_leaves_the_lamps_in_the_window() {
-        use egui_kittest::kittest::Queryable;
-        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
-        app.fail(format!(
-            "drive 0: {}/game.dsk could not be read",
-            "/a/long/folder".repeat(20)
-        ));
-        let view = (**app.session.view()).clone();
-        let width = 800.0;
-        {
-            let mut harness = egui_kittest::Harness::builder()
-                .with_size(egui::vec2(width, 40.0))
-                .build_ui(|ui| {
-                    let ctx = ui.ctx().clone();
-                    app.status_row(&ctx, ui, &view);
-                });
-            harness.run();
-            for which in lamps::Which::ALL {
-                // The label carries the state after the name: "floppy: not fitted".
-                let right = harness
-                    .get_by_label_contains(&format!("{}:", which.name()))
-                    .rect()
-                    .right();
-                assert!(right <= width, "the {} lamp ends at {right}", which.name());
-            }
-        }
-        app.session.shutdown();
-    }
-
     /// A restart forgets the media it did not put back.
     ///
     /// Only the planned remounts were re-inserted, and the host's records of the rest were
@@ -1756,86 +1665,6 @@ mod tests {
         app.session.shutdown();
     }
 
-    /// The rectangle of every button a harness drew, by its label.
-    fn button_rects<S>(harness: &egui_kittest::Harness<'_, S>) -> Vec<(String, egui::Rect)> {
-        use egui_kittest::kittest::NodeT as _;
-        harness
-            .root()
-            .children_recursive()
-            .filter(|n| testkit::button(&n.accesskit_node()))
-            .map(|n| (n.accesskit_node().label().unwrap_or_default(), n.rect()))
-            .collect()
-    }
-
-    /// Every button inside `width`, and no two drawn over each other.
-    fn assert_laid_out(rects: &[(String, egui::Rect)], width: f32, what: &str) {
-        assert!(!rects.is_empty(), "{what}: no buttons drawn");
-        for (i, (a, ra)) in rects.iter().enumerate() {
-            assert!(
-                ra.left() >= -0.5 && ra.right() <= width + 0.5,
-                "{what} at {width}: {a} at {ra:?} is outside the window"
-            );
-            for (b, rb) in &rects[i + 1..] {
-                assert!(
-                    !ra.shrink(0.5).intersects(rb.shrink(0.5)),
-                    "{what} at {width}: {a} {ra:?} is drawn over {b} {rb:?}"
-                );
-            }
-        }
-    }
-
-    /// The toolbar never draws one button over another, however wide the window. Its
-    /// right-hand group was laid out from the right in whatever room the row had left, and
-    /// between about 650 and 790 points that ran it back over Shot and Full.
-    #[test]
-    fn the_toolbar_never_draws_one_button_over_another() {
-        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
-        let view = (**app.session.view()).clone();
-        for width in [MIN_WINDOW.x, 600.0, 660.0, 720.0, 780.0, 800.0] {
-            let rects = {
-                let mut harness = egui_kittest::Harness::builder()
-                    .with_size(egui::vec2(width, 200.0))
-                    .build_ui(|ui| app.toolbar_ui(ui, &view));
-                harness.run();
-                button_rects(&harness)
-            };
-            assert_laid_out(&rects, width, "toolbar");
-        }
-        app.session.shutdown();
-    }
-
-    /// The status bar's readouts and lamps fit the smallest the window can be made.
-    #[test]
-    fn the_status_bar_fits_the_smallest_window() {
-        use egui_kittest::kittest::NodeT as _;
-        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
-        app.fail("a message long enough to need cutting short, naming drive 0 and drive 1");
-        let view = (**app.session.view()).clone();
-        let rects = {
-            let mut harness = egui_kittest::Harness::builder()
-                .with_size(egui::vec2(MIN_WINDOW.x, 40.0))
-                .build_ui(|ui| {
-                    let ctx = ui.ctx().clone();
-                    app.status_row(&ctx, ui, &view);
-                });
-            harness.run();
-            harness
-                .root()
-                .children_recursive()
-                .map(|n| (n.accesskit_node().label().unwrap_or_default(), n.rect()))
-                .filter(|(_, r)| r.width() > 0.0)
-                .collect::<Vec<_>>()
-        };
-        for (label, rect) in &rects {
-            assert!(
-                rect.right() <= MIN_WINDOW.x + 0.5,
-                "{label:?} at {rect:?} is past the edge of a {} point window",
-                MIN_WINDOW.x
-            );
-        }
-        app.session.shutdown();
-    }
-
     /// The window first opens at the largest whole scale that fits the monitor, with room for
     /// the desktop around it. It opened at 4x everywhere: 864 points tall, which runs off the
     /// bottom of a 768- or 900-point screen.
@@ -1857,69 +1686,6 @@ mod tests {
                 "{size:?} on {monitor:?}"
             );
         }
-    }
-
-    /// A failure in the status bar says so in words as well as in colour, for a reader who
-    /// cannot tell the colours apart: it was only orange.
-    #[test]
-    fn a_failure_in_the_status_bar_says_so_in_words() {
-        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
-        app.fail("could not read game.cas");
-        let view = (**app.session.view()).clone();
-        let said = {
-            let mut harness = egui_kittest::Harness::builder()
-                .with_size(egui::vec2(900.0, 40.0))
-                .build_ui(|ui| {
-                    let ctx = ui.ctx().clone();
-                    app.status_row(&ctx, ui, &view);
-                });
-            harness.run();
-            testkit::text(&harness, testkit::any)
-        };
-        assert!(said.contains("Error: could not read game.cas"), "{said}");
-        app.session.shutdown();
-    }
-
-    /// A success goes after [`STATUS_LIFETIME`]; a failure stays up until something replaces
-    /// it or it is opened, and the recent messages keep both. Failures went after eight seconds
-    /// too, so a disk error could be gone before it was read, and nothing kept it to copy.
-    #[test]
-    fn a_failure_stays_up_and_the_recent_messages_keep_everything() {
-        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
-        let later =
-            || std::time::Instant::now() + STATUS_LIFETIME + std::time::Duration::from_secs(1);
-        app.say("drive 0 ejected");
-        app.expire_status(later());
-        assert!(app.status.is_none(), "a success goes: {}", said(&app));
-
-        app.fail("could not read game.cas");
-        app.expire_status(later());
-        assert_eq!(said(&app), "could not read game.cas", "a failure stays");
-
-        let kept: Vec<(&str, bool)> = app
-            .messages
-            .iter()
-            .map(|s| (s.text.as_str(), s.failed()))
-            .collect();
-        assert_eq!(
-            kept,
-            [
-                ("drive 0 ejected", false),
-                ("could not read game.cas", true)
-            ]
-        );
-        let copied = app.messages.text(std::time::Instant::now());
-        assert!(
-            copied.contains("Error: could not read game.cas"),
-            "{copied}"
-        );
-        assert!(copied.contains("drive 0 ejected"), "{copied}");
-
-        // Opening the list shows the failure in full, so the bar can let it go.
-        app.open_messages();
-        assert!(app.messages.open);
-        assert!(app.status.is_none(), "{}", said(&app));
-        app.session.shutdown();
     }
 
     /// A screen reader can read the screen, and each lamp says its state as well as its name.
@@ -2068,31 +1834,6 @@ mod tests {
         out
     }
 
-    /// A speed control that resumes a paused machine says so. Every one of them resumes it (the
-    /// slider, 1x, Max and F1 to F4), and only the F-keys said anything, never that the machine
-    /// was running again.
-    #[test]
-    fn a_speed_control_that_resumes_the_machine_says_so() {
-        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
-        assert!(app.session.view().paused);
-        app.speed_to(Speed::Ratio(4.0), Some("four times speed"));
-        assert_eq!(said(&app), "resumed at 4x");
-        for _ in 0..500 {
-            if !app.session.view().paused {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
-        // Running already, each says what it always said: the F-keys their speed, the slider
-        // and the two buttons nothing.
-        app.speed_to(Speed::AUTHENTIC, Some("authentic 1.774 MHz"));
-        assert_eq!(said(&app), "authentic 1.774 MHz");
-        app.status = None;
-        app.speed_to(Speed::Unthrottled, None);
-        assert!(app.status.is_none(), "{}", said(&app));
-        app.session.shutdown();
-    }
-
     /// The welcome is said the first time the window opens, and not again.
     #[test]
     fn the_welcome_is_said_once() {
@@ -2193,27 +1934,6 @@ mod tests {
         app.session.set_speed(Speed::Ratio(4.0));
         app.session.pause();
         assert_eq!(app.snapshot().speed, Speed::Ratio(4.0));
-        app.session.shutdown();
-    }
-
-    /// The toolbar's 1x and Max say what F2 and F4 say: they changed the speed without a word.
-    #[test]
-    fn the_speed_buttons_say_what_the_keys_say() {
-        use egui_kittest::kittest::Queryable;
-        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Ratio(0.25));
-        let press = |app: &mut App, label: &str| {
-            let view = (**app.session.view()).clone();
-            let mut harness = egui_kittest::Harness::builder()
-                .with_size(egui::vec2(300.0, 80.0))
-                .build_ui(|ui| app.speed_group(ui, &view));
-            harness.run();
-            harness.get_by_label(label).click();
-            harness.run();
-        };
-        press(&mut app, "1x");
-        assert_eq!(said(&app), "authentic 1.774 MHz");
-        press(&mut app, "Max");
-        assert_eq!(said(&app), "unthrottled");
         app.session.shutdown();
     }
 

@@ -712,6 +712,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testkit::{self, said};
 
     /// Media has a picture of its own and names the RetroStore it also holds; Pause and Resume
     /// each say what they do; Write with nothing to write says so plainly. Media borrowed the
@@ -1139,5 +1140,129 @@ mod tests {
             ],
             "the buttons should be in the tree, in order, with their captions"
         );
+    }
+    /// Running at Max, the Max button is shown chosen and the slider is not in use; at 1x, the
+    /// 1x button is. The slider's handle sat at 1x whatever the speed, and nothing was chosen.
+    #[test]
+    fn the_speed_control_shows_which_speed_is_chosen() {
+        use egui_kittest::kittest::{NodeT as _, Queryable};
+        let mut app = crate::testkit::app(
+            trs80_core::MachineConfig::base_16k(),
+            trs80_host::Speed::Paused,
+        );
+        let mut view = (**app.session.view()).clone();
+        view.paused = false;
+        for (speed, chosen, other) in [
+            (Speed::Unthrottled, "Max", "1x"),
+            (Speed::AUTHENTIC, "1x", "Max"),
+        ] {
+            view.speed = speed;
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(300.0, 80.0))
+                .build_ui(|ui| app.speed_group(ui, &view));
+            harness.run();
+            let is = |label: &str| harness.get_by_label(label).accesskit_node().toggled();
+            use egui::accesskit::Toggled;
+            assert_eq!(is(chosen), Some(Toggled::True), "{speed:?}: {chosen}");
+            assert_eq!(is(other), Some(Toggled::False), "{speed:?}: {other}");
+        }
+        assert!(!toolbar::slider_in_use(Speed::Unthrottled, false));
+        assert!(!toolbar::slider_in_use(Speed::AUTHENTIC, true));
+        assert!(toolbar::slider_in_use(Speed::AUTHENTIC, false));
+        app.session.shutdown();
+    }
+
+    /// The rectangle of every button a harness drew, by its label.
+    fn button_rects<S>(harness: &egui_kittest::Harness<'_, S>) -> Vec<(String, egui::Rect)> {
+        use egui_kittest::kittest::NodeT as _;
+        harness
+            .root()
+            .children_recursive()
+            .filter(|n| testkit::button(&n.accesskit_node()))
+            .map(|n| (n.accesskit_node().label().unwrap_or_default(), n.rect()))
+            .collect()
+    }
+
+    /// Every button inside `width`, and no two drawn over each other.
+    fn assert_laid_out(rects: &[(String, egui::Rect)], width: f32, what: &str) {
+        assert!(!rects.is_empty(), "{what}: no buttons drawn");
+        for (i, (a, ra)) in rects.iter().enumerate() {
+            assert!(
+                ra.left() >= -0.5 && ra.right() <= width + 0.5,
+                "{what} at {width}: {a} at {ra:?} is outside the window"
+            );
+            for (b, rb) in &rects[i + 1..] {
+                assert!(
+                    !ra.shrink(0.5).intersects(rb.shrink(0.5)),
+                    "{what} at {width}: {a} {ra:?} is drawn over {b} {rb:?}"
+                );
+            }
+        }
+    }
+
+    /// The toolbar never draws one button over another, however wide the window. Its
+    /// right-hand group was laid out from the right in whatever room the row had left, and
+    /// between about 650 and 790 points that ran it back over Shot and Full.
+    #[test]
+    fn the_toolbar_never_draws_one_button_over_another() {
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        let view = (**app.session.view()).clone();
+        for width in [MIN_WINDOW.x, 600.0, 660.0, 720.0, 780.0, 800.0] {
+            let rects = {
+                let mut harness = egui_kittest::Harness::builder()
+                    .with_size(egui::vec2(width, 200.0))
+                    .build_ui(|ui| app.toolbar_ui(ui, &view));
+                harness.run();
+                button_rects(&harness)
+            };
+            assert_laid_out(&rects, width, "toolbar");
+        }
+        app.session.shutdown();
+    }
+
+    /// A speed control that resumes a paused machine says so. Every one of them resumes it (the
+    /// slider, 1x, Max and F1 to F4), and only the F-keys said anything, never that the machine
+    /// was running again.
+    #[test]
+    fn a_speed_control_that_resumes_the_machine_says_so() {
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Paused);
+        assert!(app.session.view().paused);
+        app.speed_to(Speed::Ratio(4.0), Some("four times speed"));
+        assert_eq!(said(&app), "resumed at 4x");
+        for _ in 0..500 {
+            if !app.session.view().paused {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        // Running already, each says what it always said: the F-keys their speed, the slider
+        // and the two buttons nothing.
+        app.speed_to(Speed::AUTHENTIC, Some("authentic 1.774 MHz"));
+        assert_eq!(said(&app), "authentic 1.774 MHz");
+        app.status = None;
+        app.speed_to(Speed::Unthrottled, None);
+        assert!(app.status.is_none(), "{}", said(&app));
+        app.session.shutdown();
+    }
+
+    /// The toolbar's 1x and Max say what F2 and F4 say: they changed the speed without a word.
+    #[test]
+    fn the_speed_buttons_say_what_the_keys_say() {
+        use egui_kittest::kittest::Queryable;
+        let mut app = testkit::app(trs80_core::MachineConfig::base_16k(), Speed::Ratio(0.25));
+        let press = |app: &mut App, label: &str| {
+            let view = (**app.session.view()).clone();
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(300.0, 80.0))
+                .build_ui(|ui| app.speed_group(ui, &view));
+            harness.run();
+            harness.get_by_label(label).click();
+            harness.run();
+        };
+        press(&mut app, "1x");
+        assert_eq!(said(&app), "authentic 1.774 MHz");
+        press(&mut app, "Max");
+        assert_eq!(said(&app), "unthrottled");
+        app.session.shutdown();
     }
 }

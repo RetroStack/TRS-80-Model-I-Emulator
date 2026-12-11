@@ -8,6 +8,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -145,6 +149,8 @@ internal fun Emulator(
     // Kept across launches. On the first, out only where there is room for it and a usable
     // screen both: on a phone on its side it left the picture 0 to 75 dp tall.
     val screenHeight = LocalConfiguration.current.screenHeightDp.toFloat()
+    // Wide enough for the inspector to sit beside the screen rather than over it.
+    val wideScreen = LocalConfiguration.current.screenWidthDp >= INSPECTOR_COLUMN.value
     var keyboardOpen by remember {
         mutableStateOf(keyboardSaved ?: startsWithKeyboard(screenHeight))
     }
@@ -179,6 +185,19 @@ internal fun Emulator(
         )
     }
     var mediaTab by remember { mutableStateOf(MediaTab.LIBRARY) }
+    // The inspector's pane, null while it is closed: a half-height sheet on a phone, a column
+    // beside the screen on a wide one.
+    var inspector by remember { mutableStateOf<InspectorPane?>(null) }
+    /** Opens the inspector on [pane], with what it lists read fresh; closes it if it shows that. */
+    fun inspect(pane: InspectorPane, toggle: Boolean = false) {
+        if (toggle && inspector == pane) {
+            inspector = null
+            return
+        }
+        files = library(machine.root)
+        details = machine.details()
+        inspector = pane
+    }
     fun openSettings(page: SettingsPage?, from: Sheet? = null) {
         settingsPage = page
         settingsFrom = from
@@ -225,8 +244,8 @@ internal fun Emulator(
     // is a JSON round trip, and doing it every frame would be a needless allocation sixty
     // times a second. Keyed on the cycle counter, as it was, a paused machine never refreshed
     // it: an Eject left the disk listed.
-    LaunchedEffect(sheet) {
-        if (sheet == null) return@LaunchedEffect
+    LaunchedEffect(sheet, inspector) {
+        if (sheet == null && inspector == null) return@LaunchedEffect
         while (true) {
             details = machine.details()
             delay(DETAILS_MS)
@@ -266,9 +285,34 @@ internal fun Emulator(
         }
     }
 
+    /** What each of the inspector's panes holds. */
+    val panes: @Composable (InspectorPane) -> Unit = { pane ->
+        when (pane) {
+            InspectorPane.MEDIA -> MediaPane(
+                machine = machine,
+                files = files,
+                details = details,
+                store = store,
+                tab = mediaTab,
+                onTab = { mediaTab = it },
+                onPick = { picker.launch(arrayOf("*/*")) },
+                // A switch changes the machine as Apply does, so it is kept as Apply's is.
+                onSwitched = { onConfigChanged(machine.configJson()) },
+                // Out of the way once something is in, on a phone; beside the screen it stays.
+                onClose = { if (!wideScreen) inspector = null },
+                onFilesChanged = { files = library(machine.root) },
+                adding = addingFile.value,
+            )
+            InspectorPane.STORAGE -> StoragePane(machine, details) { files = library(machine.root) }
+            InspectorPane.DEBUGGER -> DebuggerPane(machine)
+        }
+    }
+
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
         val column = maxHeight.value
-        Column(Modifier.fillMaxSize()) {
+        val besideScreen = maxWidth >= INSPECTOR_COLUMN
+        Row(Modifier.fillMaxSize()) {
+        Column(Modifier.weight(1f).fillMaxHeight()) {
             Toolbar(
                 paused = status.paused,
                 speed = status.speed,
@@ -280,11 +324,7 @@ internal fun Emulator(
                 onReset = { machine.reset(hard = false) },
                 onPlayPause = { if (status.paused) machine.resume() else machine.pause() },
                 onSpeed = { machine.setSpeed(it) },
-                onMedia = {
-                    files = library(machine.root)
-                    details = machine.details()
-                    sheet = Sheet.MEDIA
-                },
+                onMedia = { inspect(InspectorPane.MEDIA, toggle = true) },
                 onSaveState = { if (machine.saveState(QUICK_SLOT)) quickSaved = true },
                 onLoadState = { machine.loadState(QUICK_SLOT) },
                 onWriteDisks = { machine.flushDisks() },
@@ -303,7 +343,7 @@ internal fun Emulator(
                 },
                 onPad = { openSettings(SettingsPage.CONTROLS) },
                 onEditor = { sheet = Sheet.EDITOR },
-                onDebug = { sheet = Sheet.DEBUGGER },
+                onDebug = { inspect(InspectorPane.DEBUGGER, toggle = true) },
                 onSettings = {
                     section = Lamp.Section.MACHINE
                     setupLamp = null
@@ -389,21 +429,43 @@ internal fun Emulator(
                     }
                     section = lamp.section
                     setupLamp = lamp
-                    // The two that are about media open media; the rest open setup. Tapping
-                    // the floppy lamp because there is no disk in the drive should land on
-                    // the drives, not on a list of switches.
-                    sheet = if (lamp.section == Lamp.Section.STORAGE) {
-                        files = library(machine.root)
-                        details = machine.details()
-                        mediaTab = MediaTab.LIBRARY
-                        Sheet.MEDIA
+                    // The two that are about media open Storage; the rest open the machine's
+                    // settings. Tapping the floppy lamp because there is no disk in the drive
+                    // should land on the drives, not on a list of switches.
+                    if (lamp.section == Lamp.Section.STORAGE) {
+                        inspect(InspectorPane.STORAGE)
                     } else {
                         settingsPage = SettingsPage.MACHINE
                         settingsFrom = null
-                        Sheet.SETTINGS
+                        sheet = Sheet.SETTINGS
                     }
                 },
             )
+        }
+        // Beside the screen when there is room, so the machine stays in sight and in reach.
+        inspector?.takeIf { besideScreen }?.let { pane ->
+            VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Inspector(
+                pane,
+                onPane = { inspect(it) },
+                modifier = Modifier
+                    .width(INSPECTOR_WIDTH)
+                    .fillMaxHeight()
+                    .background(MaterialTheme.colorScheme.surface),
+                onClose = { inspector = null },
+            ) { panes(it) }
+        }
+        }
+        // On a phone, a sheet that stops at half height, so the screen stays visible.
+        inspector?.takeIf { !besideScreen }?.let { pane ->
+            ModalBottomSheet(
+                onDismissRequest = { inspector = null },
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
+                containerColor = MaterialTheme.colorScheme.surface,
+                scrimColor = Color.Transparent,
+            ) {
+                Inspector(pane, onPane = { inspect(it) }) { panes(it) }
+            }
         }
     }
 
@@ -542,33 +604,13 @@ internal fun Emulator(
                     generation = { generation },
                 )
 
-                Sheet.MEDIA -> MediaSheet(
-                    machine = machine,
-                    files = files,
-                    details = details,
-                    store = store,
-                    tab = mediaTab,
-                    onTab = { mediaTab = it },
-                    onPick = { picker.launch(arrayOf("*/*")) },
-                    // A switch changes the machine as Apply does, so it is kept as Apply's is.
-                    onSwitched = { onConfigChanged(machine.configJson()) },
-                    onClose = { sheet = null },
-                    onFilesChanged = { files = library(machine.root) },
-                    adding = addingFile.value,
-                )
-
-                Sheet.DEBUGGER -> DebuggerSheet(
-                    machine = machine,
-                    onClose = { sheet = null },
-                )
-
                 null -> {}
             }
         }
     }
 }
 
-private enum class Sheet { SETTINGS, MEDIA, DEBUGGER, EDITOR }
+private enum class Sheet { SETTINGS, EDITOR }
 
 /** Whether the chat's settings hold a key typed and not saved, which closing them would drop. */
 private fun chatKeyTyped(chat: ChatModel): Boolean =

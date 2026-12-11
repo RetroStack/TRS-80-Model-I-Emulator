@@ -169,4 +169,8 @@
     <string name="skills">Skills</string>
     <string name="licences">Licences</string>
     <string name="report_a_problem">Report a Problem</string>
+    <string name="storage">Storage</string>
+    <string name="pane_media_tip">The library, and the RetroStore\'s titles.</string>
+    <string name="pane_storage_tip">The drives and the decks, recording, and the printer.</string>
+    <string name="pane_debugger_tip">The registers, the disassembly and memory.</string>
 </resources>

@@ -62,7 +62,7 @@ fun addingLine(name: String?): String? = name?.let { "Adding $it…" }
  * whatever was saved to it.
  */
 @Composable
-fun MediaSheet(
+fun MediaPane(
     machine: Machine,
     files: List<File>,
     details: JSONObject,
@@ -102,19 +102,12 @@ fun MediaSheet(
     val diskChoice = choiceOf(disk)
     val tapeChoice = choiceOf(cassette)
 
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(max = 520.dp)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-    ) {
+    Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.media), style = MaterialTheme.typography.titleMedium)
+            MediaTabs(tab, onTab)
             Spacer(Modifier.weight(1f))
             if (tab == MediaTab.LIBRARY) Button(onClick = onPick) { Text(stringResource(R.string.add_a_file_more)) }
         }
-        MediaTabs(tab, onTab)
 
         if (tab == MediaTab.STORE) {
             StoreTab(
@@ -130,71 +123,6 @@ fun MediaSheet(
             )
             return@Column
         }
-
-        Heading(stringResource(R.string.drives))
-        if (!diskFitted) {
-            Text(
-                "No floppy controller fitted. Switch one on in Settings — the controller " +
-                    "lives on the Expansion Interface, so that comes with it.",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else {
-            for (i in 0 until (drives?.length() ?: 0)) {
-                val d = drives!!.getJSONObject(i)
-                // A drive that is not on the cable is not "empty", and listing it sent people
-                // looking for somewhere to put a disk.
-                if (!d.optBoolean("present", true)) continue
-                val label = d.text("label")
-                val protected = d.optBoolean("writeProtect")
-                Slot(
-                    title = "Drive $i",
-                    holding = label,
-                    extra = label?.let {
-                        slotLine(d.optInt("track"), d.optBoolean("dirty"), protected)
-                    },
-                    onEject = { machine.ejectDisk(i) },
-                    actions = if (label != null) {
-                        listOf((if (protected) "Unprotect" else "Protect") to {
-                            machine.protectDisk(i, !protected)
-                        })
-                    } else {
-                        listOf("New blank" to {
-                            machine.newBlankDisk(
-                                i,
-                                "media/" + (disk?.optString("blankName") ?: "blank.dsk"),
-                            )
-                            onFilesChanged()
-                        })
-                    },
-                )
-            }
-        }
-
-        Heading(stringResource(R.string.decks))
-        for (i in 0 until (decks?.length() ?: 0)) {
-            val d = decks!!.getJSONObject(i)
-            // Deck 1 only where an Expansion Interface can select it.
-            if (!d.optBoolean("usable", true)) continue
-            val label = d.text("label")
-            Slot(
-                title = "Deck $i",
-                holding = label,
-                extra = label?.let { "at %.1fs".format(Locale.ROOT, d.optDouble("at", 0.0)) },
-                onEject = { machine.ejectTape(i) },
-                actions = if (label != null) listOf("Rewind" to { machine.rewindTape(i) }) else emptyList(),
-            )
-        }
-        RecordingRow(
-            cassette = details.optJSONObject("cassette"),
-            onRecord = { machine.record(0) },
-            onStop = { machine.stopRecording() },
-            onSave = { name ->
-                machine.saveTape(name)
-                onFilesChanged()
-            },
-        )
-        PrinterRow(details.optJSONObject("printout"), machine::printout, machine::clearPrintout)
 
         Heading(stringResource(R.string.library))
         // While a picked or opened file is copied in: a large .wav took long enough that the
@@ -310,6 +238,85 @@ fun MediaSheet(
                 TextButton(onClick = { deleting = null }) { Text(if (held == null) "Cancel" else "OK") }
             },
         )
+    }
+}
+
+/**
+ * The inspector's Storage pane: the drives and the decks, with what is in each and what can be
+ * done to it, recording from the cassette port, and what the printer printed.
+ */
+@Composable
+fun StoragePane(machine: Machine, details: JSONObject, onFilesChanged: () -> Unit) {
+    val disk = details.optJSONObject("disk")
+    val diskFitted = disk?.optBoolean("fitted", false) ?: false
+    val drives = disk?.optJSONArray("drives")
+    val cassette = details.optJSONObject("cassette")
+    val decks = cassette?.optJSONArray("decks")
+    Column(Modifier.fillMaxWidth()) {
+        Heading(stringResource(R.string.drives))
+        if (!diskFitted) {
+            Text(
+                "No floppy controller fitted. Switch one on in Settings — the controller " +
+                    "lives on the Expansion Interface, so that comes with it.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            for (i in 0 until (drives?.length() ?: 0)) {
+                val d = drives!!.getJSONObject(i)
+                // A drive that is not on the cable is not "empty", and listing it sent people
+                // looking for somewhere to put a disk.
+                if (!d.optBoolean("present", true)) continue
+                val label = d.text("label")
+                val protected = d.optBoolean("writeProtect")
+                Slot(
+                    title = "Drive $i",
+                    holding = label,
+                    extra = label?.let {
+                        slotLine(d.optInt("track"), d.optBoolean("dirty"), protected)
+                    },
+                    onEject = { machine.ejectDisk(i) },
+                    actions = if (label != null) {
+                        listOf((if (protected) "Unprotect" else "Protect") to {
+                            machine.protectDisk(i, !protected)
+                        })
+                    } else {
+                        listOf("New blank" to {
+                            machine.newBlankDisk(
+                                i,
+                                "media/" + (disk?.optString("blankName") ?: "blank.dsk"),
+                            )
+                            onFilesChanged()
+                        })
+                    },
+                )
+            }
+        }
+
+        Heading(stringResource(R.string.decks))
+        for (i in 0 until (decks?.length() ?: 0)) {
+            val d = decks!!.getJSONObject(i)
+            // Deck 1 only where an Expansion Interface can select it.
+            if (!d.optBoolean("usable", true)) continue
+            val label = d.text("label")
+            Slot(
+                title = "Deck $i",
+                holding = label,
+                extra = label?.let { "at %.1fs".format(Locale.ROOT, d.optDouble("at", 0.0)) },
+                onEject = { machine.ejectTape(i) },
+                actions = if (label != null) listOf("Rewind" to { machine.rewindTape(i) }) else emptyList(),
+            )
+        }
+        RecordingRow(
+            cassette = details.optJSONObject("cassette"),
+            onRecord = { machine.record(0) },
+            onStop = { machine.stopRecording() },
+            onSave = { name ->
+                machine.saveTape(name)
+                onFilesChanged()
+            },
+        )
+        PrinterRow(details.optJSONObject("printout"), machine::printout, machine::clearPrintout)
     }
 }
 

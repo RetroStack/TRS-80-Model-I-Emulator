@@ -39,7 +39,7 @@ internal fun debuggerKey(paused: Boolean, cycles: Long): Long? = cycles.takeIf {
 private const val DEBUGGER_MS = 250L
 
 /**
- * The debugger.
+ * The inspector's Debugger pane.
  *
  * Registers, a disassembly window and a memory window, refreshed while the machine runs
  * — which is only safe because every read goes through `peek`, the machine's `&self` path.
@@ -48,7 +48,7 @@ private const val DEBUGGER_MS = 250L
  * driver was stuck would be what stopped it.
  */
 @Composable
-fun DebuggerSheet(machine: Machine, onClose: () -> Unit) {
+fun DebuggerPane(machine: Machine) {
     var at by remember { mutableStateOf("") }
     var memAt by remember { mutableStateOf("3C00") }
     // Collected here, so the sheet follows the machine. It read the status's current value
@@ -72,17 +72,9 @@ fun DebuggerSheet(machine: Machine, onClose: () -> Unit) {
         }
     }
 
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(max = 520.dp)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-    ) {
+    Column(Modifier.fillMaxWidth()) {
+        // The editor's strip draws the same five, in a row.
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.debugger), style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.weight(1f))
-            // The editor's strip draws the same five.
             DebugControls(machine, paused, atPc = true, onAtPc = { at = "" })
         }
         // A halted processor and dropped audio frames: read every frame and shown nowhere.
@@ -121,8 +113,5 @@ fun DebuggerSheet(machine: Machine, onClose: () -> Unit) {
             },
             style = Mono,
         )
-
-        Spacer(Modifier.padding(6.dp))
-        OutlinedButton(onClick = onClose) { Text(stringResource(R.string.close)) }
     }
 }

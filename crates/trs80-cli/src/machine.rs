@@ -402,3 +402,387 @@ impl MachineArgs {
         Ok(found)
     }
 }
+
+impl MachineArgs {
+    /// Drop anything the settings remember loading that is no longer there, once.
+    ///
+    /// A flag naming a missing file is fatal in `session()`, and should be — the user
+    /// typed it. A path in the settings was written down by the emulator itself, possibly
+    /// weeks ago, and letting it stop the window opening would strand someone in front of
+    /// an error about a file they never named, from a file they may not know exists.
+    ///
+    /// Filtered here rather than in the accessors because several of them ask, and the
+    /// warning should be read once rather than once per caller.
+    pub(crate) fn without_missing_media(mut found: trs80_host::Settings) -> trs80_host::Settings {
+        let (kept, dropped) = found.loaded.present();
+        for path in dropped {
+            eprintln!(
+                "trs80: {} is no longer there, so it was not loaded",
+                path.display()
+            );
+        }
+        found.loaded = kept;
+        found
+    }
+
+    /// The saved settings, if this run has any.
+    pub(crate) fn saved(&self) -> Option<&trs80_host::Settings> {
+        self.settings.as_ref()
+    }
+
+    /// The folder `--media-dir` named, said once if it is not there.
+    pub(crate) fn media_dir_named(&self) -> Option<PathBuf> {
+        let dir = self.media_dir.clone()?;
+        warn_missing_media_dir(&dir);
+        Some(dir)
+    }
+
+    /// Say that `--media-dir` did nothing, for a command that offers no media library. Only
+    /// the window, `serve`, `mcp` and `tool` show one; the others took the flag in silence.
+    pub(crate) fn warn_unused_media_dir(&self, command: &str) {
+        if self.media_dir.is_some() {
+            eprintln!(
+                "trs80: --media-dir does nothing for `{command}`: only the window, `serve`, \
+                 `mcp` and `tool` offer the media library"
+            );
+        }
+    }
+
+    /// The settings the window should start from, and save back.
+    ///
+    /// The file, with the flags this run actually used folded in. Only the things the
+    /// window cannot recover by looking at the running machine are overlaid: it can read
+    /// the machine, the speed, the audio and what is mounted, but nothing tells it which
+    /// *folder* a `--media-dir` named, or which file the ROM bytes in its hand came from.
+    ///
+    /// Without this, setting a machine up with flags and ticking "save" wrote a file with
+    /// those folders missing — the flags would have to be retyped next launch, which is
+    /// the whole thing the file exists to avoid.
+    #[cfg(feature = "gui")]
+    pub(crate) fn effective_settings(&self) -> trs80_host::Settings {
+        let mut out = self.settings.clone().unwrap_or_default();
+        if let Some(d) = &self.disk_dir {
+            out.folders.disk_dir = Some(d.clone());
+        }
+        if let Some(d) = &self.media_dir {
+            out.folders.media_dir = Some(d.clone());
+        }
+        // The two ROM spellings answer the same question, as the charset pairs below do, so a
+        // flag naming one clears what the file said about the other. Saving both let the
+        // pair, which `roms` reads first, win against the image typed last time.
+        if self.rom.is_some() || self.rom_image.is_some() {
+            out.roms.system = match self.rom.as_deref() {
+                Some([a, b]) => Some([a.clone(), b.clone()]),
+                _ => None,
+            };
+            out.roms.system_image = self.rom_image.clone();
+        }
+        // A file and a built-in set answer the same question, so a flag naming one clears
+        // whatever the file said about the other.
+        if self.charset.is_some() || self.charset_set.is_some() {
+            out.roms.charset = self.charset.clone();
+            out.roms.charset_set = self.charset_set.clone();
+        }
+        if self.charset_b.is_some() || self.charset_b_set.is_some() {
+            out.roms.charset_b = self.charset_b.clone();
+            out.roms.charset_b_set = self.charset_b_set.clone();
+        }
+        if let Some(v) = self.save_disks {
+            out.save_disks_on_exit = v;
+        }
+        out
+    }
+
+    /// The machine to start layering flags onto.
+    ///
+    /// `--preset` when it was given, and otherwise the built-in default. Pulled out of
+    /// `config` so the "nothing was named" case has somewhere to go: with the
+    /// `default_value` gone, `None` is what a bare command line looks like.
+    pub(crate) fn base(&self) -> Result<MachineConfig> {
+        // The machine that was saved, or the built-in default. The saved one is stored whole
+        // rather than as a preset name, because the setup window can build machines no
+        // preset describes.
+        let saved: MachineConfig = match self.saved() {
+            Some(c) => (&c.machine).into(),
+            None => MachineConfig::base_16k(),
+        };
+        let Some(name) = &self.preset else {
+            return Ok(saved);
+        };
+        // A named preset takes its RAM and bus over the saved machine and keeps what fits
+        // any machine, as the window's preset list does. Over the default it is the preset.
+        saved.with_preset(name).with_context(|| {
+            // A name that was documented and is now gone needs to say so. Listing the
+            // survivors leaves someone with a script that used to work staring at a
+            // list that no longer holds the name they typed, with nothing saying why.
+            if let Some(machine) = name.strip_suffix("-lowercase") {
+                return format!(
+                    "the preset {name:?} was retired: the lowercase modification fits \
+                     any machine, so it is a flag. Use `--preset {machine} --lowercase`."
+                );
+            }
+            format!(
+                "unknown preset {name:?}; use one of {}",
+                MachineConfig::PRESETS.join(", ")
+            )
+        })
+    }
+
+    pub(crate) fn config(&self) -> Result<MachineConfig> {
+        let mut cfg = self.base()?;
+        // Only when something actually said so. This used to be an unconditional
+        // assignment from a `chargen()` that answered `GeneratorA` for a silent command
+        // line — which equals every preset's default, so it was invisible with flags
+        // alone, and enough to destroy a saved `Switchable` once a settings file is the
+        // base.
+        if let Some(j) = self.chargen_override()? {
+            cfg.video.chargen = j;
+        }
+        if let Some(r) = &self.ram {
+            cfg.ram = pick(
+                "RAM size",
+                r,
+                &trs80_core::RamSize::ALL,
+                trs80_core::RamSize::parse,
+                trs80_core::RamSize::name,
+            )?;
+        }
+        // `--ei false` is the one answer that settles it, and it contradicts every flag
+        // that needs an Expansion Interface to sit on. Say so rather than accepting both
+        // and honouring one.
+        if self.ei == Some(false) {
+            cfg.ei = None;
+            let wants = match (self.disks()?.iter().any(Option::is_some), &self.serial) {
+                // Name the flag the user actually typed: `--dos` resolves into drive 0,
+                // so blaming `--disk0..3` for it would send them looking for a flag they
+                // never passed.
+                (true, _) if self.dos.is_some() => Some("--dos"),
+                (true, _) => Some("--disk0..3"),
+                (_, Some(_)) => Some("--serial"),
+                _ if self.doubler()?.is_some_and(|d| d != Doubler::None) => Some("--doubler"),
+                _ if self.printer == Some(true) => Some("--printer"),
+                _ => None,
+            };
+            if let Some(flag) = wants {
+                bail!("{flag} needs an Expansion Interface to fit it to, and --ei false says there is none");
+            }
+            return finish(cfg, self.lowercase, false);
+        }
+        // A larger RAM size implies the Expansion Interface, since that is where the
+        // memory physically lives.
+        if self.ei == Some(true) || cfg.ram.needs_ei() {
+            cfg.ei.get_or_insert_with(Default::default);
+        }
+        // Fitting the card and doing something with the bytes are two settings; the
+        // flag means both, since nobody asks for a printer in order to have LPRINT hang.
+        // `false` unplugs the printer and leaves the card, which is the machine's.
+        match self.printer {
+            Some(true) => {
+                let ei = cfg.ei.get_or_insert_with(Default::default);
+                ei.printer_port = true;
+                cfg.printer = trs80_core::PrinterConfig::Capture;
+            }
+            Some(false) => cfg.printer = trs80_core::PrinterConfig::Off,
+            None => {}
+        }
+        // These run for every preset, not only for one that already has an interface.
+        // Both fit an Expansion Interface when they need one, which is what makes
+        // `--disk0` on a 16K machine do what its help text promises rather than
+        // parsing, doing nothing, and exiting 0.
+        self.fit_disks(&mut cfg)?;
+        if self.serial.is_some() {
+            cfg.ei.get_or_insert_with(Default::default).rs232 = true;
+        }
+        // A named system brings its own hardware requirements. The lowercase
+        // modification is the one that shows: without it LDOS renders its own copyright
+        // line as mojibake, which is what a real machine does and not what someone who
+        // typed a name was asking about.
+        let dos_wants = self.dos()?.is_some_and(|(dos, _)| dos.lowercase());
+        finish(cfg, self.lowercase, dos_wants)
+    }
+
+    /// Fit a controller when the command line implies one.
+    ///
+    /// Asking for a disk and not getting a drive to put it in would be the wrong kind
+    /// of literal-minded, and the Expansion Interface has to be there too — the
+    /// controller lives on it.
+    pub(crate) fn fit_disks(&self, cfg: &mut MachineConfig) -> Result<()> {
+        // A typed `--doubler` wins, `none` included; otherwise a named system that needs
+        // one asks for it; otherwise the machine keeps its own. An untyped flag used to
+        // read as `none` and be written over the machine's doubler whenever a disk was
+        // present, remembered ones included, so a saved Percom machine lost it for good.
+        let doubler = match (self.doubler()?, self.dos()?) {
+            (Some(typed), _) => Some(typed),
+            (None, Some((dos, _))) if dos.doubler() != Doubler::None => Some(dos.doubler()),
+            _ => None,
+        };
+        let disks = self.disks()?;
+        if disks.iter().any(Option::is_some) || doubler.is_some_and(|d| d != Doubler::None) {
+            let ei = cfg.ei.get_or_insert_with(Default::default);
+            ei.disk.fitted = true;
+            for (spec, path) in ei.disk.drives.iter_mut().zip(disks.iter()) {
+                spec.present = spec.present || path.is_some();
+            }
+            // A controller with nowhere to put a disk is not a machine anyone wants.
+            if ei.disk.drives.iter().all(|d| !d.present) {
+                ei.disk.drives[0].present = true;
+            }
+        }
+        if let (Some(d), Some(ei)) = (doubler, cfg.ei.as_mut()) {
+            ei.disk.doubler = d;
+        }
+        Ok(())
+    }
+
+    /// The system ROM files a run would read: a pair, an image, or neither for the built-in
+    /// one. Flags beat the saved pair, a pair at a time, and a saved file that has gone is
+    /// passed over.
+    pub(crate) fn system_rom_files(&self) -> (Option<Vec<PathBuf>>, Option<PathBuf>) {
+        if self.rom.is_some() || self.rom_image.is_some() {
+            return (self.rom.clone(), self.rom_image.clone());
+        }
+        let saved = self.saved().map(|c| &c.roms);
+        (
+            saved.and_then(|r| {
+                r.system
+                    .as_ref()
+                    .filter(|pair| pair.iter().all(|p| p.exists()))
+                    .map(|p| p.to_vec())
+            }),
+            saved.and_then(|r| r.system_image.clone().filter(|p| p.exists())),
+        )
+    }
+
+    /// Where the system ROM comes from, in words, for `trs80 doctor`.
+    pub(crate) fn rom_source(&self) -> String {
+        let named = |pair: Option<[&Path; 2]>, image: Option<&Path>| {
+            trs80_host::settings::system_rom_name(pair, image)
+        };
+        match self.system_rom_files() {
+            (Some(pair), _) if pair.len() == 2 => format!(
+                "{} and {}: {}",
+                pair[0].display(),
+                pair[1].display(),
+                named(Some([pair[0].as_path(), pair[1].as_path()]), None)
+            ),
+            (None, Some(image)) => format!(
+                "{}: {}",
+                image.display(),
+                named(None, Some(image.as_path()))
+            ),
+            _ => "built in: Level II BASIC v1.3".to_string(),
+        }
+    }
+
+    pub(crate) fn roms(&self) -> Result<Roms> {
+        let read = |p: &PathBuf| read_file(p);
+        let named = |s: &String| {
+            CharSet::parse(s)
+                .map(|c| c.bytes().to_vec())
+                .with_context(|| {
+                    format!(
+                        "unknown character set {s:?}; the sets are {}",
+                        charset_numbers()
+                    )
+                })
+        };
+
+        // Two flags that choose the same thing, typed together: one wins, and the other was
+        // ignored in silence. Said once a run, as an unknown ROM is.
+        static OVERRIDES: std::sync::Once = std::sync::Once::new();
+        OVERRIDES.call_once(|| {
+            for (both, wins, loses) in [
+                (
+                    self.rom.is_some() && self.rom_image.is_some(),
+                    "--rom",
+                    "--rom-image",
+                ),
+                (
+                    self.charset.is_some() && self.charset_set.is_some(),
+                    "--charset",
+                    "--charset-set",
+                ),
+                (
+                    self.charset_b.is_some() && self.charset_b_set.is_some(),
+                    "--charset-b",
+                    "--charset-b-set",
+                ),
+            ] {
+                if both {
+                    eprintln!("trs80: {wins} overrides {loses}, which is ignored");
+                }
+            }
+        });
+
+        // Flags or whatever was saved, a pair at a time: a flag naming either half of a pair
+        // sets the whole pair, so a typed `--charset-set` is not beaten by a saved charset
+        // file, nor a typed `--rom-image` by a saved ROM pair. Falling back half by half, as
+        // this did, let the saved file half win against the typed half. A saved file that has
+        // gone is passed over: `vetted` has said so, once.
+        let saved = self.saved().map(|c| &c.roms);
+        let there = |p: &Option<PathBuf>| p.clone().filter(|p| p.exists());
+        let (charset_file, charset_named) = if self.charset.is_some() || self.charset_set.is_some()
+        {
+            (self.charset.clone(), self.charset_set.clone())
+        } else {
+            (
+                saved.and_then(|r| there(&r.charset)),
+                saved.and_then(|r| r.charset_set.clone()),
+            )
+        };
+        let (rom_pair, rom_image) = self.system_rom_files();
+        let (charset_b_file, charset_b_named) =
+            if self.charset_b.is_some() || self.charset_b_set.is_some() {
+                (self.charset_b.clone(), self.charset_b_set.clone())
+            } else {
+                (
+                    saved.and_then(|r| there(&r.charset_b)),
+                    saved.and_then(|r| r.charset_b_set.clone()),
+                )
+            };
+
+        let charset = match (&charset_file, &charset_named) {
+            (Some(p), _) => read(p)?,
+            (None, Some(s)) => named(s)?,
+            (None, None) => Roms::embedded().charset,
+        };
+        let mut roms = match (&rom_pair, &rom_image) {
+            (Some(paths), _) => {
+                let a = read(&paths[0])?;
+                let b = read(&paths[1])?;
+                Roms::from_split(&a, &b, &charset)?
+            }
+            (None, Some(p)) => Roms::from_image(&read(p)?, &charset)?,
+            (None, None) => Roms {
+                system: Roms::embedded().system,
+                charset,
+                charset_alt: None,
+            },
+        };
+        // Said once a run: a dump that is not one of the images this program knows still
+        // runs, and may be just what the person wants, but they should know it is not one.
+        if Roms::identify(&roms.system).is_none() {
+            let named = match (&rom_pair, &rom_image) {
+                (Some(p), _) => p
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(" and "),
+                (None, Some(p)) => p.display().to_string(),
+                (None, None) => String::new(),
+            };
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            ONCE.call_once(|| {
+                eprintln!(
+                    "trs80: {named} is not a system ROM this program knows; starting it anyway"
+                )
+            });
+        }
+        match (&charset_b_file, &charset_b_named) {
+            (Some(p), _) => roms = roms.with_alt_charset(&read(p)?),
+            (None, Some(s)) => roms = roms.with_alt_charset(&named(s)?),
+            (None, None) => {}
+        }
+        Ok(roms)
+    }
+}

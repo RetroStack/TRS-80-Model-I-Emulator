@@ -49,6 +49,7 @@ use trs80_core::{CellRect, CharGen, MachineConfig, Roms, TextEncoding};
 const PRINTOUT_SHOWN: usize = 16 * 1024;
 use trs80_host::{MachineView, Session, Speed};
 mod assembly;
+mod gamepad;
 
 /// How long a press of Pause or Run is believed over what the machine last published.
 ///
@@ -881,120 +882,6 @@ impl Emu {
             }
         });
         Ok(())
-    }
-
-    // ---- the game pad ---------------------------------------------------------------
-
-    /// How the pad is configured.
-    pub fn pad(&self) -> &pad::Pad {
-        &self.pad
-    }
-
-    /// Take a stored pad, put right anything that is not, and say what had to change.
-    ///
-    /// Releases whatever the old one was holding first. A remapped button whose key was never
-    /// let go would stick down for ever, and the only way out would be to restart the app.
-    pub fn set_pad(&mut self, json: &str) -> Vec<String> {
-        self.pad_release();
-        let mut next = pad::Pad::from_json(json);
-        let fixed = next.repair();
-        self.pad = next;
-        fixed
-    }
-
-    /// Where the thumb is on the stick, as a fraction of its radius from the centre.
-    ///
-    /// `dy` is negative upwards — screen coordinates, which is what both platforms' touch
-    /// APIs hand over.
-    pub fn pad_stick(&mut self, dx: f32, dy: f32) {
-        let before = self.pad_lit();
-        self.stick_held = self.pad.stick_mask(dx, dy, self.stick_held);
-        self.change(before, self.pad_lit());
-    }
-
-    /// One of the buttons under the right thumb. `index` 0 is the bottom one.
-    pub fn pad_button(&mut self, index: usize, down: bool) {
-        if index >= self.pad.buttons.len() || index >= 64 {
-            return;
-        }
-        let before = self.pad_lit();
-        let bit = 1u64 << index;
-        if down {
-            self.buttons_down |= bit;
-        } else {
-            self.buttons_down &= !bit;
-        }
-        self.change(before, self.pad_lit());
-    }
-
-    /// Everything the pad is holding, released. For a thumb that left the screen, and for the
-    /// app going to the background.
-    pub fn pad_release(&mut self) {
-        self.change(self.pad_lit(), 0);
-        self.stick_held = 0;
-        self.buttons_down = 0;
-    }
-
-    /// What the pad is holding, for the app to draw pressed.
-    ///
-    /// Read back rather than tracked in the app, so what is drawn held is what is actually
-    /// posted — including the second key of a diagonal, which no gesture handler would know
-    /// about on its own.
-    pub fn pad_lit(&self) -> u64 {
-        let buttons = self
-            .pad
-            .buttons
-            .iter()
-            .enumerate()
-            .filter(|&(n, _)| n < 64 && self.buttons_down & (1 << n) != 0)
-            .fold(0, |keys, (_, b)| keys | 1u64 << (b.code & 63));
-        self.stick_held | buttons
-    }
-
-    /// Post the difference between two masks, and nothing else.
-    ///
-    /// Only the edges: a stick held in one direction across a hundred frames posts one key
-    /// down and, a hundred frames later, one key up. Re-posting every frame would work, but it
-    /// would also mean the ROM's debounce saw a key being pressed sixty times a second.
-    fn change(&self, from: u64, to: u64) {
-        for code in 0..64u8 {
-            let bit = 1u64 << code;
-            if from & bit == to & bit {
-                continue;
-            }
-            let Some(key) = keys::from_code(code) else {
-                continue;
-            };
-            let down = to & bit != 0;
-            self.session.post(move |c| {
-                c.machine.post_input(
-                    keys::Source::Pad.input(),
-                    trs80_core::InputKind::Key { key, down },
-                )
-            });
-        }
-    }
-
-    /// Everything currently held down, released.
-    ///
-    /// The app calls this when it loses focus. Without it, going to the background with a
-    /// finger on a key leaves that key down for ever, and the machine comes back
-    /// repeating it.
-    pub fn release_all(&mut self) {
-        // Every plane, not just the keyboard's. `ReleaseAll` clears the plane it is posted to
-        // and leaves the others alone, so releasing only the keyboard's would bring the app
-        // back from the background with the game pad still holding whatever it was holding.
-        for source in keys::Source::ALL {
-            let plane = source.input();
-            self.session.post(move |c| {
-                c.machine
-                    .post_input(plane, trs80_core::InputKind::ReleaseAll)
-            });
-        }
-        // And what the pad remembers holding: left set, the same direction or button pressed
-        // again changed nothing, so it posted nothing.
-        self.stick_held = 0;
-        self.buttons_down = 0;
     }
 
     /// Type a string, with the key-down and key-up timings the ROM expects, and say what was

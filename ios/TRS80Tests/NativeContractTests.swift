@@ -334,9 +334,9 @@ struct NativeContractTests {
         #expect(emu.contains("\"flash\": {"), "the readout carries the flash")
     }
 
-    /// The part of `emu.rs` that answers for the RetroStore: its requests and its rows.
+    /// The part of `emu/` that answers for the RetroStore: its requests and its rows.
     static func storeSection() throws -> String {
-        try section(from: "// ---- the RetroStore", to: "// ---- the chat")
+        try shared("src/emu/store.rs")
     }
 
     /// The part of `emu.rs` that answers for the chat: its jobs, its state and its providers.

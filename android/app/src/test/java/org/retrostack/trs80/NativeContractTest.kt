@@ -243,14 +243,8 @@ class NativeContractTest {
             .sortedBy { it.name }
             .joinToString("\n") { it.readText() }
 
-    /** The part of `emu.rs` that answers for the RetroStore: its requests and its rows. */
-    private val store: String by lazy {
-        val emu = emu()
-        val from = emu.indexOf("// ---- the RetroStore")
-        val to = emu.indexOf("// ---- the chat", from)
-        assertTrue("the RetroStore section of emu.rs has moved", from >= 0 && to > from)
-        emu.substring(from, to)
-    }
+    /** The part of `emu/` that answers for the RetroStore: its requests and its rows. */
+    private val store: String by lazy { crate("trs80-mobile/src/emu/store.rs") }
 
     /** The part of `emu.rs` that answers for the chat: its jobs, its state and its providers. */
     private val chat: String by lazy {

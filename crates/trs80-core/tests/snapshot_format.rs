@@ -80,7 +80,7 @@ fn the_snapshot_wire_format_has_not_changed() {
          restores as garbage while still claiming version {SNAPSHOT_VERSION}.\n\
          \n\
          If the change is intended, bump SNAPSHOT_VERSION in\n\
-         crates/trs80-core/src/machine.rs and set the constants at the top of this\n\
+         crates/trs80-core/src/machine/mod.rs and set the constants at the top of this\n\
          file to len={} hash=0x{:016X}.\n",
         bytes.len(),
         hash
@@ -150,7 +150,7 @@ fn the_expanded_wire_format_has_not_changed() {
         "\n\
          The wire format of the Expansion Interface, the FD1771 or the RS-232 card\n\
          changed. The same rules as above apply: if the change is intended, bump\n\
-         SNAPSHOT_VERSION in crates/trs80-core/src/machine.rs and set the constants at\n\
+         SNAPSHOT_VERSION in crates/trs80-core/src/machine/mod.rs and set the constants at\n\
          the top of this file to len={} hash=0x{:016X}.\n",
         bytes.len(),
         hash

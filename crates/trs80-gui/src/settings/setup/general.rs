@@ -198,7 +198,7 @@ impl App {
                     ("F5", "RESET button — a warm start, not a power cycle"),
                     (
                         "F6 / F7",
-                        "save and restore the state slot named on the Program tab",
+                        "save and restore the state slot named on the Program pane",
                     ),
                     ("F8", "media library"),
                     ("F9", "debugger"),

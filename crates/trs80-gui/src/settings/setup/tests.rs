@@ -52,8 +52,7 @@ fn the_jumpers_warning_is_with_the_jumper() {
     app.session.shutdown();
 }
 
-/// The tabs of each kind sit together, in the order the module doc gives the kinds: how the
-/// emulator behaves, what the machine is, what is done to it now. Display and Input sat
+/// The tabs of each kind sit together: how the emulator behaves, then what the machine is. Display and Input sat
 /// apart from General, with the machine's tabs between them.
 #[test]
 fn each_kind_of_tab_sits_together() {

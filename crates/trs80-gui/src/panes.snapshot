@@ -40,6 +40,24 @@
   Label RS-232
   Label no RS-232 card: tick "RS-232 card" on the Machine tab, then Apply and restart, and what it is plugged into is chosen here
 == Program ==
-  Label Program
+  Label Load a program
+  Button Browse…
+  Button Load
+  Label A .bas is tokenised and injected, which needs the machine at READY and costs no typing time. A .asm is assembled, and can INCLUDE its neighbours. A .cmd is the container the assembler writes, loaded at the addresses it carries.
+  Label Run from
+  TextInput Run from
+  Button Go
+  Label Filled in for you by a .asm or .cmd that carries an entry point. A BASIC program is started by typing RUN.
+  Label Saved states
+  Label Slot
+  TextInput Slot
+  Button Save State
+  Button Load State
+  Label No states saved yet. A slot is the undo you take before trying something.
+  Button Browse…
+  Button Save to file
+  Button Save as…
+  Button Load file
+  Label A file outlives the run. It records the machine it was taken on, so it will not load into a different one — changing RAM, the Expansion Interface or a ROM makes an old state unusable, and so can another version of the emulator.
 == Debugger ==
   Label Debugger

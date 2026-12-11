@@ -300,7 +300,7 @@ impl App {
             Media::Program(kind) => {
                 let entry = self.load_program(&path);
                 // `load_program` fills in the entry point and stops. From a library
-                // button there is no Program tab in view to notice that it did, so the
+                // button there is no Program pane in view to notice that it did, so the
                 // one thing anyone wants next has to happen here: from this program's own
                 // entry, never one left over from the program before it.
                 if start && !self.status.as_ref().is_some_and(|s| s.failed()) {

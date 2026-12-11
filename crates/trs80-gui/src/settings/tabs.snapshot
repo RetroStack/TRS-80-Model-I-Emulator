@@ -4,7 +4,6 @@
   Button Input
   Button Machine
   Button Video
-  Button Program
   Label When the window closes
   CheckBox Save these settings
   CheckBox Write disks with unsaved changes back to their files
@@ -23,7 +22,6 @@
   Button Input
   Button Machine
   Button Video
-  Button Program
   Label The picture
   CheckBox Scanline gaps
   CheckBox Green phosphor
@@ -41,7 +39,6 @@
   Button Input
   Button Machine
   Button Video
-  Button Program
   Label How typing reaches the machine
   RadioButton Symbolic (comfortable)
   RadioButton Positional (for games)
@@ -61,7 +58,7 @@
   Label F5
   Label RESET button — a warm start, not a power cycle
   Label F6 / F7
-  Label save and restore the state slot named on the Program tab
+  Label save and restore the state slot named on the Program pane
   Label F8
   Label media library
   Label F9
@@ -127,7 +124,6 @@
   Button Input
   Button Machine
   Button Video
-  Button Program
   Label The machine
   Label Start from
   ComboBox Start from: ei-48k-disk
@@ -173,7 +169,6 @@
   Button Input
   Button Machine
   Button Video
-  Button Program
   Label System ROM
   Label Level II BASIC v1.3, built in.
   Label Set with --rom A B or --rom-image on the command line.
@@ -189,29 +184,3 @@
   CheckBox Wide mode: honour port FF bit 3
   Label Glyph first line
   SpinButton 0
-== Program ==
-  Button General
-  Button Display
-  Button Input
-  Button Machine
-  Button Video
-  Button Program
-  Label Load a program
-  Button Browse…
-  Button Load
-  Label A .bas is tokenised and injected, which needs the machine at READY and costs no typing time. A .asm is assembled, and can INCLUDE its neighbours. A .cmd is the container the assembler writes, loaded at the addresses it carries.
-  Label Run from
-  TextInput Run from
-  Button Go
-  Label Filled in for you by a .asm or .cmd that carries an entry point. A BASIC program is started by typing RUN.
-  Label Saved states
-  Label Slot
-  TextInput Slot
-  Button Save State
-  Button Load State
-  Label No states saved yet. A slot is the undo you take before trying something.
-  Button Browse…
-  Button Save to file
-  Button Save as…
-  Button Load file
-  Label A file outlives the run. It records the machine it was taken on, so it will not load into a different one — changing RAM, the Expansion Interface or a ROM makes an old state unusable, and so can another version of the emulator.

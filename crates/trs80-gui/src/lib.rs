@@ -204,7 +204,7 @@ pub(crate) struct App {
     pub(crate) storage: storage::Storage,
     /// Searched before $TRS80_DISK_DIR and ./disks, the way `--disk-dir` is.
     pub(crate) disk_dir: String,
-    /// What the Program panel keeps: the program to load and where to start it, the slot to save to and
+    /// What the Program pane keeps: the program to load and where to start it, the slot to save to and
     /// what was mounted at each save, and the state file named.
     pub(crate) program: program::Program,
     /// The main window's title as last sent, so it is sent again only when it changes.
@@ -1884,7 +1884,6 @@ mod tests {
         own!("settings/setup/general.rs"),
         own!("settings/setup/machine.rs"),
         own!("settings/setup/mod.rs"),
-        own!("settings/setup/program.rs"),
         own!("settings/setup/tests.rs"),
         own!("settings/setup/video.rs"),
         own!("widgets.rs"),

@@ -163,6 +163,7 @@ impl App {
     fn pane(&mut self, ui: &mut egui::Ui, view: &MachineView) {
         match self.window.pane {
             Pane::Storage => self.storage_pane(ui, view),
+            Pane::Program => self.program_pane(ui, view),
             pane => {
                 ui.label(egui::RichText::new(pane.name()).strong());
             }

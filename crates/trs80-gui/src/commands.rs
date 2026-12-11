@@ -262,7 +262,7 @@ impl Command {
                 1,
                 Scope::Main,
                 f(Key::F6),
-                "save the machine into the slot named on the Program tab",
+                "save the machine into the slot named on the Program pane",
             ),
             LoadState => same(
                 "Load State",

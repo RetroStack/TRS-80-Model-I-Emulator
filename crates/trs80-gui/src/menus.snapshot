@@ -10,8 +10,8 @@
   Save Source As…  [Shift+Cmd+S]  (greyed: the assembler is not in front)
   Close Window  [Cmd+W]  (greyed: the main window closes with Quit)
   ---
-  Save State  [F6]  (greyed: name a state slot on the Program tab first)
-  Load State  [F7]  (greyed: name a state slot on the Program tab first)
+  Save State  [F6]  (greyed: name a state slot on the Program pane first)
+  Load State  [F7]  (greyed: name a state slot on the Program pane first)
   Write Disks Back  [Option+Cmd+S]  (greyed: nothing to write: every mounted disk matches its file)
   ---
   Save Screenshot…  [Cmd+E]
@@ -66,8 +66,8 @@
   Save Source As…  [Ctrl+Shift+S]  (greyed: the assembler is not in front)
   Close Window  [Ctrl+W]  (greyed: the main window closes with Quit)
   ---
-  Save State  [F6]  (greyed: name a state slot on the Program tab first)
-  Load State  [F7]  (greyed: name a state slot on the Program tab first)
+  Save State  [F6]  (greyed: name a state slot on the Program pane first)
+  Load State  [F7]  (greyed: name a state slot on the Program pane first)
   Write Disks Back  [Ctrl+Shift+D]  (greyed: nothing to write: every mounted disk matches its file)
   ---
   Save Screenshot…  [Ctrl+E]

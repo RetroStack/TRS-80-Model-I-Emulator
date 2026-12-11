@@ -211,7 +211,7 @@ pub(crate) struct Bar {
     pub(crate) sidebar_open: bool,
     /// Changes waiting on a restart, shown as a badge on Setup.
     pub(crate) pending: usize,
-    /// Whether the Program tab's slot field holds a name. Without one, F6 and F7 do
+    /// Whether the Program pane's slot field holds a name. Without one, F6 and F7 do
     /// nothing, so the buttons that share their job must not pretend otherwise.
     pub(crate) slot_named: bool,
     /// Whether that slot holds a saved state. Load has nothing to put back without one.
@@ -296,7 +296,7 @@ pub(crate) fn slots(bar: Bar) -> Vec<Slot> {
             "Save",
             match bar.slot_named {
                 true => {
-                    "F6 — Save State into the slot named on the Program tab: kept in memory, \
+                    "F6 — Save State into the slot named on the Program pane: kept in memory, \
                          and gone when the emulator closes"
                 }
                 false => crate::text::NAME_A_SLOT,
@@ -863,7 +863,7 @@ mod tests {
 
     /// A button with nothing to act on is off, and its tooltip says what is missing.
     ///
-    /// The Program tab disables Save when the slot field is empty, and the F6 and F7 keys
+    /// The Program pane disables Save when the slot field is empty, and the F6 and F7 keys
     /// do nothing in that state — so a toolbar button that looked ready and then failed
     /// would be the only thing in the window claiming otherwise. Write disks is the same
     /// argument with a sharper edge: with nothing mounted it used to report "disks written

@@ -16,12 +16,11 @@
 use crate::keymap::KeyMode;
 use crate::settings::model::{CharSource, Edit, Field, Printer};
 use crate::widgets::{section, RowLabel};
-use crate::{App, Pick, Request};
+use crate::{App, Request};
 use trs80_core::{CharGenJumper, CharSet, Doubler, MachineConfig, RamFill, RamSize};
 use trs80_host::MachineView;
 mod general;
 mod machine;
-mod program;
 mod video;
 
 /// The window's title, and the floating window's where there is no second window: one name,
@@ -36,7 +35,6 @@ pub enum Tab {
     Machine,
     /// Settings about the emulator rather than about the machine it is emulating.
     General,
-    Program,
     Video,
     Display,
     Input,
@@ -45,31 +43,28 @@ pub enum Tab {
 impl Tab {
     // General first: it is about the emulator rather than the machine, and what it saves
     // spans every tab after it. Display and Input go with it, being the emulator's too, then
-    // what the machine is, then what is done to it; the tab bar puts a gap between the three.
+    // what the machine is; the tab bar puts a gap between the two. What is done to the machine
+    // now is in the main window's sidebar.
     // The selected tab still starts on Machine, which is what the window is for.
-    pub const ALL: [Tab; 6] = [
+    pub const ALL: [Tab; 5] = [
         Tab::General,
         Tab::Display,
         Tab::Input,
         Tab::Machine,
         Tab::Video,
-        Tab::Program,
     ];
 
-    /// Which of the module doc's three kinds the tab is: how the emulator behaves (0), what the
-    /// machine is (1), or what is done to it now (2).
+    /// Which kind the tab is: how the emulator behaves (0), or what the machine is (1).
     pub(crate) fn kind(self) -> u8 {
         match self {
             Tab::General | Tab::Display | Tab::Input => 0,
             Tab::Machine | Tab::Video => 1,
-            Tab::Program => 2,
         }
     }
 
     pub fn title(self) -> &'static str {
         match self {
             Tab::Machine => "Machine",
-            Tab::Program => "Program",
             Tab::Video => "Video",
             Tab::Display => "Display",
             Tab::Input => "Input",
@@ -185,7 +180,6 @@ impl App {
         ui.separator();
         egui::ScrollArea::vertical().show(ui, |ui| match self.tab {
             Tab::Machine => self.setup_machine_tab(ui),
-            Tab::Program => self.setup_program_tab(ui, view),
             Tab::Video => self.setup_video_tab(ui),
             Tab::Display => self.setup_display_tab(ui, view),
             Tab::General => self.setup_general_tab(ui),

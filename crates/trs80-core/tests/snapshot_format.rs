@@ -2,7 +2,7 @@
 //!
 //! `SNAPSHOT_VERSION` is one hand-maintained constant. What it is supposed to describe
 //! is the encoding of everything reachable from [`Snapshot`] — roughly thirty
-//! `Serialize` derives spread across `machine.rs`, `bus.rs`, `video.rs`, `keyboard.rs`,
+//! `Serialize` derives spread across `machine.rs`, `bus/`, `video.rs`, `keyboard.rs`,
 //! `cassette.rs`, `config.rs`, `debug.rs` and `trs80-z80`. Nothing connects the two.
 //!
 //! Postcard is not self-describing. It writes fields positionally and enum variants as

@@ -21,17 +21,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 cd "$here"
 
 # Cargo is usually not on the PATH a build phase inherits: Xcode does not read a login
-# shell's profile. This is the single most common reason this script fails, so look in the
-# two places it actually lives before giving up.
-if ! command -v cargo >/dev/null 2>&1; then
-    for candidate in "$HOME/.cargo/bin" "/opt/homebrew/bin" "/usr/local/bin"; do
-        if [ -x "$candidate/cargo" ]; then
-            PATH="$candidate:$PATH"
-            export PATH
-            break
-        fi
-    done
-fi
+# shell's profile. Look where it actually lives before giving up.
+. "$here/../../scripts/find-cargo.sh"
 if ! command -v cargo >/dev/null 2>&1; then
     echo "error: cargo is not on the PATH." >&2
     echo "note: Xcode does not read a login shell's profile, so \$HOME/.cargo/bin is" >&2

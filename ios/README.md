@@ -95,7 +95,8 @@ library the app links.
 
 If that phase fails with "cargo is not on the PATH", that is the usual one: Xcode does not
 read a login shell's profile, so `~/.cargo/bin` is missing from a build phase. The script
-looks in the obvious places first and says so plainly when it cannot find it.
+looks in `$CARGO_HOME/bin` and the obvious places first (`scripts/find-cargo.sh`, which both
+test scripts share) and says so plainly when it cannot find it.
 
 ### Testing
 

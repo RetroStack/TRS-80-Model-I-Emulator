@@ -54,17 +54,8 @@ skip() {
     exit 0
 }
 
-# Cargo is usually not on the PATH a launcher or a build phase inherits, and this is the
-# single most common reason a script like this fails. Look where it actually lives first.
-if ! command -v cargo >/dev/null 2>&1; then
-    for candidate in "$HOME/.cargo/bin" "/opt/homebrew/bin" "/usr/local/bin"; do
-        if [ -x "$candidate/cargo" ]; then
-            PATH="$candidate:$PATH"
-            export PATH
-            break
-        fi
-    done
-fi
+# Cargo is usually not on the PATH a launcher inherits. Look where it actually lives first.
+. "$here/../scripts/find-cargo.sh"
 if ! command -v cargo >/dev/null 2>&1; then
     echo "error: cargo is not on the PATH. Install Rust from https://rustup.rs" >&2
     exit 1

@@ -2,8 +2,6 @@ package org.retrostack.trs80.ui
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -116,18 +114,4 @@ val SCREEN_ASPECT = Native.SCREEN_W * PIXEL_ASPECT / Native.SCREEN_H
 @Composable
 fun LiveScreen(machine: Machine, generation: () -> Long, modifier: Modifier = Modifier) {
     Screen(machine, modifier, generation())
-}
-
-/** The screen with something drawn over it — a message, or a paused overlay. */
-@Composable
-fun ScreenWith(
-    machine: Machine,
-    generation: Long,
-    modifier: Modifier = Modifier,
-    overlay: @Composable BoxScope.() -> Unit,
-) {
-    Box(modifier) {
-        Screen(machine, Modifier.fillMaxSize(), generation)
-        overlay()
-    }
 }

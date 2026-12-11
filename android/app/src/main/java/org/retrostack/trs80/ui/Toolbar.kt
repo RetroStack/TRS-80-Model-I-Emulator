@@ -3,7 +3,6 @@ package org.retrostack.trs80.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -436,6 +435,3 @@ fun BarRule() {
             .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.20f))
     )
 }
-
-/** Spacing used by both bars, so they line up. */
-val BarPadding = Arrangement.spacedBy(2.dp)

@@ -501,4 +501,25 @@ class NativeContractTest {
         val app = app("Audio.kt")
         assertTrue("the sound's rate is not $rate", app.contains("val rate = $rate"))
     }
+
+    /**
+     * Every `external fun` is called from the app. A binding nothing calls is dead code through
+     * four layers that no compiler sees: Rust exports it whether or not Kotlin asks for it, and
+     * Kotlin is happy to declare what it never uses. That is how four such chains went unnoticed.
+     * A call is the name followed by `(`, so a mention in a comment does not count.
+     */
+    @Test
+    fun `every declared method is called from the app`() {
+        val declared = Regex("""external fun (\w+)\(""")
+            .findAll(app("Native.kt"))
+            .map { it.groupValues[1] }
+            .toList()
+        assertTrue("no external methods were found to check", declared.size > 20)
+        val sources = File("src/main/java/org/retrostack/trs80").walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .joinToString("\n") { it.readText() }
+            .replace(Regex("""external fun \w+\("""), "")
+        val uncalled = declared.filterNot { Regex("""\b$it\(""").containsMatchIn(sources) }
+        assertEquals("called from nowhere in the app: $uncalled", emptyList<String>(), uncalled)
+    }
 }

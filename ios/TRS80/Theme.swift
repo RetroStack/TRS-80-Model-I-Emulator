@@ -15,9 +15,6 @@ import SwiftUI
 /// amber that clears the floor on light and `#FFC83C` the brightest on dark.
 enum Palette {
 
-    /// The visible phosphor: a P4 white-ish tube, warmed very slightly.
-    static let phosphor = Color(red: 0xE8 / 255, green: 0xEC / 255, blue: 0xE4 / 255)
-
     /// The green-screen conversion, for anyone who had a monitor rather than a television.
     static let green = Color(red: 0x66 / 255, green: 0xFF / 255, blue: 0x88 / 255)
 

@@ -458,6 +458,26 @@ struct NativeContractTests {
         #expect(try Self.app("Audio.swift").contains("sampleRate: \(rate)"))
     }
 
+    /// Every function the header declares is called from the app. A binding nothing calls is
+    /// dead code through four layers that no compiler sees: the library exports it whether or
+    /// not Swift asks for it. That is how four such chains went unnoticed. A call is the name
+    /// followed by `(`, so a mention in a comment does not count.
+    @Test("Every function in the header is called from the app")
+    func everyBindingIsCalled() throws {
+        let header = try Self.source("include/trs80.h")
+        let declared = Set(try Regex(#"\b(trs80_\w+)\s*\("#).matchesAsStrings(in: header, group: 1))
+        #expect(declared.count > 20, "no functions were found to check")
+        let folder = Self.rustDirectory.deletingLastPathComponent().appendingPathComponent("TRS80")
+        let files = (FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)?
+            .allObjects ?? [])
+            .compactMap { $0 as? URL }
+            .filter { $0.pathExtension == "swift" }
+        #expect(!files.isEmpty, "no app sources were found under \(folder.path)")
+        let app = try files.map { try String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n")
+        let uncalled = try declared.filter { !app.contains(try Regex("\\b\($0)\\s*\\(")) }.sorted()
+        #expect(uncalled.isEmpty, "called from nowhere in the app: \(uncalled)")
+    }
+
     /// Every key the store's JSON is read by is one Rust writes.
     ///
     /// The JSON is read with optional casts, which answer a missing key with nil rather than

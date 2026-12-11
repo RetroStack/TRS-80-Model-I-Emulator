@@ -55,9 +55,6 @@ private val DarkColors = darkColorScheme(
     error = Color(0xFFFF9048),
 )
 
-/** The visible phosphor: a P4 white-ish tube, warmed very slightly. */
-val Phosphor = Color(0xFFE8ECE4)
-
 /** The green-screen conversion, for anyone who had a monitor rather than a television. */
 val Green = Color(0xFF66FF88)
 

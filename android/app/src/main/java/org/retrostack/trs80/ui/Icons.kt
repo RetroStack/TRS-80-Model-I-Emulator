@@ -28,7 +28,7 @@ import kotlin.math.sin
 enum class Icon {
     POWER, RESET, PAUSE, PLAY, MEDIA, SAVE_STATE, LOAD_STATE, WRITE_DISKS,
     CAMERA, GEAR, CHIP, KEYBOARD, FLOPPY, PRINTER, SERIAL, CLOCK, SPEAKER,
-    STEP, OVER, AT_PC, EJECT, RECORD, GAMEPAD, LISTING, CHEVRON_DOWN, CHEVRON_UP, CLOSE, MORE,
+    STEP, OVER, AT_PC, RECORD, GAMEPAD, LISTING, CHEVRON_DOWN, CHEVRON_UP, CLOSE, MORE,
 }
 
 /** Relative stroke width: a fraction of the box, so it scales with the icon. */
@@ -323,18 +323,6 @@ fun DrawScope.drawIcon(icon: Icon, rect: Rect, color: Color) {
             val (rim, point) = if (icon == Icon.CHEVRON_DOWN) 0.36f to 0.66f else 0.64f to 0.34f
             line(0.20f, rim, 0.50f, point)
             line(0.50f, point, 0.80f, rim)
-        }
-
-        // A triangle over a bar: the standard eject, which every phone user knows.
-        Icon.EJECT -> {
-            val path = Path().apply {
-                moveTo(p(0.50f, 0.18f).x, p(0.50f, 0.18f).y)
-                lineTo(p(0.82f, 0.56f).x, p(0.82f, 0.56f).y)
-                lineTo(p(0.18f, 0.56f).x, p(0.18f, 0.56f).y)
-                close()
-            }
-            drawPath(path, color)
-            box(0.18f, 0.68f, 0.64f, 0.12f, fill = true)
         }
     }
 }

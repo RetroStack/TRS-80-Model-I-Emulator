@@ -18,7 +18,7 @@ import SwiftUI
 enum Icon: CaseIterable {
     case power, reset, pause, play, media, saveState, loadState, writeDisks
     case camera, gear, chip, keyboard, floppy, printer, serial, clock, speaker
-    case step, over, atPC, eject, record, gamepad, listing, chevronDown, chevronUp, close, more
+    case step, over, atPC, record, gamepad, listing, chevronDown, chevronUp, close, more
 }
 
 /// An icon as a SwiftUI view.
@@ -269,10 +269,6 @@ func draw(_ icon: Icon, in rect: CGRect, context: inout GraphicsContext) {
         line(0.08, 0.5, 0.24, 0.5)
         line(0.76, 0.5, 0.92, 0.5)
         dot(0.5, 0.5, 0.06)
-
-    case .eject:
-        polygon([(0.50, 0.18), (0.82, 0.56), (0.18, 0.56)])
-        box(0.18, 0.68, 0.64, 0.12, filled: true)
 
     // An X, for the way out of the editor, which fills the screen.
     case .close:

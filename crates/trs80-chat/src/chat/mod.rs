@@ -295,16 +295,22 @@ impl Chat {
         t
     }
 
-    /// Hand the front end a fetch for the skills, which goes without a key.
-    fn fetch_for_skills(&mut self, fetch: SkillFetch, request: Request) {
+    /// Hand the front end a fetch to carry, remembering what its answer is for: the one place a
+    /// [`Job::Fetch`] is made. Its ticket, for an answer that must be matched to the latest ask.
+    fn fetch_job(&mut self, waiting: Waiting, request: Request, key: Key) -> u64 {
         let ticket = self.ticket();
-        self.waiting.insert(ticket, Waiting::Skills(fetch));
-        let key = Key::None;
+        self.waiting.insert(ticket, waiting);
         self.jobs.push_back(Job::Fetch {
             ticket,
             request,
             key,
         });
+        ticket
+    }
+
+    /// Hand the front end a fetch for the skills, which goes without a key.
+    fn fetch_for_skills(&mut self, fetch: SkillFetch, request: Request) {
+        self.fetch_job(Waiting::Skills(fetch), request, Key::None);
     }
 
     /// Ask the model `prompt`. Refused while a question is being answered.
@@ -385,24 +391,16 @@ impl Chat {
         };
         let body = provider.body(&conversation);
         let request = provider.chat(&body, &self.setup.address);
-        let ticket = self.ticket();
-        self.waiting.insert(
-            ticket,
-            Waiting::Reply {
-                generation: self.generation,
-                provider,
-            },
-        );
         let key = if provider.keyed() {
             Key::Kept(provider)
         } else {
             Key::None
         };
-        self.jobs.push_back(Job::Fetch {
-            ticket,
-            request,
-            key,
-        });
+        let waiting = Waiting::Reply {
+            generation: self.generation,
+            provider,
+        };
+        self.fetch_job(waiting, request, key);
         self.touch();
     }
 

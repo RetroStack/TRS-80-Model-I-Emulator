@@ -259,6 +259,12 @@ impl Provider {
         crate::wire::succeeded(status, body, self.keyed())
     }
 
+    /// Whether asking for the models on offer needs the key: OpenRouter's list is public, and
+    /// Ollama has none. What [`Provider::list`] puts in its request.
+    pub fn list_needs_key(self) -> bool {
+        self.keyed() && self != Provider::OpenRouter
+    }
+
     /// The request for the models on offer. OpenRouter's list is public, so it goes without the
     /// key. Ollama's needs a second step for each model, in `crate::ollama`.
     pub fn list(self, address: &str) -> Request {
@@ -492,6 +498,11 @@ mod tests {
         );
         assert!(Provider::OpenRouter.check("").auth.is_some());
         let list = Provider::OpenRouter.list("");
+        // Whether the list needs the key is the provider's to say, and its request agrees.
+        for p in Provider::ALL {
+            assert_eq!(p.list_needs_key(), p.list("").auth.is_some(), "{p:?}");
+        }
+        assert!(!Provider::OpenRouter.list_needs_key());
         assert_eq!(list.url, "https://openrouter.ai/api/v1/models");
         assert!(list.auth.is_none(), "a public list goes without the key");
         assert_eq!(

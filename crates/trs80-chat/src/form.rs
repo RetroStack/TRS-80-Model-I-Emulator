@@ -281,8 +281,7 @@ impl Settings {
         if provider == Provider::Ollama && !self.reachable(&address) {
             return;
         }
-        let keyless = provider.list(&address).auth.is_none();
-        if keyless || self.kept(provider) == Some(true) {
+        if !provider.list_needs_key() || self.kept(provider) == Some(true) {
             chat.list(provider, &address);
         }
     }

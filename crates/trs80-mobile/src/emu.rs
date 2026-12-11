@@ -1950,7 +1950,7 @@ impl Emu {
                 serde_json::json!({
                     "id": p.id(), "name": p.name(), "keyed": p.keyed(),
                     "hint": p.key_hint(), "sends": p.sends(),
-                    "open_list": p.list("").auth.is_none(),
+                    "open_list": !p.list_needs_key(),
                 })
             })
             .collect();

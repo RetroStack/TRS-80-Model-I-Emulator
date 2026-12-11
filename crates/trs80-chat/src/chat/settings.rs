@@ -2,10 +2,9 @@
 //! provider offers. Both go out as jobs like everything else, so every front end carries them the
 //! same way, and Ollama's list, which takes a request for each model, is worked through here.
 
-use super::{Answer, Chat, Job, Key, Waiting};
+use super::{Answer, Chat, Key, Waiting};
 use crate::ollama;
 use crate::providers::{Model, Provider};
-use crate::wire::Request;
 use std::collections::VecDeque;
 
 /// Where checking a key has got.
@@ -70,15 +69,8 @@ impl Chat {
         } else {
             Key::None
         };
-        let ticket = self.ticket();
-        self.waiting.insert(ticket, Waiting::Check(provider));
+        let ticket = self.fetch_job(Waiting::Check(provider), provider.check(address), key);
         self.check_ticket = Some(ticket);
-        let request = provider.check(address);
-        self.jobs.push_back(Job::Fetch {
-            ticket,
-            request,
-            key,
-        });
         self.checked = Check::Checking(provider);
         self.touch();
     }
@@ -96,13 +88,13 @@ impl Chat {
             return self.touch();
         }
         let request = provider.list(address);
-        let keyed = request.auth.is_some();
+        let keyed = provider.list_needs_key();
         let key = if keyed {
             Key::Kept(provider)
         } else {
             Key::None
         };
-        self.list_job(Waiting::List(provider, self.list_generation), request, key);
+        self.fetch_job(Waiting::List(provider, self.list_generation), request, key);
         self.survey = Survey {
             address: address.to_string(),
             keyed,
@@ -123,16 +115,6 @@ impl Chat {
             Listing::Listed(Provider::Ollama, _) => self.survey.note.as_deref(),
             _ => None,
         }
-    }
-
-    fn list_job(&mut self, waiting: Waiting, request: Request, key: Key) {
-        let ticket = self.ticket();
-        self.waiting.insert(ticket, waiting);
-        self.jobs.push_back(Job::Fetch {
-            ticket,
-            request,
-            key,
-        });
     }
 
     pub(super) fn answer_check(&mut self, ticket: u64, provider: Provider, answer: Answer) {
@@ -201,7 +183,7 @@ impl Chat {
         };
         let request = ollama::show(&self.survey.address, &name);
         self.survey.out += 1;
-        self.list_job(Waiting::Show(name, generation), request, Key::None);
+        self.fetch_job(Waiting::Show(name, generation), request, Key::None);
     }
 
     pub(super) fn answer_show(&mut self, name: String, generation: u64, answer: Answer) {
